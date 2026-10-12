@@ -54,7 +54,11 @@ public record CepRuleDefinition(
             String ruleName = requiredText(root, "ruleName");
             String symbol = SymbolUtils.normalizeSymbol(requiredText(root, "symbol"));
             String interval = optionalText(root, "interval", "1m").toLowerCase();
-            int window = root.path("windowSizeMinutes").asInt(-1);
+            JsonNode windowNode = root.path("windowSizeMinutes");
+            if (!windowNode.isIntegralNumber()) {
+                throw new IllegalArgumentException("windowSizeMinutes must be an integer");
+            }
+            int window = windowNode.asInt(-1);
             JsonNode stepNodes = root.path("steps");
             List<Step> steps = new ArrayList<>();
             if (stepNodes.isArray()) {

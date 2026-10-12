@@ -20,22 +20,10 @@ public class SymbolMappingProperties {
     /**
      * 映射接口地址
      */
-    private String apiUrl = "http://localhost:8080/api/market/mappings";
+    private String apiUrl = "http://localhost:8080/api/internal/symbol-mappings";
 
-    /**
-     * 认证接口地址；配置用户名和密码后启用服务到服务登录
-     */
-    private String authUrl = "http://localhost:8080/api/auth/login";
-
-    /**
-     * 读取映射接口使用的服务账号
-     */
-    private String authUsername = "";
-
-    /**
-     * 读取映射接口使用的服务账号密码
-     */
-    private String authPassword = "";
+    /** 服务到服务内部令牌；不会使用最终用户或管理员凭证。 */
+    private String authToken = "";
 
     /**
      * 刷新间隔（毫秒）

@@ -1,19 +1,7 @@
 <template>
-  <PageShell>
+  <PageShell :data-state="marketDataState.state" :aria-busy="marketDataState.state === 'loading'">
     <template #actions>
       <div class="market-page-actions">
-        <MarketRealtimeToolbar
-          :is-live="isLive"
-          :ws-reconnecting="wsReconnecting"
-          :fallback-available="!loadError"
-          :last-update-time="lastUpdateTime"
-          :refresh-plan-label="refreshPlan.label"
-          :refresh-countdown="refreshCountdown"
-          :auto-refresh="autoRefresh"
-          :loading="loading"
-          @toggle-auto-refresh="toggleAutoRefresh"
-          @refresh="refreshData"
-        />
         <CopilotLaunchButton
           :context="{
             kind: 'MARKET',
@@ -32,7 +20,6 @@
         :market-count="marketData.length"
         :up-count="upCount"
         :down-count="downCount"
-        :total-volume="totalVolume"
       />
     </template>
 
@@ -44,10 +31,11 @@
         :source-options="sourceOptions"
         :source-health="sourceHealth"
         :loading="compareLoading"
+        :data-state="compareDataState"
         :stats="compareStats"
         :rows="compareRows"
         :display-timestamp="compareDisplayTimestamp"
-        @refresh="loadCompareData"
+        @refresh="refreshSourceComparison"
       />
 
       <el-card class="market-card-container">
@@ -93,22 +81,13 @@
           :items="filteredMarketData"
           :loading="initialLoading"
           :error="loadError"
+          :data-state="marketDataState"
           :visible-count="visibleCardCount"
           @retry="refreshData"
           @view-detail="viewDetail"
           @load-more="showMoreCards"
         />
       </el-card>
-
-      <MarketFundingInsightCard
-        :latest="fundingLatest"
-        :history="fundingHistory"
-        :count="fundingCount"
-        :provenance="fundingProvenance"
-        :loading="fundingLoading"
-        :error="fundingError"
-        @refresh="loadFundingRateHistory"
-      />
 
       <MarketKlineChart
         v-model:symbol="currentSymbol"
@@ -118,8 +97,23 @@
         :symbol-options="marketData.map((i) => i.symbol)"
         :loading="klineLoading"
         :chart-option="klineChartOption"
+        :historical="historicalAt !== null"
+        :focus-status="klineFocusStatus"
+        @return-latest="returnToLatest"
+        @refresh="fetchKlineData"
         :signal-count="klineSignalCount"
         :has-levels="klineHasLevels"
+      />
+
+      <MarketFundingInsightCard
+        :latest="fundingLatest"
+        :history="fundingHistory"
+        :count="fundingCount"
+        :provenance="fundingProvenance"
+        :loading="fundingLoading"
+        :error="fundingError"
+        :data-state="fundingDataState"
+        @refresh="loadFundingRateHistory"
       />
     </div>
 
@@ -177,43 +171,35 @@ import { PageShell } from '@/components/layout'
 import CopilotLaunchButton from '@/features/copilot/components/CopilotLaunchButton.vue'
 import MarketTickerGrid from '@/features/market/components/MarketTickerGrid.vue'
 import MarketKlineChart from '@/features/market/components/MarketKlineChart.vue'
-import MarketRealtimeToolbar from './components/MarketRealtimeToolbar.vue'
 import MarketFundingInsightCard from './components/MarketFundingInsightCard.vue'
 import MarketSourceCompareCard from './components/MarketSourceCompareCard.vue'
 import MarketSummaryStrip from './components/MarketSummaryStrip.vue'
 import { useMarketWorkspace } from './composables/useMarketWorkspace'
 
 const {
-  isLive,
   wsConnected,
-  wsReconnecting,
-  lastUpdateTime,
-  refreshPlan,
-  refreshCountdown,
-  autoRefresh,
-  loading,
-  toggleAutoRefresh,
   refreshData,
   marketData,
   upCount,
   downCount,
-  totalVolume,
   compareSymbol,
   selectedSources,
   sourceOptions,
   sourceHealth,
   compareSymbolOptions,
   compareLoading,
+  compareDataState,
   compareStats,
   compareRows,
   compareDisplayTimestamp,
-  loadCompareData,
+  refreshSourceComparison,
   searchKeyword,
   sortBy,
   openPreferenceDialog,
   filteredMarketData,
   initialLoading,
   loadError,
+  marketDataState,
   visibleCardCount,
   showMoreCards,
   viewDetail,
@@ -221,12 +207,17 @@ const {
   klineInterval,
   klineLoading,
   klineChartOption,
+  historicalAt,
+  klineFocusStatus,
+  returnToLatest,
+  fetchKlineData,
   fundingLoading,
   fundingLatest,
   fundingHistory,
   fundingCount,
   fundingProvenance,
   fundingError,
+  fundingDataState,
   loadFundingRateHistory,
   preferenceDialogVisible,
   maxSelectable,
@@ -253,10 +244,6 @@ const {
   gap: var(--space-3);
   flex-wrap: wrap;
   justify-content: flex-end;
-}
-
-.market-page-actions :deep(.realtime-status-bar) {
-  margin-bottom: 0;
 }
 
 /* PageShell 已统一处理外边距 / 背景 */

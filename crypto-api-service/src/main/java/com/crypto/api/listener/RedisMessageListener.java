@@ -1,8 +1,6 @@
 package com.crypto.api.listener;
 
 import com.crypto.api.websocket.WebSocketPushService;
-import com.crypto.common.entity.AlertRecord;
-import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.connection.Message;
@@ -29,8 +27,6 @@ public class RedisMessageListener implements MessageListener {
     private final WebSocketPushService webSocketPushService;
 
     // Redis频道名称常量
-    private static final String ALERT_CHANNEL = "crypto:alerts";
-    private static final String KLINE_CHANNEL = "crypto:kline";
     private static final String PRICE_CHANNEL = "crypto:price";
 
     /**
@@ -50,17 +46,11 @@ public class RedisMessageListener implements MessageListener {
      */
     @PostConstruct
     public void init() {
-        // 订阅预警频道
-        listenerContainer.addMessageListener(this, new ChannelTopic(ALERT_CHANNEL));
-
-        // 订阅K线数据频道
-        listenerContainer.addMessageListener(this, new ChannelTopic(KLINE_CHANNEL));
-
+        // 告警必须先经 Kafka 摄取、持久化和权限归属，再推送；Redis 只承载实时价格。
         // 订阅价格更新频道
         listenerContainer.addMessageListener(this, new ChannelTopic(PRICE_CHANNEL));
 
-        log.info("Redis消息监听器初始化完成，已订阅频道: {}, {}, {}",
-                ALERT_CHANNEL, KLINE_CHANNEL, PRICE_CHANNEL);
+        log.info("Redis消息监听器初始化完成，已订阅频道: {}", PRICE_CHANNEL);
     }
 
     /**
@@ -75,12 +65,6 @@ public class RedisMessageListener implements MessageListener {
             log.debug("收到Redis消息，频道: {}", channel);
 
             switch (channel) {
-                case ALERT_CHANNEL:
-                    handleAlertMessage(body);
-                    break;
-                case KLINE_CHANNEL:
-                    handleKlineMessage(body);
-                    break;
                 case PRICE_CHANNEL:
                     handlePriceMessage(body);
                     break;
@@ -90,47 +74,6 @@ public class RedisMessageListener implements MessageListener {
 
         } catch (Exception e) {
             log.error("处理Redis消息失败: {}", e.getMessage(), e);
-        }
-    }
-
-    /**
-     * 处理预警消息
-     */
-    private void handleAlertMessage(String message) {
-        try {
-            AlertRecord alert = JsonUtil.fromJson(message, AlertRecord.class);
-            if (alert != null) {
-                // 推送到所有订阅预警的客户端
-                webSocketPushService.pushAlert(alert);
-
-                // 同时推送到该交易对的专属主题
-                if (alert.getSymbol() != null) {
-                    webSocketPushService.pushAlertToSymbol(alert.getSymbol(), alert);
-                }
-
-                log.debug("预警消息已转发到WebSocket: {}", alert.getSymbol());
-            }
-        } catch (Exception e) {
-            log.error("处理预警消息失败: {}", e.getMessage(), e);
-        }
-    }
-
-    /**
-     * 处理K线数据消息
-     */
-    private void handleKlineMessage(String message) {
-        try {
-            KlineData klineData = JsonUtil.fromJson(message, KlineData.class);
-            if (klineData != null && klineData.getSymbol() != null) {
-                // 推送到对应交易对的K线主题
-                webSocketPushService.pushPriceUpdate(
-                        klineData.getSymbol(),
-                        klineData);
-
-                log.trace("K线数据已转发到WebSocket: {}", klineData.getSymbol());
-            }
-        } catch (Exception e) {
-            log.error("处理K线数据消息失败: {}", e.getMessage(), e);
         }
     }
 

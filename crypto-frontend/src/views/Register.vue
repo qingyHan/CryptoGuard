@@ -77,7 +77,7 @@
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { reactive, ref, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
 import { registerAccount } from '@/api/auth'
@@ -85,6 +85,10 @@ import { registerAccount } from '@/api/auth'
 const router = useRouter()
 const formRef = ref(null)
 const loading = ref(false)
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+})
 
 const form = reactive({
   username: '',
@@ -120,9 +124,12 @@ const rules = {
 }
 
 const handleRegister = async () => {
+  if (disposed || loading.value) return
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
 
+  // validate() is asynchronous; another click may have entered validation meanwhile.
+  if (disposed || loading.value) return
   loading.value = true
   try {
     await registerAccount({
@@ -132,6 +139,7 @@ const handleRegister = async () => {
       displayName: form.username
     })
 
+    if (disposed) return
     ElNotification({
       title: '账户创建成功',
       message: '恭喜！您的账号 ' + form.username + ' 已就绪',
@@ -140,13 +148,14 @@ const handleRegister = async () => {
 
     await router.push('/login')
   } catch (error) {
+    if (disposed) return
     const errorMsg = error.response?.data?.message || '注册请求遭遇阻断'
     ElMessage.error({
       message: '注册失败: ' + errorMsg,
       duration: 5000
     })
   } finally {
-    loading.value = false
+    if (!disposed) loading.value = false
   }
 }
 </script>

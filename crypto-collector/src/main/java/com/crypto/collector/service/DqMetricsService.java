@@ -19,8 +19,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * 数据质量（DQ）指标服务
  * <p>
- * 负责维护价格偏差统计、离群点检测、延迟 P95 平滑，以及
- * Redis 操作失败的降频报警逻辑。
+ * 负责维护价格偏差统计、离群点检测，以及 Redis 操作失败的降频报警逻辑。
  * </p>
  *
      * <h3>提取背景</h3>
@@ -125,22 +124,6 @@ public class DqMetricsService {
     }
 
     /**
-     * 更新延迟 P95 平滑指标（Source→Fused 和 Source→Alert 两条链路）。
-     */
-    public void updateLatencyMetrics(TradeEvent tradeEvent) {
-        try {
-            long sourceToFused = tradeEvent.getLatencyMs() == null ? 0L : tradeEvent.getLatencyMs();
-            long sourceToAlert = sourceToFused + 900L;
-            long smoothedFused = smoothMetric("monitor:latency:source_to_fused:p95", sourceToFused);
-            long smoothedAlert = smoothMetric("monitor:latency:source_to_alert:p95", sourceToAlert);
-            redisTemplate.opsForValue().set("monitor:latency:source_to_fused:p95", String.valueOf(smoothedFused));
-            redisTemplate.opsForValue().set("monitor:latency:source_to_alert:p95", String.valueOf(smoothedAlert));
-        } catch (Exception e) {
-            log.debug("Failed to update latency metrics: {}", e.getMessage());
-        }
-    }
-
-    /**
      * 标记 Redis 操作恢复正常，重置失败计数。
      */
     public void markRedisOperationSuccess() {
@@ -195,16 +178,4 @@ public class DqMetricsService {
         }
     }
 
-    long smoothMetric(String key, long newValue) {
-        String raw = redisTemplate.opsForValue().get(key);
-        long prev = 0L;
-        if (raw != null) {
-            try {
-                prev = Long.parseLong(raw);
-            } catch (Exception ignore) {
-                log.debug("Failed to parse metric value from Redis key={}: {}", key, ignore.getMessage());
-            }
-        }
-        return prev <= 0 ? newValue : Math.round(prev * 0.8 + newValue * 0.2);
-    }
 }

@@ -3,8 +3,6 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
-import com.crypto.api.entity.AlertRecordPO;
-import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.CognitionKpiQueryService;
@@ -62,6 +60,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static com.crypto.api.testsupport.MockitoGenericSupport.anyResultSetExtractor;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.*;
 
 /**
@@ -71,7 +71,6 @@ class CognitionControllerTest {
 
     private WhyEngineService whyEngineService;
     private AlertService alertService;
-    private AlertRecordMapper alertRecordMapper;
     private ObjectMapper objectMapper;
     private FeedbackLogger feedbackLogger;
     private JdbcTemplate clickHouseJdbcTemplate;
@@ -93,7 +92,6 @@ class CognitionControllerTest {
     void setUp() {
         whyEngineService = mock(WhyEngineService.class);
         alertService = mock(AlertService.class);
-        alertRecordMapper = mock(AlertRecordMapper.class);
         feedbackLogger = mock(FeedbackLogger.class);
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         kpiEventService = mock(KpiEventService.class);
@@ -124,7 +122,6 @@ class CognitionControllerTest {
         controller = new CognitionController(
                 whyEngineService,
                 alertService,
-                alertRecordMapper,
                 objectMapper,
                 feedbackLogger,
                 new CognitionKpiQueryService(
@@ -174,6 +171,9 @@ class CognitionControllerTest {
         Map<String, Object> payload = (Map<String, Object>) payloadCaptor.getValue();
         assertEquals("request-0001", payload.get("requestId"));
         assertEquals(1001L, payload.get("userId"));
+        verify(kpiEventService).recordEvent(
+                eq("agent_chat_response"), eq("request-0001"), eq("ETH-USDT"),
+                eq(null), anyLong(), anyMap());
         assertEquals("ETH-USDT", payload.get("symbol"));
     }
 
@@ -364,7 +364,7 @@ class CognitionControllerTest {
     @Test
     void streamChatShouldRejectExcessActiveStreamsAndReleaseAfterCompletion() throws Exception {
         var guard = new com.crypto.api.service.CognitionStreamAdmissionGuard(1);
-        controller = new CognitionController(whyEngineService, alertService, alertRecordMapper, objectMapper,
+        controller = new CognitionController(whyEngineService, alertService, objectMapper,
                 feedbackLogger, new CognitionKpiQueryService(
                         new FeedbackKpiQuery(clickHouseJdbcTemplate),
                         new AgentExperienceKpiQuery(clickHouseJdbcTemplate),
@@ -443,16 +443,17 @@ class CognitionControllerTest {
     void shouldAnalyzeByStringUuid() {
         // Given
         String uuid = "alert-12345-abcde";
-        AlertRecordPO po = new AlertRecordPO();
-        po.setId(789L);
-        po.setAlertId(uuid);
-        po.setAlertType(AlertType.VOLUME_ANOMALY);
-        po.setSymbol("ETH_USDT");
-        po.setTriggerTime(LocalDateTime.now());
-        po.setMessage("Volume spike alert");
-        po.setMetadata(new HashMap<>());
+        AlertRecord record = AlertRecord.builder()
+                .id(789L)
+                .alertId(uuid)
+                .alertType(AlertType.VOLUME_ANOMALY)
+                .symbol("ETH_USDT")
+                .triggerTime(LocalDateTime.now())
+                .message("Volume spike alert")
+                .metadata(new HashMap<>())
+                .build();
 
-        when(alertRecordMapper.selectOne(any())).thenReturn(po);
+        when(alertService.getAlertByExternalId(uuid)).thenReturn(record);
 
         WhyResponse whyResponse = WhyResponse.builder()
                 .summary("交易量激增分析。")
@@ -531,7 +532,7 @@ class CognitionControllerTest {
         request.setExtra("{\"grounded\":true,\"evidenceCount\":2}");
         doThrow(new RuntimeException("clickhouse unavailable"))
                 .when(kpiEventService)
-                .recordRawEvent(
+                .recordClientEvent(
                         request.getEventType(),
                         request.getAlertId(),
                         request.getSymbol(),
@@ -543,7 +544,7 @@ class CognitionControllerTest {
         ApiResponse<Void> response = controller.trackKpiEvent(request);
 
         assertEquals(200, response.getCode());
-        verify(kpiEventService).recordRawEvent(
+        verify(kpiEventService).recordClientEvent(
                 request.getEventType(),
                 request.getAlertId(),
                 request.getSymbol(),
@@ -564,7 +565,7 @@ class CognitionControllerTest {
         request.setExtra("{\"secretPayload\":\"must-not-log\"}");
         doThrow(new RuntimeException("clickhouse failed for payload must-not-log"))
                 .when(kpiEventService)
-                .recordRawEvent(
+                .recordClientEvent(
                         request.getEventType(),
                         request.getAlertId(),
                         request.getSymbol(),

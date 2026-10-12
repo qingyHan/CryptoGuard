@@ -2,6 +2,7 @@ package com.crypto.flink.sink;
 
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
@@ -16,6 +17,9 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Redis Sink (Flink 2.0 API)
@@ -29,6 +33,17 @@ import java.util.List;
  */
 @Slf4j
 public class RedisSink implements Sink<KlineData> {
+
+    private static final String WRITE_VALUE_IF_NEWER_SCRIPT = """
+            local current = redis.call('GET', KEYS[2])
+            local incoming = tonumber(ARGV[2])
+            if current and tonumber(current) and incoming and tonumber(current) > incoming then
+              return 0
+            end
+            redis.call('SETEX', KEYS[1], ARGV[3], ARGV[1])
+            redis.call('SETEX', KEYS[2], ARGV[3], ARGV[2])
+            return 1
+            """;
 
     private static final long serialVersionUID = 1L;
 
@@ -82,6 +97,7 @@ public class RedisSink implements Sink<KlineData> {
         private final String perInstanceStatusKey;
 
         private JedisPool jedisPool;
+        private final ScheduledExecutorService flushScheduler;
         private List<KlineData> buffer;
         private long lastFlushTime;
         private long lastHeartbeatTime;
@@ -103,13 +119,28 @@ public class RedisSink implements Sink<KlineData> {
             poolConfig.setTestWhileIdle(true);
             poolConfig.setMaxWait(Duration.ofMillis(POOL_MAX_WAIT_MS));
 
-            jedisPool = new JedisPool(poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
+            jedisPool = RedisPoolFactory.create(poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
+            flushScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread thread = new Thread(r, "flink-redis-flush-" + subtaskIndex);
+                thread.setDaemon(true);
+                return thread;
+            });
 
             buffer = new ArrayList<>(BATCH_SIZE);
             long now = System.currentTimeMillis();
             lastFlushTime = now;
             lastStatsUpdateTime = now;
             lastHeartbeatTime = now;
+            flushScheduler.scheduleAtFixedRate(() -> {
+                synchronized (RedisSinkWriter.this) {
+                    try {
+                        flush();
+                        maybeHeartbeat(System.currentTimeMillis());
+                    } catch (IOException e) {
+                        log.error("定时刷新 Redis sink 失败 (subtask={})", subtaskIndex, e);
+                    }
+                }
+            }, BATCH_INTERVAL_MS, BATCH_INTERVAL_MS, TimeUnit.MILLISECONDS);
 
             log.info("Redis连接池已建立 (subtask={}, 批次大小={}, 间隔={}ms): {}:{}",
                     subtaskIndex, BATCH_SIZE, BATCH_INTERVAL_MS, redisHost, redisPort);
@@ -150,7 +181,7 @@ public class RedisSink implements Sink<KlineData> {
         }
 
         @Override
-        public void write(KlineData klineData, Context context) throws IOException {
+        public synchronized void write(KlineData klineData, Context context) throws IOException {
             if (klineData == null || !klineData.isValid()) {
                 log.warn("无效的K线数据，已跳过");
                 return;
@@ -170,7 +201,7 @@ public class RedisSink implements Sink<KlineData> {
         }
 
         @Override
-        public void flush(boolean endOfInput) throws IOException {
+        public synchronized void flush(boolean endOfInput) throws IOException {
             flush();
             maybeHeartbeat(System.currentTimeMillis());
         }
@@ -189,18 +220,28 @@ public class RedisSink implements Sink<KlineData> {
 
                 for (KlineData klineData : buffer) {
                     String klineKey = RedisKeys.buildKlineKey(klineData.getSymbol(), klineData.getInterval());
+                    String klineTimeKey = RedisKeys.buildKlineEventTimeKey(
+                            klineData.getSymbol(), klineData.getInterval());
                     String klineValue = JsonUtil.toJson(klineData);
+                    long eventTime = klineData.getCloseTime() == null
+                            ? System.currentTimeMillis()
+                            : DateTimeUtil.utcDateTimeToTimestamp(klineData.getCloseTime());
 
                     if (klineValue != null) {
-                        pipeline.setex(klineKey, KLINE_TTL_SECONDS, klineValue);
+                        pipeline.eval(WRITE_VALUE_IF_NEWER_SCRIPT,
+                                List.of(klineKey, klineTimeKey),
+                                List.of(klineValue, String.valueOf(eventTime),
+                                        String.valueOf(KLINE_TTL_SECONDS)));
                         count++;
                     }
-
                     String priceKey = RedisKeys.buildPriceKey(klineData.getSymbol());
+                    String priceTimeKey = RedisKeys.buildPriceEventTimeKey(klineData.getSymbol());
                     String priceValue = String.format("{\"price\":\"%s\",\"time\":%d}",
-                            klineData.getClose(),
-                            System.currentTimeMillis());
-                    pipeline.setex(priceKey, PRICE_TTL_SECONDS, priceValue);
+                            klineData.getClose(), eventTime);
+                    pipeline.eval(WRITE_VALUE_IF_NEWER_SCRIPT,
+                            List.of(priceKey, priceTimeKey),
+                            List.of(priceValue, String.valueOf(eventTime),
+                                    String.valueOf(PRICE_TTL_SECONDS)));
                 }
 
                 // 更新监控统计数据
@@ -209,12 +250,8 @@ public class RedisSink implements Sink<KlineData> {
 
                 // 计算实际处理速率（基于时间间隔）
                 long timeElapsed = currentTime - lastStatsUpdateTime;
-                double recordsPerSecond = 0.0;
-                if (timeElapsed > 0) {
-                    recordsPerSecond = (count * 1000.0) / timeElapsed;
-                }
+                double recordsPerSecond = timeElapsed > 0 ? (count * 1000.0) / timeElapsed : 0.0;
 
-                // 更新Redis监控统计
                 // 聚合 key 用 INCRBY 保持多并行实例一致；速率与状态分桶到 subtask 后缀，
                 // 由消费方（API/Grafana）做 SUM/AVG 聚合。
                 String rpsStr = String.format("%.2f", recordsPerSecond);
@@ -223,10 +260,10 @@ public class RedisSink implements Sink<KlineData> {
                 pipeline.set(perInstanceRpsKey, rpsStr);
                 pipeline.set(perInstanceStatusKey, "RUNNING");
                 pipeline.set(RedisKeys.buildThroughputSubtaskLatestKey(subtaskIndex), rpsStr);
-                pipeline.set(RedisKeys.buildThroughputSubtaskLastUpdateKey(subtaskIndex), String.valueOf(currentTime));
+                pipeline.set(RedisKeys.buildThroughputSubtaskLastUpdateKey(subtaskIndex),
+                        String.valueOf(currentTime));
                 pipeline.setex(RedisKeys.buildThroughputSubtaskHistoryKey(subtaskIndex, currentTime / 1000),
                         THROUGHPUT_TTL_SECONDS, rpsStr);
-
                 pipeline.sync();
 
                 lastStatsUpdateTime = currentTime;
@@ -245,7 +282,21 @@ public class RedisSink implements Sink<KlineData> {
 
         @Override
         public void close() throws Exception {
-            // 最后更新本实例监控状态
+            flushScheduler.shutdownNow();
+            try {
+                flushScheduler.awaitTermination(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            Exception flushFailure = null;
+            try {
+                flush();
+            } catch (Exception flushErr) {
+                flushFailure = flushErr;
+                log.warn("close 阶段 flush 失败 (subtask={}): {}", subtaskIndex, flushErr.getMessage());
+            }
+
+            // 最后更新本实例监控状态；必须在最终 flush 之后，避免被 flush 覆盖为 RUNNING。
             try (Jedis jedis = jedisPool.getResource()) {
                 jedis.set(perInstanceStatusKey, "STOPPED");
                 jedis.set(perInstanceLastUpdateKey, String.valueOf(System.currentTimeMillis()));
@@ -253,16 +304,13 @@ public class RedisSink implements Sink<KlineData> {
                 log.warn("更新最终状态失败 (subtask={}): {}", subtaskIndex, e.getMessage());
             }
 
-            try {
-                flush();
-            } catch (Exception flushErr) {
-                log.warn("close 阶段 flush 失败 (subtask={}): {}", subtaskIndex, flushErr.getMessage());
-            }
-
             if (jedisPool != null && !jedisPool.isClosed()) {
                 jedisPool.close();
             }
             log.info("Redis连接池已关闭 (subtask={})", subtaskIndex);
+            if (flushFailure != null) {
+                throw flushFailure;
+            }
         }
     }
 }

@@ -27,13 +27,14 @@ def test_document_counts_follow_code_single_sources_of_truth():
     job_entries = [path for path in job_root.glob("*.java")
                    if "public static void main(" in path.read_text(encoding="utf-8")]
 
-    assert kafka_topics.count("new TopicContract(") == 11
+    assert kafka_topics.count("new TopicContract(") == 14
     assert len(job_entries) == 11
 
     docs = canonical_document_text()
-    assert "11 个 TopicContract" in docs
-    assert "7 核心 + 3 可选 + 1 手动批处理" in docs
-    assert "Maven reactor 1,386" in docs
+    assert "14 个登记 TopicContract" in docs
+    assert "ACTIVE 5、PRODUCER_ONLY 5、MANUAL_REPLAY 1、OPTIONAL 2、EXTERNAL_ACCEPTANCE 1" in docs
+    assert "11 个可执行的 Java 作业入口" in docs
+    assert "5 个 Maven reactor 模块" in docs
 
 
 def test_document_does_not_reintroduce_stale_counts_or_unproved_slo_claims():

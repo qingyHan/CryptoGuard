@@ -56,7 +56,8 @@ public class CepRuleCompiler {
      * @throws IllegalArgumentException 当检测到规则窗口违背安全护栏（> 24小时）时抛出
      */
     public String compile(String naturalLanguage, String defaultSymbol) {
-        log.info("开始编译自然语言 Flink CEP 规则: naturalLanguage='{}', symbol={}", naturalLanguage, defaultSymbol);
+        log.info("开始编译自然语言 Flink CEP 规则: naturalLanguageLength={}, symbol={}",
+                naturalLanguage == null ? 0 : naturalLanguage.length(), defaultSymbol);
         rejectNaturalLanguageWindowExceeded(naturalLanguage);
 
         String rawJson = null;
@@ -158,8 +159,8 @@ public class CepRuleCompiler {
             windowSizeMinutes = root.get("window_size_minutes").asInt();
         }
 
-        log.info("Flink CEP Rule 编译解析成功: ruleName={}, windowSizeMinutes={} 分钟",
-                root.has("ruleName") ? root.get("ruleName").asText() : "未知", windowSizeMinutes);
+        log.info("Flink CEP Rule 编译解析成功: ruleNamePresent={}, windowSizeMinutes={} 分钟",
+                root.has("ruleName") && !root.get("ruleName").asText().isBlank(), windowSizeMinutes);
         if (windowSizeMinutes > 1440) {
             log.error("Flink CEP 规则编译被拦截: 滑动窗口为 {} 分钟, 超过硬限制 1440 分钟(24小时)!", windowSizeMinutes);
             throw new IllegalArgumentException("规则滑动窗口最大不得超过 24 小时，防止 Flink 集群状态爆炸");

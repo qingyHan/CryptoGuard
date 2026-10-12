@@ -46,16 +46,17 @@ class AlertNotificationChannelClientTest {
             AlertNotificationChannelClient client = new AlertNotificationChannelClient(
                     properties, new RestTemplateBuilder());
 
-            AlertNotificationChannelClient.DeliveryAttempt attempt = client.send(
-                    AlertNotificationRoutingService.CHANNEL_TELEGRAM,
-                    AlertRecord.builder()
+            AlertRecord alert = AlertRecord.builder()
                             .alertId("alert-001")
                             .symbol("BTC-USDT")
                             .severity(AlertSeverity.CRITICAL)
                             .alertType(AlertType.PRICE_SPIKE)
                             .message("价格快速上涨")
-                            .build(),
-                    "operator");
+                            .build();
+            AlertNotificationChannelClient.DeliveryAttempt attempt = client.sendPayload(
+                    AlertNotificationRoutingService.CHANNEL_TELEGRAM,
+                    client.preparePayload(AlertNotificationRoutingService.CHANNEL_TELEGRAM, alert, "operator"),
+                    "alert-001");
 
             assertEquals(AlertNotificationRoutingService.STATUS_DELIVERED, attempt.status());
             assertEquals("/bottest-bot-token/sendMessage", requestPath.get());
@@ -144,10 +145,11 @@ class AlertNotificationChannelClientTest {
             AlertNotificationChannelClient client = new AlertNotificationChannelClient(
                     properties, new RestTemplateBuilder());
 
-            AlertNotificationChannelClient.DeliveryAttempt attempt = client.send(
+            AlertNotificationChannelClient.DeliveryAttempt attempt = client.sendPayload(
                     AlertNotificationRoutingService.CHANNEL_TELEGRAM,
-                    AlertRecord.builder().alertId("alert-rate-limited").build(),
-                    "operator");
+                    client.preparePayload(AlertNotificationRoutingService.CHANNEL_TELEGRAM,
+                            AlertRecord.builder().alertId("alert-rate-limited").build(), "operator"),
+                    "alert-rate-limited");
 
             assertEquals(AlertNotificationRoutingService.STATUS_FAILED, attempt.status());
             assertEquals("EXTERNAL_DELIVERY_FAILED_429", attempt.reason());

@@ -82,25 +82,17 @@ class AlertNotificationRoutingServiceTest {
                 .username("alice")
                 .status(1)
                 .build()));
-        when(webSocketPushService.pushToUser(eq("alice"), any())).thenReturn(true);
 
-        AlertNotificationRoutingService.AlertNotificationRoutingResult result =
-                service.routeAlert(alert("alert-001", "BTC-USDT"));
-
-        assertEquals(1, result.deliveredCount());
-        assertEquals(0, result.failedCount());
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = mapCaptor();
-        verify(webSocketPushService).pushToUser(eq("alice"), payloadCaptor.capture());
-        assertEquals("ALERT", payloadCaptor.getValue().get("type"));
-        assertEquals("BTC-USDT", payloadCaptor.getValue().get("symbol"));
+        service.enqueueAlert(alert("alert-001", "BTC-USDT"));
+        verifyNoInteractions(webSocketPushService);
 
         ArgumentCaptor<AlertNotificationDelivery> deliveryCaptor =
                 ArgumentCaptor.forClass(AlertNotificationDelivery.class);
-        verify(deliveryMapper).insert(deliveryCaptor.capture());
+        verify(deliveryMapper, times(2)).insert(deliveryCaptor.capture());
         AlertNotificationDelivery delivery = deliveryCaptor.getValue();
         assertEquals(42L, delivery.getUserId());
         assertEquals("alice", delivery.getUsername());
-        assertEquals("DELIVERED", delivery.getDeliveryStatus());
+        assertEquals("PENDING", delivery.getDeliveryStatus());
         assertEquals("IN_APP_WEBSOCKET", delivery.getChannel());
     }
 
@@ -119,36 +111,27 @@ class AlertNotificationRoutingServiceTest {
                 .username("alice")
                 .status(1)
                 .build()));
-        when(webSocketPushService.pushToUser(eq("alice"), any())).thenReturn(true);
         when(externalChannelClient.preparePayload(any(String.class), any(AlertRecord.class), eq("alice")))
                 .thenAnswer(invocation -> Map.of(
                         "channel", invocation.getArgument(0, String.class),
                         "message", "critical alert"));
-        when(externalChannelClient.sendPayload(any(String.class), any(), eq("alert-critical")))
-                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.skipped(
-                        "CHANNEL_PENDING_CONFIGURATION"));
+
         AlertRecord criticalAlert = alert("alert-critical", "BTC-USDT");
         criticalAlert.setSeverity(AlertSeverity.CRITICAL);
 
-        AlertNotificationRoutingService.AlertNotificationRoutingResult result =
-                service.routeAlert(criticalAlert);
-
-        assertEquals(1, result.deliveredCount());
-        assertEquals(0, result.failedCount());
-        assertEquals(3, result.skippedCount());
+        service.enqueueAlert(criticalAlert);
         ArgumentCaptor<AlertNotificationDelivery> deliveryCaptor =
                 ArgumentCaptor.forClass(AlertNotificationDelivery.class);
-        verify(deliveryMapper, times(4)).insert(deliveryCaptor.capture());
+        verify(deliveryMapper, times(5)).insert(deliveryCaptor.capture());
 
-        List<AlertNotificationDelivery> deliveries = deliveryCaptor.getAllValues();
+        List<AlertNotificationDelivery> deliveries = deliveryCaptor.getAllValues().subList(1, 5);
         assertEquals(List.of("IN_APP_WEBSOCKET", "WEBHOOK", "EMAIL", "TELEGRAM"),
                 deliveries.stream().map(AlertNotificationDelivery::getChannel).toList());
         assertTrue(deliveries.subList(1, 4).stream()
                 .allMatch(delivery -> delivery.getPayloadJson().contains("critical alert")));
-        assertEquals(List.of("DELIVERED", "SKIPPED", "SKIPPED", "SKIPPED"),
+        assertEquals(List.of("PENDING", "PENDING", "PENDING", "PENDING"),
                 deliveries.stream().map(AlertNotificationDelivery::getDeliveryStatus).toList());
-        assertTrue(List.of("QUIET_HOURS", "CHANNEL_PENDING_CONFIGURATION")
-                .contains(deliveries.get(1).getRoutingReason()));
+        verify(externalChannelClient, never()).sendPayload(anyString(), any(), anyString());
     }
 
     @Test
@@ -156,15 +139,11 @@ class AlertNotificationRoutingServiceTest {
         AlertNotificationRoutingService service = service();
         when(symbolPreferenceMapper.selectList(anyQueryWrapper())).thenReturn(List.of());
 
-        AlertNotificationRoutingService.AlertNotificationRoutingResult result =
-                service.routeAlert(alert("alert-002", "ETH-USDT"));
-
-        assertEquals(0, result.deliveredCount());
-        assertEquals(1, result.skippedCount());
+        service.enqueueAlert(alert("alert-002", "ETH-USDT"));
         verifyNoInteractions(userMapper, webSocketPushService);
         ArgumentCaptor<AlertNotificationDelivery> deliveryCaptor =
                 ArgumentCaptor.forClass(AlertNotificationDelivery.class);
-        verify(deliveryMapper).insert(deliveryCaptor.capture());
+        verify(deliveryMapper, times(2)).insert(deliveryCaptor.capture());
         assertEquals("SKIPPED", deliveryCaptor.getValue().getDeliveryStatus());
         assertEquals("NO_SUBSCRIBERS", deliveryCaptor.getValue().getRoutingReason());
     }
@@ -181,16 +160,14 @@ class AlertNotificationRoutingServiceTest {
                 .status(1)
                 .build());
 
-        AlertNotificationRoutingService.AlertNotificationRoutingResult result = service.routeAlert(alert);
-
-        assertEquals(0, result.deliveredCount());
-        assertEquals(1, result.skippedCount());
+        service.enqueueAlert(alert);
         verifyNoInteractions(webSocketPushService);
         ArgumentCaptor<AlertNotificationDelivery> deliveryCaptor =
                 ArgumentCaptor.forClass(AlertNotificationDelivery.class);
-        verify(deliveryMapper).insert(deliveryCaptor.capture());
+        verify(deliveryMapper, times(2)).insert(deliveryCaptor.capture());
         assertEquals("SKIPPED", deliveryCaptor.getValue().getDeliveryStatus());
         assertEquals("NO_SUBSCRIBERS", deliveryCaptor.getValue().getRoutingReason());
+        assertEquals(42L, deliveryCaptor.getValue().getUserId());
     }
 
     @Test
@@ -209,15 +186,11 @@ class AlertNotificationRoutingServiceTest {
                 .status(0)
                 .build()));
 
-        AlertNotificationRoutingService.AlertNotificationRoutingResult result =
-                service.routeAlert(alert("alert-disabled", "BTC-USDT"));
-
-        assertEquals(0, result.deliveredCount());
-        assertEquals(1, result.skippedCount());
+        service.enqueueAlert(alert("alert-disabled", "BTC-USDT"));
         verifyNoInteractions(webSocketPushService);
         ArgumentCaptor<AlertNotificationDelivery> deliveryCaptor =
                 ArgumentCaptor.forClass(AlertNotificationDelivery.class);
-        verify(deliveryMapper).insert(deliveryCaptor.capture());
+        verify(deliveryMapper, times(2)).insert(deliveryCaptor.capture());
         assertEquals("SKIPPED", deliveryCaptor.getValue().getDeliveryStatus());
         assertEquals("NO_SUBSCRIBERS", deliveryCaptor.getValue().getRoutingReason());
     }
@@ -283,71 +256,13 @@ class AlertNotificationRoutingServiceTest {
     }
 
     @Test
-    void retryFailedDeliveriesShouldResendExternalChannelAndUpdateAudit() {
+    void manualRetryUsesTheSameDurableDispatcher() {
         AlertNotificationRoutingService service = service();
-        AlertNotificationDelivery failedWebhook = AlertNotificationDelivery.builder()
-                .id(77L)
-                .tenantId(1L)
-                .userId(42L)
-                .username("alice")
-                .alertRecordId(100L)
-                .alertId("alert-retry")
-                .symbol("BTC-USDT")
-                .severity("CRITICAL")
-                .channel("WEBHOOK")
-                .deliveryStatus("FAILED")
-                .createdAt(LocalDateTime.of(2026, 4, 30, 12, 0))
-                .build();
-        when(deliveryMapper.selectList(anyQueryWrapper())).thenReturn(List.of(failedWebhook));
-        when(externalChannelClient.send(eq("WEBHOOK"), any(AlertRecord.class), eq("alice")))
-                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
-
-        Map<String, Object> result = service.retryFailedDeliveries(1L, 42L, 10);
-
-        assertEquals(1, result.get("scanned"));
-        assertEquals(1, result.get("delivered"));
-        ArgumentCaptor<AlertNotificationDelivery> deliveryCaptor =
-                ArgumentCaptor.forClass(AlertNotificationDelivery.class);
-        verify(deliveryMapper).updateById(deliveryCaptor.capture());
-        assertEquals("DELIVERED", deliveryCaptor.getValue().getDeliveryStatus());
-        assertEquals("RETRY_EXTERNAL_DELIVERED", deliveryCaptor.getValue().getRoutingReason());
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void retryFailedDeliveriesShouldReusePersistedProviderPayload() {
-        AlertNotificationRoutingService service = service();
-        AlertNotificationDelivery failedEmail = AlertNotificationDelivery.builder()
-                .id(78L)
-                .tenantId(1L)
-                .userId(42L)
-                .username("alice")
-                .alertId("alert-retry-payload")
-                .channel("EMAIL")
-                .deliveryStatus("FAILED")
-                .payloadJson("{\"message\":\"original message\",\"alertId\":\"alert-retry-payload\"}")
-                .createdAt(LocalDateTime.of(2026, 4, 30, 12, 0))
-                .build();
-        when(deliveryMapper.selectList(anyQueryWrapper())).thenReturn(List.of(failedEmail));
-        when(externalChannelClient.sendPayload(
-                eq("EMAIL"), any(), eq("alert-retry-payload")))
-                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
-
-        service.retryFailedDeliveries(1L, 42L, 10);
-
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(externalChannelClient).sendPayload(
-                eq("EMAIL"), payloadCaptor.capture(), eq("alert-retry-payload"));
-        assertEquals("original message", payloadCaptor.getValue().get("message"));
-        verify(externalChannelClient, never()).send(anyString(), any(AlertRecord.class), anyString());
-    }
-
-    @Test
-    void retryFailedDeliveriesShouldNotWrapExternalCallsInTransaction() throws Exception {
-        Method method = AlertNotificationRoutingService.class.getMethod(
-                "retryFailedDeliveries", Long.class, Long.class, int.class);
-
-        assertFalse(method.isAnnotationPresent(Transactional.class));
+        AlertNotificationDispatcher dispatcher = org.mockito.Mockito.mock(AlertNotificationDispatcher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "dispatcher", dispatcher);
+        when(dispatcher.retryFailedDeliveries(1L, 42L, 10)).thenReturn(Map.of("scanned", 1));
+        assertEquals(1, service.retryFailedDeliveries(1L, 42L, 10).get("scanned"));
+        verifyNoInteractions(externalChannelClient);
     }
 
     @Test
@@ -357,7 +272,7 @@ class AlertNotificationRoutingServiceTest {
                 ruleMapper,
                 symbolPreferenceMapper,
                 userMapper,
-                webSocketPushService,
+                org.mockito.Mockito.mock(AlertNotificationDispatcher.class),
                 externalChannelClient,
                 () -> LocalDateTime.of(2026, 4, 30, 12, 0));
 
@@ -382,7 +297,7 @@ class AlertNotificationRoutingServiceTest {
                 ruleMapper,
                 symbolPreferenceMapper,
                 userMapper,
-                webSocketPushService,
+                org.mockito.Mockito.mock(AlertNotificationDispatcher.class),
                 externalChannelClient,
                 () -> LocalDateTime.of(2026, 4, 30, 12, 0));
         when(ruleMapper.update(any(AlertNotificationRule.class), anyUpdateWrapper())).thenReturn(1);
@@ -414,7 +329,7 @@ class AlertNotificationRoutingServiceTest {
                 ruleMapper,
                 symbolPreferenceMapper,
                 userMapper,
-                webSocketPushService,
+                org.mockito.Mockito.mock(AlertNotificationDispatcher.class),
                 externalChannelClient,
                 () -> LocalDateTime.of(2026, 4, 30, 12, 0));
         when(ruleMapper.update(any(AlertNotificationRule.class), anyUpdateWrapper())).thenReturn(0);
@@ -431,7 +346,7 @@ class AlertNotificationRoutingServiceTest {
                 deliveryMapper,
                 symbolPreferenceMapper,
                 userMapper,
-                webSocketPushService,
+                org.mockito.Mockito.mock(AlertNotificationDispatcher.class),
                 externalChannelClient,
                 () -> LocalDateTime.of(2026, 4, 30, 12, 0));
     }

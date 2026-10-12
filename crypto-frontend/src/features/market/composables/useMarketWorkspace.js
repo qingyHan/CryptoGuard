@@ -1,27 +1,29 @@
-import { ref, reactive, onMounted, onUnmounted, watch, computed } from 'vue'
+import { ref, reactive, inject, onMounted, onUnmounted, watch, computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { readChartTokens } from '@/assets/styles/chartTheme'
 import { useTheme } from '@/composables/useTheme'
 import { useAppStore, useMarketStore } from '@/stores'
 import {
   getFundingRateHistory,
+  getKlineData,
   getMarketList,
   getMarketKline,
-  getMarketPrice,
-  getMarketSpread
+  getMarketPrice
 } from '@/api/market'
+import { focusedCandleIndex, klineFocusWindow } from './klineFocus'
 import { getSourceHealth } from '@/api/monitor'
 import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
+import { parseFiniteNumber } from '@/utils/formatters'
 import { devError, devLog, devWarn } from '@/utils/devLog'
 import { clearPriceFlashFlags, mergeRealtimePriceUpdate } from '@/utils/marketRealtime'
 import { resolveMarketRefreshPlan } from '@/utils/marketRefreshPolicy'
+import { createDataState, DATA_STATES } from '@/utils/dataState'
 import {
   getConnectionStatus,
   offWebSocketEvent,
   onWebSocketEvent,
-  subscribeToPriceUpdate,
-  unsubscribeFromPriceUpdate
+  subscribeToPriceUpdate
 } from '@/utils/websocket'
 import {
   getUserSymbolPreferences,
@@ -45,6 +47,18 @@ export function useMarketWorkspace() {
   const appStore = useAppStore()
   const marketStore = useMarketStore()
   const route = useRoute()
+  const router = useRouter()
+  const klineRequestGate = createLatestRequestGate()
+  const historicalAt = ref(null)
+  const klineFocusStatus = ref('')
+  const returnToLatest = () => {
+    historicalAt.value = null
+    const query = { ...route.query }
+    for (const key of ['at', 'alertId', 'evidenceNodeId', 'evidenceNodeType']) delete query[key]
+    router.replace({ query })
+  }
+  const pageRefresh = inject('pageRefresh', null)
+  let disposed = false
   const { resolvedTheme } = useTheme()
   const PRICE_FLASH_RESET_MS = 1000
   const currentChartColors = () => readChartTokens(resolvedTheme.value)
@@ -72,12 +86,35 @@ export function useMarketWorkspace() {
   const loading = ref(false)
   const initialLoading = ref(true)
   const loadError = ref(false)
-  const autoRefresh = ref(true)
+  const marketErrorStatus = ref(null)
+  const marketDataState = computed(() => {
+    const denied = [401, 403].includes(marketErrorStatus.value)
+    const hasData = marketData.value.length > 0
+    return createDataState({
+      state: denied
+        ? DATA_STATES.PERMISSION_DENIED
+        : initialLoading.value || loading.value
+          ? DATA_STATES.LOADING
+          : loadError.value
+            ? hasData
+              ? DATA_STATES.DEGRADED
+              : DATA_STATES.ERROR
+            : filteredMarketData.value.length
+              ? DATA_STATES.SUCCESS
+              : DATA_STATES.EMPTY,
+      data: denied ? null : filteredMarketData.value,
+      errorCode: loadError.value ? 'market_list_unavailable' : null,
+      retryable:
+        Boolean(loadError.value) &&
+        !denied &&
+        (marketErrorStatus.value == null ||
+          [408, 429].includes(marketErrorStatus.value) ||
+          marketErrorStatus.value >= 500)
+    })
+  })
   const isLive = ref(false)
   const wsConnected = ref(getConnectionStatus())
   const wsReconnecting = computed(() => appStore.wsReconnecting)
-  const lastUpdateTime = ref('')
-  const refreshCountdown = ref(10)
   const searchKeyword = ref('')
   const sortBy = ref('default')
   const visibleCardCount = ref(20) // virtual windowing: initial visible limit
@@ -88,8 +125,44 @@ export function useMarketWorkspace() {
   const fundingCount = ref(0)
   const fundingProvenance = ref('NO_SAMPLE')
   const fundingError = ref('')
+  const fundingDataState = computed(() =>
+    createDataState({
+      state: fundingLoading.value
+        ? DATA_STATES.LOADING
+        : fundingError.value
+          ? fundingHistory.value.length
+            ? DATA_STATES.DEGRADED
+            : DATA_STATES.ERROR
+          : fundingHistory.value.length
+            ? DATA_STATES.SUCCESS
+            : DATA_STATES.EMPTY,
+      data: fundingHistory.value,
+      errorCode: fundingError.value ? 'funding_history_unavailable' : null,
+      retryable: Boolean(fundingError.value)
+    })
+  )
   const compareSymbol = ref(fallbackSymbols[0])
   const compareLoading = ref(false)
+  const compareError = ref('')
+  const compareDataState = computed(() =>
+    createDataState({
+      state: compareLoading.value
+        ? compareRows.value.length
+          ? DATA_STATES.STALE
+          : DATA_STATES.LOADING
+        : compareError.value
+          ? compareRows.value.length
+            ? DATA_STATES.DEGRADED
+            : DATA_STATES.ERROR
+          : compareRows.value.length
+            ? DATA_STATES.SUCCESS
+            : DATA_STATES.EMPTY,
+      data: compareRows.value,
+      isStale: compareLoading.value && compareRows.value.length > 0,
+      errorCode: compareError.value ? 'market_compare_unavailable' : null,
+      retryable: Boolean(compareError.value)
+    })
+  )
   const compareRows = ref([])
   const sourceOptions = ['okx', 'binance', 'bybit']
   const selectedSources = ref([...sourceOptions])
@@ -97,6 +170,7 @@ export function useMarketWorkspace() {
   const sourceAutoSelecting = ref(false)
   const sourceHealth = reactive({
     status: 'STARTING',
+    error: '',
     selectedSourceCoverage: 0,
     connectedSources: [],
     connectivity: {}
@@ -111,21 +185,23 @@ export function useMarketWorkspace() {
   const quoteCurrencyOptions = ref([{ quoteCurrency: 'USDT' }])
   const defaultQuoteCurrencies = ['USDT', 'USDC', 'BTC', 'ETH']
   const compareStats = reactive({
-    fusedPrice: 0,
-    spread: 0,
-    spreadPercent: 0,
-    confidence: 0,
-    sourceCoverage: 0,
-    selectedSourceCount: 0,
-    connectedSourceCount: 0,
+    quoteOrigin: 'UNKNOWN',
+    fusedPrice: null,
+    spread: null,
+    spreadPercent: null,
+    confidence: null,
+    sourceCoverage: null,
+    selectedSourceCount: null,
+    connectedSourceCount: null,
     timestamp: ''
   })
   let refreshTimer = null
-  let countdownTimer = null
   let flashResetTimer = null
   let previousPrices = {}
   const fundingRequestGate = createLatestRequestGate()
-  const subscribedSymbols = new Set()
+  const marketRequestGate = createLatestRequestGate()
+  let refreshInFlight = null
+  const subscribedSymbols = new Map()
   const realtimeSubscriptionCount = ref(0)
 
   const normalizeSymbol = (rawSymbol) => {
@@ -166,13 +242,14 @@ export function useMarketWorkspace() {
 
   // 计算属性
   const upCount = computed(
-    () => marketData.value.filter((item) => (item.change24h || 0) >= 0).length
+    () =>
+      marketData.value.filter((item) => Number.isFinite(item.change24h) && item.change24h > 0)
+        .length
   )
   const downCount = computed(
-    () => marketData.value.filter((item) => (item.change24h || 0) < 0).length
-  )
-  const totalVolume = computed(() =>
-    marketData.value.reduce((sum, item) => sum + (item.volume24h || 0), 0)
+    () =>
+      marketData.value.filter((item) => Number.isFinite(item.change24h) && item.change24h < 0)
+        .length
   )
 
   const filteredMarketData = computed(() => {
@@ -237,12 +314,6 @@ export function useMarketWorkspace() {
 
   const klineChartOption = ref(createKlineChartOption(currentChartColors()))
 
-  const updateLastUpdateTime = () => {
-    lastUpdateTime.value = formatTimeOnly(new Date(), { showSeconds: true })
-  }
-
-  const getRefreshIntervalMs = () => refreshPlan.value.intervalMs
-
   const syncLiveState = () => {
     isLive.value = wsConnected.value && realtimeSubscriptionCount.value > 0
   }
@@ -254,25 +325,6 @@ export function useMarketWorkspace() {
     }, PRICE_FLASH_RESET_MS)
   }
 
-  const startCountdown = (intervalMs = getRefreshIntervalMs()) => {
-    refreshCountdown.value = Math.max(1, Math.ceil(intervalMs / 1000))
-    if (countdownTimer) clearInterval(countdownTimer)
-    countdownTimer = setInterval(() => {
-      if (refreshCountdown.value > 0) {
-        refreshCountdown.value--
-      }
-    }, 1000)
-  }
-
-  const toggleAutoRefresh = () => {
-    autoRefresh.value = !autoRefresh.value
-    if (autoRefresh.value) {
-      startAutoRefresh()
-    } else {
-      stopAutoRefresh()
-    }
-  }
-
   const startAutoRefresh = () => {
     if (refreshTimer) clearInterval(refreshTimer)
     const plan = refreshPlan.value
@@ -280,19 +332,17 @@ export function useMarketWorkspace() {
     syncLiveState()
     refreshTimer = setInterval(() => {
       refreshData({ silent: plan.mode === 'sync' })
-      startCountdown(intervalMs)
+      refreshSourceComparison()
     }, intervalMs)
-    startCountdown(intervalMs)
   }
 
   const stopAutoRefresh = () => {
     if (refreshTimer) clearInterval(refreshTimer)
-    if (countdownTimer) clearInterval(countdownTimer)
   }
 
   const unsubscribeRealtimePrices = () => {
-    Array.from(subscribedSymbols).forEach((symbol) => {
-      unsubscribeFromPriceUpdate(symbol)
+    Array.from(subscribedSymbols.values()).forEach((subscription) => {
+      subscription.unsubscribe()
     })
     subscribedSymbols.clear()
     realtimeSubscriptionCount.value = 0
@@ -307,15 +357,7 @@ export function useMarketWorkspace() {
 
     marketData.value = result.items
     previousPrices = result.previousPrices
-    updateLastUpdateTime()
     syncLiveState()
-
-    if (compareSymbol.value === result.payload?.symbol) {
-      compareStats.fusedPrice = result.payload.price
-      if (result.payload.timestamp) {
-        compareStats.timestamp = result.payload.timestamp
-      }
-    }
 
     scheduleFlashReset()
   }
@@ -328,9 +370,9 @@ export function useMarketWorkspace() {
 
     const nextSymbols = new Set(userSelectedSymbols.value.map(normalizeSymbol).filter(Boolean))
 
-    Array.from(subscribedSymbols).forEach((symbol) => {
+    Array.from(subscribedSymbols.keys()).forEach((symbol) => {
       if (!nextSymbols.has(symbol)) {
-        unsubscribeFromPriceUpdate(symbol)
+        subscribedSymbols.get(symbol)?.unsubscribe()
         subscribedSymbols.delete(symbol)
       }
     })
@@ -339,7 +381,7 @@ export function useMarketWorkspace() {
       if (!subscribedSymbols.has(symbol)) {
         const subscription = subscribeToPriceUpdate(symbol, handleRealtimePriceUpdate)
         if (subscription) {
-          subscribedSymbols.add(symbol)
+          subscribedSymbols.set(symbol, subscription)
         }
       }
     })
@@ -351,17 +393,13 @@ export function useMarketWorkspace() {
   const handleWebSocketConnect = () => {
     wsConnected.value = true
     syncRealtimeSubscriptions()
-    if (autoRefresh.value) {
-      startAutoRefresh()
-    }
+    startAutoRefresh()
   }
 
   const handleWebSocketDisconnect = () => {
     wsConnected.value = false
     unsubscribeRealtimePrices()
-    if (autoRefresh.value) {
-      startAutoRefresh()
-    }
+    startAutoRefresh()
   }
 
   const loadUserSymbolPreferences = async () => {
@@ -509,7 +547,7 @@ export function useMarketWorkspace() {
       syncRealtimeSubscriptions()
       await refreshData()
       await fetchKlineData()
-      await loadCompareData()
+      await refreshSourceComparison()
     } catch (error) {
       ElMessage.error(error?.response?.data?.message || '保存失败')
     } finally {
@@ -517,17 +555,17 @@ export function useMarketWorkspace() {
     }
   }
 
-  const refreshData = async ({ silent = false } = {}) => {
+  const refreshDataInternal = async ({ silent = false } = {}) => {
+    const requestGeneration = marketRequestGate.begin()
     if (!silent) {
       loading.value = true
     }
-    loadError.value = false
     try {
-      let data = []
+      let data
 
       // 首先尝试从后端获取
       try {
-        const response = await getMarketList()
+        const response = await getMarketList(undefined, { errorFeedback: 'inline' })
         if (Array.isArray(response)) {
           data = response
         } else if (response && typeof response === 'object') {
@@ -539,8 +577,10 @@ export function useMarketWorkspace() {
             data = response.list
           }
         }
+        if (!Array.isArray(data)) throw new Error('市场数据响应格式无效')
       } catch (e) {
         devWarn('后端市场数据获取失败:', e.message)
+        throw e
       }
 
       // 标准化所有数据的symbol并去重
@@ -553,6 +593,21 @@ export function useMarketWorkspace() {
         }
       })
       data = Array.from(symbolMap.values())
+
+      // 请求在途时到达的 WebSocket 行情不能被较早的 HTTP 快照覆盖。
+      data = data.map((item) => {
+        const current = marketData.value.find((row) => row.symbol === item.symbol)
+        const incomingTime = parseDateTime(item.timestamp)?.getTime() ?? 0
+        const currentTime = parseDateTime(current?.timestamp)?.getTime() ?? 0
+        return currentTime > incomingTime
+          ? {
+              ...item,
+              price: current.lastPrice,
+              lastPrice: current.lastPrice,
+              timestamp: current.timestamp
+            }
+          : item
+      })
 
       if (data.length === 0) {
         devWarn('后端暂未返回有效市场价格')
@@ -578,8 +633,11 @@ export function useMarketWorkspace() {
         return {
           ...item,
           lastPrice: currentPrice, // 确保使用 lastPrice 字段
-          change24h: parseFloat(item.change24h || 0),
-          volume24h: parseFloat(item.volume24h || item.volume || 0),
+          change24h: item.change24h == null ? null : Number(item.change24h),
+          volume24h:
+            item.volume24h == null && item.volume == null
+              ? null
+              : Number(item.volume24h ?? item.volume),
           high24h: item.high24h ? parseFloat(item.high24h) : null,
           low24h: item.low24h ? parseFloat(item.low24h) : null,
           priceDirection,
@@ -594,14 +652,18 @@ export function useMarketWorkspace() {
       }, {})
       newData.sort((a, b) => (sortOrder[a.symbol] || 99) - (sortOrder[b.symbol] || 99))
 
+      if (!marketRequestGate.isCurrent(requestGeneration)) return
+      loadError.value = false
+      marketErrorStatus.value = null
       marketData.value = newData
-      updateLastUpdateTime()
       syncLiveState()
 
       scheduleFlashReset()
     } catch (error) {
+      if (!marketRequestGate.isCurrent(requestGeneration)) return
       devError('Failed to fetch market data:', error)
       loadError.value = error.message || '市场数据加载失败'
+      marketErrorStatus.value = error.response?.status ?? null
       syncLiveState()
     } finally {
       if (!silent) {
@@ -610,24 +672,49 @@ export function useMarketWorkspace() {
     }
   }
 
+  const refreshData = (options = {}) => {
+    if (refreshInFlight) return refreshInFlight
+    const request = refreshDataInternal(options)
+    refreshInFlight = request
+      .then(
+        (value) => value,
+        (error) => {
+          throw error
+        }
+      )
+      .finally(() => {
+        refreshInFlight = null
+      })
+    return refreshInFlight
+  }
+
   const unwrapApiData = (response) =>
     response && response.code !== undefined && response.data !== undefined
       ? response.data
       : response
 
-  const loadSourceHealth = async () => {
+  const sourceHealthRequestGate = createLatestRequestGate()
+  const loadSourceHealth = async ({ autoSelect = false } = {}) => {
+    const generation = sourceHealthRequestGate.begin()
+    const requestedSources = normalizedSelectedSources.value
     try {
-      const data = unwrapApiData(await getSourceHealth(normalizedSelectedSources.value)) || {}
+      const data =
+        unwrapApiData(await getSourceHealth(requestedSources, { errorFeedback: 'inline' })) || {}
+      if (disposed || !sourceHealthRequestGate.isCurrent(generation)) return
       const connected = Array.isArray(data.connectedSources)
         ? data.connectedSources.map((source) => String(source).toLowerCase())
         : []
       sourceHealth.status = data.status || 'STARTING'
+      sourceHealth.error = ''
       sourceHealth.selectedSourceCoverage = Number(
         data.selectedSourceCoverage ?? data.sourceCoverage ?? 0
       )
       sourceHealth.connectedSources = connected
-      sourceHealth.connectivity = data.selectedSourceConnectivity || {}
-      if (!userTouchedSources.value && connected.length > 0) {
+      sourceHealth.connectivity =
+        data.available === false || data.status === 'UNKNOWN'
+          ? {}
+          : data.selectedSourceConnectivity || {}
+      if (autoSelect && !userTouchedSources.value && connected.length > 0) {
         sourceAutoSelecting.value = true
         selectedSources.value = connected.filter((source) => sourceOptions.includes(source))
         setTimeout(() => {
@@ -635,53 +722,74 @@ export function useMarketWorkspace() {
         }, 0)
       }
     } catch (error) {
+      if (disposed || !sourceHealthRequestGate.isCurrent(generation)) return
       devWarn('多源连通性获取失败:', error)
       sourceHealth.status = 'UNKNOWN'
+      sourceHealth.error = '来源连通状态获取失败，请刷新重试'
       sourceHealth.selectedSourceCoverage = 0
       sourceHealth.connectedSources = []
       sourceHealth.connectivity = {}
     }
   }
 
-  const loadCompareData = async () => {
-    compareLoading.value = true
-    try {
-      const symbol = compareSymbol.value
-      const sources = normalizedSelectedSources.value
-      const [fusedResp, spreadResp] = await Promise.all([
-        getMarketPrice(symbol, 'fused', sources),
-        getMarketSpread(symbol, sources)
-      ])
-      const fusedData = unwrapApiData(fusedResp) || {}
-      const spreadData = unwrapApiData(spreadResp) || {}
+  // 健康证据和价格快照独立刷新，单个接口失败不能阻止另一个结果恢复。
+  let comparisonRefreshInFlight = null
+  const refreshSourceComparison = () => {
+    const key = JSON.stringify([compareSymbol.value, normalizedSelectedSources.value])
+    if (comparisonRefreshInFlight?.key === key) return comparisonRefreshInFlight.promise
+    const entry = { key, promise: null }
+    // 同查询慢请求复用；新查询仍由各自的代次门闩拒绝旧响应。
+    entry.promise = Promise.all([loadSourceHealth(), loadCompareData()]).finally(() => {
+      if (comparisonRefreshInFlight === entry) comparisonRefreshInFlight = null
+    })
+    comparisonRefreshInFlight = entry
+    return entry.promise
+  }
+  const refreshWorkspace = (options = {}) =>
+    Promise.all([refreshData(options), refreshSourceComparison()])
 
-      const fusedPrice = Number(fusedData?.price || 0)
-      const sourcePrices = fusedData?.sourcePrices || spreadData?.sourcePrices || {}
+  const compareRequestGate = createLatestRequestGate()
+  let compareQueryKey = null
+  const loadCompareData = async () => {
+    const generation = compareRequestGate.begin()
+    const symbol = compareSymbol.value
+    const sources = normalizedSelectedSources.value
+    const queryKey = JSON.stringify([symbol, sources])
+    // 只保留同一查询的快照；切换范围立即隐藏旧行，不能借刷新复用跨查询数据。
+    if (compareQueryKey !== queryKey) compareRows.value = []
+    compareQueryKey = queryKey
+    compareLoading.value = true
+    compareError.value = ''
+    try {
+      const fusedResp = await getMarketPrice(symbol, 'fused', sources, { errorFeedback: 'inline' })
+      if (disposed || !compareRequestGate.isCurrent(generation)) return
+      const fusedData = unwrapApiData(fusedResp) || {}
+
+      const fusedPrice = parseFiniteNumber(fusedData?.price)
+      const sourcePrices = fusedData?.sourcePrices || {}
       const sourceWeights = fusedData?.sourceWeights || {}
-      const confidence = Number(fusedData?.confidence || 0)
-      const spread = Number(spreadData?.spread || 0)
-      const spreadPercent = Number(spreadData?.spreadPercent || 0)
+      const confidence = parseFiniteNumber(fusedData?.confidence)
+      // 价差与逐源报价共用同一快照，避免并发请求跨越一次行情更新。
+      const prices = sources
+        .map((source) => Number(sourcePrices[source]))
+        .filter((price) => Number.isFinite(price) && price > 0)
+      const spread = prices.length >= 2 ? Math.max(...prices) - Math.min(...prices) : null
+      const spreadPercent = spread === null ? null : (spread / Math.min(...prices)) * 100
 
       compareStats.fusedPrice = fusedPrice > 0 ? fusedPrice : null
+      compareStats.quoteOrigin = fusedData?.quoteOrigin || 'UNKNOWN'
       compareStats.spread = spread
       compareStats.spreadPercent = spreadPercent
       compareStats.confidence = confidence
-      compareStats.timestamp = fusedData?.timestamp || spreadData?.timestamp || ''
-      compareStats.sourceCoverage = Number(
-        fusedData?.sourceCoverage ?? spreadData?.sourceCoverage ?? 0
-      )
-      compareStats.selectedSourceCount = Number(
-        fusedData?.selectedSourceCount ?? spreadData?.selectedSourceCount ?? sources.length
-      )
-      compareStats.connectedSourceCount = Number(
-        fusedData?.connectedSourceCount ?? spreadData?.connectedSourceCount ?? 0
-      )
+      compareStats.timestamp = fusedData?.timestamp || ''
+      compareStats.sourceCoverage = parseFiniteNumber(fusedData?.sourceCoverage)
+      compareStats.selectedSourceCount = Number(fusedData?.selectedSourceCount ?? sources.length)
+      compareStats.connectedSourceCount = parseFiniteNumber(fusedData?.connectedSourceCount)
 
       compareRows.value = sources.map((source) => {
-        const price = Number(sourcePrices?.[source] || 0)
-        const weight = Number(sourceWeights?.[source] || 0)
+        const price = parseFiniteNumber(sourcePrices?.[source])
+        const weight = parseFiniteNumber(sourceWeights?.[source])
         const available = price > 0
-        const healthDetail = sourceHealth.connectivity?.[source] || {}
         const diff = fusedPrice > 0 && available ? price - fusedPrice : null
         const diffPct = fusedPrice > 0 && available ? (diff / fusedPrice) * 100 : null
         return {
@@ -689,20 +797,18 @@ export function useMarketWorkspace() {
           sourceLabel: source.toUpperCase(),
           price: available ? price : null,
           weight: Number.isFinite(weight) ? weight : null,
+          rollingTrust: fusedData?.sourceRollingTrust?.[source],
           diff,
           diffPct,
-          available,
-          connected: Boolean(
-            healthDetail.connected ?? sourceHealth.connectedSources.includes(source)
-          ),
-          activeSymbols: Number(healthDetail.activeSymbols || 0),
-          stale: Boolean(healthDetail.stale),
-          lastSeenAgeMs: Number(healthDetail.lastSeenAgeMs ?? -1)
+          available
         }
       })
     } catch (error) {
+      if (disposed || !compareRequestGate.isCurrent(generation)) return
       devWarn('多源对比数据获取失败:', error)
+      compareError.value = error?.message || '多源对比数据暂不可用'
       compareStats.fusedPrice = null
+      compareStats.quoteOrigin = 'UNKNOWN'
       compareStats.spread = null
       compareStats.spreadPercent = null
       compareStats.confidence = null
@@ -712,7 +818,7 @@ export function useMarketWorkspace() {
       compareStats.connectedSourceCount = 0
       compareRows.value = []
     } finally {
-      compareLoading.value = false
+      if (compareRequestGate.isCurrent(generation)) compareLoading.value = false
     }
   }
 
@@ -722,20 +828,13 @@ export function useMarketWorkspace() {
     fundingLoading.value = true
     fundingError.value = ''
     try {
-      const response = await getFundingRateHistory(requestedSymbol)
+      const payload = await getFundingRateHistory(requestedSymbol, {}, { errorFeedback: 'inline' })
       if (!fundingRequestGate.isCurrent(requestGeneration)) return
-      const payload = response?.data ?? response
-      if (!payload || typeof payload !== 'object') {
-        throw new Error('资金费率响应格式无效')
-      }
-      const rows = Array.isArray(payload.history) ? payload.history : []
-      fundingLatest.value =
-        payload.latest && typeof payload.latest === 'object' ? payload.latest : null
+      const rows = payload.history
+      fundingLatest.value = payload.latest
       fundingHistory.value = rows
-      fundingCount.value = Number.isFinite(Number(payload.count))
-        ? Number(payload.count)
-        : rows.length
-      fundingProvenance.value = payload.provenance === 'OBSERVED' ? 'OBSERVED' : 'NO_SAMPLE'
+      fundingCount.value = payload.count
+      fundingProvenance.value = payload.provenance
       if (fundingProvenance.value !== 'OBSERVED') {
         fundingLatest.value = null
       }
@@ -755,7 +854,25 @@ export function useMarketWorkspace() {
   }
 
   const fetchKlineData = async () => {
+    const generation = klineRequestGate.begin()
+    const symbol = currentSymbol.value
+    const interval = klineInterval.value
+    const focus = klineFocusWindow(historicalAt.value, interval)
     klineLoading.value = true
+    // 查询上下文变更后不能继续显示上一交易对/周期的蜡烛和信号摘要。
+    klineSnapshot.value = { times: [], openTimes: [], candlesticks: [] }
+    for (const axis of klineChartOption.value.xAxis) axis.data = []
+    for (const series of klineChartOption.value.series) {
+      series.data = []
+      series.markPoint = { data: [] }
+      series.markLine = { data: [] }
+    }
+    klineChartOption.value.title.text = `${symbol} K线图（加载中）`
+    klineChartOption.value = {
+      ...klineChartOption.value,
+      series: [...klineChartOption.value.series]
+    }
+    klineFocusStatus.value = focus ? `正在加载历史窗口：${formatDateTime(focus.timestamp)}` : ''
     try {
       let klineList = []
 
@@ -767,13 +884,21 @@ export function useMarketWorkspace() {
       // ① response.data.data        ← 当前统一 API 正解
       // ② response.data 是 array    ← 旧版/某些 v1 接口
       // ③ response 本身是 array     ← 极端兼容情况
-      try {
-        const response = await getMarketKline(
-          currentSymbol.value,
-          klineInterval.value,
-          'fused',
-          100
-        )
+      if (focus) {
+        const response = await getKlineData(symbol, interval, {
+          startTime: focus.startTime,
+          endTime: focus.endTime,
+          limit: focus.limit
+        })
+        if (!klineRequestGate.isCurrent(generation)) return
+        if (response.status === 'UNAVAILABLE')
+          throw new Error(response.errorCode || '历史 K 线不可用')
+        klineList = response.data
+      } else {
+        const response = await getMarketKline(symbol, interval, 'fused', 100, {
+          errorFeedback: 'inline'
+        })
+        if (!klineRequestGate.isCurrent(generation)) return
         const inner = response?.data
         if (inner && Array.isArray(inner.data)) {
           klineList = inner.data
@@ -782,8 +907,6 @@ export function useMarketWorkspace() {
         } else if (Array.isArray(response)) {
           klineList = response
         }
-      } catch (e) {
-        devWarn('后端K线数据获取失败:', e.message)
       }
 
       if (klineList.length === 0) {
@@ -848,10 +971,20 @@ export function useMarketWorkspace() {
           openTimes: sortedData.map((item) => parseDateTime(item.openTime)?.getTime() || 0),
           candlesticks: candlestickData
         }
+        const index = focusedCandleIndex(sortedData, focus)
+        klineSnapshot.value.focusIndex = index
+        if (focus) {
+          klineFocusStatus.value =
+            index >= 0
+              ? `历史窗口 · 已定位 ${formatDateTime(focus.timestamp)}（本地）`
+              : `历史窗口 · 目标 ${formatDateTime(focus.timestamp)} 无对应 K 线`
+        }
         klineOverlays.applyAndForward()
 
         devLog(`K线图更新成功: ${candlestickData.length}根K线`)
       } else {
+        if (focus)
+          klineFocusStatus.value = `历史窗口暂无数据：${formatDateTime(focus.timestamp)}（本地）`
         devWarn(`${currentSymbol.value} 暂无K线数据，等待Flink作业生成数据...`)
         // 显示空状态提示
         klineChartOption.value.xAxis[0].data = []
@@ -863,6 +996,8 @@ export function useMarketWorkspace() {
         klineOverlays.applyAndForward()
       }
     } catch (error) {
+      if (!klineRequestGate.isCurrent(generation)) return
+      klineFocusStatus.value = focus ? '历史窗口加载失败，请重试或返回最新行情' : 'K 线加载失败'
       devError('Failed to fetch kline data:', error)
       // 显示错误状态
       klineChartOption.value.xAxis[0].data = []
@@ -873,7 +1008,7 @@ export function useMarketWorkspace() {
       klineSnapshot.value = { times: [], openTimes: [], candlesticks: [] }
       klineOverlays.applyAndForward()
     } finally {
-      klineLoading.value = false
+      if (klineRequestGate.isCurrent(generation)) klineLoading.value = false
     }
   }
 
@@ -896,8 +1031,18 @@ export function useMarketWorkspace() {
       if (!Array.isArray(series) || series.length === 0) return
       const candlestickSeries = series[0]
       if (!candlestickSeries) return
-      candlestickSeries.markPoint = overlay.markPoint
-      candlestickSeries.markLine = overlay.markLine
+      // 实时支撑位不叠加到历史窗口；只保留本次历史目标的定位线。
+      candlestickSeries.markPoint = historicalAt.value ? { data: [] } : overlay.markPoint
+      const focusIndex = klineSnapshot.value.focusIndex ?? -1
+      candlestickSeries.markLine = historicalAt.value
+        ? {
+            symbol: ['none', 'none'],
+            data:
+              focusIndex >= 0
+                ? [{ xAxis: focusIndex, name: '目标时刻', label: { formatter: '目标时刻' } }]
+                : []
+          }
+        : overlay.markLine
       // 触发 vue-echarts 重新渲染（直接替换 series 数组引用）
       klineChartOption.value = {
         ...klineChartOption.value,
@@ -939,7 +1084,7 @@ export function useMarketWorkspace() {
     klineOverlays.applyAndForward()
   })
 
-  watch([currentSymbol, klineInterval], ([symbol], [previousSymbol]) => {
+  watch([currentSymbol, klineInterval, historicalAt], ([symbol], [previousSymbol]) => {
     fetchKlineData()
     if (symbol !== previousSymbol) {
       loadFundingRateHistory()
@@ -949,7 +1094,7 @@ export function useMarketWorkspace() {
   })
 
   watch(compareSymbol, () => {
-    loadCompareData()
+    refreshSourceComparison()
   })
 
   watch(
@@ -958,8 +1103,7 @@ export function useMarketWorkspace() {
       if (!sourceAutoSelecting.value) {
         userTouchedSources.value = true
       }
-      await loadSourceHealth()
-      await loadCompareData()
+      await refreshSourceComparison()
     }
   )
 
@@ -968,11 +1112,13 @@ export function useMarketWorkspace() {
     () => userSelectedSymbols.value && userSelectedSymbols.value.length,
     () => {
       syncRealtimeSubscriptions()
-      if (autoRefresh.value) {
-        startAutoRefresh()
-      }
+      startAutoRefresh()
     }
   )
+
+  watch(refreshPlan, () => {
+    startAutoRefresh()
+  })
 
   // 从告警跳转：?symbol=&at=&alertId= → 预选交易对并提示告警时刻。
   // 必须在 loadUserSymbolPreferences() 之后调用——后者会把不在自选列表里的当前symbol重置掉。
@@ -985,29 +1131,32 @@ export function useMarketWorkspace() {
       }
       currentSymbol.value = qSymbol
     }
-    const rawAt = route?.query?.at
-    if (rawAt) {
-      const ts = Number(rawAt)
-      if (!Number.isNaN(ts) && ts > 0) {
-        ElMessage.info(
-          `已定位 ${qSymbol || currentSymbol.value} 在 ${formatDateTime(new Date(ts), { showDate: true, showSeconds: true })} 的告警时刻`
-        )
-      }
-    }
+    historicalAt.value = klineFocusWindow(route?.query?.at, klineInterval.value)?.timestamp ?? null
   }
 
+  watch(
+    () => [route?.query?.symbol, route?.query?.at],
+    () => {
+      if (!initialLoading.value) applyRouteFocus()
+    }
+  )
+
   onMounted(async () => {
+    if (pageRefresh) pageRefresh.value = refreshWorkspace
     try {
       onWebSocketEvent('connect', handleWebSocketConnect)
       onWebSocketEvent('disconnect', handleWebSocketDisconnect)
       wsConnected.value = getConnectionStatus()
       await Promise.all([loadUserSymbolPreferences(), loadSupportedQuoteCurrencies()])
+      if (disposed) return
       applyRouteFocus()
-      await loadSourceHealth()
+      await loadSourceHealth({ autoSelect: true })
+      if (disposed) return
       await refreshData()
+      if (disposed) return
       fetchKlineData()
       loadFundingRateHistory()
-      loadCompareData()
+      refreshSourceComparison()
       // 初始挂载时同步拉一次 overlay 数据
       klineOverlays.fetchOverlays()
       syncRealtimeSubscriptions()
@@ -1021,6 +1170,12 @@ export function useMarketWorkspace() {
   })
 
   onUnmounted(() => {
+    disposed = true
+    klineRequestGate.invalidate()
+    marketRequestGate.invalidate()
+    compareRequestGate.invalidate()
+    sourceHealthRequestGate.invalidate()
+    if (pageRefresh?.value === refreshWorkspace) pageRefresh.value = null
     fundingRequestGate.invalidate()
     offWebSocketEvent('connect', handleWebSocketConnect)
     offWebSocketEvent('disconnect', handleWebSocketDisconnect)
@@ -1033,33 +1188,32 @@ export function useMarketWorkspace() {
     isLive,
     wsConnected,
     wsReconnecting,
-    lastUpdateTime,
     refreshPlan,
-    refreshCountdown,
-    autoRefresh,
     loading,
-    toggleAutoRefresh,
     refreshData,
     marketData,
     upCount,
     downCount,
-    totalVolume,
     compareSymbol,
     selectedSources,
     sourceOptions,
     sourceHealth,
     compareSymbolOptions,
     compareLoading,
+    compareError,
+    compareDataState,
     compareStats,
     compareRows,
     compareDisplayTimestamp,
     loadCompareData,
+    refreshSourceComparison,
     searchKeyword,
     sortBy,
     openPreferenceDialog,
     filteredMarketData,
     initialLoading,
     loadError,
+    marketDataState,
     visibleCardCount,
     showMoreCards,
     viewDetail,
@@ -1067,12 +1221,17 @@ export function useMarketWorkspace() {
     klineInterval,
     klineLoading,
     klineChartOption,
+    historicalAt,
+    klineFocusStatus,
+    returnToLatest,
+    fetchKlineData,
     fundingLoading,
     fundingLatest,
     fundingHistory,
     fundingCount,
     fundingProvenance,
     fundingError,
+    fundingDataState,
     loadFundingRateHistory,
     preferenceDialogVisible,
     maxSelectable,

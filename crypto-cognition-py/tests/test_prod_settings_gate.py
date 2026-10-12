@@ -17,6 +17,7 @@ REQUIRED_PROD_ENV = {
     "COGNITION_LLM_PRIMARY_MODEL": "prod-model",
     "COGNITION_LLM_PRIMARY_KEY": "prod-api-key",
     "COGNITION_PRINCIPAL_SIGNING_SECRET": PRINCIPAL_ACTIVE,
+    "PG_SSLMODE": "require",
 }
 
 
@@ -54,6 +55,7 @@ def test_prod_settings_accepts_documented_llm_aliases(monkeypatch):
     monkeypatch.setenv("LLM_PRIMARY_MODEL", "prod-model")
     monkeypatch.setenv("LLM_PRIMARY_API_KEY", "prod-api-key")
     monkeypatch.setenv("COGNITION_PRINCIPAL_SIGNING_SECRET", PRINCIPAL_ACTIVE)
+    monkeypatch.setenv("PG_SSLMODE", "require")
     get_settings.cache_clear()
 
     settings = get_settings()
@@ -72,6 +74,7 @@ def test_prod_settings_accepts_documented_sidecar_token_alias(monkeypatch):
     monkeypatch.setenv("COGNITION_LLM_PRIMARY_MODEL", "prod-model")
     monkeypatch.setenv("COGNITION_LLM_PRIMARY_KEY", "prod-api-key")
     monkeypatch.setenv("COGNITION_PRINCIPAL_SIGNING_SECRET", PRINCIPAL_ACTIVE)
+    monkeypatch.setenv("PG_SSLMODE", "require")
     get_settings.cache_clear()
 
     settings = get_settings()
@@ -221,6 +224,7 @@ def test_prod_settings_rejects_local_placeholder_values_from_documented_aliases(
     monkeypatch.setenv("LLM_PRIMARY_MODEL", "local-placeholder")
     monkeypatch.setenv("LLM_PRIMARY_API_KEY", "prod-api-key")
     monkeypatch.setenv("COGNITION_PRINCIPAL_SIGNING_SECRET", PRINCIPAL_ACTIVE)
+    monkeypatch.setenv("PG_SSLMODE", "require")
     get_settings.cache_clear()
 
     with pytest.raises(RuntimeError, match="LLM_PRIMARY_MODEL"):

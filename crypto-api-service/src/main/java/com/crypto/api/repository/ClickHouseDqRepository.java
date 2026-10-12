@@ -217,7 +217,7 @@ class ClickHouseDqRepository {
         StringBuilder sql = new StringBuilder(
                 "SELECT event_id, timestamp AS event_time, symbol, suspect_source AS source, " +
                 "source_median, consensus_median, deviation, stddev, deviation_sigma " +
-                "FROM ads_dq_suspect_events WHERE timestamp >= toDateTime(?) " +
+                "FROM ads_dq_suspect_events FINAL WHERE timestamp >= toDateTime(?) " +
                 "AND deviation_sigma >= ? ");
         List<Object> params = new ArrayList<>();
         params.add(toClickHouseDateTime(cutoff));
@@ -255,7 +255,7 @@ class ClickHouseDqRepository {
                 "max(deviation_sigma) AS max_deviation_sigma, " +
                 "avg(deviation_sigma) AS avg_deviation_sigma, " +
                 "max(timestamp) AS latest_event_at " +
-                "FROM ads_dq_suspect_events WHERE timestamp >= toDateTime(?) " +
+                "FROM ads_dq_suspect_events FINAL WHERE timestamp >= toDateTime(?) " +
                 "AND deviation_sigma >= ? ");
         List<Object> params = new ArrayList<>();
         params.add(toClickHouseDateTime(cutoff));
@@ -292,7 +292,7 @@ class ClickHouseDqRepository {
                 "max(deviation_sigma) AS max_deviation_sigma, " +
                 "avg(deviation_sigma) AS avg_deviation_sigma, " +
                 "max(timestamp) AS latest_event_at " +
-                "FROM ads_dq_suspect_events WHERE timestamp >= toDateTime(?) " +
+                "FROM ads_dq_suspect_events FINAL WHERE timestamp >= toDateTime(?) " +
                 "AND deviation_sigma >= ? ");
         List<Object> params = new ArrayList<>();
         params.add(toClickHouseDateTime(cutoff));

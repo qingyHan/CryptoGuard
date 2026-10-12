@@ -124,14 +124,14 @@ public class CepRuleDryRunService {
             List<SimKline> klines = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
                 SimKline k = new SimKline();
                 k.setSymbol(rs.getString("symbol"));
-                k.setOpenTime(rs.getTimestamp("open_time").toLocalDateTime());
+                k.setOpenTime(com.crypto.common.utils.DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("open_time")));
                 k.setOpen(rs.getBigDecimal("open"));
                 k.setHigh(rs.getBigDecimal("high"));
                 k.setLow(rs.getBigDecimal("low"));
                 k.setClose(rs.getBigDecimal("close"));
                 k.setVolume(rs.getBigDecimal("volume"));
                 return k;
-            }, symbol, Timestamp.valueOf(startTime), Timestamp.valueOf(endTime));
+            }, symbol, DateTimeUtil.toUtcTimestamp(startTime), DateTimeUtil.toUtcTimestamp(endTime));
 
             log.info("ClickHouse 历史数据加载完毕，共 {} 条 K 线。", klines.size());
 

@@ -43,14 +43,16 @@ class CounterfactualReplayServiceTest {
                 contains("dwd_onchain_transfer_norm"),
                 MockitoGenericSupport.<Double>anyRowMapper(),
                 eq("mock-tx-hash-123"),
-                eq("BTCUSDT")
+                eq("BTC-USDT"),
+                any(),
+                any()
         )).thenReturn(List.of(12000000.0));
 
         // 2. 模拟 K 线历史数据；生产路径不允许无数据时生成 mock 走势
         when(clickHouseJdbcTemplate.query(
                 contains("dws_kline_1m"),
                 MockitoGenericSupport.<RawPointProjection>anyRowMapper(),
-                eq("BTCUSDT"),
+                eq("BTC-USDT"),
                 any(),
                 any()
         )).thenAnswer(invocation -> {
@@ -59,7 +61,9 @@ class CounterfactualReplayServiceTest {
             LocalDateTime start = LocalDateTime.parse("2026-05-21 12:00:00", DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
             for (int i = 0; i <= 60; i++) {
                 java.sql.ResultSet rs = Mockito.mock(java.sql.ResultSet.class);
-                when(rs.getTimestamp("open_time")).thenReturn(java.sql.Timestamp.valueOf(start.plusMinutes(i)));
+                when(rs.getTimestamp("open_time")).thenReturn(
+                        java.sql.Timestamp.from(com.crypto.common.utils.DateTimeUtil
+                                .utcDateTimeToInstant(start.plusMinutes(i))));
                 when(rs.getDouble("close")).thenReturn(60000.0 + i * 10.0);
                 when(rs.getDouble("volume")).thenReturn(10.0 + i);
                 rows.add(mapper.mapRow(rs, i));
@@ -75,7 +79,7 @@ class CounterfactualReplayServiceTest {
         );
 
         assertNotNull(result);
-        assertEquals("BTCUSDT", result.getSymbol());
+        assertEquals("BTC-USDT", result.getSymbol());
         assertEquals(12000000.0, result.getExcludedVolumeUsd());
         assertEquals("mock-tx-hash-123", result.getExcludedTxHash());
         assertEquals("OBSERVED_INPUT_WITH_SYNTHETIC_SCENARIO", result.getProvenance());
@@ -136,7 +140,9 @@ class CounterfactualReplayServiceTest {
                 contains("dwd_onchain_transfer_norm"),
                 MockitoGenericSupport.<Double>anyRowMapper(),
                 eq("missing-hash"),
-                eq("BTCUSDT"))).thenReturn(List.of());
+                eq("BTC-USDT"),
+                any(),
+                any())).thenReturn(List.of());
 
         RuntimeException error = assertThrows(RuntimeException.class, () -> replayService.replay(
                 "BTCUSDT", "2026-05-21 12:30:00", "missing-hash"));

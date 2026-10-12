@@ -1,5 +1,7 @@
 <template>
   <LoadErrorPlaceholder
+    :data-state="dataState"
+    warning-text="行情列表同步失败，现有行情尚未完成重新核验。"
     :loading="loading"
     :error="error"
     :empty="!loading && !error && items.length === 0"
@@ -14,10 +16,7 @@
         <el-col v-for="item in visible" :key="item.symbol" :xs="24" :sm="12" :md="8" :lg="6">
           <div
             class="market-card"
-            :class="[
-              changeDir(item) === 'up' ? 'up-border' : 'down-border',
-              { 'price-flash': item.priceFlash }
-            ]"
+            :class="[`${changeDir(item)}-border`, { 'price-flash': item.priceFlash }]"
           >
             <div class="card-top">
               <div class="symbol-name">
@@ -27,7 +26,13 @@
                 {{ item.symbol }}
               </div>
               <el-tag
-                :type="changeDir(item) === 'up' ? 'success' : 'danger'"
+                :type="
+                  changeDir(item) === 'up'
+                    ? 'success'
+                    : changeDir(item) === 'down'
+                      ? 'danger'
+                      : 'info'
+                "
                 size="small"
                 effect="dark"
               >
@@ -37,7 +42,8 @@
 
             <div class="price-section">
               <div class="current-price" :class="item.priceDirection">
-                $ {{ formatPrice(item.lastPrice) }}
+                {{ formatPrice(item.lastPrice, 2, 8) }}
+                <small class="price-unit">{{ quoteAsset(item) }}</small>
                 <span v-if="item.priceDirection === 'up'" class="price-arrow up">
                   <el-icon><Top /></el-icon>
                 </span>
@@ -46,7 +52,7 @@
                 </span>
               </div>
               <div class="price-change" :class="changeDir(item)">
-                {{ changeDir(item) === 'up' ? '↑' : '↓' }}
+                {{ changeDir(item) === 'up' ? '↑' : changeDir(item) === 'down' ? '↓' : '' }}
                 {{ changeText(item) }}
               </div>
             </div>
@@ -65,40 +71,13 @@
                 }}</span>
               </div>
               <div class="stat-item">
-                <span class="stat-label">24H交易量</span>
+                <span class="stat-label">24H交易量 ({{ item.symbol.split('-')[0] }})</span>
                 <span class="stat-value">{{ formatVolume(item.volume24h) }}</span>
               </div>
               <div class="stat-item">
-                <span class="stat-label">成交额</span>
-                <span class="stat-value">{{
-                  formatVolume((item.volume24h || 0) * (item.lastPrice || 0))
-                }}</span>
+                <span class="stat-label">24H成交额 ({{ quoteAsset(item) }})</span>
+                <span class="stat-value">{{ formatVolume(item.quoteVolume24h) }}</span>
               </div>
-            </div>
-
-            <!-- 迷你行情波形只表达真实 24h open/high/low/last，不添加虚构数据或装饰动效。 -->
-            <div class="mini-chart" :class="changeDir(item)">
-              <svg
-                viewBox="0 0 200 40"
-                preserveAspectRatio="none"
-                class="spark-svg"
-                aria-hidden="true"
-              >
-                <path
-                  class="spark-line"
-                  :d="sparkLinePath(item)"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linejoin="round"
-                  stroke-linecap="round"
-                />
-              </svg>
-              <span
-                v-if="hasSpark(item)"
-                class="spark-dot"
-                :style="{ top: endpointTop(item) }"
-              ></span>
             </div>
 
             <button
@@ -130,6 +109,7 @@ import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 
 const props = defineProps({
   items: { type: Array, default: () => [] },
+  dataState: { type: Object, default: null },
   loading: { type: Boolean, default: false },
   error: { type: [Boolean, String], default: false },
   visibleCount: { type: Number, default: 20 }
@@ -137,90 +117,20 @@ const props = defineProps({
 
 const emit = defineEmits(['retry', 'view-detail', 'load-more'])
 
-const visible = computed(() => props.items.slice(0, props.visibleCount))
-const hasMore = computed(() => props.items.length > props.visibleCount)
+const safeItems = computed(() => (Array.isArray(props.items) ? props.items : []))
+const visible = computed(() => safeItems.value.slice(0, props.visibleCount))
+const hasMore = computed(() => safeItems.value.length > props.visibleCount)
 
-const changeDir = (item) => ((item.change24h || 0) >= 0 ? 'up' : 'down')
+const quoteAsset = (item) => item.symbol.split('-').at(-1)
+const changeDir = (item) =>
+  !Number.isFinite(item.change24h) || item.change24h === 0
+    ? 'flat'
+    : item.change24h > 0
+      ? 'up'
+      : 'down'
 const changeText = (item) => {
-  const v = item.change24h || 0
-  return (v >= 0 ? '+' : '') + v.toFixed(2) + '%'
-}
-
-/**
- * 用 24h 的 open/high/low/last 四个真实点合成一条简明趋势线。
- * 没有任何随机/装饰元素；同 item 始终渲染同样的曲线（无 jitter）。
- *
- * 坐标系：viewBox=200×32, padding 上下各 4px
- * - x 等距 5 点：0, 50, 100, 150, 200
- * - y 在 [4,28] 线性映射 [max, min]，确保最高点在顶、最低点在底
- * - 起点 open，第 2 点 high*0.6+open*0.4（视觉上升再走 high），第 3 点 high，
- * 第 4 点 low（必经验底），第 5 点 last（收盘）
- * - 数据缺失时返回单条水平基线（避免假动画）
- */
-function _samplePoints(item) {
-  const open = Number(item.open24h ?? item.lastPrice)
-  const high = Number(item.high24h ?? item.lastPrice)
-  const low = Number(item.low24h ?? item.lastPrice)
-  const last = Number(item.lastPrice ?? open)
-  if (![open, high, low, last].every(Number.isFinite)) return null
-  if (high === low) return null
-  return [open, (open + high) / 2, high, low, last]
-}
-
-// viewBox 0..200 × 0..40，曲线在 y[6,34] 区间，末端留白便于脉冲点显示
-const X_COORDS = [4, 52, 100, 148, 196]
-const Y_TOP = 6
-const Y_BOTTOM = 34
-
-function _coords(points) {
-  const max = Math.max(...points)
-  const min = Math.min(...points)
-  const range = max - min || 1
-  return points.map((p, i) => ({
-    x: X_COORDS[i],
-    y: Y_TOP + (1 - (p - min) / range) * (Y_BOTTOM - Y_TOP)
-  }))
-}
-
-// Catmull-Rom → 三次贝塞尔，得到平滑样条（替代生硬折线）
-function _smoothLine(pts) {
-  let d = `M${pts[0].x},${pts[0].y.toFixed(2)}`
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[i - 1] || pts[i]
-    const p1 = pts[i]
-    const p2 = pts[i + 1]
-    const p3 = pts[i + 2] || p2
-    const c1x = p1.x + (p2.x - p0.x) / 6
-    const c1y = p1.y + (p2.y - p0.y) / 6
-    const c2x = p2.x - (p3.x - p1.x) / 6
-    const c2y = p2.y - (p3.y - p1.y) / 6
-    d += ` C${c1x.toFixed(2)},${c1y.toFixed(2)} ${c2x.toFixed(2)},${c2y.toFixed(2)} ${p2.x},${p2.y.toFixed(2)}`
-  }
-  return d
-}
-
-function _toPath(points) {
-  if (!points) {
-    return 'M4,20 L196,20'
-  }
-  const pts = _coords(points)
-  return _smoothLine(pts)
-}
-
-function hasSpark(item) {
-  return _samplePoints(item) != null
-}
-
-function sparkLinePath(item) {
-  return _toPath(_samplePoints(item))
-}
-
-// 末端"最新价"脉冲点的垂直位置（百分比），与曲线收盘点对齐
-function endpointTop(item) {
-  const points = _samplePoints(item)
-  if (!points) return '50%'
-  const last = _coords(points)[points.length - 1]
-  return `${((last.y / 40) * 100).toFixed(1)}%`
+  const value = item.change24h
+  return Number.isFinite(value) ? (value > 0 ? '+' : '') + value.toFixed(2) + '%' : '--'
 }
 </script>
 
@@ -407,61 +317,21 @@ function endpointTop(item) {
   color: var(--color-text-primary);
 }
 
-/* ---- 迷你行情波形（真实 4 点 → 平滑样条）---- */
-.mini-chart {
-  height: 44px;
-  margin-bottom: 10px;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  position: relative;
-  background: var(--color-bg-hover);
+.price-unit {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  font-weight: normal;
 }
-.mini-chart.up {
-  color: var(--color-up);
+.market-card.flat-border {
+  border-left-color: var(--color-text-tertiary);
 }
-.mini-chart.down {
-  color: var(--color-down);
+.price-change.flat {
+  color: var(--color-text-secondary);
 }
 
-.spark-svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-/* 曲线入场只用于显示路径，不制造额外行情变化。 */
-.spark-line {
-  stroke-dasharray: 320;
-  stroke-dashoffset: 320;
-  animation: sparkDraw var(--duration-line-draw) var(--ease-out) forwards;
-}
-
-/* 末端点标记最新价位置。 */
-.spark-dot {
-  position: absolute;
-  right: 4px;
-  width: 7px;
-  height: 7px;
-  margin-top: -3.5px;
-  border-radius: 50%;
-  pointer-events: none;
-  background: currentColor;
-}
-
-@keyframes sparkDraw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .market-card.price-flash {
     animation: none;
-  }
-
-  .spark-line {
-    animation: none;
-    stroke-dashoffset: 0;
   }
 }
 

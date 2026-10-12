@@ -30,6 +30,8 @@ public class TradeEvent implements Serializable {
 
     private static final long serialVersionUID = 1L;
     public static final String SCHEMA_ID = "trade-event";
+    private static final long MIN_SUPPORTED_EPOCH_MS = 946684800000L;
+    private static final long MAX_SUPPORTED_EPOCH_MS = 32503680000000L;
 
     /** 唯一成交契约标识；实时 Kafka、DWD 与湖仓归档使用同一个值。 */
     @JsonProperty("sv")
@@ -74,6 +76,10 @@ public class TradeEvent implements Serializable {
      */
     @JsonProperty("t")
     private Long tradeId;
+
+    /** 交易所原始成交 ID；保留非数字 ID，避免为适配 long 而产生内容键碰撞。 */
+    @JsonProperty("tid")
+    private String sourceTradeId;
 
     /**
      * 成交价格
@@ -189,6 +195,9 @@ public class TradeEvent implements Serializable {
         if (event.getTradeId() != null) {
             identity = String.join("|", "source-id", exchange, originalSymbol,
                     event.getTradeId().toString());
+        } else if (event.getSourceTradeId() != null && !event.getSourceTradeId().isBlank()) {
+            identity = String.join("|", "source-id", exchange, originalSymbol,
+                    event.getSourceTradeId().trim());
         } else {
             Long sourceTimestamp = event.getTradeTime() != null ? event.getTradeTime() : event.getEventTime();
             identity = String.join("|",
@@ -247,13 +256,19 @@ public class TradeEvent implements Serializable {
      * @return true-有效, false-无效
      */
     public boolean isValid() {
-        return symbol != null && !symbol.isBlank() // 交易对不能为空
+        return sourceExchange != null && !sourceExchange.isBlank() // 来源交易所不能为空
+                && sourceSymbol != null && !sourceSymbol.isBlank() // 来源交易对不能为空
+                && symbol != null && !symbol.isBlank() // 标准交易对不能为空
                 && price != null && price.compareTo(BigDecimal.ZERO) > 0 // 价格必须大于0
                 && quantity != null && quantity.compareTo(BigDecimal.ZERO) > 0 // 数量必须大于0
-                && eventTime != null && eventTime > 0 // 事件时间戳必须有效
-                && tradeTime != null && tradeTime > 0 // 交易时间戳必须有效
+                && isSupportedEpochMillis(eventTime) // 事件时间戳必须在可归档范围
+                && isSupportedEpochMillis(tradeTime) // 交易时间戳必须在可归档范围
                 && (latencyMs == null || latencyMs >= 0) // 延迟不能为负
                 && (dqScore == null || (dqScore.compareTo(BigDecimal.ZERO) >= 0
                 && dqScore.compareTo(BigDecimal.ONE) <= 0)); // 评分必须在 [0,1]
+    }
+
+    private static boolean isSupportedEpochMillis(Long value) {
+        return value != null && value >= MIN_SUPPORTED_EPOCH_MS && value < MAX_SUPPORTED_EPOCH_MS;
     }
 }

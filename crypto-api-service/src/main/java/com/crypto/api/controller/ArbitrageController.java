@@ -94,6 +94,7 @@ public class ArbitrageController {
             row.put("symbol", stringValue(row.get("symbol")));
             row.put("route", normalizeRoute(row));
             row.put("spread_pct", toDouble(row.get("spread_pct")));
+            row.put("spread_basis", "independent_job".equals(sourceType) ? "GROSS" : "NET");
             row.put("exchange_count", toNullableInt(row.get("exchange_count")));
             row.put("duration_ms", toNullableLong(row.get("duration_ms")));
             row.put("detected_at", normalizeDetectedAt(row.get("detected_at")));
@@ -127,13 +128,16 @@ public class ArbitrageController {
         }
         existing.put("raw_event_count", toLong(existing.get("raw_event_count")) + 1L);
         mergeSources(existing, item);
-        if (toDouble(item.get("spread_pct")) > toDouble(existing.get("spread_pct"))) {
-            existing.put("spread_pct", item.get("spread_pct"));
-            existing.put("spread", item.get("spread"));
-            existing.put("high_exchange", item.get("high_exchange"));
-            existing.put("high_price", item.get("high_price"));
-            existing.put("low_exchange", item.get("low_exchange"));
-            existing.put("low_price", item.get("low_price"));
+        Double candidateSpread = toDouble(item.get("spread_pct"));
+        Double existingSpread = toDouble(existing.get("spread_pct"));
+        // 毛、净价差不能比大小；只在同口径内选取较大值，并整体替换其报价与成本快照。
+        boolean sameBasis = Objects.equals(existing.get("spread_basis"), item.get("spread_basis"));
+        if (candidateSpread != null && (existingSpread == null || (sameBasis && candidateSpread > existingSpread))) {
+            for (String field : List.of("spread_pct", "spread_basis", "spread", "high_exchange", "high_price",
+                    "low_exchange", "low_price", "net_spread_pct", "gross_spread_pct", "round_trip_cost_pct",
+                    "buy_leg_fee_pct", "sell_leg_fee_pct", "slippage_buffer_pct", "confidence")) {
+                existing.put(field, item.get(field));
+            }
         }
         if (existing.get("duration_ms") == null && item.get("duration_ms") != null) {
             existing.put("duration_ms", item.get("duration_ms"));
@@ -239,7 +243,7 @@ public class ArbitrageController {
     private Map<String, Object> buildSummary(List<Map<String, Object>> items, int recentHours, int rawEventCount) {
         List<Double> spreads = items.stream()
                 .map(item -> toDouble(item.get("spread_pct")))
-                .filter(value -> value > 0.0d)
+                .filter(Objects::nonNull)
                 .toList();
         LocalDateTime last24hCutoff = DateTimeUtil.nowUtc().minusHours(24);
         long alertsLast24h = items.stream()
@@ -256,8 +260,8 @@ public class ArbitrageController {
                 .filter(symbol -> !symbol.isBlank())
                 .distinct()
                 .count());
-        summary.put("avg_spread_pct", spreads.stream().mapToDouble(Double::doubleValue).average().orElse(0.0d));
-        summary.put("max_spread_pct", spreads.stream().mapToDouble(Double::doubleValue).max().orElse(0.0d));
+        summary.put("avg_spread_pct", spreads.isEmpty() ? null : spreads.stream().mapToDouble(Double::doubleValue).average().getAsDouble());
+        summary.put("max_spread_pct", spreads.stream().max(Double::compareTo).orElse(null));
         summary.put("latest_detected_at", items.isEmpty() ? null : items.getFirst().get("detected_at"));
         summary.put("recent_hours", recentHours);
         return summary;
@@ -272,10 +276,11 @@ public class ArbitrageController {
                         Collectors.toList()))
                 .entrySet().stream()
                 .map(entry -> {
-                    double maxSpreadPct = entry.getValue().stream()
+                    Double maxSpreadPct = entry.getValue().stream()
                             .map(item -> toDouble(item.get("spread_pct")))
+                            .filter(Objects::nonNull)
                             .max(Double::compareTo)
-                            .orElse(0.0d);
+                            .orElse(null);
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("symbol", entry.getKey());
                     row.put("alert_count", entry.getValue().size());
@@ -284,7 +289,7 @@ public class ArbitrageController {
                 })
                 .sorted(Comparator
                         .comparing((Map<String, Object> row) -> toLong(row.get("alert_count")), Comparator.reverseOrder())
-                        .thenComparing(row -> toDouble(row.get("max_spread_pct")), Comparator.reverseOrder()))
+                        .thenComparing(row -> toDouble(row.get("max_spread_pct")), Comparator.nullsLast(Comparator.reverseOrder())))
                 .limit(limit)
                 .toList();
     }
@@ -300,21 +305,21 @@ public class ArbitrageController {
                 .map(entry -> {
                     List<Double> spreads = entry.getValue().stream()
                             .map(item -> toDouble(item.get("spread_pct")))
-                            .filter(value -> value > 0.0d)
+                            .filter(Objects::nonNull)
                             .toList();
                     Map<String, Object> sample = entry.getValue().getFirst();
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("route", entry.getKey());
                     row.put("alert_count", entry.getValue().size());
-                    row.put("avg_spread_pct", spreads.stream().mapToDouble(Double::doubleValue).average().orElse(0.0d));
-                    row.put("max_spread_pct", spreads.stream().mapToDouble(Double::doubleValue).max().orElse(0.0d));
+                    row.put("avg_spread_pct", spreads.isEmpty() ? null : spreads.stream().mapToDouble(Double::doubleValue).average().getAsDouble());
+                    row.put("max_spread_pct", spreads.stream().max(Double::compareTo).orElse(null));
                     row.put("low_exchange", sample.get("low_exchange"));
                     row.put("high_exchange", sample.get("high_exchange"));
                     return row;
                 })
                 .sorted(Comparator
                         .comparing((Map<String, Object> row) -> toLong(row.get("alert_count")), Comparator.reverseOrder())
-                        .thenComparing(row -> toDouble(row.get("max_spread_pct")), Comparator.reverseOrder()))
+                        .thenComparing(row -> toDouble(row.get("max_spread_pct")), Comparator.nullsLast(Comparator.reverseOrder())))
                 .limit(limit)
                 .toList();
     }
@@ -374,17 +379,15 @@ public class ArbitrageController {
         return value == null ? "" : String.valueOf(value).trim();
     }
 
-    private double toDouble(Object value) {
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        if (value == null) {
-            return 0.0d;
-        }
+    // 缺失或非有限数值保持未知，不能参与价差比较和统计。
+    private Double toDouble(Object value) {
+        if (!(value instanceof Number) && !(value instanceof String)) return null;
         try {
-            return Double.parseDouble(String.valueOf(value));
+            double parsed = value instanceof Number number ? number.doubleValue()
+                    : Double.parseDouble((String) value);
+            return Double.isFinite(parsed) ? parsed : null;
         } catch (Exception ex) {
-            return 0.0d;
+            return null;
         }
     }
 

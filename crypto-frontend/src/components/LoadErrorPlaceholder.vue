@@ -2,7 +2,7 @@
   <div class="load-error-placeholder">
     <!-- Skeleton loading state -->
     <div
-      v-if="loading"
+      v-if="isLoading"
       class="skeleton-wrapper"
       :class="`is-${skeletonVariant}`"
       role="status"
@@ -28,16 +28,20 @@
     </div>
 
     <!-- Error state with retry -->
-    <div v-else-if="error" class="error-wrapper">
-      <el-result icon="warning" :title="title || '数据加载失败'" :sub-title="errorMessage">
+    <div v-else-if="hasError" class="error-wrapper">
+      <el-result
+        icon="warning"
+        :title="title || (permissionDenied ? '无权访问此数据' : '数据加载失败')"
+        :sub-title="errorMessage"
+      >
         <template #extra>
-          <el-button type="primary" @click="$emit('retry')"> 重新加载 </el-button>
+          <el-button v-if="canRetry" type="primary" @click="$emit('retry')"> 重新加载 </el-button>
         </template>
       </el-result>
     </div>
 
     <!-- Empty state -->
-    <div v-else-if="empty" class="empty-wrapper">
+    <div v-else-if="isEmpty" class="empty-wrapper">
       <el-empty :description="emptyText || '暂无数据'">
         <el-button v-if="emptyActionText" type="primary" plain @click="$emit('empty-action')">
           {{ emptyActionText }}
@@ -46,14 +50,27 @@
     </div>
 
     <!-- Normal content -->
-    <slot v-else />
+    <template v-else>
+      <el-alert
+        class="data-state-warning"
+        v-if="dataWarning"
+        :title="dataWarning"
+        type="warning"
+        :closable="false"
+        show-icon
+      />
+      <slot />
+    </template>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import { DATA_STATES } from '@/utils/dataState'
 
 const props = defineProps({
+  dataState: { type: Object, default: null },
+  warningText: { type: String, default: '' },
   loading: { type: Boolean, default: false },
   error: { type: [String, Boolean], default: false },
   empty: { type: Boolean, default: false },
@@ -70,7 +87,35 @@ const props = defineProps({
 
 defineEmits(['retry', 'empty-action'])
 
+const permissionDenied = computed(() => props.dataState?.state === DATA_STATES.PERMISSION_DENIED)
+const isLoading = computed(() =>
+  props.dataState ? props.dataState.state === DATA_STATES.LOADING : props.loading
+)
+const hasError = computed(() =>
+  props.dataState
+    ? permissionDenied.value || props.dataState.state === DATA_STATES.ERROR
+    : Boolean(props.error)
+)
+const isEmpty = computed(() =>
+  props.dataState ? props.dataState.state === DATA_STATES.EMPTY : props.empty
+)
+const canRetry = computed(
+  () => !permissionDenied.value && (props.dataState ? props.dataState.retryable === true : true)
+)
+const dataWarning = computed(() => {
+  if (
+    props.warningText &&
+    [DATA_STATES.STALE, DATA_STATES.DEGRADED].includes(props.dataState?.state)
+  )
+    return props.warningText
+  if (props.dataState?.isStale || props.dataState?.state === DATA_STATES.STALE)
+    return '当前展示历史数据，尚未获取最新结果。'
+  if (props.dataState?.state === DATA_STATES.DEGRADED) return '部分数据源不可用，当前结果不完整。'
+  return ''
+})
+
 const errorMessage = computed(() => {
+  if (permissionDenied.value) return '请联系管理员确认访问权限。'
   if (typeof props.error === 'string') return props.error
   return '请检查网络连接后重试'
 })
@@ -79,6 +124,10 @@ const errorMessage = computed(() => {
 <style scoped>
 .load-error-placeholder {
   min-height: 120px;
+}
+
+.data-state-warning {
+  margin-bottom: var(--space-4);
 }
 
 .skeleton-wrapper {

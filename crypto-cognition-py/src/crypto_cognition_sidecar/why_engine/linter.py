@@ -6,7 +6,7 @@ from crypto_cognition_sidecar.observability.metrics import record_agent_citation
 
 logger = logging.getLogger("why_engine.linter")
 
-CITATION_PATTERN = re.compile(r"\[([a-zA-Z0-9_\-]+)\]")
+CITATION_PATTERN = re.compile(r"\[([a-zA-Z0-9_:.\-]+)\]")
 
 
 def has_nested_or_unbalanced_brackets(text: str | None) -> bool:
@@ -30,6 +30,7 @@ def extract_citations(text: str) -> list[str]:
 
 
 class CitationLinter:
+    """仅校验引用结构和节点存在性，不证明因果、数值或主张语义成立。"""
     def verify(self, response: WhyResponse, valid_node_ids: set[str]) -> bool:
         ok = self._verify(response, valid_node_ids)
         if not ok:
@@ -50,7 +51,10 @@ class CitationLinter:
             return False
 
         if has_nested_or_unbalanced_brackets(summary):
-            logger.warning(f'Linter 校验失败：Summary 包含嵌套或不平衡的括号: "{summary}"')
+            logger.warning(
+                "Linter 校验失败：Summary 包含嵌套或不平衡的括号，长度=%d",
+                len(summary),
+            )
             return False
 
         # 使用中文与英文常见句号、换行对摘要进行分句校验
@@ -62,20 +66,23 @@ class CitationLinter:
 
             citations = extract_citations(trimmed)
             if not citations:
-                logger.warning(f'Linter 校验失败：摘要中的句子缺失引用: "{trimmed}"')
+                logger.warning("Linter 校验失败：摘要中的句子缺失引用，长度=%d", len(trimmed))
                 return False
 
             for node_id in citations:
                 if node_id not in valid_node_ids:
                     logger.warning(
-                        f'Linter 校验失败：摘要中句子引用了不存在的虚假节点 [{node_id}]: "{trimmed}"'
+                        "Linter 校验失败：摘要引用了不存在的节点 [%s]，句子长度=%d",
+                        node_id,
+                        len(trimmed),
                     )
                     return False
 
         # 2. 校验正向驱动因素 (Drivers)
         drivers = response.drivers
-        if not drivers:
-            logger.warning("Linter 校验失败：Drivers 列表为空")
+        # 无法证明原因时允许空列表；契约仍要求字段存在。
+        if drivers is None:
+            logger.warning("Linter 校验失败：Drivers 字段缺失")
             return False
 
         for driver in drivers:
@@ -86,19 +93,22 @@ class CitationLinter:
 
             if has_nested_or_unbalanced_brackets(claim):
                 logger.warning(
-                    f'Linter 校验失败：Driver 中的 claim 包含嵌套或不平衡的括号: "{claim}"'
+                    "Linter 校验失败：Driver 中的 claim 包含嵌套或不平衡的括号，长度=%d",
+                    len(claim),
                 )
                 return False
 
             claim_citations = extract_citations(claim)
             if not claim_citations:
-                logger.warning(f'Linter 校验失败：Driver 主张缺失引用: "{claim}"')
+                logger.warning("Linter 校验失败：Driver 主张缺失引用，长度=%d", len(claim))
                 return False
 
             for node_id in claim_citations:
                 if node_id not in valid_node_ids:
                     logger.warning(
-                        f'Linter 校验失败：Driver 主张引用了虚假节点 [{node_id}]: "{claim}"'
+                        "Linter 校验失败：Driver 主张引用了不存在的节点 [%s]，主张长度=%d",
+                        node_id,
+                        len(claim),
                     )
                     return False
 
@@ -125,19 +135,25 @@ class CitationLinter:
 
                 if has_nested_or_unbalanced_brackets(claim):
                     logger.warning(
-                        f'Linter 校验失败：CounterEvidence 中的 claim 包含嵌套或不平衡的括号: "{claim}"'
+                        "Linter 校验失败：CounterEvidence 中的 claim 包含嵌套或不平衡的括号，长度=%d",
+                        len(claim),
                     )
                     return False
 
                 ce_citations = extract_citations(claim)
                 if not ce_citations:
-                    logger.warning(f'Linter 校验失败：CounterEvidence 主张缺失引用: "{claim}"')
+                    logger.warning(
+                        "Linter 校验失败：CounterEvidence 主张缺失引用，长度=%d",
+                        len(claim),
+                    )
                     return False
 
                 for node_id in ce_citations:
                     if node_id not in valid_node_ids:
                         logger.warning(
-                            f'Linter 校验失败：CounterEvidence 主张引用了虚假节点 [{node_id}]: "{claim}"'
+                            "Linter 校验失败：CounterEvidence 主张引用了不存在的节点 [%s]，主张长度=%d",
+                            node_id,
+                            len(claim),
                         )
                         return False
 
@@ -168,5 +184,5 @@ class CitationLinter:
                     )
                     return False
 
-        logger.debug("大模型因果分析引用校验成功通过！")
+        logger.debug("引用结构校验通过；主张语义不在本校验器的验证范围内")
         return True

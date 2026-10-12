@@ -11,7 +11,7 @@
     />
     <span class="lh-sep" />
     <span class="lh-fresh" :title="freshnessTitle">
-      <span class="lh-fresh-label">数据</span>
+      <span class="lh-fresh-label">行情</span>
       <span class="lh-fresh-value">{{ freshnessText }}</span>
     </span>
   </div>
@@ -19,8 +19,9 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useAppStore } from '@/stores'
+import { useAppStore, useMarketStore } from '@/stores'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
+import { parseDateTime } from '@/utils/datetime'
 
 defineOptions({ name: 'LinkHealthIndicator' })
 
@@ -29,6 +30,7 @@ const FRESH_MS = 5_000 // < 5s 实时
 const NORMAL_MS = 30_000 // < 30s 正常；>= 滞后
 
 const appStore = useAppStore()
+const marketStore = useMarketStore()
 
 // 每秒滴答的"现在"，用于实时重算 staleness（不依赖外部时钟）
 const now = ref(Date.now())
@@ -44,24 +46,32 @@ onUnmounted(() => {
 
 const wsConnected = computed(() => appStore.wsConnected)
 const fallbackAvailable = computed(
-  () => !['offline', 'error'].includes(String(appStore.systemHealth || '').toLowerCase())
+  () =>
+    appStore.lastDataUpdate && now.value - new Date(appStore.lastDataUpdate).getTime() < NORMAL_MS
 )
 
-const lastUpdateMs = computed(() => {
-  const v = appStore.lastDataUpdate
-  if (!v) return null
-  const t = v instanceof Date ? v.getTime() : new Date(v).getTime()
-  return Number.isNaN(t) ? null : t
+const sourceTimes = computed(() => {
+  const quote = appStore.realtimePrices.get(marketStore.selectedSymbol)
+  const sources = Object.keys(quote?.sourcePrices ?? {})
+  if (!sources.length) return []
+  return sources.map((source) => {
+    const raw = quote.sourceEventTimes?.[source]
+    return raw == null ? null : (parseDateTime(raw)?.getTime() ?? null)
+  })
 })
 
+const clockSkew = computed(() => sourceTimes.value.some((time) => time > now.value + FRESH_MS))
 const stalenessMs = computed(() => {
-  if (lastUpdateMs.value === null) return null
-  return Math.max(0, now.value - lastUpdateMs.value)
+  const times = sourceTimes.value
+  if (!times.length || times.some((time) => time === null || time <= 0) || clockSkew.value)
+    return null
+  return Math.max(0, now.value - Math.min(...times))
 })
 
 const freshnessText = computed(() => {
+  if (clockSkew.value) return '时钟异常'
   const s = stalenessMs.value
-  if (s === null) return '等待数据'
+  if (s === null) return '时间未知'
   if (s < 1000) return '实时'
   if (s < 60_000) return `${Math.floor(s / 1000)}s 前`
   if (s < 3_600_000) return `${Math.floor(s / 60_000)}m 前`
@@ -71,6 +81,7 @@ const freshnessText = computed(() => {
 const freshnessClass = computed(() => {
   const s = stalenessMs.value
   if (!wsConnected.value) return fallbackAvailable.value ? 'is-fallback' : 'is-offline'
+  if (clockSkew.value) return 'is-stale'
   if (s === null) return 'is-waiting'
   if (s < FRESH_MS) return 'is-fresh'
   if (s < NORMAL_MS) return 'is-normal'
@@ -78,8 +89,16 @@ const freshnessClass = computed(() => {
 })
 
 const freshnessTitle = computed(() => {
-  if (stalenessMs.value === null) return '尚未收到实时数据'
-  return `最后一条实时数据于 ${Math.floor(stalenessMs.value / 1000)} 秒前`
+  const received = appStore.lastDataUpdate
+    ? `${Math.max(0, Math.floor((now.value - new Date(appStore.lastDataUpdate).getTime()) / 1000))} 秒前收到`
+    : '尚未收到'
+  const age =
+    stalenessMs.value === null
+      ? clockSkew.value
+        ? '来源事件时间超前，请检查时钟'
+        : '来源事件时间未知'
+      : `最早参与来源的事件距今 ${Math.floor(stalenessMs.value / 1000)} 秒`
+  return `${marketStore.selectedSymbol}：${age}；${received}。LIVE 仅表示推送连接在线；行情年龄按本次融合参与来源中最早的事件计算，不使用融合重算或浏览器收取时间，也不证明缺席来源在线。`
 })
 
 // 暴露给测试

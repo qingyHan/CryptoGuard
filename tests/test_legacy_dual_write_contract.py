@@ -37,6 +37,9 @@ def test_b11_inventory_documents_every_direct_production_legacy_reference():
 def test_b11_preserves_dual_writers_and_distinguishes_tick_from_bars():
     kline_job = read("crypto-flink-jobs/src/main/java/com/crypto/flink/job/KlineAggregationJob.java")
     trade_sink = read("crypto-flink-jobs/src/main/java/com/crypto/flink/sink/TradeClickHouseSink.java")
+    abstract_sink = read(
+        "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/AbstractClickHouseSinkWriter.java"
+    )
     design = read("docs/plans/b11-legacy-dual-write-migration-design.md")
 
     assert "sinkTo(new ClickHouseSink(" in kline_job
@@ -46,6 +49,8 @@ def test_b11_preserves_dual_writers_and_distinguishes_tick_from_bars():
     assert "writeSecondaryProjection(List<TradeEvent> committedRows)" in trade_sink
     assert "Legacy trade_details projection skipped after canonical commit" in trade_sink
     assert "legacyStatement.executeBatch()" in trade_sink
+    assert "writeSecondaryProjection(List.copyOf(buffer));" in abstract_sink
+    assert "Secondary projection failed" not in abstract_sink
     assert "绝不可用 `dws_kline_*` 代替逐笔成交" in design
     assert "`dwd_trade_norm`" in design
 

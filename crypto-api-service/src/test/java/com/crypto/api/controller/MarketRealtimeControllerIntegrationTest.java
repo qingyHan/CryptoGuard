@@ -66,16 +66,14 @@ class MarketRealtimeControllerIntegrationTest {
 
     @Test
     void getPriceShouldReturnCanonicalSymbolAndNormalizedSource() throws Exception {
-        when(marketDataService.getRealtimePrice("btcusdt", "mystery")).thenReturn(MarketDataDTO.PriceData.builder()
-                .symbol("BTC-USDT")
-                .price(new BigDecimal("63000"))
-                .changePercent(new BigDecimal("5.000000"))
-                .updateTime(Instant.parse("2026-04-16T19:30:00Z"))
-                .build());
         when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
                 "stdSymbol", "BTC-USDT",
+                "fusedPrice", new BigDecimal("63000"),
+                "timestamp", Instant.parse("2026-04-16T19:30:00Z"),
+                "changePercent", new BigDecimal("5.0"),
                 "sourcePrices", Map.of("okx", new BigDecimal("62990")),
                 "sourceWeights", Map.of("okx", new BigDecimal("1")),
+                "sourceEventTimes", Map.of("okx", 1776367740000L),
                 "confidence", new BigDecimal("0.98")));
 
         mockMvc.perform(get("/api/market/price")
@@ -87,22 +85,45 @@ class MarketRealtimeControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.source").value("fused"))
                 .andExpect(jsonPath("$.data.timestamp").value("2026-04-16T19:30:00Z"))
                 .andExpect(jsonPath("$.data.sourcePrices.okx").value(62990))
+                .andExpect(jsonPath("$.data.sourceEventTimes.okx").value(1776367740000L))
                 .andExpect(jsonPath("$.data.confidence").value(0.98));
 
-        verify(marketDataService).getRealtimePrice("btcusdt", "mystery");
+        verify(marketDataService, org.mockito.Mockito.never()).getRealtimePrice(any(), any());
         verify(marketDataService).getFusedTicker("btcusdt");
     }
 
     @Test
+    void getPriceKeepsUnknownTimestampWithoutInventingReadTime() throws Exception {
+        when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "fusedPrice", new BigDecimal("63000")));
+
+        mockMvc.perform(get("/api/market/price").param("symbol", "btcusdt"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.price").value(63000))
+                .andExpect(jsonPath("$.data.quoteOrigin").value("UNKNOWN"))
+                .andExpect(jsonPath("$.data.timestamp").doesNotExist());
+    }
+
+    @Test
+    void historicalFallbackDisclosesOriginWithoutInventingConfidence() throws Exception {
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "fusedPrice", new BigDecimal("100"),
+                "quoteOrigin", MarketDataDTO.QuoteOrigin.HISTORICAL_KLINE,
+                "timestamp", Instant.parse("2026-04-16T19:30:00Z")));
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT").param("sources", "okx"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.quoteOrigin").value("HISTORICAL_KLINE"))
+                .andExpect(jsonPath("$.data.timestamp").value("2026-04-16T19:30:00Z"))
+                .andExpect(jsonPath("$.data.confidence").doesNotExist());
+    }
+
+    @Test
     void getPriceShouldAlsoServeUnversionedMarketFacade() throws Exception {
-        when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
-                .symbol("BTC-USDT")
-                .price(new BigDecimal("63000"))
-                .changePercent(new BigDecimal("5.000000"))
-                .updateTime(Instant.parse("2026-04-16T19:30:00Z"))
-                .build());
         when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
                 "stdSymbol", "BTC-USDT",
+                "fusedPrice", new BigDecimal("63000"),
+                "timestamp", Instant.parse("2026-04-16T19:30:00Z"),
+                "changePercent", new BigDecimal("5.0"),
                 "sourcePrices", Map.of("okx", new BigDecimal("62990")),
                 "sourceWeights", Map.of("okx", new BigDecimal("1")),
                 "confidence", new BigDecimal("0.98")));
@@ -119,14 +140,14 @@ class MarketRealtimeControllerIntegrationTest {
 
     @Test
     void getPriceShouldRecomputeConfidenceForSelectedSources() throws Exception {
-        when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
-                .symbol("BTC-USDT")
-                .price(new BigDecimal("63000"))
-                .changePercent(new BigDecimal("5.000000"))
-                .updateTime(Instant.parse("2026-04-16T19:30:00Z"))
-                .build());
         when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
+                "sourceRollingTrust", Map.of("okx", Map.of("status", "STALE", "effectiveFactor", 1),
+                        "bybit", Map.of("status", "CURRENT", "score", 0.9)),
+                "sourceTrust", Map.of("okx", BigDecimal.ONE, "bybit", new BigDecimal("0.9")),
                 "stdSymbol", "BTC-USDT",
+                "fusedPrice", new BigDecimal("63000"),
+                "timestamp", Instant.parse("2026-04-16T19:30:00Z"),
+                "changePercent", new BigDecimal("5.0"),
                 "sourcePrices", Map.of(
                         "okx", new BigDecimal("62990"),
                         "binance", new BigDecimal("63010"),
@@ -147,6 +168,11 @@ class MarketRealtimeControllerIntegrationTest {
                         .param("sources", "okx,binance"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.confidence").value(0.9))
+                .andExpect(jsonPath("$.data.sourceRollingTrust.okx.status").value("STALE"))
+                .andExpect(jsonPath("$.data.sourceRollingTrust.okx.score").doesNotExist())
+                .andExpect(jsonPath("$.data.sourceRollingTrust.bybit").doesNotExist())
+                .andExpect(jsonPath("$.data.sourceTrust.okx").value(1))
+                .andExpect(jsonPath("$.data.sourceTrust.bybit").doesNotExist())
                 .andExpect(jsonPath("$.data.sourcePrices.okx").value(62990))
                 .andExpect(jsonPath("$.data.sourcePrices.binance").value(63010))
                 .andExpect(jsonPath("$.data.sourcePrices.bybit").doesNotExist())
@@ -156,13 +182,11 @@ class MarketRealtimeControllerIntegrationTest {
 
     @Test
     void getPriceShouldLowerConfidenceWhenSelectedSourceMissing() throws Exception {
-        when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
-                .symbol("BTC-USDT")
-                .price(new BigDecimal("63000"))
-                .updateTime(Instant.parse("2026-04-16T19:30:00Z"))
-                .build());
         when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
                 "stdSymbol", "BTC-USDT",
+                "fusedPrice", new BigDecimal("63000"),
+                "timestamp", Instant.parse("2026-04-16T19:30:00Z"),
+                "changePercent", new BigDecimal("5.0"),
                 "sourcePrices", Map.of("okx", new BigDecimal("62990")),
                 "sourceWeights", Map.of("okx", new BigDecimal("1.0")),
                 "sourceDq", Map.of("okx", new BigDecimal("1.0")),
@@ -180,7 +204,7 @@ class MarketRealtimeControllerIntegrationTest {
 
     @Test
     void getPriceShouldReturnHttp404WhenSymbolMissing() throws Exception {
-        when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(null);
+        when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of());
 
         mockMvc.perform(get("/api/market/price")
                         .param("symbol", "btcusdt"))

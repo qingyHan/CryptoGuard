@@ -177,6 +177,7 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
                 .alertId(AlertRecord.generateAlertId())
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY)
                 .symbol(symbol)
+                .sourceExchange("composite")
                 .severity(severity)
                 .triggerTime(now)
                 .currentPrice(currentPrice)

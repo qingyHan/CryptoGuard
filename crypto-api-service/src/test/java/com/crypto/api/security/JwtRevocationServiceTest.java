@@ -25,9 +25,8 @@ import static org.mockito.Mockito.when;
 /**
  * {@link JwtRevocationService} 降级可观测性测试。
  * <p>
- * 本服务在 Redis 不可用时**有意** fail-open（放行已撤销的 token）：若改为 fail-closed，
- * Redis 抖动会让全站用户瞬间登出，可用性代价过大。但既然选择了放行，
- * 这个安全降级窗口就必须可观测——否则 token 撤销静默失效，没有任何人会发现。
+ * 本服务在 Redis 不可用时默认 fail-closed，避免已撤销 token 在故障窗口继续使用；
+ * 检查失败仍必须可观测。
  * </p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -55,13 +54,13 @@ class JwtRevocationServiceTest {
     }
 
     @Test
-    @DisplayName("Redis 不可用导致撤销检查放行时，必须累加 fail-open 指标")
+    @DisplayName("Redis 不可用时默认拒绝并记录检查失败")
     void checkFailureIncrementsFailOpenCounter() {
         when(redisTemplate.hasKey(anyString())).thenThrow(new RuntimeException("redis down"));
 
-        assertFalse(service.isRevoked("jti-1"), "保持 fail-open：Redis 不可用时放行");
+        assertTrue(service.isRevoked("jti-1"), "默认 fail-closed：Redis 不可用时拒绝");
         assertEquals(1.0, counter("jwt.revocation.check.failures"),
-                "fail-open 是安全降级窗口，必须有指标能被告警捕获");
+                "Redis 检查失败必须有指标能被告警捕获");
     }
 
     @Test

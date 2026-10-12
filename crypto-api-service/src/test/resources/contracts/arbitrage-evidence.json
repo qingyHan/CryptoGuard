@@ -1,0 +1,6 @@
+{
+  "events": [{"symbol": "BTC-USDT", "exchange_a": "binance", "exchange_b": "okx", "spread_pct": 0.004, "alert_time": "2026-09-17T00:00:00Z", "severity": "MEDIUM"}],
+  "count": 1,
+  "source": "clickhouse/ads_arbitrage_alerts",
+  "provenance": "DERIVED"
+}

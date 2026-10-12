@@ -22,6 +22,7 @@
       </div>
     </template>
 
+    <p v-if="sourceHealth.error" role="status" class="trust-note">{{ sourceHealth.error }}</p>
     <div class="source-selector-row">
       <el-checkbox-group v-model="selectedSourceList" size="small">
         <el-checkbox-button
@@ -34,93 +35,131 @@
           {{ source.toUpperCase() }}
         </el-checkbox-button>
       </el-checkbox-group>
-      <span class="source-coverage">
-        {{ stats.connectedSourceCount || 0 }}/{{
-          stats.selectedSourceCount || selectedSources.length || sourceOptions.length
+      <span v-if="!dataState || dataState.state === 'success'" class="source-coverage">
+        {{ formatDecimal(stats.connectedSourceCount, 0) }}/{{
+          formatDecimal(stats.selectedSourceCount, 0)
         }}
-        源可用 · {{ formatPercent(stats.sourceCoverage ?? sourceHealth.selectedSourceCoverage) }}
+        源参与融合 · {{ formatPercent(stats.sourceCoverage) }}
       </span>
     </div>
 
-    <div class="compare-metrics">
-      <div class="metric">
-        <div class="label">融合价</div>
-        <div class="value">
-          {{ formatCurrency(stats.fusedPrice) }}
+    <LoadErrorPlaceholder
+      :data-state="dataState"
+      error="多源价格比较暂不可用，请重试"
+      warning-text="正在刷新，当前展示上次查询快照。"
+      empty-text="暂无可比较的来源报价"
+      @retry="$emit('refresh')"
+    >
+      <div class="compare-metrics">
+        <div class="metric">
+          <div class="label">{{ quoteLabel }}</div>
+          <div class="value">
+            {{ formatCurrency(stats.fusedPrice) }}
+          </div>
+        </div>
+        <div class="metric">
+          <div class="label">价差</div>
+          <div class="value">
+            {{ formatDecimal(stats.spread, 4) }}
+            <span v-if="hasFiniteValue(stats.spreadPercent)"
+              >({{ formatDecimal(stats.spreadPercent, 2) }}%)</span
+            >
+          </div>
+        </div>
+        <div class="metric">
+          <div class="label">置信度</div>
+          <div class="value">
+            {{ formatPercent(stats.confidence) }}
+          </div>
+        </div>
+        <div class="metric">
+          <div class="label">时间</div>
+          <div class="value">
+            {{ displayTimestamp }}
+          </div>
         </div>
       </div>
-      <div class="metric">
-        <div class="label">价差</div>
-        <div class="value">
-          {{ formatDecimal(stats.spread, 4) }}
-          <span v-if="hasFiniteValue(stats.spreadPercent)"
-            >({{ formatDecimal(stats.spreadPercent, 2) }}%)</span
-          >
-        </div>
-      </div>
-      <div class="metric">
-        <div class="label">置信度</div>
-        <div class="value">
-          {{ formatPercent(stats.confidence) }}
-        </div>
-      </div>
-      <div class="metric">
-        <div class="label">时间</div>
-        <div class="value">
-          {{ displayTimestamp }}
-        </div>
-      </div>
-    </div>
 
-    <el-table :data="rows" size="small" style="width: 100%">
-      <el-table-column prop="source" label="来源" width="120">
-        <template #default="{ row }">
-          <span class="source-name">
-            <span class="source-dot" :class="{ connected: row.connected || row.available }"></span>
-            {{ row.sourceLabel || row.source }}
-          </span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="price" label="价格" align="right">
-        <template #default="{ row }">
-          {{ formatCurrency(row.price) }}
-        </template>
-      </el-table-column>
-      <el-table-column prop="weight" label="权重" align="right">
-        <template #default="{ row }">
-          {{ formatDecimal(row.weight, 3) }}
-        </template>
-      </el-table-column>
-      <el-table-column prop="activeSymbols" label="连通" align="right">
-        <template #default="{ row }">
-          <span v-if="row.connected || row.available" class="connectivity-cell">
-            <span>{{ row.activeSymbols || 1 }} 个</span>
-            <el-tag v-if="row.stale" type="warning" size="small" effect="plain"> 心跳延迟 </el-tag>
-          </span>
-          <el-tag v-else type="info" size="small" effect="plain"> 离线 </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="diff" label="偏差" align="right">
-        <template #default="{ row }">
-          {{ formatSignedDecimal(row.diff, 4) }}
-        </template>
-      </el-table-column>
-      <el-table-column prop="diffPct" label="偏差%" align="right">
-        <template #default="{ row }">
-          {{ formatSignedPercent(row.diffPct) }}
-        </template>
-      </el-table-column>
-    </el-table>
+      <p class="trust-note">
+        滚动信任仅表示快照评估时的资格；默认因子不代表有效评分，也不是预测概率。
+      </p>
+      <el-table :scrollbar-tabindex="0" :data="displayRows" size="small" style="width: 100%">
+        <el-table-column prop="source" label="来源" width="120">
+          <template #default="{ row }">
+            <span class="source-name">
+              <span class="source-dot" :class="{ connected: row.connected === true }"></span>
+              {{ row.sourceLabel || row.source }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="price" label="价格" align="right">
+          <template #default="{ row }">
+            {{ formatCurrency(row.price) }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="weight" label="权重" align="right">
+          <template #default="{ row }">
+            {{ formatDecimal(row.weight, 3) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="滚动信任（快照）" min-width="210">
+          <template #default="{ row }">
+            <div class="trust-cell">
+              <span
+                >{{ trustLabels[row.trust.status] }} · {{ formatDecimal(row.trust.score, 3) }}</span
+              >
+              <span v-if="row.trust.status !== 'CURRENT'"
+                >降级默认因子：{{ formatDecimal(row.trust.effectiveFactor, 3) }}</span
+              >
+              <span
+                >评估于
+                {{ row.trust.evaluatedAt ? formatDateTime(row.trust.evaluatedAt) : '-' }}</span
+              >
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="activeSymbols" label="连通" align="right">
+          <template #default="{ row }">
+            <span v-if="row.connected === true" class="connectivity-cell">
+              <span
+                >在线 ·
+                {{ row.activeSymbols === null ? '数量未知' : `${row.activeSymbols} 个` }}</span
+              >
+              <el-tag v-if="row.stale" type="warning" size="small" effect="plain">
+                心跳延迟
+              </el-tag>
+            </span>
+            <el-tag v-else type="info" size="small" effect="plain">
+              {{ row.connected === false ? '离线' : '状态未知' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="diff" label="偏差" align="right">
+          <template #default="{ row }">
+            {{ formatSignedDecimal(row.diff, 4) }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="diffPct" label="偏差%" align="right">
+          <template #default="{ row }">
+            {{ formatSignedPercent(row.diffPct) }}
+          </template>
+        </el-table-column>
+      </el-table>
+    </LoadErrorPlaceholder>
   </el-card>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { formatPrice } from '@/utils/formatters'
+import { formatPrice, parseFiniteNumber } from '@/utils/formatters'
+import { formatDateTime } from '@/utils/datetime'
+import { parseRollingTrustSnapshot } from '@/contracts/market'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 
 defineOptions({ name: 'MarketSourceCompareCard' })
 
 const props = defineProps({
+  dataState: { type: Object, default: null },
   symbol: {
     type: String,
     default: ''
@@ -136,10 +175,10 @@ const props = defineProps({
   stats: {
     type: Object,
     default: () => ({
-      fusedPrice: 0,
-      spread: 0,
-      spreadPercent: 0,
-      confidence: 0
+      fusedPrice: null,
+      spread: null,
+      spreadPercent: null,
+      confidence: null
     })
   },
   rows: {
@@ -165,6 +204,30 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:symbol', 'update:selectedSources', 'refresh'])
+const quoteLabel = computed(
+  () =>
+    ({
+      FUSED_SNAPSHOT: '融合快照价',
+      SOURCE_SNAPSHOT: '单源快照价',
+      HISTORICAL_KLINE: '历史 K 线价'
+    })[props.stats.quoteOrigin] || '报价（来源未知）'
+)
+const trustLabels = {
+  CURRENT: '快照时有效',
+  MISSING: '评分缺失',
+  INVALID: '评分无效',
+  FUTURE: '评分时间超前',
+  STALE: '评估时已过期',
+  ERROR: '评分读取失败',
+  UNKNOWN: '资格未知'
+}
+const displayRows = computed(() =>
+  props.rows.map((row) => ({
+    ...row,
+    ...sourceConnectivity(row.source),
+    trust: parseRollingTrustSnapshot(row.rollingTrust)
+  }))
+)
 
 const selectedSymbol = computed({
   get: () => props.symbol,
@@ -192,16 +255,24 @@ const healthTagType = computed(() => {
   return 'info'
 })
 
-const isSourceConnected = (source) => {
+// 连通证据与价格快照独立；直接读取响应式健康状态，避免异步请求完成顺序影响展示。
+const sourceConnectivity = (source) => {
   const key = String(source || '').toLowerCase()
-  const detail = props.sourceHealth?.connectivity?.[key]
-  return Boolean(detail?.connected || props.sourceHealth?.connectedSources?.includes(key))
+  const detail =
+    props.sourceHealth?.status === 'UNKNOWN' || props.sourceHealth?.available === false
+      ? null
+      : props.sourceHealth?.connectivity?.[key]
+  const connected = typeof detail?.connected === 'boolean' ? detail.connected : null
+  const count = detail?.activeSymbols
+  return {
+    connected,
+    activeSymbols: Number.isInteger(count) && count >= 0 ? count : null,
+    stale: detail?.stale === true
+  }
 }
+const isSourceConnected = (source) => sourceConnectivity(source).connected === true
 
-const toFiniteNumber = (value) => {
-  const numeric = Number(value)
-  return Number.isFinite(numeric) ? numeric : null
-}
+const toFiniteNumber = parseFiniteNumber
 
 const hasFiniteValue = (value) => toFiniteNumber(value) !== null
 
@@ -238,6 +309,18 @@ const formatSignedPercent = (value) => {
   margin-bottom: 20px;
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-xs);
+}
+
+.trust-note,
+.trust-cell {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.trust-cell {
+  display: flex;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
 }
 
 .compare-metrics {

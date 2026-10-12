@@ -28,7 +28,12 @@ taskmanager:
     process:
       size: 1152m
     jvm-metaspace:
-      size: 192m
+      # 多个独立作业的类加载器共享进程；为连接器和序列化类留出余量。
+      size: 320m
+    managed:
+      # 当前使用 HashMap 状态后端，无 Python UDF；避免默认 40% 挤占堆和元空间。
+      # 改为 RocksDB、批处理或 Python UDF 时，应按工作负载重新分配此预算。
+      size: 64m
 
 parallelism:
   default: 1

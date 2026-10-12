@@ -74,12 +74,14 @@ public class PaperTradingRealtimeFeedSource {
     private PaperTradingBarRequest latestTickerBar(String symbol, String interval,
             PaperTradingRealtimeFeedRequest request, String strategyType) {
         MarketDataDTO.PriceData priceData = marketDataQueryPort.getRealtimePrice(symbol, "fused");
-        if (priceData == null || priceData.getPrice() == null) {
+        // 模拟盘的融合 tick 兜底必须来自真实融合快照，不能升级历史价或补造事件时间。
+        if (priceData == null || priceData.getPrice() == null || priceData.getPrice().signum() <= 0
+                || priceData.getQuoteOrigin() != MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT
+                || priceData.getUpdateTime() == null
+                || priceData.getUpdateTime().isAfter(DateTimeUtil.nowUtcInstant())) {
             return null;
         }
-        Instant updateTime = priceData.getUpdateTime() == null
-                ? DateTimeUtil.nowUtcInstant()
-                : priceData.getUpdateTime();
+        Instant updateTime = priceData.getUpdateTime();
         return enrich(PaperTradingBarRequest.builder()
                 .timestamp(updateTime.toEpochMilli())
                 .open(priceData.getPrice())

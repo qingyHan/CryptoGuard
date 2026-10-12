@@ -344,7 +344,8 @@ const formatRatio = (value) => {
 .intent-block small {
   margin-top: 2px;
   font-size: 12px;
-  color: var(--color-brand-500);
+  /* 使用语义强调文字色；深色主题下主色蓝用于填充按钮，直接作为小字号文字对比度不足。 */
+  color: var(--color-accent-text);
   font-weight: 700;
 }
 

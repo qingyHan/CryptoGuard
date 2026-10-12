@@ -52,4 +52,8 @@ describe('DataQualityPanel', () => {
     expect(wrapper.text()).not.toContain('releaseGateDqQuarantine')
     expect(wrapper.text()).toContain('自动托管')
   })
+
+  it('面对异常趋势载荷仍能渲染数据质量面板', () => {
+    expect(() => mountPanel({ dqTrend: {}, sourceTrend: null })).not.toThrow()
+  })
 })

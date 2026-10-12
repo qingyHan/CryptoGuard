@@ -1,10 +1,14 @@
 package com.crypto.api.service.support;
 
 import com.crypto.common.entity.KlineData;
+import com.crypto.api.repository.ClickHouseRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -14,6 +18,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 
 /**
  * Unit tests for {@link KlineAggregationService}.
@@ -22,14 +28,18 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * have package-private visibility and do not require a real {@link com.crypto.api.repository.ClickHouseRepository},
  * so no Spring context is needed.
  */
+@ExtendWith(MockitoExtension.class)
 class KlineAggregationServiceTest {
 
     private KlineAggregationService service;
 
+    @Mock
+    private ClickHouseRepository repository;
+
     @BeforeEach
     void setUp() {
         // aggregateGroup() and getMinutesPerBar() don't touch the repository
-        service = new KlineAggregationService(null);
+        service = new KlineAggregationService(repository);
     }
 
     // ── getMinutesPerBar ──────────────────────────────────────────────────────
@@ -54,6 +64,32 @@ class KlineAggregationServiceTest {
         assertThat(service.getMinutesPerBar("2h")).isZero();
         assertThat(service.getMinutesPerBar("")).isZero();
         assertThat(service.getMinutesPerBar("invalid")).isZero();
+        assertThat(service.getMinutesPerBar(null)).isZero();
+    }
+
+    @Test
+    void getMinutesPerBar_normalizesCaseAndWhitespace() {
+        assertThat(service.getMinutesPerBar("  1H ")).isEqualTo(60);
+    }
+
+    @Test
+    void aggregate_usesTimeBucketsInsteadOfArrivalOrder() {
+        KlineData first = buildBar("BTC-USDT", "1m", BigDecimal.ONE, BigDecimal.TEN,
+                BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, 1);
+        first.setOpenTime(LocalDateTime.of(2025, 1, 1, 10, 0));
+        KlineData laterBucket = buildBar("BTC-USDT", "1m", BigDecimal.TEN, BigDecimal.TEN,
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, 1);
+        laterBucket.setOpenTime(LocalDateTime.of(2025, 1, 1, 10, 6));
+        when(repository.queryCanonicalKlineData(any(), any(), any(), any(), any()))
+                .thenReturn(List.of(laterBucket, first));
+
+        List<KlineData> result = service.aggregate("BTC-USDT", "5m", null, null, 10);
+
+        assertThat(result).extracting(KlineData::getOpenTime)
+                .containsExactly(LocalDateTime.of(2025, 1, 1, 10, 5),
+                        LocalDateTime.of(2025, 1, 1, 10, 0));
+        assertThat(result.get(0).getVolume()).isEqualByComparingTo("1");
+        assertThat(result.get(1).getVolume()).isEqualByComparingTo("1");
     }
 
     // ── aggregateGroup – guard clauses ────────────────────────────────────────
@@ -179,6 +215,24 @@ class KlineAggregationServiceTest {
         assertThat(result.getLow()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(result.getVolume()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(result.getTrades()).isZero();
+    }
+
+    @Test
+    void aggregateGroup_ignoresIncompleteRowsInsteadOfInventingValues() {
+        KlineData incomplete = buildBar("TEST-USDT", "1m",
+                BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ONE, 1);
+        incomplete.setHigh(null);
+        KlineData valid = buildBar("TEST-USDT", "1m",
+                BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN,
+                BigDecimal.ONE, BigDecimal.ONE, 2);
+
+        KlineData result = service.aggregateGroup(List.of(incomplete, valid), "5m");
+
+        assertThat(result).isNotNull();
+        assertThat(result.getOpen()).isEqualByComparingTo(BigDecimal.ONE);
+        assertThat(result.getHigh()).isEqualByComparingTo(BigDecimal.TEN);
+        assertThat(result.getTrades()).isEqualTo(2);
     }
 
     // ── Helper ────────────────────────────────────────────────────────────────

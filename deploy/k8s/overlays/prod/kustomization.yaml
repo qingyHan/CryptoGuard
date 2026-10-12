@@ -3,10 +3,12 @@ kind: Kustomization
 resources:
   - ../../base
 replicas:
+  # API 使用进程内 STOMP broker；接入共享 broker relay 后再扩容。
   - name: crypto-api
-    count: 3
+    count: 1
   - name: crypto-collector
-    count: 2
+    # 采集器 leader fencing 尚未跨副作用存储完成，保持单副本避免双 leader。
+    count: 1
   - name: crypto-frontend
     count: 3
   - name: crypto-cognition-py

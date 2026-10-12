@@ -50,7 +50,7 @@ const title = computed(() => {
   if (appStore.wsReconnecting) return '实时通道重连中'
   if (stateClass.value === 'offline') return '实时通道不可用'
   if (stateClass.value === 'fallback') return '实时通道已降级'
-  return '实时数据延迟'
+  return '监测链路异常'
 })
 
 const detail = computed(() => {
@@ -58,7 +58,10 @@ const detail = computed(() => {
   if (stateClass.value === 'offline')
     return 'API 或 WebSocket 健康状态异常，请关注关键指标刷新时间。'
   if (stateClass.value === 'fallback') return '当前使用 HTTP 轮询兜底，行情与预警仍会持续刷新。'
-  return '部分服务处于延迟状态，实时体验可能低于正常水平。'
+  if (appStore.serviceStatus.sources === 'warning')
+    return '行情源已降级，请检查来源覆盖与数据质量。'
+  if (appStore.serviceStatus.sources === 'error') return '行情源健康检查失败，不能确认来源可用性。'
+  return '已监测服务存在异常，请检查运行总览。'
 })
 
 const chipText = computed(() => {
@@ -132,7 +135,8 @@ const lastUpdateText = computed(() => {
 
 .banner-time {
   font-size: 12px;
-  opacity: 0.78;
+  /* 保持提示文字与浅色警示背景的 AA 对比度，避免时间信息变成低对比度装饰文本。 */
+  opacity: 1;
   white-space: nowrap;
 }
 

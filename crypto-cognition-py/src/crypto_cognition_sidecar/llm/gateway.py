@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 from collections.abc import Callable
 
 from crypto_cognition_sidecar.config import get_settings
@@ -24,6 +26,13 @@ from crypto_cognition_sidecar.llm.schemas import FallbackStrategy, LlmRequest, L
 logger = logging.getLogger("crypto_cognition_sidecar.llm.gateway")
 
 
+def _client_model(client: LlmClient | None) -> str:
+    """返回客户端声明的模型标识，避免失败审计记录成无意义的 unknown。"""
+    if client is None:
+        return "unknown"
+    return str(getattr(client, "model_id", None) or getattr(client, "model", None) or "unknown")
+
+
 class LlmGateway:
     """统一 LLM 调用入口（生产级降级链 + 可观测）。"""
 
@@ -32,15 +41,21 @@ class LlmGateway:
         self._secondary: LlmClient | None = None
         self._budget = get_budget_controller()
         self._logger = get_llm_call_logger()
+        self._client_init_lock = threading.Lock()
+        self._pending_audit_tasks: set[asyncio.Task] = set()
 
     def _ensure_primary(self) -> LlmClient:
         if self._primary is None:
-            self._primary = primary_client()
+            with self._client_init_lock:
+                if self._primary is None:
+                    self._primary = primary_client()
         return self._primary
 
     def _ensure_secondary(self) -> LlmClient | None:
         if self._secondary is None:
-            self._secondary = secondary_client()
+            with self._client_init_lock:
+                if self._secondary is None:
+                    self._secondary = secondary_client()
         return self._secondary
 
     async def complete(
@@ -65,8 +80,9 @@ class LlmGateway:
 
         # 第二步：为本次可能的主/备调用一次性原子预留预算。
         attempts = 2 if req.fallback_strategy == FallbackStrategy.PRIMARY_THEN_SECONDARY else 1
+        estimated_input_tokens = _estimate_input_tokens(req)
         reservation: BudgetReservation = await self._budget.reserve(
-            req.budget_tokens * attempts, req.purpose
+            (req.budget_tokens + estimated_input_tokens) * attempts, req.purpose
         )
         if not reservation.allowed:
             logger.warning(
@@ -76,17 +92,25 @@ class LlmGateway:
 
         # 第三步：调用主模型。
         if req.fallback_strategy != FallbackStrategy.SECONDARY_ONLY:
+            primary: LlmClient | None = None
             try:
                 primary = self._ensure_primary()
                 resp = await primary.complete(req)
             except Exception as primary_err:
+                await self._logger.record_failure(
+                    purpose=req.purpose,
+                    correlation_id=req.correlation_id,
+                    provider="primary",
+                    model=_client_model(primary),
+                    reason=type(primary_err).__name__,
+                )
                 if req.fallback_strategy == FallbackStrategy.PRIMARY_ONLY:
                     await self._budget.settle(reservation, 0, req.purpose)
                     raise
                 logger.warning(
-                    "Primary LLM failed (corr_id=%s): %s; trying secondary",
+                    "Primary LLM failed (corr_id=%s, error_type=%s); trying secondary",
                     req.correlation_id,
-                    primary_err,
+                    type(primary_err).__name__,
                 )
             else:
                 await self._budget.settle(reservation, resp.total_tokens, resp.purpose)
@@ -101,24 +125,40 @@ class LlmGateway:
             try:
                 secondary = self._ensure_secondary()
             except Exception as secondary_init_error:
+                await self._logger.record_failure(
+                    purpose=req.purpose,
+                    correlation_id=req.correlation_id,
+                    provider="secondary",
+                    model="unknown",
+                    reason=type(secondary_init_error).__name__,
+                )
                 logger.warning(
-                    "Secondary LLM initialization failed (corr_id=%s): %s; trying template",
+                    "Secondary LLM initialization failed (corr_id=%s, error_type=%s); trying template",
                     req.correlation_id,
-                    secondary_init_error,
+                    type(secondary_init_error).__name__,
                 )
                 secondary = None
             if secondary is not None:
                 try:
                     resp = await secondary.complete(req)
                 except Exception as secondary_err:
+                    await self._logger.record_failure(
+                        purpose=req.purpose,
+                        correlation_id=req.correlation_id,
+                        provider="secondary",
+                        model=_client_model(secondary),
+                        reason=type(secondary_err).__name__,
+                    )
                     logger.warning(
-                        "Secondary LLM failed (corr_id=%s): %s; trying template",
+                        "Secondary LLM failed (corr_id=%s, error_type=%s); trying template",
                         req.correlation_id,
-                        secondary_err,
+                        type(secondary_err).__name__,
                     )
                 else:
-                    resp.fallback_used = True
-                    resp.fallback_reason = "primary_failure"
+                    # 显式选择备用模型没有尝试主模型，不得记录虚构的主模型失败。
+                    used_fallback = req.fallback_strategy == FallbackStrategy.PRIMARY_THEN_SECONDARY
+                    resp.fallback_used = used_fallback
+                    resp.fallback_reason = "primary_failure" if used_fallback else None
                     await self._budget.settle(reservation, resp.total_tokens, resp.purpose)
                     await self._logger.record(resp)
                     return resp
@@ -150,14 +190,37 @@ class LlmGateway:
         )
         # 模板降级不消费 token，但仍记录调用用于审计
         # noinspection PyAsyncCall：审计写入由后台任务完成。
-        import asyncio
-
-        asyncio.create_task(self._logger.record(resp))
+        task = asyncio.create_task(self._logger.record(resp))
+        self._pending_audit_tasks.add(task)
+        task.add_done_callback(self._pending_audit_tasks.discard)
         return resp
 
     async def close(self) -> None:
+        if self._pending_audit_tasks:
+            await asyncio.gather(*self._pending_audit_tasks, return_exceptions=True)
         await self._budget.close()
         await self._logger.close()
+
+
+def _estimate_input_tokens(req: LlmRequest) -> int:
+    """保守估算输入 token，防止仅按输出上限预留而低估预算。"""
+    if req.messages is not None:
+        payload = {
+            "messages": req.messages,
+            "tools": req.tools or [],
+            "tool_choice": req.tool_choice,
+        }
+    else:
+        payload = {
+            "messages": [{"system": req.system_prompt or "", "prompt": req.prompt}],
+            "tools": req.tools or [],
+            "tool_choice": req.tool_choice,
+        }
+    import json
+
+    serialized = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+    # 经验上一个 token 不会覆盖超过两个 UTF-8 字节；向上取整以避免多字节文本被低估。
+    return max(1, (len(serialized) + 1) // 2)
 
 
 _singleton: LlmGateway | None = None

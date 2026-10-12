@@ -25,7 +25,8 @@ describe('useAppStore', () => {
       api: 'unknown',
       flink: 'unknown',
       kafka: 'unknown',
-      clickhouse: 'unknown'
+      clickhouse: 'unknown',
+      sources: 'unknown'
     })
   })
 
@@ -70,9 +71,64 @@ describe('useAppStore', () => {
       store.updatePrice('ETH-USDT', { price: 3100 })
       expect(store.realtimePrices.get('ETH-USDT').price).toBe(3100)
     })
+
+    it('accepts newer trust status and source time without a price change', () => {
+      const current = { okx: { status: 'CURRENT', score: 1, effectiveFactor: 1 } }
+      const stale = { okx: { status: 'STALE', score: null, effectiveFactor: 1 } }
+      store.updatePrice('BTC-USDT', {
+        price: 100,
+        timestamp: '2026-09-19T00:00:00Z',
+        sourceEventTimes: { okx: 1789776000000 },
+        sourceRollingTrust: current
+      })
+      store.updatePrice('BTC-USDT', {
+        price: 100,
+        timestamp: '2026-09-19T00:00:01Z',
+        sourceEventTimes: { okx: 1789776001000 },
+        sourceRollingTrust: stale
+      })
+      const snapshot = store.realtimePrices.get('BTC-USDT')
+      expect(snapshot.price).toBe(100)
+      expect(snapshot.sourceRollingTrust).toEqual(stale)
+      expect(snapshot.sourceEventTimes.okx).toBe(1789776001000)
+    })
+
+    it('preserves source freshness metadata when a list snapshot omits it', () => {
+      const sourceEventTimes = { okx: Date.now() - 100 }
+      store.updatePrice('BTC-USDT', {
+        price: 50000,
+        sourcePrices: { okx: 50000 },
+        sourceEventTimes,
+        timestamp: new Date(sourceEventTimes.okx).toISOString()
+      })
+      store.updatePrice('BTC-USDT', {
+        price: 50001,
+        timestamp: new Date().toISOString(),
+        source: 'api-polling'
+      })
+
+      expect(store.realtimePrices.get('BTC-USDT').sourceEventTimes).toEqual(sourceEventTimes)
+      expect(store.realtimePrices.get('BTC-USDT').sourcePrices).toEqual({ okx: 50000 })
+    })
   })
 
   describe('addAlert', () => {
+    it('keeps unread count and severity stable under replay and escalation', () => {
+      store.addAlert({ id: 9, isRead: true, dedupCount: 1 })
+      store.addAlert({ id: 9, isRead: false, dedupCount: 2, severity: 'CRITICAL' })
+      store.addAlert({ id: 9, isRead: true, dedupCount: 1, severity: 'HIGH' })
+      expect(store.latestAlerts).toHaveLength(1)
+      expect(store.latestAlerts[0].severity).toBe('CRITICAL')
+      expect(store.unreadAlertCount).toBe(1)
+    })
+
+    it('deduplicates notification retries but retains distinct escalations', () => {
+      store.addNotification({ notificationId: 'alert:1:1:42', message: 'first' })
+      store.addNotification({ notificationId: 'alert:1:1:42', message: 'first' })
+      store.addNotification({ notificationId: 'alert:1:2:42', message: 'escalated' })
+      expect(store.latestNotifications).toHaveLength(2)
+      expect(store.unreadNotificationCount).toBe(2)
+    })
     it('should prepend alert to the list', () => {
       store.addAlert({ id: 1, message: 'BTC spike', isRead: true })
       store.addAlert({ id: 2, message: 'ETH drop', isRead: true })
@@ -106,7 +162,7 @@ describe('useAppStore', () => {
       store.setWsConnected(true)
       expect(store.systemHealth).toBe('checking')
 
-      for (const service of ['api', 'flink', 'kafka', 'clickhouse']) {
+      for (const service of ['api', 'flink', 'kafka', 'clickhouse', 'sources']) {
         store.updateServiceStatus(service, 'healthy')
       }
       expect(store.systemHealth).toBe('healthy')
@@ -126,6 +182,15 @@ describe('useAppStore', () => {
       store.setUnreadCount(42)
       expect(store.unreadAlertCount).toBe(42)
     })
+
+    it.each([-1, 1.5, '7', null, true, Number.MAX_SAFE_INTEGER + 1])(
+      'should reject invalid count %j without changing state',
+      (count) => {
+        store.setUnreadCount(9)
+        expect(store.setUnreadCount(count)).toBe(false)
+        expect(store.unreadAlertCount).toBe(9)
+      }
+    )
   })
 
   describe('isOnline computed', () => {

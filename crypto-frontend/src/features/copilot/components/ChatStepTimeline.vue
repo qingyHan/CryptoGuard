@@ -1,39 +1,41 @@
 <template>
   <div v-if="steps.length > 0" class="investigation-accordion-container">
     <div class="agent-evidence-strip">
-      <span class="evidence-pill">{{ steps.length }} steps</span>
-      <span class="evidence-pill">{{ toolStepCount }} tools</span>
-      <span v-if="grounded" class="evidence-pill grounded"> 项目证据 {{ evidenceCount }} 项 </span>
-      <span v-else-if="isTemplateFallback || dataMissingReason" class="evidence-pill missing">
-        项目证据不足
+      <span class="evidence-pill">{{ steps.length }} 条记录</span>
+      <span class="evidence-pill">{{ toolStepCount }} 次工具调用</span>
+      <span v-if="grounded" class="evidence-pill grounded">
+        项目证据 {{ evidenceCount == null ? '数量未知' : `${evidenceCount} 项` }}
       </span>
+      <span v-else-if="grounded === false" class="evidence-pill missing"> 项目证据不足 </span>
+      <span v-else class="evidence-pill">证据资格未知</span>
       <span v-if="isTemplateFallback" class="evidence-pill fallback">
-        fallback: {{ fallbackReason || 'template' }}
+        降级：{{ fallbackReason || '原因未提供' }}
       </span>
     </div>
     <el-collapse class="investigation-collapse">
       <el-collapse-item name="investigation-steps">
         <template #title>
           <div class="collapse-header">
-            <span class="gear-icon spinning">⟳</span>
-            <span>展开调查工作流证据链 (共 {{ steps.length }} 步)</span>
+            <span>执行记录（{{ steps.length }} 条）</span>
           </div>
         </template>
         <div class="step-timeline">
           <div v-for="step in steps" :key="step.stepNumber" class="step-card">
-            <div class="step-card-header font-bold text-glow">
-              第 {{ step.stepNumber }} 步推理 (耗时: {{ step.durationMs }}ms)
+            <div class="step-card-header font-bold">
+              步骤 {{ step.stepNumber }} · 耗时 {{ step.durationMs }}ms
             </div>
-            <div class="step-field">
-              <span class="label">思考 (Thought):</span>
+            <div v-if="step.thought" class="step-field">
+              <span class="label">步骤说明：</span>
               <p class="content-text thought-text">{{ step.thought }}</p>
             </div>
             <div class="step-field" v-if="step.action">
-              <span class="label">调用工具 (Action):</span>
+              <span class="label">{{
+                step.action === 'final_answer' ? '输出动作：' : '工具调用：'
+              }}</span>
               <code class="code-box">{{ step.action }}({{ step.actionInput }})</code>
             </div>
             <div class="step-field" v-if="step.observation">
-              <span class="label">观测结果 (Observation):</span>
+              <span class="label">返回记录：</span>
               <el-scrollbar max-height="120px" class="observation-scroll">
                 <pre
                   class="observation-pre font-mono"
@@ -65,11 +67,11 @@ const props = defineProps({
   },
   grounded: {
     type: Boolean,
-    default: false
+    default: null
   },
   evidenceCount: {
     type: Number,
-    default: 0
+    default: null
   },
   dataMissingReason: {
     type: String,
@@ -78,7 +80,10 @@ const props = defineProps({
 })
 
 const toolStepCount = computed(
-  () => props.steps.filter((step) => step.action && step.action !== 'final_answer').length
+  () =>
+    (Array.isArray(props.steps) ? props.steps : []).filter(
+      (step) => step.action && step.action !== 'final_answer'
+    ).length
 )
 
 const formatJsonString = (value) => {
@@ -158,14 +163,6 @@ const formatJsonString = (value) => {
     display: flex;
     align-items: center;
     gap: 6px;
-
-    .spinning {
-      animation: spin var(--duration-spin) var(--ease-linear) infinite;
-    }
-
-    .gear-icon {
-      font-size: 12px;
-    }
   }
 
   .step-timeline {
@@ -262,20 +259,11 @@ const formatJsonString = (value) => {
         .observation-pre {
           margin: 0;
           font-size: 9px;
-          color: var(--color-success);
+          color: var(--color-text-secondary);
           line-height: 1.3;
         }
       }
     }
-  }
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
   }
 }
 

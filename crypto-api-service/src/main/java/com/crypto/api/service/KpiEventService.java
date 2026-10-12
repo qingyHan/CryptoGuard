@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -10,6 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -17,6 +19,10 @@ public class KpiEventService {
 
     private static final int MAX_EVENT_TYPE_LENGTH = 64;
     private static final int MAX_EXTRA_JSON_LENGTH = 16_384;
+    private static final Set<String> CLIENT_CONTROLLED_RESULT_FIELDS = Set.of(
+            "resultTotalReturnPct", "resultMaxDrawdownPct", "resultWinRatePct",
+            "resultTotalTrades", "resultFinalCapital", "signal", "decisionTraceId",
+            "decisionTriggerTimestamp");
 
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -81,6 +87,37 @@ public class KpiEventService {
             if (log.isDebugEnabled()) {
                 log.debug("KPI event write failed: {}", e.getClass().getSimpleName());
             }
+        }
+    }
+
+    /**
+     * 记录来自浏览器的交互事实。客户端可以上报查看、点击和耗时，但不能写入
+     * 会被回测/决策 KPI 当作服务端结果的收益、信号或 trace 字段。
+     */
+    public void recordClientEvent(
+            String eventType,
+            String alertId,
+            String symbol,
+            Long latencyMs,
+            Long clientTs,
+            String extraJson
+    ) {
+        String sanitized = sanitizeClientExtra(extraJson);
+        recordRawEvent(eventType, alertId, symbol, latencyMs, clientTs, sanitized);
+    }
+
+    private String sanitizeClientExtra(String extraJson) {
+        String normalized = normalizeExtraJson(extraJson);
+        try {
+            JsonNode node = objectMapper.readTree(normalized);
+            if (!(node instanceof ObjectNode object)) {
+                return "{}";
+            }
+            CLIENT_CONTROLLED_RESULT_FIELDS.forEach(object::remove);
+            object.put("source", "CLIENT_INTERACTION");
+            return normalizeExtraJson(object.toString());
+        } catch (Exception e) {
+            return "{}";
         }
     }
 

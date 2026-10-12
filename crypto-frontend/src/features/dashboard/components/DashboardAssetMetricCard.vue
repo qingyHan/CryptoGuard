@@ -5,19 +5,27 @@
       <span>{{ label }}</span>
     </div>
     <div class="mini-price">
-      <span class="currency">$</span><AnimatedNumber :value="price" :formatter="formatPrice" />
+      <template v-if="hasPrice"
+        ><span class="currency">$</span><AnimatedNumber :value="price" :formatter="formatPrice"
+      /></template>
+      <span v-else aria-label="价格未知">—</span>
     </div>
-    <div class="mini-change" :class="change >= 0 ? 'up' : 'down'">
-      {{ change >= 0 ? '+' : '' }}{{ (change || 0).toFixed(2) }}%
+    <div class="mini-change" :class="hasChange ? (change >= 0 ? 'up' : 'down') : ''">
+      <template v-if="hasChange">{{ change >= 0 ? '+' : '' }}{{ change.toFixed(2) }}%</template>
+      <span v-else>涨跌幅未知</span>
     </div>
+    <div v-if="statusText" class="mini-status" role="status">{{ statusText }}</div>
   </div>
 </template>
 
 <script setup>
 import AnimatedNumber from '@/features/dashboard/components/AnimatedNumber.vue'
+import { computed } from 'vue'
 import { formatPrice } from '@/utils/formatters'
 
-defineProps({
+const props = defineProps({
+  state: { type: String, default: 'success' },
+  observedAt: { type: Number, default: null },
   variant: {
     type: String,
     required: true
@@ -32,13 +40,26 @@ defineProps({
   },
   price: {
     type: Number,
-    default: 0
+    default: null
   },
   change: {
     type: Number,
-    default: 0
+    default: null
   }
 })
+const hasPrice = computed(() => Number.isFinite(props.price) && props.price > 0)
+const hasChange = computed(() => hasPrice.value && Number.isFinite(props.change))
+const statusText = computed(
+  () =>
+    ({
+      loading: '加载中',
+      empty: '暂无数据',
+      error: '数据不可用',
+      stale: '报价未更新 · 上次数据',
+      'permission-denied': '无权查看'
+    })[props.state] ??
+    (Number.isFinite(props.observedAt) && props.observedAt > 0 ? '' : '行情时间未知')
+)
 </script>
 
 <style scoped lang="scss">
@@ -110,5 +131,11 @@ defineProps({
   &.down {
     color: var(--color-down-text);
   }
+}
+
+.mini-status {
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
 }
 </style>

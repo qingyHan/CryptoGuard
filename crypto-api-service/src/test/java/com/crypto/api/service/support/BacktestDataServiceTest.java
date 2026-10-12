@@ -17,7 +17,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -53,7 +52,7 @@ class BacktestDataServiceTest {
                 eq("1m"),
                 eq(start),
                 eq(end),
-                isNull()))
+                eq(1_000_000)))
                 .thenReturn(List.of(
                         bar("BTC-USDT", "1m", middle, new BigDecimal("101")),
                         bar("BTC-USDT", "1m", start, new BigDecimal("100"))));
@@ -66,7 +65,7 @@ class BacktestDataServiceTest {
         assertEquals("KLINE", dataMeta.dataSource);
         assertEquals("BAR", dataMeta.engineMode);
         assertEquals("1m", dataMeta.interval);
-        verify(clickHouseRepository).queryCanonicalKlineData("btcusdt", "1m", start, end, null);
+        verify(clickHouseRepository).queryCanonicalKlineData("btcusdt", "1m", start, end, 1_000_000);
         verifyNoInteractions(clickHouseJdbcTemplate);
     }
 

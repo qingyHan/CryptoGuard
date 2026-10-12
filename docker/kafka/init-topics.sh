@@ -26,7 +26,10 @@ create_topic() {
 create_topic "crypto-trades" 12 86400000
 create_topic "crypto-trades-dwd" 12 86400000
 create_topic "crypto-trades-late" 12 1209600000
+create_topic "crypto-trades-dlq" 6 1209600000
+create_topic "crypto-ingest-malformed" 6 1209600000
 create_topic "crypto-trades-dq-quarantine" 6 259200000
+create_topic "crypto-trades-dq-late" 6 1209600000
 create_topic "crypto-trades-suspect" 6 259200000
 create_topic "crypto-kline" 6 259200000
 create_topic "crypto-kline-late" 6 1209600000

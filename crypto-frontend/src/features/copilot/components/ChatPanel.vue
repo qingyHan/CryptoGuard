@@ -1,13 +1,17 @@
 <template>
-  <section class="copilot-conversation" aria-label="智能协同多轮推理对话">
-    <div class="collaboration-container">
+  <section class="copilot-conversation" aria-label="智能研判多轮对话">
+    <div class="collaboration-container" :class="{ 'history-hidden': !historyVisible }">
       <!-- 左侧：历史会话栏 (Session List Panel) -->
       <ChatSessionList
+        id="copilot-session-history"
+        v-show="historyVisible"
         :sessions="sessions"
+        :data-state="sessionsState"
         :active-session-id="activeSessionId"
         @create="handleCreateNewSession"
         @select="handleSelectSession"
         @delete="handleDeleteSession"
+        @retry="loadSessions"
       />
 
       <!-- 右侧：活动对话视窗 (Active Chat Viewport) -->
@@ -15,8 +19,17 @@
         <!-- 头部信息 -->
         <div class="chat-header">
           <div class="header-left">
-            <span class="status-indicator online"></span>
-            <span class="header-title">推理决策大脑</span>
+            <button
+              v-if="!docked"
+              type="button"
+              class="history-toggle"
+              :aria-expanded="historyVisible"
+              aria-controls="copilot-session-history"
+              :aria-label="historyVisible ? '收起历史会话' : '展开历史会话'"
+              @click="historyExpanded = !historyExpanded"
+            >
+              历史
+            </button>
             <el-select
               v-model="currentSymbol"
               aria-label="研判交易对"
@@ -52,11 +65,16 @@
         </div>
 
         <!-- 聊天区域 -->
+        <div v-if="sessionDetailsError" role="alert" class="chat-context-banner">
+          历史消息加载失败，当前内容不能视为空会话。
+          <el-button link @click="handleSelectSession(activeSessionId)">重新加载</el-button>
+        </div>
         <ChatMessageList
+          v-else
           ref="messagesContainer"
           :messages="messages"
           :loading="loading"
-          :loading-stage="loadingStage"
+          :loading-stage="chatAbort ? loadingStage : '正在读取历史消息…'"
           :loading-elapsed="loadingElapsed"
           :symbol="currentSymbol"
           :quick-commands="quickCommands"
@@ -67,6 +85,7 @@
         <ChatComposer
           v-model="inputMessage"
           :loading="loading"
+          :can-stop="Boolean(chatAbort)"
           :show-suggestions="showSuggestions"
           :suggestions="suggestions"
           @input="handleInput"
@@ -99,20 +118,44 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { devError } from '@/utils/devLog'
 import { normalizeCopilotContext } from '../copilotContext'
+import { createDataState, DATA_STATES } from '@/utils/dataState'
+import { getUserProfile } from '@/api/auth'
 
 const props = defineProps({
+  docked: { type: Boolean, default: false },
   context: {
     type: Object,
     default: () => ({})
   }
 })
 
-const emit = defineEmits(['context-consumed'])
+const emit = defineEmits(['context-consumed', 'data-state-change', 'busy-change'])
 const normalizedContext = computed(() => normalizeCopilotContext(props.context))
+// 仅控制呈现，不重新读取、清空或卸载历史与当前对话。
+const historyExpanded = ref(false)
+const historyVisible = computed(() => !props.docked && historyExpanded.value)
 
 // 核心状态
 const loading = ref(false)
+watch(loading, (value) => emit('busy-change', value), { immediate: true })
 const sessions = ref([])
+const sessionsLoading = ref(false)
+const sessionsError = ref(false)
+const sessionsState = computed(() =>
+  createDataState({
+    state: sessionsLoading.value
+      ? DATA_STATES.LOADING
+      : sessionsError.value
+        ? DATA_STATES.ERROR
+        : sessions.value.length
+          ? DATA_STATES.SUCCESS
+          : DATA_STATES.EMPTY,
+    data: sessions.value,
+    errorCode: sessionsError.value ? 'copilot_sessions_unavailable' : null,
+    retryable: sessionsError.value
+  })
+)
+watch(sessionsState, (state) => emit('data-state-change', state), { immediate: true })
 const activeSessionId = ref('')
 const currentSymbol = ref('BTC-USDT')
 const messages = ref([])
@@ -138,19 +181,25 @@ const copyTraceId = () => {
 }
 // 长时调查工作流的中止控制器 + 输入草稿持久化
 const chatAbort = ref(null)
-const DRAFT_KEY = 'copilot:chat:draft'
+// 历史请求可能乱序返回；只有当前选择代次可以更新页面。
+let sessionSelectionRevision = 0
+// 删除发出后禁止向同一会话发送，其他会话不受影响。
+const deletingSessionIds = new Set()
+const sessionDetailsError = ref(false)
+// 缓存身份仅用于本机草稿命名空间，不作为服务端鉴权依据。
+const currentDraftKey = () => {
+  try {
+    const userId = getUserProfile()?.userId
+    return Number.isSafeInteger(userId) && userId > 0 ? `copilot:chat:draft:user:${userId}` : null
+  } catch {
+    return null
+  }
+}
+const draftKey = currentDraftKey()
 
-// 推理进行中的阶段提示 + 已耗时计时，消除"只有 spinner 像卡死"的观感。
-// 后端为一次性返回（非真流式），此处用通用阶段文案 + 真实计时，不虚构"当前正在调用某工具"。
-const LOADING_STAGES = [
-  '正在理解你的问题…',
-  '正在检索项目内行情 / 告警 / 链上证据…',
-  '正在多步推理与交叉验证…',
-  '正在综合生成结论…'
-]
+// 仅使用服务端事件更新阶段；计时器只显示等待时长，不推测后端进度。
 const loadingElapsed = ref(0)
-const loadingStageIndex = ref(0)
-const loadingStage = computed(() => LOADING_STAGES[loadingStageIndex.value])
+const loadingStage = ref('正在连接研判服务…')
 let loadingTimer = null
 
 watch(loading, (isLoading) => {
@@ -160,17 +209,15 @@ watch(loading, (isLoading) => {
   }
   if (isLoading) {
     loadingElapsed.value = 0
-    loadingStageIndex.value = 0
+    loadingStage.value = '正在连接研判服务…'
     loadingTimer = setInterval(() => {
       loadingElapsed.value += 1
-      // 每约 3s 推进一个阶段，封顶在最后一个，避免误导性"完成"
-      const next = Math.floor(loadingElapsed.value / 3)
-      loadingStageIndex.value = Math.min(next, LOADING_STAGES.length - 1)
     }, 1000)
   }
 })
 
 onUnmounted(() => {
+  sessionSelectionRevision += 1
   if (loadingTimer) clearInterval(loadingTimer)
   if (chatAbort.value) chatAbort.value.abort()
 })
@@ -218,18 +265,18 @@ const symbolOptions = computed(() => {
 
 onMounted(async () => {
   currentSymbol.value = normalizedContext.value.symbol
-  if (!normalizedContext.value.initialMessage) {
-    inputMessage.value = readDraft()
+  // 打开页面只准备草稿，不触发调查或规则编译；必须由用户明确发送。
+  inputMessage.value = normalizedContext.value.initialMessage || readDraft()
+  if (normalizedContext.value.initialMessage) {
+    emit('context-consumed')
   }
   await loadSessions()
-  if (normalizedContext.value.initialMessage) {
-    await handlePreseedMessage(normalizedContext.value.initialMessage)
-  }
 })
 
 const readDraft = () => {
   try {
-    return localStorage.getItem(DRAFT_KEY) || ''
+    if (!draftKey || currentDraftKey() !== draftKey) return ''
+    return localStorage.getItem(draftKey) || ''
   } catch {
     return ''
   }
@@ -237,8 +284,9 @@ const readDraft = () => {
 
 const writeDraft = (val) => {
   try {
-    if (val) localStorage.setItem(DRAFT_KEY, val)
-    else localStorage.removeItem(DRAFT_KEY)
+    if (!draftKey || currentDraftKey() !== draftKey) return
+    if (val) localStorage.setItem(draftKey, val)
+    else localStorage.removeItem(draftKey)
   } catch {
     /* localStorage 不可用时静默降级 */
   }
@@ -246,11 +294,16 @@ const writeDraft = (val) => {
 
 // 加载历史会话
 const loadSessions = async () => {
+  sessionsLoading.value = true
+  sessionsError.value = false
   try {
     // listChatSessions 已在 API 层解包，返回会话数组
     sessions.value = await listChatSessions()
   } catch (err) {
+    sessionsError.value = true
     devError('获取历史会话失败:', err)
+  } finally {
+    sessionsLoading.value = false
   }
 }
 
@@ -296,29 +349,46 @@ const createChatRequestId = () => {
 
 // 选择会话
 const handleSelectSession = async (sessionId) => {
+  if (deletingSessionIds.has(sessionId)) {
+    ElMessage.info('该会话正在删除，请等待操作完成。')
+    return
+  }
+  if (chatAbort.value) {
+    ElMessage.info('请先停止当前研判，再切换会话。')
+    return
+  }
+  const revision = ++sessionSelectionRevision
+  sessionDetailsError.value = false
   loading.value = true
   activeSessionId.value = sessionId
+  messages.value = []
+  const session = sessions.value.find((item) => item.sessionId === sessionId)
+  currentSymbol.value = session?.symbol || normalizedContext.value.symbol
   try {
     // getChatSessionMessages 已在 API 层解包+归一化，返回前端 message 数组
     const list = await getChatSessionMessages(sessionId)
+    if (revision !== sessionSelectionRevision) return
     messages.value = list.map(withAgentDecisionTrace)
-    if (list.length > 0) {
-      const sess = sessions.value.find((s) => s.sessionId === sessionId)
-      if (sess) {
-        currentSymbol.value = sess.symbol || 'BTC-USDT'
-      }
-    }
     scrollToBottom()
   } catch (err) {
+    if (revision !== sessionSelectionRevision) return
+    sessionDetailsError.value = true
     devError('获取会话详情失败:', err)
     ElMessage.error('加载历史会话详情失败')
   } finally {
-    loading.value = false
+    if (revision === sessionSelectionRevision) loading.value = false
   }
 }
 
 // 新建会话
 const handleCreateNewSession = () => {
+  if (chatAbort.value) {
+    ElMessage.info('请先停止当前研判，再开启新对话。')
+    return
+  }
+  sessionSelectionRevision += 1
+  sessionDetailsError.value = false
+  loading.value = false
   activeSessionId.value = ''
   messages.value = []
   ElMessage.success('已开启新对话，请选择币种并输入指令。')
@@ -326,6 +396,11 @@ const handleCreateNewSession = () => {
 
 // 删除会话
 const handleDeleteSession = async (sessionId) => {
+  if (deletingSessionIds.has(sessionId)) return
+  if (chatAbort.value && activeSessionId.value === sessionId) {
+    ElMessage.info('请先停止当前研判，再删除会话。')
+    return
+  }
   try {
     await ElMessageBox.confirm('确定要删除这个会话以及所有聊天与推理记录吗？', '确认删除', {
       confirmButtonText: '确定',
@@ -333,10 +408,28 @@ const handleDeleteSession = async (sessionId) => {
       type: 'warning'
     })
 
-    await deleteChatSession(sessionId)
+    if (chatAbort.value && activeSessionId.value === sessionId) {
+      ElMessage.info('请先停止当前研判，再删除会话。')
+      return
+    }
+    if (deletingSessionIds.has(sessionId)) return
+    deletingSessionIds.add(sessionId)
+    try {
+      const result = await deleteChatSession(sessionId)
+      if (result.deleted !== true) {
+        ElMessage.warning('服务端未确认删除，会话内容已保留，请刷新历史列表后核对。')
+        loadSessions()
+        return
+      }
+    } finally {
+      deletingSessionIds.delete(sessionId)
+    }
     ElMessage.success('会话已成功删除')
 
     if (activeSessionId.value === sessionId) {
+      sessionSelectionRevision += 1
+      sessionDetailsError.value = false
+      loading.value = false
       activeSessionId.value = ''
       messages.value = []
     }
@@ -349,13 +442,6 @@ const handleDeleteSession = async (sessionId) => {
   }
 }
 
-// 预热/代入初始消息
-const handlePreseedMessage = async (msg) => {
-  inputMessage.value = msg
-  emit('context-consumed')
-  await handleSendMessage()
-}
-
 const applyQuickCommand = (cmd) => {
   inputMessage.value = cmd
 }
@@ -366,12 +452,21 @@ const handleSendMessage = async () => {
   if (!content) return
 
   if (loading.value) return
+  if (sessionDetailsError.value) {
+    ElMessage.info('请先重新加载历史消息，或开启新对话。')
+    return
+  }
+  if (deletingSessionIds.has(activeSessionId.value)) {
+    ElMessage.info('当前会话正在删除，请等待操作完成或开启新对话。')
+    return
+  }
 
   loading.value = true
   showSuggestions.value = false
   inputMessage.value = ''
   writeDraft('') // 已发送，清空持久化草稿
-  const wasNewSession = !activeSessionId.value // 仅新会话才需全量刷新列表
+  // 所有聊天分支（包括本地快捷命令）共用一个可取消请求，避免停止按钮只对流式分支生效。
+  chatAbort.value = new AbortController()
 
   // 1. 本地立即压入 User 消息
   const tempUserMsg = {
@@ -389,7 +484,10 @@ const handleSendMessage = async () => {
     const rawRule = content.substring(6).trim()
     try {
       // API 1: 编译规则
-      const compileRes = await compileCepRule({ symbol: currentSymbol.value, rule: rawRule })
+      const compileRes = await compileCepRule(
+        { symbol: currentSymbol.value, rule: rawRule },
+        chatAbort.value.signal
+      )
       const compiledJson = compileRes.data || compileRes
 
       // 压入系统级/智能体中间回复
@@ -415,7 +513,10 @@ const handleSendMessage = async () => {
       })
       scrollToBottom()
 
-      const dryRunRes = await dryRunCepRule({ compiledRuleJson: compiledJson })
+      const dryRunRes = await dryRunCepRule(
+        { compiledRuleJson: compiledJson },
+        chatAbort.value.signal
+      )
       const dryResult = dryRunRes.data || dryRunRes
       const limitations = Array.isArray(dryResult.limitations) ? dryResult.limitations : []
       const limitationText =
@@ -442,14 +543,13 @@ const handleSendMessage = async () => {
             triggerFrequencyPerDay: dryResult.triggerFrequencyPerDay ?? 0,
             sampleBars: dryResult.sampleBars ?? 0,
             observedDays: dryResult.observedDays ?? 0,
-            matchedTimes: dryResult.matchedTimes || [],
+            matchedTimes: Array.isArray(dryResult.matchedTimes) ? dryResult.matchedTimes : [],
             limitations
           }
         }),
         createdAt: new Date().toISOString()
       })
       scrollToBottom()
-      loading.value = false
       return
     } catch (err) {
       messages.value = messages.value.filter((m) => !m.messageId.startsWith('cep-dryrun-loading-'))
@@ -460,19 +560,24 @@ const handleSendMessage = async () => {
         createdAt: new Date().toISOString()
       })
       scrollToBottom()
-      loading.value = false
       return
+    } finally {
+      loading.value = false
+      chatAbort.value = null
     }
   }
 
   if (content.startsWith('/replay ')) {
     const txHash = content.substring(8).trim()
     try {
-      const replayRes = await replaySandbox({
-        symbol: currentSymbol.value,
-        targetTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
-        excludeWhaleTxHash: txHash
-      })
+      const replayRes = await replaySandbox(
+        {
+          symbol: currentSymbol.value,
+          targetTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+          excludeWhaleTxHash: txHash
+        },
+        chatAbort.value.signal
+      )
       const resultObj = replayRes.data || replayRes
 
       messages.value.push({
@@ -487,7 +592,6 @@ const handleSendMessage = async () => {
         createdAt: new Date().toISOString()
       })
       scrollToBottom()
-      loading.value = false
       return
     } catch (err) {
       messages.value.push({
@@ -497,13 +601,14 @@ const handleSendMessage = async () => {
         createdAt: new Date().toISOString()
       })
       scrollToBottom()
-      loading.value = false
       return
+    } finally {
+      loading.value = false
+      chatAbort.value = null
     }
   }
 
   // 3. 优先使用有认证 header 的 fetch-stream；共享 requestId 让未收到事件的 JSON 重试幂等。
-  chatAbort.value = new AbortController()
   const chatStartMs = Date.now()
   let lastSequence = 0
   const requestedSessionId = activeSessionId.value || `session-${createChatRequestId()}`
@@ -523,10 +628,18 @@ const handleSendMessage = async () => {
         lastSequence = sequence
         if (eventType === 'session') {
           streamSessionId = envelope?.payload?.sessionId || streamSessionId
+          // 服务端已确认会话后立即保留入口，取消接收也能重新读取已保存的记录。
+          activeSessionId.value = streamSessionId
         }
-        if (eventType === 'step') {
-          loadingStageIndex.value = Math.min(2, LOADING_STAGES.length - 1)
+        if (eventType === 'accepted' || eventType === 'session')
+          loadingStage.value = '请求已接收，等待服务端处理…'
+        if (eventType === 'step') loadingStage.value = '服务端正在执行证据研判…'
+        if (eventType === 'tool_status') {
+          const status = envelope.payload?.status
+          loadingStage.value = `工具 ${envelope.payload?.tool || '查询'}：${status === 'started' ? '执行中' : status === 'completed' ? '已返回' : '执行失败'}`
         }
+        if (eventType === 'delta') loadingStage.value = '结论已生成，正在接收结果…'
+        if (eventType === 'final') loadingStage.value = '正在确认结果保存…'
       }
     })
     const tracedReply = withAgentDecisionTrace(reply)
@@ -535,7 +648,7 @@ const handleSendMessage = async () => {
       activeSessionId.value = tracedReply.sessionId
     }
     recordAgentChatKpi(tracedReply, Date.now() - chatStartMs)
-    if (wasNewSession) loadSessions()
+    loadSessions()
     scrollToBottom()
   } catch (err) {
     if (
@@ -546,9 +659,11 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'aborted-' + Date.now(),
         sender: 'system',
-        content: '⏹️ 已中止本次推理。',
+        content:
+          '已停止接收本次研判。服务端是否已停止或保存结果尚未确认，请重新打开会话核对后再决定是否重试。',
         createdAt: new Date().toISOString()
       })
+      loadSessions()
       scrollToBottom()
     } else if (err?.streamFallbackAllowed === true) {
       try {
@@ -557,14 +672,14 @@ const handleSendMessage = async () => {
         messages.value.push(tracedReply)
         if (tracedReply.sessionId) activeSessionId.value = tracedReply.sessionId
         recordAgentChatKpi(tracedReply, Date.now() - chatStartMs)
-        if (wasNewSession) loadSessions()
+        loadSessions()
         scrollToBottom()
       } catch (fallbackError) {
         devError('发送聊天失败:', fallbackError)
         messages.value.push({
           messageId: 'err-' + Date.now(),
           sender: 'agent',
-          content: `**推理大脑执行故障**:\n\n> 智能决策模块在受限工具调用与证据校验链路中遇到底层超时或异常断流。\n\n我们将平滑降级，提示您检查 ClickHouse 数据库或大模型 API Key。`,
+          content: `**推理大脑执行故障**:\n\n> 智能决策模块在受限工具调用与证据校验链路中遇到底层超时或异常断流。\n\n请检查服务状态或稍后重试；本次请求未获得可确认的结论。`,
           createdAt: new Date().toISOString()
         })
         scrollToBottom()
@@ -574,10 +689,10 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'stream-interrupted-' + Date.now(),
         sender: 'system',
-        content: '推理流已中断。本次会话已保存，可重新打开会话查看已完成内容或重新提交问题。',
+        content: '推理流已中断。请重新打开会话检查服务端是否保存了结果，再决定是否重试。',
         createdAt: new Date().toISOString()
       })
-      if (wasNewSession) loadSessions()
+      loadSessions()
       scrollToBottom()
     }
   } finally {
@@ -596,8 +711,8 @@ const recordAgentChatKpi = (reply, latencyMs) => {
       source: 'agent-chat',
       sessionId: reply.sessionId || activeSessionId.value || null,
       messageId: reply.messageId || null,
-      grounded: reply.grounded === true,
-      evidenceCount: Number(reply.evidenceCount || 0),
+      grounded: reply.grounded ?? null,
+      evidenceCount: reply.evidenceCount ?? null,
       dataMissingReason: reply.dataMissingReason || null,
       isTemplateFallback: reply.isTemplateFallback === true,
       fallbackReason: reply.fallbackReason || null,
@@ -622,8 +737,8 @@ const handleAgentFeedback = ({ message, feedback, grounded, evidenceCount, dataM
       sessionId: message.sessionId || activeSessionId.value || null,
       messageId: message.messageId || null,
       feedback,
-      grounded: grounded ?? message.grounded === true,
-      evidenceCount: Number(evidenceCount ?? message.evidenceCount ?? 0),
+      grounded: grounded ?? message.grounded ?? null,
+      evidenceCount: evidenceCount ?? message.evidenceCount ?? null,
       dataMissingReason: dataMissingReason || message.dataMissingReason || null,
       isTemplateFallback: message.isTemplateFallback === true,
       fallbackReason: message.fallbackReason || null,

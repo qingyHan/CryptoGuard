@@ -128,6 +128,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final AtomicBoolean collectorRuntimeActive = new AtomicBoolean(false);
     private final AtomicBoolean leadershipActive = new AtomicBoolean(false);
     private final AtomicBoolean shutdownRequested = new AtomicBoolean(false);
+    private final AtomicLong leadershipGeneration = new AtomicLong();
+    private final AtomicBoolean runtimeReconcilePending = new AtomicBoolean(false);
+    private final AtomicBoolean runtimeReconcileRunning = new AtomicBoolean(false);
+    private volatile long runtimeGeneration = -1L;
+    private volatile Thread runtimeLifecycleThread;
+    private volatile String runtimeReason = "booting";
     private final AtomicLong pressureModeSinceMs = new AtomicLong(0L);
     private final AtomicLong recoveryModeSinceMs = new AtomicLong(0L);
     private final AtomicLong leadershipLastRenewAtMs = new AtomicLong(0L);
@@ -225,22 +231,24 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         this.bybitClientFactory = bybitClientFactory == null ? BybitWebSocketClient::new : bybitClientFactory;
         this.leadershipCoordinator = new CollectorLeadershipCoordinator(stringRedisTemplate);
 
-        // 核心：在构造函数中立即注册监听器！
-        // 保证即使在单元测试中不调用 init()，协调器的状态机回调也能安全通知并同步状态至 service。
-        this.leadershipCoordinator.registerListener(new LeadershipListener() {
+        registerLeadershipListener();
+    }
+
+    private void registerLeadershipListener() {
+        leadershipCoordinator.registerListener(new LeadershipListener() {
             @Override
             public void onLeadershipAcquired(String reason) {
-                startCollectorRuntime(reason);
+                requestRuntimeReconcile(reason);
             }
 
             @Override
             public void onLeadershipLost(String reason) {
-                stopCollectorRuntime(reason);
+                requestRuntimeReconcile(reason);
             }
 
             @Override
             public void onLeadershipHeartbeat() {
-                selfHealRuntimeIfNeeded();
+                if (!isRuntimeReady()) requestRuntimeReconcile("heartbeat");
             }
 
             @Override
@@ -252,7 +260,10 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                     String observedLeaderRunIdVal,
                     long lastRenewAtMs,
                     long lastTransitionAtMs) {
-                leadershipActive.set(active);
+                if (leadershipActive.getAndSet(active) != active) {
+                    leadershipGeneration.incrementAndGet();
+                    collectorRuntimeActive.set(false);
+                }
                 leadershipStatus.set(status);
                 leadershipReason.set(reason);
                 observedLeaderInstanceId.set(observedLeaderInstanceIdVal);
@@ -263,61 +274,54 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         });
     }
 
-    /**
-     * 持有 Leader 期间每个续约心跳调用：若运行时因首次启动失败/异常未激活，
-     * 幂等地重新拉起（startCollectorRuntime 内部已有 active 守卫），
-     * 根除「是 Leader 却不采集」的假健康永久卡死。
-     */
-    private void selfHealRuntimeIfNeeded() {
-        if (!collectorRuntimeActive.get()) {
-            log.warn("Leader but collector runtime inactive — self-healing via runtime restart");
+    /** 续租回调只投递最新意图；慢连接串行执行，连续心跳合并而不堆积任务。 */
+    private void requestRuntimeReconcile(String reason) {
+        if (shutdownRequested.get()) return;
+        runtimeReason = reason;
+        runtimeReconcilePending.set(true);
+        if (!runtimeReconcileRunning.compareAndSet(false, true)) return;
+        runtimeLifecycleThread = Thread.ofVirtual().name("Collector-Runtime-Lifecycle").unstarted(() -> {
             try {
-                startCollectorRuntime("heartbeat-self-heal");
-            } catch (RuntimeException ex) {
-                log.warn("Self-heal runtime start failed (will retry next heartbeat): {}", ex.getMessage());
+                while (!shutdownRequested.get() && runtimeReconcilePending.getAndSet(false)) {
+                    long generation = leadershipGeneration.get();
+                    if (runtimeGeneration != generation || !leadershipActive.get()) {
+                        stopCollectorRuntime(runtimeReason);
+                    }
+                    if (isCurrentLeadership(generation) && !collectorRuntimeActive.get()) {
+                        runtimeGeneration = generation;
+                        try {
+                            startCollectorRuntime(runtimeReason, generation);
+                        } catch (RuntimeException ex) {
+                            stopCollectorRuntime("runtime-start-failed");
+                            log.warn("Collector runtime start failed; retry on next heartbeat", ex);
+                        }
+                    }
+                }
+            } finally {
+                runtimeReconcileRunning.set(false);
+                // 处理退出循环与释放运行标志之间到达的通知，避免丢失最后一次角色变化。
+                if (runtimeReconcilePending.get()) requestRuntimeReconcile(runtimeReason);
             }
-        }
+        });
+        runtimeLifecycleThread.start();
+    }
+
+    private boolean isCurrentLeadership(long generation) {
+        return !shutdownRequested.get() && leadershipActive.get()
+                && leadershipCoordinator.isLeadershipActive()
+                && leadershipGeneration.get() == generation;
+    }
+
+    private boolean isRuntimeReady() {
+        return collectorRuntimeActive.get() && isCurrentLeadership(runtimeGeneration);
     }
 
     @Autowired(required = false)
     public void setLeadershipCoordinator(CollectorLeadershipCoordinator leadershipCoordinator) {
         if (leadershipCoordinator != null) {
-            // 如果 Spring 容器注入了新的 Coordinator 实例，我们需要将原本的 listener 重新注册给它。
+            // 构造与 Spring 注入共用同一监听器注册逻辑，避免两条生命周期路径漂移。
             this.leadershipCoordinator = leadershipCoordinator;
-            this.leadershipCoordinator.registerListener(new LeadershipListener() {
-                @Override
-                public void onLeadershipAcquired(String reason) {
-                    startCollectorRuntime(reason);
-                }
-
-                @Override
-                public void onLeadershipLost(String reason) {
-                    stopCollectorRuntime(reason);
-                }
-
-                @Override
-                public void onLeadershipHeartbeat() {
-                    selfHealRuntimeIfNeeded();
-                }
-
-                @Override
-                public void onLeadershipStatusChanged(
-                        String status,
-                        String reason,
-                        boolean active,
-                        String observedLeaderInstanceIdVal,
-                        String observedLeaderRunIdVal,
-                        long lastRenewAtMs,
-                        long lastTransitionAtMs) {
-                    leadershipActive.set(active);
-                    leadershipStatus.set(status);
-                    leadershipReason.set(reason);
-                    observedLeaderInstanceId.set(observedLeaderInstanceIdVal);
-                    observedLeaderRunId.set(observedLeaderRunIdVal);
-                    leadershipLastRenewAtMs.set(lastRenewAtMs);
-                    leadershipLastTransitionAtMs.set(lastTransitionAtMs);
-                }
-            });
+            registerLeadershipListener();
         }
     }
 
@@ -331,20 +335,21 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     /**
-     * 服务初始化：建立全部交易所 WebSocket 连接，然后启动 CollectorMonitorDaemon。
+     * 服务初始化：注入写入隔离门闩并启动选举；获锁后由独立任务建立连接及监控。
      */
     @PostConstruct
     public void init() {
         log.info("Initializing Data Collector Service...");
         // 向 TradeEventProcessor 注入 fencing supplier；
-        // 旧 leader 在 GC 唤醒后 leadershipActive=false，Kafka 写入路径将自动短路。
+        // 丢失所有权或启动代次已过期时，Kafka 写入路径自动短路。
         tradeEventProcessor.setLeadershipGate(
-                () -> leadershipActive.get() && collectorRuntimeActive.get(),
-                () -> leadershipCoordinator.getLeadershipRunId());
+                () -> isCurrentLeadership(runtimeGeneration),
+                () -> leadershipCoordinator.getLeadershipRunId(),
+                leadershipGeneration::get);
         // depth 旁路与 trade 链路共享同一 leadership fencing，避免双写
         if (depthCollectorService != null) {
             depthCollectorService.setLeadershipGate(
-                    () -> leadershipActive.get() && collectorRuntimeActive.get());
+                    this::isRuntimeReady);
         }
         initializeSymbolPlan(false);
 
@@ -357,7 +362,10 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     public void shutdown() {
         log.info("Shutting down Data Collector Service...");
         shutdownRequested.set(true);
+        collectorRuntimeActive.set(false);
         leadershipCoordinator.stop("shutdown");
+        Thread lifecycle = runtimeLifecycleThread;
+        if (lifecycle != null) lifecycle.interrupt();
         stopCollectorRuntime("shutdown");
         log.info("Shutdown complete. Total messages: {}", tradeEventProcessor.getMessageCount().get());
     }
@@ -377,11 +385,14 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         refreshTrackedSymbols();
     }
 
-    private synchronized void startCollectorRuntime(String reason) {
-        if (collectorRuntimeActive.get()) {
+    private synchronized void startCollectorRuntime(String reason, long generation) {
+        if (collectorRuntimeActive.get() || !isCurrentLeadership(generation)) {
             return;
         }
         initializeSymbolPlan(true);
+        if (!isCurrentLeadership(generation)) return;
+        // 第一条成交现在可在连接初始化期间处理，监控初始化必须先于连接回调。
+        initKafkaMonitorStats();
 
         List<List<String>> okxGroups = buildOkxConnectionGroups(activeOkxSymbols);
         List<List<String>> binanceGroups = buildBinanceConnectionGroups(activeBinanceSymbols);
@@ -390,20 +401,24 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
         // 组连接失败在 dev 无外网时每轮发生，连接性错误降 WARN（不打堆栈），真实错误 ERROR。
         for (List<String> group : okxGroups) {
+            if (!isCurrentLeadership(generation)) return;
             try { connectToOkxGroup(group); }
             catch (Exception e) { logConnectFailure("OKX", group.toString(), e); }
         }
         if (binanceProperties.isEnabled()) {
             for (List<String> group : binanceGroups) {
+                if (!isCurrentLeadership(generation)) return;
                 try { connectToBinanceGroup(group); }
                 catch (Exception e) { logConnectFailure("Binance", group.toString(), e); }
             }
         }
+        if (!isCurrentLeadership(generation)) return;
         if (bybitProperties.isEnabled() && !activeBybitSymbols.isEmpty()) {
             try { connectToBybit(activeBybitSymbols); }
             catch (Exception e) { logConnectFailure("Bybit", activeBybitSymbols.toString(), e); }
         }
 
+        if (!isCurrentLeadership(generation)) return;
         sourceHealthService.refreshExpectedSourceCoverageBaseline(activeOkxSymbols, activeBinanceSymbols, activeBybitSymbols);
         log.info("Collector runtime ready — okxConnections={}, okxSymbols={}, binanceConnections={}, binanceSymbols={}, bybit={}",
                 uniqueOpenClientCount(clientMap.values()),
@@ -411,8 +426,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 uniqueOpenClientCount(binanceClientMap.values()),
                 binanceClientMap.size(),
                 bybitClient != null && bybitClient.isOpen());
-
-        initKafkaMonitorStats();
 
         // 若上次启动半途失败留下 daemon，先停掉避免重试时泄漏第二个 daemon
         CollectorMonitorDaemon previousDaemon = monitorDaemon;
@@ -433,11 +446,16 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             }
         });
         tradeEventProcessor.setOnBinanceFresh(binanceEndpointManager::markSymbolFresh);
-        daemon.start();
-        collectorRuntimeActive.set(true);
+        if (isCurrentLeadership(generation)) {
+            daemon.start();
+            collectorRuntimeActive.set(true);
+        }
     }
 
     private synchronized void stopCollectorRuntime(String reason) {
+        // 先切断运行态门闩，再关闭连接，避免 close 回调在窗口内观察到 active
+        // 并触发一次无意义的快速重连。
+        collectorRuntimeActive.set(false);
         CollectorMonitorDaemon daemon = monitorDaemon;
         monitorDaemon = null;
         if (daemon != null) {
@@ -457,7 +475,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         pressureModeSinceMs.set(0L);
         recoveryModeSinceMs.set(0L);
         currentDqRemediation = DqRemediationCommand.inactive(reason == null ? "runtime-stopped" : reason);
-        collectorRuntimeActive.set(false);
         tradeEventProcessor.setOnMessageSentCallback(null);
         tradeEventProcessor.setOnBinanceFresh(null);
     }
@@ -569,7 +586,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         int okxConnectionCount = uniqueOpenClientCount(clientMap.values());
         int binanceConnectionCount = uniqueOpenClientCount(binanceClientMap.values());
         int bybitCount = isBybitOpen() ? 1 : 0;
-        String currentLeadershipStatus = leadershipStatus.get();
+        String currentLeadershipStatus = leadershipCoordinator.getLeadershipStatus();
         status.put("totalConnections",  okxConnectionCount + binanceConnectionCount + bybitCount);
         status.put("okxSymbolCount", clientMap.size());
         status.put("okxConnectionGroups", okxConnectionCount);
@@ -595,11 +612,11 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("hotKeys", tradeEventProcessor.getIngressHotKeySnapshot());
         status.put("leadershipEnabled", leadershipEnabled && stringRedisTemplate != null);
         status.put("leadershipStatus", currentLeadershipStatus);
-        status.put("leadershipReason", leadershipReason.get());
-        status.put("collectorRuntimeActive", collectorRuntimeActive.get());
-        status.put("isLeader", leadershipActive.get() && collectorRuntimeActive.get());
+        status.put("leadershipReason", leadershipCoordinator.getLeadershipReason());
+        status.put("collectorRuntimeActive", isRuntimeReady());
+        status.put("isLeader", isRuntimeReady());
         status.put("collectorRole", leadershipEnabled
-                ? (leadershipActive.get() && collectorRuntimeActive.get() ? "LEADER" : currentLeadershipStatus)
+                ? (isRuntimeReady() ? "LEADER" : currentLeadershipStatus)
                 : "STANDALONE");
         status.put("leadershipInstanceId", leadershipInstanceId);
         status.put("leadershipRunId", leadershipCoordinator.getLeadershipRunId());
@@ -651,9 +668,13 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             baseUrl = "wss://stream.bybit.com/v5/public/spot";
         }
         BybitWebSocketClient client = bybitClientFactory.create(
-                new URI(baseUrl), targetSymbols, tradeEventProcessor::process);
+                new URI(baseUrl), targetSymbols, tradeConsumerForCurrentRuntime());
         // 注入 fast-reconnect 钩子：远端断开时立即重连，不再等待 monitor 2 分钟阈值
         client.setOnCloseHandler(() -> {
+            if (bybitClient != client) {
+                log.debug("Ignoring close callback from superseded Bybit client");
+                return;
+            }
             log.info("Bybit fast-reconnect triggered by remote close, symbols={}", targetSymbols.size());
             if (!collectorRuntimeActive.get() || shutdownRequested.get()) {
                 log.info("Bybit fast-reconnect deferred until collector runtime is active");
@@ -715,6 +736,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private List<String> resolveSymbols(String exchange, List<String> fallback) {
+        // 显式配置是采集范围的安全边界。映射表可能包含尚未在交易所上线的
+        // 候选品种，不能覆盖 OKX_SYMBOLS/BINANCE_SYMBOLS 等白名单；只有未
+        // 配置任何交易对时，才回退到映射表提供的默认集合。
+        if (fallback != null && !fallback.isEmpty()) {
+            return fallback;
+        }
         List<String> mapped = symbolMappingClient.getSourceSymbols(exchange);
         return (mapped != null && !mapped.isEmpty()) ? mapped
                 : (fallback == null ? List.of() : fallback);
@@ -736,7 +763,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
         log.info("Connecting OKX {} for group {}", okxApiProperties.getWsUrl(), groupSymbols);
         OkxWebSocketClient client = okxClientFactory.create(
-                new URI(okxApiProperties.getWsUrl()), groupSymbols, tradeEventProcessor::process);
+                new URI(okxApiProperties.getWsUrl()), groupSymbols, tradeConsumerForCurrentRuntime());
         try {
             client.connectBlocking();
             if (!WebSocketConnectionStability.remainsOpen(client)) {
@@ -805,7 +832,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             }
             String wsUrl = binanceEndpointManager.buildWsUrl(endpoint, connectableSymbols);
             BinanceWebSocketClient client = binanceClientFactory.create(
-                    new URI(wsUrl), connectableSymbols, tradeEventProcessor::process);
+                    new URI(wsUrl), connectableSymbols, tradeConsumerForCurrentRuntime());
             try {
                 log.info("Connecting Binance {} for group {} (pausedSymbols={})", wsUrl, connectableSymbols, groupSymbols.size() - connectableSymbols.size());
                 client.connectBlocking();
@@ -819,6 +846,9 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 return;
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
+                // 握手期间中断的连接尚未进入注册表，必须在本分支关闭。
+                try { client.close(); }
+                catch (Exception closeError) { log.debug("Closing interrupted Binance client failed", closeError); }
                 throw new IllegalStateException("Interrupted connecting Binance group " + connectableSymbols, ie);
             } catch (Exception e) {
                 lastError = e;
@@ -832,6 +862,11 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
         connectableSymbols.forEach(binanceEndpointManager::scheduleReconnectBackoff);
         throw new IllegalStateException("Binance connect failed for group " + connectableSymbols + " on all endpoints", lastError);
+    }
+
+    private Consumer<TradeEvent> tradeConsumerForCurrentRuntime() {
+        long generation = runtimeGeneration;
+        return event -> tradeEventProcessor.process(event, generation);
     }
 
     private List<List<String>> buildOkxConnectionGroups(List<String> symbols) {

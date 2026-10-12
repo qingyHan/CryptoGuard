@@ -35,7 +35,7 @@ const baseProps = {
     activeAlerts: 7,
     criticalAlerts: 2,
     highAlerts: 3,
-    dataLatency: 88
+    marketRequestDurationMs: 88
   },
   dataFlow: {
     throughput: 12,
@@ -52,6 +52,17 @@ const baseProps = {
 }
 
 describe('DashboardOverviewStrip', () => {
+  it('shows source and storage status without describing unknown checks as failures', () => {
+    const wrapper = shallowMount(DashboardOverviewStrip, {
+      props: { ...baseProps, serviceStatus: { ...baseProps.serviceStatus, sources: 'warning' } },
+      global: { stubs }
+    })
+    expect(wrapper.find('[aria-label="行情源: 警告"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="ClickHouse: 待确认"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('ClickHouse：待确认')
+    expect(wrapper.text()).not.toContain('采集异常')
+  })
+
   it('renders core market, alert, system, and realtime metrics', () => {
     const wrapper = shallowMount(DashboardOverviewStrip, {
       props: baseProps,

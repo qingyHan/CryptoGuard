@@ -1,0 +1,16 @@
+{
+  "symbol": "BTC-USDT",
+  "model_name": "linear-candidate",
+  "signal": "HOLD",
+  "score": 0.000000,
+  "score_semantics": "UNKNOWN",
+  "gate_status": "ACTIVE",
+  "gate_action": "ALLOW",
+  "recommendation_status": "PUBLISHED",
+  "model_version": "artifact-test",
+  "feature_version": "feature-test",
+  "ts": "2026-09-16T08:00:00Z",
+  "timeframe": "1m",
+  "source": "ads_model_signal_active_1m",
+  "provenance": "DERIVED"
+}

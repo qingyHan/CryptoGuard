@@ -12,6 +12,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 /** 资金费率小时事实表访问层。 */
@@ -85,7 +86,8 @@ public class FundingRateRepository {
                 ROW_MAPPER,
                 exchange,
                 stdSymbol,
-                since);
+                // bucket_time 为秒精度 DateTime，不能传 JDBC 默认生成的纳秒字符串。
+                since.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
     }
 
     private static final RowMapper<FundingRateSnapshot> ROW_MAPPER = (rs, rowNum) -> new FundingRateSnapshot(

@@ -257,7 +257,10 @@ public class StrategyServiceImpl implements StrategyService {
     @Override
     public List<Map<String, Object>> countByType() {
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        return strategyConfigMapper.countByType(tenantId);
+        return strategyConfigMapper.countByType(
+                tenantId,
+                CurrentUserContext.userIdOrNull(),
+                CurrentUserContext.isAdmin());
     }
 
     @Override
@@ -345,7 +348,7 @@ public class StrategyServiceImpl implements StrategyService {
             return true;
         }
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null && strategy.getTenantId() != null && !tenantId.equals(strategy.getTenantId())) {
+        if (tenantId == null || strategy.getTenantId() == null || !tenantId.equals(strategy.getTenantId())) {
             return false;
         }
         Long userId = CurrentUserContext.userIdOrNull();

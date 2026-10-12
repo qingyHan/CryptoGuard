@@ -37,14 +37,14 @@ Windows PowerShell：
 Git Bash / WSL / macOS / Linux：
 
 ```bash
-./scripts/start-local.sh
+bash scripts/start-local.sh
 ```
 
-默认使用本机 Vite（`http://127.0.0.1:3000`），前端代理连接 Windows 宿主机的 API
+默认使用本机 Vite（`http://127.0.0.1:5173`），前端代理连接 Windows 宿主机的 API
 （`http://127.0.0.1:18080`）。若希望前端也运行在 Docker/Nginx 中：
 
 ```bash
-FRONTEND_MODE=docker ./scripts/start-local.sh
+FRONTEND_MODE=docker bash scripts/start-local.sh
 ```
 
 脚本会自动创建缺失的 `.env` 本地配置、构建 Java/Flink 产物、启动必要容器，
@@ -54,7 +54,7 @@ FRONTEND_MODE=docker ./scripts/start-local.sh
 停止服务（保留数据卷）：
 
 ```bash
-./scripts/start-local.sh down
+bash scripts/start-local.sh down
 ```
 
 旧的 Podman 全量恢复脚本仍保留用于兼容已有流程，但不建议作为 Docker Desktop

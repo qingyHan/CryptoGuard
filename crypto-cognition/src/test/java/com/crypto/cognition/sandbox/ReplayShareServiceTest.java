@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -84,8 +85,8 @@ public class ReplayShareServiceTest {
         assertEquals(32, anonymousContributorId.length());
         assertNotEquals("88888", anonymousContributorId);
 
-        assertEquals(Timestamp.valueOf(eventTime), capturedParams.get(4));
-        assertEquals(symbol, capturedParams.get(5));
+        assertEquals(Timestamp.from(eventTime.toInstant(ZoneOffset.UTC)), capturedParams.get(4));
+        assertEquals("BTC-USDT", capturedParams.get(5));
 
         // 验证敏感信息（userId, orderId, apiKey, ipAddress）已被成功剥离净化，只留下非敏感的 excludeWhaleTxHash
         String cleanSpecJson = (String) capturedParams.get(6);
@@ -151,13 +152,29 @@ public class ReplayShareServiceTest {
     public void testLikeReplay_增加画廊共享回放的热度点赞值() {
         // Arrange
         String targetId = "rep-share-888";
-        when(mysqlJdbcTemplate.update(anyString(), eq(targetId))).thenReturn(1);
+        when(mysqlJdbcTemplate.update(contains("INSERT IGNORE INTO shared_replay_likes"), eq(targetId), eq(42L)))
+                .thenReturn(1);
+        when(mysqlJdbcTemplate.update(contains("UPDATE shared_replays SET likes = likes + 1"), eq(targetId)))
+                .thenReturn(1);
 
         // Act
-        boolean success = replayShareService.likeReplay(targetId);
+        boolean success = replayShareService.likeReplay(targetId, 42L);
 
         // Assert
         assertTrue(success);
-        verify(mysqlJdbcTemplate, times(1)).update(contains("UPDATE shared_replays SET likes = likes + 1"), eq(targetId));
+        verify(mysqlJdbcTemplate, times(1)).update(
+                contains("INSERT IGNORE INTO shared_replay_likes"), eq(targetId), eq(42L));
+        verify(mysqlJdbcTemplate, times(1)).update(
+                contains("UPDATE shared_replays SET likes = likes + 1"), eq(targetId));
+    }
+
+    @Test
+    public void testLikeReplay_重复点赞不会增加计数() {
+        when(mysqlJdbcTemplate.update(contains("INSERT IGNORE INTO shared_replay_likes"), eq("rep-share-1"), eq(7L)))
+                .thenReturn(0);
+
+        assertFalse(replayShareService.likeReplay("rep-share-1", 7L));
+        verify(mysqlJdbcTemplate, never()).update(
+                contains("UPDATE shared_replays SET likes = likes + 1"), (Object[]) any());
     }
 }

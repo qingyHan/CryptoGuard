@@ -28,6 +28,11 @@ export function useWebSocket(autoConnect = false) {
 
   const handleDisconnect = () => {
     appStore.setWsConnected(false)
+    appStore.setWsReconnecting(true)
+  }
+
+  const handleError = () => {
+    appStore.setWsReconnecting(true)
   }
 
   const handleAlert = (alert) => {
@@ -50,6 +55,7 @@ export function useWebSocket(autoConnect = false) {
     }
     onWebSocketEvent('connect', handleConnect)
     onWebSocketEvent('disconnect', handleDisconnect)
+    onWebSocketEvent('error', handleError)
     onWebSocketEvent('alert', handleAlert)
     onWebSocketEvent('notification', handleNotification)
     onWebSocketEvent('priceUpdate', handlePriceUpdate)
@@ -62,6 +68,7 @@ export function useWebSocket(autoConnect = false) {
     }
     offWebSocketEvent('connect', handleConnect)
     offWebSocketEvent('disconnect', handleDisconnect)
+    offWebSocketEvent('error', handleError)
     offWebSocketEvent('alert', handleAlert)
     offWebSocketEvent('notification', handleNotification)
     offWebSocketEvent('priceUpdate', handlePriceUpdate)

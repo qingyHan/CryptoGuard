@@ -134,7 +134,8 @@ public class DepthEventProcessor {
 
     private void recordLag(DepthEvent event) {
         DistributionSummary summary = lagSummary;
-        if (summary != null && event.getEventTime() != null && event.getIngestTime() != null) {
+        if (summary != null && "EXCHANGE".equals(event.getEventTimeSource())
+                && event.getEventTime() != null && event.getIngestTime() != null) {
             long lag = event.getIngestTime() - event.getEventTime();
             if (lag >= 0) {
                 summary.record(lag);

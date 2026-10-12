@@ -23,8 +23,9 @@
 |---|---|---|---|---|
 | `kline_data` | `crypto-flink-jobs/.../sink/ClickHouseSink.java`；由 `crypto-flink-jobs/.../job/KlineAggregationJob.java` 对同一 1m 聚合流挂接 | `dws_kline_1m`，以及 5m/15m/1h 的 `dws_kline_*` | legacy 带 `interval` 和 `insert_time`；canonical 由表名表达 timeframe，使用 `std_symbol` 和 `updated_at` | 继续双写；只允许经过每个 interval 合同验证的 reader 使用 canonical-first。
 | `trade_details` | `crypto-flink-jobs/.../sink/TradeClickHouseSink.java` | `ods_trade_raw`（raw 审计）与 `dwd_trade_norm`（去重指标） | legacy 无 exchange/source/trade side 字段，`trade_id` 是 `UInt64`；ODS 的 `trade_id` 为字符串且允许 at-least-once 重放；DWD 以 `(std_symbol,event_time,exchange,trade_id)` 和 `ingest_time` 去重 | 逐笔回测的等价来源必须先单独验证；绝不可用 `dws_kline_*` 代替逐笔成交。
+| `docker/clickhouse/init/init.sql` | 兼容初始化入口 | legacy ClickHouse schema | 仅作为历史兼容入口；canonical schema 由 `schema-00-layered.sql` 管理 | 不得新增业务表或 reader。
 
-`TradeClickHouseSink` 先落 `ods_trade_raw`，随后以 **best-effort** 写 `trade_details`；所以 legacy 写失败不等于 ODS 写失败，但也不能据此宣称两个表逐行相等。`KlineAggregationJob` 目前同时连接 `ClickHouseSink` 和 `DwsKlineClickHouseSink`，因此本包不会移除或条件化任一 sink。
+`TradeClickHouseSink` 先落 `ods_trade_raw`，随后写 `trade_details`；legacy 写失败会让批次失败并由 Flink 重试，不能据此宣称两个表逐行相等。`KlineAggregationJob` 目前同时连接 `ClickHouseSink` 和 `DwsKlineClickHouseSink`，因此本包不会移除或条件化任一 sink。
 
 ### 2.2 为什么先做清单和合同，而非立即切换
 
@@ -39,9 +40,9 @@
 | 类别 | 路径 | 表 / 语义 | canonical 候选与迁移准入 |
 |---|---|---|---|
 | writer | `crypto-flink-jobs/src/main/java/com/crypto/flink/sink/ClickHouseSink.java` | 写入 `kline_data` | 保留；`dws_kline_*` 已由独立 sink 双写，writer 停用须另立运行时实施包。 |
-| writer | `crypto-flink-jobs/src/main/java/com/crypto/flink/sink/TradeClickHouseSink.java` | `trade_details` best-effort 双写 | 保留；ODS 必须已成功落盘，任何 reader 切换须明确选择 ODS raw 或 DWD dedup 语义。 |
+| writer | `crypto-flink-jobs/src/main/java/com/crypto/flink/sink/TradeClickHouseSink.java` | `trade_details` At-Least-Once 双写；次级投影失败使任务恢复 | 保留；ODS 可能已成功落盘并在恢复后重复，任何 reader 切换须明确选择 ODS raw 或 DWD dedup 语义。 |
 | writer | `crypto-flink-jobs/src/main/java/com/crypto/flink/job/KlineAggregationJob.java` | 同一 1m stream 同时连接 legacy / canonical sink | 保留；不得移除任一 sink 或修改 checkpoint/replay 语义。 |
-| schema / writer dependency | `docker/clickhouse/init/init.sql` | legacy DDL、legacy trade materialized view | 保留；不得通过本包修改 TTL、删除表或替换 MV。 |
+| schema / writer dependency | `docker/clickhouse/init/schema-99-legacy-compatibility.sql` | legacy DDL、legacy trade materialized view | 保留；不得通过本包修改 TTL、删除表或替换 MV。 |
 | reader | `crypto-api-service/src/main/java/com/crypto/api/repository/ClickHouseKlineRepository.java` | K线区间、latest、batch、24h、open-price legacy query；已有 canonical-first 同构方法 | 按 interval、开闭边界、排序、OHLCV/trades 和 fallback 原因的 dual-read 通过后，逐方法切换。 |
 | reader facade | `crypto-api-service/src/main/java/com/crypto/api/repository/ClickHouseRepository.java` | 将 K线 reader 暴露给 API / 回测 | 不直接改；只随底层已通过 characterization 的 reader 演进。 |
 | reader | `crypto-api-service/src/main/java/com/crypto/api/repository/ClickHouseMetadataRepository.java` | symbols、总行数、按 symbol 计数 | `dws_kline_1m` 只能覆盖 1m；需先定义多 interval 计数和去重口径，不能直接替换。 |
@@ -113,5 +114,8 @@ python3 -m pytest tests/test_legacy_dual_write_contract.py -q
 该测试只证明 source inventory、关键 schema、sink 双写连接和禁止项仍符合本设计。相关 K线 repository、backtest/replay、Flink 和监控测试应在每个实际 reader 迁移批次中重新选择并运行；本包不会把当前 mock/static evidence 描述成实际 ClickHouse parity。
 
 ### `RUNTIME_PENDING`
+
+当前开发阶段先使用本地 Docker ClickHouse 和固定样本完成逐 reader 对照、乱序/重放/回灌验证；
+不等待生产环境或 30 天样本才开始修复。以下长期窗口仅用于后续统计观察，不替代本地数据契约测试。
 
 在至少 30 天真实窗口内，需要分别观测：legacy/canonical 逻辑键覆盖率、OHLCV/trades 差异、查询延迟和 fallback 原因、Flink 重放/late-event 行为、backfill 恢复，以及 tick 回测的真实 fills/equity 差异。仅在无意外 legacy reads、差异阈值达标、恢复演练完成并获得单独批准后，才可设计 writer 收敛、归档或 TTL 变更；那些行动不属于本实施包。

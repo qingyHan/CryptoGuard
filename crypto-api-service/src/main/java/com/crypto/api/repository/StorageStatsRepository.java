@@ -170,7 +170,13 @@ public class StorageStatsRepository {
         }
         String sql = "SELECT max(" + timeColumn + ") FROM " + table;
         try {
-            return clickHouseJdbcTemplate.queryForObject(sql, LocalDateTime.class);
+            LocalDateTime maxTime = clickHouseJdbcTemplate.queryForObject(sql, LocalDateTime.class);
+            // ClickHouse DateTime 的空表聚合值是 Unix epoch，而不是 SQL NULL。
+            // 将该哨兵值转换为 null，避免把空表误报成数十年延迟的 STALE 数据。
+            if (maxTime == null || maxTime.equals(LocalDateTime.of(1970, 1, 1, 0, 0))) {
+                return null;
+            }
+            return maxTime;
         } catch (Exception e) {
             log.debug("查询{}最大时间失败: reason={}", table, failureReason(e));
             return null;

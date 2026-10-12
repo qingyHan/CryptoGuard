@@ -72,6 +72,8 @@ class FlinkMonitorServiceTest {
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
         assertThat(stats.get("status")).isEqualTo("DISCONNECTED");
+        assertThat(stats.get("lastCheckpointTime")).isNull();
+        assertThat(stats.get("checkpointTimeStatus")).isEqualTo("UNKNOWN");
         assertThat(stats.get("jobs")).isNotNull();
     }
 
@@ -90,6 +92,7 @@ class FlinkMonitorServiceTest {
 
         assertThat(stats.get("status")).isEqualTo("RUNNING");
         assertThat(stats.get("runningJobCount")).isEqualTo(4);
+        assertThat(stats.get("lastCheckpointTime")).isNull();
     }
 
     @Test
@@ -189,6 +192,39 @@ class FlinkMonitorServiceTest {
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
         assertThat(stats.get("status")).isEqualTo("DEGRADED");
+    }
+
+    @Test
+    void missingRequiredJobMustNotPublishPartialCheckpointTime() {
+        when(flinkRestTemplate.exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType()))
+                .thenAnswer(invocation -> {
+                    String url = invocation.getArgument(0);
+                    if (url.endsWith("/jobs/overview")) return ResponseEntity.ok(Map.of("jobs", List.of(
+                            job("Kline Aggregation Job", "RUNNING", "job-001"))));
+                    if (url.endsWith("/checkpoints")) return checkpointResponse(2L, System.currentTimeMillis() - 1000);
+                    throw new RestClientException("unavailable");
+                });
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+        assertThat(stats.get("lastCheckpointTime")).isNull();
+        assertThat(stats.get("checkpointTimeStatus")).isEqualTo("UNKNOWN");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {0L, Long.MAX_VALUE})
+    void invalidCheckpointTimestampMustRemainUnknown(long timestamp) {
+        ReflectionTestUtils.setField(flinkMonitorService, "requiredJobsConfig", "Kline Aggregation Job");
+        when(flinkRestTemplate.exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType()))
+                .thenAnswer(invocation -> {
+                    String url = invocation.getArgument(0);
+                    if (url.endsWith("/jobs/overview")) return ResponseEntity.ok(Map.of("jobs", List.of(
+                            job("Kline Aggregation Job", "RUNNING", "job-001"))));
+                    if (url.endsWith("/checkpoints")) return checkpointResponse(2L, timestamp);
+                    throw new RestClientException("unavailable");
+                });
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+        assertThat(stats.get("status")).isEqualTo("RUNNING");
+        assertThat(stats.get("lastCheckpointTime")).isNull();
+        assertThat(((Map<?, ?>) stats.get("requiredJobLastCheckpointTimes")).get("Kline Aggregation Job")).isNull();
     }
 
     @Test

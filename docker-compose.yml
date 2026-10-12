@@ -87,9 +87,11 @@ services:
       - "${HOST_BIND_IP:-127.0.0.1}:23307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      # Database/schema DDL is owned by Flyway. MySQL entrypoint only provisions
-      # the least-privilege application principal on a brand-new volume.
-      - ./docker/mysql/init/reconcile-app-principal.sh:/docker-entrypoint-initdb.d/reconcile-app-principal.sh:ro
+      # Database/schema DDL and application principals are provisioned by the
+      # one-shot mysql-principal-init and mysql-migrator services below. Keeping
+      # the server entrypoint free of project scripts makes a fresh-volume
+      # bootstrap deterministic and avoids requiring migration credentials in
+      # the database container itself.
     command: >
       --default-authentication-plugin=mysql_native_password 
       --character-set-server=utf8mb4 
@@ -145,7 +147,9 @@ services:
     environment:
       POSTGRES_DB: crypto_analysis
       POSTGRES_USER: postgres
-      POSTGRES_HOST_AUTH_METHOD: trust # local-only; production must use password auth outside this local compose
+      # 即使本地也使用密码认证，避免 compose 被误用于共享网络后变成无认证数据库。
+      # 生产环境仍应由 Secret 注入不同的高强度凭据，不得复用本地 .env。
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       TZ: Asia/Shanghai
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-15432}:5432"
@@ -252,13 +256,30 @@ services:
     container_name: crypto-redis
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-17379}:6379"
-    command: redis-server --appendonly yes
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        if [ -n "$${REDIS_PASSWORD:-}" ]; then
+          exec redis-server --appendonly yes --requirepass "$${REDIS_PASSWORD}";
+        else
+          exec redis-server --appendonly yes;
+        fi
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     volumes:
       - redis-data:/data
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      test:
+        - CMD-SHELL
+        - >-
+          if [ -n "$${REDIS_PASSWORD:-}" ]; then
+            redis-cli -a "$${REDIS_PASSWORD}" --no-auth-warning ping | grep -q PONG;
+          else
+            redis-cli ping | grep -q PONG;
+          fi
       interval: 10s
       timeout: 5s
       retries: 5
@@ -285,6 +306,8 @@ services:
     networks:
       - crypto-network
     restart: "no"
+    healthcheck:
+      disable: true
     logging: *default-logging
 
   flink-jobmanager:
@@ -299,7 +322,7 @@ services:
       - "${HOST_BIND_IP:-127.0.0.1}:18081:8081"
     command: jobmanager
     environment:
-      TZ: Asia/Shanghai
+      TZ: UTC
     volumes:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
@@ -339,7 +362,8 @@ services:
     restart: unless-stopped
     command: taskmanager
     environment:
-      TZ: Asia/Shanghai
+      TZ: UTC
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
       - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
@@ -373,7 +397,8 @@ services:
     restart: unless-stopped
     command: taskmanager
     environment:
-      TZ: Asia/Shanghai
+      TZ: UTC
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
       - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
@@ -415,12 +440,19 @@ services:
       FEATURE_TIMEFRAMES: ${FEATURE_TIMEFRAMES:-1m}
       FEATURE_LOOKBACK_BARS: ${FEATURE_LOOKBACK_BARS:-120}
       FEATURE_VERSION: ${FEATURE_VERSION:-technical-1m}
-      FEATURE_SNAPSHOT_PARALLELISM: ${FEATURE_SNAPSHOT_PARALLELISM:-2}
+      FEATURE_SNAPSHOT_PARALLELISM: ${FEATURE_SNAPSHOT_PARALLELISM:-1}
       KLINE_AGGREGATION_PARALLELISM: ${KLINE_AGGREGATION_PARALLELISM:-2}
+      TRADE_INGEST_PARALLELISM: ${TRADE_INGEST_PARALLELISM:-1}
+      DWD_ETL_PARALLELISM: ${DWD_ETL_PARALLELISM:-1}
+      DQ_DIAGNOSTIC_PARALLELISM: ${DQ_DIAGNOSTIC_PARALLELISM:-1}
+      TRUST_SCORE_PARALLELISM: ${TRUST_SCORE_PARALLELISM:-1}
+      CROSS_SOURCE_VALIDATOR_PARALLELISM: ${CROSS_SOURCE_VALIDATOR_PARALLELISM:-1}
       CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
+      JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
       KAFKA_STARTING_OFFSETS: latest
       DEBUG_PRINT_ENABLED: "false"
       # Migration switch: disable only after canonical reconciliation and strict-read validation.
@@ -479,6 +511,7 @@ services:
     container_name: crypto-collector
     restart: unless-stopped
     environment:
+      TZ: UTC
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       # Redis配置 - 用于监控统计
       REDIS_HOST: redis
@@ -486,16 +519,13 @@ services:
       REDIS_PASSWORD: "${REDIS_PASSWORD}"
       COLLECTOR_CORS_ALLOWED_ORIGINS: "http://localhost:38000,http://localhost:5173,http://localhost:3000,http://localhost:80"
       # 容器内访问 API 服务（用于符号映射）
-      SYMBOL_MAPPING_API_URL: http://crypto-api:8080/api/market/mappings
-      SYMBOL_MAPPING_AUTH_URL: http://crypto-api:8080/api/auth/login
-      SYMBOL_MAPPING_AUTH_USERNAME: admin
-      SYMBOL_MAPPING_AUTH_PASSWORD: ${APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD:-}
-      # Binance 在部分区域存在访问限制，主备端点可自动回退
-      BINANCE_WS_BASE_URL: wss://stream.binance.us:9443
-      BINANCE_WS_FALLBACK_URL_1: wss://stream.binance.com:9443
+      SYMBOL_MAPPING_API_URL: http://crypto-api:8080/api/internal/symbol-mappings
+      SYMBOL_MAPPING_AUTH_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
+      # Binance 主端点与 vision 备用端点使用同一来源身份；区域端点不作为 binance.com 的回退。
+      BINANCE_WS_BASE_URL: wss://stream.binance.com:9443
       # /: depth collector is opt-in, but the runtime switch must reach the container.
       COLLECTOR_DEPTH_ENABLED: ${COLLECTOR_DEPTH_ENABLED:-false}
-      COLLECTOR_DEPTH_BINANCE_WS_BASE_URL: ${COLLECTOR_DEPTH_BINANCE_WS_BASE_URL:-wss://stream.binance.us:9443}
+      COLLECTOR_DEPTH_BINANCE_WS_BASE_URL: ${COLLECTOR_DEPTH_BINANCE_WS_BASE_URL:-wss://stream.binance.com:9443}
       COLLECTOR_DEPTH_SYMBOLS: ${COLLECTOR_DEPTH_SYMBOLS:-}
       COLLECTOR_DEPTH_LEVELS: ${COLLECTOR_DEPTH_LEVELS:-20}
       COLLECTOR_DEPTH_UPDATE_SPEED_MS: ${COLLECTOR_DEPTH_UPDATE_SPEED_MS:-100}
@@ -507,6 +537,7 @@ services:
       TRUST_DEVIATION_PENALTY_PER_SIGMA: ${TRUST_DEVIATION_PENALTY_PER_SIGMA:-0.25}
       TRUST_DEVIATION_MAX_PENALTY: ${TRUST_DEVIATION_MAX_PENALTY:-0.80}
       TRUST_DEVIATION_MAX_SIGNAL_AGE_MS: ${TRUST_DEVIATION_MAX_SIGNAL_AGE_MS:-120000}
+      TRUST_ROLLING_MAX_AGE_MS: ${TRUST_ROLLING_MAX_AGE_MS:-300000}
       # 配置4组主流交易对监控：BTC、ETH、BNB、SOL
       OKX_SYMBOLS: BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT
       # ClickHouse 连接（融合价格写入 + DQ 指标 sink）—— 缺这三项时 collector 会一直 Connection refused localhost
@@ -551,6 +582,7 @@ services:
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:18080:8080"
     environment:
+      TZ: UTC
       # MySQL配置
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
@@ -560,6 +592,7 @@ services:
       # ClickHouse配置
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: 8123
+      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       CLICKHOUSE_HTTP_URL: http://clickhouse:8123
@@ -570,6 +603,7 @@ services:
       CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT: var/model-training
       CRYPTO_MODEL_TRAINING_TIMEOUT_MS: ${CRYPTO_MODEL_TRAINING_TIMEOUT_MS:-300000}
       SPRING_MVC_ASYNC_REQUEST_TIMEOUT_MS: ${SPRING_MVC_ASYNC_REQUEST_TIMEOUT_MS:-240000}
+      SYSTEM_ALERT_TENANT_ID: ${SYSTEM_ALERT_TENANT_ID:-1}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: "${REDIS_PASSWORD}"
@@ -577,6 +611,10 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       # JVM配置
       JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1280m -XX:+UseG1GC}
+      # 浏览器可访问的控制台地址；默认不配置，不从容器内地址推导。
+      SYSTEM_CONSOLE_FLINK_URL: ${SYSTEM_CONSOLE_FLINK_URL:-}
+      SYSTEM_CONSOLE_GRAFANA_URL: ${SYSTEM_CONSOLE_GRAFANA_URL:-}
+      SYSTEM_CONSOLE_PROMETHEUS_URL: ${SYSTEM_CONSOLE_PROMETHEUS_URL:-}
       # 安全配置（生产环境请通过 .env / 密钥管理系统覆盖）
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_SECRET_ROTATION: ${JWT_SECRET_ROTATION:-}
@@ -592,9 +630,10 @@ services:
       # PostgreSQL (pgvector) 配置
       COGNITION_CASELIB_DATASOURCE_URL: jdbc:postgresql://postgres:5432/crypto_analysis
       COGNITION_CASELIB_DATASOURCE_USERNAME: postgres
-      COGNITION_CASELIB_DATASOURCE_PASSWORD: ""
+      # 与 postgres 服务使用同一凭据；禁止空密码导致案例库启动后才发现认证失败。
+      COGNITION_CASELIB_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       # Python AI Sidecar 地址（Java→Python 代理调用）
-      COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090
+      COGNITION_PY_BASE_URL: ${COGNITION_PY_BASE_URL:-http://crypto-cognition-py:8090}
       COGNITION_PY_ENABLED: ${COGNITION_PY_ENABLED:-true}
       COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-60000}
       COGNITION_PY_STREAM_IDLE_TIMEOUT_MS: ${COGNITION_PY_STREAM_IDLE_TIMEOUT_MS:-180000}
@@ -604,7 +643,7 @@ services:
       JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
       JAVA_API_INTERNAL_TOKEN_ROTATION: ${JAVA_API_INTERNAL_TOKEN_ROTATION:-}
       # 告警外送渠道（默认关闭，启用时从根目录 .env 注入）
-      ALERT_NOTIFICATION_RETRY_ENABLED: ${ALERT_NOTIFICATION_RETRY_ENABLED:-false}
+      ALERT_NOTIFICATION_RETRY_ENABLED: ${ALERT_NOTIFICATION_RETRY_ENABLED:-true}
       ALERT_NOTIFICATION_RETRY_INTERVAL_MS: ${ALERT_NOTIFICATION_RETRY_INTERVAL_MS:-300000}
       ALERT_NOTIFICATION_RETRY_BATCH_LIMIT: ${ALERT_NOTIFICATION_RETRY_BATCH_LIMIT:-50}
       ALERT_NOTIFICATION_DIGEST_ENABLED: ${ALERT_NOTIFICATION_DIGEST_ENABLED:-false}
@@ -716,7 +755,7 @@ services:
       PG_PORT: 5432
       PG_DATABASE: crypto_analysis
       PG_USER: postgres
-      PG_PASSWORD: ${POSTGRES_PASSWORD:-}
+      PG_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: 8123
       CLICKHOUSE_USER: default
@@ -754,7 +793,7 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8090/health || exit 1"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=4)"]
       interval: 20s
       timeout: 5s
       retries: 3
@@ -781,7 +820,7 @@ services:
       - crypto-api
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -824,7 +863,7 @@ services:
       - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:3001:3000"
+      - "${HOST_BIND_IP:-127.0.0.1}:${GRAFANA_HOST_PORT:-3001}:3000"
     networks:
       - crypto-network
     restart: unless-stopped

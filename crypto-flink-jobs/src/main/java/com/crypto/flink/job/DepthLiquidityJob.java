@@ -12,8 +12,10 @@ import com.crypto.flink.function.DepthLiquidityAlertFunction;
 import com.crypto.flink.function.DepthLiquidityChangeFunction;
 import com.crypto.flink.function.DepthLiquidityWindowFunction;
 import com.crypto.flink.model.DepthLiquidityMetrics;
-import com.crypto.flink.schema.DepthEventDeserializationSchema;
+import com.crypto.flink.schema.DecodedKafkaRecord;
+import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
 import com.crypto.flink.sink.DepthLiquidityClickHouseSink;
+import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
@@ -69,22 +71,25 @@ public class DepthLiquidityJob {
         env.setParallelism(params.getInt("parallelism", 2));
         FlinkCheckpointUtils.configure(env, params);
 
-        KafkaSource<DepthEvent> source = KafkaSource.<DepthEvent>builder()
+        KafkaSource<DecodedKafkaRecord<DepthEvent>> source =
+                KafkaSource.<DecodedKafkaRecord<DepthEvent>>builder()
                 .setBootstrapServers(kafkaServers)
                 .setTopics(sourceTopic)
                 .setGroupId(params.get("kafka.group.id", "flink-depth-liquidity"))
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(
                         params.get("kafka.starting.offsets", "latest")))
-                .setValueOnlyDeserializer(new DepthEventDeserializationSchema())
+                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(
+                        DepthEvent.class, "v1.depth-event"))
                 .build();
 
-        DataStream<DepthEvent> depthStream = env.fromSource(
+        DataStream<DepthEvent> depthStream = KafkaDecodedSource.read(env,
                         source,
-                        WatermarkStrategy.<DepthEvent>forBoundedOutOfOrderness(Duration.ofSeconds(3))
-                                .withTimestampAssigner((event, timestamp) ->
-                                        event.getEventTime() == null ? System.currentTimeMillis() : event.getEventTime())
+                        WatermarkStrategy.<DepthEvent>forBoundedOutOfOrderness(
+                                        Duration.ofSeconds(3))
+                                .withTimestampAssigner((event, timestamp) -> event.getEventTime() == null
+                                                ? 0L : event.getEventTime())
                                 .withIdleness(Duration.ofSeconds(30)),
-                        "Kafka Depth Source")
+                        "Kafka Depth Source", kafkaServers, "depth-malformed", DepthEvent.class)
                 .filter(Objects::nonNull)
                 .filter(DepthEvent::isValid)
                 .name("有效盘口快照过滤")

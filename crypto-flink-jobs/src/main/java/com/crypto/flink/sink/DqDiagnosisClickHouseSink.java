@@ -22,6 +22,7 @@ import java.util.List;
 public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
 
     private static final long serialVersionUID = 1L;
+    private static final long FLUSH_INTERVAL_MS = 1_000L;
 
     private final String clickhouseUrl;
     private final String password;
@@ -33,13 +34,14 @@ public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
 
     @Override
     public SinkWriter<DqDiagnosisRecord> createWriter(WriterInitContext context) throws IOException {
-        return new DqDiagnosisSinkWriter(clickhouseUrl, password);
+        return new DqDiagnosisSinkWriter(clickhouseUrl, password, context.getProcessingTimeService());
     }
 
     private static class DqDiagnosisSinkWriter extends AbstractClickHouseSinkWriter<DqDiagnosisRecord> {
 
-        DqDiagnosisSinkWriter(String clickhouseUrl, String password) {
-            super(clickhouseUrl, password);
+        DqDiagnosisSinkWriter(String clickhouseUrl, String password,
+                org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService) {
+            super(clickhouseUrl, password, DEFAULT_BATCH_SIZE, processingTimeService, FLUSH_INTERVAL_MS);
         }
 
         @Override

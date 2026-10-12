@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
 public class CitationLinter {
 
     /** 匹配引用标识的正则，如 [node_id_123] */
-    private static final Pattern CITATION_PATTERN = Pattern.compile("\\[([a-zA-Z0-9_\\-]+)\\]");
+    private static final Pattern CITATION_PATTERN = Pattern.compile("\\[([a-zA-Z0-9_:.\\-]+)\\]");
 
     /**
      * 对大模型返回的因果分析进行引用完整性强校验。
@@ -89,8 +89,9 @@ public class CitationLinter {
 
         // 2. 校验正向驱动因素 (Drivers)
         List<WhyResponse.Driver> drivers = response.getDrivers();
-        if (drivers == null || drivers.isEmpty()) {
-            log.warn("Linter 校验失败：Drivers 列表为空");
+        // 不强制生成原因；证据不足时允许显式空列表，但不能缺失字段。
+        if (drivers == null) {
+            log.warn("Linter 校验失败：Drivers 字段缺失");
             return false;
         }
 

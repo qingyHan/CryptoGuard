@@ -86,7 +86,8 @@ public class FeatureVectorizer {
             if (i > 0) {
                 KlineData previous = klines.get(i - 1);
                 if (!kline.getOpenTime().isAfter(previous.getOpenTime())
-                        || !kline.getOpenTime().equals(previous.getCloseTime())) {
+                        || !kline.getOpenTime().equals(previous.getOpenTime().plusMinutes(1))
+                        || previous.getCloseTime().isAfter(kline.getOpenTime())) {
                     throw new IllegalArgumentException("non_contiguous_1m_bars");
                 }
             }
@@ -160,6 +161,10 @@ public class FeatureVectorizer {
         // 30. 平均每笔交易成交量
         vector[29] = latestVolume / (latestTrades > 0 ? latestTrades : 1.0);
 
+        // pgvector 使用 L2 距离。所有维度必须具有可比尺度，否则 RSI、价格量级或
+        // 平均成交量会单独支配相似度，导致跨交易对召回失真。归一化规则是表征契约的一部分，
+        // 修改时必须同步更新 PgvectorClient 的 representation digest 并重新生成历史向量。
+        normalizeVector(vector, latestClose);
         for (double value : vector) {
             if (!Double.isFinite(value)) {
                 throw new IllegalArgumentException("non_finite_feature");
@@ -167,6 +172,30 @@ public class FeatureVectorizer {
         }
 
         return vector;
+    }
+
+    private void normalizeVector(double[] vector, double latestClose) {
+        for (int i = 0; i < vector.length; i++) {
+            double value = vector[i];
+            vector[i] = switch (i) {
+                // 收益率、波动率、ATR、振幅和相对偏离量。
+                case 0, 1, 2, 3, 4, 13, 14, 15, 17, 18, 19, 23, 24, 25, 26, 27, 28 ->
+                        Math.tanh(value / 0.20);
+                // 比率使用对数缩放，使 0.1 倍和 10 倍具有对称影响。
+                case 5, 6, 7, 8, 9 -> Math.tanh(Math.log(Math.max(value, 1e-12)));
+                // 摆动指标映射到固定的 [-1, 1] 区间。
+                case 10, 11, 12, 20, 21, 22 -> clamp(value / 50.0 - 1.0);
+                // 布林 %B 已经位于 [0, 1] 区间。
+                case 16 -> clamp(value * 2.0 - 1.0);
+                // 平均每笔成交量相对当前价格归一化为无量纲值。
+                case 29 -> Math.tanh(value / Math.max(latestClose, 1e-12));
+                default -> throw new IllegalStateException("unsupported feature index: " + i);
+            };
+        }
+    }
+
+    private double clamp(double value) {
+        return Math.max(-1.0, Math.min(1.0, value));
     }
 
     private double getReturn(List<KlineData> klines, int latestIdx, int period) {

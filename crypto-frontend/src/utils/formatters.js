@@ -4,6 +4,22 @@
  */
 
 /**
+ * 只接受有限数值或非空十进制字符串；null、空串和布尔值都不是有效零。
+ * @param {unknown} value
+ * @returns {number|null}
+ */
+export function parseFiniteNumber(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null
+  if (
+    typeof value === 'string' &&
+    !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())
+  )
+    return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+
+/**
  * 格式化价格（统一 locale 和小数位数）
  * @param {number|string} price 价格值
  * @param {number} [minFractionDigits=2] 最小小数位
@@ -11,8 +27,9 @@
  * @returns {string} 格式化后的价格字符串
  */
 export function formatPrice(price, minFractionDigits = 2, maxFractionDigits = 2) {
-  if (price == null || isNaN(price)) return '--'
-  return Number(price).toLocaleString('en-US', {
+  const numericPrice = Number(price)
+  if (price == null || !Number.isFinite(numericPrice)) return '--'
+  return numericPrice.toLocaleString('en-US', {
     minimumFractionDigits: minFractionDigits,
     maximumFractionDigits: maxFractionDigits
   })
@@ -24,8 +41,8 @@ export function formatPrice(price, minFractionDigits = 2, maxFractionDigits = 2)
  * @returns {string} 格式化后的成交量
  */
 export function formatVolume(volume) {
-  if (volume == null || isNaN(volume)) return '--'
   const num = Number(volume)
+  if (volume == null || !Number.isFinite(num)) return '--'
   if (num >= 1_000_000_000) return (num / 1_000_000_000).toFixed(2) + 'B'
   if (num >= 1_000_000) return (num / 1_000_000).toFixed(2) + 'M'
   if (num >= 1_000) return (num / 1_000).toFixed(2) + 'K'
@@ -39,8 +56,9 @@ export function formatVolume(volume) {
  * @returns {string} 格式化后的百分比（不含 % 号）
  */
 export function formatChange(change, digits = 2) {
-  if (change == null || isNaN(change)) return '0.00'
-  return Math.abs(Number(change)).toFixed(digits)
+  const numericChange = Number(change)
+  if (change == null || !Number.isFinite(numericChange)) return '0.00'
+  return Math.abs(numericChange).toFixed(digits)
 }
 
 /**
@@ -50,8 +68,9 @@ export function formatChange(change, digits = 2) {
  * @returns {string} 格式化后的数字
  */
 export function formatNumber(val, digits = 2) {
-  if (val == null || isNaN(val)) return '--'
-  return Number(val).toLocaleString('en-US', {
+  const numericValue = Number(val)
+  if (val == null || !Number.isFinite(numericValue)) return '--'
+  return numericValue.toLocaleString('en-US', {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits
   })
@@ -63,14 +82,20 @@ export function formatNumber(val, digits = 2) {
  * @returns {string} 格式化后的整数
  */
 export function formatInteger(num) {
-  if (num == null || isNaN(num)) return '0'
-  return Math.round(Number(num)).toLocaleString('en-US')
+  const numericValue = Number(num)
+  if (num == null || !Number.isFinite(numericValue)) return '0'
+  return Math.round(numericValue).toLocaleString('en-US')
 }
 
 /**
  * 标准化交易对符号为 BASE-QUOTE 格式
  * @param {string} rawSymbol 原始符号，如 btcusdt / BTC-USDT / BTC_USDT
  * @returns {string} 标准化后的符号
+ */
+/**
+ * Normalize exchange symbol separators and casing for the frontend contract.
+ * @param {unknown} rawSymbol
+ * @returns {string}
  */
 export function normalizeSymbol(rawSymbol) {
   if (!rawSymbol) return ''

@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from crypto_cognition_sidecar.agent.tools.base import AbstractTool, ToolSchema
+from crypto_cognition_sidecar.agent.tools.base import (
+    AbstractTool,
+    ToolSchema,
+    collection_evidence_schema,
+)
 from crypto_cognition_sidecar.integrations.java_api import get_java_client
 
 
@@ -23,15 +27,7 @@ class QueryDqSuspectEventsTool(AbstractTool):
                 "required": ["symbol"],
                 "additionalProperties": False,
             },
-            output_schema={
-                "type": "object",
-                "properties": {
-                    "events": {"type": "array"},
-                    "count": {"type": "integer", "minimum": 0},
-                },
-                "required": ["events", "count"],
-                "additionalProperties": False,
-            },
+            output_schema=collection_evidence_schema("events"),
             cost_tokens_estimate=0,
             latency_p95_ms=100,
         )
@@ -42,4 +38,4 @@ class QueryDqSuspectEventsTool(AbstractTool):
             start_ts=args.get("start_ts"),
             end_ts=args.get("end_ts"),
         )
-        return {"events": events, "count": len(events)}
+        return events

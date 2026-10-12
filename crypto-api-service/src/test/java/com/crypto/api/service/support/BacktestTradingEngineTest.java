@@ -226,6 +226,8 @@ class BacktestTradingEngineTest {
         assertThat(closeTrade.getSignal()).isEqualTo("FINAL CLOSE");
         assertThat(closeTrade.getProfit()).isGreaterThan(BigDecimal.ZERO);
         assertThat(engine.getReturns()).hasSize(1);
+        assertThat(engine.getResult().getEquityCurve().getLast().getPosition())
+                .isEqualByComparingTo(BigDecimal.ZERO);
     }
 
     @Test

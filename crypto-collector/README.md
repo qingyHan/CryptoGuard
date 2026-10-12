@@ -10,10 +10,10 @@
 crypto-collector
 ├── src/main/java/com/crypto/collector
     ├── client/         # 交易所原生 WebSocket 客户端及心跳线程池封装
-    │   └── spi/        # 统一交易所连接适配器接口（ExchangeConnector）
     ├── config/         # 线程池、连接池、数据源及限流降级配置
     ├── controller/     # 采集器健康状态及存活监控端点
     ├── service/        # 采集核心业务逻辑（双活租赁、数据质量、限流熔断、Lakehouse 归档）
+    ├── tool/           # DLQ 人工重放命令行工具
     └── tools/          # Lakehouse 离线重放与补数分析命令行工具
 ```
 
@@ -36,7 +36,7 @@ crypto-collector
 - **配置一致性**：通过 `TradeEventEnricher` 归一化币对映射，删除重复的冗余清洗代码，确保 DQ 评分体系完全一致。
 
 ### 4. 压力主动降载降级 (`CollectorLoadSheddingPolicy.java`)
-- **缓冲队列监控**：Ingress 缓冲队列采用环形非阻塞结构。当高频网络风暴导致队列占比超过 `pressure-threshold-ratio` (默认 80%) 时，自动触发**限流与主动降载机制**。
+- **缓冲队列监控**：Ingress 使用有界 FIFO 队列；队列占比超过 `pressure-threshold-ratio`（默认 80%）时记录压力状态并触发容量治理。交易入口采用阻塞背压，不丢弃或合并离散成交事实。
 - **核心保留**：优先释放次要交易对的数据订阅，仅保留 `core-symbols` (如 `BTC-USDT`、`ETH-USDT`)。当系统处理水位回落并持续稳定后，自动重新订阅全量交易对，具备强大的自愈能力。
 
 ### 5. 极速重连与防抖管理 (`BinanceEndpointManager.java` / `BybitWebSocketClient.java`)

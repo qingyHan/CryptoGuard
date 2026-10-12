@@ -124,7 +124,7 @@
                     <span class="card-title">价格异常</span>
                   </div>
                 </template>
-                <el-table :data="latestPriceAnomalies" height="220">
+                <el-table :scrollbar-tabindex="0" :data="latestPriceAnomalies" height="220">
                   <el-table-column prop="timestamp" label="时间" min-width="140">
                     <template #default="{ row }">
                       {{ formatTime(row.timestamp) }}
@@ -143,7 +143,7 @@
                     <span class="card-title">交易量异常</span>
                   </div>
                 </template>
-                <el-table :data="latestVolumeAnomalies" height="220">
+                <el-table :scrollbar-tabindex="0" :data="latestVolumeAnomalies" height="220">
                   <el-table-column prop="timestamp" label="时间" min-width="140">
                     <template #default="{ row }">
                       {{ formatTime(row.timestamp) }}
@@ -186,7 +186,16 @@
               </div>
             </div>
           </template>
-          <div ref="priceChartRef" class="price-chart" />
+          <el-alert
+            v-if="Object.keys(priceCompareErrors).length"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="部分币种行情暂不可用，图表仅展示成功返回的数据。"
+            class="chart-warning"
+          />
+          <p v-if="comparisonStatus" role="status" class="chart-warning">{{ comparisonStatus }}</p>
+          <div ref="priceChartRef" class="price-chart" :aria-busy="comparisonLoading" />
         </el-card>
       </el-col>
     </el-row>
@@ -237,6 +246,11 @@ const props = defineProps({
     type: Object,
     default: () => ({})
   },
+  priceCompareErrors: {
+    type: Object,
+    default: () => ({})
+  },
+  priceCompareStates: { type: Object, default: () => ({}) },
   modelValue: {
     type: Array,
     default: () => []
@@ -250,11 +264,36 @@ const selectedSymbols = computed({
   set: (value) => emit('update:modelValue', value)
 })
 
+const comparisonLoading = computed(() =>
+  selectedSymbols.value.some((symbol) => props.priceCompareStates[symbol]?.state === 'loading')
+)
+const comparisonStatus = computed(() => {
+  if (!selectedSymbols.value.length) return '请选择需要对比的币种。'
+  const labels = {
+    loading: '正在更新',
+    empty: '暂无行情',
+    stale: '历史数据',
+    degraded: '数据不完整',
+    error: '请求失败',
+    'permission-denied': '无访问权限'
+  }
+  return selectedSymbols.value
+    .flatMap((symbol) => {
+      const label = labels[props.priceCompareStates[symbol]?.state]
+      return label ? [`${symbol}：${label}`] : []
+    })
+    .join('；')
+})
+
 const latestPriceAnomalies = computed(() =>
-  [...(props.anomalyData.priceAnomalies || [])].slice(-5).reverse()
+  (Array.isArray(props.anomalyData.priceAnomalies) ? props.anomalyData.priceAnomalies : [])
+    .slice(-5)
+    .reverse()
 )
 const latestVolumeAnomalies = computed(() =>
-  [...(props.anomalyData.volumeAnomalies || [])].slice(-5).reverse()
+  (Array.isArray(props.anomalyData.volumeAnomalies) ? props.anomalyData.volumeAnomalies : [])
+    .slice(-5)
+    .reverse()
 )
 
 const { chartRef: priceChartRef, setOption: setPriceChartOption } = useECharts()
@@ -293,7 +332,9 @@ const renderPriceChart = () => {
   let xAxisData = []
 
   selectedSymbols.value.forEach((symbol) => {
-    const klines = props.priceCompareData[symbol] || []
+    const klines = Array.isArray(props.priceCompareData[symbol])
+      ? props.priceCompareData[symbol]
+      : []
     if (klines.length === 0) return
 
     const basePrice = Number(klines[0]?.close ?? klines[0]?.closePrice ?? 1) || 1

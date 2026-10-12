@@ -14,6 +14,19 @@ import { expectStableScreenshot } from './support/visual-regression.js'
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
+let contractErrors
+test.beforeEach(({ page }) => {
+  contractErrors = []
+  page.on('console', (message) => {
+    if (/响应格式无效|无效结构|计价货币列表失败/.test(message.text())) {
+      contractErrors.push(message.text())
+    }
+  })
+})
+test.afterEach(() => {
+  expect(contractErrors).toEqual([])
+})
+
 const bootstrapSession = async (page) => {
   await page.addInitScript(() => {
     localStorage.setItem('access_token', 'e2e-access-token')
@@ -147,6 +160,10 @@ const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
     const url = new URL(requestUrl)
     const path = url.pathname
 
+    // 明确模拟不可用链路，不把 fallback 测试穿透到本机后端。
+    if (path.startsWith('/ws/'))
+      return route.fulfill({ status: 503, body: 'E2E socket unavailable' })
+
     if (!path.startsWith('/api/')) {
       await route.continue()
       return
@@ -158,7 +175,10 @@ const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
     if (path.endsWith('/api/auth/refresh')) {
       return ok(route, refreshResponseData)
     }
-    if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 0 })
+    if (path.endsWith('/api/alerts/unread/count')) return ok(route, 0)
+    if (path === '/api/user/preferences/symbols/quote-currencies') {
+      return ok(route, [{ quoteCurrency: 'USDT', symbolCount: 2 }])
+    }
 
     // Symbols preferences
     if (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols')) {
@@ -196,10 +216,13 @@ const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
     // K-line data
     if (path.endsWith('/api/market/kline')) {
       const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
-      return ok(
-        route,
-        generateKlines().map((k) => ({ ...k, symbol }))
-      )
+      const data = generateKlines().map((k) => ({ ...k, symbol }))
+      return ok(route, { data, count: data.length })
+    }
+
+    if (path.startsWith('/api/market/funding-rates/')) {
+      const symbol = decodeURIComponent(path.split('/').at(-1))
+      return ok(route, { symbol, latest: null, history: [], count: 0, provenance: 'NO_SAMPLE' })
     }
 
     // Spread
@@ -327,36 +350,34 @@ test('kline chart area is visible after selecting a symbol', async ({ page }) =>
   ])
 })
 
+test('signal overlay toggle remains usable when the current window has no signals', async ({
+  page
+}) => {
+  await bootstrapSession(page)
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+  const signalToggle = page.locator('.overlay-toggle').filter({ hasText: /信号/ })
+  await expect(signalToggle).toBeVisible({ timeout: 10_000 })
+  await expect(signalToggle).toBeEnabled()
+  await expect(signalToggle.locator('input')).toBeChecked()
+
+  await signalToggle.click()
+  await expect(signalToggle.locator('input')).not.toBeChecked()
+})
+
 test('market price display shows positive 24h change correctly', async ({ page }) => {
   await bootstrapSession(page)
   await setupMarketMocks(page, { realtimeSocket: true })
 
   await page.goto('/market')
 
-  // BTC-USDT has +1.5% change — the page should not show a broken/empty value
-  await expect(page.getByText('BTC-USDT').first()).toBeVisible({ timeout: 10_000 })
-
-  // At minimum the page renders without JS errors
-  const errors = []
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      errors.push({ text: msg.text(), url: msg.location().url || '' })
-    }
-  })
-
-  await page.waitForTimeout(2_000)
-
-  // No unhandled errors (allow common extension-related noise)
-  const criticalErrors = errors.filter(({ text, url }) => {
-    const expectedNoise =
-      text.includes('Extension') ||
-      text.includes('favicon') ||
-      text.includes('manifest') ||
-      (/ERR_CONNECTION_CLOSED/.test(text) &&
-        (/\/ws(?:\/|$)|sockjs|stomp/i.test(url) || /^https:\/\/fonts\.gstatic\.com\//.test(url)))
-    return !expectedNoise
-  })
-  expect(criticalErrors).toHaveLength(0)
+  const btc = page.locator('.market-card').filter({ hasText: 'BTC-USDT' })
+  const eth = page.locator('.market-card').filter({ hasText: 'ETH-USDT' })
+  await expect(btc.locator('.price-change')).toContainText('+1.50%')
+  await expect(btc.locator('.price-change')).toHaveClass(/\bup\b/)
+  await expect(eth.locator('.price-change')).toContainText('-0.80%')
+  await expect(eth.locator('.price-change')).toHaveClass(/\bdown\b/)
 })
 
 test('market page keeps 10-second fallback polling when websocket is unavailable', async ({
@@ -385,61 +406,15 @@ test('market page keeps 10-second fallback polling when websocket is unavailable
   expect(marketListRequestCount).toBeGreaterThan(initialCount)
 })
 
-test('market page stops fallback polling after auto refresh is paused', async ({ page }) => {
+test('market page exposes one global update action instead of a page-level pause control', async ({
+  page
+}) => {
   await bootstrapSession(page)
-  let marketListRequestCount = 0
-
-  page.on('request', (request) => {
-    if (request.url().includes('/api/market/list')) {
-      marketListRequestCount += 1
-    }
-  })
-
   await setupMarketMocks(page)
 
   await page.goto('/market')
-  await expect(page.getByRole('button', { name: /暂停/i })).toBeVisible()
-  await page.waitForLoadState('networkidle')
-
-  await waitForRequestCount(() => marketListRequestCount)
-  await page.getByRole('button', { name: /暂停/i }).click()
-  const pausedCount = marketListRequestCount
-
-  await page.waitForTimeout(11_000)
-
-  expect(marketListRequestCount).toBe(pausedCount)
-  await expect(page.getByRole('button', { name: /自动/i })).toBeVisible()
-})
-
-test('market page resumes fallback polling after auto refresh is re-enabled', async ({ page }) => {
-  await bootstrapSession(page)
-  let marketListRequestCount = 0
-
-  page.on('request', (request) => {
-    if (request.url().includes('/api/market/list')) {
-      marketListRequestCount += 1
-    }
-  })
-
-  await setupMarketMocks(page)
-
-  await page.goto('/market')
-  await expect(page.getByRole('button', { name: /暂停/i })).toBeVisible()
-  await page.waitForLoadState('networkidle')
-
-  await waitForRequestCount(() => marketListRequestCount)
-  await page.getByRole('button', { name: /暂停/i }).click()
-  await expect(page.getByRole('button', { name: /自动/i })).toBeVisible()
-  const pausedCount = marketListRequestCount
-
-  await page.waitForTimeout(11_000)
-  expect(marketListRequestCount).toBe(pausedCount)
-
-  await page.getByRole('button', { name: /自动/i }).click()
-  await expect(page.getByRole('button', { name: /暂停/i })).toBeVisible()
-
-  await page.waitForTimeout(11_000)
-  expect(marketListRequestCount).toBeGreaterThan(pausedCount)
+  await expect(page.getByRole('button', { name: '更新行情' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /暂停/i })).toHaveCount(0)
 })
 
 test('market page prefers websocket pushes over 10-second fallback polling when socket is available', async ({

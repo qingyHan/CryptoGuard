@@ -1,5 +1,6 @@
 """提供 Agent 对话与会话资源。"""
 
+from uuid import uuid4
 from urllib.parse import quote
 
 from pydantic import TypeAdapter
@@ -16,10 +17,11 @@ class ChatResource(ApiResource):
         symbol: str = "BTC-USDT",
         session_id: str | None = None,
     ) -> AgentResponse:
+        effective_session_id = session_id or uuid4().hex
         body = {
             "message": message,
             "symbol": symbol,
-            "sessionId": session_id,
+            "sessionId": effective_session_id,
             "requestId": request_id,
         }
         data = await self._data("POST", "/api/cognition/chat", json_body=body)

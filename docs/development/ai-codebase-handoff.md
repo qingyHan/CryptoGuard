@@ -552,12 +552,12 @@ Stage/prod 不部署本地 stateful platform service，必须提供 managed endp
 
 ### 10.1 本地
 
-- 一键入口（推荐）：`scripts/start-local.sh`；Windows PowerShell 使用
+- 一键入口（推荐）：`bash scripts/start-local.sh`；Windows PowerShell 使用
  `scripts/Start-LocalProject.ps1`。两者都委托同一个实现脚本，避免维护两套启动逻辑；
 - 实现脚本：`scripts/local-minimal-up.sh`。默认按资源受限顺序启动 Docker Compose 基础设施、
  Kafka/Flink、API、采集器、Python 认知侧车和本机 Vite 前端，并执行 API、前端资源、
  ClickHouse 和默认管理员登录校验；`FRONTEND_MODE=docker` 时改用 Docker/Nginx 前端；
-- `scripts/start-local.sh check|ps|logs|down` 分别用于复核、查看状态、查看日志和停止服务（保留数据卷）；
+- `bash scripts/start-local.sh check|ps|logs|down` 分别用于复核、查看状态、查看日志和停止服务（保留数据卷）；
 - `scripts/up.sh` 是面向旧 Podman machine 流程的全量恢复兼容入口，不作为 Docker Desktop
  受限本地开发的默认命令；
 - Compose 中的本地弱默认值绝不能当生产建议；

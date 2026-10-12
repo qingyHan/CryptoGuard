@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.dto.auth.AuthTokenResponse;
 import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.api.dto.auth.LoginRequest;
@@ -17,8 +18,10 @@ import com.crypto.api.repository.TenantMapper;
 import com.crypto.api.repository.UserRoleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.security.JwtTokenProvider;
+import com.crypto.api.security.JwtRevocationService;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -51,7 +54,9 @@ public class AuthService {
     private final RefreshTokenMapper refreshTokenMapper;
     private final JwtTokenProvider jwtTokenProvider;
     private final PasswordEncoder passwordEncoder;
+    private final JwtRevocationService jwtRevocationService;
 
+    @Autowired
     public AuthService(AuthenticationManager authenticationManager,
             UserMapper userMapper,
             RoleMapper roleMapper,
@@ -59,7 +64,8 @@ public class AuthService {
             TenantMapper tenantMapper,
             RefreshTokenMapper refreshTokenMapper,
             JwtTokenProvider jwtTokenProvider,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            JwtRevocationService jwtRevocationService) {
         this.authenticationManager = authenticationManager;
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
@@ -68,6 +74,20 @@ public class AuthService {
         this.refreshTokenMapper = refreshTokenMapper;
         this.jwtTokenProvider = jwtTokenProvider;
         this.passwordEncoder = passwordEncoder;
+        this.jwtRevocationService = jwtRevocationService;
+    }
+
+    /** 保留纯单元测试/嵌入式调用的构造入口；生产环境使用带吊销服务的构造器。 */
+    public AuthService(AuthenticationManager authenticationManager,
+            UserMapper userMapper,
+            RoleMapper roleMapper,
+            UserRoleMapper userRoleMapper,
+            TenantMapper tenantMapper,
+            RefreshTokenMapper refreshTokenMapper,
+            JwtTokenProvider jwtTokenProvider,
+            PasswordEncoder passwordEncoder) {
+        this(authenticationManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -81,9 +101,12 @@ public class AuthService {
             throw new IllegalArgumentException("该用户名已被占用，请尝试其他名称");
         }
 
-        // 2. 获取默认租户（确保基础数据健壮性）
+        // 2. 获取默认租户；租户不存在时拒绝注册，不能把用户伪造归属到硬编码 ID。
         Tenant tenant = tenantMapper.selectOne(new LambdaQueryWrapper<Tenant>().eq(Tenant::getTenantCode, "default"));
-        Long tenantId = tenant != null ? tenant.getId() : 1L;
+        if (tenant == null || tenant.getId() == null) {
+            throw new IllegalStateException("系统默认租户未配置，暂时无法注册用户");
+        }
+        Long tenantId = tenant.getId();
 
         // 3. 构造并持久化用户
         LocalDateTime now = DateTimeUtil.nowUtc();
@@ -133,10 +156,8 @@ public class AuthService {
         } catch (DisabledException ex) {
             throw new BadCredentialsException("User is disabled");
         } catch (Exception ex) {
-            // 支持历史明文密码平滑迁移：匹配成功后自动升级为 bcrypt
-            if (!tryLegacyPlainPassword(request.getUsername(), request.getPassword())) {
-                throw new BadCredentialsException("Invalid username or password");
-            }
+            // 认证失败不得回退到明文比较；历史明文记录必须通过离线迁移流程处理。
+            throw new BadCredentialsException("Invalid username or password");
         }
 
         User user = findActiveUserByUsername(request.getUsername());
@@ -184,16 +205,27 @@ public class AuthService {
             throw new BadCredentialsException("User not available");
         }
 
+        // 刷新令牌是一次性凭据。使用 token hash + revoked 条件原子更新，
+        // 使并发 refresh 只有一个请求能够成功，避免同一旧令牌签发多个会话。
+        LocalDateTime rotationTime = DateTimeUtil.nowUtc();
+        UpdateWrapper<RefreshToken> rotation = new UpdateWrapper<>();
+        rotation.eq("id", dbToken.getId())
+                .eq("token", refreshTokenHash)
+                .eq("revoked", 0)
+                .gt("expires_at", rotationTime)
+                .set("revoked", 1)
+                .set("updated_at", rotationTime);
+        if (refreshTokenMapper.update(null, rotation) != 1) {
+            throw new BadCredentialsException("Refresh token already rotated");
+        }
+
         List<String> roles = loadRoles(user.getId());
         AuthUserProfile profile = toProfile(user, roles);
         String newAccessToken = jwtTokenProvider.createAccessToken(profile);
         String newRefreshToken = jwtTokenProvider.createRefreshToken(profile);
 
-        // rotate refresh token
-        dbToken.setToken(refreshTokenHash);
-        dbToken.setRevoked(1);
-        dbToken.setUpdatedAt(DateTimeUtil.nowUtc());
-        refreshTokenMapper.updateById(dbToken);
+        // 刷新令牌轮换：旧令牌同时在持久化存储和 JWT 黑名单中吊销。
+        revokeJwt(refreshToken);
         persistRefreshToken(user.getId(), newRefreshToken, jwtTokenProvider.getExpiration(newRefreshToken));
 
         return AuthTokenResponse.builder()
@@ -211,6 +243,16 @@ public class AuthService {
 
     @Transactional
     public void logout(String refreshToken) {
+        logout(refreshToken, null);
+    }
+
+    /**
+     * 终止当前会话：撤销 refresh token，并在请求携带 access token 时立即加入 JWT 黑名单。
+     * access token 不是数据库会话，不能只更新 refresh_tokens 表，否则泄露的 access token
+     * 在自身过期前仍可调用受保护接口。
+     */
+    @Transactional
+    public void logout(String refreshToken, String accessToken) {
         if (refreshToken != null && !refreshToken.isBlank()) {
             String refreshTokenHash = hashRefreshToken(refreshToken);
             LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
@@ -218,6 +260,14 @@ public class AuthService {
                     .set(RefreshToken::getRevoked, 1)
                     .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
             refreshTokenMapper.update(null, wrapper);
+            revokeJwt(refreshToken);
+        }
+
+        if (accessToken != null && !accessToken.isBlank()) {
+            revokeJwt(accessToken);
+        }
+
+        if (refreshToken != null && !refreshToken.isBlank()) {
             return;
         }
 
@@ -235,6 +285,21 @@ public class AuthService {
                 .set(RefreshToken::getRevoked, 1)
                 .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
         refreshTokenMapper.update(null, wrapper);
+    }
+
+    private void revokeJwt(String token) {
+        if (jwtRevocationService == null || token == null || token.isBlank()) {
+            return;
+        }
+        try {
+            if (!jwtTokenProvider.validateToken(token)) {
+                return;
+            }
+            jwtRevocationService.revoke(jwtTokenProvider.getJti(token), jwtTokenProvider.getExpiration(token));
+        } catch (RuntimeException ex) {
+            // 令牌解析失败不应把登出请求变成 500 响应。
+            log.debug("忽略无效 JWT 吊销请求，errorType={}", ex.getClass().getSimpleName());
+        }
     }
 
     /**
@@ -339,23 +404,4 @@ public class AuthService {
         }
     }
 
-    private boolean tryLegacyPlainPassword(String username, String password) {
-        User user = findActiveUserByUsername(username);
-        if (user == null || user.getPasswordHash() == null) {
-            return false;
-        }
-        // 历史版本可能把明文存到了 password_hash 字段
-        // 使用常量时间比较防止时序攻击
-        if (!java.security.MessageDigest.isEqual(
-                password.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                user.getPasswordHash().getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
-            return false;
-        }
-        // 自动迁移为 bcrypt 哈希
-        user.setPasswordHash(passwordEncoder.encode(password));
-        user.setUpdatedAt(DateTimeUtil.nowUtc());
-        userMapper.updateById(user);
-        log.info("已自动迁移用户 {} 的明文密码为 bcrypt 哈希", username);
-        return true;
-    }
 }

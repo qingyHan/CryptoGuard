@@ -76,7 +76,8 @@ public class KdjStrategy extends AbstractTradingStrategy {
         // 查找 PERIOD 根内的最低价/最高价
         int start = Math.max(0, index - period + 1);
         double lowest  = Double.MAX_VALUE;
-        double highest = Double.MIN_VALUE;
+        // Double.MIN_VALUE 是最小正数，不是负无穷；使用负最大值才能正确处理合法的负值输入。
+        double highest = -Double.MAX_VALUE;
         for (int i = start; i <= index; i++) {
             KlineData bar = klines.get(i);
             double low  = bar.getLow()  != null ? bar.getLow().doubleValue()  : bar.getClose().doubleValue();

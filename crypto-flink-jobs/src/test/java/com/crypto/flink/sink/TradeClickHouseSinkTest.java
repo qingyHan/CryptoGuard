@@ -14,28 +14,28 @@ class TradeClickHouseSinkTest {
     void acceptsTheLargestClickHouseUInt32LatencyWithoutIntOverflow() {
         TradeEvent event = validEvent(0xFFFF_FFFFL);
 
-        assertTrue(TradeClickHouseSink.TradeClickHouseSinkWriter.isPersistable(event));
+        assertTrue(TradeClickHouseSink.isPersistable(event));
     }
 
     @Test
     void rejectsLatencyThatCannotBeStoredAsClickHouseUInt32() {
         TradeEvent event = validEvent(0x1_0000_0000L);
 
-        assertFalse(TradeClickHouseSink.TradeClickHouseSinkWriter.isPersistable(event));
+        assertFalse(TradeClickHouseSink.isPersistable(event));
     }
 
     @Test
-    void rejectsPriceScaleThatClickHouseWouldSilentlyTruncate() {
+    void roundsPriceScaleToClickHouseStoragePrecision() {
         TradeEvent event = validEvent(120L, new BigDecimal("65000.123456789"));
 
-        assertFalse(TradeClickHouseSink.TradeClickHouseSinkWriter.isPersistable(event));
+        assertTrue(TradeClickHouseSink.isPersistable(event));
     }
 
     @Test
-    void rejectsDqScoreScaleThatClickHouseWouldSilentlyTruncate() {
+    void acceptsDqScoreWithAdditionalPrecision() {
         TradeEvent event = validEvent(120L, new BigDecimal("65000.12"), new BigDecimal("0.12345"));
 
-        assertFalse(TradeClickHouseSink.TradeClickHouseSinkWriter.isPersistable(event));
+        assertTrue(TradeClickHouseSink.isPersistable(event));
     }
 
     private static TradeEvent validEvent(long latencyMs) {

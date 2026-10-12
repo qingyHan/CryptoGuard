@@ -5,6 +5,8 @@ import org.apache.flink.api.common.functions.AggregateFunction;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 1m KlineData → 较长周期 KlineData 的聚合器，用于 5m/15m/1h 级联聚合。
@@ -41,6 +43,8 @@ public class KlineToKlineAggregateFunction
         public long trades = 0L;
         public LocalDateTime firstOpenTime;
         public LocalDateTime lastCloseTime;
+        /** 窗口内每个 1m 桶只保留最新快照，迟到更新不得再次累加成交量。 */
+        public Map<LocalDateTime, KlineData> points = new LinkedHashMap<>();
     }
 
     @Override
@@ -51,30 +55,72 @@ public class KlineToKlineAggregateFunction
     @Override
     public Acc add(KlineData k, Acc acc) {
         if (k == null) return acc;
-        if (acc.symbol == null) {
-            acc.symbol = k.getSymbol();
+        if (k.getOpenTime() == null) return acc;
+        LocalDateTime pointKey = k.getOpenTime();
+        KlineData previous = acc.points.get(pointKey);
+        if (!isNewerSnapshot(previous, k)) {
+            return acc;
         }
-        // 以 openTime 判定先后；新一根 1m K 线总是覆盖 close
-        if (acc.firstOpenTime == null
-                || (k.getOpenTime() != null && k.getOpenTime().isBefore(acc.firstOpenTime))) {
-            acc.firstOpenTime = k.getOpenTime();
-            acc.open = k.getOpen();
-        }
-        if (acc.lastCloseTime == null
-                || (k.getCloseTime() != null && k.getCloseTime().isAfter(acc.lastCloseTime))) {
-            acc.lastCloseTime = k.getCloseTime();
-            acc.close = k.getClose();
-        }
-        if (k.getHigh() != null) {
-            acc.high = (acc.high == null) ? k.getHigh() : acc.high.max(k.getHigh());
-        }
-        if (k.getLow() != null) {
-            acc.low = (acc.low == null) ? k.getLow() : acc.low.min(k.getLow());
-        }
-        if (k.getVolume() != null) acc.volume = acc.volume.add(k.getVolume());
-        if (k.getQuoteVolume() != null) acc.quoteVolume = acc.quoteVolume.add(k.getQuoteVolume());
-        acc.trades += Math.max(0, k.getTrades());
+        acc.points.put(pointKey, k);
+        recompute(acc);
         return acc;
+    }
+
+    private static void recompute(Acc acc) {
+        acc.symbol = null;
+        acc.open = acc.high = acc.low = acc.close = null;
+        acc.volume = BigDecimal.ZERO;
+        acc.quoteVolume = BigDecimal.ZERO;
+        acc.trades = 0L;
+        acc.firstOpenTime = null;
+        acc.lastCloseTime = null;
+        for (KlineData k : acc.points.values()) {
+            if (acc.symbol == null) {
+                acc.symbol = k.getSymbol();
+            }
+            // 以 openTime 判定先后；新一根 1m K 线总是覆盖 close
+            if (acc.firstOpenTime == null
+                    || (k.getOpenTime() != null && k.getOpenTime().isBefore(acc.firstOpenTime))) {
+                acc.firstOpenTime = k.getOpenTime();
+                acc.open = k.getOpen();
+            }
+            if (acc.lastCloseTime == null
+                    || (k.getCloseTime() != null && k.getCloseTime().isAfter(acc.lastCloseTime))) {
+                acc.lastCloseTime = k.getCloseTime();
+                acc.close = k.getClose();
+            }
+            if (k.getHigh() != null) {
+                acc.high = (acc.high == null) ? k.getHigh() : acc.high.max(k.getHigh());
+            }
+            if (k.getLow() != null) {
+                acc.low = (acc.low == null) ? k.getLow() : acc.low.min(k.getLow());
+            }
+            if (k.getVolume() != null) {
+                acc.volume = acc.volume.add(k.getVolume());
+            }
+            if (k.getQuoteVolume() != null) {
+                acc.quoteVolume = acc.quoteVolume.add(k.getQuoteVolume());
+            }
+            acc.trades += Math.max(0, k.getTrades() == null ? 0 : k.getTrades());
+        }
+    }
+
+    /**
+     * 仅允许带有更晚插入时间的快照替换旧快照；无版本快照只在该桶尚无数据时接收。
+     * 这样不会让迟到的无版本数据覆盖已确认的版本，也保证两个无版本快照的结果稳定。
+     */
+    private static boolean isNewerSnapshot(KlineData existing, KlineData candidate) {
+        if (candidate == null) {
+            return false;
+        }
+        if (existing == null) {
+            return true;
+        }
+        if (candidate.getInsertTime() == null) {
+            return false;
+        }
+        return existing.getInsertTime() == null
+                || candidate.getInsertTime().isAfter(existing.getInsertTime());
     }
 
     @Override
@@ -98,20 +144,17 @@ public class KlineToKlineAggregateFunction
     public Acc merge(Acc a, Acc b) {
         if (a == null) return b;
         if (b == null) return a;
-        if (a.symbol == null) a.symbol = b.symbol;
-        if (a.firstOpenTime == null || (b.firstOpenTime != null && b.firstOpenTime.isBefore(a.firstOpenTime))) {
-            a.firstOpenTime = b.firstOpenTime;
-            a.open = b.open;
+        if (a.points == null) a.points = new LinkedHashMap<>();
+        if (b.points != null) {
+            for (Map.Entry<LocalDateTime, KlineData> entry : b.points.entrySet()) {
+                KlineData existing = a.points.get(entry.getKey());
+                KlineData candidate = entry.getValue();
+                if (isNewerSnapshot(existing, candidate)) {
+                    a.points.put(entry.getKey(), candidate);
+                }
+            }
         }
-        if (a.lastCloseTime == null || (b.lastCloseTime != null && b.lastCloseTime.isAfter(a.lastCloseTime))) {
-            a.lastCloseTime = b.lastCloseTime;
-            a.close = b.close;
-        }
-        if (b.high != null) a.high = (a.high == null) ? b.high : a.high.max(b.high);
-        if (b.low != null) a.low = (a.low == null) ? b.low : a.low.min(b.low);
-        a.volume = a.volume.add(b.volume);
-        a.quoteVolume = a.quoteVolume.add(b.quoteVolume);
-        a.trades += b.trades;
+        recompute(a);
         return a;
     }
 }

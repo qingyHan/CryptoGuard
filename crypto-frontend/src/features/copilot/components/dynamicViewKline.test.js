@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { buildKlineOption, buildKlineSummary, extractKlines } from './dynamicViewKline'
+import {
+  buildKlineOption,
+  buildKlineSummary,
+  extractKlines,
+  qualifyKlines
+} from './dynamicViewKline'
+import { formatMonthDayTime } from '@/utils/datetime'
 
 describe('dynamic view kline helpers', () => {
   const colors = {
@@ -36,14 +42,21 @@ describe('dynamic view kline helpers', () => {
     const option = buildKlineOption(objectPayload, colors)
 
     expect(option.backgroundColor).toBe('transparent')
-    expect(option.xAxis[0].data).toEqual(['06-18 00:00', '06-18 00:05', '06-18 00:10'])
+    expect(option.grid).toEqual([
+      expect.objectContaining({ left: 64, right: 12 }),
+      expect.objectContaining({ left: 64, right: 12 })
+    ])
+    expect(option.xAxis[0].data).toEqual(
+      objectPayload.klines.map((row) => formatMonthDayTime(`${row.openTime}Z`))
+    )
     expect(option.series[0].type).toBe('candlestick')
     expect(option.series[0].data).toEqual([
       [100, 105, 95, 110],
       [105, 115, 101, 120],
       [115, 110, 108, 118]
     ])
-    expect(option.series[0].markLine.data[0].label.formatter).toBe('预警点位')
+    // 普通行情快照没有预警时间，不能把窗口中点伪装成预警发生位置。
+    expect(option.series[0].markLine).toBeUndefined()
     expect(option.series[0].itemStyle).toMatchObject({
       color: 'theme-up',
       color0: 'theme-down'
@@ -53,5 +66,54 @@ describe('dynamic view kline helpers', () => {
       type: 'bar',
       data: [12, 18, 8]
     })
+  })
+
+  it.each([
+    { close: null },
+    { open: '' },
+    { high: true },
+    { low: Infinity },
+    { openTime: undefined },
+    { openTime: 'not-a-date' },
+    { high: 99 },
+    { low: 106 },
+    { close: 0 },
+    { volume: -1 }
+  ])('rejects the whole evidence window for an invalid row %j', (changes) => {
+    const payload = {
+      klines: [objectPayload.klines[0], { ...objectPayload.klines[1], ...changes }]
+    }
+    expect(qualifyKlines(payload).status).toBe('invalid')
+    expect(buildKlineSummary(payload)).toBeNull()
+    expect(buildKlineOption(payload).series[0].data).toEqual([])
+  })
+
+  it('rejects duplicate timestamps instead of silently dropping evidence', () => {
+    expect(qualifyKlines([objectPayload.klines[0], objectPayload.klines[0]]).status).toBe('invalid')
+  })
+
+  it('renders the Java descending snake_case contract in chronological order without mutation', () => {
+    const klines = objectPayload.klines
+      .map(({ openTime, ...row }) => Object.freeze({ ...row, open_time: openTime }))
+      .reverse()
+    Object.freeze(klines)
+    expect(buildKlineSummary(klines).change).toBeCloseTo(4.7619047619)
+    expect(buildKlineOption(klines).series[0].data[0]).toEqual([100, 105, 95, 110])
+    expect(klines[0].close).toBe(110)
+  })
+
+  it('keeps unknown volume distinct from measured zero and accepts the tuple contract', () => {
+    const payload = [
+      [1781740800000, '100', '110', '95', '105', null],
+      [1781741100000, 105, 120, 101, 115, 0]
+    ]
+    expect(qualifyKlines(payload)).toMatchObject({ status: 'valid', missingVolumeCount: 1 })
+    expect(buildKlineOption(payload).series[1].data).toEqual([null, 0])
+    expect(buildKlineSummary(payload).high).toBe(120)
+  })
+
+  it('distinguishes explicit empty evidence from malformed payloads', () => {
+    expect(qualifyKlines({ klines: [] }).status).toBe('empty')
+    expect(qualifyKlines({ klines: 'bad' }).status).toBe('invalid')
   })
 })

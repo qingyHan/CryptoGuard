@@ -29,7 +29,8 @@ class CognitionClient:
         resolved_url = base_url or os.getenv("CRYPTO_API_BASE_URL")
         if not resolved_url:
             raise CognitionConfigError("必须传入 base_url，或设置 CRYPTO_API_BASE_URL 环境变量")
-        resolved_token = access_token or os.getenv("CRYPTO_API_TOKEN")
+        # ``None`` 表示使用环境默认值；显式空字符串用于关闭公开或测试端点的认证。
+        resolved_token = access_token if access_token is not None else os.getenv("CRYPTO_API_TOKEN")
         self._transport = HttpTransport(
             base_url=resolved_url,
             access_token=resolved_token,

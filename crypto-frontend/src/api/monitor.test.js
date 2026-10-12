@@ -13,9 +13,33 @@ vi.mock('@/utils/request', () => ({
 vi.mock('@/utils/devLog', () => devLog)
 
 describe('monitor api', () => {
+  it('passes explicit feedback ownership without changing the request query', async () => {
+    const api = await import('./monitor')
+    const options = { errorFeedback: 'inline' }
+    for (const [name, args, data] of [
+      ['getDataFlowOverview', [options], {}],
+      ['getDq', [options], {}],
+      ['getDqTrend', [25, options], []],
+      ['getSourceHealth', [['OKX'], options], {}],
+      ['getSourceTrend', [30, options], []],
+      ['getReleaseGate', [options], {}]
+    ]) {
+      requestMock.mockResolvedValue({ code: 200, data })
+      await api[name](...args)
+      expect(requestMock.mock.lastCall[0].errorFeedback).toBe('inline')
+      expect(requestMock.mock.lastCall[0].params ?? {}).not.toHaveProperty('errorFeedback')
+    }
+  })
   beforeEach(() => {
     requestMock.mockReset()
     devLog.devWarn.mockReset()
+  })
+
+  it('unwraps the backend envelope before returning a monitor payload', async () => {
+    const { getDataFlowOverview } = await import('./monitor')
+    const payload = { kafka: { status: 'RUNNING' }, flink: { runningJobs: 2 } }
+    requestMock.mockResolvedValue({ code: 200, message: 'success', data: payload })
+    await expect(getDataFlowOverview()).resolves.toBe(payload)
   })
 
   it('returns data flow overview when monitor API returns an object payload', async () => {
@@ -84,7 +108,7 @@ describe('monitor api', () => {
       recentHours: 24,
       limit: 120
     }
-    await expect(getDqSuspectEvents(params)).resolves.toBe(payload)
+    await expect(getDqSuspectEvents(params)).resolves.toBe(payload.data)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/monitor/dq/suspect',
       method: 'get',

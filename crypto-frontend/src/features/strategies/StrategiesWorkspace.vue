@@ -1,20 +1,27 @@
 <template>
-  <PageShell>
+  <PageShell :data-state="strategiesDataState.state" :aria-busy="loading">
     <template #actions>
-      <el-button type="primary" :icon="Plus" @click="openStrategyDialog('create')">
+      <el-button
+        type="primary"
+        :icon="Plus"
+        :disabled="permissionDenied"
+        @click="openStrategyDialog('create')"
+      >
         创建策略
       </el-button>
       <el-button :icon="Refresh" :loading="loading" @click="loadStrategies"> 刷新 </el-button>
     </template>
 
-    <div v-if="loadError" class="workspace-load-error" role="alert">
+    <div v-if="strategiesDataState.state === 'error'" class="workspace-load-error" role="alert">
       <el-alert :title="loadError" type="error" :closable="false" show-icon />
       <el-button type="primary" plain @click="loadStrategies">重新加载</el-button>
     </div>
 
-    <el-card>
+    <LoadErrorPlaceholder v-if="permissionDenied" :data-state="strategiesDataState" />
+    <el-card v-else>
       <!-- 策略列表 -->
       <el-table
+        :scrollbar-tabindex="0"
         :data="strategies"
         v-loading="loading"
         empty-text="尚未配置策略，请使用右上角“创建策略”开始"
@@ -246,7 +253,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onBeforeUnmount, onMounted } from 'vue'
 import {
   getStrategies,
   createStrategy,
@@ -259,12 +266,35 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue'
 import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
-import { devError, devLog, devWarn } from '@/utils/devLog'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
+import { devError, devLog } from '@/utils/devLog'
+import { createDataState, DATA_STATES, isPermissionError } from '@/utils/dataState'
 
 // 策略列表
 const strategies = ref([])
 const loading = ref(false)
 const loadError = ref('')
+const permissionDenied = ref(false)
+const strategiesDataState = computed(() =>
+  createDataState({
+    state: permissionDenied.value
+      ? DATA_STATES.PERMISSION_DENIED
+      : loading.value
+        ? DATA_STATES.LOADING
+        : loadError.value
+          ? DATA_STATES.ERROR
+          : strategies.value.length
+            ? DATA_STATES.SUCCESS
+            : DATA_STATES.EMPTY,
+    data: permissionDenied.value ? null : strategies.value,
+    errorCode: permissionDenied.value
+      ? 'strategies_forbidden'
+      : loadError.value
+        ? 'strategies_unavailable'
+        : null,
+    retryable: !permissionDenied.value && Boolean(loadError.value)
+  })
+)
 
 // 对话框
 const dialogVisible = ref(false)
@@ -295,68 +325,47 @@ const formRules = {
 }
 
 // 加载策略列表
+let strategiesRequestSequence = 0
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+  strategiesRequestSequence += 1
+})
 const loadStrategies = async () => {
+  if (disposed) return
+  const sequence = ++strategiesRequestSequence
   loading.value = true
   loadError.value = ''
   try {
     const res = await getStrategies()
-    // 后端API返回格式：ApiResponse.success(data) 或直接返回数组
-    let data = []
-    if (res && res.data) {
-      // 如果有data字段，可能是ApiResponse或PageResult格式
-      if (Array.isArray(res.data)) {
-        data = res.data
-      } else if (res.data.records) {
-        // PageResult格式
-        data = res.data.records
-      } else {
-        data = []
-      }
-    } else if (Array.isArray(res)) {
-      // 直接返回数组
-      data = res
-    }
-
-    // 处理策略数据，确保parameters是对象
-    data = data.map((item) => {
-      let params = item.parameters
-      if (typeof params === 'string') {
-        try {
-          params = JSON.parse(params)
-        } catch (e) {
-          devWarn('Failed to parse parameters:', e)
-          params = {}
-        }
-      }
-
-      // 转换enabled字段：统一转为boolean
-      const enabled = item.enabled === true || item.enabled === 1 || item.enabled === '1'
-
-      return {
-        ...item,
-        parameters: params || {},
-        enabled: enabled
-      }
-    })
-
-    // 只显示数据库中的数据，不使用默认策略
-    strategies.value = data
-    if (data.length === 0) {
+    if (disposed || sequence !== strategiesRequestSequence) return
+    // API 层已完成响应解包与记录规范化；页面只负责展示。
+    permissionDenied.value = false
+    strategies.value = res
+    if (res.length === 0) {
       devLog('暂无策略配置，请创建新策略')
     }
   } catch (error) {
+    if (disposed || sequence !== strategiesRequestSequence) return
     devError('加载策略列表失败:', error)
     // 加载失败时清空列表，不显示默认策略
     strategies.value = []
+    if (isPermissionError(error)) {
+      permissionDenied.value = true
+      dialogVisible.value = false
+      resetForm()
+      return
+    }
     loadError.value = error?.message || '策略列表加载失败，请检查服务状态后重试'
     ElMessage.warning('加载策略列表失败，请检查网络连接')
   } finally {
-    loading.value = false
+    if (!disposed && sequence === strategiesRequestSequence) loading.value = false
   }
 }
 
 // 打开对话框
 const openStrategyDialog = (mode, strategy = null) => {
+  if (disposed || permissionDenied.value) return
   dialogMode.value = mode
   if (mode === 'edit' && strategy) {
     strategyForm.id = strategy.id
@@ -401,11 +410,12 @@ const onStrategyTypeChange = (type) => {
 
 // 提交表单
 const handleSubmit = async () => {
-  if (!formRef.value) return
+  if (disposed || permissionDenied.value || !formRef.value) return
 
   await formRef.value.validate(async (valid) => {
     if (!valid) return
 
+    if (disposed || permissionDenied.value) return
     submitting.value = true
     try {
       // 确保parameters是对象
@@ -430,28 +440,34 @@ const handleSubmit = async () => {
 
       if (dialogMode.value === 'create') {
         const result = await createStrategy(data)
+        if (disposed || permissionDenied.value) return
         devLog('创建策略结果:', result)
         ElMessage.success('策略创建成功')
       } else {
         const result = await updateStrategy(strategyForm.id, data)
+        if (disposed || permissionDenied.value) return
         devLog('更新策略结果:', result)
         ElMessage.success('策略更新成功')
       }
 
+      if (disposed) return
       dialogVisible.value = false
       await loadStrategies()
     } catch (error) {
       devError('保存策略失败:', error)
-      const errorMsg = error.response?.data?.message || error.message || '保存策略失败'
-      ElMessage.error(errorMsg)
+      if (!disposed) {
+        const errorMsg = error.response?.data?.message || error.message || '保存策略失败'
+        ElMessage.error(errorMsg)
+      }
     } finally {
-      submitting.value = false
+      if (!disposed) submitting.value = false
     }
   })
 }
 
 // 删除策略
 const handleDelete = async (strategy) => {
+  if (disposed || permissionDenied.value) return
   try {
     await ElMessageBox.confirm(`确定要删除策略"${strategy.strategyName}"吗？`, '删除确认', {
       confirmButtonText: '确定',
@@ -459,12 +475,15 @@ const handleDelete = async (strategy) => {
       type: 'warning'
     })
 
+    if (disposed || permissionDenied.value) return
     devLog('删除策略:', strategy.id)
     const result = await deleteStrategy(strategy.id)
     devLog('删除策略结果:', result)
+    if (disposed) return
     ElMessage.success('策略删除成功')
     await loadStrategies()
   } catch (error) {
+    if (disposed) return
     if (error !== 'cancel' && error !== 'close') {
       devError('删除策略失败:', error)
       const errorMsg = error.response?.data?.message || error.message || '删除策略失败'
@@ -475,17 +494,19 @@ const handleDelete = async (strategy) => {
 
 // 切换策略状态
 const toggleStrategy = async (strategy, nextEnabled = strategy.enabled) => {
+  if (disposed || permissionDenied.value) return
   const enabled = Boolean(nextEnabled)
   try {
     await toggleStrategyAPI(strategy.id, enabled)
+    if (disposed) return
     ElMessage.success(enabled ? '策略已启用' : '策略已禁用')
     await loadStrategies()
   } catch (error) {
     devError('更新策略状态失败:', error)
     const errorMsg = error.response?.data?.message || error.message || '更新策略状态失败'
-    ElMessage.error(errorMsg)
+    if (!disposed) ElMessage.error(errorMsg)
     // el-switch 已先更新 v-model；失败时恢复到请求前的布尔状态。
-    strategy.enabled = !enabled
+    if (!disposed) strategy.enabled = !enabled
   }
 }
 

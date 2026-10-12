@@ -12,7 +12,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -65,20 +65,24 @@ class LlmSettings(BaseSettings):
         validation_alias=AliasChoices("COGNITION_LLM_SECONDARY_KEY", "LLM_SECONDARY_API_KEY"),
     )
 
-    llm_timeout_seconds: int = 30
-    llm_max_retries: int = 2
+    llm_timeout_seconds: int = Field(default=30, ge=1, le=300)
+    llm_max_retries: int = Field(default=2, ge=0, le=10)
 
     # 成本核算价目（美元 / 每百万 token）。留 0 表示"未计价"：
     # 此时 cog_llm_call_log.cost_usd 保持 0 且 status 记为 unpriced，
     # 而不是用一个拍脑袋的估算值冒充真实成本。
     price_input_per_1m_usd: float = Field(
         default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
         validation_alias=AliasChoices(
             "COGNITION_LLM_PRICE_INPUT_PER_1M_USD", "LLM_PRICE_INPUT_PER_1M_USD"
         ),
     )
     price_output_per_1m_usd: float = Field(
         default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
         validation_alias=AliasChoices(
             "COGNITION_LLM_PRICE_OUTPUT_PER_1M_USD", "LLM_PRICE_OUTPUT_PER_1M_USD"
         ),
@@ -122,8 +126,14 @@ class PostgresSettings(BaseSettings):
     pg_sslmode: Literal["disable", "prefer", "allow", "require", "verify-ca", "verify-full"] = (
         "prefer"
     )
-    pg_pool_min: int = 2
-    pg_pool_max: int = 10
+    pg_pool_min: int = Field(default=2, ge=0, le=200)
+    pg_pool_max: int = Field(default=10, ge=1, le=200)
+
+    @model_validator(mode="after")
+    def validate_pool_bounds(self) -> PostgresSettings:
+        if self.pg_pool_min > self.pg_pool_max:
+            raise ValueError("PG_POOL_MIN must not exceed PG_POOL_MAX")
+        return self
 
     @property
     def dsn(self) -> str:
@@ -131,7 +141,7 @@ class PostgresSettings(BaseSettings):
         password = quote(self.pg_password, safe="")
         auth = f"{user}:{password}" if self.pg_password else user
         database = quote(self.pg_database, safe="")
-        return f"postgresql://{auth}@{self.pg_host}:{self.pg_port}/{database}"
+        return f"postgresql://{auth}@{self.pg_host}:{self.pg_port}/{database}?sslmode={self.pg_sslmode}"
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -229,8 +239,8 @@ class AgentSettings(BaseSettings):
 
 
 class WhyEngineSettings(BaseSettings):
-    why_engine_rank_top_k: int = 12
-    why_engine_build_timeout_ms: int = 800
+    why_engine_rank_top_k: int = Field(default=12, ge=1, le=1000)
+    why_engine_build_timeout_ms: int = Field(default=800, ge=1, le=60_000)
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -367,6 +377,8 @@ class Settings:
         if not self.is_prod:
             return
         self._validate_required_settings()
+        if self.postgres.pg_sslmode not in {"require", "verify-ca", "verify-full"}:
+            raise RuntimeError("Production PostgreSQL connections must use TLS")
         self._validate_internal_tokens()
         self._validate_principal_signing_secret()
 

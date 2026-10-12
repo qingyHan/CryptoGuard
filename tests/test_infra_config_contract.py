@@ -7,11 +7,25 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import yaml
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_prometheus_discovers_optional_worker_without_static_down_target():
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    config = yaml.safe_load((ROOT / "docker/prometheus/prometheus.yml").read_text(encoding="utf-8"))
+    worker = next(job for job in config["scrape_configs"] if job["job_name"] == "flink-taskmanager")
+    assert compose["services"]["flink-taskmanager-2"]["profiles"] == ["scale"]
+    assert worker["static_configs"] == [{"targets": ["flink-taskmanager:9249"]}]
+    assert worker["dns_sd_configs"] == [{
+        "names": ["flink-taskmanager-2"], "type": "A", "port": 9249, "refresh_interval": "30s"
+    }]
 
 LAYERED_SCHEMA = ROOT / "docker" / "clickhouse" / "init" / "schema-00-layered.sql"
 K8S_BASE = ROOT / "deploy" / "k8s" / "base"
@@ -27,6 +41,7 @@ FLINK_CONFIG = ROOT / "docker" / "flink" / "config.yaml"
 PLATFORM_ENV = ROOT / ".env.example"
 STAGE_OVERLAY = ROOT / "deploy" / "k8s" / "overlays" / "stage"
 PRODUCTION_SECRET_MATERIALIZER = ROOT / "deploy" / "scripts" / "Set-K8sProductionSecrets.ps1"
+LOCAL_API_SCRIPT = ROOT / "deploy" / "scripts" / "Start-LocalApiConstrained.ps1"
 
 
 WORKLOAD_SECRET_ALLOWLISTS = {
@@ -66,6 +81,9 @@ WORKLOAD_SECRET_ALLOWLISTS = {
         "COGNITION_LLM_PRIMARY_BASE_URL": ("COGNITION_LLM_PRIMARY_BASE_URL", False),
         "COGNITION_LLM_PRIMARY_MODEL": ("COGNITION_LLM_PRIMARY_MODEL", False),
         "COGNITION_LLM_PRIMARY_KEY": ("COGNITION_LLM_PRIMARY_KEY", False),
+        "COGNITION_LLM_SECONDARY_BASE_URL": ("COGNITION_LLM_SECONDARY_BASE_URL", True),
+        "COGNITION_LLM_SECONDARY_MODEL": ("COGNITION_LLM_SECONDARY_MODEL", True),
+        "COGNITION_LLM_SECONDARY_KEY": ("COGNITION_LLM_SECONDARY_KEY", True),
         "JAVA_API_INTERNAL_TOKEN": ("JAVA_API_INTERNAL_TOKEN", False),
         "COGNITION_PY_INTERNAL_TOKEN": ("COGNITION_PY_INTERNAL_TOKEN", False),
         "COGNITION_PY_INTERNAL_TOKEN_ROTATION": (
@@ -84,10 +102,7 @@ WORKLOAD_SECRET_ALLOWLISTS = {
     "collector-deployment.yaml": {
         "CLICKHOUSE_PASSWORD": ("CLICKHOUSE_PASSWORD", False),
         "REDIS_PASSWORD": ("REDIS_PASSWORD", False),
-        "SYMBOL_MAPPING_AUTH_PASSWORD": (
-            "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD",
-            False,
-        ),
+        "SYMBOL_MAPPING_AUTH_TOKEN": ("JAVA_API_INTERNAL_TOKEN", False),
     },
 }
 
@@ -265,6 +280,55 @@ def test_local_flink_runtime_is_safe_for_a_low_memory_java21_host():
     java_opts = config["env"]["java"]["opts"]["all"]
     assert "--add-opens=java.base/java.lang=ALL-UNNAMED" in java_opts
     assert "--add-opens=java.base/java.util=ALL-UNNAMED" in java_opts
+
+
+def test_default_core_flink_parallelism_fits_the_default_worker():
+    """跨作业不能共享 slot；默认提交预算必须能装入默认 worker。"""
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    config = yaml.safe_load(FLINK_CONFIG.read_text(encoding="utf-8"))
+    environment = services["flink-job-submitter"]["environment"]
+    script = FLINK_SUBMITTER.read_text(encoding="utf-8")
+    names = (
+        "KLINE_AGGREGATION_PARALLELISM", "FEATURE_SNAPSHOT_PARALLELISM",
+        "TRADE_INGEST_PARALLELISM", "DWD_ETL_PARALLELISM",
+        "DQ_DIAGNOSTIC_PARALLELISM", "TRUST_SCORE_PARALLELISM",
+        "CROSS_SOURCE_VALIDATOR_PARALLELISM",
+    )
+    defaults = {}
+    for name in names:
+        match = re.search(rf'{name}="\$\{{{name}:-([1-9][0-9]*)\}}"', script)
+        assert match, f"{name} 缺少有效默认值"
+        defaults[name] = int(match.group(1))
+    assert sum(defaults.values()) <= config["taskmanager"]["numberOfTaskSlots"]
+    for name, value in defaults.items():
+        assert environment[name] == f"${{{name}:-{value}}}"
+
+
+def test_rolling_trust_age_is_wired_across_runtime_inputs():
+    """评分新鲜度是窗口年龄，不是 Redis TTL；各部署输入保持同一默认值。"""
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    config = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))["data"]
+    assert services["crypto-collector"]["environment"]["TRUST_ROLLING_MAX_AGE_MS"] == (
+        "${TRUST_ROLLING_MAX_AGE_MS:-300000}"
+    )
+    assert config["TRUST_ROLLING_MAX_AGE_MS"] == "300000"
+    assert "rolling-trust-max-age-ms: ${TRUST_ROLLING_MAX_AGE_MS:300000}" in (
+        COLLECTOR_YML.read_text(encoding="utf-8")
+    )
+    assert "TRUST_ROLLING_MAX_AGE_MS=300000" in PLATFORM_ENV.read_text(encoding="utf-8")
+
+
+def test_postgres_password_is_shared_by_compose_and_local_api_runtime():
+    """移除 trust 认证后，Compose 与 Windows 宿主 API 必须使用同一密码。"""
+    compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    api_env = compose["crypto-api"]["environment"]
+    local_api = LOCAL_API_SCRIPT.read_text(encoding="utf-8")
+
+    assert api_env["COGNITION_CASELIB_DATASOURCE_PASSWORD"] == (
+        "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+    )
+    assert '$env:COGNITION_CASELIB_DATASOURCE_PASSWORD = $env:POSTGRES_PASSWORD' in local_api
+    assert 'throw "POSTGRES_PASSWORD must be set in $envPath' in local_api
 
 
 def test_flink_state_volume_permissions_and_kline_parallelism_are_wired():
@@ -470,7 +534,11 @@ def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
     assert "path: /actuator/health/readiness" in api_deployment
     assert "path: /actuator/health/liveness" in api_deployment
     assert "include: readinessState,db,mysqlSchema" in api_application
-    assert "MINIMUM_COMPATIBLE_VERSION = 20260811L" in schema_health
+    assert "MINIMUM_COMPATIBLE_VERSION = 20260912L" in schema_health
+    assert "minor >= 2L" in schema_health
+    assert "alert_outbox_ready" in schema_health
+    assert "alert_receipt_ready" in schema_health
+    assert "alert_optional_price_ready" in schema_health
     assert "VERSION_PATTERN" in schema_health
     assert "major > MINIMUM_COMPATIBLE_VERSION" in schema_health
     assert "alert_view_ownership_ready" in schema_health
@@ -526,6 +594,52 @@ def test_mysql_legacy_adoption_uses_frozen_snapshot_and_mysql_compatible_ddl():
     assert "p_alert_days IS NULL OR p_alert_days < 1" in definer_migration
     assert "p_audit_days IS NULL OR p_audit_days < 1" in definer_migration
     assert "p_backtest_days IS NULL OR p_backtest_days < 1" in definer_migration
+
+
+def test_mysql_legacy_adoption_requires_explicit_verified_snapshot_and_supports_dry_run():
+    script = ROOT / "deploy/scripts/Invoke-LegacyMysqlFlywayAdoption.ps1"
+    content = script.read_text(encoding="utf-8")
+    assert "UnversionedCumulative" not in content
+    assert "finally" in content and "$previousEnvironment" in content
+    assert "release-legacy-definers.sql" in content
+    assert content.index("$source --check") < content.index("-e $releaseSql")
+    runner = (ROOT / "deploy/scripts/java/LegacyMysqlFlywayAdoption.java").read_text(encoding="utf-8")
+    assert 'baselineVersion.equals("20260807")' in runner
+    assert 'baselineVersion.equals("20260810.99")' not in runner
+    assert 'flyway.info().applied().length != 0' in runner
+    release = (ROOT / "docker/mysql/adoption/release-legacy-definers.sql").read_text(encoding="utf-8")
+    statements = [line for line in release.splitlines() if line.startswith("DROP ")]
+    assert statements == [
+        "DROP VIEW IF EXISTS v_unread_alerts_summary;",
+        "DROP PROCEDURE IF EXISTS sp_cleanup_old_alerts;",
+        "DROP PROCEDURE IF EXISTS sp_cleanup_storage_data;",
+    ]
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("PowerShell runtime unavailable")
+    fixture = ROOT / "crypto-api-service/src/test/resources/db/mysql/legacy-20260807/V20260807__released_schema.sql"
+    args = [pwsh, "-NoProfile", "-NonInteractive", "-File", str(script), "-BackupPath", str(fixture)]
+    refused = subprocess.run(args + ["-WhatIf"], capture_output=True, timeout=30)
+    assert refused.returncode != 0
+    dry_run = subprocess.run(args + ["-VerifiedReleasedSnapshot", "-WhatIf"], capture_output=True, timeout=30)
+    assert dry_run.returncode == 0, dry_run.stderr.decode(errors="replace")
+
+
+def test_alert_dedup_migration_is_self_contained_after_baseline_procedure_cleanup():
+    migration = (
+        ROOT / "docker/mysql/migrations/V20260901__alert_active_dedup_key.sql"
+    ).read_text(encoding="utf-8")
+    baseline = (
+        ROOT / "docker/mysql/migrations/B20260810_99__baseline_schema.sql"
+    ).read_text(encoding="utf-8")
+
+    assert "DROP PROCEDURE IF EXISTS sp_add_column_if_missing" in baseline
+    assert "DROP PROCEDURE IF EXISTS sp_add_index_if_missing" in baseline
+    assert "sp_add_column_if_missing" not in migration
+    assert "sp_add_index_if_missing" not in migration
+    assert "ALTER TABLE alert_records" in migration
+    assert "ADD COLUMN active_dedup_key" in migration
+    assert "ADD UNIQUE KEY uk_alert_active_dedup" in migration
 
 
 def test_mysql_migration_versions_cannot_be_added_below_the_baseline_cutover():
@@ -585,6 +699,18 @@ def test_mysql_migration_job_security_contract_matches_ci_runtime_smoke():
     assert pod_spec["volumes"] == [
         {"name": "temporary-files", "emptyDir": {"sizeLimit": "32Mi"}}
     ]
+
+
+def test_clickhouse_incremental_init_scripts_select_the_project_database():
+    """每个 ClickHouse 初始化 SQL 文件都由独立客户端进程执行。"""
+    init_dir = ROOT / "docker" / "clickhouse" / "init"
+    for name in (
+        "schema-01-feature-contract.sql",
+        "schema-02-ops-diagnosis.sql",
+        "schema-05-llm-call-log-contract.sql",
+    ):
+        sql = (init_dir / name).read_text(encoding="utf-8")
+        assert re.search(r"(?im)^\s*USE\s+crypto_data\s*;", sql), name
 
 
 def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_bundle():
@@ -790,6 +916,25 @@ def test_compose_wires_temporary_rotation_tokens_to_validating_services():
     assert "JAVA_API_INTERNAL_TOKEN_ROTATION" not in sidecar_env
 
 
+def test_collector_symbol_mapping_uses_internal_service_token_without_admin_login():
+    compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
+    collector_env = compose["services"]["crypto-collector"]["environment"]
+    configmap = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))
+
+    assert collector_env["SYMBOL_MAPPING_API_URL"].endswith(
+        "/api/internal/symbol-mappings"
+    )
+    assert collector_env["SYMBOL_MAPPING_AUTH_TOKEN"] == (
+        "${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}"
+    )
+    assert not any(key.startswith("SYMBOL_MAPPING_AUTH_USER") for key in collector_env)
+    assert "SYMBOL_MAPPING_AUTH_PASSWORD" not in collector_env
+    assert "SYMBOL_MAPPING_AUTH_URL" not in collector_env
+    assert configmap["data"]["SYMBOL_MAPPING_API_URL"].endswith(
+        "/api/internal/symbol-mappings"
+    )
+
+
 
 def test_production_readiness_materializes_flyway_url_with_identity_verified_tls():
     readiness = (ROOT / "deploy/scripts/Test-K8sProductionReadiness.ps1").read_text(
@@ -874,10 +1019,10 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
 
 
 def test_stage_replica_targets_fit_within_hpa_bounds():
-    """stage 声明两个副本时，HPA 不得立刻把工作负载缩回单副本。"""
+    """stage 副本目标必须落在 HPA 范围内，并保持 API 单副本 broker 门禁。"""
     kustomization = (STAGE_OVERLAY / "kustomization.yaml").read_text(encoding="utf-8")
     expected = {
-        "crypto-api": ("api-hpa-patch.yaml", 2),
+        "crypto-api": ("api-hpa-patch.yaml", 1),
         "crypto-collector": ("collector-hpa-patch.yaml", 1),
         "crypto-frontend": ("frontend-hpa-patch.yaml", 2),
     }
@@ -907,12 +1052,10 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
 
     assert configmap["data"]["JAVA_API_BASE_URL"] == "http://crypto-api"
     assert configmap["data"]["SYMBOL_MAPPING_API_URL"] == (
-        "http://crypto-api/api/market/mappings"
+        "http://crypto-api/api/internal/symbol-mappings"
     )
-    assert configmap["data"]["SYMBOL_MAPPING_AUTH_URL"] == (
-        "http://crypto-api/api/auth/login"
-    )
-    assert configmap["data"]["SYMBOL_MAPPING_AUTH_USERNAME"]
+    assert "SYMBOL_MAPPING_AUTH_URL" not in configmap["data"]
+    assert "SYMBOL_MAPPING_AUTH_USERNAME" not in configmap["data"]
     assert ingress["spec"]["ingressClassName"] == "nginx"
 
     collector_policy = next(
@@ -932,7 +1075,7 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     )
 
     assert stage_config["data"]["SPRING_PROFILES_ACTIVE"] == "prod"
-    assert stage_config["data"]["ENV"] == "stage"
+    assert stage_config["data"]["ENV"] == "prod"
     assert stage_secret_patch.count("$patch: delete") == 2
     assert all("newTag" not in image and "digest" in image for image in stage["images"])
     assert {patch["path"] if isinstance(patch, dict) else patch for patch in stage["patches"]} >= {

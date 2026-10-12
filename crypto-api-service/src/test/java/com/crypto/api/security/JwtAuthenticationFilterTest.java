@@ -8,6 +8,7 @@ import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 
 import java.util.List;
 
@@ -47,9 +48,11 @@ class JwtAuthenticationFilterTest {
         when(claims.get(JwtTokenProvider.CLAIM_TENANT_ID)).thenReturn(7L);
         when(revocationService.isRevoked("jti-1")).thenReturn(false);
 
+        MockHttpServletRequest request = requestWithBearer(token);
+        MockHttpServletResponse response = new MockHttpServletResponse();
         filter.doFilterInternal(
-                requestWithBearer(token),
-                new MockHttpServletResponse(),
+                request,
+                response,
                 new MockFilterChain());
 
         var authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -62,6 +65,14 @@ class JwtAuthenticationFilterTest {
         verify(tokenProvider, times(1)).parseClaims(token);
         verifyNoMoreInteractions(tokenProvider);
         verify(revocationService).isRevoked("jti-1");
+
+        // 异步派发可能清空线程上下文，但同一个请求必须能恢复认证，且不能泄漏到下一个请求。
+        SecurityContextHolder.clearContext();
+        var repository = new RequestAttributeSecurityContextRepository();
+        assertEquals("alice", repository.loadDeferredContext(request).get()
+                .getAuthentication().getName());
+        assertNull(request.getSession(false));
+        assertNull(repository.loadDeferredContext(new MockHttpServletRequest()).get().getAuthentication());
     }
 
     @Test

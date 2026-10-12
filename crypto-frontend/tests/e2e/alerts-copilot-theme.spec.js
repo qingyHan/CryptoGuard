@@ -5,6 +5,7 @@
  * 不依赖真实通知通道、Sidecar 或 WebSocket。
  */
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 import { installBackendFreeBrowserMocks } from './support/backend-free-browser.js'
 import { expectNoAccessibilityViolations } from './support/accessibility.js'
 import { expectStableScreenshot } from './support/visual-regression.js'
@@ -83,6 +84,9 @@ test('alerts and copilot use semantic dark surfaces without a second dark theme'
     if (path.endsWith('/api/cognition/why/1')) {
       return ok(route, {
         summary: '盘口深度证据 [depth-e2e-1] 支撑该异常。',
+        drivers: [],
+        counter_evidence: [],
+        analogies: [],
         model: 'mock-why-engine',
         latencyMs: 18,
         correlationId: 'trace-e2e-1',
@@ -99,7 +103,11 @@ test('alerts and copilot use semantic dark surfaces without a second dark theme'
       })
     }
     if (path.endsWith('/api/cognition/chat/stream') && route.request().method() === 'POST') {
-      return route.abort('connectionrefused')
+      const body =
+        'event: session\ndata: {"version":1,"sequence":1,"event":"session","payload":{"sessionId":"session-e2e-context"}}\n\n' +
+        'event: final\ndata: {"version":1,"sequence":2,"event":"final","payload":{"sessionId":"session-e2e-context","answer":"已基于追因证据完成只读复核。","grounded":true,"evidenceCount":1,"steps":[]}}\n\n' +
+        'event: done\ndata: {"version":1,"sequence":3,"event":"done","payload":{}}\n\n'
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body })
     }
     if (path.endsWith('/api/cognition/chat') && route.request().method() === 'POST') {
       return ok(route, {
@@ -111,7 +119,7 @@ test('alerts and copilot use semantic dark surfaces without a second dark theme'
       })
     }
     if (path.endsWith('/api/cognition/chat/sessions')) return ok(route, [])
-    if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 1 })
+    if (path.endsWith('/api/alerts/unread/count')) return ok(route, 1)
     return ok(route, {})
   })
   await installBackendFreeBrowserMocks(page)
@@ -147,7 +155,7 @@ test('alerts and copilot use semantic dark surfaces without a second dark theme'
   await expectNoAccessibilityViolations(page, expect)
   await expectStableScreenshot(page, expect, 'alerts-dark.png')
 
-  await page.getByRole('button', { name: '智能协同大脑' }).click()
+  await page.getByRole('button', { name: '智能研判' }).click()
   await expect(page).toHaveURL(/\/copilot\?context=GENERAL/)
   await expect(page.locator('.collaboration-container')).toBeVisible()
   await expect(page.locator('.welcome-box')).toBeVisible()
@@ -226,4 +234,56 @@ test('alerts and copilot use semantic dark surfaces without a second dark theme'
 
   expect(pageErrors).toEqual([])
   await page.screenshot({ path: testInfo.outputPath('alerts-copilot-dark.png'), fullPage: true })
+
+  // 复用 Java 序列化合同；长版本值也必须可读，不能撑破证据卡。
+  const prediction = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../crypto-api-service/src/test/resources/contracts/model-prediction.json',
+        import.meta.url
+      ),
+      'utf8'
+    )
+  )
+  await page.route('**/api/cognition/why/1', (route) =>
+    ok(route, {
+      summary: '模型记录只表示派生信号，不代表预测胜率。',
+      drivers: [],
+      counter_evidence: [],
+      analogies: [],
+      nodes: [
+        {
+          nodeId: 'model-contract',
+          nodeType: 'MODEL_PREDICTION',
+          relevanceScore: 0.8,
+          provenance: 'DERIVED',
+          payload: { ...prediction, model_version: 'artifact-' + 'a'.repeat(64) }
+        }
+      ]
+    })
+  )
+  // 提高截图视口，避免把超过滚动区高度的整张卡截成局部片段。
+  await page.setViewportSize({ width: 1280, height: 1100 })
+  await page.goto('/alerts')
+  await page.getByRole('button', { name: '智能追因' }).click()
+  const predictionCard = page.locator('#evidence-card-model-contract')
+  await expect(predictionCard).toContainText(prediction.model_name)
+  await expect(predictionCard).toContainText('观望 (HOLD)')
+  await expect(predictionCard).toContainText('0.000000')
+  await expect(predictionCard).toContainText('分数语义未声明，不解释为概率')
+  await expect(predictionCard).not.toContainText('50%')
+  await expect(predictionCard).not.toContainText('预期空间')
+  await predictionCard.scrollIntoViewIfNeeded()
+  await expect(predictionCard.getByRole('status')).toBeInViewport()
+  await predictionCard.screenshot({ path: testInfo.outputPath('model-evidence-dark.png') })
+  await page.setViewportSize({ width: 640, height: 900 })
+  await expect
+    .poll(() => predictionCard.evaluate((node) => node.scrollWidth - node.clientWidth))
+    .toBeLessThanOrEqual(2)
+  await predictionCard.getByRole('status').scrollIntoViewIfNeeded()
+  await expect(predictionCard.getByRole('status')).toBeInViewport()
+  await expectNoAccessibilityViolations(page, expect)
+  await page.getByRole('tab', { name: '时序归因流' }).click()
+  await expect(page.locator('.timeline-desc')).toContainText('观望 (HOLD)；记录分数 0.000000')
+  expect(pageErrors).toEqual([])
 })

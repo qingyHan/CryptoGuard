@@ -31,6 +31,11 @@ const independent = {
 }
 
 describe('arbitrageCost', () => {
+  it('merged gross measurements retain their cost deduction instead of becoming net', () => {
+    const row = { source_type: 'merged', spread_basis: 'GROSS', spread_pct: 0.6 }
+    expect(grossPctOf(row)).toBe(0.6)
+    expect(netPctOf(row)).toBeCloseTo(0.35)
+  })
   it('grossPctOf: 主链用 gross_spread_pct，独立作业用 spread_pct', () => {
     expect(grossPctOf(mainline)).toBe(0.5)
     expect(grossPctOf(independent)).toBe(0.6)
@@ -53,7 +58,8 @@ describe('arbitrageCost', () => {
 
   it('netPctOf: 既无 net 也无 gross 时回落 spread_pct', () => {
     expect(netPctOf({ spread_pct: 0.42 })).toBe(0.42)
-    expect(netPctOf({})).toBe(0)
+    expect(netPctOf({})).toBeNull()
+    expect(netPctOf({ net_spread_pct: 0 })).toBe(0)
   })
 
   it('关键回归：净价差不被双重扣减（曾把已是净的 spread_pct 当毛再减一次费率）', () => {
@@ -84,6 +90,11 @@ describe('arbitrageCost', () => {
   })
 
   it('numOrNull: 空值/NaN → null', () => {
+    for (const value of [false, true, [], {}, ' ', Infinity, -Infinity, 'Infinity']) {
+      expect(numOrNull(value)).toBeNull()
+      expect(netPctOf({ spread_pct: value })).toBeNull()
+      expect(hasCostBreakdown({ gross_spread_pct: value, round_trip_cost_pct: 0 })).toBe(false)
+    }
     expect(numOrNull('')).toBeNull()
     expect(numOrNull(null)).toBeNull()
     expect(numOrNull('abc')).toBeNull()

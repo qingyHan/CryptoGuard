@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HistoryBackfillJobTest {
@@ -22,6 +23,12 @@ class HistoryBackfillJobTest {
         assertEquals(
                 "INSERT INTO ads_feature_snapshot_1m (std_symbol, ts, rsi, macd, vol, trend) VALUES (?,?,?,?,?,?)",
                 HistoryBackfillJob.INSERT_ADS_SQL);
+    }
+
+    @Test
+    void odsQueryShouldRejectUnsafeSymbolLiteral() {
+        assertThrows(IllegalArgumentException.class,
+                () -> HistoryBackfillJob.buildOdsQuery("BTC-USDT' OR '1'='1", 1));
     }
 
     @Test
@@ -38,7 +45,8 @@ class HistoryBackfillJobTest {
                 new BigDecimal("99.8"),
                 new BigDecimal("100.9"),
                 new BigDecimal("12.3456789"),
-                new BigDecimal("1234.5678901"));
+                new BigDecimal("1234.5678901"),
+                42);
 
         HistoryBackfillJob.DwsKlineInsert insert = HistoryBackfillJob.toDwsInsert(row);
 
@@ -48,7 +56,7 @@ class HistoryBackfillJobTest {
         assertEquals(closeTime, insert.closeTime());
         assertEquals(new BigDecimal("12.34567890"), insert.volume());
         assertEquals(new BigDecimal("1234.56789010"), insert.quoteVolume());
-        assertEquals(0, insert.trades());
+        assertEquals(42, insert.trades());
     }
 
     @Test

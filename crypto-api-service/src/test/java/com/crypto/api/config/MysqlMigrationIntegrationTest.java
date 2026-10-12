@@ -25,6 +25,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -43,7 +44,7 @@ class MysqlMigrationIntegrationTest {
             .toAbsolutePath().normalize();
 
     @Test
-    void cleanInstallShouldUseImmutableBaselineAndRejectTampering() throws Exception {
+    void cleanInstallShouldUseFrozenBaselineAndRejectVersionedTampering() throws Exception {
         try (GenericContainer<?> mysql = mysql()) {
             mysql.start();
 
@@ -51,7 +52,8 @@ class MysqlMigrationIntegrationTest {
             first.migrate();
             Map<String, MigrationRow> firstHistory = readHistory(mysql);
 
-            assertEquals(2, firstHistory.size());
+            assertEquals(9, firstHistory.size());
+            assertTrue(firstHistory.get("20260917").success());
             MigrationRow baseline = firstHistory.get("20260810.99");
             assertNotNull(baseline);
             assertEquals("B20260810_99__baseline_schema.sql", baseline.script());
@@ -81,6 +83,13 @@ class MysqlMigrationIntegrationTest {
                         StandardCharsets.UTF_8,
                         java.nio.file.StandardOpenOption.APPEND);
 
+                // Flyway 13.2 不校验已应用 baseline 本身；其冻结字节由根级 SHA-256 门禁负责。
+                assertDoesNotThrow(flyway(mysql, tampered)::validate);
+                Files.writeString(
+                        tampered.resolve("V20260812__normalize_model_registry_identity.sql"),
+                        "\n-- 篡改仅发生在独立临时目录\n",
+                        StandardCharsets.UTF_8,
+                        java.nio.file.StandardOpenOption.APPEND);
                 assertThrows(FlywayException.class, flyway(mysql, tampered)::validate);
                 assertEquals(firstHistory, readHistory(mysql));
             } finally {
@@ -99,17 +108,27 @@ class MysqlMigrationIntegrationTest {
 
             assertThrows(FlywayException.class, flyway(legacyMysql, MIGRATIONS)::migrate);
             assertFalse(tableExists(legacyMysql, "flyway_schema_history"));
+            assertEquals(0, runAdoptionPreflight(legacyMysql));
 
             Flyway adopted = configuredFlyway(legacyMysql, MIGRATIONS)
                     .baselineVersion(MigrationVersion.fromVersion("20260807"))
                     .baselineDescription("verified released schema at 2a90ba1")
                     .load();
             adopted.baseline();
+            // 真实旧库的 root-definer 不能由普通迁移主体删除，接管明确经过管理员边界。
+            assertThrows(java.sql.SQLException.class, () -> {
+                try (Connection connection = connection(legacyMysql, MIGRATION_USER, MIGRATION_PASSWORD);
+                        Statement statement = connection.createStatement()) {
+                    statement.execute("DROP PROCEDURE sp_cleanup_old_alerts");
+                }
+            });
+            releaseLegacyDefiners(legacyMysql);
             adopted.migrate();
             flyway(cleanMysql, MIGRATIONS).migrate();
 
             Map<String, MigrationRow> history = readHistory(legacyMysql);
-            assertEquals(5, history.size());
+            assertEquals(12, history.size());
+            assertTrue(history.get("20260917").success());
             assertTrue(history.get("20260807").success());
             assertTrue(history.get("20260808").success());
             assertTrue(history.get("20260809").success());
@@ -118,6 +137,11 @@ class MysqlMigrationIntegrationTest {
             assertSchemaIsCurrent(legacyMysql);
             assertEquals(readSchemaSignature(cleanMysql), readSchemaSignature(legacyMysql));
             assertEquals(readStableDataSignature(cleanMysql), readStableDataSignature(legacyMysql));
+            assertEquals(1, runAdoptionPreflight(legacyMysql));
+            assertEquals(0, scalarLong(legacyMysql, """
+                    SELECT COUNT(*) FROM mysql.global_grants
+                    WHERE USER = 'migration_runner' AND PRIV = 'SYSTEM_USER'
+                    """));
         }
     }
 
@@ -439,6 +463,35 @@ class MysqlMigrationIntegrationTest {
         execute(mysql, "DROP TABLE legacy_schema_history");
     }
 
+    private void releaseLegacyDefiners(GenericContainer<?> mysql) throws Exception {
+        String script = Files.readString(Path.of("..", "docker", "mysql", "adoption", "release-legacy-definers.sql"));
+        for (String statement : script.split(";")) {
+            if (!statement.isBlank()) execute(mysql, statement);
+        }
+    }
+
+    private int runAdoptionPreflight(GenericContainer<?> mysql) throws Exception {
+        Path runner = Path.of("..", "deploy", "scripts", "java", "LegacyMysqlFlywayAdoption.java");
+        var process = new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "--class-path", System.getProperty("java.class.path"), runner.toString(), "--check");
+        process.environment().putAll(Map.of(
+                "FLYWAY_URL", jdbcUrl(mysql), "FLYWAY_USER", MIGRATION_USER,
+                "FLYWAY_PASSWORD", MIGRATION_PASSWORD, "FLYWAY_MIGRATIONS", MIGRATIONS.toString(),
+                "CRYPTO_LEGACY_MYSQL_BACKUP", RELEASED_LEGACY_SCHEMA.resolve("V20260807__released_schema.sql").toString(),
+                "CRYPTO_LEGACY_MYSQL_ADOPTION", "verified-backup",
+                "CRYPTO_LEGACY_MYSQL_BASELINE_VERSION", "20260807"));
+        process.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        process.redirectError(ProcessBuilder.Redirect.DISCARD);
+        Process running = process.start();
+        try {
+            assertTrue(running.waitFor(60, TimeUnit.SECONDS), "接管前置检查必须在预算内结束");
+            return running.exitValue();
+        } finally {
+            if (running.isAlive()) running.destroyForcibly();
+        }
+    }
+
     private void createPartialTrainingSchema(GenericContainer<?> mysql, int runningRows) throws Exception {
         execute(mysql, """
                 CREATE TABLE model_training_runs (
@@ -556,7 +609,8 @@ class MysqlMigrationIntegrationTest {
                 """, signature);
         collectRows(mysql, """
                 SELECT ROUTINE_NAME, DEFINER, ROUTINE_TYPE, DATA_TYPE, SECURITY_TYPE,
-                       SQL_DATA_ACCESS, COALESCE(ROUTINE_DEFINITION, '')
+                       SQL_DATA_ACCESS, CHARACTER_SET_CLIENT, COLLATION_CONNECTION,
+                       DATABASE_COLLATION, COALESCE(ROUTINE_DEFINITION, '')
                 FROM information_schema.ROUTINES
                 WHERE ROUTINE_SCHEMA = 'crypto_analysis'
                 ORDER BY ROUTINE_NAME

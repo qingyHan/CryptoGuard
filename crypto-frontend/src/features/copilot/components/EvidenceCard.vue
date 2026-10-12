@@ -14,7 +14,7 @@
         <ProvenanceBadge :value="provenance" />
       </div>
       <div class="header-right">
-        <span class="score-label">相关度</span>
+        <span class="score-label">节点重要程度</span>
         <span class="score-value" :class="getScoreClass(node.relevanceScore)">
           {{ (node.relevanceScore * 100).toFixed(0) }}%
         </span>
@@ -36,6 +36,13 @@
 
       <!-- 2. 盘口深度渲染 -->
       <div v-else-if="node.nodeType === 'ORDERBOOK_SNAPSHOT'" class="chart-wrapper">
+        <div v-if="isSynthetic || isUnknown" class="provenance-warning" role="status">
+          {{
+            isSynthetic
+              ? '当前盘口为系统合成数据，仅供示意，不代表真实挂单'
+              : '盘口来源未声明，暂不作为真实观测使用'
+          }}
+        </div>
         <div class="snapshot-info" v-if="depthSummary">
           <span class="text-up">买单量: {{ depthSummary.bidVolume.toFixed(2) }}</span>
           <span class="text-down">卖单量: {{ depthSummary.askVolume.toFixed(2) }}</span>
@@ -150,45 +157,41 @@
           </div>
         </div>
         <div class="analogy-right">
-          <VChart :option="similarityGaugeOption" style="height: 100px; width: 100px" autoresize />
+          <VChart
+            v-if="caseSimilarity !== null"
+            :option="similarityGaugeOption"
+            style="height: 100px; width: 100px"
+            autoresize
+          />
+          <span v-else>相似度未知</span>
+          <span title="1/(1+L2 距离)，不是胜率">L2 距离映射分数</span>
         </div>
       </div>
 
       <!-- 6. 模型预测 -->
       <div v-else-if="node.nodeType === 'MODEL_PREDICTION'" class="prediction-wrapper">
         <div class="pred-header">
-          <span class="pred-title">AI 量化预测模型</span>
-          <span class="pred-model-name">{{
-            parsedPayload.modelName || 'RandomForestRegressor'
-          }}</span>
+          <span class="pred-title">模型信号记录</span>
+          <span class="pred-model-name">{{ modelPrediction.modelName }}</span>
         </div>
         <div class="pred-content">
-          <div
-            class="pred-indicator"
-            :class="parsedPayload.direction === 'UP' ? 'is-up' : 'is-down'"
-          >
-            <div class="arrow-icon">{{ parsedPayload.direction === 'UP' ? '▲' : '▼' }}</div>
-            <div class="direction-text">
-              {{ parsedPayload.direction === 'UP' ? '看涨 (UP)' : '看跌 (DOWN)' }}
-            </div>
+          <div class="pred-indicator" :class="`is-${modelPrediction.tone}`">
+            <div class="arrow-icon" aria-hidden="true">{{ modelPrediction.icon }}</div>
+            <div class="direction-text">{{ modelPrediction.label }}</div>
           </div>
           <div class="pred-stats">
             <div class="stat-item">
-              <span class="label">方向置信度</span>
-              <span class="value">{{ ((parsedPayload.confidence || 0.5) * 100).toFixed(0) }}%</span>
+              <span class="label">记录分数</span>
+              <span class="value">{{ modelPrediction.scoreText }}</span>
             </div>
             <div class="stat-item">
-              <span class="label">预期空间</span>
-              <span
-                class="value"
-                :class="parsedPayload.direction === 'UP' ? 'text-up' : 'text-down'"
-              >
-                {{ parsedPayload.direction === 'UP' ? '+' : ''
-                }}{{ (parsedPayload.expectedReturn || 0).toFixed(2) }}%
-              </span>
+              <span class="label">模型版本</span>
+              <span class="value">{{ modelPrediction.modelVersion }}</span>
             </div>
           </div>
         </div>
+        <div class="provenance-warning" role="status">{{ modelPrediction.scoreDescription }}</div>
+        <div class="snapshot-info">信号时间：{{ modelPrediction.observedAt || '未提供' }}</div>
       </div>
 
       <!-- 7. 其他或通用 JSON 数据渲染 -->
@@ -215,6 +218,11 @@ import { useTheme } from '@/composables/useTheme'
 import ProvenanceBadge from '@/components/ProvenanceBadge.vue'
 import { buildKlineOption } from './dynamicViewKline'
 import { buildDepthOption } from './dynamicViewOrderbook'
+import {
+  parseCaseOutcome,
+  parseCaseSimilarity,
+  parseModelPredictionEvidence
+} from '@/contracts/cognition'
 
 // 注册所需图表组件
 use([
@@ -241,8 +249,13 @@ const props = defineProps({
 const { resolvedTheme } = useTheme()
 const chartColors = computed(() => readChartTokens(resolvedTheme.value))
 
-const provenance = computed(() => String(props.node.provenance || 'OBSERVED').toUpperCase())
+const provenance = computed(() => {
+  const value = String(props.node.provenance || 'UNKNOWN').toUpperCase()
+  return ['OBSERVED', 'DERIVED', 'SYNTHETIC', 'UNKNOWN'].includes(value) ? value : 'UNKNOWN'
+})
 const isSynthetic = computed(() => provenance.value === 'SYNTHETIC')
+const isUnknown = computed(() => provenance.value === 'UNKNOWN')
+const modelPrediction = computed(() => parseModelPredictionEvidence(parsedPayload.value))
 
 // 解析 JSON 载荷
 const parsedPayload = computed(() => {
@@ -257,24 +270,9 @@ const parsedPayload = computed(() => {
   }
 })
 
-const caseOutcomePct = computed(() => {
-  if (props.node.nodeType !== 'CASE_HISTORY') return null
-  const value = Number(parsedPayload.value?.postOutcomePct ?? parsedPayload.value?.post_outcome_pct)
-  return Number.isFinite(value) ? value : null
-})
-
-const caseOutcomeStatusLabel = computed(() => {
-  const status = String(
-    parsedPayload.value?.outcomeStatus ?? parsedPayload.value?.outcome_status ?? 'UNAVAILABLE'
-  ).toUpperCase()
-  return (
-    {
-      WAITING_DATA: '待结算',
-      UNAVAILABLE: '不可用',
-      MATURED: '结果缺失'
-    }[status] || '结果未知'
-  )
-})
+const caseOutcome = computed(() => parseCaseOutcome(parsedPayload.value))
+const caseOutcomePct = computed(() => caseOutcome.value.value)
+const caseOutcomeStatusLabel = computed(() => caseOutcome.value.label)
 
 // 帮助函数：节点类型名称与颜色映射
 const getNodeTypeName = (type) => {
@@ -352,8 +350,8 @@ const klineOption = computed(() => {
 const depthSummary = computed(() => {
   if (props.node.nodeType !== 'ORDERBOOK_SNAPSHOT') return null
   const data = parsedPayload.value
-  const bids = data.bids || []
-  const asks = data.asks || []
+  const bids = Array.isArray(data.bids) ? data.bids : []
+  const asks = Array.isArray(data.asks) ? data.asks : []
 
   const bidVolume = bids.reduce((sum, item) => sum + Number(item[1] || 0), 0)
   const askVolume = asks.reduce((sum, item) => sum + Number(item[1] || 0), 0)
@@ -399,9 +397,10 @@ const tradeSummary = computed(() => {
 })
 
 // ── 5. 相似案例仪表盘配置 ──
+const caseSimilarity = computed(() => parseCaseSimilarity(parsedPayload.value))
 const similarityGaugeOption = computed(() => {
-  if (props.node.nodeType !== 'CASE_HISTORY') return {}
-  const similarity = props.node.relevanceScore || 0.85
+  const similarity = caseSimilarity.value
+  if (props.node.nodeType !== 'CASE_HISTORY' || similarity === null) return {}
 
   return {
     series: [
@@ -412,7 +411,7 @@ const similarityGaugeOption = computed(() => {
         label: {
           show: true,
           position: 'center',
-          formatter: () => `${(similarity * 100).toFixed(0)}%`,
+          formatter: () => similarity.toFixed(4),
           fontSize: 16,
           fontWeight: 'bold',
           color: chartColors.value['color-text-primary']
@@ -565,6 +564,16 @@ const similarityGaugeOption = computed(() => {
   color: var(--color-text-tertiary);
   margin-bottom: 8px;
   padding: 0 4px;
+}
+
+.provenance-warning {
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border: 1px dashed var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-hover);
+  font-size: 11px;
 }
 
 .text-up.text-up {
@@ -728,11 +737,15 @@ const similarityGaugeOption = computed(() => {
 
 .analogy-right {
   display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   justify-content: center;
   align-items: center;
 }
 
 .prediction-wrapper {
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: var(--color-bg-hover);
   border-radius: var(--radius-lg);
   padding: 12px;
@@ -741,6 +754,8 @@ const similarityGaugeOption = computed(() => {
 
 .pred-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   justify-content: space-between;
   font-size: 11px;
   margin-bottom: 10px;
@@ -756,6 +771,7 @@ const similarityGaugeOption = computed(() => {
 
 .pred-content {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -767,6 +783,7 @@ const similarityGaugeOption = computed(() => {
   gap: 8px;
   padding: 8px 12px;
   border-radius: 8px;
+  color: var(--color-text-secondary);
 
   &.is-up {
     background: var(--color-up-bg);
@@ -789,6 +806,8 @@ const similarityGaugeOption = computed(() => {
 }
 
 .pred-stats {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -801,9 +820,11 @@ const similarityGaugeOption = computed(() => {
     gap: 8px;
 
     .label {
+      flex-shrink: 0;
       color: var(--color-text-secondary);
     }
     .value {
+      min-width: 0;
       font-weight: 700;
       color: var(--color-text-primary);
     }

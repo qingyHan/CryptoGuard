@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import PaperTradingWorkspace from './PaperTradingWorkspace.vue'
 
 const paperTradingApi = vi.hoisted(() => ({
@@ -44,6 +45,56 @@ const stubs = {
 }
 
 describe('PaperTradingWorkspace', () => {
+  it.each(['feedRealtimeBar', 'submitBar'])(
+    'ignores old account failures from %s',
+    async (method) => {
+      const errorToast = vi.spyOn(ElMessage, 'error').mockImplementation(() => {})
+      const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
+      await wrapper.vm.startAccount()
+      let rejectFeed
+      const api =
+        method === 'submitBar'
+          ? paperTradingApi.feedPaperTradingBar
+          : paperTradingApi.feedPaperTradingRealtimeBar
+      api.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFeed = reject
+          })
+      )
+      const pending = wrapper.vm[method]()
+      paperTradingApi.startPaperTradingAccount.mockResolvedValueOnce({
+        data: { accountId: 'new-account' }
+      })
+      await wrapper.vm.startAccount()
+      rejectFeed(new Error('old account failure'))
+      await pending
+      expect(wrapper.vm.snapshot.accountId).toBe('new-account')
+      expect(errorToast).not.toHaveBeenCalled()
+      wrapper.unmount()
+      errorToast.mockRestore()
+    }
+  )
+
+  it('does not issue overlapping manual and realtime mutations', async () => {
+    const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
+    await wrapper.vm.startAccount()
+    let finish
+    paperTradingApi.feedPaperTradingRealtimeBar.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    const pending = wrapper.vm.feedRealtimeBar()
+    await wrapper.vm.submitBar()
+    expect(paperTradingApi.feedPaperTradingBar).not.toHaveBeenCalled()
+    finish({ data: { accountId: wrapper.vm.accountId } })
+    await pending
+    await wrapper.vm.submitBar()
+    expect(paperTradingApi.feedPaperTradingBar).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
   beforeEach(() => {
     vi.clearAllMocks()
     useRoute.mockReturnValue({ query: {} })
@@ -90,6 +141,36 @@ describe('PaperTradingWorkspace', () => {
         }
       }
     })
+  })
+
+  it('records the submitted signal even if the form changes before completion', async () => {
+    const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
+    await wrapper.vm.startAccount()
+    wrapper.vm.barForm.signal = 'BUY'
+    let finish
+    paperTradingApi.feedPaperTradingBar.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    const pending = wrapper.vm.submitBar()
+    wrapper.vm.barForm.signal = 'SELL'
+    finish({ data: { accountId: wrapper.vm.accountId } })
+    await pending
+    expect(cognitionApi.trackKpiEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ extra: expect.objectContaining({ signal: 'BUY' }) })
+    )
+    wrapper.unmount()
+  })
+
+  it('exposes the account data state at the page boundary', async () => {
+    const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
+    await flushPromises()
+
+    const shell = wrapper.find('[data-state]')
+    expect(shell.attributes('data-state')).toBe('empty')
+    expect(shell.attributes('aria-busy')).toBe('false')
   })
 
   it('loads a source-created account from the route and discloses its backtest provenance', async () => {
@@ -179,6 +260,35 @@ describe('PaperTradingWorkspace', () => {
     expect(wrapper.text()).toContain('2.5')
   })
 
+  it('does not let a stale route account overwrite a manually started account', async () => {
+    useRoute.mockReturnValue({ query: { accountId: 'paper-route-old' } })
+    let resolveRoute
+    paperTradingApi.getPaperTradingAccount.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRoute = resolve
+      })
+    )
+    const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
+    const routeRequest = wrapper.vm.loadAccountFromRoute()
+    paperTradingApi.startPaperTradingAccount.mockResolvedValue({
+      data: {
+        accountId: 'paper-manual-new',
+        symbol: 'ETH-USDT',
+        strategyType: 'MANUAL',
+        interval: '1m',
+        initialCash: 5000
+      }
+    })
+    wrapper.vm.accountForm.symbol = 'ETH-USDT'
+    await wrapper.vm.startAccount()
+    resolveRoute({ data: { accountId: 'paper-route-old', symbol: 'BTC-USDT' } })
+    await routeRequest
+    expect(wrapper.vm.accountId).toBe('paper-manual-new')
+    expect(wrapper.vm.accountForm.symbol).toBe('ETH-USDT')
+    expect(wrapper.vm.starting).toBe(false)
+    wrapper.unmount()
+  })
+
   it('separates realtime feed status from manual debug mode', async () => {
     const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
 
@@ -229,5 +339,51 @@ describe('PaperTradingWorkspace', () => {
     )
     expect(wrapper.text()).toContain('MODEL')
     expect(wrapper.text()).toContain('REALTIME_KLINE')
+  })
+
+  it('preserves the last valid snapshot when a manual feed returns an invalid response', async () => {
+    const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
+    await wrapper.vm.startAccount()
+    await flushPromises()
+    const previous = wrapper.vm.snapshot
+    paperTradingApi.feedPaperTradingBar.mockResolvedValueOnce({ data: { result: {} } })
+
+    await wrapper.vm.submitBar()
+
+    expect(wrapper.vm.snapshot).toBe(previous)
+    expect(cognitionApi.trackKpiEvent).not.toHaveBeenCalled()
+  })
+
+  it('preserves the last valid snapshot when a realtime feed returns an invalid response', async () => {
+    const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
+    await wrapper.vm.startAccount()
+    await flushPromises()
+    const previous = wrapper.vm.snapshot
+    paperTradingApi.feedPaperTradingRealtimeBar.mockResolvedValueOnce({ data: null })
+
+    await wrapper.vm.feedRealtimeBar()
+
+    expect(wrapper.vm.snapshot).toBe(previous)
+    expect(cognitionApi.trackKpiEvent).not.toHaveBeenCalled()
+  })
+
+  it('does not write a late realtime feed after unmount', async () => {
+    const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
+    await wrapper.vm.startAccount()
+    await flushPromises()
+    let resolveFeed
+    paperTradingApi.feedPaperTradingRealtimeBar.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFeed = resolve
+      })
+    )
+    const previous = wrapper.vm.snapshot
+    const feedPromise = wrapper.vm.feedRealtimeBar()
+    await flushPromises()
+    wrapper.unmount()
+    resolveFeed({ data: { ...previous, lastBarTimestamp: 'late' } })
+    await feedPromise
+    expect(wrapper.vm.snapshot).toBe(previous)
+    expect(cognitionApi.trackKpiEvent).not.toHaveBeenCalled()
   })
 })

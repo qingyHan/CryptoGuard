@@ -49,6 +49,17 @@ class DepthLiquidityAggregateFunctionTest {
     }
 
     @Test
+    void 内部坏档位或未排序不能进入流动性统计() {
+        var function = DepthLiquidityAggregateFunction.create(new BigDecimal("0.02"));
+        for (DepthEvent invalid : List.of(
+                depth("99", "2", "98", "-1", "101", "1", "102", "4"),
+                depth("98", "2", "99", "3", "101", "1", "102", "4"),
+                depth("99", "2", "98", "3", "102", "1", "101", "4"))) {
+            assertEquals(0, function.getResult(function.add(invalid, function.createAccumulator())).getSampleCount());
+        }
+    }
+
+    @Test
     void 合并累加器应保留最新快照和全局最小深度() {
         DepthLiquidityAggregateFunction function =
                 DepthLiquidityAggregateFunction.create(new BigDecimal("0.02"));

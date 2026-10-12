@@ -96,7 +96,9 @@ public class AlertRecord implements Serializable {
 
     /** 显式 setter：传入 Map 做不可变拷贝，避免被外部 mutate 影响实体内部状态。 */
     public void setMetadata(Map<String, Object> metadata) {
-        this.metadata = (metadata == null) ? null : Map.copyOf(metadata);
+        // JSON 允许字段值为 null；保留未知值，不能在反序列化时因不可变拷贝失败。
+        this.metadata = metadata == null ? null
+                : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(metadata));
     }
 
     /**

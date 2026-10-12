@@ -44,11 +44,18 @@ export const routes = [
     component: () => import('@/views/Layout.vue'),
     redirect: '/dashboard',
     children: [
+      {
+        path: 'settings',
+        name: 'Settings',
+        component: () => import('@/views/Settings.vue'),
+        meta: { title: '系统与设置', icon: 'Setting', navigation: 'footer' }
+      },
       // route.meta 字段约定：
       // title       —— 中文页面标题（顶栏 + PageShell 共享）
       // eyebrow     —— 英文模块标识（小型大写显示，如 "MARKET"）
       // description —— 一句话页面意图，用于 PageShell description 槽
       // icon        —— 侧栏图标
+      // navigationGroup —— 任务导航分组；菜单在权限过滤后派生
       // module      —— 顶层模块归类，用于将来面包屑分组（可选）
       // roles       —— 前端 UX 级角色守卫；真实权限仍以后端接口校验为准
       {
@@ -57,6 +64,7 @@ export const routes = [
         component: () => import('@/views/Dashboard.vue'),
         meta: {
           title: '运行总览',
+          navigationGroup: '观察',
           eyebrow: 'OVERVIEW',
           description: '实时管道健康度、核心市场指标与最新预警态势的一站式驾驶舱。',
           icon: 'DataAnalysis'
@@ -68,6 +76,7 @@ export const routes = [
         component: () => import('@/views/Market.vue'),
         meta: {
           title: '行情中心',
+          navigationGroup: '观察',
           eyebrow: 'MARKET',
           description: '多源融合行情、K 线、价差与信任度评分，跨交易所一致视角。',
           icon: 'TrendCharts'
@@ -79,6 +88,7 @@ export const routes = [
         component: () => import('@/views/Alerts.vue'),
         meta: {
           title: '预警管理',
+          navigationGroup: '调查',
           eyebrow: 'ALERTS',
           description: '聚合、分发与协同处置异常事件，含 Why-Engine 智能追因。',
           icon: 'BellFilled'
@@ -90,6 +100,7 @@ export const routes = [
         component: () => import('@/views/Copilot.vue'),
         meta: {
           title: '智能研判',
+          navigationGroup: '调查',
           eyebrow: 'COGNITION',
           description: '跨行情、预警、套利、数据质量与运行态的只读证据研判工作台。',
           icon: 'Cpu',
@@ -102,6 +113,7 @@ export const routes = [
         component: () => import('@/views/ArbitrageWorkbench.vue'),
         meta: {
           title: '套利监控',
+          navigationGroup: '观察',
           eyebrow: 'ARBITRAGE',
           description: '跨所价差追踪、机会评估与执行护栏配置。',
           icon: 'TrendCharts'
@@ -113,6 +125,7 @@ export const routes = [
         component: () => import('@/views/Strategies.vue'),
         meta: {
           title: '策略配置',
+          navigationGroup: '验证',
           eyebrow: 'STRATEGIES',
           description: '管理预警与交易策略的参数、阈值与生命周期。',
           icon: 'Setting'
@@ -124,6 +137,7 @@ export const routes = [
         component: () => import('@/views/Analysis.vue'),
         meta: {
           title: '深度分析',
+          navigationGroup: '调查',
           eyebrow: 'ANALYSIS',
           description: '技术指标、模型信号、漂移监测与多时框共振的协同分析台。',
           icon: 'PieChart'
@@ -135,6 +149,7 @@ export const routes = [
         component: () => import('@/views/DqQuarantineWorkbench.vue'),
         meta: {
           title: '质量隔离台',
+          navigationGroup: '数据与运行',
           eyebrow: 'DATA QUALITY',
           description: '受质疑数据点的隔离、诊断与处置闭环（DQ Quarantine）。',
           icon: 'WarningFilled'
@@ -146,6 +161,7 @@ export const routes = [
         component: () => import('@/views/Backtest.vue'),
         meta: {
           title: '策略回测',
+          navigationGroup: '验证',
           eyebrow: 'BACKTEST',
           description: '基于历史数据复现策略表现，评估收益、回撤与稳健性。',
           icon: 'Histogram'
@@ -157,6 +173,7 @@ export const routes = [
         component: () => import('@/views/PaperTrading.vue'),
         meta: {
           title: '模拟盘',
+          navigationGroup: '验证',
           eyebrow: 'PAPER TRADING',
           description: '以实时 Bar 驱动回测撮合口径，跟踪持仓、成交与绩效。',
           icon: 'Histogram'
@@ -168,6 +185,7 @@ export const routes = [
         component: () => import('@/views/SymbolManagement.vue'),
         meta: {
           title: '交易对管理',
+          navigationGroup: '数据与运行',
           eyebrow: 'SYMBOLS',
           description: '采集源映射、状态切换、候选池审核与批量同步。',
           icon: 'Coin',
@@ -180,6 +198,7 @@ export const routes = [
         component: () => import('@/views/StorageGovernance.vue'),
         meta: {
           title: '存储治理',
+          navigationGroup: '数据与运行',
           eyebrow: 'STORAGE',
           description: '查看 ClickHouse 表占用、保留策略与定期清理任务。',
           icon: 'DataLine',
@@ -192,6 +211,7 @@ export const routes = [
         component: () => import('@/views/DataLineage.vue'),
         meta: {
           title: '数据血缘',
+          navigationGroup: '数据与运行',
           eyebrow: 'LINEAGE',
           description: 'ODS→DWD→DWS→ADS 全链路拓扑与质量映射。',
           icon: 'Share'
@@ -214,7 +234,10 @@ const router = createRouter({
 
 export const authenticationGuard = async (to, from, next) => {
   // Vite 本地演示只持久化一个非敏感标记；页面刷新后在路由检查前恢复内存 token。
-  restoreDevelopmentDemoSession()
+  // 会话变化后的登录确认不能被开发演示自动恢复跳过。
+  if (to.path !== '/login' || to.query?.reason !== 'session-changed') {
+    restoreDevelopmentDemoSession()
+  }
   let token = getAccessToken()
   if (to.meta?.public) {
     if (to.path === '/login' && token) {

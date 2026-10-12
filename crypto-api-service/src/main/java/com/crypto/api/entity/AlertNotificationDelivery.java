@@ -26,6 +26,7 @@ public class AlertNotificationDelivery implements Serializable {
     private static final long serialVersionUID = 1L;
     public static final String TYPE_ALERT = "ALERT";
     public static final String TYPE_ALERT_DIGEST = "ALERT_DIGEST";
+    public static final String TYPE_ALERT_EVENT = "ALERT_EVENT";
 
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
@@ -69,6 +70,12 @@ public class AlertNotificationDelivery implements Serializable {
 
     @TableField("idempotency_key")
     private String idempotencyKey;
+
+    @TableField("attempt_count")
+    private Integer attemptCount;
+
+    @TableField("next_attempt_at")
+    private LocalDateTime nextAttemptAt;
 
     @TableField("window_start")
     private LocalDateTime windowStart;

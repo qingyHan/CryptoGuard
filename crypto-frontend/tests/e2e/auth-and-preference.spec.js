@@ -1,5 +1,18 @@
 import { expect, test } from '@playwright/test'
 
+const contractErrors = new WeakMap()
+test.beforeEach(async ({ page }) => {
+  const errors = []
+  contractErrors.set(page, errors)
+  page.on('console', (message) => {
+    if (/(响应.*(?:无效|格式)|接口返回空数据或无效结构)/.test(message.text()))
+      errors.push(message.text())
+  })
+})
+test.afterEach(async ({ page }) => {
+  expect(contractErrors.get(page)).toEqual([])
+})
+
 const defaultAvailableSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
 const defaultQuoteCurrencies = ['USDT', 'USDC', 'BTC', 'ETH']
 const refreshResponseData = {
@@ -173,7 +186,7 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
       })
     }
     if (path.endsWith('/api/alerts/unread/count')) {
-      return ok(route, { count: 0 })
+      return ok(route, 0)
     }
     const isUserSymbolsGet =
       method === 'GET' &&
@@ -267,7 +280,20 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
       })
     }
     if (path.endsWith('/api/market/kline')) {
-      return ok(route, klineRows())
+      const data = klineRows()
+      return ok(route, { data, count: data.length })
+    }
+    if (path.startsWith('/api/market/funding-rates/')) {
+      return ok(route, {
+        symbol: decodeURIComponent(path.split('/').at(-1)),
+        latest: null,
+        history: [],
+        count: 0,
+        provenance: 'NO_SAMPLE'
+      })
+    }
+    if (path.endsWith('/trend') && path.startsWith('/api/monitor/')) {
+      return ok(route, [])
     }
     if (path.endsWith('/api/symbol-config/page')) {
       return ok(route, {

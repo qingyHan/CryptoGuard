@@ -37,6 +37,20 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class DqIncidentMonitorServiceTest {
+    @Test
+    void unavailableSourceSnapshotCannotProduceStableIncident() {
+        ClickHouseRepository repository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sources = mock(SourceHealthEvidenceService.class);
+        when(sources.getSourceHealth(null)).thenReturn(Map.of(
+                "available", false, "status", "UNKNOWN", "globalCoverage", 1.0,
+                "activeSymbols", 10, "degradedSymbols", 0));
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                repository, stringRedisTemplate(), sources, mock(WebSocketPushService.class),
+                mock(ScheduledJobCoordinator.class));
+        var snapshot = service.evaluateCurrentIncident();
+        assertEquals("UNKNOWN", snapshot.status());
+        assertEquals("EVIDENCE_UNAVAILABLE", snapshot.topReasonCode());
+    }
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     private static final String SENSITIVE_FAILURE =

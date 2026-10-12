@@ -1,5 +1,5 @@
 /**
- * 套利成本分解纯函数（）。
+ * 套利成本分解纯函数。
  *
  * 语义统一：
  * - 主链实时预警(mainline_alert) 后端已扣成本，`net_spread_pct` 为权威净价差；
@@ -13,14 +13,16 @@
 /** 没有真实成本分解时的兜底往返成本（双边 taker ~0.1%*2 + 滑点），单位 %。 */
 export const FALLBACK_COST_PCT = 0.25
 
-export const numOrNull = (v) =>
-  v === undefined || v === null || v === '' || Number.isNaN(Number(v)) ? null : Number(v)
+import { parseFiniteNumber } from '@/utils/formatters'
+
+export const numOrNull = parseFiniteNumber
 
 /** 毛价差%：gross_spread_pct 优先；独立作业的 spread_pct 即毛价差；否则 null。 */
 export function grossPctOf(row) {
   const g = numOrNull(row?.gross_spread_pct)
   if (g !== null) return g
-  if (row?.source_type === 'independent_job') return numOrNull(row?.spread_pct)
+  if (row?.spread_basis === 'GROSS' || row?.source_type === 'independent_job')
+    return numOrNull(row?.spread_pct)
   return null
 }
 
@@ -30,13 +32,13 @@ export function costPctOf(row) {
   return c !== null ? c : FALLBACK_COST_PCT
 }
 
-/** 净价差%（真实可套利空间）：net_spread_pct 优先；否则 毛−成本；再否则 spread_pct。 */
+/** 净价差%：net_spread_pct 优先；否则毛价差减已知或估算成本；最后回落 spread_pct。 */
 export function netPctOf(row) {
   const n = numOrNull(row?.net_spread_pct)
   if (n !== null) return n
   const gross = grossPctOf(row)
   if (gross !== null) return gross - costPctOf(row)
-  return numOrNull(row?.spread_pct) ?? 0
+  return numOrNull(row?.spread_pct)
 }
 
 export const confidenceOf = (row) => numOrNull(row?.confidence)
@@ -66,5 +68,5 @@ export function scaleToPct(snakeVal, decimalVal) {
   const s = numOrNull(snakeVal)
   if (s !== null) return s
   const d = numOrNull(decimalVal)
-  return d !== null ? d * 100 : null
+  return d !== null ? numOrNull(d * 100) : null
 }

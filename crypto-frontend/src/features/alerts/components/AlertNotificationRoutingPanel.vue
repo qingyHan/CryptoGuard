@@ -1,139 +1,195 @@
 <template>
-  <el-card shadow="hover" class="routing-card">
+  <el-card
+    shadow="hover"
+    class="routing-card"
+    :data-state="dataState.state"
+    :aria-busy="dataState.state === 'loading'"
+  >
     <template #header>
       <div class="routing-header">
         <div>
           <span class="routing-title">通知路由</span>
-          <span class="routing-subtitle">站内 WebSocket + 外部渠道审计</span>
+          <span class="routing-subtitle">站内通知 + 外部渠道投递记录</span>
         </div>
         <div class="header-actions">
           <el-button
-            v-if="(summary.retryBacklog || 0) > 0"
+            v-if="
+              dataState.state !== 'permission-denied' &&
+              (dataState.retryable || (summary.retryBacklog || 0) > 0)
+            "
             size="small"
             type="warning"
             plain
-            @click="$emit('retry')"
+            :disabled="dataState.state === 'loading'"
+            @click="dataState.retryable ? $emit('reload') : $emit('retry')"
           >
-            重试失败
+            {{ dataState.retryable ? '重新读取' : '重试失败' }}
           </el-button>
           <el-tag :type="healthType" size="small">{{ healthText }}</el-tag>
         </div>
       </div>
     </template>
 
-    <div class="routing-grid">
-      <div class="route-metric">
-        <span>最近送达</span>
-        <strong>{{ summary.recentDelivered || 0 }}</strong>
-      </div>
-      <div class="route-metric">
-        <span>待读通知</span>
-        <strong>{{ summary.unreadNotifications || 0 }}</strong>
-      </div>
-      <div class="route-metric">
-        <span>失败</span>
-        <strong class="danger">{{ summary.recentFailed || 0 }}</strong>
-      </div>
-      <div class="route-metric">
-        <span>跳过</span>
-        <strong>{{ summary.recentSkipped || 0 }}</strong>
-      </div>
-      <div class="route-metric">
-        <span>重试积压</span>
-        <strong class="danger">{{ summary.retryBacklog || 0 }}</strong>
-      </div>
-      <div class="route-metric">
-        <span>外部审计</span>
-        <strong>{{ summary.externalAuditSkipped || 0 }}</strong>
-      </div>
-    </div>
+    <el-alert
+      v-if="dataState.state === 'loading'"
+      class="routing-load-alert"
+      type="info"
+      :closable="false"
+      show-icon
+    >
+      正在读取通知路由概览…
+    </el-alert>
 
-    <div class="routing-body">
-      <div class="subscription-block">
-        <div class="block-title">订阅交易对</div>
-        <div v-if="subscriptions.length" class="symbol-row">
-          <el-tag v-for="symbol in subscriptions" :key="symbol" size="small">
-            {{ symbol }}
-          </el-tag>
+    <el-alert
+      v-if="dataState.retryable"
+      class="routing-load-alert"
+      type="warning"
+      :closable="false"
+      show-icon
+    >
+      {{
+        dataState.state === 'degraded'
+          ? '刷新失败，以下为上次成功读取的数据。'
+          : '通知路由概览暂不可用。'
+      }}
+      点击“重新读取”仅刷新概览，不会重投通知。
+    </el-alert>
+
+    <el-alert
+      v-if="dataState.state === 'permission-denied'"
+      type="warning"
+      :closable="false"
+      show-icon
+    >
+      无权读取通知路由，请确认登录状态和访问权限。
+    </el-alert>
+
+    <template
+      v-if="
+        !['error', 'permission-denied'].includes(dataState.state) &&
+        (dataState.state !== 'loading' || hasSnapshot)
+      "
+    >
+      <div class="routing-grid">
+        <div class="route-metric">
+          <span>最近投递成功</span>
+          <strong>{{ summary.recentDelivered || 0 }}</strong>
         </div>
-        <div v-else class="empty-line">未配置订阅</div>
+        <div class="route-metric">
+          <span>待读通知</span>
+          <strong>{{ summary.unreadNotifications || 0 }}</strong>
+        </div>
+        <div class="route-metric">
+          <span>失败</span>
+          <strong class="danger">{{ summary.recentFailed || 0 }}</strong>
+        </div>
+        <div class="route-metric">
+          <span>跳过</span>
+          <strong>{{ summary.recentSkipped || 0 }}</strong>
+        </div>
+        <div class="route-metric">
+          <span>重试积压</span>
+          <strong class="danger">{{ summary.retryBacklog || 0 }}</strong>
+        </div>
+        <div class="route-metric">
+          <span>等待发送</span>
+          <strong>{{ summary.recentPending || 0 }}</strong>
+        </div>
       </div>
 
-      <div class="channel-block">
-        <div class="block-title">渠道状态</div>
-        <div class="channel-row">
-          <div v-for="channel in channels" :key="channel.channel" class="channel-item">
-            <span>{{ channel.channel }}</span>
-            <el-tag :type="channel.enabled ? 'success' : 'info'" size="small">
-              {{ channel.status }}
+      <div class="routing-body">
+        <div class="subscription-block">
+          <div class="block-title">订阅交易对</div>
+          <div v-if="subscriptions.length" class="symbol-row">
+            <el-tag v-for="symbol in subscriptions" :key="symbol" size="small">
+              {{ symbol }}
             </el-tag>
+          </div>
+          <div v-else class="empty-line">未配置订阅</div>
+        </div>
+
+        <div class="channel-block">
+          <div class="block-title">渠道状态</div>
+          <div class="channel-row">
+            <div v-for="channel in channels" :key="channel.channel" class="channel-item">
+              <span>{{ channel.channel }}</span>
+              <el-tag :type="channel.enabled ? 'success' : 'info'" size="small">
+                {{ channel.status }}
+              </el-tag>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <div class="governance-row">
-      <div class="governance-item">
-        <span>静默时段</span>
-        <el-tag :type="quietHours.active ? 'warning' : 'success'" size="small">
-          {{ quietHours.active ? '生效中' : '未生效' }}
-        </el-tag>
-        <strong>{{ quietWindowText }}</strong>
-      </div>
-      <div class="governance-item">
-        <span>疲劳交易对</span>
-        <div v-if="fatiguedSymbols.length" class="symbol-row compact">
-          <el-tag v-for="symbol in fatiguedSymbols" :key="symbol" type="warning" size="small">
-            {{ symbol }}
+      <div class="governance-row">
+        <div class="governance-item">
+          <span>静默时段</span>
+          <el-tag :type="quietHours.active ? 'warning' : 'success'" size="small">
+            {{ quietHours.active ? '生效中' : '未生效' }}
           </el-tag>
+          <strong>{{ quietWindowText }}</strong>
         </div>
-        <strong v-else>无</strong>
+        <div class="governance-item">
+          <span>疲劳交易对</span>
+          <div v-if="fatiguedSymbols.length" class="symbol-row compact">
+            <el-tag v-for="symbol in fatiguedSymbols" :key="symbol" type="warning" size="small">
+              {{ symbol }}
+            </el-tag>
+          </div>
+          <strong v-else>无</strong>
+        </div>
+        <div class="governance-item">
+          <span>路由规则</span>
+          <strong>{{ rules.length }}</strong>
+          <small>{{ enabledRuleCount }} 启用</small>
+        </div>
       </div>
-      <div class="governance-item">
-        <span>路由规则</span>
-        <strong>{{ rules.length }}</strong>
-        <small>{{ enabledRuleCount }} 启用</small>
-      </div>
-    </div>
 
-    <el-table :data="deliveries" height="220" size="small" class="delivery-table">
-      <el-table-column prop="symbol" label="交易对" width="110" />
-      <el-table-column prop="severity" label="等级" width="90">
-        <template #default="{ row }">
-          <el-tag :type="severityType(row.severity)" size="small">
-            {{ row.severity || '-' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="deliveryStatus" label="送达" width="100">
-        <template #default="{ row }">
-          <el-tag :type="statusType(row.deliveryStatus)" size="small">
-            {{ statusText(row.deliveryStatus) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="channel" label="渠道" width="184" show-overflow-tooltip />
-      <el-table-column prop="routingReason" label="原因" min-width="160" />
-      <el-table-column prop="createdAt" label="时间" min-width="150">
-        <template #default="{ row }">
-          {{ formatTime(row.createdAt) }}
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="86">
-        <template #default="{ row }">
-          <el-button
-            v-if="row.deliveryStatus === 'DELIVERED'"
-            size="small"
-            link
-            type="primary"
-            @click="$emit('read', row.id)"
-          >
-            已读
-          </el-button>
-          <span v-else class="empty-line">-</span>
-        </template>
-      </el-table-column>
-    </el-table>
+      <el-table
+        :scrollbar-tabindex="0"
+        :data="deliveries"
+        height="220"
+        size="small"
+        class="delivery-table"
+      >
+        <el-table-column prop="symbol" label="交易对" width="110" />
+        <el-table-column prop="severity" label="等级" width="90">
+          <template #default="{ row }">
+            <el-tag :type="severityType(row.severity)" size="small">
+              {{ row.severity || '-' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="deliveryStatus" label="送达" width="100">
+          <template #default="{ row }">
+            <el-tag :type="statusType(row.deliveryStatus)" size="small">
+              {{ statusText(row.deliveryStatus) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="channel" label="渠道" width="184" show-overflow-tooltip />
+        <el-table-column prop="routingReason" label="原因" min-width="160" />
+        <el-table-column prop="createdAt" label="时间" min-width="150">
+          <template #default="{ row }">
+            {{ formatTime(row.createdAt) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="86">
+          <template #default="{ row }">
+            <el-button
+              v-if="row.deliveryStatus === 'DELIVERED' && row.channel === 'IN_APP_WEBSOCKET'"
+              size="small"
+              link
+              type="primary"
+              @click="$emit('read', row.id)"
+            >
+              已读
+            </el-button>
+            <span v-else class="empty-line">-</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </template>
   </el-card>
 </template>
 
@@ -142,10 +198,19 @@ import { computed } from 'vue'
 import { formatDateTime } from '@/utils/datetime'
 
 const props = defineProps({
-  data: { type: Object, default: () => ({}) }
+  data: { type: Object, default: () => ({}) },
+  dataState: { type: Object, default: () => ({ state: 'success', retryable: false }) }
 })
 
-defineEmits(['read', 'retry'])
+defineEmits(['read', 'retry', 'reload'])
+
+const hasSnapshot = computed(
+  () =>
+    Object.keys(props.data?.summary || {}).length > 0 ||
+    ['subscriptions', 'channels', 'deliveries', 'rules'].some(
+      (key) => props.data?.[key]?.length > 0
+    )
+)
 
 const summary = computed(() => props.data?.summary || {})
 const subscriptions = computed(() =>
@@ -169,12 +234,21 @@ const quietWindowText = computed(() => {
 })
 
 const healthText = computed(() => {
+  if (props.dataState.state === 'permission-denied') return '无权访问'
+  if (props.dataState.state === 'loading') return '读取中'
+  if (props.dataState.state === 'error') return '暂不可用'
+  if (props.dataState.state === 'degraded') return '历史快照'
   if ((summary.value.recentFailed || 0) > 0) return '有失败'
-  if ((summary.value.recentDelivered || 0) > 0) return '送达正常'
+  if ((summary.value.recentPending || 0) > 0) return '等待发送'
+  if ((summary.value.recentDelivered || 0) > 0) return '投递正常'
   return '待路由'
 })
 
 const healthType = computed(() => {
+  if (props.dataState.state === 'permission-denied') return 'warning'
+  if (props.dataState.state === 'error') return 'danger'
+  if (props.dataState.state === 'degraded') return 'warning'
+  if (props.dataState.state === 'loading') return 'info'
   if ((summary.value.recentFailed || 0) > 0) return 'danger'
   if ((summary.value.recentDelivered || 0) > 0) return 'success'
   return 'info'
@@ -198,7 +272,8 @@ const statusType = (status) => {
 const statusText = (status) => {
   return (
     {
-      DELIVERED: '已送达',
+      DELIVERED: '已投递',
+      PENDING: '等待发送',
       FAILED: '失败',
       SKIPPED: '跳过',
       READ: '已读'

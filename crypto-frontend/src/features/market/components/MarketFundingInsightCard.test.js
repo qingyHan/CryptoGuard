@@ -35,6 +35,45 @@ const latest = {
 }
 
 describe('MarketFundingInsightCard', () => {
+  it('缺失指标和结算时间不伪装成零或当前时间，真实零保留', () => {
+    const wrapper = mount(MarketFundingInsightCard, {
+      props: {
+        latest: { fundingRate: null, annualizedRate: '', basisRate: 0 },
+        provenance: 'OBSERVED'
+      },
+      global: { stubs }
+    })
+    expect(wrapper.findAll('.funding-metric strong').map((node) => node.text())).toEqual([
+      '—',
+      '—',
+      '0.000%',
+      '—'
+    ])
+    expect(wrapper.findAll('.funding-metric small')[2].text()).toBe('— / —')
+    wrapper.unmount()
+  })
+
+  it('图表缺失数值保留断点，丢弃无时间记录并保留零值', () => {
+    const wrapper = mount(MarketFundingInsightCard, {
+      props: {
+        latest,
+        history: [
+          { bucketTime: '2026-08-13T08:00:00', fundingRate: null, basisRate: '' },
+          { bucketTime: '2026-08-13T07:00:00', fundingRate: 0, basisRate: 0 },
+          { fundingRate: 1 },
+          null
+        ]
+      },
+      global: { stubs }
+    })
+    const option = wrapper.findComponent({ name: 'VChart' }).props('option')
+    expect(option.series[0].data).toEqual([0, null])
+    expect(option.series[1].data).toEqual([0, null])
+    expect(option.tooltip.valueFormatter(null)).toBe('—')
+    expect(option.tooltip.valueFormatter(0)).toBe('0.0000%')
+    expect(option.xAxis.data).toHaveLength(2)
+    wrapper.unmount()
+  })
   it('renders observed metrics and a history chart without implying returns', () => {
     const wrapper = mount(MarketFundingInsightCard, {
       props: {
@@ -62,7 +101,17 @@ describe('MarketFundingInsightCard', () => {
       global: { stubs }
     })
 
-    expect(wrapper.text()).toContain('等待采集器生成小时事实')
+    expect(wrapper.text()).toContain('暂无已观测资金费率样本')
+    expect(wrapper.text()).not.toContain('等待采集器')
+    expect(wrapper.find('.chart').exists()).toBe(false)
+  })
+
+  it('does not crash when history has an invalid runtime shape', () => {
+    const wrapper = mount(MarketFundingInsightCard, {
+      props: { provenance: 'OBSERVED', history: { invalid: true } },
+      global: { stubs }
+    })
+
     expect(wrapper.find('.chart').exists()).toBe(false)
   })
 

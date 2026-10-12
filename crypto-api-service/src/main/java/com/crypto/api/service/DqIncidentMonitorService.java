@@ -300,6 +300,9 @@ public class DqIncidentMonitorService {
             topReasons = clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(safeWindowMinutes, 3);
             topExchanges = clickHouseRepository.queryDqQuarantineExchangeSummary(safeWindowMinutes, 3);
             sourceHealth = sourceHealthEvidenceService.getSourceHealth(null);
+            if (Boolean.FALSE.equals(sourceHealth.get("available"))) {
+                throw new IllegalStateException("Source health snapshot is unavailable");
+            }
         } catch (RuntimeException ex) {
             log.warn("Failed to evaluate DQ incident primary evidence: windowMinutes={}, reason={}",
                     safeWindowMinutes, FailureDiagnostics.exceptionType(ex));

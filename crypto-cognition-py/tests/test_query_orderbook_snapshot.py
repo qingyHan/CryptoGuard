@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from crypto_cognition_sidecar.agent.tool_registry import ToolRegistry
@@ -33,6 +36,15 @@ async def test_orderbook_tool_returns_observed_snapshot_with_liquidity(monkeypat
             "synthetic": False,
             "provenance": "OBSERVED",
             "liquidity": {"relativeSpread": 0.000166},
+            "source": "redis/depth-snapshot/binance",
+            "available": True,
+            "qualityStatus": "PASSED",
+            "qualityScope": "TOP_N_STRUCTURE_AND_REQUEST_TIME",
+            "timeSource": "RECEIVED",
+            "observedAt": None,
+            "receivedAt": "2026-09-19T00:00:00Z",
+            "retrievedAt": "2026-09-19T00:00:00.120Z",
+            "availableAt": None,
         }
     )
     monkeypatch.setattr(
@@ -47,6 +59,18 @@ async def test_orderbook_tool_returns_observed_snapshot_with_liquidity(monkeypat
     assert result["synthetic"] is False
     assert result["liquidity"] == {"relativeSpread": 0.000166}
     assert result["bids"] == [[60_000.0, 1.5]]
+    for key in (
+        "available",
+        "qualityStatus",
+        "qualityScope",
+        "timeSource",
+        "observedAt",
+        "receivedAt",
+        "retrievedAt",
+        "availableAt",
+    ):
+        assert key in result
+        assert result[key] == client.snapshot[key]
 
 
 @pytest.mark.asyncio
@@ -173,3 +197,83 @@ def test_orderbook_tool_schema_is_explicitly_latest_only():
     assert "historical snapshots are not available" in schema.description.lower()
     assert "ts" not in schema.input_schema["properties"]
     assert schema.input_schema["additionalProperties"] is False
+
+
+@pytest.fixture
+def orderbook_contract():
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "crypto-api-service/src/test/resources/contracts/orderbook-evidence.json"
+    )
+    return json.loads(fixture.read_text(encoding="utf-8"))
+
+
+@pytest.mark.asyncio
+async def test_java_serialized_contract_survives_registry_and_shared_qualification(
+    monkeypatch, orderbook_contract
+):
+    from crypto_cognition_sidecar.agent.evidence import qualification_reason
+
+    snapshot = orderbook_contract
+    client = FakeJavaClient(snapshot)
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.agent.tools.query_orderbook_snapshot.get_java_client",
+        lambda: client,
+    )
+    observation = await ToolRegistry().dispatch("query_orderbook_snapshot", {"symbol": "BTC-USDT"})
+    assert observation.success
+    assert all(observation.result[key] == value for key, value in snapshot.items())
+    assert qualification_reason("query_orderbook_snapshot", observation.result, "BTC-USDT") is None
+    from crypto_cognition_sidecar.agent.orchestrator import AgentOrchestrator
+
+    frozen = AgentOrchestrator._observation_payload(observation)
+    assert frozen["retrievedAt"] == snapshot["retrievedAt"]
+    assert qualification_reason("query_orderbook_snapshot", frozen, "BTC-USDT") is None
+    for change in (
+        {"qualityStatus": "UNKNOWN"},
+        {"qualityStatus": "REJECTED"},
+        {"timeSource": "UNKNOWN"},
+        {"observedAt": None},
+        {"available": False},
+        {"receivedAt": "2026-09-19T00:00:02Z"},
+        {"retrievedAt": "2026-09-19T00:01:00Z"},
+        {"anchorAt": "2026-09-18T23:59:59Z"},
+        {"availableAt": snapshot["receivedAt"]},
+        {"bids": [[102, 1]]},
+        {"asks": [[102, 1], [101, 2]]},
+        {"timestamp": True},
+    ):
+        assert (
+            qualification_reason(
+                "query_orderbook_snapshot", {**observation.result, **change}, "BTC-USDT"
+            )
+            is not None
+        )
+
+
+@pytest.mark.asyncio
+async def test_unavailable_snapshot_preserves_reason_without_levels(monkeypatch):
+    snapshot = {
+        "symbol": "BTC-USDT",
+        "source": "redis/depth-snapshot/binance",
+        "provenance": "OBSERVED",
+        "synthetic": False,
+        "available": False,
+        "qualityStatus": "REJECTED",
+        "missingReason": "snapshot_after_anchor",
+    }
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.agent.tools.query_orderbook_snapshot.get_java_client",
+        lambda: FakeJavaClient(snapshot),
+    )
+    observation = await ToolRegistry().dispatch("query_orderbook_snapshot", {"symbol": "BTC-USDT"})
+    assert observation.success
+    assert observation.result["missingReason"] == "snapshot_after_anchor"
+    assert "bids" not in observation.result
+
+
+def test_oversized_snapshot_is_rejected_not_truncated():
+    from crypto_cognition_sidecar.agent.tools.query_orderbook_snapshot import _levels
+
+    with pytest.raises(ValueError):
+        _levels([[100, 1]] * 50 + [[False, 1]], "bids")

@@ -36,7 +36,14 @@ const setupAuthenticatedPage = async (page, theme) => {
         user: { userId: 4200, username: 'a11y-user', roles: ['ROLE_ADMIN'] }
       })
     }
-    if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 0 })
+    if (path.endsWith('/api/alerts/unread/count')) return ok(route, 0)
+    if (path === '/api/monitor/overview') return ok(route, {})
+    if (path === '/api/market/price') {
+      return ok(route, {
+        symbol: new URL(route.request().url()).searchParams.get('symbol'),
+        price: 65000
+      })
+    }
     if (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols')) {
       return ok(route, {
         selectedSymbols: ['BTC-USDT'],
@@ -64,12 +71,17 @@ const setupAuthenticatedPage = async (page, theme) => {
 
 for (const theme of ['light', 'dark']) {
   test(`data lineage passes the WCAG A/AA automated audit in ${theme} theme`, async ({ page }) => {
+    const contractErrors = []
+    page.on('console', (message) => {
+      if (/响应格式无效|无效结构/.test(message.text())) contractErrors.push(message.text())
+    })
     await setupAuthenticatedPage(page, theme)
     await page.goto('/data-lineage')
     await expect(page).toHaveURL(/\/data-lineage$/)
     await expect(page.getByRole('heading', { name: '数据血缘' })).toBeVisible()
-    await expect(page.locator('.lineage-chart canvas')).toBeVisible()
+    await expect(page.locator('svg.lineage-topology')).toBeVisible()
     await expectNoAccessibilityViolations(page, expect)
+    expect(contractErrors).toEqual([])
   })
 }
 

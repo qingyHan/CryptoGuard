@@ -32,6 +32,7 @@ import java.util.TimeZone;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static com.crypto.api.testsupport.MockitoGenericSupport.lambdaUpdateWrapperCaptor;
 import static org.mockito.ArgumentMatchers.any;
@@ -50,31 +51,37 @@ class AlertServiceImplTest {
     @Mock
     private AlertCaseIndexService alertCaseIndexService;
 
+    @Mock
+    private com.crypto.api.repository.AlertIngestionReceiptMapper receiptMapper;
+
+    @Mock
+    private AlertNotificationRoutingService notificationRoutingService;
+
     @InjectMocks
     private AlertServiceImpl alertService;
 
     @BeforeEach
     void setUpTableInfo() {
+        org.mockito.Mockito.lenient().when(receiptMapper.claim(any())).thenReturn(1);
+        org.mockito.Mockito.lenient().when(alertRecordMapper.insert(any(AlertRecordPO.class)))
+                .thenAnswer(call -> { call.getArgument(0, AlertRecordPO.class).setId(100L); return 1; });
         TableInfoHelper.initTableInfo(
                 new MapperBuilderAssistant(new MybatisConfiguration(), "AlertServiceImplTest"),
                 AlertRecordPO.class);
     }
 
     @Test
-    void saveAlertShouldReturnFalseWhenDuplicateKey() {
+    void saveAlertShouldFailForRetryWhenDuplicateWinnerCannotBeRead() {
         AlertRecord alert = buildAlert("alert-dup-1");
         when(alertRecordMapper.insert(any(AlertRecordPO.class)))
                 .thenThrow(new DuplicateKeyException("Duplicate entry"));
 
-        boolean saved = alertService.saveAlert(alert);
-
-        assertFalse(saved);
+        assertThrows(IllegalStateException.class, () -> alertService.saveAlert(alert));
     }
 
     @Test
     void saveAlertShouldReturnTrueWhenInserted() {
         AlertRecord alert = buildAlert("alert-ok-1");
-        when(alertRecordMapper.insert(any(AlertRecordPO.class))).thenReturn(1);
 
         boolean saved = alertService.saveAlert(alert);
 
@@ -83,7 +90,29 @@ class AlertServiceImplTest {
         verify(alertRecordMapper).insert(captor.capture());
         assertEquals(AlertLifecycleStatus.OPEN, captor.getValue().getLifecycleStatus());
         assertEquals(1, captor.getValue().getDedupCount());
+        assertEquals("unknown", captor.getValue().getSourceExchange());
         assertTrue(captor.getValue().getFingerprint() != null && captor.getValue().getFingerprint().length() == 64);
+    }
+
+    @Test
+    void systemMarketAlertUsesDeploymentWorkspaceWithoutInventingSource() {
+        org.springframework.test.util.ReflectionTestUtils.setField(alertService, "systemTenantId", 7L);
+        AlertRecord alert = buildAlert("system-market");
+        alert.setTenantId(null);
+        alert.setUserId(null);
+        alert.setSourceExchange(" COMPOSITE ");
+        alertService.ingestAlert(alert);
+        assertEquals(7L, alert.getTenantId());
+        assertEquals("composite", alert.getSourceExchange());
+    }
+
+    @Test
+    void privateAlertWithoutTenantCannotFallIntoSystemWorkspace() {
+        AlertRecord alert = buildAlert("invalid-private");
+        alert.setTenantId(null);
+        alert.setUserId(2L);
+        assertThrows(IllegalArgumentException.class, () -> alertService.ingestAlert(alert));
+        org.mockito.Mockito.verifyNoInteractions(alertRecordMapper);
     }
 
     @Test
@@ -132,7 +161,6 @@ class AlertServiceImplTest {
     void ingestAlertShouldNotRequestBriefForMediumCreatedAlert() {
         AlertRecord alert = buildAlert("alert-brief-medium");
         alert.setSeverity(AlertSeverity.MEDIUM);
-        when(alertRecordMapper.insert(any(AlertRecordPO.class))).thenReturn(1);
 
         AlertIngestionResult result = alertService.ingestAlert(alert);
 
@@ -189,6 +217,82 @@ class AlertServiceImplTest {
         verify(alertRecordMapper).update(any(), updateCaptor.capture());
         assertTrue(updateCaptor.getValue().getSqlSet()
                 .contains("typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"));
+    }
+
+    @Test
+    void ingestAlertShouldNotMoveSeenTimeBackForLateDuplicate() {
+        AlertRecordPO active = AlertRecordPO.fromDTO(buildAlert("alert-active-late"));
+        active.setId(72L);
+        active.setTenantId(1L);
+        active.setLifecycleStatus(AlertLifecycleStatus.OPEN);
+        active.setFingerprint("fingerprint-late");
+        active.setDedupCount(2);
+        LocalDateTime existingLastSeen = LocalDateTime.of(2026, 4, 20, 12, 5);
+        active.setLastSeenAt(existingLastSeen);
+
+        AlertRecord incoming = buildAlert("alert-incoming-late");
+        incoming.setFingerprint("fingerprint-late");
+        incoming.setTriggerTime(LocalDateTime.of(2026, 4, 20, 12, 2));
+        when(alertRecordMapper.selectOne(any())).thenReturn(active);
+        when(alertRecordMapper.update(any(), any())).thenReturn(1);
+
+        AlertIngestionResult result = alertService.ingestAlert(incoming);
+
+        assertEquals(AlertIngestionResult.Status.DEDUPED, result.status());
+        assertEquals(existingLastSeen, incoming.getLastSeenAt());
+        assertEquals(existingLastSeen, active.getLastSeenAt());
+    }
+
+    @Test
+    void ingestAlertShouldRetryOptimisticallyWithoutLosingDedupCount() {
+        AlertRecordPO stale = AlertRecordPO.fromDTO(buildAlert("alert-active-stale"));
+        stale.setId(70L);
+        stale.setTenantId(1L);
+        stale.setLifecycleStatus(AlertLifecycleStatus.OPEN);
+        stale.setFingerprint("fingerprint-concurrent");
+        stale.setDedupCount(2);
+        AlertRecordPO refreshed = AlertRecordPO.fromDTO(stale.toDTO());
+        refreshed.setId(70L);
+        refreshed.setDedupCount(3);
+        AlertRecord incoming = buildAlert("alert-incoming-concurrent");
+        incoming.setFingerprint("fingerprint-concurrent");
+        when(alertRecordMapper.selectOne(any())).thenReturn(stale);
+        when(alertRecordMapper.update(any(), any())).thenReturn(0, 1);
+        when(alertRecordMapper.selectById(70L)).thenReturn(refreshed);
+
+        AlertIngestionResult result = alertService.ingestAlert(incoming);
+
+        assertEquals(AlertIngestionResult.Status.DEDUPED, result.status());
+        assertEquals(4, incoming.getDedupCount());
+        verify(alertRecordMapper, org.mockito.Mockito.times(2)).update(any(), any());
+    }
+
+    @Test
+    void ingestAlertShouldUseSeverityFromSuccessfulOptimisticAttempt() {
+        AlertRecordPO stale = AlertRecordPO.fromDTO(buildAlert("alert-severity-stale"));
+        stale.setId(71L);
+        stale.setTenantId(1L);
+        stale.setLifecycleStatus(AlertLifecycleStatus.OPEN);
+        stale.setFingerprint("fingerprint-severity-concurrent");
+        stale.setSeverity(AlertSeverity.MEDIUM);
+        stale.setDedupCount(2);
+        AlertRecordPO refreshed = AlertRecordPO.fromDTO(stale.toDTO());
+        refreshed.setId(71L);
+        refreshed.setSeverity(AlertSeverity.CRITICAL);
+        refreshed.setDedupCount(3);
+        AlertRecord incoming = buildAlert("alert-severity-incoming");
+        incoming.setFingerprint("fingerprint-severity-concurrent");
+        incoming.setSeverity(AlertSeverity.HIGH);
+        when(alertRecordMapper.selectOne(any())).thenReturn(stale);
+        when(alertRecordMapper.update(any(), any())).thenReturn(0, 1);
+        when(alertRecordMapper.selectById(71L)).thenReturn(refreshed);
+
+        AlertIngestionResult result = alertService.ingestAlert(incoming);
+
+        assertEquals(AlertIngestionResult.Status.DEDUPED, result.status());
+        assertFalse(result.shouldNotify());
+        assertEquals(AlertSeverity.CRITICAL, incoming.getSeverity());
+        assertEquals(4, incoming.getDedupCount());
     }
 
     @Test
@@ -291,13 +395,13 @@ class AlertServiceImplTest {
         TimeZone original = TimeZone.getDefault();
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         try {
-            when(alertRecordMapper.getAlertStatistics(any(), any(), any())).thenReturn(Map.of());
+            when(alertRecordMapper.getAlertStatistics(any(), any(), any(), any())).thenReturn(Map.of());
 
             alertService.getAlertStatistics(null, null);
 
             ArgumentCaptor<LocalDateTime> startCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
             ArgumentCaptor<LocalDateTime> endCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
-            verify(alertRecordMapper).getAlertStatistics(startCaptor.capture(), endCaptor.capture(), any());
+            verify(alertRecordMapper).getAlertStatistics(startCaptor.capture(), endCaptor.capture(), any(), any());
 
             LocalDateTime end = endCaptor.getValue();
             LocalDateTime start = startCaptor.getValue();
@@ -366,5 +470,27 @@ class AlertServiceImplTest {
         assertEquals(0.7, ((Number) item.get("confidence")).doubleValue(), 1e-9);
         // spread_pct 维持净价差语义（前端排序/展示真实可套利空间）
         assertEquals(0.25, ((Number) item.get("spread_pct")).doubleValue(), 1e-9);
+    }
+
+    @Test
+    void arbitrageZeroMustNotBeReplacedByLegacyValueOrLoseZeroFees() {
+        AlertRecord arb = AlertRecord.builder()
+                .alertId("arb-zero").alertType(AlertType.ARBITRAGE_OPPORTUNITY)
+                .symbol("BTC-USDT").changePercent(BigDecimal.ONE)
+                .triggerTime(DateTimeUtil.nowUtc())
+                .metadata(Map.of("minExchange", "okx", "maxExchange", "binance",
+                        "netSpreadPct", 0.0, "grossSpreadPct", 0.0, "roundTripCost", 0.0,
+                        "buyLegFee", 0.0, "confidence", false)).build();
+        AlertRecordPO po = AlertRecordPO.fromDTO(arb);
+        po.setTenantId(1L);
+        when(alertRecordMapper.selectList(any())).thenReturn(List.of(po));
+        Map<String, Object> item = alertService.getArbitrageWorkbenchItems(
+                "BTC-USDT", null, null, 24, 50).getFirst();
+        assertEquals(0.0, item.get("net_spread_pct"));
+        assertEquals(0.0, item.get("gross_spread_pct"));
+        assertEquals(0.0, item.get("round_trip_cost_pct"));
+        assertEquals(0.0, item.get("buy_leg_fee_pct"));
+        assertNull(item.get("sell_leg_fee_pct"));
+        assertNull(item.get("confidence"));
     }
 }

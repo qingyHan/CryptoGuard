@@ -18,18 +18,17 @@ import java.time.ZoneOffset;
  * 自动随 token 过期清理，零外部维护成本。
  * </p>
  *
- * <h2>降级方向：有意 fail-open</h2>
+ * <h2>降级方向：默认 fail-closed</h2>
  * <p>
- * Redis 不可用时本服务放行（{@link #isRevoked} 返回 {@code false}），
- * 方向与 {@code InternalApiAuthInterceptor} 的 fail-closed **相反**，这是刻意的权衡：
- * 内部接口只服务 Python sidecar，拒绝的代价是一个后台能力降级；
- * 而 JWT 校验在用户主链路上，一旦 fail-closed，Redis 抖动会让全站已登录用户瞬间登出。
+ * Redis 不可用时本服务默认拒绝认证（{@link #isRevoked} 返回 {@code true}），
+ * 避免已撤销 token 在故障窗口继续访问。若业务明确接受可用性优先的安全窗口，
+ * 可通过配置显式开启 fail-open，且必须配套告警和变更审批。
  * </p>
  * <p>
  * 代价是存在一个"撤销静默失效"的安全窗口，因此两条降级路径都必须可观测：
  * </p>
  * <ul>
- * <li>{@code jwt.revocation.check.failures} —— fail-open 放行次数（已撤销 token 可能被放过）</li>
+ * <li>{@code jwt.revocation.check.failures} —— Redis 检查失败次数</li>
  * <li>{@code jwt.revocation.write.failures} —— 撤销写入失败次数（用户以为登出了，其实 token 仍有效）</li>
  * </ul>
  * <p>
@@ -45,6 +44,10 @@ public class JwtRevocationService {
     private final StringRedisTemplate redisTemplate;
     private final Counter writeFailureCounter;
     private final Counter checkFailureCounter;
+
+    /** Redis 故障时默认拒绝认证；仅在明确接受安全窗口时才允许 fail-open。 */
+    @org.springframework.beans.factory.annotation.Value("${crypto.security.jwt-revocation.fail-open-on-redis-error:false}")
+    private boolean failOpenOnRedisError;
 
     public JwtRevocationService(StringRedisTemplate redisTemplate, MeterRegistry meterRegistry) {
         this.redisTemplate = redisTemplate;
@@ -82,7 +85,7 @@ public class JwtRevocationService {
         }
     }
 
-    /** 返回 true 表示该 jti 在黑名单中。Redis 不可用时降级为放行（fail-open，保证可用性）。 */
+    /** 返回 true 表示该 jti 在黑名单中或撤销服务不可用（默认 fail-closed）。 */
     public boolean isRevoked(String jti) {
         if (jti == null || jti.isBlank()) {
             return false;
@@ -91,11 +94,11 @@ public class JwtRevocationService {
             Boolean has = redisTemplate.hasKey(KEY_PREFIX + jti);
             return Boolean.TRUE.equals(has);
         } catch (Exception e) {
-            // 有意 fail-open（见类注释）：放行的同时把安全降级窗口暴露成指标。
             checkFailureCounter.increment();
-            log.warn("Revocation check failed, failing open (revoked tokens may pass), errorType={}",
-                    e.getClass().getSimpleName());
-            return false;
+            boolean revoked = !failOpenOnRedisError;
+            log.error("Revocation check failed, failing {} (revoked tokens may pass only when explicitly configured), errorType={}",
+                    revoked ? "closed" : "open", e.getClass().getSimpleName());
+            return revoked;
         }
     }
 }

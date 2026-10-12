@@ -1,5 +1,9 @@
 package com.crypto.api.security;
 
+import com.crypto.api.entity.Role;
+import com.crypto.api.entity.User;
+import com.crypto.api.repository.RoleMapper;
+import com.crypto.api.repository.UserMapper;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
@@ -10,6 +14,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -25,11 +30,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtTokenProvider jwtTokenProvider;
     private final JwtRevocationService revocationService;
+    private final RequestAttributeSecurityContextRepository contextRepository =
+            new RequestAttributeSecurityContextRepository();
+    private volatile UserMapper userMapper;
+    private volatile RoleMapper roleMapper;
 
     public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider,
                                    JwtRevocationService revocationService) {
         this.jwtTokenProvider = jwtTokenProvider;
         this.revocationService = revocationService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCurrentUserMappers(UserMapper userMapper, RoleMapper roleMapper) {
+        this.userMapper = userMapper;
+        this.roleMapper = roleMapper;
     }
 
     @Override
@@ -40,6 +55,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = extractBearerToken(request);
         if (token != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             authenticate(token);
+            // 仅在当前 HTTP 请求内保留认证，供 SSE 完成和错误派发恢复；不创建 Session。
+            if (SecurityContextHolder.getContext().getAuthentication() != null) {
+                contextRepository.saveContext(SecurityContextHolder.getContext(), request, response);
+            }
         }
 
         filterChain.doFilter(request, response);
@@ -48,20 +67,38 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private void authenticate(String token) {
         try {
             Claims claims = jwtTokenProvider.parseClaims(token);
+            String jti = claims.getId();
             if (!JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(
                     claims.get(JwtTokenProvider.CLAIM_TOKEN_TYPE, String.class))
-                    || revocationService.isRevoked(claims.getId())) {
+                    || jti == null || jti.isBlank()
+                    || revocationService.isRevoked(jti)) {
                 return;
             }
 
             String username = claims.getSubject();
-            List<String> roles = getRoles(claims);
+            Long userId = getLongClaim(claims, JwtTokenProvider.CLAIM_USER_ID);
+            User currentUser = userMapper == null || userId == null ? null : userMapper.selectById(userId);
+            if (userMapper != null && (currentUser == null || !Integer.valueOf(1).equals(currentUser.getStatus()))) {
+                return;
+            }
+            List<String> roles = currentUser != null && roleMapper != null
+                    ? roleMapper.selectRolesByUserId(userId).stream()
+                    .map(Role::getRoleCode)
+                    .filter(java.util.Objects::nonNull)
+                    .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase())
+                    .distinct()
+                    .toList()
+                    : getRoles(claims);
+            if (currentUser != null && roles.isEmpty()) {
+                roles = List.of("ROLE_USER");
+            }
             var authorities = roles.stream()
                     .map(SimpleGrantedAuthority::new)
                     .toList();
             AuthContext authContext = AuthContext.builder()
-                    .userId(getLongClaim(claims, JwtTokenProvider.CLAIM_USER_ID))
-                    .tenantId(getLongClaim(claims, JwtTokenProvider.CLAIM_TENANT_ID))
+                    .userId(userId)
+                    .tenantId(currentUser != null ? currentUser.getTenantId()
+                            : getLongClaim(claims, JwtTokenProvider.CLAIM_TENANT_ID))
                     .username(username)
                     .roles(roles)
                     .build();

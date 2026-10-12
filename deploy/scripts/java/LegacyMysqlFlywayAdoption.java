@@ -5,11 +5,8 @@ import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 
 /**
- * One-time, guarded adoption path for a released pre-Flyway local MySQL schema.
- *
- * <p>The immutable integration contract identifies 20260807 as the last released
- * legacy schema. This runner never cleans or repairs a database. It only records
- * that explicit baseline and then applies the normal versioned migrations.</p>
+ * 仅接管人工核验的 20260807 发布快照，不清理、不 repair，也不为未知结构补造 baseline。
+ * --check 在管理员释放旧 definer 前验证连接、脚本和迁移历史，不写入数据库。
  */
 public final class LegacyMysqlFlywayAdoption {
 
@@ -18,9 +15,15 @@ public final class LegacyMysqlFlywayAdoption {
     private LegacyMysqlFlywayAdoption() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws java.io.IOException {
+        if (args.length > 1 || (args.length == 1 && !args[0].equals("--check"))) {
+            throw new IllegalArgumentException("Only --check is supported");
+        }
         requireEnvironment("FLYWAY_URL");
         requireEnvironment("FLYWAY_USER");
+        if (System.getenv("FLYWAY_USER").equalsIgnoreCase("root")) {
+            throw new IllegalStateException("Legacy adoption requires the dedicated migration principal");
+        }
         requireEnvironment("FLYWAY_PASSWORD");
         if (!REQUIRED_CONFIRMATION.equals(System.getenv("CRYPTO_LEGACY_MYSQL_ADOPTION"))) {
             throw new IllegalStateException(
@@ -31,16 +34,14 @@ public final class LegacyMysqlFlywayAdoption {
         if (!Files.isDirectory(migrationDirectory)) {
             throw new IllegalStateException("Migration directory does not exist: " + migrationDirectory);
         }
-        if (!Files.isRegularFile(backup)) {
+        if (!Files.isRegularFile(backup) || Files.size(backup) == 0) {
             throw new IllegalStateException("Verified backup does not exist: " + backup);
         }
         String baselineVersion = requireEnvironment("CRYPTO_LEGACY_MYSQL_BASELINE_VERSION");
-        if (!baselineVersion.equals("20260807") && !baselineVersion.equals("20260810.99")) {
+        if (!baselineVersion.equals("20260807")) {
             throw new IllegalStateException("Unsupported legacy baseline version: " + baselineVersion);
         }
-        String baselineDescription = baselineVersion.equals("20260807")
-                ? "verified released legacy schema"
-                : "verified unversioned schema after cumulative baseline";
+        String baselineDescription = "verified released legacy schema";
 
         Flyway flyway = Flyway.configure()
                 .dataSource(
@@ -57,9 +58,11 @@ public final class LegacyMysqlFlywayAdoption {
                 .outOfOrder(false)
                 .load();
 
-        if (flyway.info().applied().length == 0) {
-            flyway.baseline();
+        if (flyway.info().applied().length != 0) {
+            throw new IllegalStateException("Schema already has Flyway history; use normal migrate or explicit recovery");
         }
+        if (args.length == 1) return;
+        flyway.baseline();
         var result = flyway.migrate();
         flyway.validate();
         System.out.printf(

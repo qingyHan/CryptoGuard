@@ -3,5 +3,6 @@ kind: HorizontalPodAutoscaler
 metadata:
   name: crypto-collector-hpa
 spec:
-  minReplicas: 2
-  maxReplicas: 2
+  # 单副本门禁：跨 Kafka/Redis/归档副作用的 fencing 完成前不得水平扩容。
+  minReplicas: 1
+  maxReplicas: 1

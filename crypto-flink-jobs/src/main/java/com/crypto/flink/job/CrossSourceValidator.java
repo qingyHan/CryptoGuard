@@ -7,7 +7,9 @@ import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
-import com.crypto.flink.schema.TradeEventDeserializationSchema;
+import com.crypto.flink.schema.DecodedKafkaRecord;
+import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
+import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.DqSuspectEventClickHouseSink;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import com.crypto.flink.sink.TrustDeviationRedisSink;
@@ -75,6 +77,7 @@ public class CrossSourceValidator {
                 System.getProperty("kafka.group.id", "flink-cross-source-validator"));
         String kafkaStartingOffsets = params.get("kafka.starting.offsets",
                 System.getProperty("kafka.starting.offsets", "latest"));
+        String dwdTradeTopic = params.get("trade.source.topic", KafkaTopics.CRYPTO_TRADES_DWD);
         double sigmaThreshold = params.getDouble("deviation.sigma.threshold", 3.0);
         int minSourcesRequired = params.getInt("min.sources.required", 3);
         double minRelativeScale = params.getDouble("deviation.min.relative.scale", 0.005);
@@ -91,21 +94,22 @@ public class CrossSourceValidator {
         FlinkCheckpointUtils.configure(env, params);
 
         // ========== Kafka Source ==========
-        KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
+        KafkaSource<DecodedKafkaRecord<TradeEvent>> source = KafkaSource.<DecodedKafkaRecord<TradeEvent>>builder()
                 .setBootstrapServers(kafkaServers)
-                .setTopics(KafkaTopics.CRYPTO_TRADES_DWD)
+                .setTopics(dwdTradeTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
-                .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
+                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(TradeEvent.class, TradeEvent.SCHEMA_ID))
                 .build();
 
-        DataStream<TradeEvent> tradeStream = env.fromSource(
+        DataStream<TradeEvent> tradeStream = KafkaDecodedSource.read(env,
                 source,
                 WatermarkStrategy.<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                         .withTimestampAssigner((event, ts) ->
-                                event.getEventTime() == null ? 0L : event.getEventTime())
+                                event == null || event.getEventTime() == null ? 0L : event.getEventTime())
                         .withIdleness(Duration.ofMinutes(1)),
-                "Kafka Trade Source (CrossSourceValidator)");
+                "Kafka Trade Source (CrossSourceValidator)",
+                kafkaServers, "cross-source-validator-malformed", TradeEvent.class);
 
         // ========== 交叉验证管线 ==========
         OutputTag<TradeEvent> lateTradeTag = new OutputTag<>(
@@ -117,7 +121,9 @@ public class CrossSourceValidator {
                         && event.getPrice() != null)
                 .keyBy(TradeEvent::getSymbol)
                 .window(TumblingEventTimeWindows.of(Duration.ofSeconds(5)))
-                .allowedLateness(Duration.ofSeconds(2))
+                // 只在窗口首次关闭时发射一次；迟到数据进入专用回放流，
+                // 避免同一 symbol/window/source 在 Kafka 和告警表中重复发射。
+                .allowedLateness(Duration.ZERO)
                 .sideOutputLateData(lateTradeTag)
                 .process(new CrossSourceWindowFunction(sigmaThreshold, minSourcesRequired, minRelativeScale))
                 .name("Cross Source Window Validator");

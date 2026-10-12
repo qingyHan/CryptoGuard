@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Map;
 
 /**
  * 定时落库DQ指标（ClickHouse）
@@ -55,7 +56,12 @@ public class DqMetricsScheduler {
                 log.debug("Skip DQ metrics persistence because current bucket already exists: {}", bucketTs);
                 return;
             }
-            double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_AVG_SCORE));
+            Map<Object, Object> scoreEntries = redisTemplate.opsForHash().entries(RedisKeys.DQ_AVG_SCORE);
+            double avgScore = scoreEntries.values().stream()
+                    .map(String::valueOf)
+                    .mapToDouble(MonitoringUtils::toDouble)
+                    .average()
+                    .orElse(0.0);
             double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_MISSING_RATE));
             double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
             long totalEvents = MonitoringUtils.toLong(redisTemplate.opsForValue().get(RedisKeys.DQ_TOTAL));

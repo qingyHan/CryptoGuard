@@ -9,11 +9,9 @@ const wcagTags = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']
  * 当作最终产品状态。错误信息保留具体节点，便于直接定位，不使用规则白名单。
  */
 export const findAccessibilityViolations = async (page) => {
-  // axe may scroll an inner overflow container while inspecting off-screen
-  // nodes. Auditing must not mutate the product state consumed by subsequent
-  // interaction or visual assertions.
+  // 审计可能滚动业务工作区；恢复该位置，避免影响后续交互或截图断言。
   const scrollState = await page.evaluate(() => {
-    const main = document.querySelector('#main-content')
+    const main = document.querySelector('.route-workspace')
     return {
       windowX: window.scrollX,
       windowY: window.scrollY,
@@ -24,7 +22,7 @@ export const findAccessibilityViolations = async (page) => {
   const results = await new AxeBuilder({ page }).withTags(wcagTags).analyze()
   await page.evaluate((state) => {
     window.scrollTo(state.windowX, state.windowY)
-    const main = document.querySelector('#main-content')
+    const main = document.querySelector('.route-workspace')
     if (main) {
       main.scrollLeft = state.mainLeft
       main.scrollTop = state.mainTop

@@ -2,10 +2,48 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
-from crypto_cognition_sidecar.agent.tool_registry import ToolRegistry
+from crypto_cognition_sidecar.agent.tool_registry import ToolRegistry, _validate_tool_args
 from crypto_cognition_sidecar.agent.tools.base import AbstractTool, ToolSchema
+
+
+@pytest.fixture
+def prediction_evidence():
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "crypto-api-service/src/test/resources/contracts/model-prediction.json"
+    )
+    return json.loads(fixture.read_text(encoding="utf-8"))
+
+
+@pytest.mark.asyncio
+async def test_model_tool_preserves_java_prediction_evidence_contract(
+    monkeypatch, prediction_evidence
+):
+    prediction = prediction_evidence
+
+    class FakeClient:
+        async def get_model_prediction(self, symbol, ts):
+            assert symbol == prediction["symbol"]
+            assert ts == prediction["ts"]
+            return prediction
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.agent.tools.get_model_prediction.get_java_client",
+        lambda: FakeClient(),
+    )
+    observation = await ToolRegistry().dispatch(
+        "get_model_prediction", {"symbol": prediction["symbol"], "ts": prediction["ts"]}
+    )
+
+    assert observation.success is True
+    assert observation.result == prediction
+    assert observation.result["score"] == 0
+    assert observation.result["score_semantics"] == "UNKNOWN"
 
 
 @pytest.mark.asyncio
@@ -97,7 +135,12 @@ async def test_dispatch_rejects_declared_output_contract_violation():
 async def test_dispatch_accepts_kline_tool_output_contract(monkeypatch):
     class FakeClient:
         async def get_kline(self, **kwargs):
-            return [{"close": 100.0}]
+            return {
+                "klines": [{"close": 100.0}],
+                "count": 1,
+                "source": "canonical-kline",
+                "provenance": "DERIVED",
+            }
 
     monkeypatch.setattr(
         "crypto_cognition_sidecar.agent.tools.query_kline.get_java_client",
@@ -107,7 +150,12 @@ async def test_dispatch_accepts_kline_tool_output_contract(monkeypatch):
     obs = await ToolRegistry().dispatch("query_kline", {"symbol": "BTC-USDT"})
 
     assert obs.success is True
-    assert obs.result == {"klines": [{"close": 100.0}], "count": 1}
+    assert obs.result == {
+        "klines": [{"close": 100.0}],
+        "count": 1,
+        "source": "canonical-kline",
+        "provenance": "DERIVED",
+    }
 
 
 @pytest.mark.asyncio
@@ -199,3 +247,37 @@ def test_tools_are_read_only():
             violations.append(f"{schema['name']}: {matched}")
 
     assert not violations, "Agent tools must stay read-only: " + "; ".join(violations)
+
+
+def test_schema_validator_fails_closed_for_unknown_type_and_unsupported_keyword():
+    assert _validate_tool_args({"type": "future-type"}, {}) == "invalid_schema"
+    assert (
+        _validate_tool_args({"type": "object", "unknownKeyword": True}, {})
+        == "unsupported_schema_keyword"
+    )
+
+
+def test_schema_validator_enforces_nested_depth_and_numeric_constraints():
+    assert (
+        _validate_tool_args({"type": "number", "exclusiveMinimum": 0}, 0)
+        == "below_exclusive_minimum:value"
+    )
+    assert (
+        _validate_tool_args({"type": "number", "multipleOf": 0.5}, 1.2) == "not_multiple_of:value"
+    )
+
+    schema = {"type": "object"}
+    cursor = schema
+    for _ in range(18):
+        child = {"type": "object", "properties": {"value": {"type": "string"}}}
+        cursor["properties"] = {"child": child}
+        cursor["required"] = ["child"]
+        cursor["additionalProperties"] = False
+        cursor = child
+    assert _validate_tool_args(schema, {}) == "missing_required:child"
+    nested = {}
+    current = nested
+    for _ in range(18):
+        current["child"] = {}
+        current = current["child"]
+    assert _validate_tool_args(schema, nested) == "schema_depth_exceeded"

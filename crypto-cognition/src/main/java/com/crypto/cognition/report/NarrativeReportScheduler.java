@@ -87,10 +87,12 @@ public class NarrativeReportScheduler {
         List<String> emails = fetchSubscribers(report.getReportType());
         log.info("报告类型: {}, 订阅用户邮箱数: {}", report.getReportType(), emails.size());
 
+        int recipientIndex = 0;
         for (String email : emails) {
             if (email == null || email.trim().isEmpty()) {
                 continue;
             }
+            recipientIndex++;
             if (mailSender != null) {
                 try {
                     SimpleMailMessage message = new SimpleMailMessage();
@@ -99,12 +101,15 @@ public class NarrativeReportScheduler {
                     message.setText(report.getContent());
                     message.setFrom("no-reply@crypto-cognition.com");
                     mailSender.send(message);
-                    log.info("成功向 {} 发送邮件报告", email);
+                    log.info("邮件报告发送成功: reportType={}, recipientIndex={}",
+                            report.getReportType(), recipientIndex);
                 } catch (Exception e) {
-                    log.error("向 {} 发送邮件报告失败: {}", email, e.getMessage());
+                    log.error("邮件报告发送失败: reportType={}, recipientIndex={}, errorType={}",
+                            report.getReportType(), recipientIndex, e.getClass().getSimpleName());
                 }
             } else {
-                log.info("[邮件发送模拟] 邮件模块未装配或未配置 SMTP。目标邮箱: {}, 报告标题: {}", email, report.getTitle());
+                log.info("[邮件发送模拟] 邮件服务未装配: reportType={}, recipientIndex={}",
+                        report.getReportType(), recipientIndex);
             }
         }
     }

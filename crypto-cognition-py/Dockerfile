@@ -12,15 +12,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /build
+RUN pip install --no-cache-dir --timeout 60 uv==0.12.3
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
-RUN pip install --no-cache-dir uv==0.12.3 \
-    && uv sync --frozen --no-dev
+# 源码更新不重新下载构建工具；依赖缓存只用于构建，不进入运行镜像。
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-editable
 
 # ── Runtime ─────────────────────────────────────────────────────────────
 FROM python:3.12-slim
@@ -29,10 +27,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
     TZ=UTC
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
 
 # 非 root 用户（兼容 Rootless Podman/K8s securityContext）
 RUN groupadd -r cognition --gid 10001 \
@@ -48,7 +42,7 @@ USER cognition
 EXPOSE 8090
 
 HEALTHCHECK --interval=20s --timeout=5s --retries=3 --start-period=15s \
-    CMD curl -fsS http://localhost:8090/health || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=4)"
 
 # 默认单 worker，避免本地和小规格部署重复占用模型/连接池；高规格环境可显式调大。
 CMD ["python", "-m", "crypto_cognition_sidecar"]

@@ -44,10 +44,14 @@ public class DepthEvent implements Serializable {
     /** 来源交易所（小写，如 binance） */
     private String exchange;
 
-    /** 交易所事件时间（epoch ms） */
+    /** 窗口时钟（epoch ms）；来源由 eventTimeSource 声明，不能默认当作交易所事件时间。 */
     private Long eventTime;
 
-    /** 采集落地时间（epoch ms），用于算端到端滞后 */
+    /** EXCHANGE 为交易所 E 字段，RECEIVED 为采集接收时间；旧消息缺失时保持 UNKNOWN。 */
+    @Builder.Default
+    private String eventTimeSource = "UNKNOWN";
+
+    /** 采集进程接收/解析时间（epoch ms），不代表 Redis 提交或交易所事件时点。 */
     private Long ingestTime;
 
     /**
@@ -94,6 +98,28 @@ public class DepthEvent implements Serializable {
                 && exchange != null && !exchange.isBlank()
                 && eventTime != null && eventTime > 0
                 && (hasValidLevel(bids) || hasValidLevel(asks));
+    }
+
+    /** 分析需要完整的双边有序快照；不能跳过坏档位后计算看似有效的微观结构指标。 */
+    @JsonIgnore
+    public boolean isUsableSnapshot() {
+        return isValid() && orderedLevels(bids, true) && orderedLevels(asks, false)
+                && bestBid().compareTo(bestAsk()) < 0;
+    }
+
+    private boolean orderedLevels(List<OrderBookLevel> levels, boolean descending) {
+        if (levels == null || levels.isEmpty()) return false;
+        BigDecimal previous = null;
+        for (OrderBookLevel level : levels) {
+            if (level == null || level.getPrice() == null || level.getPrice().signum() <= 0
+                    || level.getQuantity() == null || level.getQuantity().signum() <= 0) return false;
+            if (previous != null) {
+                int comparison = level.getPrice().compareTo(previous);
+                if (descending ? comparison >= 0 : comparison <= 0) return false;
+            }
+            previous = level.getPrice();
+        }
+        return true;
     }
 
     private boolean hasValidLevel(List<OrderBookLevel> levels) {

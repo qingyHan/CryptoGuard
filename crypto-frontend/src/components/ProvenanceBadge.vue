@@ -14,23 +14,25 @@
 import { computed } from 'vue'
 
 const props = defineProps({
-  value: { type: String, default: 'OBSERVED' }
+  value: { type: String, default: 'UNKNOWN' }
 })
 
 const normalized = computed(() => {
-  const value = String(props.value || 'OBSERVED').toUpperCase()
-  return ['OBSERVED', 'DERIVED', 'SYNTHETIC'].includes(value) ? value : 'DERIVED'
+  const value = String(props.value || 'UNKNOWN').toUpperCase()
+  return ['OBSERVED', 'DERIVED', 'SYNTHETIC', 'UNKNOWN'].includes(value) ? value : 'UNKNOWN'
 })
 
 const description = computed(() => {
   if (normalized.value === 'OBSERVED') return '直接观测证据'
   if (normalized.value === 'SYNTHETIC') return '系统合成模拟数据，非真实观测'
+  if (normalized.value === 'UNKNOWN') return '来源未声明或无法可靠判断'
   return '由观测数据计算或推导的证据'
 })
 
 const marker = computed(() => {
   if (normalized.value === 'OBSERVED') return '●'
   if (normalized.value === 'SYNTHETIC') return '!'
+  if (normalized.value === 'UNKNOWN') return '?'
   return '◇'
 })
 </script>

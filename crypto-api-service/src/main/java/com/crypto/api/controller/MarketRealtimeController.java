@@ -42,36 +42,45 @@ public class MarketRealtimeController {
             @RequestParam(defaultValue = "fused") String source,
             @RequestParam(required = false) String sources) {
         String normalizedSource = normalizeSource(source);
-        MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol, source);
-        if (priceData == null) {
-            throw new BusinessException(BizCode.SYMBOL_NOT_FOUND, "price not found for symbol: " + symbol);
-        }
         Map<String, Object> data = new HashMap<>();
-        data.put("symbol", normalizeResponseSymbol(priceData.getSymbol(), symbol));
         data.put("source", normalizedSource);
-        data.put("price", priceData.getPrice());
-        data.put("changePercent", priceData.getChangePercent());
-        data.put("timestamp", toUtcTimestampString(priceData.getUpdateTime()));
         if ("fused".equals(normalizedSource)) {
+            // 价格、来源明细与时间必须来自同一次缓存快照，不能拼接两次读取。
             Map<String, Object> fusedDetail = marketDataService.getFusedTicker(symbol);
-            if (!fusedDetail.isEmpty()) {
-                Set<String> selectedSources = parseSources(sources);
-                Map<String, Object> sourcePrices = filterSourceMap(fusedDetail.get("sourcePrices"), selectedSources);
-                Map<String, Object> sourceWeights = filterSourceMap(fusedDetail.get("sourceWeights"), selectedSources);
-                Map<String, Object> sourceDq = filterSourceMap(fusedDetail.get("sourceDq"), selectedSources);
-                data.put("symbol", normalizeResponseSymbol(
-                        String.valueOf(fusedDetail.getOrDefault("stdSymbol", priceData.getSymbol())),
-                        symbol));
-                data.put("sourcePrices", sourcePrices);
-                data.put("sourceWeights", sourceWeights);
-                // 仅当调用方显式指定 sources 时，按所选源重算置信度（avgDq×coverage），使数据质量评估随源数量动态调整；
-                // 未指定时沿用 collector 计算的全局置信度，不改变既有口径。融合价始终采用全局值（系统口径不变）。
-                boolean explicitSelection = sources != null && !sources.isBlank();
-                data.put("confidence", explicitSelection
-                        ? recomputeConfidence(selectedSources, sourcePrices, sourceDq)
-                        : fusedDetail.get("confidence"));
-                enrichSourceSelection(data, selectedSources, sourcePrices);
+            if (fusedDetail.isEmpty() || toBigDecimal(fusedDetail.get("fusedPrice")) == null) {
+                throw new BusinessException(BizCode.SYMBOL_NOT_FOUND, "price not found for symbol: " + symbol);
             }
+            data.put("price", fusedDetail.get("fusedPrice"));
+            data.put("quoteOrigin", fusedDetail.getOrDefault("quoteOrigin", MarketDataDTO.QuoteOrigin.UNKNOWN));
+            data.put("changePercent", fusedDetail.get("changePercent"));
+            data.put("timestamp", toUtcTimestampString(fusedDetail.get("timestamp")));
+            Set<String> selectedSources = parseSources(sources);
+            Map<String, Object> sourcePrices = filterSourceMap(fusedDetail.get("sourcePrices"), selectedSources);
+            Map<String, Object> sourceWeights = filterSourceMap(fusedDetail.get("sourceWeights"), selectedSources);
+            Map<String, Object> sourceDq = filterSourceMap(fusedDetail.get("sourceDq"), selectedSources);
+            data.put("symbol", normalizeResponseSymbol(String.valueOf(fusedDetail.get("stdSymbol")), symbol));
+            data.put("sourcePrices", sourcePrices);
+            data.put("sourceWeights", sourceWeights);
+            data.put("sourceTrust", filterSourceMap(fusedDetail.get("sourceTrust"), selectedSources));
+            data.put("sourceRollingTrust", filterSourceMap(fusedDetail.get("sourceRollingTrust"), selectedSources));
+            data.put("sourceEventTimes", filterSourceMap(fusedDetail.get("sourceEventTimes"), selectedSources));
+            // 显式选择来源时按 avgDq × coverage 评估置信度；融合价仍是系统全局口径。
+            boolean explicitSelection = sources != null && !sources.isBlank();
+            boolean unknownQuality = fusedDetail.get("confidence") == null && sourcePrices.isEmpty();
+            data.put("confidence", explicitSelection && !unknownQuality
+                    ? recomputeConfidence(selectedSources, sourcePrices, sourceDq)
+                    : fusedDetail.get("confidence"));
+            enrichSourceSelection(data, selectedSources, sourcePrices);
+        } else {
+            MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol, normalizedSource);
+            if (priceData == null) {
+                throw new BusinessException(BizCode.SYMBOL_NOT_FOUND, "price not found for symbol: " + symbol);
+            }
+            data.put("symbol", normalizeResponseSymbol(priceData.getSymbol(), symbol));
+            data.put("price", priceData.getPrice());
+            data.put("quoteOrigin", priceData.getQuoteOrigin());
+            data.put("changePercent", priceData.getChangePercent());
+            data.put("timestamp", toUtcTimestampString(priceData.getUpdateTime()));
         }
         return ApiResponse.success(data);
     }
@@ -274,7 +283,7 @@ public class MarketRealtimeController {
 
     private String toUtcTimestampString(Object value) {
         if (value == null) {
-            return DateTimeUtil.formatUtcInstant(DateTimeUtil.nowUtcInstant());
+            return null;
         }
         if (value instanceof Instant instant) {
             return DateTimeUtil.formatUtcInstant(instant);

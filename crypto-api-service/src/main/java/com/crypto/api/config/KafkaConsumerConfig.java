@@ -81,6 +81,8 @@ public class KafkaConsumerConfig {
                 reliableKafkaTemplate,
                 (record, ex) -> new org.apache.kafka.common.TopicPartition(
                         record.topic() + ".DLT", record.partition()));
+        // DLT 未确认写入时不得提交源 offset，否则隔离本身会丢消息。
+        recoverer.setFailIfSendResultIsError(true);
         // 1s 间隔重试 3 次后投递 DLT；常见可重试异常（网络抖动）能被消化
         DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, new FixedBackOff(1_000L, 3L));
         // 反序列化 / NPE 这类不可恢复异常直接 DLT
@@ -95,11 +97,14 @@ public class KafkaConsumerConfig {
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, String> kafkaListenerContainerFactory(
             ConsumerFactory<String, String> consumerFactory,
-            DefaultErrorHandler kafkaErrorHandler) {
+            DefaultErrorHandler kafkaErrorHandler,
+            @Value("${spring.kafka.listener.auto-startup:true}") boolean autoStartup) {
         ConcurrentKafkaListenerContainerFactory<String, String> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(consumerFactory);
         factory.setCommonErrorHandler(kafkaErrorHandler);
+        // 保留默认消费行为；受限环境可显式停止消费，仅验收查询与 Agent 回调链路。
+        factory.setAutoStartup(autoStartup);
         // manual ack：让 @KafkaListener 方法签名内的 Acknowledgment 生效
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
         return factory;

@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import com.crypto.common.utils.DateTimeUtil;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,6 +64,12 @@ public class MonthlyReviewService {
      * @return 生成的报告 Markdown 内容
      */
     public String generateMonthlyReport(Long userId, int year, int month) {
+        if (userId == null || userId <= 0) {
+            throw new IllegalArgumentException("userId must be positive");
+        }
+        if (year < 2000 || year > 2200 || month < 1 || month > 12) {
+            throw new IllegalArgumentException("year/month is out of range");
+        }
         log.info("开始为用户 {} 生成月度认知报告, 周期: {}-{}", userId, year, month);
         
         String yearMonth = String.format("%04d-%02d", year, month);
@@ -128,7 +135,8 @@ public class MonthlyReviewService {
                 map.put("actionType", rs.getString("action_type"));
                 map.put("actionDetail", rs.getString("action_detail"));
                 map.put("featureSnapshot", rs.getString("feature_snapshot"));
-                map.put("createdAt", rs.getTimestamp("created_at").toString());
+                map.put("createdAt", DateTimeUtil.formatUtcInstant(
+                        DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("created_at"))));
                 return map;
             }, userId, yearMonth);
             

@@ -31,7 +31,6 @@ const coreSurfaceFiles = [
   'src/components/layout/GlobalRealtimeBanner.vue',
   'src/features/analysis/components/ModelSignalDriftPanel.vue',
   'src/features/market/MarketWorkspace.vue',
-  'src/features/market/components/MarketRealtimeToolbar.vue',
   'src/features/market/components/MarketSourceCompareCard.vue',
   'src/features/market/components/MarketSummaryStrip.vue',
   'src/features/market/components/MarketKlineChart.vue',
@@ -105,12 +104,18 @@ const copilotChartSources = [
 const realtimeStatusSurfaceFiles = [
   'src/components/layout/LinkHealthIndicator.vue',
   'src/features/alerts/components/AlertsStatsBar.vue',
-  'src/features/arbitrage/ArbitrageWorkbenchWorkspace.vue',
-  'src/features/dq/DqQuarantineWorkbenchWorkspace.vue',
-  'src/features/market/components/MarketRealtimeToolbar.vue'
+  'src/features/dq/DqQuarantineWorkbenchWorkspace.vue'
 ]
 
 describe('design hygiene', () => {
+  it('keeps every native table scroll region keyboard reachable', () => {
+    for (const path of productionSources.filter((file) => file.endsWith('.vue'))) {
+      const tables = readFileSync(path, 'utf8').match(/<el-table(?=[\s>])[^>]*>/g) || []
+      for (const table of tables) {
+        expect(table, path).toContain(':scrollbar-tabindex="0"')
+      }
+    }
+  })
   it('does not attach click handlers or button roles to non-interactive HTML elements', () => {
     const nonInteractiveClickTarget = /<(?:div|span|li|tr)\b[^>]*(?:@click|role=["']button["'])/g
 

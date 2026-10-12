@@ -44,7 +44,10 @@
             @click.stop="$emit('delete', session.sessionId)"
           />
         </div>
-        <div v-if="sessions.length === 0" class="empty-sessions">暂无历史会话</div>
+        <div v-if="dataState?.state === 'error'" class="empty-sessions" role="alert">
+          历史会话加载失败，<button type="button" @click="$emit('retry')">重新加载</button>
+        </div>
+        <div v-else-if="sessions.length === 0" class="empty-sessions">暂无历史会话</div>
       </div>
     </el-scrollbar>
   </div>
@@ -62,10 +65,14 @@ defineProps({
   activeSessionId: {
     type: String,
     default: ''
+  },
+  dataState: {
+    type: Object,
+    default: null
   }
 })
 
-defineEmits(['create', 'select', 'delete'])
+defineEmits(['create', 'select', 'delete', 'retry'])
 
 const formatDateTime = (timestamp) => {
   if (!timestamp) return '—'

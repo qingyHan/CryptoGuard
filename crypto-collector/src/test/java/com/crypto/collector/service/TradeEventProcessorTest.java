@@ -2,6 +2,7 @@ package com.crypto.collector.service;
 
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
+import com.crypto.common.entity.TradeDlqEnvelope;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,14 +22,18 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
@@ -38,12 +43,89 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class TradeEventProcessorTest {
 
+    @Test
+    void fencedEventMustNotPoisonDedupWhenReplayedAfterRecovery() {
+        processor = newProcessor();
+        java.util.concurrent.atomic.AtomicBoolean active = new java.util.concurrent.atomic.AtomicBoolean(false);
+        processor.setLeadershipGate(active::get, () -> "run");
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        processor.process(event(71L));
+        assertEquals(1, processor.getDroppedEventCount());
+        active.set(true);
+        processor.process(event(71L));
+        verify(kafkaTemplate).send(any(org.springframework.messaging.Message.class));
+        assertEquals(0, processor.getIngestDedupHits());
+    }
+
+    @Test
+    void oldConnectionGenerationMustRemainFencedAfterReacquisition() {
+        processor = newProcessor();
+        processor.setLeadershipGate(() -> true, () -> "run", () -> 2L);
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        processor.process(event(72L), 1L);
+        assertEquals(1, processor.getDroppedEventCount());
+        org.mockito.Mockito.verifyNoInteractions(lakehouseArchiveService, kafkaTemplate);
+        processor.process(event(72L), 2L);
+        verify(kafkaTemplate).send(any(org.springframework.messaging.Message.class));
+        assertEquals(0, processor.getIngestDedupHits());
+    }
+
+    @Test
+    void ownershipLostDuringEnrichmentMustNotPoisonDedup() {
+        processor = newProcessor();
+        AtomicInteger checks = new AtomicInteger();
+        processor.setLeadershipGate(() -> checks.getAndIncrement() != 1, () -> "run");
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        processor.process(event(73L));
+        assertEquals(1, processor.getDroppedEventCount());
+        org.mockito.Mockito.verifyNoInteractions(lakehouseArchiveService, kafkaTemplate);
+        processor.process(event(73L));
+        verify(kafkaTemplate).send(any(org.springframework.messaging.Message.class));
+        assertEquals(0, processor.getIngestDedupHits());
+    }
+
+    @Test
+    void queuedEventMustKeepItsOriginalGenerationAndAllowRecoveryReplay() throws Exception {
+        processor = newProcessor();
+        java.util.concurrent.atomic.AtomicLong generation = new java.util.concurrent.atomic.AtomicLong(1);
+        processor.setLeadershipGate(() -> true, () -> "run", generation::get);
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(call -> {
+            if (((TradeEvent) call.getArgument(0)).getTradeId() == 1L) {
+                entered.countDown();
+                assertTrue(release.await(3, TimeUnit.SECONDS));
+            }
+            return null;
+        }).when(lakehouseArchiveService).append(any(TradeEvent.class), anyString());
+        ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 4);
+        processor.init();
+        try {
+            processor.process(event(1L));
+            assertTrue(entered.await(1, TimeUnit.SECONDS));
+            processor.process(event(2L));
+            generation.set(2);
+        } finally {
+            release.countDown();
+        }
+        // 停止会排空队列，确保旧代次事件已经出队并被拒绝，再重送同一 tradeId。
+        verify(kafkaTemplate, timeout(1000)).send(any(org.springframework.messaging.Message.class));
+        processor.shutdown();
+        assertEquals(1, processor.getDroppedEventCount());
+        processor.process(event(2L));
+        verify(kafkaTemplate, org.mockito.Mockito.times(2)).send(any(org.springframework.messaging.Message.class));
+        assertEquals(0, processor.getIngestDedupHits());
+    }
+
     @Mock
     private KafkaTemplate<String, String> kafkaTemplate;
     @Mock
     private StringRedisTemplate redisTemplate;
-    @Mock
-    private SymbolMappingClient symbolMappingClient;
     @Mock
     private LakehouseArchiveService lakehouseArchiveService;
     @Mock
@@ -72,7 +154,7 @@ class TradeEventProcessorTest {
     }
 
     @Test
-    void processShouldDropOldestQueuedEventWhenIngressQueueIsFull() throws Exception {
+    void processShouldApplyBackpressureWithoutDroppingQueuedEvents() throws Exception {
         processor = newProcessor();
         when(kafkaTemplate.send(org.mockito.ArgumentMatchers.<org.springframework.messaging.Message<?>>any()))
                 .thenReturn(CompletableFuture.completedFuture(null));
@@ -82,43 +164,7 @@ class TradeEventProcessorTest {
 
         CountDownLatch firstStarted = new CountDownLatch(1);
         CountDownLatch releaseFirst = new CountDownLatch(1);
-        AtomicInteger archiveCalls = new AtomicInteger();
-        doAnswer(invocation -> {
-            int call = archiveCalls.incrementAndGet();
-            if (call == 1) {
-                firstStarted.countDown();
-                assertTrue(releaseFirst.await(1, TimeUnit.SECONDS));
-            }
-            return null;
-        }).when(lakehouseArchiveService).append(any(TradeEvent.class), anyString());
-
-        processor.init();
-        processor.process(event(1L));
-        assertTrue(firstStarted.await(1, TimeUnit.SECONDS));
-
-        processor.process(event(2L));
-        processor.process(event(3L));
-
-        assertEquals(1L, processor.getDroppedEventCount());
-
-        releaseFirst.countDown();
-        verify(kafkaTemplate, timeout(1000).times(2))
-                .send(any(org.springframework.messaging.Message.class));
-    }
-
-    @Test
-    void processShouldCoalesceQueuedHotKeyEventsWhenPressureModeActive() throws Exception {
-        processor = newProcessor();
-        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
-                .thenReturn(CompletableFuture.completedFuture(null));
-
-        ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 1);
-        ReflectionTestUtils.setField(processor, "ingressPressureThresholdRatio", 0.0d);
-        ReflectionTestUtils.setField(processor, "ingressHotKeyMinSpacingMsUnderPressure", 0L);
-
-        CountDownLatch firstStarted = new CountDownLatch(1);
-        CountDownLatch releaseFirst = new CountDownLatch(1);
-        CountDownLatch archivedTwoEvents = new CountDownLatch(2);
+        CountDownLatch archivedThreeEvents = new CountDownLatch(3);
         List<Long> archivedTradeIds = Collections.synchronizedList(new ArrayList<>());
         AtomicInteger archiveCalls = new AtomicInteger();
         doAnswer(invocation -> {
@@ -129,7 +175,7 @@ class TradeEventProcessorTest {
                 assertTrue(releaseFirst.await(1, TimeUnit.SECONDS));
             }
             archivedTradeIds.add(tradeEvent.getTradeId());
-            archivedTwoEvents.countDown();
+            archivedThreeEvents.countDown();
             return null;
         }).when(lakehouseArchiveService).append(any(TradeEvent.class), anyString());
 
@@ -138,51 +184,50 @@ class TradeEventProcessorTest {
         assertTrue(firstStarted.await(1, TimeUnit.SECONDS));
 
         processor.process(event(2L));
-        processor.process(event(3L));
-
-        assertEquals(1L, processor.getCoalescedEventCount());
+        CompletableFuture<Void> thirdEnqueue = CompletableFuture.runAsync(() -> processor.process(event(3L)));
+        assertThrows(TimeoutException.class, () -> thirdEnqueue.get(100, TimeUnit.MILLISECONDS));
         assertEquals(0L, processor.getDroppedEventCount());
 
         releaseFirst.countDown();
-        assertTrue(archivedTwoEvents.await(1, TimeUnit.SECONDS));
-        verify(kafkaTemplate, timeout(1000).times(2))
+        thirdEnqueue.get(1, TimeUnit.SECONDS);
+        assertTrue(archivedThreeEvents.await(1, TimeUnit.SECONDS));
+        verify(kafkaTemplate, timeout(1000).times(3))
                 .send(any(org.springframework.messaging.Message.class));
-        assertEquals(List.of(1L, 3L), archivedTradeIds);
+        assertEquals(0L, processor.getCoalescedEventCount());
+        assertEquals(List.of(1L, 2L, 3L), archivedTradeIds);
     }
 
     @Test
-    void processShouldThrottleHotKeyWhenPressureSpacingIsViolated() {
+    void processShouldNotThrottleHotKeyWhenIngressIsUnderPressure() {
         processor = newProcessor();
         when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 4);
         ReflectionTestUtils.setField(processor, "ingressPressureThresholdRatio", 0.0d);
-        ReflectionTestUtils.setField(processor, "ingressHotKeyMinSpacingMsUnderPressure", 60_000L);
 
         processor.init();
         processor.process(event(1L));
         processor.process(event(2L));
 
-        assertEquals(1L, processor.getThrottledEventCount());
-        verify(kafkaTemplate, timeout(1000).times(1))
+        assertEquals(0L, processor.getThrottledEventCount());
+        verify(kafkaTemplate, timeout(1000).times(2))
                 .send(org.mockito.ArgumentMatchers.<org.springframework.messaging.Message<?>>any());
 
         List<Map<String, Object>> hotKeys = processor.getIngressHotKeySnapshot(1);
         assertEquals(1, hotKeys.size());
         assertEquals("okx|BTC-USDT", hotKeys.get(0).get("key"));
-        assertEquals(1L, ((Number) hotKeys.get(0).get("throttled")).longValue());
+        assertEquals(0L, ((Number) hotKeys.get(0).get("throttled")).longValue());
     }
 
     @Test
-    void processShouldNotThrottleHotKeyWindowWhileIngressIsNotUnderPressure() {
+    void processShouldAcceptHotKeyWithoutRateLimit() {
         processor = newProcessor();
         when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 16);
         ReflectionTestUtils.setField(processor, "ingressPressureThresholdRatio", 1.0d);
-        ReflectionTestUtils.setField(processor, "ingressHotKeyMaxEventsPerWindow", 1);
 
         processor.init();
         processor.process(event(1L));
@@ -192,26 +237,6 @@ class TradeEventProcessorTest {
                 .send(org.mockito.ArgumentMatchers.<org.springframework.messaging.Message<?>>any());
         assertEquals(0L, processor.getThrottledEventCount());
         assertEquals(0L, processor.getDroppedEventCount());
-    }
-
-    @Test
-    void processShouldThrottleHotKeyWindowWhenIngressIsUnderPressure() {
-        processor = newProcessor();
-        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
-                .thenReturn(CompletableFuture.completedFuture(null));
-
-        ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 4);
-        ReflectionTestUtils.setField(processor, "ingressPressureThresholdRatio", 0.0d);
-        ReflectionTestUtils.setField(processor, "ingressHotKeyMaxEventsPerWindow", 1);
-        ReflectionTestUtils.setField(processor, "ingressHotKeyMinSpacingMsUnderPressure", 0L);
-
-        processor.init();
-        processor.process(event(1L));
-        processor.process(event(2L));
-
-        assertEquals(1L, processor.getThrottledEventCount());
-        verify(kafkaTemplate, timeout(1000).times(1))
-                .send(org.mockito.ArgumentMatchers.<org.springframework.messaging.Message<?>>any());
     }
 
     @Test
@@ -240,11 +265,60 @@ class TradeEventProcessorTest {
                 eq("market:dq:okx:BTC-USDT"), eq("0.95"), eq(2L), eq(TimeUnit.MINUTES));
     }
 
+    @Test
+    void kafkaSendFailureShouldWriteReplayableDlqEnvelope() throws Exception {
+        processor = newProcessor();
+        ReflectionTestUtils.setField(processor, "kafkaDlqTopic", "crypto-trades-dlq");
+        when(kafkaTemplate.send(eq("crypto-trades-dlq"), eq("BTC-USDT"), anyString()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        TradeEvent event = event(7L);
+        event.setEventId("event-7");
+        String payload = JsonUtil.toJson(event);
+
+        ReflectionTestUtils.invokeMethod(
+                processor,
+                "handleKafkaSendFailure",
+                event,
+                payload,
+                new IllegalStateException("broker unavailable"));
+
+        verify(lakehouseArchiveService).persistDurableRecovery(
+                eq("kafka_send_failure"), anyLong(), any(TradeDlqEnvelope.class));
+        ArgumentCaptor<String> envelopeCaptor = ArgumentCaptor.forClass(String.class);
+        verify(kafkaTemplate).send(eq("crypto-trades-dlq"), eq("BTC-USDT"), envelopeCaptor.capture());
+        TradeDlqEnvelope envelope = JsonUtil.fromJsonOrThrow(envelopeCaptor.getValue(), TradeDlqEnvelope.class);
+        assertEquals(TradeDlqEnvelope.SCHEMA_ID, envelope.getSchemaVersion());
+        assertEquals("crypto-trades", envelope.getOriginalTopic());
+        assertEquals("event-7", envelope.getEventId());
+        assertEquals(payload, envelope.getPayload());
+        assertEquals(0, envelope.getReplayAttempts());
+        assertTrue(envelope.isReplayable("crypto-trades"));
+    }
+
+    @Test
+    void kafkaDlqAttemptContinuesWhenLocalRecoveryFails() throws Exception {
+        processor = newProcessor();
+        ReflectionTestUtils.setField(processor, "kafkaDlqTopic", "crypto-trades-dlq");
+        doThrow(new java.io.IOException("disk unavailable"))
+                .when(lakehouseArchiveService)
+                .persistDurableRecovery(eq("kafka_send_failure"), anyLong(), any(TradeDlqEnvelope.class));
+        when(kafkaTemplate.send(eq("crypto-trades-dlq"), eq("BTC-USDT"), anyString()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        ReflectionTestUtils.invokeMethod(
+                processor,
+                "handleKafkaSendFailure",
+                event(8L),
+                "{\"eventId\":\"event-8\"}",
+                new IllegalStateException("broker unavailable"));
+
+        verify(kafkaTemplate).send(eq("crypto-trades-dlq"), eq("BTC-USDT"), anyString());
+    }
+
     private TradeEventProcessor newProcessor() {
         TradeEventProcessor tradeEventProcessor = new TradeEventProcessor(
                 kafkaTemplate,
                 redisTemplate,
-                symbolMappingClient,
                 lakehouseArchiveService,
                 lakehouseParquetArchiveService,
                 tradeEventEnricher);
@@ -252,14 +326,10 @@ class TradeEventProcessorTest {
         ValueOperations<String, String> valueOperations = mock();
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
-        ReflectionTestUtils.setField(tradeEventProcessor, "ingressDropLogIntervalMs", 1L);
         ReflectionTestUtils.setField(tradeEventProcessor, "redisErrorLogIntervalMs", 30_000L);
         ReflectionTestUtils.setField(tradeEventProcessor, "ingressPressureThresholdRatio", 0.95d);
         ReflectionTestUtils.setField(tradeEventProcessor, "ingressHotKeyWindowMs", 60_000L);
-        ReflectionTestUtils.setField(tradeEventProcessor, "ingressHotKeyMaxEventsPerWindow", 10_000);
-        ReflectionTestUtils.setField(tradeEventProcessor, "ingressHotKeyMinSpacingMsUnderPressure", 0L);
         ReflectionTestUtils.setField(tradeEventProcessor, "ingressHotKeyStateTtlMs", 60_000L);
-        ReflectionTestUtils.setField(tradeEventProcessor, "ingressHotKeyLogIntervalMs", 1L);
         return tradeEventProcessor;
     }
 

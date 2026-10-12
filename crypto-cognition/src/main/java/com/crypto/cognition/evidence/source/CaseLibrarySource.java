@@ -19,6 +19,7 @@ public interface CaseLibrarySource {
      * @param trigger 触发事件
      * @param k       召回的最大案例数量
      * @return 历史相似案例结构列表，若无匹配数据则返回空列表
+     * @throws IllegalStateException 来源关闭或不可用；调用方不得将其解释成零匹配
      */
     List<Map<String, Object>> recallTop(MarketEvent trigger, int k);
 }

@@ -29,7 +29,7 @@ describe('SymbolSelector', () => {
     devLog.devWarn.mockReset()
   })
 
-  it('loads user preferred symbols and moves an unavailable selection to the first preferred symbol', async () => {
+  it('loads preferences without replacing an explicit selection outside the watchlist', async () => {
     preferenceApi.getUserSymbolPreferences.mockResolvedValue({
       selectedSymbols: ['SOL-USDT', 'ETH-USDT']
     })
@@ -45,9 +45,43 @@ describe('SymbolSelector', () => {
 
     expect(wrapper.text()).toContain('SOL/USDT')
     expect(wrapper.text()).toContain('ETH/USDT')
-    expect(wrapper.text()).not.toContain('BTC/USDT')
-    expect(wrapper.emitted('update:modelValue')).toEqual([['SOL-USDT']])
+    expect(wrapper.text()).toContain('BTC/USDT')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     expect(wrapper.emitted('symbols-loaded')).toEqual([[['SOL-USDT', 'ETH-USDT']]])
+  })
+
+  it('preserves the all-symbols filter when preferences arrive asynchronously', async () => {
+    preferenceApi.getUserSymbolPreferences.mockResolvedValue({ selectedSymbols: ['SOL-USDT'] })
+    const wrapper = shallowMount(SymbolSelector, {
+      props: { modelValue: '', clearable: true },
+      global: { stubs }
+    })
+    await flushPromises()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+  })
+
+  it('initializes only an empty required selection from preferences', async () => {
+    preferenceApi.getUserSymbolPreferences.mockResolvedValue({ selectedSymbols: ['SOL-USDT'] })
+    const wrapper = shallowMount(SymbolSelector, {
+      props: { modelValue: '' },
+      global: { stubs }
+    })
+    await flushPromises()
+    expect(wrapper.emitted('update:modelValue')).toEqual([['SOL-USDT']])
+  })
+
+  it('preserves the explicit all-symbols strategy option without duplicating it', async () => {
+    preferenceApi.getUserSymbolPreferences.mockResolvedValue({ selectedSymbols: ['SOL-USDT'] })
+    const wrapper = shallowMount(SymbolSelector, {
+      props: { modelValue: '*', prependOptions: [{ label: '全部交易对', value: '*' }] },
+      global: { stubs }
+    })
+    await flushPromises()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(wrapper.findAll('span').map((option) => option.text())).toEqual([
+      '全部交易对',
+      'SOL/USDT'
+    ])
   })
 
   it('keeps default symbols and reports a dev warning when preference loading fails', async () => {

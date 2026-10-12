@@ -57,6 +57,7 @@ public class HistoryBackfillJob {
     private static final int SLOW_EMA_PERIOD = 26;
     private static final int TREND_EMA_PERIOD = 20;
     private static final int BATCH_SIZE = 5000;
+    private static final int MAX_BUFFERED_ROWS = 50_000;
     private static final BigDecimal TREND_UPPER_RATIO = new BigDecimal("1.0010");
     private static final BigDecimal TREND_LOWER_RATIO = new BigDecimal("0.9990");
     static final String INSERT_DWS_SQL =
@@ -71,6 +72,7 @@ public class HistoryBackfillJob {
 
         String clickhouseUrl = params.get("clickhouse.url",
                 System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC"));
+        String clickhouseUser = resolveClickHouseUser(params);
         String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
         int backfillDays = params.getInt("backfill.days", 30);
         String symbol = params.get("backfill.symbol", ""); // empty = all symbols
@@ -89,6 +91,7 @@ public class HistoryBackfillJob {
         String query = buildOdsQuery(symbol, backfillDays);
         ClickHouseJdbcInputFormat inputFormat = ClickHouseJdbcInputFormat.builder()
                 .url(clickhouseUrl)
+                .user(clickhouseUser)
                 .password(clickhousePassword)
                 .query(query)
                 .fetchSize(BATCH_SIZE)
@@ -99,25 +102,34 @@ public class HistoryBackfillJob {
 
         // ── Step 2: Process & write to DWS/ADS via JDBC batch inserts ──
         odsStream.keyBy(row -> normalizeSymbol((String) row.getField(0)))
-                .process(new BackfillProcessFunction(clickhouseUrl, clickhousePassword))
+                .process(new BackfillProcessFunction(clickhouseUrl, clickhouseUser, clickhousePassword))
                 .name("Backfill DWS/ADS Writer");
 
         env.execute("History Backfill Job (days=" + backfillDays + ")");
     }
 
-    private static String buildOdsQuery(String symbol, int days) {
+    static String buildOdsQuery(String symbol, int days) {
         String cutoff = DateTimeUtil.nowUtc()
                 .minusDays(Math.max(0, days))
                 .format(CLICKHOUSE_DT_FORMATTER);
         StringBuilder sb = new StringBuilder();
-        sb.append("SELECT symbol, `interval`, open_time, close_time, open, high, low, close, volume, quote_volume ");
+        sb.append("SELECT symbol, `interval`, open_time, close_time, open, high, low, close, volume, quote_volume, trades ");
         sb.append("FROM kline_data ");
-        sb.append("WHERE close_time >= toDateTime('").append(cutoff).append("') ");
-        if (symbol != null && !symbol.isEmpty()) {
-            sb.append("AND symbol = '").append(symbol.replace("'", "")).append("' ");
+        sb.append("WHERE `interval` = '1m' ");
+        sb.append("AND close_time >= toDateTime('").append(cutoff).append("') ");
+        if (symbol != null && !symbol.isBlank()) {
+            String normalized = normalizeSymbol(symbol);
+            if (!isSafeSymbolLiteral(normalized)) {
+                throw new IllegalArgumentException("backfill.symbol is invalid");
+            }
+            sb.append("AND symbol = '").append(normalized).append("' ");
         }
         sb.append("ORDER BY symbol, close_time ASC");
         return sb.toString();
+    }
+
+    private static boolean isSafeSymbolLiteral(String symbol) {
+        return symbol != null && symbol.matches("[A-Z0-9]+-[A-Z0-9]+");
     }
 
     /**
@@ -128,12 +140,15 @@ public class HistoryBackfillJob {
             extends org.apache.flink.streaming.api.functions.KeyedProcessFunction<String, Row, String> {
 
         private final String clickhouseUrl;
+        private final String clickhouseUser;
         private final String clickhousePassword;
         private transient java.util.Map<String, List<Row>> buffersBySymbol;
         private transient MonotonicRowVersionGenerator versionGenerator;
+        private transient int bufferedRows;
 
-        BackfillProcessFunction(String clickhouseUrl, String clickhousePassword) {
+        BackfillProcessFunction(String clickhouseUrl, String clickhouseUser, String clickhousePassword) {
             this.clickhouseUrl = clickhouseUrl;
+            this.clickhouseUser = clickhouseUser;
             this.clickhousePassword = clickhousePassword;
         }
 
@@ -142,6 +157,7 @@ public class HistoryBackfillJob {
             buffersBySymbol = new java.util.HashMap<>();
             versionGenerator = new MonotonicRowVersionGenerator(
                     getRuntimeContext().getTaskInfo().getIndexOfThisSubtask());
+            bufferedRows = 0;
         }
 
         @Override
@@ -151,8 +167,16 @@ public class HistoryBackfillJob {
             String bufferKey = normalizeSymbol((String) row.getField(0));
             List<Row> symbolRows = buffersBySymbol.computeIfAbsent(bufferKey, key -> new ArrayList<>());
             symbolRows.add(row);
+            bufferedRows++;
             if (symbolRows.size() >= BATCH_SIZE) {
                 flush(bufferKey, symbolRows, out);
+            } else if (bufferedRows >= MAX_BUFFERED_ROWS) {
+                var largest = buffersBySymbol.entrySet().stream()
+                        .max(java.util.Comparator.comparingInt(entry -> entry.getValue().size()))
+                        .orElse(null);
+                if (largest != null) {
+                    flush(largest.getKey(), largest.getValue(), out);
+                }
             }
         }
 
@@ -172,20 +196,23 @@ public class HistoryBackfillJob {
             if (rows == null || rows.isEmpty()) {
                 return;
             }
+            int flushedRows = rows.size();
             rows.sort(java.util.Comparator.comparing(
                     row -> (Timestamp) row.getField(2),
                     java.util.Comparator.nullsLast(Timestamp::compareTo)));
 
-            try (Connection conn = ClickHouseJdbcUtils.openConnection(clickhouseUrl, "default", clickhousePassword)) {
+            try (Connection conn = ClickHouseJdbcUtils.openConnection(
+                    clickhouseUrl, clickhouseUser, clickhousePassword)) {
                 writeDws(conn, rows);
                 writeAds(conn, rows);
-                String msg = "Backfilled " + rows.size() + " rows for " + bufferKey;
+                String msg = "Backfilled " + flushedRows + " rows for " + bufferKey;
                 log.info(msg);
                 if (out != null) {
                     out.collect(msg);
                 }
             }
             rows.clear();
+            bufferedRows = Math.max(0, bufferedRows - flushedRows);
         }
 
         private void writeDws(Connection conn, List<Row> rows) throws Exception {
@@ -206,7 +233,8 @@ public class HistoryBackfillJob {
                     ps.setObject(8, insert.volume());
                     ps.setObject(9, insert.quoteVolume());
                     ps.setInt(10, insert.trades());
-                    ps.setLong(11, versionGenerator.nextVersion());
+                    // 回填版本锚定到业务 openTime，不能因回填执行较晚而覆盖实时修正。
+                    ps.setLong(11, versionGenerator.nextVersion(insert.openTime().toLocalDateTime()));
                     ps.addBatch();
                 }
                 ps.executeBatch();
@@ -239,6 +267,18 @@ public class HistoryBackfillJob {
                 ps.executeBatch();
             }
         }
+    }
+
+    private static String resolveClickHouseUser(ParameterTool params) {
+        String fromArgs = params == null ? null : params.get("clickhouse.user", null);
+        if (fromArgs != null && !fromArgs.isBlank()) {
+            return fromArgs;
+        }
+        String fromProperty = System.getProperty("clickhouse.user");
+        if (fromProperty != null && !fromProperty.isBlank()) {
+            return fromProperty;
+        }
+        return System.getenv().getOrDefault("CLICKHOUSE_USER", "default");
     }
 
     record DwsKlineInsert(
@@ -283,7 +323,8 @@ public class HistoryBackfillJob {
                 (BigDecimal) row.getField(7),
                 sanitizeNonNegative((BigDecimal) row.getField(8), 8),
                 sanitizeNonNegative((BigDecimal) row.getField(9), 8),
-                0);
+                row.getArity() > 10 && row.getField(10) != null
+                        ? Math.max(0, ((Number) row.getField(10)).intValue()) : 0);
     }
 
     static AdsFeatureInsert toAdsInsert(Row row, List<BigDecimal> closes) {

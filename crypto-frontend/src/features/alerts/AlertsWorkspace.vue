@@ -1,28 +1,27 @@
 <template>
-  <!--
-    迁移到 PageShell：
-      - title/eyebrow/description 来自 router meta
-      - AlertsStatsBar 作为 #meta 槽出现在标题下方
-      - 通知路由面板、表格、详情与 Why 抽屉都在主体内
-  -->
-  <PageShell>
+  <PageShell
+    :data-state="alertDataState.state"
+    :aria-busy="alertDataState.state === DATA_STATES.LOADING"
+  >
     <template #actions>
-      <el-button
-        type="primary"
-        class="alerts-copilot-action"
-        :icon="ChatDotRound"
-        @click="handleOpenChat"
-      >
-        智能协同大脑
-      </el-button>
+      <CopilotLaunchButton
+        :context="{
+          kind: 'GENERAL',
+          symbol: submittedQuery.symbol || 'BTC-USDT',
+          sourceRoute: '/alerts',
+          label: '来自预警管理'
+        }"
+      />
     </template>
 
     <template #meta>
       <AlertsStatsBar
+        v-if="!loading && !loadError"
         :ws-connected="wsConnected"
         :ws-reconnecting="wsReconnecting"
         :fallback-available="!loadError"
         :pagination="pagination"
+        :page-count="alertList.length"
         :unread-count="unreadCount"
         :today-alerts="todayAlerts"
         :lifecycle-counts="lifecycleCounts"
@@ -33,15 +32,20 @@
 
     <AlertNotificationRoutingPanel
       :data="notificationOverview"
+      :data-state="notificationDataState"
+      @reload="loadNotificationOverview"
       @read="markNotificationRead"
       @retry="retryNotificationFailures"
     />
 
     <AlertsManagementCard
       :query-form="queryForm"
+      :submitted-query="submittedQuery"
+      :has-pending-filters="hasPendingFilters"
       :selected-alerts="selectedAlerts"
       :loading="loading"
       :load-error="loadError"
+      :data-state="alertDataState"
       :alert-list="alertList"
       :pagination="pagination"
       :has-active-filters="hasActiveFilters"
@@ -50,6 +54,7 @@
       @clean-expired="cleanExpired"
       @load-alerts="loadAlerts"
       @query="handleQuery"
+      @clear-filter="clearSubmittedFilter"
       @reset-query="resetQuery"
       @size-change="handleSizeChange"
       @page-change="handlePageChange"
@@ -76,6 +81,11 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { parseDateTime } from '@/utils/datetime'
+import {
+  unwrapNotificationResponse,
+  isNotificationPermissionError
+} from '@/utils/notificationResponse'
 import {
   getAlerts,
   markAlertAsRead,
@@ -89,7 +99,6 @@ import {
   retryFailedAlertNotifications
 } from '@/api/alert'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ChatDotRound } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores'
 import { onWebSocketEvent, offWebSocketEvent } from '@/utils/websocket'
@@ -100,8 +109,10 @@ import AlertsDetailDialog from './components/AlertsDetailDialog.vue'
 import AlertsManagementCard from './components/AlertsManagementCard.vue'
 import AlertsStatsBar from './components/AlertsStatsBar.vue'
 import { WhyDrawer } from '@/features/copilot'
+import CopilotLaunchButton from '@/features/copilot/components/CopilotLaunchButton.vue'
 import { COPILOT_CONTEXT_KIND, copilotContextToQuery } from '@/features/copilot/copilotContext'
 import { useCopilotLaunchStore } from '@/features/copilot/stores/copilotLaunch'
+import { DATA_STATES, createDataState } from '@/utils/dataState'
 
 const appStore = useAppStore()
 const router = useRouter()
@@ -116,11 +127,30 @@ const queryForm = reactive({
   isRead: '',
   lifecycleStatus: ''
 })
+// 表单是草稿；刷新、翻页和操作后的重载仅使用已提交条件。
+const submittedQuery = reactive({ ...queryForm })
+const hasPendingFilters = computed(() =>
+  Object.keys(submittedQuery).some((key) => queryForm[key] !== submittedQuery[key])
+)
 
 const alertList = ref([])
 const selectedAlerts = ref([])
 const loading = ref(false)
 const loadError = ref('')
+let alertRequestId = 0
+const alertDataState = computed(() =>
+  createDataState({
+    state: loading.value
+      ? DATA_STATES.LOADING
+      : loadError.value
+        ? DATA_STATES.ERROR
+        : alertList.value.length
+          ? DATA_STATES.SUCCESS
+          : DATA_STATES.EMPTY,
+    data: alertList.value,
+    retryable: Boolean(loadError.value)
+  })
+)
 
 const pagination = reactive({
   page: 1,
@@ -148,6 +178,27 @@ const notificationOverview = ref({
   summary: {},
   deliveries: []
 })
+const notificationLoadError = ref('')
+const notificationPermissionDenied = ref(false)
+const notificationLoading = ref(false)
+const notificationHasSnapshot = ref(false)
+let notificationRequestId = 0
+const notificationDataState = computed(() =>
+  createDataState({
+    state: notificationPermissionDenied.value
+      ? DATA_STATES.PERMISSION_DENIED
+      : notificationLoading.value
+        ? DATA_STATES.LOADING
+        : notificationLoadError.value
+          ? notificationHasSnapshot.value
+            ? DATA_STATES.DEGRADED
+            : DATA_STATES.ERROR
+          : DATA_STATES.SUCCESS,
+    data: notificationPermissionDenied.value ? null : notificationOverview.value,
+    errorCode: notificationLoadError.value ? 'alert_notification_overview_unavailable' : null,
+    retryable: !notificationPermissionDenied.value && Boolean(notificationLoadError.value)
+  })
+)
 
 const detailDialogVisible = ref(false)
 const currentAlert = ref(null)
@@ -165,15 +216,6 @@ const openCopilot = (context) => {
   return router.push({
     name: 'Copilot',
     query: copilotContextToQuery(preparedContext)
-  })
-}
-
-const handleOpenChat = () => {
-  return openCopilot({
-    kind: COPILOT_CONTEXT_KIND.GENERAL,
-    symbol: queryForm.symbol || 'BTC-USDT',
-    sourceRoute: '/alerts',
-    label: '从预警管理进入全局研判'
   })
 }
 
@@ -195,7 +237,7 @@ const handleContinueFromWhy = (context) => {
     kind: COPILOT_CONTEXT_KIND.ALERT,
     symbol: context.symbol || 'BTC-USDT',
     alertId: context.alertId || '',
-    evidenceNodeIds: context.evidenceNodeIds || [],
+    evidenceNodeIds: Array.isArray(context.evidenceNodeIds) ? context.evidenceNodeIds : [],
     sourceRoute: '/alerts',
     label: context.contextLabel || '来自智能追因',
     initialMessage: context.message || ''
@@ -209,8 +251,12 @@ const handleWhyDrilldown = (context) => {
   }
 
   const query = { symbol: context.symbol }
-  const timestamp = context.timestamp ? new Date(context.timestamp).getTime() : Number.NaN
-  if (!Number.isNaN(timestamp)) query.at = String(timestamp)
+  const timestamp = parseDateTime(context.timestamp)?.getTime()
+  if (timestamp === undefined) {
+    ElMessage.warning('该证据缺少有效的业务时间，无法定位行情')
+    return
+  }
+  query.at = String(timestamp)
   if (context.alertId) query.alertId = String(context.alertId)
   if (context.nodeId) query.evidenceNodeId = context.nodeId
   if (context.nodeType) query.evidenceNodeType = context.nodeType
@@ -240,22 +286,28 @@ const handleViewChart = (alert) => {
 
 const hasActiveFilters = computed(() => {
   return Boolean(
-    queryForm.symbol ||
-    queryForm.alertType ||
-    queryForm.severity ||
-    queryForm.isRead !== '' ||
-    queryForm.lifecycleStatus
+    submittedQuery.symbol ||
+    submittedQuery.alertType ||
+    submittedQuery.severity ||
+    submittedQuery.isRead !== '' ||
+    submittedQuery.lifecycleStatus
   )
 })
 
 const loadAlerts = async () => {
+  const requestId = ++alertRequestId
   loading.value = true
   loadError.value = ''
+  // 请求边界清除上一页数据和选择，失败时也不能把旧结果归到新条件下。
+  alertList.value = []
+  selectedAlerts.value = []
+  pagination.total = 0
+  updateStats([])
   try {
     const params = {
       current: pagination.page,
       size: pagination.size,
-      ...queryForm,
+      ...submittedQuery,
       orderBy: 'trigger_time',
       orderDirection: 'desc'
     }
@@ -267,17 +319,38 @@ const loadAlerts = async () => {
     })
 
     const res = await getAlerts(params)
-    if (res) {
-      alertList.value = res.records || res?.data?.records || []
-      pagination.total = res.total || res?.data?.total || 0
-      updateStats(alertList.value)
+    if (requestId !== alertRequestId) return
+    const payload = res?.data ?? res
+    const total = Number(payload?.total)
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      !Array.isArray(payload.records) ||
+      !Number.isSafeInteger(total) ||
+      total < 0
+    ) {
+      throw new Error('预警分页响应格式无效')
     }
+    alertList.value = payload.records
+    pagination.total = total
+    updateStats(alertList.value)
   } catch (error) {
+    if (requestId !== alertRequestId) return
     devError('加载预警失败:', error)
+    if (isNotificationPermissionError(error)) {
+      alertList.value = []
+      selectedAlerts.value = []
+      pagination.total = 0
+      updateStats([])
+      currentAlert.value = null
+      currentWhyAlert.value = null
+      detailDialogVisible.value = false
+      whyDrawerVisible.value = false
+    }
     loadError.value = error?.message || '预警数据加载失败，请检查服务状态后重试'
     ElMessage.error('加载预警数据失败')
   } finally {
-    loading.value = false
+    if (requestId === alertRequestId) loading.value = false
   }
 }
 
@@ -286,7 +359,7 @@ const updateStats = (alerts) => {
 
   const today = new Date().setHours(0, 0, 0, 0)
   todayAlerts.value = alerts.filter((a) => {
-    const alertDate = new Date(a.triggerTime).setHours(0, 0, 0, 0)
+    const alertDate = parseDateTime(a.triggerTime)?.setHours(0, 0, 0, 0)
     return alertDate === today
   }).length
 
@@ -304,24 +377,59 @@ const updateStats = (alerts) => {
   )
 }
 
+const revokeNotificationAccess = (error) => {
+  if (!isNotificationPermissionError(error)) return
+  // Invalidate in-flight reads so an older success cannot restore revoked data.
+  notificationRequestId++
+  notificationLoading.value = false
+  notificationPermissionDenied.value = true
+  notificationHasSnapshot.value = false
+  notificationOverview.value = { subscriptions: [], channels: [], summary: {}, deliveries: [] }
+}
+
 const loadNotificationOverview = async () => {
+  const requestId = ++notificationRequestId
+  notificationLoading.value = true
+  notificationLoadError.value = ''
   try {
     const res = await getAlertNotificationOverview(20)
-    notificationOverview.value = res?.data ||
-      res || {
-        subscriptions: [],
-        channels: [],
-        summary: {},
-        deliveries: []
-      }
+    if (requestId !== notificationRequestId) return
+    const snapshot = unwrapNotificationResponse(res)
+    if (
+      !snapshot ||
+      typeof snapshot !== 'object' ||
+      Array.isArray(snapshot) ||
+      !snapshot.summary ||
+      typeof snapshot.summary !== 'object' ||
+      Array.isArray(snapshot.summary)
+    ) {
+      throw new Error('通知路由概览响应格式无效')
+    }
+    notificationOverview.value = snapshot
+    notificationHasSnapshot.value = true
+    notificationPermissionDenied.value = false
   } catch (error) {
+    if (requestId !== notificationRequestId) return
+    revokeNotificationAccess(error)
+    notificationLoadError.value = error?.message || '通知路由概览加载失败'
     devWarn('加载通知路由概览失败:', error)
+  } finally {
+    if (requestId === notificationRequestId) notificationLoading.value = false
   }
 }
 
 const handleQuery = () => {
+  Object.assign(submittedQuery, queryForm)
   pagination.page = 1
-  loadAlerts()
+  return loadAlerts()
+}
+
+const clearSubmittedFilter = (field) => {
+  if (!Object.hasOwn(submittedQuery, field)) return
+  submittedQuery[field] = ''
+  queryForm[field] = ''
+  pagination.page = 1
+  return loadAlerts()
 }
 
 const resetQuery = () => {
@@ -335,6 +443,7 @@ const resetQuery = () => {
 
 const handleSizeChange = (size) => {
   pagination.size = size
+  pagination.page = 1
   loadAlerts()
 }
 
@@ -360,11 +469,13 @@ const markAsRead = async (id) => {
 
 const markNotificationRead = async (id) => {
   try {
-    await markAlertNotificationRead(id)
+    const result = unwrapNotificationResponse(await markAlertNotificationRead(id))
+    if (result !== null) throw new Error('通知已读结果无效')
     ElMessage.success('通知已读')
     loadNotificationOverview()
   } catch (error) {
     devError('通知已读失败:', error)
+    revokeNotificationAccess(error)
     ElMessage.error('通知已读失败')
   }
 }
@@ -372,11 +483,23 @@ const markNotificationRead = async (id) => {
 const retryNotificationFailures = async () => {
   try {
     const res = await retryFailedAlertNotifications(20)
-    const result = res?.data || res || {}
+    const result = unwrapNotificationResponse(res)
+    if (
+      !result ||
+      typeof result !== 'object' ||
+      !Number.isInteger(result.scanned) ||
+      result.scanned < 0 ||
+      !Number.isInteger(result.delivered) ||
+      result.delivered < 0 ||
+      result.delivered > result.scanned
+    ) {
+      throw new Error('通知重试结果无效')
+    }
     ElMessage.success(`已重试 ${result.scanned || 0} 条，成功 ${result.delivered || 0} 条`)
     loadNotificationOverview()
   } catch (error) {
     devError('通知重试失败:', error)
+    revokeNotificationAccess(error)
     ElMessage.error('通知重试失败')
   }
 }
@@ -392,13 +515,26 @@ const handleResolve = async (id) => {
   }
 }
 
+const reportBatchOutcome = (response, requested, action) => {
+  const result = response?.data ?? response
+  if (
+    !Number.isInteger(result?.success) ||
+    result.success < 0 ||
+    result.success > requested ||
+    result.total !== requested
+  )
+    throw new Error('批量预警操作结果无效')
+  const message = `${action} ${result.success}/${requested} 条预警`
+  if (result.success === requested) ElMessage.success(message)
+  else ElMessage.warning(`${message}，部分记录未处理，请刷新确认`)
+}
+
 const markAllRead = async () => {
   if (selectedAlerts.value.length === 0) return
 
   try {
     const ids = selectedAlerts.value.map((a) => a.id)
-    await batchMarkAsRead(ids)
-    ElMessage.success(`成功标记 ${ids.length} 条预警为已读`)
+    reportBatchOutcome(await batchMarkAsRead(ids), ids.length, '标记已读')
     loadAlerts()
   } catch (error) {
     devError('批量标记失败:', error)
@@ -469,8 +605,7 @@ const batchDelete = async () => {
     )
 
     const ids = selectedAlerts.value.map((a) => a.id)
-    await batchDeleteAlerts(ids)
-    ElMessage.success(`成功删除 ${ids.length} 条预警`)
+    reportBatchOutcome(await batchDeleteAlerts(ids), ids.length, '删除')
     loadAlerts()
   } catch (error) {
     if (error !== 'cancel') {
@@ -489,7 +624,11 @@ const cleanExpired = async () => {
     })
 
     const res = await deleteExpiredAlerts(30)
-    ElMessage.success(`成功清理 ${res.deletedCount || 0} 条过期预警`)
+    const result = res?.data ?? res
+    if (!Number.isInteger(result?.deleted) || result.deleted < 0) {
+      throw new Error('清理预警结果无效')
+    }
+    ElMessage.success(`成功清理 ${result.deleted} 条过期预警`)
     loadAlerts()
   } catch (error) {
     if (error !== 'cancel') {
@@ -506,31 +645,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  alertRequestId++
+  notificationRequestId++
   offWebSocketEvent('alertBrief', mergeAlertBrief)
 })
 </script>
-
-<style scoped>
-/* PageShell 已统一处理 padding / 背景 / 间距 */
-.alerts-copilot-action.el-button {
-  margin-top: 34px;
-  background: var(--color-cognition-solid);
-  border-color: var(--color-cognition-solid);
-  color: var(--color-text-inverse);
-  font-weight: var(--font-weight-semibold);
-  box-shadow: var(--shadow-sm);
-}
-
-.alerts-copilot-action.el-button:hover,
-.alerts-copilot-action.el-button:focus-visible {
-  background: color-mix(in srgb, var(--color-cognition) 86%, var(--color-text-primary));
-  border-color: var(--color-cognition-solid);
-  box-shadow: var(--shadow-md);
-}
-
-@media (max-width: 768px) {
-  .alerts-copilot-action.el-button {
-    margin-top: 0;
-  }
-}
-</style>

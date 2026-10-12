@@ -60,7 +60,9 @@ const props = defineProps({
 const score = computed(() => props.sentiment?.score ?? 50)
 const sentimentLabel = computed(() => props.sentiment?.sentiment || '中性')
 const signal = computed(() => props.sentiment?.signal || '等待突破')
-const driverList = computed(() => props.sentiment?.drivers || [])
+const driverList = computed(() =>
+  Array.isArray(props.sentiment?.drivers) ? props.sentiment.drivers : []
+)
 
 // ── 仪表盘环形进度
 const gaugeStyle = computed(() => {

@@ -1,5 +1,7 @@
 package com.crypto.cognition.sandbox;
 
+import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.SymbolUtils;
 import lombok.Builder;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +28,8 @@ import java.util.List;
 @Slf4j
 @Service
 public class CounterfactualReplayService {
+
+    private static final double MAX_IMPACT_PCT = 0.20d;
 
     private final JdbcTemplate clickHouseJdbcTemplate;
 
@@ -69,12 +73,20 @@ public class CounterfactualReplayService {
      * @return 量化回放结果 ReplayResult
      */
     public ReplayResult replay(String symbol, String targetTimeStr, String excludeWhaleTxHash) {
-        log.info("启动反事实 What-If 回放模拟: symbol={}, targetTime={}, excludeHash={}",
-                symbol, targetTimeStr, excludeWhaleTxHash);
+        log.info("启动反事实 What-If 回放模拟: symbol={}, targetTime={}, excludeHashPresent={}, excludeHashLength={}",
+                symbol, targetTimeStr, excludeWhaleTxHash != null && !excludeWhaleTxHash.isBlank(),
+                excludeWhaleTxHash == null ? 0 : excludeWhaleTxHash.length());
 
         try {
+            LocalDateTime targetTime = DateTimeUtil.parseUtcDateTimeFlexible(targetTimeStr);
+            if (targetTime == null) {
+                throw new IllegalArgumentException("targetTime is required");
+            }
             DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-            LocalDateTime targetTime = LocalDateTime.parse(targetTimeStr.replace("T", " ").substring(0, 19), formatter);
+            String canonicalSymbol = SymbolUtils.normalizeSymbol(symbol);
+            if (canonicalSymbol == null || !canonicalSymbol.matches("^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}$")) {
+                throw new IllegalArgumentException("symbol must use BASE-QUOTE format");
+            }
 
             // 1. 确定查询区间：目标时间前后各 30 分钟
             LocalDateTime startTime = targetTime.minusMinutes(30);
@@ -84,45 +96,57 @@ public class CounterfactualReplayService {
             if (excludeWhaleTxHash == null || excludeWhaleTxHash.isBlank()) {
                 throw new IllegalArgumentException("excludeWhaleTxHash is required");
             }
-            String queryTxSql = "SELECT amount_usd FROM dwd_onchain_transfer_norm " +
-                    "WHERE tx_hash = ? AND std_symbol = ? LIMIT 1";
+            String queryTxSql = "SELECT amount_usd FROM dwd_onchain_transfer_norm FINAL " +
+                    "WHERE tx_hash = ? AND std_symbol = ? AND block_time >= ? AND block_time <= ? " +
+                    "ORDER BY block_time DESC, log_index DESC LIMIT 1";
             double excludedVolumeUsd;
             try {
                 List<Double> valList = clickHouseJdbcTemplate.query(
                         queryTxSql,
                         (rs, rowNum) -> rs.getDouble("amount_usd"),
                         excludeWhaleTxHash,
-                        symbol);
-                if (valList.isEmpty() || valList.getFirst() == null || valList.getFirst() <= 0) {
-                    throw new IllegalStateException("excluded transfer evidence not found: " + excludeWhaleTxHash);
+                        canonicalSymbol,
+                        DateTimeUtil.toUtcTimestamp(startTime),
+                        DateTimeUtil.toUtcTimestamp(endTime));
+                if (valList.isEmpty() || valList.getFirst() == null
+                        || !Double.isFinite(valList.getFirst()) || valList.getFirst() <= 0) {
+                    throw new IllegalStateException("excluded transfer evidence not found");
                 }
                 excludedVolumeUsd = valList.getFirst();
-                log.info("找到链上转账观测记录: hash={}, 金额=${}", excludeWhaleTxHash, excludedVolumeUsd);
+                log.info("找到链上转账观测记录: hashLength={}, 金额=${}", excludeWhaleTxHash.length(), excludedVolumeUsd);
             } catch (Exception e) {
-                throw new IllegalStateException("excluded transfer evidence unavailable: " + e.getMessage(), e);
+                throw new IllegalStateException("excluded transfer evidence unavailable", e);
             }
 
             // 3. 从 ClickHouse 查询前后 60 分钟的 1m K线
-            String queryKlineSql = "SELECT open_time, close, volume FROM dws_kline_1m " +
+            String queryKlineSql = "SELECT open_time, close, volume FROM dws_kline_1m FINAL " +
                     "WHERE std_symbol = ? AND open_time >= ? AND open_time <= ? " +
                     "ORDER BY open_time ASC";
 
             List<RawPoint> rawPoints = clickHouseJdbcTemplate.query(queryKlineSql, (rs, rowNum) -> {
                 RawPoint p = new RawPoint();
-                p.setTime(rs.getTimestamp("open_time").toLocalDateTime());
+                p.setTime(DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("open_time")));
                 p.setPrice(rs.getDouble("close"));
                 p.setVolume(rs.getDouble("volume"));
                 return p;
-            }, symbol, Timestamp.valueOf(startTime), Timestamp.valueOf(endTime));
+            }, canonicalSymbol, DateTimeUtil.toUtcTimestamp(startTime), DateTimeUtil.toUtcTimestamp(endTime));
 
+            rawPoints.removeIf(point -> point == null || point.getTime() == null
+                    || !Double.isFinite(point.getPrice()) || point.getPrice() <= 0
+                    || !Double.isFinite(point.getVolume()) || point.getVolume() < 0);
             if (rawPoints.isEmpty()) {
                 throw new IllegalStateException("No dws_kline_1m data found for replay window: symbol="
-                        + symbol + ", start=" + startTime + ", end=" + endTime);
+                        + canonicalSymbol + ", start=" + startTime + ", end=" + endTime);
             }
 
             // 4. 执行反事实建模与价格冲击应用
             // 假设大单对价格的影响系数：每 1000 万美元的净交易产生 0.5% 的瞬间正向价格冲击，且在 30 分钟内呈指数衰减。
-            double maxImpactPct = (excludedVolumeUsd / 10000000.0) * 0.005; // 比如 15M USD 产生 0.75% 价格冲击
+            double modelImpactPct = (excludedVolumeUsd / 10000000.0) * 0.005;
+            if (!Double.isFinite(modelImpactPct) || modelImpactPct < 0) {
+                throw new IllegalStateException("invalid modeled impact");
+            }
+            double maxImpactPct = Math.min(modelImpactPct, MAX_IMPACT_PCT);
+            boolean impactCapped = modelImpactPct > MAX_IMPACT_PCT;
             log.info("反事实剔除冲击建模：预期瞬间冲击比例为 {}%", String.format("%.4f", maxImpactPct * 100));
 
             List<String> timestamps = new ArrayList<>();
@@ -154,10 +178,13 @@ public class CounterfactualReplayService {
             double lastCf = counterfactualPrices.get(counterfactualPrices.size() - 1);
             double finalDiffPct = (lastReal - lastCf) / lastCf * 100;
 
-            List<String> assumptions = List.of(
+            List<String> assumptions = new ArrayList<>(List.of(
                     "positive price impact sensitivity: 0.5% per 10M USD",
                     "impact decay: exp(-0.03 * minutesAfter)",
-                    "observed transfer amount is a scenario input, not causal proof");
+                    "observed transfer amount is a scenario input, not causal proof"));
+            if (impactCapped) {
+                assumptions.add("modeled impact capped at 20% to keep the synthetic scenario bounded");
+            }
             String narrative = String.format("### 反事实敏感性分析（非因果估计）\n\n" +
                             "- **观测输入**：链上哈希 `%.8s...` 的金额为 **$%s**。\n" +
                             "- **模型假设**：每 1000 万美元对应 0.5%% 正向价格冲击，并按 `exp(-0.03 × 分钟)` 衰减。\n" +
@@ -167,8 +194,8 @@ public class CounterfactualReplayService {
                     realRsi.get(realRsi.size() - 1), counterfactualRsi.get(counterfactualRsi.size() - 1));
 
             return ReplayResult.builder()
-                    .symbol(symbol)
-                    .targetTime(targetTimeStr)
+                    .symbol(canonicalSymbol)
+                    .targetTime(DateTimeUtil.formatUtcInstant(targetTime))
                     .excludedTxHash(excludeWhaleTxHash)
                     .excludedVolumeUsd(excludedVolumeUsd)
                     .timestamps(timestamps)
@@ -215,12 +242,15 @@ public class CounterfactualReplayService {
                 avgLoss -= diff;
             }
         }
-        avgGain /= period;
-        avgLoss /= period;
+        int availableDifferences = Math.min(period, prices.size() - 1);
+        if (availableDifferences <= 0) {
+            return rsiList;
+        }
+        avgGain /= availableDifferences;
+        avgLoss /= availableDifferences;
 
         if (period < prices.size()) {
-            double rs = (avgLoss == 0) ? 100 : avgGain / avgLoss;
-            rsiList.add(100.0 - (100.0 / (1.0 + rs)));
+            rsiList.add(rsiValue(avgGain, avgLoss));
         }
 
         // 滑动窗口平滑计算 RSI
@@ -232,10 +262,17 @@ public class CounterfactualReplayService {
             avgGain = (avgGain * (period - 1) + gain) / period;
             avgLoss = (avgLoss * (period - 1) + loss) / period;
 
-            double rs = (avgLoss == 0) ? 100 : avgGain / avgLoss;
-            rsiList.add(100.0 - (100.0 / (1.0 + rs)));
+            rsiList.add(rsiValue(avgGain, avgLoss));
         }
 
         return rsiList;
+    }
+
+    private double rsiValue(double avgGain, double avgLoss) {
+        if (avgLoss == 0.0) {
+            return avgGain == 0.0 ? 50.0 : 100.0;
+        }
+        double rs = avgGain / avgLoss;
+        return 100.0 - (100.0 / (1.0 + rs));
     }
 }

@@ -44,4 +44,17 @@ describe('decisionFeedbackKpi', () => {
     expect(target.totalDecisions).toBe(1)
     expect(target.paperTradingSignalCount).toBe(0)
   })
+
+  it.each([true, false, [], {}, Infinity, NaN, 'not-a-number'])(
+    'rejects non-finite or non-numeric KPI values: %j',
+    (value) => {
+      const target = createDecisionFeedbackKpiState()
+      applyDecisionFeedbackKpiPayload(target, {
+        totalDecisions: value,
+        decisionQualitySourceBreakdown: [{ suggestionCount: value }]
+      })
+      expect(target.totalDecisions).toBe(0)
+      expect(target.decisionQualitySourceBreakdown[0].suggestionCount).toBe(0)
+    }
+  )
 })

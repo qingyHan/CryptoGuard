@@ -3,6 +3,11 @@ import { mount } from '@vue/test-utils'
 import LoadErrorPlaceholder from './LoadErrorPlaceholder.vue'
 
 const stubs = {
+  'el-result': {
+    props: ['title', 'subTitle'],
+    template: '<div>{{ title }} {{ subTitle }}<slot name="extra" /></div>'
+  },
+  'el-alert': { props: ['title'], template: '<div role="alert">{{ title }}</div>' },
   'el-empty': { props: ['description'], template: '<div>{{ description }}<slot /></div>' },
   'el-button': {
     emits: ['click'],
@@ -13,6 +18,35 @@ const stubs = {
 }
 
 describe('LoadErrorPlaceholder', () => {
+  it('preserves source-specific degradation detail supplied by a workspace', () => {
+    const wrapper = mount(LoadErrorPlaceholder, {
+      props: { dataState: { state: 'degraded' }, warningText: '市场价格不可用，其余数据保留' },
+      slots: { default: 'pipeline available' },
+      global: { stubs }
+    })
+    expect(wrapper.get('[role="alert"]').text()).toBe('市场价格不可用，其余数据保留')
+    expect(wrapper.text()).toContain('pipeline available')
+  })
+  it('hides restricted content and retry even when legacy flags disagree', () => {
+    const wrapper = mount(LoadErrorPlaceholder, {
+      props: { loading: true, dataState: { state: 'permission-denied', retryable: true } },
+      slots: { default: 'restricted rows' },
+      global: { stubs }
+    })
+    expect(wrapper.text()).toContain('无权访问此数据')
+    expect(wrapper.text()).not.toContain('restricted rows')
+    expect(wrapper.find('button').exists()).toBe(false)
+  })
+
+  it.each(['stale', 'degraded'])('keeps available content with a visible %s warning', (state) => {
+    const wrapper = mount(LoadErrorPlaceholder, {
+      props: { dataState: { state } },
+      slots: { default: 'available rows' },
+      global: { stubs }
+    })
+    expect(wrapper.text()).toContain('available rows')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+  })
   it('renders an actionable empty state', async () => {
     const wrapper = mount(LoadErrorPlaceholder, {
       props: {

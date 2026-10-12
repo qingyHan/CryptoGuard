@@ -1,4 +1,4 @@
-import dayjs from 'dayjs'
+import { formatMonthDayTime, parseDateTime } from '@/utils/datetime'
 
 export const extractKlines = (payload) => {
   if (Array.isArray(payload)) {
@@ -7,25 +7,65 @@ export const extractKlines = (payload) => {
   return Array.isArray(payload?.klines) ? payload.klines : []
 }
 
-const valueOf = (kline, objectKey, arrayIndex, fallback = 0) =>
-  Number(kline?.[objectKey] ?? kline?.[arrayIndex] ?? fallback)
-const timeOf = (kline) => kline?.openTime ?? kline?.time ?? kline?.[0]
+const valueOf = (kline, objectKey, arrayIndex) => {
+  const raw = Array.isArray(kline) ? kline[arrayIndex] : kline?.[objectKey]
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) return null
+  const number = Number(raw)
+  return Number.isFinite(number) ? number : null
+}
+const timeOf = (kline) => kline?.open_time ?? kline?.openTime ?? kline?.time ?? kline?.[0]
+
+export const qualifyKlines = (payload) => {
+  if (!Array.isArray(payload) && !Array.isArray(payload?.klines)) {
+    return { status: 'invalid', rows: [], missingVolumeCount: 0 }
+  }
+  const rows = []
+  let missingVolumeCount = 0
+  for (const kline of extractKlines(payload)) {
+    const time = parseDateTime(timeOf(kline))?.getTime()
+    const open = valueOf(kline, 'open', 1)
+    const high = valueOf(kline, 'high', 2)
+    const low = valueOf(kline, 'low', 3)
+    const close = valueOf(kline, 'close', 4)
+    const volume = valueOf(kline, 'volume', 5)
+    // 不删除坏行后计算看似完整的窗口，也不以零或当前时间补造证据。
+    if (
+      !Number.isFinite(time) ||
+      time <= 0 ||
+      [open, high, low, close].some((value) => value === null || value <= 0) ||
+      low > Math.min(open, close) ||
+      high < Math.max(open, close) ||
+      (volume !== null && volume < 0)
+    ) {
+      return { status: 'invalid', rows: [], missingVolumeCount: 0 }
+    }
+    if (volume === null) missingVolumeCount++
+    rows.push({ time, open, high, low, close, volume })
+  }
+  // Java 内部接口按时间倒序查询；只对副本排序，不改写历史证据快照。
+  rows.sort((left, right) => left.time - right.time)
+  if (rows.some((row, index) => index > 0 && row.time === rows[index - 1].time)) {
+    return { status: 'invalid', rows: [], missingVolumeCount: 0 }
+  }
+  return { status: rows.length ? 'valid' : 'empty', rows, missingVolumeCount }
+}
 
 export const buildKlineSummary = (payload) => {
-  const list = extractKlines(payload)
+  const { rows: list } = qualifyKlines(payload)
   if (!list || list.length === 0) return null
 
   const first = list[0]
   const last = list[list.length - 1]
   const firstClose = valueOf(first, 'close', 4)
   const lastClose = valueOf(last, 'close', 4)
-  const change = firstClose === 0 ? 0 : ((lastClose - firstClose) / firstClose) * 100
+  const change = ((lastClose - firstClose) / firstClose) * 100
+  if (!Number.isFinite(change)) return null
 
   let high = -Infinity
   let low = Infinity
   list.forEach((kline) => {
-    const h = valueOf(kline, 'high', 2, -Infinity)
-    const l = valueOf(kline, 'low', 3, Infinity)
+    const h = kline.high
+    const l = kline.low
     if (h > high) high = h
     if (l < low) low = l
   })
@@ -39,7 +79,7 @@ export const buildKlineSummary = (payload) => {
 }
 
 export const buildKlineOption = (payload, colors = {}) => {
-  const list = extractKlines(payload)
+  const { rows: list } = qualifyKlines(payload)
   const categoryData = []
   const values = []
   const volumes = []
@@ -52,19 +92,17 @@ export const buildKlineOption = (payload, colors = {}) => {
     const high = valueOf(kline, 'high', 2)
     const volume = valueOf(kline, 'volume', 5)
 
-    categoryData.push(dayjs(time).format('MM-DD HH:mm'))
+    categoryData.push(formatMonthDayTime(time))
     values.push([open, close, low, high])
     volumes.push(volume)
   })
 
-  const midIndex = Math.floor(list.length / 2)
-  const triggerTimeLabel = list[midIndex] ? dayjs(timeOf(list[midIndex])).format('MM-DD HH:mm') : ''
-
   return {
     backgroundColor: 'transparent',
     grid: [
-      { left: '8%', right: '4%', height: '65%', top: '5%' },
-      { left: '8%', right: '4%', top: '75%', height: '18%' }
+      // 价格标签需要固定可读空间；百分比边距在窄停靠栏中会截断整数位。
+      { left: 64, right: 12, height: '65%', top: '5%' },
+      { left: 64, right: 12, top: '75%', height: '18%' }
     ],
     tooltip: {
       trigger: 'axis',
@@ -114,28 +152,7 @@ export const buildKlineOption = (payload, colors = {}) => {
           color0: colors['color-down'],
           borderColor: colors['color-up'],
           borderColor0: colors['color-down']
-        },
-        markLine: triggerTimeLabel
-          ? {
-              symbol: ['none', 'none'],
-              data: [
-                {
-                  xAxis: triggerTimeLabel,
-                  lineStyle: { color: colors['color-cognition'], type: 'dashed', width: 1.5 },
-                  label: {
-                    show: true,
-                    position: 'end',
-                    formatter: '预警点位',
-                    color: colors['color-cognition'],
-                    fontSize: 10,
-                    backgroundColor: colors['color-bg-elevated'],
-                    padding: [2, 4],
-                    borderRadius: 4
-                  }
-                }
-              ]
-            }
-          : undefined
+        }
       },
       {
         name: '成交量',

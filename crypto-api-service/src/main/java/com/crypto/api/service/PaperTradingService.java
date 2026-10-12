@@ -14,6 +14,7 @@ import com.crypto.api.service.support.PaperTradingSnapshot;
 import com.crypto.common.utils.DateTimeUtil;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -83,15 +84,17 @@ public class PaperTradingService {
         return snapshot;
     }
 
+    @Transactional
     public PaperTradingSnapshot onBar(String accountId, PaperTradingBarRequest request) {
-        PaperTradingEngine engine = persistenceService.loadEngine(accountId);
+        PaperTradingEngine engine = persistenceService.loadEngineForUpdate(accountId);
         PaperTradingSnapshot snapshot = engine.onBar(request);
         persistenceService.saveSnapshot(snapshot);
         return snapshot;
     }
 
+    @Transactional
     public PaperTradingSnapshot feedRealtime(String accountId, PaperTradingRealtimeFeedRequest request) {
-        PaperTradingEngine engine = persistenceService.loadEngine(accountId);
+        PaperTradingEngine engine = persistenceService.loadEngineForUpdate(accountId);
         String interval = resolveInterval(request, engine);
         PaperTradingBarRequest bar = realtimeFeedSource.latestBar(
                 engine.getSymbol(), interval, request, engine.getStrategyType());

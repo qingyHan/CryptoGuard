@@ -5,12 +5,16 @@ import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.service.DqDiagnosisService;
+import com.crypto.api.dto.cognition.DqDiagnoseRequest;
+import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.OrderbookSource;
+import com.crypto.cognition.evidence.source.ModelPredictionSource;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
@@ -19,6 +23,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -53,6 +58,8 @@ public class InternalDataController {
     private final LatencyMonitorService latencyMonitorService;
     private final SourceHealthEvidenceService sourceHealthEvidenceService;
     private final OrderbookSource orderbookSource;
+    private final DqDiagnosisService dqDiagnosisService;
+    private final ModelPredictionSource modelPredictionSource;
 
     // X-Internal-Token 鉴权已统一移交 InternalApiAuthInterceptor。
     // （集中拦截 /api/internal/**，常量时间比较，fail-closed），本类不再逐方法手写校验。
@@ -66,7 +73,9 @@ public class InternalDataController {
             DataFlowMonitorService dataFlowMonitorService,
             LatencyMonitorService latencyMonitorService,
             SourceHealthEvidenceService sourceHealthEvidenceService,
-            OrderbookSource orderbookSource) {
+            OrderbookSource orderbookSource,
+            DqDiagnosisService dqDiagnosisService,
+            ModelPredictionSource modelPredictionSource) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.clickHouseRepository = clickHouseRepository;
         this.pgJdbcTemplate = pgJdbcTemplate;
@@ -77,6 +86,14 @@ public class InternalDataController {
         this.latencyMonitorService = latencyMonitorService;
         this.sourceHealthEvidenceService = sourceHealthEvidenceService;
         this.orderbookSource = orderbookSource;
+        this.dqDiagnosisService = dqDiagnosisService;
+        this.modelPredictionSource = modelPredictionSource;
+    }
+
+    /** Flink DQ 作业使用内部令牌调用，避免伪造最终用户 JWT。 */
+    @PostMapping("/dq/diagnose")
+    public DqDiagnoseResponse diagnoseDq(@Valid @RequestBody DqDiagnoseRequest request) {
+        return dqDiagnosisService.diagnose(request);
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -113,7 +130,8 @@ public class InternalDataController {
                     symbol, tf, startTime, endTime, Math.max(1, Math.min(limit, 5000))).stream()
                     .map(InternalDataController::toKlineRow)
                     .toList();
-            return Map.of("klines", rows, "count", rows.size());
+            return Map.of("klines", rows, "count", rows.size(),
+                    "source", "canonical-kline", "provenance", "DERIVED");
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/kline failed: reason={}", failureReason(e));
@@ -158,8 +176,16 @@ public class InternalDataController {
             if (end != null && !end.isBlank()) q.le(AlertRecordPO::getTriggerTime, parseTs(end));
             q.orderByDesc(AlertRecordPO::getTriggerTime);
             q.last("LIMIT " + Math.max(1, Math.min(limit, 500)));
+            // Sidecar 只允许读取当前主体可见的告警；内部 token 本身不代表最终用户授权。
+            Long tenantId = com.crypto.api.security.CurrentUserContext.tenantIdOrDefault();
+            q.eq(AlertRecordPO::getTenantId, tenantId);
+            if (!com.crypto.api.security.CurrentUserContext.isAdmin()) {
+                Long userId = com.crypto.api.security.CurrentUserContext.userIdOrNull();
+                q.and(scope -> scope.isNull(AlertRecordPO::getUserId).or().eq(AlertRecordPO::getUserId, userId));
+            }
             List<AlertRecordPO> rows = alertRecordMapper.selectList(q);
-            return Map.of("alerts", rows.stream().map(AlertRecordPO::toDTO).toList(), "count", rows.size());
+            return Map.of("alerts", rows.stream().map(AlertRecordPO::toDTO).toList(), "count", rows.size(),
+                    "source", "mysql/alert_record", "provenance", "DERIVED");
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/alerts failed: reason={}", failureReason(e));
@@ -179,9 +205,7 @@ public class InternalDataController {
                 Long id = Long.parseLong(alertId);
                 alert = alertService.getAlertById(id);
             } catch (NumberFormatException nfe) {
-                AlertRecordPO po = alertRecordMapper.selectOne(
-                        new LambdaQueryWrapper<AlertRecordPO>().eq(AlertRecordPO::getAlertId, alertId));
-                if (po != null) alert = po.toDTO();
+                alert = alertService.getAlertByExternalId(alertId);
             }
             if (alert == null) return ResponseEntity.status(404).body(Map.of("error", "alert_not_found"));
             return alert;
@@ -219,7 +243,8 @@ public class InternalDataController {
             }
             sql.append(" ORDER BY detected_at DESC LIMIT 200");
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
-            return Map.of("events", rows, "count", rows.size());
+            return Map.of("events", rows, "count", rows.size(),
+                    "source", "clickhouse/ads_arbitrage_alerts", "provenance", "DERIVED");
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/arbitrage failed: reason={}", failureReason(e));
@@ -251,7 +276,8 @@ public class InternalDataController {
                     "WHERE std_symbol = ? AND block_time BETWEEN ? AND ? " +
                     "ORDER BY amount_usd DESC LIMIT 100";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, lo, hi);
-            return Map.of("events", rows, "count", rows.size());
+            return Map.of("events", rows, "count", rows.size(),
+                    "source", "clickhouse/dwd_onchain_transfer_norm", "provenance", "DERIVED");
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/onchain failed: reason={}", failureReason(e));
@@ -271,13 +297,16 @@ public class InternalDataController {
             @RequestParam String symbol,
             @RequestParam String ts) {
         try {
-            String sql = "SELECT std_symbol AS symbol, ts AS signal_time, score AS prediction_score, " +
-                    "signal AS label, model_name, model_version, timeframe, feature_version " +
-                    "FROM ads_model_signal_1m WHERE std_symbol = ? AND ts <= ? " +
-                    "ORDER BY ts DESC LIMIT 1";
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
-            if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_prediction"));
-            return rows.get(0);
+            // Why 与 Agent 复用同一事实读取，不再维护两份 SQL 与不同时间/分数含义。
+            Map<String, Object> prediction = modelPredictionSource.predictionAt(MarketEvent.builder()
+                    .symbol(symbol).triggerTime(parseTs(ts)).build());
+            if (prediction.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_prediction"));
+            Map<String, Object> response = new LinkedHashMap<>(prediction);
+            // 保留既有内部客户端字段，值只来自规范字段，禁止独立填充默认值。
+            response.put("signal_time", prediction.get("ts"));
+            response.put("prediction_score", prediction.get("score"));
+            response.put("label", prediction.get("signal"));
+            return response;
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/model/prediction failed: reason={}", failureReason(e));
@@ -352,7 +381,11 @@ public class InternalDataController {
                     "ORDER BY ts DESC LIMIT 1";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
-            return rows.get(0);
+            // ADS 特征由 Flink/调度任务计算后落库，不是交易所直接观测值。
+            Map<String, Object> response = new LinkedHashMap<>(rows.get(0));
+            response.put("provenance", "DERIVED");
+            response.put("source", "clickhouse/ads_feature_snapshot_1m");
+            return response;
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/feature/snapshot failed: reason={}", failureReason(e));
@@ -371,7 +404,7 @@ public class InternalDataController {
             Map<String, Object> snapshot = orderbookSource.latestNear(MarketEvent.builder()
                     .eventType("INTERNAL_ORDERBOOK_LATEST_QUERY")
                     .symbol(symbol)
-                    .triggerTime(DateTimeUtil.nowUtc())
+                    // latest 查询由来源在读取完成后冻结时刻；Why 仍传真实事件锚点。
                     .build());
             if (snapshot == null || snapshot.isEmpty()) {
                 return ResponseEntity.status(404).body(Map.of("error", "no_orderbook"));
@@ -397,7 +430,7 @@ public class InternalDataController {
             StringBuilder sql = new StringBuilder(
                     "SELECT event_id, timestamp AS event_time, symbol, suspect_source AS source, " +
                     "'cross_disagree' AS cause, source_median, consensus_median, deviation, stddev, deviation_sigma " +
-                    "FROM ads_dq_suspect_events WHERE symbol = ?");
+                    "FROM ads_dq_suspect_events FINAL WHERE symbol = ?");
             List<Object> params = new ArrayList<>();
             params.add(symbol);
             if (start != null && !start.isBlank()) {
@@ -410,7 +443,8 @@ public class InternalDataController {
             }
             sql.append(" ORDER BY timestamp DESC LIMIT 100");
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
-            return Map.of("events", rows, "count", rows.size());
+            return Map.of("events", rows, "count", rows.size(),
+                    "source", "clickhouse/ads_dq_suspect_events", "provenance", "DERIVED");
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/suspect failed: reason={}", failureReason(e));
@@ -459,8 +493,9 @@ public class InternalDataController {
             }
             String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
                     "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
-                    "status, created_at, 1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity " +
+                    "status, outcome_version, created_at, 1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity " +
                     "FROM cog_case_library WHERE status = 'COMPLETED' " +
+                    "AND outcome_version = '" + com.crypto.cognition.caselib.PgvectorClient.OUTCOME_VERSION + "' " +
                     "AND representation_vector IS NOT NULL " +
                     "AND representation_digest = ? AND case_id <> ? " +
                     "ORDER BY representation_vector <-> ?::vector LIMIT ?";
@@ -472,7 +507,8 @@ public class InternalDataController {
                     "count", cases.size(),
                     "available", true,
                     "representation", "case-technical-30d-l2",
-                    "provenance", "OBSERVED");
+                    "provenance", "DERIVED",
+                    "source", "postgres/cog_case_library");
         } catch (Exception e) {
             log.warn("internal/cases/recall failed: reason={}", failureReason(e));
             return ResponseEntity.status(503).body(Map.of(

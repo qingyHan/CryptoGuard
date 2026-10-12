@@ -6,6 +6,7 @@ Java 采集边界；Sidecar 在没有历史样本时返回明确的不可用状�
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any
 
 from crypto_cognition_sidecar.agent.tools.base import AbstractTool, ToolSchema
@@ -61,7 +62,7 @@ class QueryFundingRateTool(AbstractTool):
             reason = "JAVA_HISTORY_NO_SAMPLE"
         except ValueError:
             reason = "JAVA_HISTORY_INVALID"
-        except Exception as exc:  # noqa: BLE001 - facts tool returns a safe unavailable result
+        except Exception as exc:  # noqa: BLE001 - 事实工具只返回安全的不可用状态
             reason = "JAVA_HISTORY_UNAVAILABLE"
             # 不向模型暴露 Java 地址、SQL、凭据或异常原文。
             del exc
@@ -83,9 +84,12 @@ class QueryFundingRateTool(AbstractTool):
         symbol: str, history_payload: dict[str, Any], latest: dict[str, Any]
     ) -> dict[str, Any]:
         def number(value: Any) -> float | None:
+            if isinstance(value, bool):
+                return None
             try:
-                return None if value is None or value == "" else float(value)
-            except (TypeError, ValueError):
+                parsed = float(value)
+                return parsed if isfinite(parsed) else None
+            except (TypeError, ValueError, OverflowError):
                 return None
 
         funding_rate = number(latest.get("fundingRate"))
@@ -104,7 +108,7 @@ class QueryFundingRateTool(AbstractTool):
             or mark_price <= 0
             or basis is None
             or basis_rate is None
-            or not isinstance(interval_hours, int)
+            or type(interval_hours) is not int
             or not 1 <= interval_hours <= 24
             or not latest.get("observedAt")
         ):
@@ -125,7 +129,8 @@ class QueryFundingRateTool(AbstractTool):
             "next_funding_time": latest.get("nextFundingTime"),
             "as_of": latest.get("observedAt"),
             "source": "java-clickhouse/dws_funding_rate_1h",
-            "provenance": history_payload.get("provenance", "OBSERVED"),
+            # Java 必须声明来源；缺少声明时保持 UNKNOWN，不能把历史快照升级为观测事实。
+            "provenance": history_payload.get("provenance", "UNKNOWN"),
             "history": safe_rows,
             "history_count": len(safe_rows),
             "fallback_reason": None,

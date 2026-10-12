@@ -5,10 +5,7 @@ import com.crypto.common.entity.AlertRecord;
 import java.util.Map;
 
 /**
- * Application-owned outbound port for publishing realtime events.
- *
- * <p>Business services depend on this contract rather than a concrete WebSocket transport.
- * Transport adapters own destination naming, delivery policy, and failure handling.</p>
+ * 应用层实时事件出口；传输适配器负责主题命名和与 REST 一致的访问范围。
  */
 public interface RealtimeEventPublisher {
 
@@ -16,7 +13,8 @@ public interface RealtimeEventPublisher {
 
     void pushAlertToSymbol(String symbol, AlertRecord alertRecord);
 
-    void pushAlertBrief(Map<String, Object> brief);
+    /** 简报必须携带原告警范围，禁止将用户私有内容降级到租户或公共广播。 */
+    void pushAlertBrief(Long tenantId, Long userId, Map<String, Object> brief);
 
     void pushArbitrage(Object arbitragePayload);
 

@@ -19,6 +19,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -28,6 +30,9 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 
 @ExtendWith(MockitoExtension.class)
 class DataCollectorServiceLeadershipTest {
@@ -121,10 +126,11 @@ class DataCollectorServiceLeadershipTest {
     }
 
     @Test
-    void reconcileLeadershipOnceShouldAcquireLeadershipAndStartCollectorRuntime() {
+    void reconcileLeadershipOnceShouldAcquireLeadershipAndStartCollectorRuntime() throws Exception {
         when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
 
         service.reconcileLeadershipOnce();
+        awaitRuntimeWorker();
 
         AtomicBoolean runtimeActive = (AtomicBoolean) ReflectionTestUtils.getField(service, "collectorRuntimeActive");
         AtomicBoolean leadershipActive = (AtomicBoolean) ReflectionTestUtils.getField(service, "leadershipActive");
@@ -141,7 +147,7 @@ class DataCollectorServiceLeadershipTest {
     }
 
     @Test
-    void reconcileLeadershipOnceShouldEnterStandbyAndStopRuntimeWhenRenewLosesOwnership() {
+    void reconcileLeadershipOnceShouldEnterStandbyAndStopRuntimeWhenRenewLosesOwnership() throws Exception {
         when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
         when(stringRedisTemplate.execute(
                 org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
@@ -153,7 +159,9 @@ class DataCollectorServiceLeadershipTest {
                 .thenReturn("peer-node|peer-run|1000|2000");
 
         service.reconcileLeadershipOnce();
+        awaitRuntimeWorker();
         service.reconcileLeadershipOnce();
+        awaitRuntimeWorker();
 
         AtomicBoolean runtimeActive = (AtomicBoolean) ReflectionTestUtils.getField(service, "collectorRuntimeActive");
         AtomicReference<?> leadershipStatus =
@@ -165,6 +173,179 @@ class DataCollectorServiceLeadershipTest {
         Map<String, Object> status = service.getConnectionStatus();
         Assertions.assertEquals("STANDBY", status.get("collectorRole"));
         Assertions.assertEquals("peer-node", status.get("observedLeaderInstanceId"));
+    }
+
+    @Test
+    void slowStartupMustNotBlockRenewalAndHeartbeatsMustNotRepeatStartup() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            Assertions.assertTrue(release.await(5, TimeUnit.SECONDS));
+            return null;
+        }).when(symbolMappingClient).refreshMappings();
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        when(stringRedisTemplate.execute(
+                org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                org.mockito.ArgumentMatchers.<List<String>>any(), any(), any(), any())).thenReturn(1L);
+        try {
+            Assertions.assertTimeoutPreemptively(Duration.ofSeconds(1), service::reconcileLeadershipOnce);
+            Assertions.assertTrue(entered.await(2, TimeUnit.SECONDS));
+            for (int i = 0; i < 20; i++) {
+                Assertions.assertTimeoutPreemptively(Duration.ofSeconds(1), service::reconcileLeadershipOnce);
+            }
+            Assertions.assertTrue(service.getLeadershipCoordinator().isLeadershipActive());
+            Assertions.assertEquals(false, service.getConnectionStatus().get("collectorRuntimeActive"));
+        } finally {
+            release.countDown();
+        }
+        awaitRuntimeWorker();
+        verify(symbolMappingClient, times(1)).refreshMappings();
+        Assertions.assertEquals(true, service.getConnectionStatus().get("collectorRuntimeActive"));
+    }
+
+    @Test
+    void lostAndReacquiredLeaseMustDiscardBlockedStartupBeforeStartingNewGeneration() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            Assertions.assertTrue(release.await(5, TimeUnit.SECONDS));
+            return null;
+        }).when(symbolMappingClient).refreshMappings();
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        try {
+            Assertions.assertTimeoutPreemptively(Duration.ofSeconds(1), service::reconcileLeadershipOnce);
+            Assertions.assertTrue(entered.await(2, TimeUnit.SECONDS));
+            // 未配置 Lua 返回值即续租失败；旧启动还在映射读取中。
+            Assertions.assertTimeoutPreemptively(Duration.ofSeconds(1), service::reconcileLeadershipOnce);
+            Assertions.assertEquals(false, service.getConnectionStatus().get("isLeader"));
+            Assertions.assertTimeoutPreemptively(Duration.ofSeconds(1), service::reconcileLeadershipOnce);
+            Assertions.assertEquals(false, service.getConnectionStatus().get("collectorRuntimeActive"));
+        } finally {
+            release.countDown();
+        }
+        awaitRuntimeWorker();
+        verify(symbolMappingClient, times(2)).refreshMappings();
+        Assertions.assertEquals(true, service.getConnectionStatus().get("isLeader"));
+    }
+
+    @Test
+    void lostLeaseMustNeverActivateBlockedStartup() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            Assertions.assertTrue(release.await(5, TimeUnit.SECONDS));
+            return null;
+        }).when(symbolMappingClient).refreshMappings();
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        try {
+            Assertions.assertTimeoutPreemptively(Duration.ofSeconds(1), service::reconcileLeadershipOnce);
+            Assertions.assertTrue(entered.await(2, TimeUnit.SECONDS));
+            Assertions.assertTimeoutPreemptively(Duration.ofSeconds(1), service::reconcileLeadershipOnce);
+        } finally {
+            release.countDown();
+        }
+        awaitRuntimeWorker();
+        Assertions.assertEquals(false, service.getConnectionStatus().get("collectorRuntimeActive"));
+        Assertions.assertNull(ReflectionTestUtils.getField(service, "monitorDaemon"));
+    }
+
+    private void awaitRuntimeWorker() throws InterruptedException {
+        Thread worker = (Thread) ReflectionTestUtils.getField(service, "runtimeLifecycleThread");
+        Assertions.assertNotNull(worker);
+        worker.join(3_000L);
+        Assertions.assertFalse(worker.isAlive(), "运行时协调任务未完成");
+    }
+
+    @Test
+    void failedStartupMustRemainFencedAndRecoverOnNextHeartbeat() throws Exception {
+        org.mockito.Mockito.doThrow(new IllegalStateException("mapping unavailable"))
+                .doNothing().when(symbolMappingClient).refreshMappings();
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        when(stringRedisTemplate.execute(
+                org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                org.mockito.ArgumentMatchers.<List<String>>any(), any(), any(), any())).thenReturn(1L);
+        service.reconcileLeadershipOnce();
+        awaitRuntimeWorker();
+        Assertions.assertEquals(false, service.getConnectionStatus().get("isLeader"));
+        service.reconcileLeadershipOnce();
+        awaitRuntimeWorker();
+        verify(symbolMappingClient, times(2)).refreshMappings();
+        Assertions.assertEquals(true, service.getConnectionStatus().get("isLeader"));
+    }
+
+    @Test
+    void shutdownMustInterruptBlockedStartupWithoutActivatingRuntime() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        }).when(symbolMappingClient).refreshMappings();
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        try {
+            service.reconcileLeadershipOnce();
+            Assertions.assertTrue(entered.await(2, TimeUnit.SECONDS));
+            Assertions.assertTimeoutPreemptively(Duration.ofSeconds(2), service::shutdown);
+        } finally {
+            release.countDown();
+        }
+        awaitRuntimeWorker();
+        Assertions.assertEquals(false, service.getConnectionStatus().get("isLeader"));
+        Assertions.assertNull(ReflectionTestUtils.getField(service, "monitorDaemon"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void tradeGateUsesCurrentOwnershipWithoutWaitingForOtherConnections() {
+        CollectorLeadershipCoordinator coordinator = mock(CollectorLeadershipCoordinator.class);
+        when(coordinator.getLeadershipRunId()).thenReturn("run");
+        when(coordinator.isLeadershipActive()).thenReturn(true);
+        when(coordinator.getLeadershipStatus()).thenReturn("LEADER");
+        when(coordinator.getLeadershipReason()).thenReturn("test");
+        service.setLeadershipCoordinator(coordinator);
+        service.init();
+        org.mockito.ArgumentCaptor<java.util.function.Supplier<Boolean>> gate = org.mockito.ArgumentCaptor.forClass(java.util.function.Supplier.class);
+        verify(tradeEventProcessor).setLeadershipGate(gate.capture(), any(), any());
+        AtomicBoolean active = (AtomicBoolean) ReflectionTestUtils.getField(service, "leadershipActive");
+        AtomicLong generation = (AtomicLong) ReflectionTestUtils.getField(service, "leadershipGeneration");
+        active.set(true);
+        generation.set(7L);
+        ReflectionTestUtils.setField(service, "runtimeGeneration", 7L);
+        Assertions.assertEquals(false, service.getConnectionStatus().get("collectorRuntimeActive"));
+        Assertions.assertTrue(gate.getValue().get(), "当前代次已连接的数据源无需等待其他源握手");
+        java.util.function.Consumer<com.crypto.common.entity.TradeEvent> connectionCallback =
+                ReflectionTestUtils.invokeMethod(service, "tradeConsumerForCurrentRuntime");
+        generation.set(8L);
+        Assertions.assertFalse(gate.getValue().get(), "旧运行代次不能借用新所有权");
+        com.crypto.common.entity.TradeEvent event = new com.crypto.common.entity.TradeEvent();
+        connectionCallback.accept(event);
+        verify(tradeEventProcessor).process(event, 7L);
+        active.set(false);
+        Assertions.assertFalse(gate.getValue().get());
+    }
+
+    @Test
+    void statusAndRuntimeGateMustExpireWithoutWaitingForStatusCallback() throws Exception {
+        AtomicLong clock = new AtomicLong();
+        service.setLeadershipCoordinator(new CollectorLeadershipCoordinator(stringRedisTemplate, clock::get));
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        service.reconcileLeadershipOnce();
+        awaitRuntimeWorker();
+        Assertions.assertEquals(true, service.getConnectionStatus().get("isLeader"));
+        clock.set(TimeUnit.SECONDS.toNanos(30));
+        Map<String, Object> status = service.getConnectionStatus();
+        Assertions.assertEquals(false, status.get("isLeader"));
+        Assertions.assertEquals(false, status.get("collectorRuntimeActive"));
+        Assertions.assertEquals("STANDBY", status.get("collectorRole"));
+        Assertions.assertEquals("lease-expired", status.get("leadershipReason"));
     }
 
     @Test

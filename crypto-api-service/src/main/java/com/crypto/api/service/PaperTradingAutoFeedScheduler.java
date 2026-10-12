@@ -14,6 +14,9 @@ import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,19 +55,33 @@ public class PaperTradingAutoFeedScheduler {
     private final PaperTradingAutoFeedProperties properties;
     private final ScheduledJobCoordinator coordinator;
     private final MeterRegistry meterRegistry;
+    private final TransactionTemplate transactionTemplate;
 
+    @Autowired
     public PaperTradingAutoFeedScheduler(PaperTradingPersistenceService persistenceService,
             PaperTradingRealtimeFeedSource realtimeFeedSource,
             KpiEventService kpiEventService,
             PaperTradingAutoFeedProperties properties,
             ScheduledJobCoordinator coordinator,
-            MeterRegistry meterRegistry) {
+            MeterRegistry meterRegistry,
+            PlatformTransactionManager transactionManager) {
         this.persistenceService = persistenceService;
         this.realtimeFeedSource = realtimeFeedSource;
         this.kpiEventService = kpiEventService;
         this.properties = properties;
         this.coordinator = coordinator;
         this.meterRegistry = meterRegistry;
+        this.transactionTemplate = transactionManager == null ? null : new TransactionTemplate(transactionManager);
+    }
+
+    PaperTradingAutoFeedScheduler(PaperTradingPersistenceService persistenceService,
+            PaperTradingRealtimeFeedSource realtimeFeedSource,
+            KpiEventService kpiEventService,
+            PaperTradingAutoFeedProperties properties,
+            ScheduledJobCoordinator coordinator,
+            MeterRegistry meterRegistry) {
+        this(persistenceService, realtimeFeedSource, kpiEventService, properties,
+                coordinator, meterRegistry, null);
     }
 
     @Scheduled(fixedDelayString = "${crypto.paper-trading.auto-feed.intervalMs:60000}")
@@ -91,9 +108,17 @@ public class PaperTradingAutoFeedScheduler {
         }
     }
 
-    private void feedAccount(String accountId) {
+    void feedAccount(String accountId) {
+        if (transactionTemplate == null) {
+            feedAccountLocked(accountId);
+            return;
+        }
+        transactionTemplate.executeWithoutResult(status -> feedAccountLocked(accountId));
+    }
+
+    private void feedAccountLocked(String accountId) {
         long startedAtMs = DateTimeUtil.nowUtcInstant().toEpochMilli();
-        PaperTradingEngine engine = persistenceService.loadEngineSystem(accountId);
+        PaperTradingEngine engine = persistenceService.loadEngineSystemForUpdate(accountId);
         String interval = resolveInterval(engine);
         PaperTradingBarRequest bar = realtimeFeedSource.latestBar(
                 engine.getSymbol(), interval, null, engine.getStrategyType());

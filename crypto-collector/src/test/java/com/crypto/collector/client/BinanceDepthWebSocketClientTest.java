@@ -1,6 +1,7 @@
 package com.crypto.collector.client;
 
 import com.crypto.common.entity.DepthEvent;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
@@ -41,6 +42,7 @@ class BinanceDepthWebSocketClientTest {
         assertThat(e.getExchange()).isEqualTo("binance");
         assertThat(e.getLastUpdateId()).isEqualTo(123456L);
         assertThat(e.getEventTime()).isEqualTo(1717000000000L);
+        assertThat(e.getEventTimeSource()).isEqualTo("EXCHANGE");
         // bids 降序、asks 升序保持交易所原序
         assertThat(e.bestBid().doubleValue()).isEqualTo(60000.10);
         assertThat(e.bestAsk().doubleValue()).isEqualTo(60000.20);
@@ -91,5 +93,30 @@ class BinanceDepthWebSocketClientTest {
         c.onMessage((String) null);
 
         assertThat(sink.get()).isNull();
+    }
+
+    @Test
+    void missingExchangeTimeIsExplicitlyReceivedTime() {
+        AtomicReference<DepthEvent> sink = new AtomicReference<>();
+        client(sink, "BTCUSDT").onMessage("""
+                {"lastUpdateId":1,"bids":[["100","1"]],"asks":[["101","1"]]}
+                """);
+        var payload = new ObjectMapper().valueToTree(sink.get());
+        assertThat(payload.path("eventTimeSource").asText()).isEqualTo("RECEIVED");
+        assertThat(payload.path("eventTime").asLong()).isEqualTo(payload.path("ingestTime").asLong());
+    }
+
+    @Test
+    void invalidLevelsAndTimestampCannotBeSilentlyRepaired() {
+        for (String fragment : List.of(
+                "\"E\":true,", "\"E\":1.5,", "\"E\":-1,",
+                "\"bids\":[[\"bad\",\"1\"],[\"100\",\"1\"]],",
+                "\"bids\":[[\"100\",\"-1\"],[\"99\",\"1\"]],")) {
+            AtomicReference<DepthEvent> sink = new AtomicReference<>();
+            String bids = fragment.contains("bids") ? "" : "\"bids\":[[\"100\",\"1\"]],";
+            client(sink, "BTCUSDT").onMessage("{" + fragment + bids
+                    + "\"lastUpdateId\":1,\"asks\":[[\"101\",\"1\"]]}");
+            assertThat(sink.get()).as(fragment).isNull();
+        }
     }
 }

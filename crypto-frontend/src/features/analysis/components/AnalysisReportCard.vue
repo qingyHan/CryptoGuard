@@ -129,7 +129,7 @@ const sentimentText = computed(() => {
 
 .report-item {
   text-align: center;
-  padding: 16px;
+  padding: 12px 14px;
   border-radius: 8px;
   background: var(--color-bg-hover);
   border: 1px solid var(--color-border-light);
@@ -138,11 +138,11 @@ const sentimentText = computed(() => {
 .report-label {
   font-size: 13px;
   color: var(--color-text-secondary);
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .report-value {
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -153,7 +153,7 @@ const sentimentText = computed(() => {
 .report-detail {
   font-size: 12px;
   color: var(--color-text-tertiary);
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .text-success {

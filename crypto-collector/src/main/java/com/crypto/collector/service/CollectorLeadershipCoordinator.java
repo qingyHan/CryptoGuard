@@ -6,6 +6,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -22,6 +24,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class CollectorLeadershipCoordinator {
 
     private final StringRedisTemplate stringRedisTemplate;
+    private final LongSupplier monotonicClock;
+    private volatile long leaseDeadlineNanos;
     private volatile LeadershipListener listener;
 
     private boolean leadershipEnabled = true;
@@ -46,7 +50,12 @@ public class CollectorLeadershipCoordinator {
 
     @Autowired
     public CollectorLeadershipCoordinator(StringRedisTemplate stringRedisTemplate) {
+        this(stringRedisTemplate, System::nanoTime);
+    }
+
+    CollectorLeadershipCoordinator(StringRedisTemplate stringRedisTemplate, LongSupplier monotonicClock) {
         this.stringRedisTemplate = stringRedisTemplate;
+        this.monotonicClock = monotonicClock;
     }
 
     public void registerListener(LeadershipListener listener) {
@@ -73,19 +82,24 @@ public class CollectorLeadershipCoordinator {
     }
 
     public synchronized void start() {
-        if (!leadershipEnabled || stringRedisTemplate == null) {
-            String reason = !leadershipEnabled ? "leadership-disabled" : "stringRedisTemplate-missing";
-            if (leadershipEnabled && stringRedisTemplate == null) {
-                log.warn("Collector leadership requested but StringRedisTemplate is unavailable, fallback to standalone runtime");
-            }
+        if (shutdownRequested.get()) return;
+        if (!leadershipEnabled) {
             leadershipActive.set(true);
             leadershipLockToken = "";
             observeLeadershipToken(leadershipLease().buildToken(System.currentTimeMillis(), System.currentTimeMillis()));
-            updateLeadershipStatus("STANDALONE", reason);
+            updateLeadershipStatus("STANDALONE", "leadership-disabled");
             notifyStatusChanged();
             if (listener != null) {
-                listener.onLeadershipAcquired(reason);
+                listener.onLeadershipAcquired("leadership-disabled");
             }
+            return;
+        }
+        if (stringRedisTemplate == null) {
+            leadershipActive.set(false);
+            leadershipLockToken = "";
+            updateLeadershipStatus("STANDBY", "stringRedisTemplate-missing");
+            notifyStatusChanged();
+            log.error("Collector leadership is enabled but StringRedisTemplate is unavailable; side effects remain fenced");
             return;
         }
         if (leadershipCoordinatorThread == null) {
@@ -139,7 +153,7 @@ public class CollectorLeadershipCoordinator {
         if (shutdownRequested.get()) {
             return;
         }
-        if (!leadershipEnabled || stringRedisTemplate == null) {
+        if (!leadershipEnabled) {
             if (leadershipActive.compareAndSet(false, true)) {
                 updateLeadershipStatus("STANDALONE", "fallback");
                 notifyStatusChanged();
@@ -149,8 +163,14 @@ public class CollectorLeadershipCoordinator {
             }
             return;
         }
+        if (stringRedisTemplate == null) {
+            leadershipActive.set(false);
+            updateLeadershipStatus("STANDBY", "stringRedisTemplate-missing");
+            notifyStatusChanged();
+            return;
+        }
         if (leadershipActive.get()) {
-            if (renewLeadershipLease()) {
+            if (isLeadershipActive() && renewLeadershipLease()) {
                 // 续约成功 → 触发心跳自愈钩子（监听器自检运行时是否健康，必要时幂等重启）
                 LeadershipListener heartbeatListener = this.listener;
                 if (heartbeatListener != null) {
@@ -162,14 +182,19 @@ public class CollectorLeadershipCoordinator {
                 }
                 return;
             }
+            if (shutdownRequested.get()) return;
+            // 只有 Redis 原子续约成功才能证明当前所有权；任何失败都立即 fencing，
+            // 不能用本地时钟推断远端租约仍然有效。
             leadershipActive.set(false);
             leadershipLockToken = "";
-            observeCurrentLeadershipLock();
             updateLeadershipStatus("STANDBY", "ownership-lost");
             notifyStatusChanged();
             if (listener != null) {
                 listener.onLeadershipLost("ownership-lost");
             }
+            // 查询其他持有者也可能阻塞；必须先撤销本地写入资格。
+            observeCurrentLeadershipLock();
+            notifyStatusChanged();
             return;
         }
         if (tryAcquireLeadership()) {
@@ -186,6 +211,7 @@ public class CollectorLeadershipCoordinator {
             }
             return;
         }
+        if (shutdownRequested.get()) return;
         observeCurrentLeadershipLock();
         updateLeadershipStatus("STANDBY", "lock-held-by-peer");
         notifyStatusChanged();
@@ -193,21 +219,28 @@ public class CollectorLeadershipCoordinator {
 
     private boolean tryAcquireLeadership() {
         try {
+            long requestStarted = monotonicClock.getAsLong();
             long now = System.currentTimeMillis();
             CollectorLeadershipLease lease = leadershipLease();
             String token = lease.buildToken(now, now);
             if (!lease.tryAcquire(token)) {
                 return false;
             }
-            leadershipActive.set(true);
+            long deadline = requestStarted + TimeUnit.MILLISECONDS.toNanos(normalizedLeadershipLockTtlMs());
+            if (shutdownRequested.get() || monotonicClock.getAsLong() - deadline >= 0) {
+                lease.releaseIfOwned(token);
+                return false;
+            }
             leadershipLockToken = token;
+            leaseDeadlineNanos = deadline;
+            leadershipActive.set(true);
             leadershipLastRenewAtMs.set(now);
             observeLeadershipToken(token);
             updateLeadershipStatus("LEADER", "acquired");
             notifyStatusChanged();
             return true;
         } catch (Exception ex) {
-            updateLeadershipStatus("DEGRADED", "acquire-failed");
+            if (!shutdownRequested.get()) updateLeadershipStatus("DEGRADED", "acquire-failed");
             notifyStatusChanged();
             log.warn("Collector leadership acquire failed: {}", ex.getMessage());
             return false;
@@ -220,6 +253,8 @@ public class CollectorLeadershipCoordinator {
             return false;
         }
         try {
+            long requestStarted = monotonicClock.getAsLong();
+            long previousDeadline = leaseDeadlineNanos;
             long now = System.currentTimeMillis();
             CollectorLeadershipLease lease = leadershipLease();
             CollectorLeadershipLease.LeadershipLockPayload currentPayload =
@@ -230,14 +265,23 @@ public class CollectorLeadershipCoordinator {
             if (!lease.renew(currentToken, renewedToken)) {
                 return false;
             }
+            long deadline = requestStarted + TimeUnit.MILLISECONDS.toNanos(normalizedLeadershipLockTtlMs());
+            long responseAt = monotonicClock.getAsLong();
+            // 迟到成功不能复活已经过期的本地授权；重获锁必须走新的所有权代次。
+            if (shutdownRequested.get() || responseAt - previousDeadline >= 0 || responseAt - deadline >= 0) {
+                leadershipActive.set(false);
+                lease.releaseIfOwned(renewedToken);
+                return false;
+            }
             leadershipLockToken = renewedToken;
+            leaseDeadlineNanos = deadline;
             leadershipLastRenewAtMs.set(now);
             observeLeadershipToken(renewedToken);
             updateLeadershipStatus("LEADER", "renewed");
             notifyStatusChanged();
             return true;
         } catch (Exception ex) {
-            updateLeadershipStatus("DEGRADED", "renew-failed");
+            if (!shutdownRequested.get()) updateLeadershipStatus("DEGRADED", "renew-failed");
             notifyStatusChanged();
             log.warn("Collector leadership renew failed: {}", ex.getMessage());
             return false;
@@ -301,7 +345,7 @@ public class CollectorLeadershipCoordinator {
             curListener.onLeadershipStatusChanged(
                     leadershipStatus.get(),
                     leadershipReason.get(),
-                    leadershipActive.get(),
+                    isLeadershipActive(),
                     observedLeaderInstanceId.get(),
                     observedLeaderRunId.get(),
                     leadershipLastRenewAtMs.get(),
@@ -331,13 +375,25 @@ public class CollectorLeadershipCoordinator {
 
     private long currentLeadershipPollIntervalMs() {
         long interval = leadershipActive.get() ? leadershipLockRenewIntervalMs : leadershipAcquireIntervalMs;
+        if (leadershipActive.get()) interval = Math.min(interval, normalizedLeadershipLockTtlMs() / 3);
         return Math.max(1_000L, interval);
     }
 
     // Getters for status querying
-    public boolean isLeadershipActive() { return leadershipActive.get(); }
-    public String getLeadershipStatus() { return leadershipStatus.get(); }
-    public String getLeadershipReason() { return leadershipReason.get(); }
+    public boolean isLeadershipActive() {
+        // 单调时钟只用于保守截止；取得/延长资格仍必须由 Redis 原子操作确认。
+        return !shutdownRequested.get() && leadershipActive.get()
+                && (!leadershipEnabled || monotonicClock.getAsLong() - leaseDeadlineNanos < 0);
+    }
+    public String getLeadershipStatus() {
+        if (shutdownRequested.get()) return "SHUTDOWN";
+        return leadershipEnabled && leadershipActive.get() && !isLeadershipActive()
+                ? "STANDBY" : leadershipStatus.get();
+    }
+    public String getLeadershipReason() {
+        return leadershipEnabled && leadershipActive.get() && !isLeadershipActive()
+                ? "lease-expired" : leadershipReason.get();
+    }
     public String getObservedLeaderInstanceId() { return observedLeaderInstanceId.get(); }
     public String getObservedLeaderRunId() { return observedLeaderRunId.get(); }
     public long getLeadershipLastRenewAtMs() { return leadershipLastRenewAtMs.get(); }

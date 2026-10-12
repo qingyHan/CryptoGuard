@@ -1,28 +1,42 @@
 <template>
-  <PageShell>
+  <PageShell :data-state="lineageDataState.state" :aria-busy="lineageDataState.state === 'loading'">
     <template #actions>
-      <el-radio-group v-model="layoutMode" size="default">
+      <el-radio-group v-model="layoutMode" size="default" :disabled="permissionDenied">
         <el-radio-button value="graph">拓扑图</el-radio-button>
         <el-radio-button value="sankey">桑基图</el-radio-button>
       </el-radio-group>
-      <el-button :icon="Refresh" :loading="loading" @click="fetchLineage"> 刷新 </el-button>
+      <el-button
+        :disabled="permissionDenied"
+        :aria-expanded="nodeListOpen"
+        aria-controls="lineage-node-list"
+        @click="nodeListOpen = !nodeListOpen"
+      >
+        {{ nodeListOpen ? '收起节点清单' : '展开节点清单' }}
+      </el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="fetchLineage">
+        {{ permissionDenied ? '重新检查权限' : '刷新' }}
+      </el-button>
     </template>
 
-    <el-card>
-      <div v-if="loadError" class="load-error">
+    <LoadErrorPlaceholder v-if="permissionDenied" :data-state="lineageDataState" />
+    <el-card v-else>
+      <div v-if="lineageDataState.state === 'error'" class="load-error" role="alert">
         <el-alert :title="loadError" type="error" :closable="false" show-icon />
         <el-button class="retry-button" @click="fetchLineage"> 重试 </el-button>
       </div>
       <div
-        v-else-if="loading && nodes.length === 0"
+        v-else-if="lineageDataState.state === 'loading' && nodes.length === 0"
         class="loading-placeholder"
         v-loading="true"
         element-loading-text="加载血缘数据…"
       />
 
-      <div v-if="loadWarning" class="load-warning" role="status">{{ loadWarning }}</div>
+      <div v-if="loadWarning" class="load-warning" role="status">
+        {{ loadWarning }}
+        <el-button :disabled="loading" @click="fetchLineage">重试链路</el-button>
+      </div>
 
-      <div v-if="!loadError && nodes.length > 0" class="runtime-summary">
+      <div v-if="lineageDataState.state !== 'error' && nodes.length > 0" class="runtime-summary">
         <div class="summary-card">
           <span class="summary-label">节点</span>
           <strong>{{ lineageSummary.total }}</strong>
@@ -41,26 +55,174 @@
         </div>
       </div>
 
-      <VChart
+      <div
         v-if="!loadError && nodes.length > 0"
-        :key="layoutMode"
-        class="lineage-chart"
-        :option="chartOption"
-        :not-merge="true"
-        autoresize
-      />
-
+        class="lineage-workbench"
+        :class="{ 'with-sidebar': nodeListOpen }"
+      >
+        <div class="chart-region">
+          <div v-if="layoutMode === 'graph'" class="graph-controls" aria-label="血缘图缩放">
+            <el-button
+              size="small"
+              aria-label="缩小血缘图"
+              :disabled="chartScale <= 0.25"
+              @click="chartScale = Math.max(0.25, chartScale - 0.25)"
+              >−</el-button
+            >
+            <span>{{ Math.round(chartScale * 100) }}%</span>
+            <el-button
+              size="small"
+              aria-label="放大血缘图"
+              :disabled="chartScale >= 1.5"
+              @click="chartScale = Math.min(1.5, chartScale + 0.25)"
+              >+</el-button
+            >
+            <el-button size="small" @click="fitGraphWidth">适应宽度</el-button>
+            <el-button size="small" @click="chartScale = 1">原始大小</el-button>
+            <el-button size="small" :disabled="!selectedNode" @click="selectedNode = null">
+              清除聚焦
+            </el-button>
+          </div>
+          <p v-if="selectedNodeRecord" class="selection-summary" role="status">
+            {{ nodeDescription(selectedNodeRecord) }}
+          </p>
+          <p class="chart-hint">
+            {{
+              layoutMode === 'graph'
+                ? '箭头连接节点边界 · 点击节点聚焦上下游 · 横向滚动查看完整链路'
+                : '结构桑基图 · 每条链路等权，不代表实测吞吐量；悬停节点查看全名，窄屏可横向滚动；孤立节点见节点清单'
+            }}
+          </p>
+          <div
+            ref="chartViewport"
+            class="chart-scroll"
+            tabindex="0"
+            aria-label="可滚动的数据血缘图"
+          >
+            <div :style="{ zoom: layoutMode === 'graph' ? chartScale : 1 }">
+              <svg
+                v-if="layoutMode === 'graph'"
+                class="lineage-topology"
+                :width="topology.width"
+                :height="topology.height"
+                role="group"
+                aria-label="数据流拓扑图"
+              >
+                <defs>
+                  <marker
+                    id="lineage-arrow"
+                    markerWidth="8"
+                    markerHeight="8"
+                    refX="8"
+                    refY="4"
+                    orient="auto"
+                    markerUnits="userSpaceOnUse"
+                  >
+                    <path d="M0,0 L8,4 L0,8 Z" fill="context-stroke" />
+                  </marker>
+                </defs>
+                <g class="topology-columns" aria-hidden="true">
+                  <g v-for="column in topology.columns" :key="column.layer">
+                    <rect
+                      :x="column.x"
+                      :y="column.y"
+                      :width="column.width"
+                      :height="column.height"
+                      rx="12"
+                    />
+                    <text :x="column.x + column.width / 2" :y="column.y + 24" text-anchor="middle">
+                      {{ column.label }}
+                    </text>
+                  </g>
+                </g>
+                <g v-for="(edge, index) in topology.edges" :key="index">
+                  <path
+                    :d="edge.path"
+                    fill="none"
+                    :stroke="statusColor(edge.status)"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    marker-end="url(#lineage-arrow)"
+                    :opacity="
+                      !selectedNode || edge.source === selectedNode || edge.target === selectedNode
+                        ? 0.75
+                        : 0.12
+                    "
+                  >
+                    <title>
+                      {{ edge.label }} · {{ formatStatus(edge.status) }} · {{ edge.description }}
+                    </title>
+                  </path>
+                </g>
+                <foreignObject
+                  v-for="node in topology.nodes"
+                  :key="node.id"
+                  :x="node.x"
+                  :y="node.y"
+                  :width="node.width"
+                  :height="node.height"
+                >
+                  <button
+                    class="topology-node"
+                    :class="{ selected: selectedNode === node.id }"
+                    :style="{
+                      '--node-color': layerColors[node.category] || chartColors['color-warning'],
+                      '--status-color': statusColor(node.status)
+                    }"
+                    :aria-pressed="selectedNode === node.id"
+                    :title="nodeDescription(node)"
+                    @click="selectedNode = selectedNode === node.id ? null : node.id"
+                  >
+                    <span>{{ node.name }}</span
+                    ><small>{{ formatStatus(node.status) }}</small>
+                  </button>
+                </foreignObject>
+              </svg>
+              <el-alert
+                v-else-if="sankey.cyclic"
+                title="链路包含循环依赖，桑基图无法准确表达，请使用拓扑图。"
+                type="warning"
+                :closable="false"
+              />
+              <el-empty v-else-if="!sankey.edges.length" description="暂无可展示的依赖链路" />
+              <VChart
+                v-else
+                class="lineage-chart"
+                :style="{ height: `${sankey.height}px`, width: '100%' }"
+                :option="sankeyOption"
+                :update-options="{ notMerge: true }"
+                autoresize
+                @click="selectSankeyNode"
+              />
+            </div>
+          </div>
+        </div>
+        <aside
+          v-if="nodeListOpen"
+          id="lineage-node-list"
+          class="node-index"
+          aria-label="数据血缘节点清单"
+        >
+          <h3>节点清单 · {{ nodes.length }}</h3>
+          <button
+            v-for="node in nodes"
+            :key="getLineageNodeId(node)"
+            class="node-chip"
+            :aria-pressed="selectedNode === getLineageNodeId(node)"
+            :title="nodeDescription(node)"
+            @click="
+              selectedNode = selectedNode === getLineageNodeId(node) ? null : getLineageNodeId(node)
+            "
+          >
+            <span>{{ node.name }}</span
+            ><small>{{ formatStatus(node.status) }}</small>
+          </button>
+        </aside>
+      </div>
       <el-empty
         v-if="!loadError && !loading && nodes.length === 0"
         description="当前没有可展示的数据血缘节点"
       />
-
-      <div v-if="!loadError && nodes.length > 0" class="node-index" aria-label="数据血缘节点清单">
-        <span class="node-index-title">节点清单</span>
-        <span v-for="node in nodes" :key="node.id || node.name" class="node-chip">
-          {{ node.name }}
-        </span>
-      </div>
 
       <div v-if="!loadError && riskyNodes.length > 0" class="risk-strip">
         <span class="risk-strip-title">运行态风险节点</span>
@@ -93,21 +255,25 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import VChart from 'vue-echarts'
 import { Refresh } from '@element-plus/icons-vue'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
-import { GraphChart, SankeyChart } from 'echarts/charts'
+import { SankeyChart } from 'echarts/charts'
 import { TooltipComponent, LegendComponent } from 'echarts/components'
 import { PageShell } from '@/components/layout'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import { getLineageLinks, getLineageNodes } from '@/api/dataLineage'
+import { getLineageNodeId } from '@/contracts/dataLineage'
 import { readChartTokens } from '@/assets/styles/chartTheme'
 import { useTheme } from '@/composables/useTheme'
 import { formatDateTime } from '@/utils/datetime'
 import { devError } from '@/utils/devLog'
+import { createDataState, DATA_STATES, isPermissionError } from '@/utils/dataState'
+import { layoutLineage, layoutSankey } from './lineageLayout'
 
-use([CanvasRenderer, GraphChart, SankeyChart, TooltipComponent, LegendComponent])
+use([CanvasRenderer, SankeyChart, TooltipComponent, LegendComponent])
 
 const layoutMode = ref('graph')
 const loading = ref(false)
@@ -115,6 +281,82 @@ const loadError = ref('')
 const loadWarning = ref('')
 const nodes = ref([])
 const links = ref([])
+const permissionDenied = ref(false)
+const lineageDataState = computed(() =>
+  createDataState({
+    state: permissionDenied.value
+      ? DATA_STATES.PERMISSION_DENIED
+      : loading.value
+        ? DATA_STATES.LOADING
+        : loadError.value
+          ? DATA_STATES.ERROR
+          : loadWarning.value
+            ? DATA_STATES.DEGRADED
+            : nodes.value.length
+              ? DATA_STATES.SUCCESS
+              : DATA_STATES.EMPTY,
+    data: permissionDenied.value ? null : { nodes: nodes.value, links: links.value },
+    source: 'lineage-api',
+    errorCode: permissionDenied.value
+      ? 'forbidden'
+      : loadError.value
+        ? 'lineage_nodes_unavailable'
+        : loadWarning.value
+          ? 'lineage_links_unavailable'
+          : null,
+    retryable: !permissionDenied.value && Boolean(loadError.value || loadWarning.value)
+  })
+)
+const nodeListOpen = ref(false)
+const selectedNode = ref(null)
+const selectedNodeRecord = computed(() =>
+  nodes.value.find((node) => getLineageNodeId(node) === selectedNode.value)
+)
+const focusedNames = computed(() => {
+  const name = selectedNodeRecord.value?.name
+  if (!name) return null
+  return new Set([
+    name,
+    ...sankey.value.edges
+      .filter((edge) => edge.source === name || edge.target === name)
+      .flatMap((edge) => [edge.source, edge.target])
+  ])
+})
+function selectSankeyNode(event) {
+  if (event.dataType !== 'node') return
+  const node = nodes.value.find((item) => item.name === event.name)
+  if (!node) return
+  const id = getLineageNodeId(node)
+  selectedNode.value = selectedNode.value === id ? null : id
+}
+const chartScale = ref(1)
+const chartViewport = ref(null)
+const chartWidth = ref(980)
+let chartResizeObserver = null
+watch(chartViewport, (element) => {
+  chartResizeObserver?.disconnect()
+  if (!element) return
+  chartWidth.value = element.clientWidth
+  if (typeof ResizeObserver === 'undefined') return
+  chartResizeObserver = new ResizeObserver(([entry]) => {
+    chartWidth.value = entry.contentRect.width
+  })
+  chartResizeObserver.observe(element)
+})
+const fitGraphWidth = () => {
+  const width = topology.value.width
+  chartScale.value = Math.max(
+    0.25,
+    Math.min(1, (chartViewport.value?.clientWidth || width) / width)
+  )
+}
+const topology = computed(() => layoutLineage(nodes.value, links.value))
+const sankey = computed(() => layoutSankey(nodes.value, links.value))
+const sankeyDepth = computed(() => Math.max(1, ...sankey.value.nodes.map((node) => node.depth)))
+// 给终点标签留出空间，其余标签不能跨过下一列；完整名称仍由 tooltip 和清单提供。
+const sankeyLabelWidth = computed(() =>
+  Math.max(16, Math.min(160, (Math.max(720, chartWidth.value) - 130) / sankeyDepth.value - 24))
+)
 
 const { resolvedTheme } = useTheme()
 const chartColors = computed(() => readChartTokens(resolvedTheme.value))
@@ -146,14 +388,9 @@ const RISK_STATUSES = new Set(['STALE', 'FAILED', 'MISSING', 'STOPPED', 'ERROR',
 const ATTENTION_STATUSES = new Set(['DEGRADED', 'STARTING'])
 const ACTIONABLE_STATUSES = new Set([...ATTENTION_STATUSES, ...RISK_STATUSES])
 
-function unwrapList(response) {
-  if (Array.isArray(response)) {
-    return response
-  }
-  return Array.isArray(response?.data) ? response.data : []
-}
-
 async function fetchLineage() {
+  if (disposed) return
+  const sequence = ++fetchSequence
   loading.value = true
   loadError.value = ''
   loadWarning.value = ''
@@ -161,6 +398,22 @@ async function fetchLineage() {
     getLineageNodes(),
     getLineageLinks()
   ])
+  if (sequence !== fetchSequence) return
+
+  const results = [nodesResult, linksResult]
+  if (results.some((result) => result.status === 'rejected' && isPermissionError(result.reason))) {
+    permissionDenied.value = true
+  }
+  // A partial retry cannot establish access to the whole graph after a denial.
+  if (permissionDenied.value && results.some((result) => result.status === 'rejected')) {
+    nodes.value = []
+    links.value = []
+    selectedNode.value = null
+    nodeListOpen.value = false
+    loading.value = false
+    return
+  }
+  permissionDenied.value = false
 
   if (nodesResult.status === 'rejected') {
     nodes.value = []
@@ -168,9 +421,9 @@ async function fetchLineage() {
     loadError.value = nodesResult.reason?.message || '加载血缘节点失败'
     devError('加载数据血缘节点失败:', nodesResult.reason)
   } else {
-    nodes.value = unwrapList(nodesResult.value)
+    nodes.value = nodesResult.value
     if (linksResult.status === 'fulfilled') {
-      links.value = unwrapList(linksResult.value)
+      links.value = linksResult.value
     } else {
       links.value = []
       loadWarning.value = '血缘链路暂不可用，当前仅展示节点运行状态。'
@@ -180,10 +433,18 @@ async function fetchLineage() {
   if (linksResult.status === 'rejected' && nodesResult.status === 'rejected') {
     devError('加载数据血缘链路失败:', linksResult.reason)
   }
-  loading.value = false
+  if (!selectedNodeRecord.value) selectedNode.value = null
+  if (sequence === fetchSequence) loading.value = false
 }
 
 onMounted(fetchLineage)
+let fetchSequence = 0
+let disposed = false
+onUnmounted(() => {
+  chartResizeObserver?.disconnect()
+  disposed = true
+  fetchSequence++
+})
 
 function statusColor(status) {
   const normalized = String(status || 'UNKNOWN').toUpperCase()
@@ -275,145 +536,26 @@ const riskyNodes = computed(() =>
   nodes.value
     .filter((node) => ACTIONABLE_STATUSES.has(String(node.status || 'UNKNOWN').toUpperCase()))
     .sort((left, right) => riskRank(right.status) - riskRank(left.status))
-    .slice(0, 8)
 )
 
-const nodeReferences = computed(() => {
-  const graphIds = new Map()
-  const sankeyNames = new Map()
-  nodes.value.forEach((node) => {
-    const name = String(node.name || node.id || '')
-    const id = String(node.id || name)
-    if (id) {
-      graphIds.set(id, id)
-      sankeyNames.set(id, name)
-    }
-    if (name) {
-      graphIds.set(name, id)
-      sankeyNames.set(name, name)
-    }
-  })
-  return { graphIds, sankeyNames }
-})
-
-function normalizeLinkReference(reference, referenceMap) {
-  const value = String(reference ?? '')
-  return referenceMap.get(value) || value
+const formatNodeLabel = (value, maxLength = 28) => {
+  const text = String(value || '')
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text
 }
 
-// ── Graph layout ──
-const graphData = computed(() => {
-  const categoryNames = Object.keys(layerColors.value)
-  const layerGroups = nodes.value.reduce((acc, node) => {
-    const layer = Number(node.layer ?? 0)
-    if (!acc[layer]) {
-      acc[layer] = []
-    }
-    acc[layer].push(node)
-    return acc
-  }, {})
-
-  return nodes.value.map((node) => {
-    const layer = Number(node.layer ?? 0)
-    const nodesInLayer = layerGroups[layer] || []
-    const indexInLayer = nodesInLayer.indexOf(node)
-    return {
-      ...node,
-      id: String(node.id || node.name),
-      category: Math.max(0, categoryNames.indexOf(node.category)),
-      x: 80 + layer * 160,
-      y: 60 + indexInLayer * 80,
-      symbol: 'roundRect',
-      symbolSize: [124, 44],
-      itemStyle: {
-        color: layerColors.value[node.category] || chartColors.value['color-text-secondary'],
-        borderColor: statusColor(node.status),
-        borderWidth: 2,
-        shadowBlur: 8,
-        shadowColor: chartColors.value['color-border-base'],
-        opacity: String(node.status || '').toUpperCase() === 'IDLE' ? 0.65 : 1
-      }
-    }
-  })
-})
-
-const graphOption = computed(() => ({
-  // Runtime lineage is an operational view: render immediately and avoid a long default fade
-  // that can temporarily hide status colors after switching layouts.
-  animation: false,
-  tooltip: {
-    trigger: 'item',
-    formatter: (params) => {
-      if (params.dataType === 'edge') {
-        return [
-          `<b>${escapeHtml(params.data.source)} → ${escapeHtml(params.data.target)}</b>`,
-          `状态: ${escapeHtml(formatStatus(params.data.status))}`,
-          params.data.protocol ? `链路: ${escapeHtml(params.data.protocol)}` : '',
-          params.data.description ? `说明: ${escapeHtml(params.data.description)}` : ''
-        ]
-          .filter(Boolean)
-          .join('<br/>')
-      }
-      return [
-        `<b>${escapeHtml(params.data.name)}</b>`,
-        `层级: ${escapeHtml(params.data.category)}`,
-        `状态: ${escapeHtml(formatStatus(params.data.status))}`,
-        params.data.required ? '必需节点: 是' : '必需节点: 否',
-        params.data.lastSeenTime ? `最近活动: ${formatTime(params.data.lastSeenTime)}` : '',
-        typeof params.data.lagSeconds === 'number' ? `滞后: ${params.data.lagSeconds}s` : '',
-        params.data.throughputPerSecond
-          ? `吞吐: ${Number(params.data.throughputPerSecond).toFixed(2)}/s`
-          : '',
-        params.data.reason ? `说明: ${escapeHtml(params.data.reason)}` : ''
-      ]
-        .filter(Boolean)
-        .join('<br/>')
-    }
-  },
-  series: [
-    {
-      type: 'graph',
-      layout: 'none',
-      roam: true,
-      label: {
-        show: true,
-        fontSize: 11,
-        fontWeight: 600,
-        color: chartColors.value['color-text-inverse'],
-        formatter: '{b}'
-      },
-      edgeSymbol: ['none', 'arrow'],
-      edgeSymbolSize: [0, 8],
-      lineStyle: {
-        color: chartColors.value['color-border-strong'],
-        width: 1.5,
-        curveness: 0.2,
-        opacity: 0.7
-      },
-      emphasis: {
-        focus: 'adjacency',
-        lineStyle: { width: 3, opacity: 1 }
-      },
-      categories: Object.entries(layerColors.value).map(([name, color]) => ({
-        name,
-        itemStyle: { color }
-      })),
-      data: graphData.value,
-      links: links.value.map((l) => ({
-        ...l,
-        source: normalizeLinkReference(l.source, nodeReferences.value.graphIds),
-        target: normalizeLinkReference(l.target, nodeReferences.value.graphIds),
-        lineStyle: {
-          color: statusColor(l.status),
-          width: String(l.status || '').toUpperCase() === 'RUNNING' ? 2.5 : 1.8,
-          opacity: String(l.status || '').toUpperCase() === 'IDLE' ? 0.35 : 0.75
-        }
-      }))
-    }
+function nodeDescription(node) {
+  return [
+    node.name,
+    formatStatus(node.status),
+    node.reason,
+    node.lastSeenTime ? `最近活动：${formatTime(node.lastSeenTime)}` : '最近活动未知'
   ]
-}))
+    .filter(Boolean)
+    .join(' · ')
+}
 
-// ── Sankey layout ──
+// 桑基图只表示结构关系，链路没有实测流量权重。
+
 const sankeyOption = computed(() => ({
   animation: false,
   tooltip: {
@@ -428,36 +570,56 @@ const sankeyOption = computed(() => ({
   series: [
     {
       type: 'sankey',
-      layout: 'none',
       emphasis: { focus: 'adjacency' },
       nodeAlign: 'left',
-      layoutIterations: 0,
-      data: nodes.value.map((n) => ({
+      layoutIterations: 32,
+      nodeWidth: 14,
+      nodeGap: 28,
+      left: 20,
+      right: 96,
+      top: 32,
+      bottom: 32,
+      data: sankey.value.nodes.map((n) => ({
         name: n.name,
-        depth: Number(n.layer ?? 0),
+        depth: n.depth,
         itemStyle: {
           color: layerColors.value[n.category] || chartColors.value['color-text-secondary'],
           borderColor: statusColor(n.status),
-          borderWidth: 2
+          borderWidth: selectedNodeRecord.value?.name === n.name ? 4 : 2,
+          opacity: !focusedNames.value || focusedNames.value.has(n.name) ? 1 : 0.25
+        },
+        label: {
+          width: n.depth === sankeyDepth.value ? 80 : sankeyLabelWidth.value,
+          opacity: !focusedNames.value || focusedNames.value.has(n.name) ? 1 : 0.25
         }
       })),
-      links: links.value.map((l) => ({
-        source: normalizeLinkReference(l.source, nodeReferences.value.sankeyNames),
-        target: normalizeLinkReference(l.target, nodeReferences.value.sankeyNames),
+      links: sankey.value.edges.map((l) => ({
+        source: l.source,
+        target: l.target,
         value: 1,
         lineStyle: {
           color: statusColor(l.status),
-          opacity: String(l.status || '').toUpperCase() === 'IDLE' ? 0.25 : 0.45
+          opacity:
+            selectedNodeRecord.value &&
+            l.source !== selectedNodeRecord.value.name &&
+            l.target !== selectedNodeRecord.value.name
+              ? 0.08
+              : String(l.status || '').toUpperCase() === 'IDLE'
+                ? 0.25
+                : 0.45
         }
       })),
-      label: { fontSize: 10, color: chartColors.value['color-text-primary'] }
+      label: {
+        position: 'right',
+        width: sankeyLabelWidth.value,
+        overflow: 'truncate',
+        fontSize: 12,
+        color: chartColors.value['color-text-primary'],
+        formatter: (params) => formatNodeLabel(params.name)
+      }
     }
   ]
 }))
-
-const chartOption = computed(() =>
-  layoutMode.value === 'graph' ? graphOption.value : sankeyOption.value
-)
 </script>
 
 <style scoped>
@@ -465,11 +627,23 @@ const chartOption = computed(() =>
 
 .lineage-chart {
   width: 100%;
-  height: 500px;
+  /* 窄屏在图表内部滚动，避免十余层依赖被压成不可识别的色块。 */
+  min-width: 720px;
+  min-height: 480px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-elevated);
+}
+
+.lineage-chart :deep(.vue-echarts-inner) {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .loading-placeholder {
-  height: 500px;
+  height: 560px;
 }
 
 .retry-button {
@@ -486,28 +660,133 @@ const chartOption = computed(() =>
   font-size: var(--text-sm);
 }
 
-.node-index {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 10px 0 14px;
+.lineage-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
 }
-
-.node-index-title {
-  font-size: var(--text-xs);
-  font-weight: var(--font-weight-semibold);
+.lineage-workbench.with-sidebar {
+  grid-template-columns: minmax(0, 1fr) 248px;
+}
+.chart-region {
+  min-width: 0;
+}
+.graph-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
 }
-
-.node-chip {
-  padding: 4px 8px;
-  border: 1px solid var(--color-border-base);
+.chart-hint {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  margin: 0 0 12px;
+}
+.selection-summary {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
   border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+.chart-scroll {
+  overflow: auto;
+  max-height: 78vh;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-page);
+}
+.lineage-topology {
+  display: block;
+  background: var(--color-bg-elevated);
+}
+.topology-columns rect {
+  fill: var(--color-bg-page);
+  stroke: var(--color-border-light);
+  stroke-width: 1;
+}
+.topology-columns text {
+  fill: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.topology-node {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--status-color);
+  border-left: 4px solid var(--node-color);
+  background: var(--color-bg-card);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  text-align: left;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+.topology-node span {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+.topology-node small,
+.node-chip small {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+.topology-node.selected,
+.node-chip[aria-pressed='true'] {
+  background: var(--color-bg-hover);
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: -2px;
+}
+.node-index {
+  max-height: 80vh;
+  overflow-y: auto;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+}
+.node-index h3 {
+  margin: 0 0 12px;
+  font-size: var(--text-sm);
+}
+.node-chip {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  margin-bottom: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--color-border-base);
   background: var(--color-bg-elevated);
   color: var(--color-text-primary);
-  font-size: var(--text-xs);
-  line-height: 1.2;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+@media (max-width: 768px) {
+  .lineage-workbench.with-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .node-index {
+    max-height: 320px;
+  }
 }
 
 .runtime-summary {

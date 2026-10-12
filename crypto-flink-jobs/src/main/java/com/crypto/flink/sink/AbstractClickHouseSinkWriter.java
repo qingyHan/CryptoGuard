@@ -121,8 +121,8 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
     }
 
     /**
-     * 主表批次成功后执行的可选次级投影。实现方必须自行定义失败语义；默认不写次级表。
-     * 传入列表仅在当前回调期间有效，不得保存其引用。
+     * 主表批次成功后执行的可选次级投影。异常必须向上游传播，避免清空缓冲后形成永久投影缺口；
+     * 重放仍遵循本类声明的 At-Least-Once 语义。传入列表仅在当前回调期间有效。
      */
     protected void writeSecondaryProjection(List<T> committedRows) {
         // 默认无操作
@@ -131,7 +131,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
     // ── SinkWriter API ───────────────────────────────────────────────────────
 
     @Override
-    public void write(T element, Context context) throws IOException, InterruptedException {
+    public synchronized void write(T element, Context context) throws IOException, InterruptedException {
         if (element == null) {
             return;
         }
@@ -142,12 +142,12 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
     }
 
     @Override
-    public void flush(boolean endOfInput) throws IOException, InterruptedException {
+    public synchronized void flush(boolean endOfInput) throws IOException, InterruptedException {
         flush();
     }
 
     @Override
-    public void close() throws Exception {
+    public synchronized void close() throws Exception {
         closed = true;
         if (flushTimer != null) {
             flushTimer.cancel(false);
@@ -171,22 +171,22 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
 
     // ── Internal helpers ─────────────────────────────────────────────────────
 
-    protected void flush() throws IOException {
+    protected synchronized void flush() throws IOException {
         if (buffer.isEmpty()) {
             return;
         }
         // 内存压力重试时改为"分批降级"：first attempt 全量；后续 attempt 减半批写入，
         // 避免重复发送同一巨型 batch 触发同一次 memory_limit_exceeded。
         SQLException lastFailure = null;
+        int writtenSoFar = 0;
+        final int total = buffer.size();
         for (int attempt = 1; attempt <= MAX_MEMORY_PRESSURE_RETRY_ATTEMPTS; attempt++) {
             int chunkSize = (attempt == 1)
-                    ? buffer.size()
-                    : Math.max(1, buffer.size() / (1 << (attempt - 1)));
+                    ? total
+                    : Math.max(1, total / (1 << (attempt - 1)));
             try {
                 long startedAt = System.currentTimeMillis();
                 ensureConnection();
-                int writtenSoFar = 0;
-                int total = buffer.size();
                 while (writtenSoFar < total) {
                     int end = Math.min(total, writtenSoFar + chunkSize);
                     List<T> slice = buffer.subList(writtenSoFar, end);
@@ -199,12 +199,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
                 }
                 log.debug("[{}] Flushed {} records (attempt={}, chunkSize={})",
                         getTableName(), total, attempt, chunkSize);
-                try {
-                    writeSecondaryProjection(List.copyOf(buffer));
-                } catch (RuntimeException secondaryFailure) {
-                    log.warn("[{}] Secondary projection failed after {} primary records committed: {}",
-                            getTableName(), total, secondaryFailure.getMessage());
-                }
+                writeSecondaryProjection(List.copyOf(buffer));
                 buffer.clear();
                 try {
                     onPostFlush(total, Math.max(0L, System.currentTimeMillis() - startedAt));
@@ -255,7 +250,9 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
             return;
         }
         Properties props = new Properties();
-        props.setProperty("user", "default");
+        String clickhouseUser = System.getProperty("clickhouse.user",
+                System.getenv().getOrDefault("CLICKHOUSE_USER", "default"));
+        props.setProperty("user", clickhouseUser);
         if (password != null && !password.isEmpty()) {
             props.setProperty("password", password);
         }

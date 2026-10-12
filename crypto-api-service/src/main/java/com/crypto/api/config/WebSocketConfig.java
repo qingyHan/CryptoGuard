@@ -2,6 +2,7 @@ package com.crypto.api.config;
 
 import com.crypto.api.security.JwtTokenProvider;
 import com.crypto.api.security.JwtRevocationService;
+import com.crypto.api.security.AuthContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
@@ -53,10 +54,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @PostConstruct
     void validateCorsOrigins() {
         if (DEFAULT_ORIGINS.equals(allowedOrigins)) {
-            log.warn("⚠ WebSocket 允许来源仍为默认开发域名 ({}). 生产环境请通过 CORS_ALLOWED_ORIGINS 环境变量配置真实域名！", allowedOrigins);
+            log.warn("WebSocket 允许来源仍为默认开发域名 ({}). 生产环境请通过 CORS_ALLOWED_ORIGINS 环境变量配置真实域名", allowedOrigins);
         }
         if (allowedOrigins.contains("*")) {
-            log.warn("⚠ WebSocket 允许来源包含通配符 '*', 存在安全风险！请限制为具体域名。");
+            log.warn("WebSocket 允许来源包含通配符 '*', 存在安全风险，请限制为具体域名");
         }
     }
 
@@ -100,36 +101,51 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     String authHeader = accessor.getFirstNativeHeader("Authorization");
                     if (authHeader != null && authHeader.startsWith("Bearer ")) {
                         String token = authHeader.substring(7);
-                        if (jwtTokenProvider.validateToken(token)
-                                && !revocationService.isRevoked(jwtTokenProvider.getJti(token))) {
-                            String username = jwtTokenProvider.getUsername(token);
-                            List<String> roles = jwtTokenProvider.getRoles(token);
-                            List<SimpleGrantedAuthority> authorities = roles.stream()
-                                    .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
-                                    .toList();
+                         if (jwtTokenProvider.validateToken(token)
+                                 && JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(jwtTokenProvider.getTokenType(token))
+                                 && jwtTokenProvider.getJti(token) != null
+                                 && !jwtTokenProvider.getJti(token).isBlank()
+                                 && !revocationService.isRevoked(jwtTokenProvider.getJti(token))) {
+                             String username = jwtTokenProvider.getUsername(token);
+                             List<String> roles = jwtTokenProvider.getRoles(token).stream()
+                                     .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase())
+                                     .toList();
+                             List<SimpleGrantedAuthority> authorities = roles.stream()
+                                     .map(SimpleGrantedAuthority::new)
+                                     .toList();
 
-                            UsernamePasswordAuthenticationToken auth =
-                                    new UsernamePasswordAuthenticationToken(username, null, authorities);
-                            accessor.setUser(auth);
+                             UsernamePasswordAuthenticationToken auth =
+                                     new UsernamePasswordAuthenticationToken(username, null, authorities);
+                             auth.setDetails(AuthContext.builder()
+                                     .userId(jwtTokenProvider.getUserId(token))
+                                     .tenantId(jwtTokenProvider.getTenantId(token))
+                                     .username(username)
+                                     .roles(roles)
+                                     .build());
+                             accessor.setUser(auth);
                             log.debug("WebSocket STOMP CONNECT 鉴权成功: user={}", username);
                         } else {
                             log.warn("WebSocket STOMP CONNECT 鉴权失败: invalid JWT token");
                             throw new org.springframework.messaging.MessageDeliveryException("Invalid JWT token");
                         }
                     } else {
-                        // No Authorization header — reject CONNECT to prevent unauthorised subscriptions.
-                        // If read-only public topics are needed in the future, add explicit topic-level
-                        // allow-listing here rather than accepting all anonymous connections globally.
-                        log.warn("WebSocket STOMP CONNECT \u62d2\u7edd\u5339\u540d\u8fde\u63a5: \u65e0 Authorization \u5934");
+                        // 所有实时数据都要求已认证会话。
+                        log.warn("WebSocket STOMP CONNECT 拒绝匿名连接：无 Authorization 头");
                         throw new org.springframework.messaging.MessageDeliveryException(
                                 "WebSocket connection requires JWT authentication");
                     }
                 }
-                // SUBSCRIBE destination ACL
+                // 实时通道只负责服务端推送。客户端不能直接向 broker 主题注入伪造业务事件。
+                if (accessor != null && StompCommand.SEND.equals(accessor.getCommand())) {
+                    throw new org.springframework.messaging.MessageDeliveryException(
+                            "Client SEND is disabled; use authenticated REST commands");
+                }
+                // 订阅访问范围必须来自认证主体，不能仅凭可猜测的主题路径。
                 if (accessor != null && StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
                     String dest = accessor.getDestination();
                     java.security.Principal user = accessor.getUser();
-                    if (dest != null && !isDestinationAllowed(dest, user)) {
+                    if (!(user instanceof org.springframework.security.core.Authentication authentication)
+                            || !authentication.isAuthenticated() || dest == null || !isDestinationAllowed(dest, user)) {
                         log.warn("Reject STOMP SUBSCRIBE: user={} dest={}",
                                 user == null ? "anon" : user.getName(), dest);
                         throw new org.springframework.messaging.MessageDeliveryException(
@@ -141,28 +157,69 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         });
     }
 
-    /** STOMP destination ACL\uff1badmin \u4ec5 ROLE_ADMIN\uff0c\u5176\u4ed6\u4e1a\u52a1 topic \u653e\u884c\u5df2\u8ba4\u8bc1\u7528\u6237\u3002 */
+    /** 实时订阅按公共、租户、用户和管理员范围校验。 */
     private boolean isDestinationAllowed(String dest, java.security.Principal user) {
+        if (dest.startsWith("/topic/tenant/")) {
+            return isTenantDestinationAllowed(dest, user);
+        }
         if (dest.startsWith("/topic/admin/")) {
             return user instanceof org.springframework.security.core.Authentication a
                     && a.getAuthorities().stream().anyMatch(g -> "ROLE_ADMIN".equals(g.getAuthority()));
         }
         if (dest.startsWith("/user/")) {
-            return user != null;
+            return user != null && dest.equals("/user/queue/notifications");
         }
         if (dest.startsWith("/topic/")) {
-            return dest.startsWith("/topic/alerts")
-                    || dest.startsWith("/topic/alert-brief")
-                    || dest.startsWith("/topic/price")
-                    || dest.startsWith("/topic/market")
-                    || dest.startsWith("/topic/arbitrage")
-                    || dest.startsWith("/topic/dq")
-                    || dest.startsWith("/topic/notification")
+            return topicMatches(dest, "/topic/alerts")
+                    || topicMatches(dest, "/topic/alert-brief")
+                    || topicMatches(dest, "/topic/price")
+                    || topicMatches(dest, "/topic/market")
+                    || topicMatches(dest, "/topic/arbitrage")
+                    || topicMatches(dest, "/topic/dq")
+                    || topicMatches(dest, "/topic/dq-quarantine")
+                    || topicMatches(dest, "/topic/notification")
+                    || topicMatches(dest, "/topic/heartbeat")
                     // /topic/system：系统级广播（WebSocketPushService 推送），此前 ACL 漏配
                     // 导致客户端订阅被拒 → STOMP ERROR 帧拆毁整条实时连接。
-                    || dest.startsWith("/topic/system")
+                    || topicMatches(dest, "/topic/system")
                     || dest.startsWith("/topic/public/");
         }
         return false;
+    }
+
+    private boolean isTenantDestinationAllowed(String destination, java.security.Principal user) {
+        String[] segments = destination.split("/");
+        if (segments.length < 5 || !"topic".equals(segments[1]) || !"tenant".equals(segments[2])) {
+            return false;
+        }
+        long destinationTenant;
+        try {
+            destinationTenant = Long.parseLong(segments[3]);
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+        if (!(user instanceof org.springframework.security.core.Authentication authentication)
+                || !(authentication.getDetails() instanceof AuthContext context)) {
+            return false;
+        }
+        if (context.getTenantId() == null || context.getTenantId() != destinationTenant) {
+            return false;
+        }
+        int suffixStart = 4;
+        if ("user".equals(segments[4])) {
+            if (segments.length < 7 || context.getUserId() == null
+                    || !context.getUserId().toString().equals(segments[5])) {
+                return false;
+            }
+            suffixStart = 6;
+        }
+        String suffix = String.join("/", java.util.Arrays.copyOfRange(segments, suffixStart, segments.length));
+        return topicMatches("/topic/" + suffix, "/topic/alerts")
+                || topicMatches("/topic/" + suffix, "/topic/alert-brief")
+                || topicMatches("/topic/" + suffix, "/topic/arbitrage");
+    }
+
+    private boolean topicMatches(String destination, String topic) {
+        return destination.equals(topic) || destination.startsWith(topic + "/");
     }
 }

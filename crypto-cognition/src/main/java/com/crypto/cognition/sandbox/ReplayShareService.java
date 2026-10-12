@@ -1,5 +1,7 @@
 package com.crypto.cognition.sandbox;
 
+import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.SymbolUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -11,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.sql.ResultSet;
@@ -37,7 +40,10 @@ public class ReplayShareService {
     private static final java.util.Set<String> SENSITIVE_FIELDS = java.util.Set.of(
             "userid", "username", "email", "apikey", "secret", "token", "accesstoken",
             "refreshtoken", "authorization", "password",
-            "uuid", "orderid", "clientorderid", "ip", "ipaddress");
+            "uuid", "orderid", "clientorderid", "ip", "ipaddress", "clientip",
+            "phone", "mobile", "deviceid", "accountid", "accountnumber", "sessionid",
+            "cookie", "jwt", "privatekey", "wallet", "walletaddress", "txhash",
+            "transactionhash", "originaluseridhash");
     
     private final JdbcTemplate mysqlJdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -64,13 +70,16 @@ public class ReplayShareService {
         if (title == null || title.isBlank() || title.length() > 128) {
             throw new IllegalArgumentException("分享标题必须为 1–128 个字符");
         }
-        if (symbol == null || symbol.isBlank() || symbol.length() > 16) {
+        String canonicalSymbol = SymbolUtils.normalizeSymbol(symbol);
+        if (canonicalSymbol == null || canonicalSymbol.isBlank() || canonicalSymbol.length() > 16
+                || !canonicalSymbol.matches("^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}$")) {
             throw new IllegalArgumentException("交易对必须为 1–16 个字符");
         }
         if (eventTime == null) {
             throw new IllegalArgumentException("事件时间不能为空");
         }
-        log.info("启动反事实回跑脱敏分享: symbol={}, title={}", symbol, title);
+        log.info("启动反事实回跑脱敏分享: symbol={}, titleLength={}", canonicalSymbol,
+                title == null ? 0 : title.length());
 
         // 每条分享使用独立随机贡献者标识，不使用可枚举用户 ID 与仓库内固定盐生成稳定指纹。
         String anonymousContributorId = UUID.randomUUID().toString().replace("-", "");
@@ -81,7 +90,7 @@ public class ReplayShareService {
         String id = "rep-share-" + UUID.randomUUID().toString();
 
         String sql = "INSERT INTO shared_replays " +
-                "(id, title, description, original_user_id_hash, event_time, symbol, mutation_spec, post_outcome_analysis, likes, downloads, created_at) " +
+                "(id, title, description, anonymous_contributor_id, event_time, symbol, mutation_spec, post_outcome_analysis, likes, downloads, created_at) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, CURRENT_TIMESTAMP)";
 
         try {
@@ -90,8 +99,8 @@ public class ReplayShareService {
                     title,
                     description,
                     anonymousContributorId,
-                    Timestamp.valueOf(eventTime),
-                    symbol,
+                    DateTimeUtil.toUtcTimestamp(eventTime),
+                    canonicalSymbol,
                     anonymizedMutationSpec,
                     postOutcomeAnalysis
             );
@@ -120,9 +129,10 @@ public class ReplayShareService {
         );
 
         List<Object> params = new ArrayList<>();
-        if (symbol != null && !symbol.trim().isEmpty()) {
+        String normalizedSymbol = SymbolUtils.normalizeSymbol(symbol);
+        if (normalizedSymbol != null && !normalizedSymbol.trim().isEmpty()) {
             sql.append("WHERE symbol = ? ");
-            params.add(symbol.trim());
+            params.add(normalizedSymbol.trim());
         }
 
         if ("LIKES".equalsIgnoreCase(sortBy)) {
@@ -138,7 +148,7 @@ public class ReplayShareService {
             return mysqlJdbcTemplate.query(sql.toString(), new SharedReplayRowMapper(), params.toArray());
         } catch (Exception e) {
             log.error("从 MySQL 查询公共画廊列表失败: {}", e.getMessage(), e);
-            return List.of();
+            throw new IllegalStateException("公共回放画廊暂不可用", e);
         }
     }
 
@@ -146,16 +156,26 @@ public class ReplayShareService {
      * 对画廊中的某条匿名分享进行点赞，热度值 +1。
      *
      * @param id 共享记录 ID
+     * @param userId 当前认证用户 ID；每个用户对同一回放最多点赞一次
      * @return 是否点赞成功
      */
-    public boolean likeReplay(String id) {
-        String sql = "UPDATE shared_replays SET likes = likes + 1 WHERE id = ?";
-        try {
-            int rows = mysqlJdbcTemplate.update(sql, id);
-            return rows > 0;
-        } catch (Exception e) {
-            log.error("对回放画廊记录点赞失败: id={}", id, e);
+    @Transactional
+    public boolean likeReplay(String id, long userId) {
+        if (id == null || id.isBlank() || userId <= 0L) {
             return false;
+        }
+        try {
+            int inserted = mysqlJdbcTemplate.update(
+                    "INSERT IGNORE INTO shared_replay_likes (replay_id, user_id, created_at) " +
+                            "VALUES (?, ?, CURRENT_TIMESTAMP)", id, userId);
+            if (inserted == 0) {
+                return false;
+            }
+            return mysqlJdbcTemplate.update(
+                    "UPDATE shared_replays SET likes = likes + 1 WHERE id = ?", id) > 0;
+        } catch (Exception e) {
+            log.error("对回放画廊记录点赞失败", e);
+            throw new IllegalStateException("回放点赞暂不可用", e);
         }
     }
 
@@ -227,13 +247,13 @@ public class ReplayShareService {
                     .id(rs.getString("id"))
                     .title(rs.getString("title"))
                     .description(rs.getString("description"))
-                    .eventTime(eventTimeTs != null ? eventTimeTs.toLocalDateTime() : null)
+                    .eventTime(DateTimeUtil.dateToUtcDateTime(eventTimeTs))
                     .symbol(rs.getString("symbol"))
                     .mutationSpec(rs.getString("mutation_spec"))
                     .postOutcomeAnalysis(rs.getString("post_outcome_analysis"))
                     .likes(rs.getInt("likes"))
                     .downloads(rs.getInt("downloads"))
-                    .createdAt(createdAtTs != null ? createdAtTs.toLocalDateTime() : null)
+                    .createdAt(DateTimeUtil.dateToUtcDateTime(createdAtTs))
                     .build();
         }
     }

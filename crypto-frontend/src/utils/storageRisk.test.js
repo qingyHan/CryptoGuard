@@ -34,6 +34,6 @@ describe('storageRisk utils', () => {
     expect(risk.usageRate).toBe(0.95)
     expect(risk.warnRate).toBe(0.7)
     expect(risk.criticalRate).toBe(0.85)
-    expect(risk.description).toContain('临界阈值')
+    expect(risk.description).toContain('整盘占用不等于本项目用量')
   })
 })

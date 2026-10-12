@@ -20,6 +20,9 @@ class OperationsDiagnoser:
     """仅依据调用方提供的运行证据生成结构化诊断。"""
 
     async def diagnose(self, request: OpsDiagnoseRequest) -> OpsDiagnoseResponse:
+        if not _is_verified_runtime_evidence(request.runtime_evidence):
+            logger.info("运维诊断缺少带来源的运行证据，使用确定性路径")
+            return _deterministic_diagnosis(request)
         try:
             response = await complete_llm(
                 system_prompt=(
@@ -49,6 +52,22 @@ class OperationsDiagnoser:
         ) as exc:
             logger.info("运维诊断使用确定性路径: %s", type(exc).__name__)
             return _deterministic_diagnosis(request)
+
+
+def _is_verified_runtime_evidence(evidence: dict) -> bool:
+    if not isinstance(evidence, dict):
+        return False
+    source = evidence.get("source")
+    provenance = evidence.get("provenance")
+    observed_at = evidence.get("observedAt", evidence.get("observed_at"))
+    return (
+        isinstance(source, str)
+        and bool(source.strip())
+        and provenance == "OBSERVED"
+        and isinstance(observed_at, int)
+        and not isinstance(observed_at, bool)
+        and observed_at > 0
+    )
 
 
 def _deterministic_diagnosis(request: OpsDiagnoseRequest) -> OpsDiagnoseResponse:

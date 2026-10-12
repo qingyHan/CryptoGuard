@@ -42,10 +42,17 @@ def test_empty_summary_fails():
     assert linter.verify(resp, {"n1"}) is False
 
 
-def test_no_drivers_fails():
+def test_no_drivers_is_valid_for_citation_only_check():
+    """没有可证明的原因时不强制生成驱动；通过仅代表引用结构合法。"""
     linter = CitationLinter()
-    resp = _make_response("Summary [n1].", [])
-    assert linter.verify(resp, {"n1"}) is False
+    resp = _make_response("节点 [n1] 尚不足以证明事件原因。", [])
+    assert linter.verify(resp, {"n1"}) is True
+
+
+def test_no_drivers_does_not_bypass_summary_citations():
+    linter = CitationLinter()
+    assert linter.verify(_make_response("无法判断原因。", []), {"n1"}) is False
+    assert linter.verify(_make_response("证据不足 [unknown]。", []), {"n1"}) is False
 
 
 def test_fabricated_evidence_fails():

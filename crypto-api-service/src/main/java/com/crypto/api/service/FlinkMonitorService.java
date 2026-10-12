@@ -190,14 +190,14 @@ public class FlinkMonitorService {
             if (!"DISCONNECTED".equals(status) && !runningRequiredJobIds.isEmpty()) {
                 long minCheckpointCount = Long.MAX_VALUE;
                 long oldestCheckpointTime = Long.MAX_VALUE;
-                boolean allCheckpointTimesKnown = true;
+                boolean allCheckpointTimesKnown = runningRequiredJobIds.keySet().containsAll(requiredJobNames);
 
                 for (Map.Entry<String, String> entry : runningRequiredJobIds.entrySet()) {
                     Map<String, Object> ckStats = fetchCheckpointStats(entry.getValue());
                     long jobCheckpointCount = MonitoringUtils.toLong(ckStats.get("checkpointCount"));
                     long jobLastCheckpointTime = MonitoringUtils.toLong(ckStats.get("lastCheckpointTime"));
                     requiredJobCheckpointCounts.put(entry.getKey(), jobCheckpointCount);
-                    requiredJobLastCheckpointTimes.put(entry.getKey(), jobLastCheckpointTime);
+                    requiredJobLastCheckpointTimes.put(entry.getKey(), jobLastCheckpointTime > 0 ? jobLastCheckpointTime : null);
                     minCheckpointCount = Math.min(minCheckpointCount, jobCheckpointCount);
                     if (jobLastCheckpointTime > 0L) {
                         oldestCheckpointTime = Math.min(oldestCheckpointTime, jobLastCheckpointTime);
@@ -210,10 +210,6 @@ public class FlinkMonitorService {
                 lastCheckpointTime = allCheckpointTimesKnown && oldestCheckpointTime != Long.MAX_VALUE
                         ? oldestCheckpointTime
                         : 0L;
-            } else if (jobId != null && !"DISCONNECTED".equals(status)) {
-                Map<String, Object> ckStats = fetchCheckpointStats(jobId);
-                checkpointCount = MonitoringUtils.toLong(ckStats.get("checkpointCount"));
-                lastCheckpointTime = MonitoringUtils.toLong(ckStats.get("lastCheckpointTime"));
             }
             // 注意：parallelism 为 0 表示 Flink 断连或未获取到真实值，前端应显示"未知"而非硬编码默认值。
             // 历史版本中此处有 if (parallelism <= 0) parallelism = 4; 的魔法默认值，
@@ -224,7 +220,9 @@ public class FlinkMonitorService {
             stats.put("metricActiveSubtasks", redisMetrics.activeSubtasks());
             stats.put("lastMetricUpdate", redisMetrics.lastUpdateTime());
             stats.put("checkpointCount", checkpointCount);
-            stats.put("lastCheckpointTime", lastCheckpointTime > 0 ? lastCheckpointTime : System.currentTimeMillis());
+            // 作业状态与检查点证据独立；未知时间不补为本次查询时间。
+            stats.put("lastCheckpointTime", lastCheckpointTime > 0 ? lastCheckpointTime : null);
+            stats.put("checkpointTimeStatus", lastCheckpointTime > 0 ? "OBSERVED" : "UNKNOWN");
             stats.put("parallelism", parallelism > 0 ? parallelism : null);
             stats.put("status", status);
             stats.put("runningTasks", runningTasks);
@@ -249,7 +247,7 @@ public class FlinkMonitorService {
                 job.put("runningTasks", runningTasks);
                 job.put("parallelism", parallelism);
                 job.put("checkpointCount", checkpointCount);
-                job.put("lastCheckpointTime", lastCheckpointTime);
+                job.put("lastCheckpointTime", lastCheckpointTime > 0 ? lastCheckpointTime : null);
                 jobList.add(job);
             }
             stats.put("jobs", jobList);
@@ -372,7 +370,9 @@ public class FlinkMonitorService {
                     if (lastCkTime <= 0) lastCkTime = MonitoringUtils.toLong(completedMap.get("timestamp"));
                 }
             }
-            result.put("lastCheckpointTime", lastCkTime);
+            // 未来完成时点或没有已完成检查点计数都不能作为恢复证据。
+            result.put("lastCheckpointTime", completed > 0 && lastCkTime > 0
+                    && lastCkTime <= System.currentTimeMillis() ? lastCkTime : 0L);
         } catch (Exception ex) {
             log.warn("获取Flink checkpoint信息失败: {}", ex.getMessage());
         }

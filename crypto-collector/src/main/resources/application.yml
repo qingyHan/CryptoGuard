@@ -73,7 +73,6 @@ binance:
     connection-batch-size: ${BINANCE_WS_CONNECTION_BATCH_SIZE:10}
     fallback-base-urls:
       - ${BINANCE_WS_FALLBACK_URL_0:wss://data-stream.binance.vision}
-      - ${BINANCE_WS_FALLBACK_URL_1:wss://stream.binance.us:9443}
     endpoint-penalty-ms: ${BINANCE_WS_ENDPOINT_PENALTY_MS:300000}
     symbol-endpoint-penalty-ms: ${BINANCE_WS_SYMBOL_ENDPOINT_PENALTY_MS:900000}
     symbol-retry-backoff-base-ms: ${BINANCE_WS_SYMBOL_RETRY_BACKOFF_BASE_MS:30000}
@@ -103,7 +102,8 @@ bybit:
 # 交易所符号映射中心
 symbol-mapping:
   enabled: ${SYMBOL_MAPPING_ENABLED:true}
-  api-url: ${SYMBOL_MAPPING_API_URL:http://localhost:8080/api/market/mappings}
+  api-url: ${SYMBOL_MAPPING_API_URL:http://localhost:8080/api/internal/symbol-mappings}
+  auth-token: ${SYMBOL_MAPPING_AUTH_TOKEN:}
   refresh-interval-ms: ${SYMBOL_MAPPING_REFRESH_MS:60000}
   connect-timeout-ms: ${SYMBOL_MAPPING_CONNECT_TIMEOUT_MS:3000}
   read-timeout-ms: ${SYMBOL_MAPPING_READ_TIMEOUT_MS:5000}
@@ -136,19 +136,12 @@ collector:
     instance-id: ${COLLECTOR_LEADERSHIP_INSTANCE_ID:${HOSTNAME:${spring.application.name:crypto-collector}}}
   ingress:
     queue-capacity: ${COLLECTOR_INGRESS_QUEUE_CAPACITY:10000}
-    drop-log-interval-ms: ${COLLECTOR_INGRESS_DROP_LOG_INTERVAL_MS:30000}
-    # 队列占用达到该比例后进入压力态，启用热点事件合并与最小间隔节流
+    # 队列占用达到该比例后进入压力态并触发容量治理；交易入口自身采用阻塞背压，不丢弃离散成交事实
     pressure-threshold-ratio: ${COLLECTOR_INGRESS_PRESSURE_THRESHOLD_RATIO:0.80}
-    # 单个热点 key 的滑动窗口大小（ms）
+    # 单个热点 key 的观测窗口大小（ms），只用于状态诊断，不参与交易丢弃
     hot-key-window-ms: ${COLLECTOR_INGRESS_HOT_KEY_WINDOW_MS:1000}
-    # ingress 压力态下，单个热点 key 在窗口内允许进入队列的最大事件数；正常态不丢真实成交
-    hot-key-max-events-per-window: ${COLLECTOR_INGRESS_HOT_KEY_MAX_EVENTS_PER_WINDOW:200}
-    # 压力态下同一热点 key 的最小接收间隔（ms）
-    hot-key-min-spacing-ms-under-pressure: ${COLLECTOR_INGRESS_HOT_KEY_MIN_SPACING_MS_UNDER_PRESSURE:100}
     # 热点 key 状态保留窗口（ms），避免长期堆积内存状态
     hot-key-state-ttl-ms: ${COLLECTOR_INGRESS_HOT_KEY_STATE_TTL_MS:300000}
-    # 热点保护日志限频窗口（ms）
-    hot-key-log-interval-ms: ${COLLECTOR_INGRESS_HOT_KEY_LOG_INTERVAL_MS:30000}
   load-shedding:
     # 单机场景下默认启用压力态主动降载，只保留核心 symbol 订阅
     enabled: ${COLLECTOR_LOAD_SHEDDING_ENABLED:true}
@@ -163,6 +156,7 @@ collector:
     enabled: ${COLLECTOR_REMEDIATION_ENABLED:true}
   fusion:
     enabled: ${COLLECTOR_FUSION_ENABLED:true}
+    rolling-trust-max-age-ms: ${TRUST_ROLLING_MAX_AGE_MS:300000}
     refresh-interval-ms: ${COLLECTOR_FUSION_REFRESH_INTERVAL_MS:1000}
     initial-delay-ms: ${COLLECTOR_FUSION_INITIAL_DELAY_MS:1000}
     deviation:

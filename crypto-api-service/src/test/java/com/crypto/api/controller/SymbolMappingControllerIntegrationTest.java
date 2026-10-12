@@ -37,7 +37,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = SymbolMappingController.class)
-@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
+@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class,
+        com.crypto.api.service.SymbolMappingQueryService.class })
 @SuppressWarnings("null")
 class SymbolMappingControllerIntegrationTest {
 

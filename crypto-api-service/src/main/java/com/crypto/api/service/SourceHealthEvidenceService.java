@@ -42,7 +42,7 @@ public class SourceHealthEvidenceService {
                     "globalCoverage",
                     MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.SOURCE_COVERAGE_GLOBAL)));
             payload.put("sourceActiveSymbols", Map.of("okx", 0, "binance", 0, "bybit", 0));
-            payload.put("updatedAt", System.currentTimeMillis());
+            payload.put("updatedAt", null);
             payload.put("status", "STARTING");
         } else {
             int activeSymbols = toInt(payload.get("activeSymbols"));
@@ -70,7 +70,23 @@ public class SourceHealthEvidenceService {
             payload.put("degradedRatio", normalizedRatio);
             payload.put("status", status);
             payload.put("statusReason", statusReason);
-            payload.putIfAbsent("updatedAt", System.currentTimeMillis());
+        }
+        // 读取时间不能替代生产快照时间；旧指标仅保留作诊断，不具备当前证据资格。
+        long now = System.currentTimeMillis();
+        Object rawTime = payload.get("updatedAt");
+        Long updatedAt = rawTime instanceof Long || rawTime instanceof Integer
+                ? ((Number) rawTime).longValue() : null;
+        String qualityStatus = updatedAt == null || updatedAt <= 0 ? "MISSING_TIMESTAMP"
+                : updatedAt > now ? "FUTURE_TIMESTAMP"
+                : now - updatedAt > SOURCE_HEARTBEAT_STALE_MS ? "STALE" : "CURRENT";
+        boolean available = "CURRENT".equals(qualityStatus);
+        payload.put("available", available);
+        payload.put("qualityStatus", qualityStatus);
+        payload.put("retrievedAt", now);
+        payload.put("missingReason", available ? null : qualityStatus);
+        if (!available) {
+            payload.put("status", "UNKNOWN");
+            payload.put("statusReason", "source-snapshot-unavailable");
         }
         enrichSelectedSourceHealth(payload, parseSources(sources));
         return payload;
@@ -121,18 +137,18 @@ public class SourceHealthEvidenceService {
     private void enrichSelectedSourceHealth(Map<String, Object> payload, Set<String> selectedSources) {
         Map<String, Object> activeSymbols = toMap(payload.get("sourceActiveSymbols"));
         Map<String, Object> connectivity = new LinkedHashMap<>();
-        List<String> connectedSources = selectedSources.stream()
-                .filter(source -> toInt(activeSymbols.get(source)) > 0)
-                .toList();
+        Set<String> connectedSources = new LinkedHashSet<>();
         long now = System.currentTimeMillis();
         for (String source : selectedSources) {
             int active = toInt(activeSymbols.get(source));
             long lastSeen = MonitoringUtils.toLong(
                     redisTemplate.opsForValue().get(RedisKeys.buildSourceLastSeenKey(source)));
-            long ageMs = lastSeen > 0 ? Math.max(0L, now - lastSeen) : -1L;
-            boolean stale = lastSeen <= 0 || ageMs > SOURCE_HEARTBEAT_STALE_MS;
+            long ageMs = lastSeen > 0 ? now - lastSeen : -1L;
+            boolean stale = lastSeen <= 0 || ageMs < 0 || ageMs > SOURCE_HEARTBEAT_STALE_MS;
+            boolean connected = Boolean.TRUE.equals(payload.get("available")) && active > 0 && !stale;
+            if (connected) connectedSources.add(source);
             Map<String, Object> sourceConnectivity = new LinkedHashMap<>();
-            sourceConnectivity.put("connected", active > 0);
+            sourceConnectivity.put("connected", connected);
             sourceConnectivity.put("activeSymbols", active);
             sourceConnectivity.put("lastSeenMs", lastSeen);
             sourceConnectivity.put("lastSeenAgeMs", ageMs);
@@ -143,7 +159,7 @@ public class SourceHealthEvidenceService {
                 ? 0.0d
                 : Math.round(((double) connectedSources.size() / selectedSources.size()) * 10000.0d) / 10000.0d;
         payload.put("selectedSources", List.copyOf(selectedSources));
-        payload.put("connectedSources", connectedSources);
+        payload.put("connectedSources", List.copyOf(connectedSources));
         payload.put("selectedSourceConnectivity", connectivity);
         payload.put("selectedSourceCount", selectedSources.size());
         payload.put("connectedSourceCount", connectedSources.size());

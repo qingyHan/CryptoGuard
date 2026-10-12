@@ -11,8 +11,8 @@ import java.time.LocalDateTime;
 /**
  * 证据图边实体。
  * <p>
- * 代表 Evidence Graph 中两个节点之间的因果或时序关系，
- * 包含关系类型和强度权重。
+ * 代表证据节点间已被证明的关系或共同参与调查的关联，
+ * 关联本身不赋予节点事实资格。
  * </p>
  *
  * @see EvidenceGraph
@@ -36,8 +36,8 @@ public class EvidenceEdge {
     /** 边类型（因果/共现/类比等） */
     private EdgeType edgeType;
 
-    /** 关系强度权重，取值 [0, 1] */
-    private float weight;
+    /** 来源实测关系分数，取值 [0, 1]；未测量为 null，不表示概率。 */
+    private Float weight;
 
     /** 创建时间 */
     @Builder.Default

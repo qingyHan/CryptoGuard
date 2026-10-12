@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * TemplateNarrative 本地回退模板降级测试。
- * 验证降级响应生成器的稳健性，并确保其生成的所有回退结果 100% 能够通过 CitationLinter 的强引用校验。
+ * 验证模板不产生无依据的主张；有证据时保持引用有效，空证据不制造占位引用。
  */
 @DisplayName("TemplateNarrative — 本地回退模板生成器")
 class TemplateNarrativeTest {
@@ -65,11 +65,9 @@ class TemplateNarrativeTest {
         // 验证摘要引用了 trigger-evt-999 节点
         assertTrue(response.getSummary().contains("[trigger-evt-999]"));
         
-        // 验证 Driver 中包含了相应的证据
-        assertEquals(1, response.getDrivers().size());
-        WhyResponse.Driver driver = response.getDrivers().get(0);
-        assertTrue(driver.getClaim().contains("[trigger-evt-999]"));
-        assertEquals(List.of("trigger-evt-999"), driver.getEvidenceIds());
+        // 触发记录存在，不足以生成原因或置信度。
+        assertTrue(response.getDrivers().isEmpty());
+        assertTrue(response.getSummary().contains("来源未知"));
 
         // 验证该降级响应可以通过 Linter 强引用校验
         assertTrue(linter.verify(response, graph), "极简降级响应也必须 100% 通过引用校验");
@@ -84,12 +82,12 @@ class TemplateNarrativeTest {
         // 添加核心触发节点
         graph.addNode(EvidenceNode.builder().nodeId("trigger-evt-888").nodeType(NodeType.MARKET_EVENT).relevanceScore(1.0f).build());
         
-        // 添加多个正向因子，包括高分和低分
+        // 添加不同重要程度的节点，但这些分数不证明正向驱动。
         graph.addNode(EvidenceNode.builder().nodeId("kline-dump").nodeType(NodeType.KLINE_SNAPSHOT).relevanceScore(0.95f).build());
         graph.addNode(EvidenceNode.builder().nodeId("whale-dump").nodeType(NodeType.ON_CHAIN_EVENT).relevanceScore(0.85f).build());
         graph.addNode(EvidenceNode.builder().nodeId("trade-vol").nodeType(NodeType.TRADE_BURST).relevanceScore(0.75f).build());
         
-        // 添加一个反向预测信号作为 CounterEvidence
+        // 仅有模型节点类型不能证明信号与事件方向冲突。
         graph.addNode(EvidenceNode.builder().nodeId("model-predict-up").nodeType(NodeType.MODEL_PREDICTION).relevanceScore(0.70f).build());
         
         // 添加两个历史案例作为 Analogies
@@ -105,30 +103,20 @@ class TemplateNarrativeTest {
         // 1. 验证 Summary
         // 应当包含触发点引用
         assertTrue(response.getSummary().contains("[trigger-evt-888]"));
-        // 且按降序引入了前 3 个正向驱动因素 (kline-dump, whale-dump, trade-vol)
+        // 目录保留实际节点引用。
         assertTrue(response.getSummary().contains("[kline-dump]"));
         assertTrue(response.getSummary().contains("[whale-dump]"));
         assertTrue(response.getSummary().contains("[trade-vol]"));
 
-        // 2. 验证 Drivers (最多 3 个正向因素)
-        assertEquals(3, response.getDrivers().size());
-        assertEquals("kline-dump", response.getDrivers().get(0).getEvidenceIds().get(0));
-        assertEquals("whale-dump", response.getDrivers().get(1).getEvidenceIds().get(0));
-        assertEquals("trade-vol", response.getDrivers().get(2).getEvidenceIds().get(0));
-        
-        // 验证置信度排序
-        assertTrue(response.getDrivers().get(0).getConfidence() >= response.getDrivers().get(1).getConfidence());
-
-        // 3. 验证 CounterEvidence (来自 MODEL_PREDICTION)
-        assertEquals(1, response.getCounterEvidence().size());
-        WhyResponse.CounterEvidence ce = response.getCounterEvidence().get(0);
-        assertTrue(ce.getClaim().contains("[model-predict-up]"));
-        assertEquals(List.of("model-predict-up"), ce.getEvidenceIds());
-
-        // 4. 验证 Analogies (来自 CASE_HISTORY，最多 2 个)
-        assertEquals(2, response.getAnalogies().size());
-        assertEquals("case-2024", response.getAnalogies().get(0).getCaseId());
-        assertEquals("case-2023", response.getAnalogies().get(1).getCaseId());
+        // 不把节点类型或分数解释为正向、反向、置信度或真实案例相似度。
+        assertTrue(response.getDrivers().isEmpty());
+        assertTrue(response.getCounterEvidence().isEmpty());
+        assertTrue(response.getAnalogies().isEmpty());
+        assertEquals(7, response.getNodes().size());
+        assertTrue(response.getSummary().contains("[model-predict-up]"));
+        assertTrue(response.getSummary().contains("[case-2024]"));
+        assertFalse(response.getSummary().contains("高度共现"));
+        assertFalse(response.getSummary().contains("强相关"));
 
         // 5. 调用 Linter 强验证
         assertTrue(linter.verify(response, graph), "丰富多维降级响应也必须 100% 能够无伤通过引用校验");
@@ -140,7 +128,7 @@ class TemplateNarrativeTest {
         String correlationId = "why-synthetic-123";
         EvidenceGraph graph = new EvidenceGraph("g-syn", "evt-555", "MARKET_EVENT", "BTC");
         graph.addNode(EvidenceNode.builder().nodeId("trigger-evt-555").nodeType(NodeType.MARKET_EVENT).relevanceScore(1.0f).build());
-        // 合成盘口节点（被引为驱动因子）：必须在摘要里披露其为模拟数据
+        // 合成盘口进入证据目录时，必须披露其为模拟数据。
         graph.addNode(EvidenceNode.builder().nodeId("orderbook-syn").nodeType(NodeType.ORDERBOOK_SNAPSHOT)
                 .relevanceScore(0.7f).provenance(DataProvenance.SYNTHETIC).build());
 
@@ -185,11 +173,20 @@ class TemplateNarrativeTest {
         assertFalse(response.getSummary().contains("[noise-chain]"));
         assertFalse(response.getSummary().contains("[noise-case]"));
 
-        // Driver 仅应包含 valid-kline
-        assertEquals(1, response.getDrivers().size());
-        assertEquals("valid-kline", response.getDrivers().get(0).getEvidenceIds().get(0));
+        assertTrue(response.getDrivers().isEmpty());
+        assertEquals(2, response.getNodes().size());
+        assertTrue(response.getSummary().contains("[valid-kline]"));
 
         // 校验通过
         assertTrue(linter.verify(response, graph));
+    }
+
+    @Test
+    void emptyGraphDoesNotInventTriggerReference() {
+        EvidenceGraph graph = new EvidenceGraph("empty", "missing", "ALERT", "BTC");
+        WhyResponse response = narrative.fallback(graph, "test", "unavailable");
+        assertFalse(response.getSummary().contains("[trigger-missing]"));
+        assertTrue(response.getNodes().isEmpty());
+        assertTrue(response.getDrivers().isEmpty());
     }
 }

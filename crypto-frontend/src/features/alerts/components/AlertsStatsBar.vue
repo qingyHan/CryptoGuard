@@ -9,36 +9,31 @@
       variant="stat"
       compact
     />
-    <!--
-      [UI 一致性修复]
-      原"总预警 = pagination.total" 是"当前筛选 + 分页结果的总数"，
-      会出现 总预警=0 但 未读=29 / 严重=1 的语义矛盾（筛选清空 list 时）。
-      改用 severityCounts 四档累加，保证与 未读 / 待处理 / 严重高中低 同口径。
-    -->
+    <!-- 总数来自分页接口，其余统计仅覆盖当前页，不冒充全库统计。 -->
     <div class="stats-right">
       <div class="metrics-grid">
         <div class="metric-item">
-          <span class="stat-label">总预警</span>
-          <span class="stat-value">{{ totalAlertsCount }}</span>
+          <span class="stat-label">筛选总数</span>
+          <span class="stat-value">{{ pagination.total }}</span>
         </div>
         <div class="metric-item">
           <span class="stat-label">本页</span>
-          <span class="stat-value muted">{{ pagination.total }}</span>
+          <span class="stat-value muted">{{ pageCount }}</span>
         </div>
         <div class="metric-item">
-          <span class="stat-label">未读</span>
+          <span class="stat-label">本页未读</span>
           <span class="stat-value warning">{{ unreadCount }}</span>
         </div>
         <div class="metric-item">
-          <span class="stat-label">今日新增</span>
+          <span class="stat-label">本页今日</span>
           <span class="stat-value highlight">{{ todayAlerts }}</span>
         </div>
         <div class="metric-item">
-          <span class="stat-label">待处理</span>
+          <span class="stat-label">本页待处理</span>
           <span class="stat-value warning">{{ lifecycleCounts.OPEN }}</span>
         </div>
         <div class="metric-item">
-          <span class="stat-label">已降噪</span>
+          <span class="stat-label">本页降噪</span>
           <span class="stat-value muted">{{ suppressedCount }}</span>
         </div>
       </div>
@@ -54,10 +49,10 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 
-const props = defineProps({
+defineProps({
+  pageCount: { type: Number, default: 0 },
   wsConnected: {
     type: Boolean,
     default: false
@@ -94,12 +89,6 @@ const props = defineProps({
     type: Object,
     required: true
   }
-})
-
-// 总预警：取 severity 四档累加，避免与分页 total 语义混淆
-const totalAlertsCount = computed(() => {
-  const s = props.severityCounts || {}
-  return (s.CRITICAL || 0) + (s.HIGH || 0) + (s.MEDIUM || 0) + (s.LOW || 0)
 })
 </script>
 

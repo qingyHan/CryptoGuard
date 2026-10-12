@@ -30,6 +30,9 @@ import java.util.concurrent.Executors;
 @Service
 public class NarrativeReportService {
 
+    private static final int MAX_ALERTS_PER_REPORT = 200;
+    private static final int MAX_ANALYSIS_THREADS = 8;
+
     private final WhyEngineService whyEngineService;
     private final JdbcTemplate mysqlJdbcTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
@@ -58,6 +61,9 @@ public class NarrativeReportService {
      * @return 报告生成结果
      */
     public NarrativeReportResult generateReport(String type) {
+        if (!("DAILY".equalsIgnoreCase(type) || "WEEKLY".equalsIgnoreCase(type))) {
+            throw new IllegalArgumentException("report type must be DAILY or WEEKLY");
+        }
         log.info("开始生成叙事报告: 类型={}", type);
         LocalDateTime now = DateTimeUtil.nowUtc();
         LocalDateTime startTime = "DAILY".equalsIgnoreCase(type) ? now.minusDays(1) : now.minusDays(7);
@@ -88,10 +94,10 @@ public class NarrativeReportService {
     }
 
     private List<MarketEvent> fetchHighSeverityAlerts(LocalDateTime startTime) {
-        String sql = "SELECT alert_id, alert_type, symbol, trigger_time, message, metadata " +
+        String sql = "SELECT alert_id, alert_type, severity, symbol, trigger_time, message, metadata " +
                  "FROM alert_records " +
                  "WHERE severity IN ('HIGH', 'CRITICAL') AND trigger_time >= ? " +
-                 "ORDER BY trigger_time DESC";
+                 "ORDER BY trigger_time DESC LIMIT ?";
 
         try {
             return mysqlJdbcTemplate.query(sql, (rs, rowNum) -> {
@@ -99,12 +105,14 @@ public class NarrativeReportService {
                 return MarketEvent.builder()
                         .eventId(rs.getString("alert_id"))
                         .eventType(rs.getString("alert_type"))
+                        .severity(rs.getString("severity"))
                         .symbol(rs.getString("symbol"))
-                        .triggerTime(rs.getTimestamp("trigger_time").toLocalDateTime())
+                        .triggerTime(DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("trigger_time")))
                         .message(rs.getString("message"))
                         .payloadJson(metadataStr != null ? metadataStr : "{}")
+                        .provenance(com.crypto.cognition.evidence.model.DataProvenance.DERIVED)
                         .build();
-            }, java.sql.Timestamp.valueOf(startTime));
+            }, DateTimeUtil.toUtcTimestamp(startTime), MAX_ALERTS_PER_REPORT);
         } catch (Exception e) {
             log.error("从 MySQL 查询告警记录失败: {}", e.getMessage(), e);
             return Collections.emptyList();
@@ -112,8 +120,10 @@ public class NarrativeReportService {
     }
 
     private List<WhyResponse> runConcurrentAnalysis(List<MarketEvent> events) {
-        // 使用 Java 21 虚拟线程池
-        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+        // 查询本身已限制输入规模，分析并发也必须有固定上限，避免报告任务把 Sidecar、
+        // 数据库连接池和本机线程资源一次性耗尽。
+        int parallelism = Math.min(MAX_ANALYSIS_THREADS, Math.max(1, events.size()));
+        try (ExecutorService executor = Executors.newFixedThreadPool(parallelism)) {
             List<CompletableFuture<Optional<WhyResponse>>> futures = events.stream()
                     .map(event -> CompletableFuture.supplyAsync(() -> {
                         try {
@@ -143,10 +153,9 @@ public class NarrativeReportService {
         // 默认将这些拉取的告警归为 HIGH，因为是从 MySQL 中过滤出来的 HIGH/CRITICAL
         // 我们可以根据事件本身进一步做判断或解析
         for (MarketEvent event : events) {
-            if (event.getMessage().contains("CRITICAL") || event.getMessage().contains("严重")) {
-                dist.put("CRITICAL", dist.get("CRITICAL") + 1);
-            } else {
-                dist.put("HIGH", dist.get("HIGH") + 1);
+            String severity = event.getSeverity();
+            if (dist.containsKey(severity)) {
+                dist.put(severity, dist.get(severity) + 1);
             }
         }
 
@@ -193,8 +202,15 @@ public class NarrativeReportService {
                         "/api/cognition/report/aggregate",
                         requestDto,
                         ReportAggregateResponseDto.class);
+                if (responseDto == null || responseDto.getMarkdownContent() == null
+                        || responseDto.getMarkdownContent().isBlank()) {
+                    throw new IllegalStateException("sidecar report response is empty");
+                }
                 markdownContent = responseDto.getMarkdownContent();
                 executiveSummary = responseDto.getExecutiveSummary();
+                if (executiveSummary == null || executiveSummary.isBlank()) {
+                    executiveSummary = "市场异动分析报告已生成。";
+                }
                 log.info("Python Sidecar 报告聚合成功");
             } catch (Exception e) {
                 log.warn("Python Sidecar 报告聚合失败，触发规则化模板降级: type={}",
@@ -255,7 +271,7 @@ public class NarrativeReportService {
                     report.getContent(),
                     report.getSummary(),
                     report.getSeverityDistributionJson(),
-                    java.sql.Timestamp.valueOf(DateTimeUtil.nowUtc())
+                    DateTimeUtil.toUtcTimestamp(DateTimeUtil.nowUtc())
             );
             log.info("叙事报告落库 ClickHouse 成功: reportId={}", report.getReportId());
         } catch (Exception e) {

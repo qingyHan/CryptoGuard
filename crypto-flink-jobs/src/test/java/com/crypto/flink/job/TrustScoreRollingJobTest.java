@@ -8,9 +8,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.apache.flink.api.common.functions.DefaultOpenContext;
+import org.apache.flink.streaming.api.functions.async.ResultFuture;
+import com.crypto.flink.sink.RedisPoolFactory;
+import redis.clients.jedis.Jedis;
+import redis.clients.jedis.JedisPool;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 
 /**
  * {@link TrustScoreRollingJob} 内部聚合逻辑单元测试。
@@ -27,6 +37,60 @@ class TrustScoreRollingJobTest {
     @BeforeEach
     void setUp() {
         aggregator = new TrustAggregator();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void redisWriterAcceptsFullInFlightCapacityWhileCompletedCallbacksStillOwnWorkers() throws Exception {
+        JedisPool pool = mock(JedisPool.class);
+        Jedis jedis = mock(Jedis.class);
+        when(pool.getResource()).thenReturn(jedis);
+        CountDownLatch callbacksEntered = new CountDownLatch(4);
+        CountDownLatch releaseWrites = new CountDownLatch(1);
+        CountDownLatch releaseCallbacks = new CountDownLatch(1);
+        int capacity = TrustScoreRollingJob.REDIS_MAX_IN_FLIGHT;
+        CountDownLatch writesCompleted = new CountDownLatch(capacity);
+        when(jedis.eval(anyString(), anyList(), anyList())).thenAnswer(invocation -> {
+            assertTrue(releaseWrites.await(10, TimeUnit.SECONDS));
+            return 1L;
+        });
+        var writer = new TrustScoreRollingJob.RedisTrustWriterAsyncFunction("unused", 6379);
+        try (var factory = mockStatic(RedisPoolFactory.class)) {
+            factory.when(() -> RedisPoolFactory.create(any(), anyString(), anyInt(), anyInt()))
+                    .thenReturn(pool);
+            writer.open(DefaultOpenContext.INSTANCE);
+            try {
+                ResultFuture<TrustScoreResult> completed = mock(ResultFuture.class);
+                doAnswer(invocation -> {
+                    // 模拟 Flink 已释放 in-flight 槽位，但完成回调尚未退出工作线程。
+                    callbacksEntered.countDown();
+                    assertTrue(releaseCallbacks.await(10, TimeUnit.SECONDS));
+                    return null;
+                }).when(completed).complete(anyCollection());
+                for (int i = 0; i < 4; i++) {
+                    writer.asyncInvoke(new TrustScoreResult("BTC-USDT", "binance", 0.9, i), completed);
+                }
+                releaseWrites.countDown();
+                assertTrue(callbacksEntered.await(5, TimeUnit.SECONDS));
+                ResultFuture<TrustScoreResult> pending = mock(ResultFuture.class);
+                doAnswer(invocation -> {
+                    writesCompleted.countDown();
+                    return null;
+                }).when(pending).complete(anyCollection());
+                for (int i = 0; i < capacity; i++) {
+                    writer.asyncInvoke(new TrustScoreResult("BTC-USDT", "binance", 0.9, i + 4), pending);
+                }
+                // 线程尚未释放，提前 complete 只能来自错误的队列拒绝分支。
+                verifyNoInteractions(pending);
+                releaseCallbacks.countDown();
+                assertTrue(writesCompleted.await(5, TimeUnit.SECONDS));
+                verify(jedis, times(capacity + 4)).eval(anyString(), anyList(), anyList());
+            } finally {
+                releaseWrites.countDown();
+                releaseCallbacks.countDown();
+                writer.close();
+            }
+        }
     }
 
     // ────────────────────────────────────────────────────────────────────────────
@@ -120,7 +184,7 @@ class TrustScoreRollingJobTest {
     // ────────────────────────────────────────────────────────────────────────────
 
     /**
-     * 累加器无事件（count=0）时，getResult 应返回默认信任分 1.0。
+     * 累加器无事件（count=0）时，getResult 应标记为不可用，而不是伪造满信任。
      */
     @Test
     void testGetResult_空累加器防御() {
@@ -129,7 +193,8 @@ class TrustScoreRollingJobTest {
         TrustScoreResult result = aggregator.getResult(accum);
 
         assertNotNull(result);
-        assertEquals(1.0, result.getAvgDqScore(), 1e-9, "空累加器应返回默认信任分 1.0");
+        assertEquals(0.0, result.getAvgDqScore(), 1e-9, "空累加器不得伪造信任分");
+        assertEquals(false, result.isAvailable());
     }
 
     // ────────────────────────────────────────────────────────────────────────────
@@ -164,7 +229,7 @@ class TrustScoreRollingJobTest {
     // ────────────────────────────────────────────────────────────────────────────
 
     /**
-     * dqScore 为 null 的交易事件应被兜底为 1.0（完全信任），不抛异常。
+     * dqScore 为 null 的交易事件不得被兜底为满信任，应标记窗口结果不可用。
      */
     @Test
     void testAdd_空DqScore安全兜底() {
@@ -173,11 +238,13 @@ class TrustScoreRollingJobTest {
 
         aggregator.add(event, accum);
 
-        assertEquals(1, accum.count, "null dqScore 事件也应计数");
-        assertEquals(1.0, accum.sumDqScore, 1e-9, "null dqScore 应兜底为 1.0");
+        assertEquals(1, accum.count, "null dqScore 事件仍应计入样本总数");
+        assertEquals(0.0, accum.sumDqScore, 1e-9, "null dqScore 不应写入评分总和");
+        assertEquals(1, accum.missingDqCount);
 
         TrustScoreResult result = aggregator.getResult(accum);
-        assertEquals(1.0, result.getAvgDqScore(), 1e-9, "null dqScore 兜底后平均值应为 1.0");
+        assertEquals(0.0, result.getAvgDqScore(), 1e-9, "缺失 dqScore 时不得输出满信任");
+        assertEquals(false, result.isAvailable());
     }
 
     // ────────────────────────────────────────────────────────────────────────────

@@ -73,8 +73,7 @@ $env:COLLECTOR_DEPTH_ENABLED = "false"
 $env:COLLECTOR_LEADERSHIP_ENABLED = "false"
 $env:LAKEHOUSE_ENABLED = "false"
 $env:COLLECTOR_CORS_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
-$env:BINANCE_WS_BASE_URL = "wss://stream.binance.us:9443"
-$env:BINANCE_WS_FALLBACK_URL_1 = "wss://stream.binance.com:9443"
+$env:BINANCE_WS_BASE_URL = "wss://stream.binance.com:9443"
 
 $jar = Get-ChildItem (Join-Path $repoRoot "crypto-collector\target\crypto-collector-*.jar") |
     Where-Object { $_.Name -notlike "*.original" } |

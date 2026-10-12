@@ -13,10 +13,11 @@ import java.util.Map;
 public interface OrderbookSource {
 
     /**
-     * 获取最邻近指定事件触发时刻的盘口深度快照。
+     * 检查最新盘口是否处于事件锚点前的新鲜窗口；并不提供历史快照回放。
      *
      * @param trigger 触发事件
-     * @return 包含买卖单深度列表的 Map 结构，若无数据则返回空 Map
+     * @return 成功包含买卖档位与时间/质量元信息；无可用快照时 available=false 和 missingReason。
+     *         无效请求可返回空 Map，基础设施故障向调用边界抛出。
      */
     Map<String, Object> latestNear(MarketEvent trigger);
 }

@@ -1,192 +1,209 @@
 <template>
-  <!--
-    迁移至 PageShell（统一布局）：
-    - title / eyebrow / description 全部由 router/meta 提供
-    - 顶部操作（刷新 / 演练 / 执行）移入 #actions 槽
-    - 不再自造 .header-row CSS
-  -->
-  <PageShell>
+  <PageShell :data-state="storageDataState.state" :aria-busy="storageDataState.state === 'loading'">
     <template #actions>
       <el-button :icon="Refresh" :loading="loading" @click="refreshAll"> 刷新 </el-button>
-      <el-button type="warning" :icon="VideoPlay" :loading="runningJob" @click="runCleanup(true)">
+      <el-button
+        type="warning"
+        :icon="VideoPlay"
+        :loading="runningJob"
+        :disabled="permissionDenied"
+        @click="runCleanup(true)"
+      >
         演练模式
       </el-button>
-      <el-button type="danger" :icon="Delete" :loading="runningJob" @click="runCleanup(false)">
+      <el-button
+        type="danger"
+        :icon="Delete"
+        :loading="runningJob"
+        :disabled="permissionDenied"
+        @click="runCleanup(false)"
+      >
         执行清理
       </el-button>
     </template>
 
-    <div v-if="loadWarning" class="load-warning" role="status">
-      {{ loadWarning }}
-    </div>
-
-    <el-row :gutter="16" class="metrics-row">
-      <el-col v-for="item in metricCards" :key="item.label" :xs="12" :sm="8" :md="6">
-        <el-card shadow="hover" class="metric-card">
-          <div class="metric-label">
-            {{ item.label }}
-          </div>
-          <div class="metric-value">
-            {{ formatBytes(item.value) }}
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <el-card shadow="never" class="risk-card">
-      <div class="risk-header">
-        <div class="risk-copy">
-          <div class="panel-title">
-            {{ storageRisk.title }}
-          </div>
-          <p class="risk-description">
-            {{ storageRisk.description }}
-          </p>
-        </div>
-        <el-tag :type="storageRisk.tagType" size="large" effect="dark">
-          {{ storageRisk.levelLabel }}
-        </el-tag>
+    <LoadErrorPlaceholder v-if="permissionDenied" :data-state="storageDataState" />
+    <template v-else>
+      <div v-if="loadWarning" class="load-warning" role="status">
+        {{ loadWarning }}
       </div>
 
-      <div class="risk-metrics">
-        <div class="risk-metric">
-          <span>审计状态</span>
-          <strong>{{ storageRisk.auditStatus }}</strong>
-        </div>
-        <div class="risk-metric">
-          <span>数据卷磁盘占用</span>
-          <strong>{{ formatStorageUsage(storageRisk.usedBytes, storageRisk.totalBytes) }}</strong>
-        </div>
-        <div class="risk-metric">
-          <span>当前使用率</span>
-          <strong>{{ formatPercent(storageRisk.usageRate) }}</strong>
-        </div>
-        <div class="risk-metric">
-          <span>阈值</span>
-          <strong
-            >{{ formatPercent(storageRisk.warnRate) }} /
-            {{ formatPercent(storageRisk.criticalRate) }}</strong
-          >
-        </div>
-      </div>
-    </el-card>
+      <el-row :gutter="16" class="metrics-row">
+        <el-col v-for="item in metricCards" :key="item.label" :xs="12" :sm="8" :md="6">
+          <el-card shadow="hover" class="metric-card">
+            <div class="metric-label">
+              {{ item.label }}
+            </div>
+            <div class="metric-value">
+              {{ formatBytes(item.value) }}
+            </div>
+          </el-card>
+        </el-col>
+      </el-row>
+      <p class="chart-note">
+        MySQL 为库表空间估算，ClickHouse 为当前库 active
+        parts；整盘占用包含其他数据，不能与库表用量相加。未挂载或采样失败显示“未采集”。
+      </p>
 
-    <el-row :gutter="16" class="panel-row">
-      <el-col :xs="24" :lg="12">
-        <el-card shadow="never">
-          <template #header>
-            <div class="panel-title">策略列表</div>
-          </template>
-          <el-table :data="policies" border size="small">
-            <el-table-column prop="layer" label="Layer" min-width="160" />
-            <el-table-column prop="ttlDays" label="TTL(天)" width="75" align="center" />
-            <el-table-column prop="compressCodec" label="压缩" width="70" align="center" />
-            <el-table-column label="归档" width="60" align="center">
-              <template #default="{ row }">
-                <el-tag size="small" :type="row.archiveEnabled === 1 ? 'success' : 'info'">
-                  {{ row.archiveEnabled === 1 ? '是' : '否' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="启用" width="60" align="center">
-              <template #default="{ row }">
-                <el-tag size="small" :type="row.enabled === 1 ? 'success' : 'danger'">
-                  {{ row.enabled === 1 ? '是' : '否' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="65" align="center">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openEditor(row)"> 编辑 </el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-      </el-col>
-
-      <el-col :xs="24" :lg="12">
-        <el-card shadow="never">
-          <template #header>
-            <div class="panel-title">分层存储用量趋势</div>
-          </template>
-          <VChart v-if="trendHasData" class="trend-chart" :option="trendChartOption" autoresize />
-          <div v-else class="trend-empty">
-            数据采集中……趋势按 5 分钟采样持久化，运行一段时间后回看本图。
+      <el-card
+        shadow="never"
+        class="risk-card"
+        :data-state="storageDataState.state"
+        :aria-busy="storageDataState.state === 'loading'"
+      >
+        <div class="risk-header">
+          <div class="risk-copy">
+            <div class="panel-title">
+              {{ storageRisk.title }}
+            </div>
+            <p class="risk-description">
+              {{ storageRisk.description }}
+            </p>
           </div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <el-card shadow="never" class="job-card">
-      <template #header>
-        <div class="panel-title">最新作业</div>
-      </template>
-      <el-descriptions :column="4" border size="small">
-        <el-descriptions-item label="Job ID">
-          {{ latestJob.jobId || '-' }}
-        </el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="jobStatusType(latestJob.status)">
-            {{ latestJob.status || 'N/A' }}
+          <el-tag :type="storageRisk.tagType" size="large" effect="dark">
+            {{ storageRisk.levelLabel }}
           </el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="触发模式">
-          {{ latestJob.triggerMode || '-' }}
-        </el-descriptions-item>
-        <el-descriptions-item label="释放空间">
-          {{ formatBytes(latestJob.reclaimedBytes || 0) }}
-        </el-descriptions-item>
-        <el-descriptions-item label="开始时间">
-          {{ formatDateTimeText(latestJob.startAt) }}
-        </el-descriptions-item>
-        <el-descriptions-item label="结束时间">
-          {{ formatDateTimeText(latestJob.endAt) }}
-        </el-descriptions-item>
-        <el-descriptions-item label="作业类型">
-          {{ latestJob.jobType || '-' }}
-        </el-descriptions-item>
-        <el-descriptions-item label="错误">
-          {{ latestJob.errorSummary || '-' }}
-        </el-descriptions-item>
-      </el-descriptions>
-    </el-card>
+        </div>
 
-    <el-dialog v-model="editorVisible" title="编辑生命周期策略" width="460px">
-      <el-form :model="editorForm" label-width="110px">
-        <el-form-item label="Layer">
-          <el-input v-model="editorForm.layer" disabled />
-        </el-form-item>
-        <el-form-item label="TTL(天)">
-          <el-input-number
-            v-model="editorForm.ttlDays"
-            aria-label="生命周期保留天数"
-            :min="1"
-            :max="3650"
-          />
-        </el-form-item>
-        <el-form-item label="压缩编码">
-          <el-input v-model="editorForm.compressCodec" />
-        </el-form-item>
-        <el-form-item label="执行窗口">
-          <el-input v-model="editorForm.activeWindow" placeholder="02:00-04:00" />
-        </el-form-item>
-        <el-form-item label="归档">
-          <el-switch v-model="editorForm.archiveEnabled" aria-label="启用归档" />
-        </el-form-item>
-        <el-form-item label="启用">
-          <el-switch v-model="editorForm.enabled" aria-label="启用生命周期策略" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="editorVisible = false"> 取消 </el-button>
-        <el-button type="primary" :loading="savingPolicy" @click="savePolicy"> 保存 </el-button>
-      </template>
-    </el-dialog>
+        <div class="risk-metrics">
+          <div class="risk-metric">
+            <span>审计状态</span>
+            <strong>{{ storageRisk.auditStatus }}</strong>
+          </div>
+          <div class="risk-metric">
+            <span>数据卷磁盘占用</span>
+            <strong>{{ formatStorageUsage(storageRisk.usedBytes, storageRisk.totalBytes) }}</strong>
+          </div>
+          <div class="risk-metric">
+            <span>当前使用率</span>
+            <strong>{{ formatPercent(storageRisk.usageRate) }}</strong>
+          </div>
+          <div class="risk-metric">
+            <span>使用率阈值（预警 / 高危）</span>
+            <strong
+              >{{ formatPercent(storageRisk.warnRate) }} /
+              {{ formatPercent(storageRisk.criticalRate) }}</strong
+            >
+          </div>
+        </div>
+        <p v-if="storageRisk.warnBytes || storageRisk.criticalBytes" class="chart-note">
+          另启用绝对占用预算：预警
+          {{ storageRisk.warnBytes ? formatBytes(storageRisk.warnBytes) : '未启用' }} / 高危
+          {{
+            storageRisk.criticalBytes ? formatBytes(storageRisk.criticalBytes) : '未启用'
+          }}。任一阈值达到即触发。
+        </p>
+      </el-card>
+
+      <el-row :gutter="16" class="panel-row">
+        <el-col :xs="24" :lg="10" class="policy-column">
+          <el-card shadow="never">
+            <template #header>
+              <div class="panel-title">清理保留策略</div>
+            </template>
+            <p class="chart-note">
+              这里只控制治理任务的保留天数与启停；表级
+              TTL、压缩、归档和自动调度由部署配置维护。禁用此任务不关闭数据库自身 TTL。
+            </p>
+            <el-table
+              :data="policies"
+              :scrollbar-tabindex="0"
+              border
+              size="small"
+              class="policy-table"
+            >
+              <el-table-column prop="layer" label="Layer" min-width="120" show-overflow-tooltip />
+              <el-table-column prop="ttlDays" label="TTL(天)" width="75" align="center" />
+              <el-table-column label="启用" width="60" align="center">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="row.enabled === 1 ? 'success' : 'danger'">
+                    {{ row.enabled === 1 ? '是' : '否' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="65" align="center">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="openEditor(row)"> 编辑 </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-card>
+        </el-col>
+
+        <el-col :xs="24" :lg="14" class="governance-side-column">
+          <el-card shadow="never" class="trend-card">
+            <template #header>
+              <div class="panel-title">分层存储用量趋势</div>
+            </template>
+            <VChart v-if="trendHasData" class="trend-chart" :option="trendChartOption" autoresize />
+            <div v-else class="trend-empty">
+              数据采集中……趋势按 5 分钟采样持久化，运行一段时间后回看本图。
+            </div>
+          </el-card>
+          <el-card shadow="never" class="job-card">
+            <template #header>
+              <div class="panel-title">最新作业</div>
+            </template>
+            <el-descriptions :column="2" border size="small" class="latest-job-descriptions">
+              <el-descriptions-item label="Job ID">
+                {{ latestJob.jobId || '-' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="状态">
+                <el-tag :type="jobStatusType(latestJob.status)">
+                  {{ latestJob.status || 'N/A' }}
+                </el-tag>
+              </el-descriptions-item>
+              <el-descriptions-item label="触发模式">
+                {{ latestJob.triggerMode || '-' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="确认删除文件量">
+                {{ formatBytes(latestJob.reclaimedBytes) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="开始时间">
+                {{ formatDateTimeText(latestJob.startAt) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="结束时间">
+                {{ formatDateTimeText(latestJob.endAt) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="作业类型">
+                {{ latestJob.jobType || '-' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="错误">
+                {{ latestJob.errorSummary || '-' }}
+              </el-descriptions-item>
+            </el-descriptions>
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-dialog v-model="editorVisible" title="编辑生命周期策略" width="460px">
+        <el-form :model="editorForm" label-width="110px">
+          <el-form-item label="Layer">
+            <el-input v-model="editorForm.layer" disabled />
+          </el-form-item>
+          <el-form-item label="TTL(天)">
+            <el-input-number
+              v-model="editorForm.ttlDays"
+              aria-label="生命周期保留天数"
+              :min="1"
+              :max="3650"
+            />
+          </el-form-item>
+          <el-form-item label="启用">
+            <el-switch v-model="editorForm.enabled" aria-label="启用生命周期策略" />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="editorVisible = false"> 取消 </el-button>
+          <el-button type="primary" :loading="savingPolicy" @click="savePolicy"> 保存 </el-button>
+        </template>
+      </el-dialog>
+    </template>
   </PageShell>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, VideoPlay, Delete } from '@element-plus/icons-vue'
 import VChart from 'vue-echarts'
@@ -200,11 +217,13 @@ import {
   DataZoomComponent
 } from 'echarts/components'
 import { PageShell } from '@/components/layout'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import { formatDateTime } from '@/utils/datetime'
 import { normalizeStorageRisk } from '@/utils/storageRisk'
 import { useTheme } from '@/composables/useTheme'
 import { readChartTokens } from '@/assets/styles/chartTheme'
 import { devError } from '@/utils/devLog'
+import { createDataState, DATA_STATES, isPermissionError } from '@/utils/dataState'
 import {
   getLifecyclePolicies,
   getStorageOverview,
@@ -242,7 +261,34 @@ const trendLayers = computed(() => {
 const loading = ref(false)
 const runningJob = ref(false)
 const savingPolicy = ref(false)
+const disposed = ref(false)
 const loadWarning = ref('')
+const loadFailureCount = ref(0)
+const permissionDenied = ref(false)
+const storageDataState = computed(() =>
+  createDataState({
+    state: permissionDenied.value
+      ? DATA_STATES.PERMISSION_DENIED
+      : loading.value
+        ? DATA_STATES.LOADING
+        : loadWarning.value
+          ? loadFailureCount.value === 3
+            ? DATA_STATES.ERROR
+            : DATA_STATES.DEGRADED
+          : overview.value && Object.keys(overview.value).length
+            ? DATA_STATES.SUCCESS
+            : DATA_STATES.EMPTY,
+    data: permissionDenied.value
+      ? null
+      : { overview: overview.value, policies: policies.value, trend: trendRows.value },
+    errorCode: permissionDenied.value
+      ? 'storage_forbidden'
+      : loadFailureCount.value
+        ? 'storage_unavailable'
+        : null,
+    retryable: !permissionDenied.value && loadFailureCount.value > 0
+  })
+)
 
 const overview = ref({})
 const policies = ref([])
@@ -254,18 +300,15 @@ const editorForm = reactive({
   id: null,
   layer: '',
   ttlDays: 30,
-  compressCodec: 'zstd',
-  activeWindow: '02:00-04:00',
-  archiveEnabled: true,
   enabled: true
 })
 
 const metricCards = computed(() => [
-  { label: 'MySQL', value: overview.value.mysqlBytes || 0 },
-  { label: 'ClickHouse', value: overview.value.clickhouseBytes || 0 },
+  { label: 'MySQL', value: overview.value.mysqlBytes },
+  { label: 'ClickHouse', value: overview.value.clickhouseBytes },
   // 数据卷磁盘占用（跨平台真实值）取代原 Kafka 卡——Kafka 字节在 api 侧不便携，常驻 0。
-  { label: '数据卷磁盘', value: overview.value.dockerWslBytes || 0 },
-  { label: 'Lakehouse', value: overview.value.lakehouseBytes || 0 }
+  { label: '数据卷磁盘', value: overview.value.dockerWslBytes },
+  { label: 'Lakehouse', value: overview.value.lakehouseBytes }
 ])
 const storageRisk = computed(() =>
   normalizeStorageRisk(overview.value.storageRisk || {}, overview.value || {})
@@ -306,13 +349,14 @@ const trendChartOption = computed(() => {
       showSymbol: false,
       lineStyle: { width: 1.5 },
       itemStyle: { color: layer.color },
-      data: rows.map((row) => Number(row[layer.key] || 0))
+      data: rows.map((row) => (row[layer.key] == null ? null : Number(row[layer.key])))
     }))
   }
 })
 
 const formatBytes = (value) => {
-  const bytes = Number(value || 0)
+  if (value == null || !Number.isFinite(Number(value))) return '未采集'
+  const bytes = Number(value)
   if (bytes <= 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
   let size = bytes
@@ -324,7 +368,7 @@ const formatBytes = (value) => {
   return `${size.toFixed(size >= 100 ? 0 : 2)} ${units[idx]}`
 }
 
-const formatPercent = (value) => `${(Number(value || 0) * 100).toFixed(2)}%`
+const formatPercent = (value) => (value == null ? '未采集' : `${(Number(value) * 100).toFixed(2)}%`)
 
 const formatStorageUsage = (usedBytes, totalBytes) => {
   if (!Number(totalBytes)) {
@@ -344,8 +388,11 @@ const jobStatusType = (status) => {
 }
 
 const refreshAll = async () => {
+  if (disposed.value) return
+  const sequence = ++refreshSequence
   loading.value = true
   loadWarning.value = ''
+  loadFailureCount.value = 0
   const results = await Promise.allSettled([
     getStorageOverview(),
     getLifecyclePolicies(),
@@ -353,6 +400,26 @@ const refreshAll = async () => {
   ])
   const failures = []
   const [overviewResult, policyResult, trendResult] = results
+  if (disposed.value || sequence !== refreshSequence) return
+
+  // All three reads share the same ADMIN/OPS gate in SecurityConfig.
+  if (results.some((result) => result.status === 'rejected' && isPermissionError(result.reason))) {
+    permissionDenied.value = true
+    overview.value = {}
+    policies.value = []
+    trendRows.value = []
+    latestJob.value = {}
+    editorVisible.value = false
+    Object.assign(editorForm, { id: null, layer: '', ttlDays: 30, enabled: true })
+    loading.value = false
+    return
+  }
+  // A failed recheck is not evidence that access has been restored.
+  if (permissionDenied.value && results.some((result) => result.status === 'rejected')) {
+    loading.value = false
+    return
+  }
+  permissionDenied.value = false
 
   if (overviewResult.status === 'fulfilled') {
     overview.value = overviewResult.value || {}
@@ -380,15 +447,17 @@ const refreshAll = async () => {
   }
 
   if (failures.length > 0) {
+    loadFailureCount.value = failures.length
     loadWarning.value = `部分数据加载失败：${failures.join('、')}。已保留其余可用数据。`
     if (failures.length === results.length) {
       ElMessage.error('加载存储治理数据失败')
     }
   }
-  loading.value = false
+  if (!disposed.value && sequence === refreshSequence) loading.value = false
 }
 
 const runCleanup = async (dryRun) => {
+  if (disposed.value || permissionDenied.value || runningJob.value) return
   if (!dryRun) {
     try {
       await ElMessageBox.confirm(
@@ -400,6 +469,7 @@ const runCleanup = async (dryRun) => {
       return // 用户取消
     }
   }
+  if (disposed.value || permissionDenied.value || runningJob.value) return
   runningJob.value = true
   try {
     const runResult = await runLifecycleJob({
@@ -407,50 +477,63 @@ const runCleanup = async (dryRun) => {
       force: true,
       dryRun
     })
+    if (disposed.value || permissionDenied.value) return
     latestJob.value = runResult || {}
-    ElMessage.success(dryRun ? '演练任务已执行' : '清理任务已触发')
+    if (runResult?.status === 'FAILED') {
+      ElMessage.error(runResult.errorSummary || '作业未全部完成，请查看错误明细')
+    } else if (runResult?.status === 'SUCCESS') {
+      ElMessage.success(
+        dryRun ? '演练完成，未删除任何数据' : '清理请求已执行，数据库空间由后台回收'
+      )
+    } else {
+      ElMessage.error('尚未获得作业完成确认，请查看作业状态')
+    }
     await refreshAll()
   } catch (error) {
+    if (disposed.value) return
     ElMessage.error(error?.message || '作业执行失败')
   } finally {
-    runningJob.value = false
+    if (!disposed.value) runningJob.value = false
   }
 }
 
 const openEditor = (row) => {
+  if (disposed.value || permissionDenied.value) return
   editorForm.id = row.id
   editorForm.layer = row.layer
   editorForm.ttlDays = row.ttlDays
-  editorForm.compressCodec = row.compressCodec
-  editorForm.activeWindow = row.activeWindow
-  editorForm.archiveEnabled = row.archiveEnabled === 1
   editorForm.enabled = row.enabled === 1
   editorVisible.value = true
 }
 
 const savePolicy = async () => {
-  if (!editorForm.id) return
+  if (disposed.value || permissionDenied.value || savingPolicy.value || !editorForm.id) return
   savingPolicy.value = true
   try {
     await updateLifecyclePolicy(editorForm.id, {
       ttlDays: editorForm.ttlDays,
-      compressCodec: editorForm.compressCodec,
-      activeWindow: editorForm.activeWindow,
-      archiveEnabled: editorForm.archiveEnabled,
       enabled: editorForm.enabled
     })
+    if (disposed.value || permissionDenied.value) return
     ElMessage.success('策略更新成功')
     editorVisible.value = false
     await refreshAll()
   } catch (error) {
+    if (disposed.value) return
     ElMessage.error(error?.message || '策略更新失败')
   } finally {
-    savingPolicy.value = false
+    if (!disposed.value) savingPolicy.value = false
   }
 }
 
 onMounted(() => {
   refreshAll()
+})
+
+let refreshSequence = 0
+onUnmounted(() => {
+  disposed.value = true
+  refreshSequence++
 })
 </script>
 
@@ -556,6 +639,45 @@ onMounted(() => {
 
 .panel-row {
   width: 100%;
+  align-items: flex-start;
+}
+
+.policy-column,
+.governance-side-column {
+  min-width: 0;
+}
+
+.policy-table :deep(.cell) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.governance-side-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.trend-card,
+.job-card {
+  width: 100%;
+}
+
+.latest-job-descriptions :deep(.el-descriptions__label) {
+  width: 118px;
+  white-space: nowrap;
+}
+
+.latest-job-descriptions :deep(.el-descriptions__content) {
+  max-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.latest-job-descriptions :deep(.el-descriptions__content .el-tag) {
+  vertical-align: middle;
 }
 
 .panel-title {
@@ -565,7 +687,7 @@ onMounted(() => {
 }
 
 .job-card {
-  width: 100%;
+  margin-top: 0;
 }
 
 @media (max-width: 1280px) {
@@ -576,6 +698,11 @@ onMounted(() => {
   .risk-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .policy-column,
+  .governance-side-column {
+    margin-bottom: 16px;
+  }
 }
 
 @media (max-width: 768px) {
@@ -585,6 +712,14 @@ onMounted(() => {
 
   .risk-metrics {
     grid-template-columns: 1fr;
+  }
+
+  .latest-job-descriptions {
+    --el-descriptions-table-border: var(--color-border-light);
+  }
+
+  .latest-job-descriptions :deep(.el-descriptions__label) {
+    width: 108px;
   }
 }
 </style>

@@ -10,7 +10,7 @@ describe('marketRealtime utils', () => {
     const payload = normalizeRealtimePricePayload({
       symbol: 'btc-usdt',
       price: '100.5',
-      changePercent: '1.25',
+      change24h: '1.25',
       timestamp: '2026-04-16T10:00:00Z'
     })
 
@@ -34,6 +34,21 @@ describe('marketRealtime utils', () => {
       change24h: null,
       timestamp: null
     })
+  })
+
+  it('does not relabel a generic short-window change as a daily change', () => {
+    expect(
+      normalizeRealtimePricePayload({ symbol: 'BTC-USDT', price: 100, changePercent: 2 }).change24h
+    ).toBeNull()
+  })
+
+  it('ignores older or untimed updates when an observed snapshot is already present', () => {
+    const items = [{ symbol: 'BTC-USDT', lastPrice: 100, timestamp: '2026-04-16T10:00:00Z' }]
+    for (const timestamp of ['2026-04-16T09:59:00Z', null]) {
+      const result = mergeRealtimePriceUpdate(items, { symbol: 'BTC-USDT', price: 90, timestamp })
+      expect(result.updated).toBe(false)
+      expect(result.items).toBe(items)
+    }
   })
 
   it('should merge realtime price update into the existing market item', () => {

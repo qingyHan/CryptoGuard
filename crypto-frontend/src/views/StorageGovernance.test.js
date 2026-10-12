@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import StorageGovernance from '@/features/storage-governance/StorageGovernanceWorkspace.vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 const storageAdminApi = vi.hoisted(() => ({
   getStorageOverview: vi.fn(),
@@ -78,12 +79,149 @@ const stubs = {
 }
 
 describe('StorageGovernance view', () => {
+  it('keeps a denied workspace hidden when the permission recheck fails', async () => {
+    storageAdminApi.getStorageOverview.mockRejectedValueOnce({ status: 401 })
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+    storageAdminApi.getStorageOverview.mockRejectedValueOnce(new Error('offline'))
+    await wrapper.vm.refreshAll()
+    expect(wrapper.vm.storageDataState).toMatchObject({ state: 'permission-denied', data: null })
+    expect(wrapper.vm.loading).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('does not execute a cleanup confirmation after read access is lost', async () => {
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+    let confirm
+    ElMessageBox.confirm.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          confirm = resolve
+        })
+    )
+    const pending = wrapper.vm.runCleanup(false)
+    storageAdminApi.getLifecyclePolicies.mockRejectedValueOnce({ status: 403 })
+    await wrapper.vm.refreshAll()
+    storageAdminApi.runLifecycleJob.mockClear()
+    confirm()
+    await pending
+    expect(storageAdminApi.runLifecycleJob).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('does not run duplicate cleanup requests while a job is pending', async () => {
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+    let complete
+    storageAdminApi.runLifecycleJob.mockReset()
+    storageAdminApi.runLifecycleJob.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve
+        })
+    )
+    const pending = wrapper.vm.runCleanup(true)
+    await wrapper.vm.runCleanup(true)
+    expect(storageAdminApi.runLifecycleJob).toHaveBeenCalledTimes(1)
+    complete({ status: 'SUCCESS' })
+    await pending
+    wrapper.unmount()
+  })
+  it.each(['getStorageOverview', 'getLifecyclePolicies', 'getStorageUsageTrend'])(
+    'clears the workspace when %s denies access',
+    async (method) => {
+      storageAdminApi.getStorageOverview.mockResolvedValue({
+        mysqlBytes: 1024,
+        latestJob: { jobId: 'private' }
+      })
+      storageAdminApi.getLifecyclePolicies.mockResolvedValue([
+        { id: 3, layer: 'private', ttlDays: 30, enabled: 1 }
+      ])
+      const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+      await flushPromises()
+      wrapper.vm.openEditor(wrapper.vm.policies[0])
+      storageAdminApi[method].mockRejectedValueOnce({ response: { status: 403 } })
+      await wrapper.vm.refreshAll()
+      expect(wrapper.vm.storageDataState).toMatchObject({
+        state: 'permission-denied',
+        data: null,
+        retryable: false
+      })
+      expect(wrapper.vm.overview).toEqual({})
+      expect(wrapper.vm.policies).toEqual([])
+      expect(wrapper.vm.latestJob).toEqual({})
+      expect(wrapper.vm.editorVisible).toBe(false)
+      expect(wrapper.vm.editorForm.id).toBe(null)
+      storageAdminApi.runLifecycleJob.mockClear()
+      await wrapper.vm.runCleanup(true)
+      expect(storageAdminApi.runLifecycleJob).not.toHaveBeenCalled()
+      await wrapper.vm.refreshAll()
+      expect(wrapper.vm.storageDataState.state).toBe('success')
+      wrapper.unmount()
+    }
+  )
+  it('marks failed storage reads as retryable and clears metadata after recovery', async () => {
+    storageAdminApi.getStorageOverview.mockRejectedValueOnce(new Error('offline'))
+    storageAdminApi.getLifecyclePolicies.mockRejectedValueOnce(new Error('offline'))
+    storageAdminApi.getStorageUsageTrend.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.vm.storageDataState).toMatchObject({
+      state: 'error',
+      retryable: true,
+      errorCode: 'storage_unavailable'
+    })
+    storageAdminApi.getStorageOverview.mockResolvedValue({ mysqlBytes: 1 })
+    await wrapper.vm.refreshAll()
+    expect(wrapper.vm.storageDataState).toMatchObject({
+      state: 'success',
+      retryable: false,
+      errorCode: null
+    })
+    wrapper.unmount()
+  })
+  it('does not start destructive cleanup after confirmation outlives the page', async () => {
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+    let confirm
+    ElMessageBox.confirm.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          confirm = resolve
+        })
+    )
+    storageAdminApi.runLifecycleJob.mockClear()
+    const pending = wrapper.vm.runCleanup(false)
+    wrapper.unmount()
+    confirm()
+    await pending
+    expect(storageAdminApi.runLifecycleJob).not.toHaveBeenCalled()
+  })
   beforeEach(() => {
+    storageAdminApi.getStorageOverview.mockReset()
+    storageAdminApi.getStorageUsageTrend.mockReset()
+    storageAdminApi.getLifecyclePolicies.mockReset()
+    ElMessage.error.mockClear()
+    ElMessage.success.mockClear()
     devLog.devError.mockReset()
     storageAdminApi.getLifecyclePolicies.mockResolvedValue([])
     storageAdminApi.getStorageUsageTrend.mockResolvedValue([])
     storageAdminApi.runLifecycleJob.mockResolvedValue({})
     storageAdminApi.updateLifecyclePolicy.mockResolvedValue({})
+  })
+
+  it('exposes storage overview state at the page boundary', async () => {
+    storageAdminApi.getStorageOverview.mockResolvedValue({
+      mysqlBytes: 0,
+      clickhouseBytes: 0,
+      dockerWslBytes: 0,
+      totalBytes: 0
+    })
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.find('[data-state]').attributes('data-state')).toBe('success')
+    expect(wrapper.find('[data-state]').attributes('aria-busy')).toBe('false')
   })
 
   it('should render unknown storage risk only when data volume is unprobeable', async () => {
@@ -148,6 +286,40 @@ describe('StorageGovernance view', () => {
     expect(wrapper.text()).toContain('数据卷磁盘')
     expect(wrapper.text()).toContain('存储风险处于健康区间')
     expect(wrapper.text()).toContain('正常')
+  })
+
+  it('keeps the latest refresh snapshot when refreshes overlap', async () => {
+    storageAdminApi.getStorageOverview.mockResolvedValue({ totalBytes: 0 })
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+
+    let resolveOld
+    let resolveLatest
+    storageAdminApi.getStorageOverview
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveLatest = resolve
+          })
+      )
+
+    const oldRequest = wrapper.vm.refreshAll()
+    const latestRequest = wrapper.vm.refreshAll()
+    resolveLatest({ totalBytes: 9, latestJob: { status: 'SUCCESS' } })
+    await latestRequest
+    resolveOld({ totalBytes: 1, latestJob: { status: 'FAILED' } })
+    await oldRequest
+
+    expect(wrapper.vm.overview.totalBytes).toBe(9)
+    expect(wrapper.vm.latestJob.status).toBe('SUCCESS')
+    expect(wrapper.vm.loading).toBe(false)
+    wrapper.unmount()
   })
 
   it('should render the trend chart when at least two samples exist', async () => {
@@ -266,6 +438,23 @@ describe('StorageGovernance view', () => {
     expect(wrapper.vm.policies).toHaveLength(1)
     expect(wrapper.vm.loadWarning).toContain('用量趋势')
     expect(devLog.devError).toHaveBeenCalledWith('加载存储用量趋势失败:', trendError)
+  })
+
+  it('does not report a failed cleanup as success and preserves missing measurements', async () => {
+    storageAdminApi.getStorageOverview.mockResolvedValue({
+      latestJob: { status: 'FAILED', errorSummary: 'database unavailable' }
+    })
+    storageAdminApi.runLifecycleJob.mockResolvedValue({
+      status: 'FAILED',
+      errorSummary: 'database unavailable'
+    })
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+    await wrapper.vm.runCleanup(true)
+    expect(ElMessage.error).toHaveBeenCalledWith('database unavailable')
+    expect(ElMessage.success).not.toHaveBeenCalled()
+    expect(wrapper.vm.formatBytes(null)).toBe('未采集')
+    expect(wrapper.vm.formatBytes(0)).toBe('0 B')
   })
 
   it('sorts trend samples chronologically before rendering', async () => {

@@ -24,6 +24,7 @@ class MarketEventSchema(BaseSchema):
     trigger_time: datetime
     message: str = Field(max_length=8_000)
     payload_json: str = Field(max_length=16_000)
+    provenance: Literal["OBSERVED", "DERIVED", "SYNTHETIC", "UNKNOWN"] = "UNKNOWN"
 
     @field_validator("trigger_time")
     @classmethod
@@ -52,6 +53,12 @@ class WhyRequest(BaseSchema):
     trigger: MarketEventSchema
     ranked_nodes: list[EvidenceNodeSchema] = Field(max_length=100)
     correlation_id: str | None = Field(default=None, max_length=128)
+    # 查询完成不代表证据有效；旧请求未提供时保持未知，不补全为成功。
+    collection_status: dict[
+        Literal["KLINE_SNAPSHOT", "ORDERBOOK_SNAPSHOT", "TRADE_BURST", "ON_CHAIN_EVENT",
+                "FEATURE", "CASE_HISTORY", "MODEL_PREDICTION", "PRICE_ANOMALY"],
+        Literal["RETURNED", "EMPTY", "UNAVAILABLE", "TIMEOUT", "BUSY"],
+    ] = Field(default_factory=dict)
 
 
 class DriverSchema(BaseSchema):

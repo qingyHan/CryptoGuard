@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -11,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from crypto_cognition_sidecar.agent import get_agent_orchestrator
+from crypto_cognition_sidecar.agent.orchestrator import AgentOrchestrator
+from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.integrations.java_api import get_java_client
 from crypto_cognition_sidecar.why_engine.linter import extract_citations
 
@@ -18,7 +21,7 @@ router = APIRouter(prefix="/api/cognition/brief", tags=["brief"])
 MAX_SUMMARY_CHARS = 300
 MAX_METADATA_KEYS = 100
 MAX_METADATA_CHARS = 16_000
-EvidenceProvenance = Literal["OBSERVED", "DERIVED", "SYNTHETIC"]
+EvidenceProvenance = Literal["OBSERVED", "DERIVED", "SYNTHETIC", "UNKNOWN"]
 
 
 class _Base(BaseModel):
@@ -102,6 +105,15 @@ FORBIDDEN_RECOMMENDATION_TERMS = (
     "改参数",
     "修改参数",
     "发消息",
+    "做多",
+    "做空",
+    "建仓",
+    "加仓",
+    "减仓",
+    "挂单",
+    "止损",
+    "止盈",
+    "交易",
 )
 
 FORBIDDEN_RECOMMENDATION_WORD_PATTERNS = (
@@ -117,14 +129,22 @@ FORBIDDEN_RECOMMENDATION_WORD_PATTERNS = (
 async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
     start = time.perf_counter()
     orch = get_agent_orchestrator()
-    agent_response = await orch.run(
-        session_id=f"brief-{req.alert_id}",
-        symbol=req.symbol,
-        query=_build_agent_query(req),
-        chat_history=[],
-    )
+    try:
+        agent_response = await asyncio.wait_for(
+            orch.run(
+                session_id=f"brief-{req.alert_id}",
+                symbol=req.symbol,
+                query=_build_agent_query(req),
+                chat_history=[],
+            ),
+            timeout=min(180.0, float(get_settings().agent.agent_turn_lease_seconds)),
+        )
+    except TimeoutError as exc:
+        from fastapi import HTTPException
 
-    evidence_refs = _evidence_refs(req.alert_id, agent_response.steps)
+        raise HTTPException(status_code=504, detail="brief_generation_timeout") from exc
+
+    evidence_refs = _evidence_refs(req.alert_id, agent_response.steps, req.symbol)
     successful_ref_count = sum(ref.type != "evidence_unavailable" for ref in evidence_refs)
     evidence_count = min(max(0, agent_response.evidence_count), successful_ref_count)
     grounded = bool(agent_response.grounded and evidence_count > 0)
@@ -150,8 +170,8 @@ async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
         if grounded
         else (agent_response.data_missing_reason or "missing_project_evidence"),
         model="agent-orchestrator",
-        tokens_in=max(0, agent_response.total_tokens),
-        tokens_out=0,
+        tokens_in=max(0, agent_response.tokens_in),
+        tokens_out=max(0, agent_response.tokens_out),
         latency_ms=int((time.perf_counter() - start) * 1000),
         generated_at=int(time.time() * 1000),
     )
@@ -166,7 +186,7 @@ def _build_agent_query(req: BriefGenerateRequest) -> str:
     )
 
 
-def _evidence_refs(alert_id: str, steps: list[Any]) -> list[EvidenceRef]:
+def _evidence_refs(alert_id: str, steps: list[Any], symbol: str) -> list[EvidenceRef]:
     refs: list[EvidenceRef] = []
     for step in steps:
         action = getattr(step, "action_name", None)
@@ -174,7 +194,8 @@ def _evidence_refs(alert_id: str, steps: list[Any]) -> list[EvidenceRef]:
             continue
         action_input = getattr(step, "action_input", None)
         observation = getattr(step, "observation", None)
-        if not isinstance(observation, dict) or not observation or "error" in observation:
+        # 简报引用必须经过与回答、流式进度和图表相同的资格判断。
+        if not AgentOrchestrator._evidence_matches_request(step, symbol, None):
             continue
         refs.append(
             EvidenceRef(
@@ -197,7 +218,7 @@ def _evidence_refs(alert_id: str, steps: list[Any]) -> list[EvidenceRef]:
             EvidenceRef(
                 node_id=f"brief:{_safe_node_segment(alert_id)}:0:evidence_unavailable",
                 type="evidence_unavailable",
-                provenance="DERIVED",
+                provenance="UNKNOWN",
                 tool_name=None,
                 source="agent-orchestrator",
                 payload_hash=_payload_hash({}),
@@ -222,9 +243,9 @@ def _provenance(step: Any) -> str:
     observation = getattr(step, "observation", None)
     if isinstance(observation, dict):
         value = observation.get("provenance") or observation.get("dataProvenance")
-        if str(value).upper() in {"OBSERVED", "DERIVED", "SYNTHETIC"}:
+        if str(value).upper() in {"OBSERVED", "DERIVED", "SYNTHETIC", "UNKNOWN"}:
             return str(value).upper()
-    return "DERIVED"
+    return "UNKNOWN"
 
 
 def _source(step: Any) -> str:

@@ -40,7 +40,7 @@ describe('ChatWelcomePanel', () => {
   it('renders the welcome copy and all quick command labels', () => {
     const wrapper = mountPanel()
 
-    expect(wrapper.text()).toContain('加密资产智能协同大脑')
+    expect(wrapper.text()).toContain('智能研判')
     expect(wrapper.text()).toContain('受限调查工作流')
     expect(wrapper.findAll('.command-card')).toHaveLength(3)
     expect(wrapper.text()).toContain('深度行情诊断')

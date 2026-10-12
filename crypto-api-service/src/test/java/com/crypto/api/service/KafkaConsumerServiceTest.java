@@ -35,9 +35,6 @@ class KafkaConsumerServiceTest {
     private AlertService alertService;
 
     @Mock
-    private StrategyService strategyService;
-
-    @Mock
     private WebSocketPushService webSocketPushService;
 
     @Mock
@@ -48,7 +45,6 @@ class KafkaConsumerServiceTest {
         ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
         KafkaConsumerService service = new KafkaConsumerService(
                 alertService,
-                strategyService,
                 webSocketPushService,
                 mapper
         );
@@ -72,17 +68,8 @@ class KafkaConsumerServiceTest {
 
         service.consumeAlert(mapper.writeValueAsString(alert), acknowledgment);
 
-        verify(webSocketPushService).pushAlert(any(AlertRecord.class));
-        verify(webSocketPushService).pushAlertToSymbol(eq("BTC-USDT"), any(AlertRecord.class));
-        ArgumentCaptor<ArbitrageAlertEvent> arbitrageCaptor = ArgumentCaptor.forClass(ArbitrageAlertEvent.class);
-        verify(webSocketPushService).pushArbitrage(arbitrageCaptor.capture());
-        verify(webSocketPushService).pushArbitrageToSymbol(eq("BTC-USDT"), any(ArbitrageAlertEvent.class));
         verify(acknowledgment).acknowledge();
-        assertNull(arbitrageCaptor.getValue().getDurationMs());
-        assertNull(arbitrageCaptor.getValue().getExchangeCount());
-        assertEquals(DateTimeUtil.utcDateTimeToTimestamp(LocalDateTime.of(2026, 4, 20, 12, 0)),
-                arbitrageCaptor.getValue().getDetectedAt());
-        assertEquals(0, BigDecimal.valueOf(0.0082).compareTo(arbitrageCaptor.getValue().getSpreadPct()));
+        verifyNoInteractions(webSocketPushService);
     }
 
     @Test
@@ -90,7 +77,6 @@ class KafkaConsumerServiceTest {
         ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
         KafkaConsumerService service = new KafkaConsumerService(
                 alertService,
-                strategyService,
                 webSocketPushService,
                 mapper
         );
@@ -117,7 +103,6 @@ class KafkaConsumerServiceTest {
         ObjectMapper mapper = new ObjectMapper();
         KafkaConsumerService service = new KafkaConsumerService(
                 alertService,
-                strategyService,
                 webSocketPushService,
                 mapper
         );
@@ -146,14 +131,13 @@ class KafkaConsumerServiceTest {
     void consumeArbitrageShouldAcknowledgeInvalidPayloadWithoutPush() {
         KafkaConsumerService service = new KafkaConsumerService(
                 alertService,
-                strategyService,
                 webSocketPushService,
                 new ObjectMapper()
         );
 
-        service.consumeArbitrage("{\"detectedAt\":123}", acknowledgment);
-
-        verify(acknowledgment).acknowledge();
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> service.consumeArbitrage("{\"detectedAt\":123}", acknowledgment));
+        verifyNoInteractions(acknowledgment);
         verifyNoInteractions(webSocketPushService);
     }
 
@@ -161,7 +145,6 @@ class KafkaConsumerServiceTest {
     void consumeDqQuarantineShouldPushToGeneralAndSymbolTopics() throws Exception {
         KafkaConsumerService service = new KafkaConsumerService(
                 alertService,
-                strategyService,
                 webSocketPushService,
                 new ObjectMapper()
         );
@@ -186,14 +169,13 @@ class KafkaConsumerServiceTest {
     void consumeDqQuarantineShouldAcknowledgeInvalidPayloadWithoutPush() {
         KafkaConsumerService service = new KafkaConsumerService(
                 alertService,
-                strategyService,
                 webSocketPushService,
                 new ObjectMapper()
         );
 
-        service.consumeDqQuarantine("{\"reasonCode\":\"LOW_DQ_SCORE\"}", acknowledgment);
-
-        verify(acknowledgment).acknowledge();
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> service.consumeDqQuarantine("{\"reasonCode\":\"LOW_DQ_SCORE\"}", acknowledgment));
+        verifyNoInteractions(acknowledgment);
         verifyNoInteractions(webSocketPushService);
     }
 }

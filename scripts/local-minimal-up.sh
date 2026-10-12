@@ -10,7 +10,7 @@ MODE="${1:-up}"
 
 FRONTEND_MODE="${FRONTEND_MODE:-npm}"
 FRONTEND_HOST="${FRONTEND_HOST:-0.0.0.0}"
-FRONTEND_NPM_PORT="${FRONTEND_NPM_PORT:-3000}"
+FRONTEND_NPM_PORT="${FRONTEND_NPM_PORT:-5173}"
 FRONTEND_NPM_PID_FILE="${FRONTEND_NPM_PID_FILE:-${ROOT_DIR}/tmp/frontend-vite.pid}"
 FRONTEND_NPM_LOG_FILE="${FRONTEND_NPM_LOG_FILE:-${ROOT_DIR}/tmp/frontend-vite.log}"
 
@@ -754,10 +754,10 @@ submit_flink_jobs() {
     sleep 10
   done
 
-  if [[ "${STRICT_FLINK_SUBMIT:-false}" == "true" ]]; then
+  if [[ "${STRICT_FLINK_SUBMIT:-true}" == "true" ]]; then
     die "Flink 作业提交失败。"
   fi
-  warn "Flink 作业提交失败，已继续保留前端/API可用状态。设置 STRICT_FLINK_SUBMIT=true 可改为失败即退出。"
+  warn "Flink 作业提交失败；STRICT_FLINK_SUBMIT=false 仅保留前端/API 调试，不代表数据管线就绪。"
 }
 
 verify_ready() {
@@ -839,11 +839,11 @@ verify_login() {
     "${API_LOGIN_URL}" 2>&1 || true)"
 
   if printf '%s' "${response}" | grep -q '"accessToken"'; then
-    log "默认管理员同源登录校验通过：${username} / ${password}"
+    log "默认管理员同源登录校验通过：${username}（密码未写入日志）"
     return 0
   fi
 
-  warn "默认管理员登录接口响应：${response}"
+  warn "默认管理员登录接口未返回 accessToken（响应正文不写入日志）。"
   die "默认管理员登录校验失败。"
 }
 
@@ -860,9 +860,7 @@ maybe_open_frontend() {
 }
 
 print_status() {
-  local password
   local frontend_pid
-  password="$(env_get APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD 2>/dev/null || printf 'admin123456')"
   frontend_pid="$(frontend_npm_pid 2>/dev/null || true)"
 
   log "当前核心服务状态："
@@ -879,7 +877,7 @@ print_status() {
 
 默认登录：
   用户名: admin
-  密码:   ${password}
+  密码:   使用 .env 中的 APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD（不会回显）
 
 说明：
   - 当前前端模式：${FRONTEND_MODE}
@@ -975,22 +973,22 @@ case "${MODE}" in
   *)
     cat <<'EOF'
 用法：
-  ./scripts/local-minimal-up.sh              # 构建并启动本地最小完整系统，并校验页面/API/登录
-  ./scripts/local-minimal-up.sh frontend     # 只启动/复用 npm 前端，并校验页面和登录
-  ./scripts/local-minimal-up.sh stop-frontend # 只停止 npm 前端
-  ./scripts/local-minimal-up.sh check        # 只校验前端、API 和默认管理员登录
-  ./scripts/local-minimal-up.sh submit-flink # 只重新提交核心 Flink 作业
-  ./scripts/local-minimal-up.sh ps           # 查看容器状态
-  ./scripts/local-minimal-up.sh logs         # 查看核心服务日志
-  ./scripts/local-minimal-up.sh down         # 停止服务，保留数据卷
+  bash scripts/local-minimal-up.sh              # 构建并启动本地最小完整系统，并校验页面/API/登录
+  bash scripts/local-minimal-up.sh frontend     # 只启动/复用 npm 前端，并校验页面和登录
+  bash scripts/local-minimal-up.sh stop-frontend # 只停止 npm 前端
+  bash scripts/local-minimal-up.sh check        # 只校验前端、API 和默认管理员登录
+  bash scripts/local-minimal-up.sh submit-flink # 只重新提交核心 Flink 作业
+  bash scripts/local-minimal-up.sh ps           # 查看容器状态
+  bash scripts/local-minimal-up.sh logs         # 查看核心服务日志
+  bash scripts/local-minimal-up.sh down         # 停止服务，保留数据卷
 
 可选：
-  FRONTEND_MODE=npm ./scripts/local-minimal-up.sh      # 默认：后端用 compose，前端用 npm/Vite，端口 3000
-  FRONTEND_MODE=docker ./scripts/local-minimal-up.sh   # 可选：前端仍使用 compose/Nginx，端口 38000
-  SKIP_MAVEN_BUILD=true ./scripts/local-minimal-up.sh
-  FRONTEND_REBUILD=true ./scripts/local-minimal-up.sh
-  SKIP_FLINK_SUBMIT=true ./scripts/local-minimal-up.sh
-  OPEN_BROWSER=true ./scripts/local-minimal-up.sh
+  FRONTEND_MODE=npm bash scripts/local-minimal-up.sh      # 默认：后端用 compose，前端用 npm/Vite，端口 5173
+  FRONTEND_MODE=docker bash scripts/local-minimal-up.sh   # 可选：前端仍使用 compose/Nginx，端口 38000
+  SKIP_MAVEN_BUILD=true bash scripts/local-minimal-up.sh
+  FRONTEND_REBUILD=true bash scripts/local-minimal-up.sh
+  SKIP_FLINK_SUBMIT=true bash scripts/local-minimal-up.sh
+  OPEN_BROWSER=true bash scripts/local-minimal-up.sh
 EOF
     exit 2
     ;;

@@ -71,7 +71,7 @@ jobs:
               --tmpfs /tmp:rw,noexec,nosuid,size=32m \
               --cap-drop ALL \
               --security-opt no-new-privileges \
-              -e 'FLYWAY_URL=jdbc:mysql://migration-mysql:3306/crypto_analysis?useSSL=false' \
+              -e 'FLYWAY_URL=jdbc:mysql://migration-mysql:3306/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true' \
               -e FLYWAY_USER=migration_runner \
               -e FLYWAY_PASSWORD=migration-test-ddl-password \
               crypto-mysql-migrator:ci "$command"
@@ -184,7 +184,7 @@ jobs:
             --fail-on-risky
 
   frontend:
-    name: Frontend unit and build
+    name: Frontend quality and browser regression
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -210,17 +210,29 @@ jobs:
       - name: Prettier
         run: npm run format:check
 
+      - name: Frontend type contracts
+        run: npm run typecheck
+
       - name: Unit tests
         run: npm run test:unit
 
       - name: Production build
         run: npm run build
 
-      - name: Core Playwright e2e smoke
-        run: npm run test:e2e:core
+      - name: Full frontend Playwright regression
+        run: npm run test:e2e
+        env:
+          FRONTEND_RESPONSIVE_AUDIT: 'true'
+          PLAYWRIGHT_WORKERS: '1'
 
-      - name: Critical journey Playwright e2e
-        run: npm run test:e2e:journeys
+      - name: Preserve frontend browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-browser-evidence
+          path: crypto-frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   cognition-py:
     name: Cognition Python sidecar tests

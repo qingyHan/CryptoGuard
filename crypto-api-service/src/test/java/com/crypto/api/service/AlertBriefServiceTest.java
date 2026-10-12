@@ -39,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import static com.crypto.api.testsupport.MockitoGenericSupport.lambdaUpdateWrapperCaptor;
 import static com.crypto.api.testsupport.MockitoGenericSupport.mapCaptor;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -110,7 +111,7 @@ class AlertBriefServiceTest {
                 .contains("typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"));
 
         ArgumentCaptor<Map<String, Object>> briefCaptor = mapCaptor();
-        verify(webSocketPushService).pushAlertBrief(briefCaptor.capture());
+        verify(webSocketPushService).pushAlertBrief(eq(7L), eq(alert.getUserId()), briefCaptor.capture());
         assertEquals("alert-brief-1", briefCaptor.getValue().get("alertId"));
         assertEquals(true, briefCaptor.getValue().get("isAdvisoryOnly"));
     }
@@ -187,7 +188,7 @@ class AlertBriefServiceTest {
         assertEquals("alert_brief_service", ref.get("type"));
         assertEquals("alert_brief_service", ref.get("toolName"));
         assertEquals("java-api", ref.get("source"));
-        assertEquals("DERIVED", ref.get("provenance"));
+        assertEquals("UNKNOWN", ref.get("provenance"));
         assertEquals(64, String.valueOf(ref.get("payloadHash")).length());
     }
 
@@ -221,7 +222,7 @@ class AlertBriefServiceTest {
         List<?> refs = requiredList(brief.get("evidenceRefs"));
         Map<?, ?> ref = requiredMap(refs.get(0));
         assertEquals("brief:alert-brief-1:0:query_alerts", ref.get("nodeId"));
-        assertEquals("DERIVED", ref.get("provenance"));
+        assertEquals("UNKNOWN", ref.get("provenance"));
         assertEquals("UNDECLARED", ref.get("originalProvenance"));
         assertEquals("INVALID_PROVENANCE_NORMALIZED", ref.get("provenanceWarning"));
     }
@@ -287,7 +288,7 @@ class AlertBriefServiceTest {
                         "nodeId", "brief:alert-brief-1:0:evidence_unavailable",
                         "type", "evidence_unavailable",
                         "source", "agent-orchestrator",
-                        "provenance", "DERIVED")),
+                        "provenance", "UNKNOWN")),
                 "recommendation", "仅供人工复核；系统保持只读分析状态。",
                 "grounded", false,
                 "evidenceCount", 0,
@@ -365,6 +366,7 @@ class AlertBriefServiceTest {
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY)
                 .severity(AlertSeverity.HIGH)
                 .symbol("BTC-USDT")
+                .tenantId(7L)
                 .currentPrice(BigDecimal.valueOf(60000))
                 .changePercent(BigDecimal.valueOf(0.5))
                 .triggerTime(LocalDateTime.of(2026, 6, 12, 8, 0))

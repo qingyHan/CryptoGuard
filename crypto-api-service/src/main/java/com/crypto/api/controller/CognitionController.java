@@ -1,13 +1,10 @@
 package com.crypto.api.controller;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
-import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.exception.BusinessException;
-import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.CognitionKpiQueryService;
@@ -50,6 +47,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -82,7 +80,6 @@ public class CognitionController {
 
     private final WhyEngineService whyEngineService;
     private final AlertService alertService;
-    private final AlertRecordMapper alertRecordMapper;
     private final ObjectMapper objectMapper;
     private final FeedbackLogger feedbackLogger;
     private final CognitionKpiQueryService cognitionKpiQueryService;
@@ -106,7 +103,6 @@ public class CognitionController {
     public CognitionController(
             WhyEngineService whyEngineService,
             AlertService alertService,
-            AlertRecordMapper alertRecordMapper,
             ObjectMapper objectMapper,
             FeedbackLogger feedbackLogger,
             CognitionKpiQueryService cognitionKpiQueryService,
@@ -123,7 +119,6 @@ public class CognitionController {
             CognitionStreamAdmissionGuard streamAdmissionGuard) {
         this.whyEngineService = whyEngineService;
         this.alertService = alertService;
-        this.alertRecordMapper = alertRecordMapper;
         this.objectMapper = objectMapper;
         this.feedbackLogger = feedbackLogger;
         this.cognitionKpiQueryService = cognitionKpiQueryService;
@@ -152,12 +147,7 @@ public class CognitionController {
             Long id = Long.parseLong(alertId);
             alert = alertService.getAlertById(id);
         } catch (NumberFormatException e) {
-            AlertRecordPO po = alertRecordMapper.selectOne(
-                    new LambdaQueryWrapper<AlertRecordPO>().eq(AlertRecordPO::getAlertId, alertId)
-            );
-            if (po != null) {
-                alert = po.toDTO();
-            }
+            alert = alertService.getAlertByExternalId(alertId);
         }
 
         if (alert == null) {
@@ -184,6 +174,7 @@ public class CognitionController {
                 .triggerTime(alert.getTriggerTime())
                 .message(alert.getMessage())
                 .payloadJson(payloadJson)
+                .provenance(com.crypto.cognition.evidence.model.DataProvenance.DERIVED)
                 .build();
 
         WhyResponse whyResponse = whyEngineService.analyze(trigger);
@@ -269,7 +260,7 @@ public class CognitionController {
             return ApiResponse.success(null);
         }
         try {
-            kpiEventService.recordRawEvent(
+            kpiEventService.recordClientEvent(
                     request.getEventType(),
                     request.getAlertId(),
                     request.getSymbol(),
@@ -347,9 +338,14 @@ public class CognitionController {
         payload.put("userId", userId);
         CognitionPyClient.PrincipalContext principal = principalContext(
                 userId, request.getRequestId(), "agent.chat");
-        return forwardToPyPreservingConflict(
+        ResponseEntity<ApiResponse<JsonNode>> response = forwardToPyPreservingConflict(
                 () -> postToPy(pythonPath("/api/cognition/chat"), payload, principal),
                 "对话");
+        if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null
+                && response.getBody().getData() != null) {
+            recordServerAgentResponse(request, response.getBody().getData());
+        }
+        return response;
     }
 
     @Operation(
@@ -550,6 +546,25 @@ public class CognitionController {
                 : "cognition_request_rejected";
     }
 
+    /** 仅将服务端已接收的 Sidecar 响应写入 Agent 质量事实。 */
+    private void recordServerAgentResponse(ChatRequest request, JsonNode response) {
+        JsonNode data = response.has("data") ? response.get("data") : response;
+        if (data == null || !data.isObject()) {
+            return;
+        }
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("source", "SERVER_AGENT");
+        extra.put("sessionId", request.getSessionId());
+        extra.put("requestId", request.getRequestId());
+        extra.put("grounded", data.path("grounded").asBoolean(false));
+        extra.put("evidenceCount", data.path("evidenceCount").asInt(0));
+        extra.put("decisionTraceId", data.path("decisionTraceId").asText(null));
+        extra.put("decisionTriggerTimestamp", data.path("decisionTriggerTimestamp").asLong(0L));
+        kpiEventService.recordEvent(
+                "agent_chat_response", request.getRequestId(), request.getSymbol(), null,
+                System.currentTimeMillis(), extra);
+    }
+
     private ApiResponse<JsonNode> forwardToPy(PyCall call, String action) {
         try {
             return ApiResponse.success(call.execute());
@@ -585,7 +600,8 @@ public class CognitionController {
     @com.crypto.cognition.logging.RecordDecision(actionType = "CEP_CHANGE")
     public ApiResponse<String> compileCepRule(@Valid @RequestBody CepCompileRequest request) {
         String symbol = request.getSymbol() != null ? request.getSymbol() : "BTCUSDT";
-        log.info("自然语言规则编译请求: symbol={}, rule='{}'", symbol, request.getRule());
+        log.info("自然语言规则编译请求: symbol={}, ruleLength={}", symbol,
+                request.getRule() == null ? 0 : request.getRule().length());
         String compiledJson = cepRuleCompiler.compile(request.getRule(), symbol);
         return ApiResponse.success(compiledJson);
     }
@@ -610,10 +626,13 @@ public class CognitionController {
 
     @Data
     public static class SandboxReplayRequest {
+        @jakarta.validation.constraints.NotBlank
         @Size(max = 64)
         private String symbol;
+        @jakarta.validation.constraints.NotBlank
         @Size(max = 64)
         private String targetTime;
+        @jakarta.validation.constraints.NotBlank
         @Size(max = 256)
         private String excludeWhaleTxHash;
     }
@@ -625,9 +644,11 @@ public class CognitionController {
     @com.crypto.cognition.logging.RecordDecision(actionType = "REPLAY_RUN")
     public ApiResponse<CounterfactualReplayService.ReplayResult> replayCounterfactual(
             @Valid @RequestBody SandboxReplayRequest request) {
-        String symbol = request.getSymbol() != null ? request.getSymbol() : "BTCUSDT";
-        log.info("What-If 反事实模拟沙箱请求: symbol={}, targetTime={}, excludeHash={}",
-                symbol, request.getTargetTime(), request.getExcludeWhaleTxHash());
+        String symbol = request.getSymbol().trim().toUpperCase(java.util.Locale.ROOT);
+        String txHash = request.getExcludeWhaleTxHash();
+        log.info("What-If 反事实模拟沙箱请求: symbol={}, targetTime={}, excludeHashPresent={}, excludeHashLength={}",
+                symbol, request.getTargetTime(), txHash != null && !txHash.isBlank(),
+                txHash == null ? 0 : txHash.length());
         CounterfactualReplayService.ReplayResult result = counterfactualReplayService.replay(symbol, request.getTargetTime(), request.getExcludeWhaleTxHash());
         return ApiResponse.success(result);
     }
@@ -654,8 +675,8 @@ public class CognitionController {
     @PostMapping("/sandbox/share")
     public ApiResponse<String> shareReplay(@Valid @RequestBody ShareReplayRequest request) {
         Long userId = requireAuthenticatedUserId();
-        log.info("分享反事实回放请求: userId={}, title={}, symbol={}",
-                userId, request.getTitle(), request.getSymbol());
+        log.info("分享反事实回放请求: userId={}, titleLength={}, symbol={}",
+                userId, request.getTitle() == null ? 0 : request.getTitle().length(), request.getSymbol());
         LocalDateTime eventTime = parseEventTime(request.getEventTime());
 
         String sharedId = replayShareService.shareReplay(
@@ -687,8 +708,9 @@ public class CognitionController {
      */
     @PostMapping("/sandbox/gallery/{id}/like")
     public ApiResponse<Boolean> likeSharedReplay(@PathVariable("id") String id) {
+        long userId = requireAuthenticatedUserId();
         log.info("点赞公共画廊回放记录: id={}", id);
-        boolean success = replayShareService.likeReplay(id);
+        boolean success = replayShareService.likeReplay(id, userId);
         return ApiResponse.success(success);
     }
 

@@ -62,6 +62,7 @@ class WhyEngineServiceTest {
                 .payloadJson("{}")
                 .build();
         graph = new EvidenceGraph("g-1", "evt-1", "MARKET_EVENT", "BTC-USDT");
+        graph.getCollectionStatus().put("CASE_HISTORY", "UNAVAILABLE");
         graph.addNode(EvidenceNode.builder()
                 .nodeId("trigger-evt-1")
                 .nodeType(NodeType.MARKET_EVENT)
@@ -75,8 +76,13 @@ class WhyEngineServiceTest {
         when(sidecarGateway.isEnabled()).thenReturn(true);
         WhyResponse response = WhyResponse.builder()
                 .summary("市场下跌 [trigger-evt-1]")
-                .drivers(List.of())
+                .drivers(List.of(WhyResponse.Driver.builder()
+                        .claim("触发事件记录了价格下跌 [trigger-evt-1]")
+                        .evidenceIds(List.of("trigger-evt-1"))
+                        .confidence(1.0)
+                        .build()))
                 .model("test-model")
+                .collectionStatus(java.util.Map.of("CASE_HISTORY", "RETURNED"))
                 .build();
         when(sidecarGateway.post(
                 eq("/api/cognition/why/analyze"),
@@ -86,6 +92,7 @@ class WhyEngineServiceTest {
         WhyResponse result = service.analyze(trigger);
 
         assertEquals("test-model", result.getModel());
+        assertEquals("UNAVAILABLE", result.getCollectionStatus().get("CASE_HISTORY"));
         assertEquals("SIDECAR", result.getExecutionPath());
         assertEquals(null, result.getDegradedReason());
         assertEquals("why-evt-1", result.getCorrelationId());
@@ -94,6 +101,8 @@ class WhyEngineServiceTest {
         verify(sidecarGateway).post(
                 eq("/api/cognition/why/analyze"), request.capture(), eq(WhyResponse.class));
         assertTrue(request.getValue().toString().contains("why-evt-1"));
+        assertEquals("UNAVAILABLE", ((WhyEngineService.WhyRequestDto) request.getValue())
+                .getCollectionStatus().get("CASE_HISTORY"));
         verify(outcomeRecorder).record(
                 CognitionSidecarOutcomeRecorder.Capability.WHY_ANALYSIS,
                 CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
@@ -107,6 +116,7 @@ class WhyEngineServiceTest {
         WhyResponse result = service.analyze(trigger);
 
         assertEquals("local_template_fallback", result.getModel());
+        assertEquals("UNAVAILABLE", result.getCollectionStatus().get("CASE_HISTORY"));
         assertEquals("DETERMINISTIC_FALLBACK", result.getExecutionPath());
         assertEquals("Python engine disabled by configuration", result.getDegradedReason());
         verify(sidecarGateway, never()).post(any(), any(), any());

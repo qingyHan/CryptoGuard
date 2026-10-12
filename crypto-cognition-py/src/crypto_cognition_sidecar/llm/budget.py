@@ -19,9 +19,12 @@ Key 设计：
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
+import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, datetime
 
 import httpx
 import redis.asyncio as redis_aio
@@ -51,16 +54,48 @@ class BudgetReservation:
     tracked: bool
     tokens: int
     purpose: LlmPurpose | str = LlmPurpose.GENERIC
+    day_key: str | None = None
+    month_key: str | None = None
+    purpose_key: str | None = None
+    reservation_key: str | None = None
 
 
 class BudgetController:
     _DAILY_PREFIX = "cognition:py:budget:daily:"
     _MONTHLY_PREFIX = "cognition:py:budget:monthly:"
     _WARN_FLAG_PREFIX = "cognition:py:budget:warned:"
+    _RESERVATION_PREFIX = "cognition:py:budget:reservation:"
+    _PENDING_RESERVATIONS_KEY = "cognition:py:budget:pending"
+    _RESERVATION_TTL_SECONDS = 600
     _RESERVE_SCRIPT = """
 local amount = tonumber(ARGV[1])
 local daily_limit = tonumber(ARGV[2])
 local monthly_limit = tonumber(ARGV[3])
+local now = tonumber(ARGV[6])
+local reservation_expiry = tonumber(ARGV[7])
+if redis.call('EXISTS', KEYS[4]) == 1 then
+  return -1
+end
+
+-- Reconcile abandoned reservations before enforcing the next request.  The
+-- reservation value outlives its zset deadline so a crashed worker can be
+-- compensated by the next caller without a separate scheduler.
+local expired = redis.call('ZRANGEBYSCORE', KEYS[5], '-inf', now)
+for _, reservation_key in ipairs(expired) do
+  local value = redis.call('GET', reservation_key)
+  if value then
+    local day_key, month_key, purpose_key, reserved = string.match(value, '([^|]+)|([^|]+)|([^|]+)|(%d+)')
+    if day_key and reserved then
+      local amount_to_release = tonumber(reserved)
+      redis.call('SET', day_key, math.max(0, tonumber(redis.call('GET', day_key) or '0') - amount_to_release), 'KEEPTTL')
+      redis.call('SET', month_key, math.max(0, tonumber(redis.call('GET', month_key) or '0') - amount_to_release), 'KEEPTTL')
+      redis.call('SET', purpose_key, math.max(0, tonumber(redis.call('GET', purpose_key) or '0') - amount_to_release), 'KEEPTTL')
+    end
+    redis.call('DEL', reservation_key)
+  end
+  redis.call('ZREM', KEYS[5], reservation_key)
+end
+
 local daily = tonumber(redis.call('GET', KEYS[1]) or '0')
 local monthly = tonumber(redis.call('GET', KEYS[2]) or '0')
 if daily + amount > daily_limit or monthly + amount > monthly_limit then
@@ -72,9 +107,14 @@ redis.call('INCRBY', KEYS[2], amount)
 redis.call('EXPIRE', KEYS[2], ARGV[5])
 redis.call('INCRBY', KEYS[3], amount)
 redis.call('EXPIRE', KEYS[3], ARGV[4])
+redis.call('SET', KEYS[4], KEYS[1] .. '|' .. KEYS[2] .. '|' .. KEYS[3] .. '|' .. amount, 'EX', ARGV[8], 'NX')
+redis.call('ZADD', KEYS[5], reservation_expiry, KEYS[4])
 return 1
 """
     _SETTLE_SCRIPT = """
+if not redis.call('GET', KEYS[4]) then
+  return 0
+end
 local delta = tonumber(ARGV[1])
 local daily = math.max(0, tonumber(redis.call('GET', KEYS[1]) or '0') + delta)
 local monthly = math.max(0, tonumber(redis.call('GET', KEYS[2]) or '0') + delta)
@@ -82,6 +122,8 @@ local purpose = math.max(0, tonumber(redis.call('GET', KEYS[3]) or '0') + delta)
 redis.call('SET', KEYS[1], daily, 'EX', ARGV[2])
 redis.call('SET', KEYS[2], monthly, 'EX', ARGV[3])
 redis.call('SET', KEYS[3], purpose, 'EX', ARGV[2])
+redis.call('DEL', KEYS[4])
+redis.call('ZREM', KEYS[5], KEYS[4])
 return 1
 """
 
@@ -89,19 +131,24 @@ return 1
         s = get_settings()
         self._settings = s
         self._redis: redis_aio.Redis | None = None
+        self._client_lock = asyncio.Lock()
 
     async def _client(self) -> redis_aio.Redis:
         if self._redis is None:
-            self._redis = redis_aio.from_url(self._settings.redis.url, decode_responses=True)
+            async with self._client_lock:
+                if self._redis is None:
+                    self._redis = redis_aio.from_url(
+                        self._settings.redis.url, decode_responses=True
+                    )
         return self._redis
 
     @staticmethod
     def _day_key() -> str:
-        return BudgetController._DAILY_PREFIX + date.today().isoformat()
+        return BudgetController._DAILY_PREFIX + datetime.now(UTC).date().isoformat()
 
     @staticmethod
     def _month_key() -> str:
-        return BudgetController._MONTHLY_PREFIX + date.today().strftime("%Y-%m")
+        return BudgetController._MONTHLY_PREFIX + datetime.now(UTC).strftime("%Y-%m")
 
     async def current_usage(self) -> tuple[int, int]:
         """返回 (daily_usage, monthly_usage)；生产环境 Redis 不可用时拒绝继续消费。"""
@@ -152,20 +199,34 @@ return 1
             purpose_key = (
                 f"{day_key}:purpose:{purpose if isinstance(purpose, str) else purpose.value}"
             )
+            reservation_key = self._RESERVATION_PREFIX + uuid.uuid4().hex
+            now_epoch = int(time.time())
             result = await r.eval(
                 self._RESERVE_SCRIPT,
-                3,
+                5,
                 day_key,
                 month_key,
                 purpose_key,
+                reservation_key,
+                self._PENDING_RESERVATIONS_KEY,
                 tokens,
                 int(s.budget_daily_tokens * s.budget_hard_limit),
                 int(s.budget_monthly_tokens * s.budget_hard_limit),
                 48 * 3600,
                 35 * 86400,
+                now_epoch,
+                now_epoch + self._RESERVATION_TTL_SECONDS,
+                48 * 3600,
             )
             return BudgetReservation(
-                allowed=int(result) == 1, tracked=True, tokens=tokens, purpose=purpose
+                allowed=int(result) == 1,
+                tracked=True,
+                tokens=tokens,
+                purpose=purpose,
+                day_key=day_key,
+                month_key=month_key,
+                purpose_key=purpose_key,
+                reservation_key=reservation_key,
             )
         except Exception as e:
             production = bool(getattr(self._settings, "is_prod", False))
@@ -193,23 +254,46 @@ return 1
             return
         try:
             r = await self._client()
-            day_key = self._day_key()
-            month_key = self._month_key()
+            # 结算必须使用预留时捕获的账本 key；跨午夜不能把旧预留释放到新日期。
+            day_key = reservation.day_key or self._day_key()
+            month_key = reservation.month_key or self._month_key()
             reservation_purpose = reservation.purpose
-            purpose_key = f"{day_key}:purpose:{reservation_purpose if isinstance(reservation_purpose, str) else reservation_purpose.value}"
-            await r.eval(
-                self._SETTLE_SCRIPT,
-                3,
-                day_key,
-                month_key,
-                purpose_key,
-                actual_tokens - reservation.tokens,
-                48 * 3600,
-                35 * 86400,
+            purpose_key = reservation.purpose_key or (
+                f"{day_key}:purpose:{reservation_purpose if isinstance(reservation_purpose, str) else reservation_purpose.value}"
             )
+            if not reservation.reservation_key:
+                raise RuntimeError("tracked budget reservation is missing reservation key")
+            delta = actual_tokens - reservation.tokens
+            last_error: Exception | None = None
+            for attempt in range(3):
+                try:
+                    await r.eval(
+                        self._SETTLE_SCRIPT,
+                        5,
+                        day_key,
+                        month_key,
+                        purpose_key,
+                        reservation.reservation_key,
+                        self._PENDING_RESERVATIONS_KEY,
+                        delta,
+                        48 * 3600,
+                        35 * 86400,
+                    )
+                    last_error = None
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    if attempt < 2:
+                        await asyncio.sleep(0.05 * (attempt + 1))
+            if last_error is not None:
+                raise last_error
             await self._maybe_alert(day_key)
         except Exception as e:
-            logger.warning("Atomic budget settlement failed: %s", e)
+            # 预留记录具有明确的 Redis 有效期，瞬时结算失败不会永久占用额度；
+            # 这里保留显式错误日志，避免静默隐藏账务差异。
+            logger.error(
+                "Atomic budget settlement failed after retries; reservation will expire: %s", e
+            )
 
     async def record_spent(
         self, tokens: int, purpose: LlmPurpose | str = LlmPurpose.GENERIC
@@ -249,21 +333,26 @@ return 1
             if usage < int(s.budget_daily_tokens * s.budget_warn_threshold):
                 return
             warn_key = self._WARN_FLAG_PREFIX + day_key
-            if await r.exists(warn_key):
+            claimed = await r.set(warn_key, "1", nx=True, ex=48 * 3600)
+            if not claimed:
                 return
-            # 设置防重标记，TTL 与日 key 一致
-            await r.setex(warn_key, 48 * 3600, "1")
 
             pct = usage / s.budget_daily_tokens * 100
             payload = {
                 "text": f":warning: Cognition LLM 预算告警\n当日 Token 已使用 {usage:,} / {s.budget_daily_tokens:,} ({pct:.1f}%)\n阈值 {s.budget_warn_threshold * 100:.0f}% 已触发"
             }
-            async for attempt in AsyncRetrying(
-                stop=stop_after_attempt(2), wait=wait_fixed(2), reraise=False
-            ):
-                with attempt:
-                    async with httpx.AsyncClient(timeout=5) as client:
-                        await client.post(s.budget_slack_webhook_url, json=payload)
+            try:
+                async for attempt in AsyncRetrying(
+                    stop=stop_after_attempt(2), wait=wait_fixed(2), reraise=True
+                ):
+                    with attempt:
+                        async with httpx.AsyncClient(timeout=5) as client:
+                            response = await client.post(s.budget_slack_webhook_url, json=payload)
+                            response.raise_for_status()
+            except Exception:
+                # 通知失败不应永久占用防重标记；下一次结算仍需有机会重试。
+                await r.delete(warn_key)
+                raise
             logger.warning("Budget Slack alert sent (usage=%d / %d)", usage, s.budget_daily_tokens)
         except Exception as e:
             logger.debug("Slack alert delivery failed: %s", e)

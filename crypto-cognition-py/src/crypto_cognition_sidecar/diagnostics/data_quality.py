@@ -40,7 +40,20 @@ class DataQualityDiagnoser:
                 purpose=LlmPurpose.DQ_DIAGNOSE,
             )
             payload = json.loads(_strip_code_fence(response.content))
-            return DqDiagnoseResponse.model_validate(payload)
+            result = DqDiagnoseResponse.model_validate(payload)
+            count_by_cause = {
+                "clock_skew": request.clock_skew_count,
+                "latency_spike": request.latency_spike_count,
+                "seq_gap": request.seq_gap_count,
+                "low_dq_score": request.low_dq_score_count,
+                "invalid_payload": request.invalid_payload_count,
+                "unknown": request.unknown_reason_count,
+            }
+            cause_count = count_by_cause[result.cause]
+            # 模型不得凭空创造原因；置信度可以表达影响程度，不能替代事实计数。
+            if cause_count == 0:
+                raise ValueError("llm diagnosis is inconsistent with observed counts")
+            return result
         except (
             LlmUnavailableError,
             json.JSONDecodeError,

@@ -492,9 +492,11 @@ public class ReleaseGateService {
                 reasons.add("loadSheddingEnabled=false");
             }
             if (ingressPressureMode && !(loadSheddingActive || throttledEvents > 0 || coalescedEvents > 0)) {
-                if (droppedEvents <= 0L) {
-                    reasons.add("pressure_without_guard");
-                }
+                reasons.add("pressure_without_guard");
+            }
+            if (droppedEvents > 0L) {
+                // 丢弃的是离散成交事实，不是可接受的压力保护状态；发布门禁必须阻断。
+                reasons.add("ingress_dropped_events=" + droppedEvents);
             }
             if (!loadProfile.runtimeConsistent()) {
                 reasons.add("load_profile_runtime_inconsistent:" + loadProfile.rollbackFailureStage());
@@ -718,6 +720,9 @@ public class ReleaseGateService {
             if (contract.lifecycle() == KafkaTopics.TopicLifecycle.PRODUCER_ONLY) {
                 // 让快照读者知道"没有消费者"是设计如此，而不是漏登记。
                 displayReasons.add("consumerNotEnforced=producerOnly;downstreamReadsSinkTable");
+            }
+            if (contract.lifecycle() == KafkaTopics.TopicLifecycle.MANUAL_REPLAY) {
+                displayReasons.add("consumerNotEnforced=manualReplay;operatorTriggered");
             }
             boolean ready = topicReasons.isEmpty();
             if (!ready) {

@@ -66,7 +66,7 @@ public class SuspectSourceImpl implements SuspectSource {
 
         String sql = "SELECT event_id, timestamp, symbol, suspect_source, source_median, consensus_median, " +
                 "deviation, stddev, deviation_sigma, created_at " +
-                "FROM ads_dq_suspect_events " +
+                "FROM ads_dq_suspect_events FINAL " +
                 "WHERE symbol = ? " +
                 "  AND timestamp >= toDateTime(?) " +
                 "  AND timestamp <= toDateTime(?) " +

@@ -8,7 +8,7 @@
  * <p>选择 sessionStorage 而非 localStorage 是为了避免跨标签页污染，与
  * 1.3 战略规划中 "信号叠加切换状态保留 session 期间" 一致。</p>
  */
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, getCurrentScope, onScopeDispose } from 'vue'
 import { getModelSignals, getSupportResistanceLevels } from '@/api/analysis'
 import { parseDateTime } from '@/utils/datetime'
 
@@ -16,8 +16,9 @@ const STORAGE_KEY_SIGNALS = 'kline.overlay.signals'
 const STORAGE_KEY_LEVELS = 'kline.overlay.levels'
 // 拉取信号上限：已是 API 默认 120，对应当前 K线最长展示 100 根，足够覆盖
 const SIGNAL_LIMIT = 120
-// 支撑/压力位窗口默认 24 小时
-const LEVELS_WINDOW_HOURS = 24
+// 级别计算窗口与当前 K 线视窗保持同量级，避免 1m 图只显示近两小时却把 24h 级别线全部画到视窗外。
+const resolveLevelsWindowHours = (timeframe) =>
+  ({ '1m': 2, '5m': 8, '15m': 24, '1h': 120, '4h': 480, '1d': 720 })[timeframe] || 24
 
 const readToggle = (key, fallback) => {
   if (typeof window === 'undefined' || !window.sessionStorage) return fallback
@@ -49,6 +50,9 @@ const toEpochMs = (value) => {
   const parsed = parseDateTime(value)
   return parsed ? parsed.getTime() : null
 }
+
+const signalTimestamp = (item) =>
+  item?.ts ?? item?.signal_ts ?? item?.signalTs ?? item?.timestamp ?? item?.signalTime
 
 /**
  * 给定 K 线 openTime 数组，找到最接近 signalTs 的索引（容错: 同一分钟桶内）。
@@ -105,7 +109,7 @@ const buildMarkPointData = (
   for (const item of signals) {
     const signal = String(item?.signal || '').toUpperCase()
     if (signal !== 'BUY' && signal !== 'SELL') continue
-    const idx = matchKlineIndex(klineOpenTimes, item?.ts)
+    const idx = matchKlineIndex(klineOpenTimes, signalTimestamp(item))
     if (idx == null) continue
     const candle = candlestickData[idx]
     if (!Array.isArray(candle)) continue
@@ -133,14 +137,19 @@ const buildMarkPointData = (
       },
       // tooltip 字段
       _signalMeta: {
-        ts: item?.ts,
+        ts: signalTimestamp(item),
         modelName: item?.model_name || item?.modelName,
         score: item?.score,
         gateStatus: item?.gate_status || item?.gateStatus
       }
     })
   }
-  return points
+  // API 按最新时间倒序返回；图上按 K 线时间正序排列，摘要才能代表最近一条。
+  return points.sort((a, b) => {
+    const left = klineOpenTimes[klineCategoryLabels.indexOf(a.coord?.[0])] ?? 0
+    const right = klineOpenTimes[klineCategoryLabels.indexOf(b.coord?.[0])] ?? 0
+    return left - right
+  })
 }
 
 /**
@@ -153,11 +162,11 @@ const buildMarkLineData = (levels, colors) => {
     const n = Number(v)
     return Number.isFinite(n) && n > 0 ? n : null
   }
-  const r1 = safeNum(levels.resistance)
+  const r1 = safeNum(levels.resistance ?? levels.resistance1)
   const r2 = safeNum(levels.resistance2)
-  const s1 = safeNum(levels.support)
+  const s1 = safeNum(levels.support ?? levels.support1)
   const s2 = safeNum(levels.support2)
-  const pp = safeNum(levels.pivotPoint)
+  const pp = safeNum(levels.pivotPoint ?? levels.pivot)
 
   const pushLine = (yValue, label, color, width = 1) => {
     if (yValue == null) return
@@ -211,8 +220,29 @@ export function useKlineOverlays({
   const levels = ref(null)
   const overlayLoading = ref(false)
 
-  const signalCount = computed(() => signals.value.length)
-  const hasLevels = computed(() => Boolean(levels.value && Number(levels.value.support) > 0))
+  const signalCount = computed(() => {
+    const snapshot = getKlineSnapshot && getKlineSnapshot()
+    if (!snapshot?.openTimes?.length) return 0
+    return signals.value.reduce((count, item) => {
+      const signal = String(item?.signal || '').toUpperCase()
+      if (signal !== 'BUY' && signal !== 'SELL') return count
+      return matchKlineIndex(snapshot.openTimes, signalTimestamp(item)) == null ? count : count + 1
+    }, 0)
+  })
+  const hasLevels = computed(() => {
+    const value = levels.value
+    if (!value || typeof value !== 'object') return false
+    return [
+      value.support,
+      value.support1,
+      value.support2,
+      value.resistance,
+      value.resistance1,
+      value.resistance2,
+      value.pivotPoint,
+      value.pivot
+    ].some((item) => Number.isFinite(Number(item)) && Number(item) > 0)
+  })
 
   watch(
     showSignals,
@@ -236,18 +266,26 @@ export function useKlineOverlays({
    * 不强制依赖 K 线本身的加载完成，因为 applyOverlays 会在每次 K 线刷新时再注入。
    */
   let overlayRequestSequence = 0
+  let disposed = false
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      disposed = true
+      overlayRequestSequence++
+    })
+  }
 
   const fetchOverlays = async () => {
-    if (!symbol.value) return
+    if (disposed || !symbol.value) return
     const requestSequence = ++overlayRequestSequence
     const requestedSymbol = symbol.value
     const requestedTimeframe = timeframe.value || '1m'
+    const levelsWindowHours = resolveLevelsWindowHours(requestedTimeframe)
     overlayLoading.value = true
     try {
       const [signalRes, levelRes] = await Promise.allSettled([
         // 不传 model 走 active-write-path（gate 选中信号）
         getModelSignals(requestedSymbol, '', SIGNAL_LIMIT, requestedTimeframe),
-        getSupportResistanceLevels(requestedSymbol, LEVELS_WINDOW_HOURS)
+        getSupportResistanceLevels(requestedSymbol, levelsWindowHours)
       ])
       if (
         requestSequence !== overlayRequestSequence ||

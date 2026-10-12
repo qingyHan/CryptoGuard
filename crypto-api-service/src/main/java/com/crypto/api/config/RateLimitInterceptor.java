@@ -191,7 +191,6 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 || uri.startsWith("/actuator")
                 || uri.startsWith("/swagger-ui")
                 || uri.startsWith("/v3/api-docs")
-                || uri.startsWith("/ws")
                 || uri.startsWith("/error");
     }
 
@@ -209,9 +208,6 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     }
 
     private void cleanupExpiredLocalFallbackCounters(long now) {
-        if (localFallbackCounters.size() < 1024) {
-            return;
-        }
         localFallbackCounters.entrySet().removeIf(entry -> now >= entry.getValue().windowExpiresAtMs());
     }
 

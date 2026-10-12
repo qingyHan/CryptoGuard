@@ -36,6 +36,8 @@ import java.util.List;
 @Service
 public class BacktestDataService {
 
+    private static final int MAX_BACKTEST_ROWS = 1_000_000;
+
     private final ClickHouseRepository clickHouseRepository;
     private final JdbcTemplate clickHouseJdbcTemplate;
 
@@ -88,7 +90,7 @@ public class BacktestDataService {
                 interval,
                 DateTimeUtil.timestampToUtcDateTime(params.getStartTime()),
                 DateTimeUtil.timestampToUtcDateTime(params.getEndTime()),
-                null);
+                MAX_BACKTEST_ROWS);
         bars = new ArrayList<>(bars);
         bars.sort(java.util.Comparator.comparing(KlineData::getOpenTime));
 
@@ -123,9 +125,11 @@ public class BacktestDataService {
         String startStr = DateTimeUtil.timestampToUtcString(params.getStartTime());
         String endStr   = DateTimeUtil.timestampToUtcString(params.getEndTime());
         String sql = "SELECT event_time, price, quantity FROM trade_details " +
-                "WHERE symbol = ? AND event_time >= ? AND event_time <= ? ORDER BY event_time ASC";
+                "WHERE symbol = ? AND event_time >= ? AND event_time <= ? " +
+                "ORDER BY event_time ASC LIMIT " + MAX_BACKTEST_ROWS;
         return clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
-            LocalDateTime eventTime = rs.getTimestamp("event_time").toLocalDateTime();
+            LocalDateTime eventTime = com.crypto.common.utils.DateTimeUtil
+                    .dateToUtcDateTime(rs.getTimestamp("event_time"));
             BigDecimal price = rs.getBigDecimal("price");
             BigDecimal qty   = rs.getBigDecimal("quantity");
             return new TradeTick(eventTime, price, qty);

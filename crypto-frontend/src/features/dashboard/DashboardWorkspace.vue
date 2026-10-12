@@ -5,7 +5,10 @@
       - 顶部统计带 DashboardOverviewStrip 作为 #meta（保留原信息密度）
       - 主体内容仍保留：DataPipelineBar / DataQualityPanel / 价格图 / 最新预警
   -->
-  <PageShell>
+  <PageShell
+    :data-state="dashboardState.state"
+    :aria-busy="dashboardState.state === DATA_STATES.LOADING"
+  >
     <template #actions>
       <CopilotLaunchButton
         :context="{
@@ -33,27 +36,19 @@
     <LoadErrorPlaceholder
       :loading="initialLoading"
       :error="loadError"
+      :data-state="dashboardState"
+      :warning-text="loadWarning"
       :rows="6"
       skeleton-variant="chart"
       title="仪表盘加载失败"
       @retry="retryLoad"
     >
-      <el-alert
-        v-if="loadWarning"
-        class="dashboard-load-warning"
-        :title="loadWarning"
-        type="warning"
-        :closable="false"
-        show-icon
-      />
-
       <section class="command-section" aria-labelledby="dashboard-health-title">
         <div class="command-section__header">
           <div>
             <span class="command-section__eyebrow">SYSTEM HEALTH</span>
             <h2 id="dashboard-health-title">系统健康与数据可信度</h2>
           </div>
-          <span class="command-section__hint">先确认链路与质量，再解释下游信号</span>
         </div>
 
         <DataPipelineBar
@@ -83,7 +78,6 @@
             <span class="command-section__eyebrow">MARKET INCIDENTS</span>
             <h2 id="dashboard-incidents-title">需要处理的市场事件</h2>
           </div>
-          <span class="command-section__hint">严重度优先，直接进入预警追因工作流</span>
         </div>
 
         <DashboardLatestAlertsCard
@@ -99,7 +93,6 @@
             <span class="command-section__eyebrow">WATCHLIST</span>
             <h2 id="dashboard-watchlist-title">关注行情与价格上下文</h2>
           </div>
-          <span class="command-section__hint">用于复核事件，不替代市场工作台</span>
         </div>
 
         <DashboardPriceChartCard
@@ -117,6 +110,8 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import { createDataState, DATA_STATES } from '@/utils/dataState'
 import { PageShell } from '@/components/layout'
 import CopilotLaunchButton from '@/features/copilot/components/CopilotLaunchButton.vue'
 import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
@@ -153,15 +148,26 @@ const {
   latestAlerts,
   unreadAlertCount
 } = useDashboardWorkspace()
+
+// Preserve per-source failure classification from the workspace; do not infer
+// whole-page availability from the market list alone.
+const dashboardState = computed(() =>
+  createDataState({
+    state: initialLoading.value
+      ? DATA_STATES.LOADING
+      : loadError.value
+        ? DATA_STATES.ERROR
+        : loadWarning.value
+          ? DATA_STATES.DEGRADED
+          : DATA_STATES.SUCCESS,
+    retryable: Boolean(loadError.value)
+  })
+)
 </script>
 
 <style scoped lang="scss">
 /* PageShell 已统一处理 padding / 背景 / min-height，组件内只保留版式 token */
 .dq-section {
-  margin-bottom: var(--space-4);
-}
-
-.dashboard-load-warning {
   margin-bottom: var(--space-4);
 }
 
@@ -190,11 +196,6 @@ const {
   color: var(--color-text-primary);
   font-family: var(--font-display);
   font-size: var(--text-lg);
-}
-
-.command-section__hint {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
 }
 
 @media (max-width: 768px) {

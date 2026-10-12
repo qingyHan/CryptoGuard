@@ -70,7 +70,8 @@ defineExpose({ scrollToBottom })
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px;
+  padding: var(--space-3);
+  container: chat-messages / inline-size;
   display: flex;
   flex-direction: column;
   gap: 20px;

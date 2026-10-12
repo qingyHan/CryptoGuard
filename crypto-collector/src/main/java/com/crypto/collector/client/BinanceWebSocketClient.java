@@ -28,6 +28,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
 
     private final List<String> symbols;
     private final String connectionLabel;
+    private final String sourceExchange;
     private final Consumer<TradeEvent> messageHandler;
     // 使用全局共享心跳调度器
     private volatile ScheduledFuture<?> heartbeatTask;
@@ -40,6 +41,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
         super(serverUri);
         this.symbols = new ArrayList<>(symbols == null ? List.of() : symbols);
         this.connectionLabel = this.symbols.isEmpty() ? "binance-stream" : String.join(",", this.symbols);
+        this.sourceExchange = sourceExchange(serverUri);
         this.messageHandler = messageHandler;
         this.setConnectionLostTimeout(60);
     }
@@ -146,7 +148,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
         tradeEvent.setEventTime(eventTime);
         tradeEvent.setTradeTime(tradeTime != null ? tradeTime : eventTime);
         tradeEvent.setSymbol(SymbolUtils.normalizeSymbol(rawSymbol));
-        tradeEvent.setSourceExchange("binance");
+        tradeEvent.setSourceExchange(sourceExchange);
         tradeEvent.setSourceSymbol(rawSymbol);
         tradeEvent.setTradeId(longValue(payload, "t"));
         tradeEvent.setPrice(decimalValue(payload, "p"));
@@ -161,6 +163,14 @@ public class BinanceWebSocketClient extends WebSocketClient {
             tradeEvent.setClockSkewMs(skew);
         }
         return tradeEvent;
+    }
+
+    private static String sourceExchange(URI serverUri) {
+        String host = serverUri == null ? "" : serverUri.getHost();
+        if (host != null && (host.equalsIgnoreCase("binance.us") || host.endsWith(".binance.us"))) {
+            return "binance_us";
+        }
+        return "binance";
     }
 
     private String textValue(JsonNode node, String field) {

@@ -22,6 +22,8 @@ public class ArbitrageAlertEvent implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
+    /** 业务租户；独立市场作业产生的公共事件保持为空。 */
+    private Long tenantId;
     private String symbol;
     private long detectedAt;
     private String highExchange;

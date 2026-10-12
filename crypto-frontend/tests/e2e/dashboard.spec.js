@@ -20,6 +20,8 @@ const bootstrapSession = async (page) => {
   await page.addInitScript(() => {
     localStorage.setItem('access_token', 'e2e-access-token')
     localStorage.setItem('token', 'e2e-access-token')
+    // 每个测试从浅色基线开始；暗色场景在测试体内显式覆盖，避免跨测试页面状态污染。
+    localStorage.setItem('crypto-guard-theme', 'light')
     localStorage.setItem(
       'user_profile',
       JSON.stringify({
@@ -202,7 +204,7 @@ const alertsData = {
   total: 2
 }
 
-const unreadAlertCount = { count: 1 }
+const unreadAlertCount = 1
 
 const authProfile = {
   userId: 9001,
@@ -224,19 +226,44 @@ const refreshResponseData = {
 // ── Fixtures: mock all HTTP calls needed by Dashboard ───────────────────────
 
 const mockDashboardApis = async (page) => {
+  // 默认明确模拟推送不可用，不能让轮询测试受本机真实 API 是否启动影响。
+  await page.route(
+    (url) => url.pathname.startsWith('/ws/'),
+    (route) => route.abort('connectionrefused')
+  )
   await page.route('**/api/auth/me**', (r) => ok(r, authProfile))
   await page.route('**/api/auth/refresh**', (r) => ok(r, refreshResponseData))
   await page.route('**/api/alerts/unread/count**', (r) => ok(r, unreadAlertCount))
   await page.route('**/api/user/symbols**', (r) => ok(r, userSymbolsData))
   await page.route('**/api/market/list**', (r) => ok(r, marketListData))
-  await page.route('**/api/market/kline**', (r) => ok(r, klineData))
-  await page.route('**/api/monitor/dq/trend**', (r) => ok(r, dqTrendData))
-  await page.route('**/api/monitor/dq**', (r) => ok(r, dqData))
-  await page.route('**/api/monitor/sources/trend**', (r) => ok(r, sourceTrendData))
-  await page.route('**/api/monitor/sources**', (r) => ok(r, sourceHealthData))
+  await page.route('**/api/market/price**', (r) =>
+    ok(r, { symbol: 'BTC-USDT', price: 68000, change24h: 1.25, timestamp: Date.now() })
+  )
+  await page.route('**/api/market/kline**', (r) =>
+    ok(r, { data: klineData, count: klineData.length })
+  )
+  await page.route(
+    (url) => url.pathname === '/api/monitor/dq/trend',
+    (r) => ok(r, dqTrendData)
+  )
+  await page.route(
+    (url) => url.pathname === '/api/monitor/dq',
+    (r) => ok(r, dqData)
+  )
+  await page.route(
+    (url) => url.pathname === '/api/monitor/sources/trend',
+    (r) => ok(r, sourceTrendData)
+  )
+  await page.route(
+    (url) => url.pathname === '/api/monitor/sources',
+    (r) => ok(r, sourceHealthData)
+  )
   await page.route('**/api/monitor/overview**', (r) => ok(r, overviewData))
   await page.route('**/api/monitor/release-gate**', (r) => ok(r, releaseGateData))
-  await page.route('**/api/alerts**', (r) => ok(r, alertsData))
+  await page.route(
+    (url) => url.pathname === '/api/alerts',
+    (r) => ok(r, alertsData)
+  )
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -278,6 +305,26 @@ test.describe('Dashboard 首页仪表盘', () => {
     await expectStableScreenshot(page, expect, 'dashboard-dark.png')
   })
 
+  test('暗色降级警告保留可读对比度且不隐藏其余内容', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('crypto-guard-theme', 'dark')
+    })
+    await installBackendFreeBrowserMocks(page)
+    await page.route(
+      (url) => url.pathname === '/api/monitor/dq/trend',
+      (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 503, message: 'test unavailable' })
+        })
+    )
+    await page.goto('/dashboard')
+    await expect(page.locator('.data-state-warning')).toContainText('DQ 趋势')
+    await expect(page.getByRole('heading', { name: '系统健康与数据可信度' })).toBeVisible()
+    await expectNoAccessibilityViolations(page, expect)
+  })
+
   test('T03 — 数据管道状态栏渲染', async ({ page }) => {
     await page.goto('/dashboard')
     await page.waitForLoadState('networkidle')
@@ -305,6 +352,18 @@ test.describe('Dashboard 首页仪表盘', () => {
     const btcCard = page.locator('.btc-card')
     await expect(btcCard).toContainText('BTC', { timeout: 10000 })
     await expect(btcCard).toContainText('65,000.00', { timeout: 10000 })
+    await page.route('**/api/market/list**', (route) =>
+      ok(route, [{ symbol: 'BTC-USDT', price: 65000, change24h: 0 }])
+    )
+    await expect(btcCard).toContainText('+0.00%', { timeout: 15000 })
+    await page.route('**/api/market/list**', (route) => ok(route, []))
+    await expect(btcCard).toContainText('暂无数据', { timeout: 15000 })
+    await expect(btcCard.getByLabel('价格未知')).toBeVisible()
+    await expect(btcCard).not.toContainText('$')
+    await expect(btcCard).not.toContainText('0.00%')
+    await page.route('**/api/market/list**', (route) => ok(route, marketListData))
+    await expect(btcCard).toContainText('65,000.00', { timeout: 15000 })
+    await expect(btcCard).toContainText('+2.50%')
   })
 
   test('T06 — 手动刷新触发重新请求', async ({ page }) => {
@@ -349,7 +408,7 @@ test.describe('Dashboard 首页仪表盘', () => {
     expect(klineRequests).toBeGreaterThan(initialKlineRequests)
   })
 
-  test('T08 — 数据流概览保持 2 秒级高频刷新', async ({ page }) => {
+  test('T08 — 数据流概览按 10 秒计划刷新', async ({ page }) => {
     let overviewRequests = 0
 
     page.on('request', (req) => {
@@ -364,15 +423,18 @@ test.describe('Dashboard 首页仪表盘', () => {
     await waitForRequestCount(() => overviewRequests)
     const initialOverviewRequests = overviewRequests
 
-    await page.waitForTimeout(5_500)
+    await page.waitForTimeout(10_500)
 
-    expect(overviewRequests).toBeGreaterThan(initialOverviewRequests + 1)
+    expect(overviewRequests).toBeGreaterThan(initialOverviewRequests)
   })
 
   test('T09 — WebSocket 在线时停止 10 秒 fallback 轮询并消费 BTC 推送价格', async ({ page }) => {
     let marketListRequests = 0
     let klineRequests = 0
 
+    // 在线仍有 15 秒校准；固定时间，避免机器负载使 11 秒断言越过校准周期。
+    await page.clock.install({ time: new Date('2026-09-12T12:00:00Z') })
+    await page.clock.pauseAt(new Date('2026-09-12T12:00:01Z'))
     await mockRealtimeSocketModules(page)
 
     page.on('request', (req) => {
@@ -383,16 +445,24 @@ test.describe('Dashboard 首页仪表盘', () => {
 
     await page.goto('/dashboard')
     await page.waitForLoadState('networkidle')
+    // 数字动画使用 requestAnimationFrame，同样由受控时钟推进。
+    await page.clock.runFor(1_000)
 
     const btcCard = page.locator('.btc-card')
     await expect(btcCard).toContainText('65,000.00', { timeout: 10000 })
+
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__E2E_STOMP_CLIENT__?.subscriptions.has('/topic/price/BTC-USDT'))
+      )
+      .toBe(true)
 
     await waitForRequestCount(() => marketListRequests)
     await waitForRequestCount(() => klineRequests)
     const initialMarketRequests = marketListRequests
     const initialKlineRequests = klineRequests
 
-    await page.waitForTimeout(11_000)
+    await page.clock.runFor(11_000)
 
     expect(marketListRequests).toBe(initialMarketRequests)
     expect(klineRequests).toBe(initialKlineRequests)
@@ -404,6 +474,7 @@ test.describe('Dashboard 首页仪表盘', () => {
         change24h: 4.56
       })
     })
+    await page.clock.runFor(1_000)
 
     await expect(btcCard).toContainText('66,666.66', { timeout: 10000 })
     await expect(btcCard).toContainText('+4.56%', { timeout: 10000 })

@@ -8,13 +8,20 @@ import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.model.DqAggregateResult;
 import com.crypto.flink.model.DqDiagnosisRecord;
-import com.crypto.flink.schema.DqRejectedTradeEventDeserializationSchema;
+import com.crypto.flink.schema.DecodedKafkaRecord;
+import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
+import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.DqDiagnosisClickHouseSink;
+import com.crypto.flink.config.KafkaSinkUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.AggregateFunction;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.connector.kafka.source.KafkaSource;
+import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
+import org.apache.flink.connector.kafka.sink.KafkaSink;
+import org.apache.flink.api.common.serialization.SimpleStringSchema;
+import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.streaming.api.datastream.AsyncDataStream;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -59,7 +66,10 @@ public class DqDiagnosticJob {
         String kafkaStartingOffsets = params.get("kafka.starting.offsets", "latest");
         String clickhouseUrl = params.get("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC");
         String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
-        String diagnoseApiUrl = params.get("diagnose.api.url", "http://api-service:8080/api/cognition/diagnose");
+        String diagnoseApiUrl = params.get(
+                "diagnose.api.url",
+                "http://crypto-api:8080/api/internal/dq/diagnose");
+        String diagnoseApiToken = params.get("diagnose.api.token", "");
         boolean debugPrintEnabled = params.getBoolean("debug.print.enabled", false);
 
         log.info("DqDiagnosticJob 正在启动: kafkaServers={}, diagnoseApiUrl={}", kafkaServers, diagnoseApiUrl);
@@ -71,32 +81,49 @@ public class DqDiagnosticJob {
         FlinkCheckpointUtils.configure(env, params);
 
         // ── 1. 创建 Kafka 隔离事件数据源 ──
-        KafkaSource<DqRejectedTradeEvent> source = KafkaSource.<DqRejectedTradeEvent>builder()
+        KafkaSource<DecodedKafkaRecord<DqRejectedTradeEvent>> source = KafkaSource.<DecodedKafkaRecord<DqRejectedTradeEvent>>builder()
                 .setBootstrapServers(kafkaServers)
-                .setTopics(KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE)
+                .setTopics(params.get("trade.quarantine.topic", KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE))
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
-                .setValueOnlyDeserializer(new DqRejectedTradeEventDeserializationSchema())
+                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(DqRejectedTradeEvent.class, "v1.dq-rejected-trade"))
                 .build();
 
-        DataStream<DqRejectedTradeEvent> rawStream = env.fromSource(source, WatermarkStrategy
+        DataStream<DqRejectedTradeEvent> rawStream = KafkaDecodedSource.read(env, source, WatermarkStrategy
                 .<DqRejectedTradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                 .withTimestampAssigner((event, timestamp) ->
-                        event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis())
-                .withIdleness(Duration.ofSeconds(30)), "Kafka Quarantine Source");
+                        event == null || event.getEventTime() == null ? 0L : event.getEventTime())
+                .withIdleness(Duration.ofSeconds(30)), "Kafka Quarantine Source",
+                kafkaServers, "dq-diagnostic-job-malformed", DqRejectedTradeEvent.class);
 
         // ── 2. 5秒 Tumbling 窗口预聚合 ──
-        DataStream<DqAggregateResult> aggregatedStream = rawStream
+        org.apache.flink.util.OutputTag<DqRejectedTradeEvent> lateTag = new org.apache.flink.util.OutputTag<>(
+                "late-dq-events", org.apache.flink.api.common.typeinfo.TypeInformation.of(DqRejectedTradeEvent.class));
+        org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator<DqAggregateResult> aggregatedStream = rawStream
                 .filter(Objects::nonNull)
                 .keyBy(event -> safe(event.getStdSymbol()) + ":" + safe(event.getSourceExchange()))
                 .window(TumblingEventTimeWindows.of(Duration.ofSeconds(5)))
+                .allowedLateness(Duration.ZERO)
+                .sideOutputLateData(lateTag)
                 .aggregate(new DqMetricsAggregator(), new DqProcessWindowFunction())
                 .name("5s Tumbling Aggregation");
+        // 将 watermark 之后到达的事件写入可重放主题；静默丢弃隔离证据会破坏 DQ 链路。
+        DataStream<DqRejectedTradeEvent> lateStream = aggregatedStream.getSideOutput(lateTag);
+
+        KafkaSink<String> lateSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<String>builder().setBootstrapServers(kafkaServers),
+                        "dq-diagnostic-late-events")
+                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
+                        .setTopic(KafkaTopics.CRYPTO_TRADES_DQ_LATE)
+                        .setValueSerializationSchema(new SimpleStringSchema())
+                        .build())
+                .build();
+        lateStream.map(JsonUtil::toJson).returns(Types.STRING).sinkTo(lateSink).name("DQ Late Replay Sink");
 
         // ── 3. 异步智能诊断归因 (Async I/O) ──
         DataStream<DqDiagnosisRecord> diagnosisStream = AsyncDataStream.unorderedWait(
                 aggregatedStream,
-                new DqDiagnoseAsyncFunction(diagnoseApiUrl),
+                new DqDiagnoseAsyncFunction(diagnoseApiUrl, diagnoseApiToken),
                 15, TimeUnit.SECONDS, // 15秒超强熔断防线
                 100 // 允许的最大并发 outstanding 请求数
         ).name("Async Causality Diagnosis");
@@ -243,10 +270,23 @@ public class DqDiagnosticJob {
         private static final long serialVersionUID = 1L;
 
         private final String diagnoseApiUrl;
+        private final String diagnoseApiToken;
         private transient HttpClient httpClient;
 
-        public DqDiagnoseAsyncFunction(String diagnoseApiUrl) {
-            this.diagnoseApiUrl = diagnoseApiUrl;
+        public DqDiagnoseAsyncFunction(String diagnoseApiUrl, String diagnoseApiToken) {
+            URI endpoint = URI.create(diagnoseApiUrl == null ? "" : diagnoseApiUrl.trim());
+            String token = diagnoseApiToken == null ? "" : diagnoseApiToken.trim();
+            if (!("http".equalsIgnoreCase(endpoint.getScheme())
+                    || "https".equalsIgnoreCase(endpoint.getScheme()))
+                    || !"/api/internal/dq/diagnose".equals(endpoint.getPath())) {
+                throw new IllegalArgumentException(
+                        "diagnose.api.url must target /api/internal/dq/diagnose over HTTP(S)");
+            }
+            if (token.isBlank()) {
+                throw new IllegalArgumentException("diagnose.api.token must be configured");
+            }
+            this.diagnoseApiUrl = endpoint.toString();
+            this.diagnoseApiToken = token;
         }
 
         @Override
@@ -283,9 +323,11 @@ public class DqDiagnosticJob {
 
             String jsonPayload = JsonUtil.toJson(requestMap);
 
-            HttpRequest request = HttpRequest.newBuilder()
+            HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(diagnoseApiUrl))
-                    .header("Content-Type", "application/json")
+                    .header("Content-Type", "application/json");
+            requestBuilder.header("X-Internal-Token", diagnoseApiToken);
+            HttpRequest request = requestBuilder
                     .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
                     .timeout(Duration.ofSeconds(10))
                     .build();

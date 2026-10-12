@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 
 import clickhouse_connect
 
 from crypto_cognition_sidecar.config import get_settings
-from crypto_cognition_sidecar.llm.schemas import LlmResponse
+from crypto_cognition_sidecar.llm.schemas import LlmPurpose, LlmResponse
 
 logger = logging.getLogger("crypto_cognition_sidecar.llm.call_logger")
 
@@ -36,18 +37,21 @@ def compute_cost_usd(resp: LlmResponse) -> float:
 class LlmCallLogger:
     def __init__(self) -> None:
         self._client: clickhouse_connect.driver.AsyncClient | None = None
+        self._client_lock = asyncio.Lock()
 
     async def _c(self):
         if self._client is None:
-            s = get_settings().clickhouse
-            self._client = await clickhouse_connect.get_async_client(
-                host=s.clickhouse_host,
-                port=s.clickhouse_port,
-                username=s.clickhouse_user,
-                password=s.clickhouse_password,
-                database=s.clickhouse_database,
-                secure=s.clickhouse_secure,
-            )
+            async with self._client_lock:
+                if self._client is None:
+                    s = get_settings().clickhouse
+                    self._client = await clickhouse_connect.get_async_client(
+                        host=s.clickhouse_host,
+                        port=s.clickhouse_port,
+                        username=s.clickhouse_user,
+                        password=s.clickhouse_password,
+                        database=s.clickhouse_database,
+                        secure=s.clickhouse_secure,
+                    )
         return self._client
 
     @staticmethod
@@ -123,6 +127,63 @@ class LlmCallLogger:
             resp.cached,
             resp.fallback_used,
             cost_usd,
+        )
+
+    async def record_failure(
+        self,
+        *,
+        purpose: LlmPurpose,
+        correlation_id: str,
+        provider: str,
+        model: str,
+        reason: str,
+    ) -> None:
+        """记录一次未产生模型响应的失败尝试，避免降级链丢失审计轨迹。"""
+        bounded_reason = reason.replace("\r", " ").replace("\n", " ")[:256]
+        try:
+            c = await self._c()
+            await c.insert(
+                "cog_llm_call_log",
+                [
+                    [
+                        correlation_id,
+                        purpose.value,
+                        model,
+                        provider,
+                        0,
+                        0,
+                        0,
+                        "error",
+                        0.0,
+                        False,
+                        True,
+                        bounded_reason,
+                    ]
+                ],
+                column_names=[
+                    "correlation_id",
+                    "purpose",
+                    "model",
+                    "provider",
+                    "tokens_in",
+                    "tokens_out",
+                    "latency_ms",
+                    "status",
+                    "cost_usd",
+                    "cached",
+                    "fallback_used",
+                    "fallback_reason",
+                ],
+            )
+        except Exception as error:
+            logger.debug("LLM failure log write failed: %s", error)
+        logger.info(
+            "llm_call_failed purpose=%s provider=%s model=%s correlation_id=%s reason=%s",
+            purpose.value,
+            provider,
+            model,
+            correlation_id,
+            bounded_reason,
         )
 
     async def close(self) -> None:

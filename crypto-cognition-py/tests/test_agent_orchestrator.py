@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 
@@ -51,12 +53,30 @@ def test_tool_schemas_are_scoped_to_query_and_capped():
     assert "query_kline" not in operation_names
 
 
+def test_combined_intents_keep_every_required_tool_available_for_grounding():
+    orchestrator = AgentOrchestrator(registry=FakeRegistry())
+
+    actions = [name for name, _ in orchestrator._grounding_actions_for("资金费率和数据质量")]
+    assert actions == [
+        "query_ops_runtime",
+        "query_dq_suspect_events",
+        "query_alerts",
+        "query_funding_rate",
+    ]
+
+    schemas = orchestrator._tool_schemas_for_query("模型预测和数据质量")
+    schema_names = {item["function"]["name"] for item in schemas}
+    assert "query_ops_runtime" in schema_names
+    assert "query_dq_suspect_events" in schema_names
+    assert "get_model_prediction" in schema_names
+
+
 def test_observation_payload_adds_truthful_boundary_metadata_without_overwriting_provenance():
     payload = AgentOrchestrator._observation_payload(
         Observation(tool_name="query_kline", success=True, result={"klines": [], "count": 0})
     )
-    assert payload["provenance"] == "OBSERVED"
-    assert payload["source"] == "java-internal:query_kline"
+    assert payload["provenance"] == "UNKNOWN"
+    assert payload["source"] == "UNKNOWN"
     assert payload["retrievedAt"].endswith("+00:00")
 
     existing = {"events": [], "count": 0, "source": "exchange-feed", "provenance": "SYNTHETIC"}
@@ -71,7 +91,11 @@ def test_observation_payload_adds_truthful_boundary_metadata_without_overwriting
         Observation(
             tool_name="search_knowledge",
             success=True,
-            result={"status": "OK", "hits": [{"provenance": "KNOWLEDGE"}]},
+            result={
+                "status": "OK",
+                "provenance": "KNOWLEDGE",
+                "hits": [{"provenance": "KNOWLEDGE"}],
+            },
         )
     )
     assert knowledge["provenance"] == "KNOWLEDGE"
@@ -92,6 +116,8 @@ class FakeRegistry:
                 "query_arbitrage_events",
                 "query_ops_runtime",
                 "query_dq_suspect_events",
+                "query_funding_rate",
+                "get_model_prediction",
                 "get_now",
                 "final_answer",
             ]
@@ -100,9 +126,33 @@ class FakeRegistry:
     async def dispatch(self, tool_name: str, args: dict) -> Observation:
         self.calls.append((tool_name, args))
         counts = {
-            "query_kline": {"klines": [{"close": 100}], "count": 1},
-            "query_alerts": {"alerts": [], "count": 0},
-            "query_arbitrage_events": {"events": [{"spread": 0.4}], "count": 1},
+            "query_kline": {
+                "klines": [
+                    {
+                        "open_time": "2026-06-18T00:00:00",
+                        "open": 99,
+                        "high": 101,
+                        "low": 98,
+                        "close": 100,
+                        "volume": 1,
+                    }
+                ],
+                "count": 1,
+                "source": "canonical-kline",
+                "provenance": "DERIVED",
+            },
+            "query_alerts": {
+                "alerts": [],
+                "count": 0,
+                "source": "mysql/alert_record",
+                "provenance": "DERIVED",
+            },
+            "query_arbitrage_events": {
+                "events": [{"spread": 0.4}],
+                "count": 1,
+                "source": "clickhouse/ads_arbitrage_alerts",
+                "provenance": "DERIVED",
+            },
             "query_ops_runtime": {
                 "source": "java-monitor-internal",
                 "provenance": "OBSERVED",
@@ -113,8 +163,13 @@ class FakeRegistry:
                 "sourceHealth": {"status": "HEALTHY"},
             },
             "query_dq_suspect_events": {
-                "events": [{"source": "binance"}, {"source": "okx"}],
+                "events": [
+                    {"source": "binance", "cause": "cross_disagree"},
+                    {"source": "okx", "cause": "cross_disagree"},
+                ],
                 "count": 2,
+                "source": "clickhouse/ads_dq_suspect_events",
+                "provenance": "DERIVED",
             },
             "get_now": {"now": "2026-06-19T00:00:00Z"},
         }
@@ -173,7 +228,8 @@ async def test_agent_fallback_collects_project_grounding_evidence():
     # 兜底路径也应从 query_kline 证据合成 KLINE_TREND 视图，供前端渲染
     assert response.view_spec is not None
     assert response.view_spec["type"] == "KLINE_TREND"
-    assert response.view_spec["data"]["klines"] == [{"close": 100}]
+    assert response.view_spec["data"]["klines"][0]["close"] == 100
+    assert response.view_spec["data"]["klines"][0]["open_time"] == "2026-06-18T00:00:00"
 
 
 @pytest.mark.asyncio
@@ -281,7 +337,13 @@ async def test_native_tool_calling_loop_executes_tools_then_final_answer():
 @pytest.mark.asyncio
 async def test_agent_graph_persists_json_compatible_state_with_checkpoint():
     """状态图可以接收 LangGraph 检查点，而不是只在内存循环中运行。"""
-    memory = pytest.importorskip("langgraph.checkpoint.memory").InMemorySaver()
+    checkpoint_memory = pytest.importorskip("langgraph.checkpoint.memory")
+    saver_type = getattr(checkpoint_memory, "InMemorySaver", None) or getattr(
+        checkpoint_memory, "MemorySaver", None
+    )
+    if saver_type is None:
+        pytest.skip("当前 LangGraph 版本未提供内存检查点实现")
+    memory = saver_type()
     registry = FakeRegistry()
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
@@ -307,7 +369,11 @@ async def test_agent_graph_persists_json_compatible_state_with_checkpoint():
     )
 
     assert response.grounded is True
-    assert memory.list({"configurable": {"thread_id": "checkpoint-session"}})
+    checkpoint_config = {"configurable": {"thread_id": "checkpoint-session"}}
+    if hasattr(memory, "list"):
+        assert memory.list(checkpoint_config)
+    else:
+        assert memory.get(checkpoint_config) is not None
 
 
 @pytest.mark.asyncio
@@ -455,7 +521,6 @@ async def test_final_answer_after_only_non_project_data_tool_is_not_accepted():
     assert response.fallback_reason == "final_answer_without_project_evidence"
     assert "可以直接买入" not in response.answer
     assert [name for name, _ in registry.calls] == [
-        "get_now",
         "query_kline",
         "query_alerts",
         "query_arbitrage_events",
@@ -706,7 +771,30 @@ def test_synthesize_view_spec_from_kline_evidence():
             step_index=1,
             action_name="query_kline",
             action_input={"symbol": "ETH-USDT", "timeframe": "5m"},
-            observation={"klines": [{"close": 1}, {"close": 2}], "count": 2},
+            observation={
+                "klines": [
+                    {
+                        "open_time": "2026-06-18T00:00:00",
+                        "open": 1,
+                        "high": 2,
+                        "low": 1,
+                        "close": 1,
+                        "volume": 0,
+                    },
+                    {
+                        "open_time": "2026-06-18T00:05:00",
+                        "open": 1,
+                        "high": 2,
+                        "low": 1,
+                        "close": 2,
+                        "volume": 1,
+                    },
+                ],
+                "retrievedAt": "2026-06-18T00:10:00Z",
+                "count": 2,
+                "source": "canonical-kline",
+                "provenance": "DERIVED",
+            },
         ),
     ]
     spec = AgentOrchestrator._synthesize_view_spec(steps, "ETH-USDT")
@@ -728,17 +816,15 @@ def test_synthesize_view_spec_none_without_kline():
 def test_orderbook_snapshot_counts_as_project_evidence():
     from crypto_cognition_sidecar.agent.contracts import ChatStep
 
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "crypto-api-service/src/test/resources/contracts/orderbook-evidence.json"
+    )
     steps = [
         ChatStep(
             step_index=0,
             action_name="query_orderbook_snapshot",
-            observation={
-                "symbol": "BTC-USDT",
-                "bids": [[60_000, 1]],
-                "asks": [[60_010, 1]],
-                "synthetic": False,
-                "provenance": "OBSERVED",
-            },
+            observation=json.loads(fixture.read_text(encoding="utf-8")),
         )
     ]
 
@@ -778,10 +864,70 @@ def test_zero_numeric_measurement_is_still_usable_project_evidence():
             "symbol": "BTC-USDT",
             "funding_rate": 0.0,
             "provenance": "OBSERVED",
+            "source": "java-clickhouse/dws_funding_rate_1h",
         },
     )
 
     assert AgentOrchestrator._project_evidence_count([step]) == 1
+
+
+def test_grounding_gate_requires_query_specific_evidence():
+    from crypto_cognition_sidecar.agent.contracts import ChatStep
+
+    kline_only = ChatStep(
+        step_index=0,
+        action_name="query_kline",
+        action_input={"symbol": "BTC-USDT"},
+        observation={
+            "symbol": "BTC-USDT",
+            "klines": [
+                {
+                    "open_time": "2026-06-18T00:00:00",
+                    "open": 60_000,
+                    "high": 60_001,
+                    "low": 59_999,
+                    "close": 60_000,
+                    "volume": 1,
+                }
+            ],
+            "retrievedAt": "2026-06-18T00:01:00Z",
+            "count": 1,
+            "provenance": "OBSERVED",
+            "source": "canonical-kline",
+        },
+    )
+
+    assert (
+        AgentOrchestrator._project_evidence_count([kline_only], "BTC-USDT", "当前资金费率是多少？")
+        == 1
+    )
+    assert (
+        AgentOrchestrator._has_project_evidence([kline_only], "BTC-USDT", "当前资金费率是多少？")
+        is False
+    )
+
+    funding = ChatStep(
+        step_index=1,
+        action_name="query_funding_rate",
+        action_input={"symbol": "BTC-USDT"},
+        observation={
+            "symbol": "BTC-USDT",
+            "funding_rate": 0.0001,
+            "provenance": "OBSERVED",
+            "source": "java-clickhouse/dws_funding_rate_1h",
+        },
+    )
+    assert (
+        AgentOrchestrator._has_project_evidence(
+            [kline_only, funding], "BTC-USDT", "当前资金费率是多少？"
+        )
+        is True
+    )
+
+
+def test_query_specific_fallback_collects_the_matching_tool():
+    actions = AgentOrchestrator._grounding_actions_for("funding rate")
+    assert [name for name, _ in actions] == ["query_funding_rate"]
 
 
 class SlowRegistry:

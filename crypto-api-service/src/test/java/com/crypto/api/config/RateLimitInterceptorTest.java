@@ -196,13 +196,14 @@ class RateLimitInterceptorTest {
     }
 
     @Test
-    void shouldSkipWebSocketEndpoints() throws Exception {
+    void shouldRateLimitWebSocketHandshakeEndpoints() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/ws/market");
         request.setRemoteAddr("127.0.0.1");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         assertTrue(interceptor.preHandle(request, response, new Object()));
-        assertNull(response.getHeader("X-RateLimit-Limit"));
+        assertEquals("120", response.getHeader("X-RateLimit-Limit"));
+        assertEquals("119", response.getHeader("X-RateLimit-Remaining"));
     }
 
     @Test

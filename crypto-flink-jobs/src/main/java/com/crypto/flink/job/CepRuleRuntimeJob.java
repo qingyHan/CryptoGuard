@@ -14,7 +14,9 @@ import com.crypto.flink.cep.CepKlineEvent;
 import com.crypto.flink.cep.CepRuleCondition;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
-import com.crypto.flink.schema.KlineDataDeserializationSchema;
+import com.crypto.flink.schema.DecodedKafkaRecord;
+import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
+import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
@@ -82,22 +84,23 @@ public final class CepRuleRuntimeJob {
         env.setParallelism(params.getInt("parallelism", 2));
         FlinkCheckpointUtils.configure(env, params);
 
-        KafkaSource<KlineData> source = KafkaSource.<KlineData>builder()
+        KafkaSource<DecodedKafkaRecord<KlineData>> source = KafkaSource.<DecodedKafkaRecord<KlineData>>builder()
                 .setBootstrapServers(kafkaServers)
                 .setTopics(sourceTopic)
                 .setGroupId(groupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(
                         params.get("kafka.starting.offsets", "latest")))
-                .setValueOnlyDeserializer(new KlineDataDeserializationSchema())
+                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(KlineData.class, "v1.kline-data"))
                 .build();
 
-        SingleOutputStreamOperator<KlineData> klines = env.fromSource(
+        SingleOutputStreamOperator<KlineData> klines = KafkaDecodedSource.read(env,
                         source,
                         WatermarkStrategy.<KlineData>forBoundedOutOfOrderness(Duration.ofSeconds(
                                         params.getInt("cep.out.of.orderness.seconds", 10)))
                                 .withTimestampAssigner((event, timestamp) -> eventTimeMillis(event))
                                 .withIdleness(Duration.ofSeconds(30)),
-                        "CEP Kline Kafka Source")
+                        "CEP Kline Kafka Source",
+                kafkaServers, "cep-rule-runtime-job-malformed", KlineData.class)
                 .filter(Objects::nonNull)
                 .filter(KlineData::isValid)
                 .filter(kline -> matchesRuleScope(kline, rule))
@@ -122,22 +125,23 @@ public final class CepRuleRuntimeJob {
         SingleOutputStreamOperator<AlertRecord> alerts = patternStream
                 .select(new CepAlertSelector(rule), TypeInformation.of(AlertRecord.class))
                 .name("Flink CEP NFA Matcher")
-                .uid("cep-nfa-" + rule.ruleId() + "-" + rule.definitionHash());
+                // UID 使用持久化规则标识；规则变更必须通过版本和 savepoint 流程执行，不能静默丢弃状态。
+                .uid("cep-nfa-" + rule.ruleId());
 
         alerts.map(JsonUtil::toJson)
                 .returns(Types.STRING)
                 .sinkTo(jsonSink(kafkaServers, KafkaTopics.CRYPTO_ALERTS,
-                        "cep-alert-" + rule.ruleId() + "-" + rule.definitionHash()))
+                        "cep-alert-" + rule.ruleId()))
                 .name("CEP Alert Kafka Sink")
-                .uid("cep-alert-sink-" + rule.ruleId() + "-" + rule.definitionHash());
+                .uid("cep-alert-sink-" + rule.ruleId());
 
         DataStream<CepKlineEvent> lateEvents = alerts.getSideOutput(lateTag);
         lateEvents.map(event -> JsonUtil.toJson(event.kline()))
                 .returns(Types.STRING)
                 .sinkTo(jsonSink(kafkaServers, KafkaTopics.CRYPTO_KLINE_LATE,
-                        "cep-late-" + rule.ruleId() + "-" + rule.definitionHash()))
+                        "cep-late-" + rule.ruleId()))
                 .name("CEP Late Kline Replay Sink")
-                .uid("cep-late-sink-" + rule.ruleId() + "-" + rule.definitionHash());
+                .uid("cep-late-sink-" + rule.ruleId());
         lateEvents.sinkTo(new KafkaTopicMonitorRedisSink<>(
                         KafkaTopics.CRYPTO_KLINE_LATE,
                         "CepRuleRuntimeJob-" + rule.ruleId(),
@@ -235,8 +239,27 @@ public final class CepRuleRuntimeJob {
                 return;
             }
             // 同一业务时间的重复/修正只保留 watermark 前最后一个版本。
-            pendingByEventTime.put(timestamp, flattened);
+            CepKlineEvent previous = pendingByEventTime.get(timestamp);
+            if (isNewerSnapshot(previous, flattened)) {
+                pendingByEventTime.put(timestamp, flattened);
+            }
             context.timerService().registerEventTimeTimer(timestamp);
+        }
+
+        private static boolean isNewerSnapshot(CepKlineEvent existing, CepKlineEvent candidate) {
+            if (candidate == null) {
+                return false;
+            }
+            if (existing == null) {
+                return true;
+            }
+            // insertTimeMs=-1 表示旧数据没有版本：两个无版本快照保持首次到达，
+            // 但不能让无版本迟到值覆盖已经确认的有版本修正。
+            if (candidate.getInsertTimeMs() < 0L) {
+                return false;
+            }
+            return existing.getInsertTimeMs() < 0L
+                    || candidate.getInsertTimeMs() > existing.getInsertTimeMs();
         }
 
         @Override
@@ -288,6 +311,7 @@ public final class CepRuleRuntimeJob {
                     .alertId(alertId)
                     .alertType(alertType(rule.steps().getLast().conditionType()))
                     .symbol(symbol)
+                    .sourceExchange("composite")
                     .severity(AlertSeverity.HIGH)
                     .triggerTime(triggerTime)
                     .currentPrice(kline.getClose())

@@ -6,6 +6,11 @@ import {
 export const DASHBOARD_ALERT_SYNC_INTERVAL_LIVE_MS = 60000
 export const DASHBOARD_KLINE_SYNC_INTERVAL_LIVE_MS = 30000
 
+/**
+ * @param {{websocketConnected: boolean, priceSubscriptionsCount: number}} connection
+ * @returns {{marketSyncMs: number, alertsSyncMs: number, klineSyncMs: number,
+ * mode: 'sync'|'fallback', reason: string}}
+ */
 export function resolveDashboardRefreshPlan({ websocketConnected, priceSubscriptionsCount }) {
   const realtimeReady = Boolean(websocketConnected) && Number(priceSubscriptionsCount || 0) > 0
 

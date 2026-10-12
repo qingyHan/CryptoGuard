@@ -71,8 +71,10 @@ const props = defineProps({
   data: { type: Object, default: () => ({}) }
 })
 
-const timeframeRows = computed(() => props.data?.timeframes || [])
-const riskFlags = computed(() => props.data?.riskFlags || [])
+const timeframeRows = computed(() =>
+  Array.isArray(props.data?.timeframes) ? props.data.timeframes : []
+)
+const riskFlags = computed(() => (Array.isArray(props.data?.riskFlags) ? props.data.riskFlags : []))
 const confidence = computed(() => Math.max(0, Math.min(Number(props.data?.confidence || 0), 100)))
 
 const statusText = computed(() => {
@@ -134,6 +136,8 @@ const formatMetric = (value, digits = 2) => {
 <style scoped>
 .confluence-card {
   border: 1px solid var(--color-border-base);
+  height: auto;
+  overflow: visible;
 }
 
 .card-header {
@@ -199,6 +203,7 @@ const formatMetric = (value, digits = 2) => {
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
   background: var(--color-bg-hover);
+  min-height: 118px;
 }
 
 .timeframe-head {

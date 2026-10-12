@@ -1,0 +1,31 @@
+{
+  "symbol": "BTC-USDT",
+  "exchange": "binance",
+  "source": "redis/depth-snapshot/binance",
+  "provenance": "OBSERVED",
+  "synthetic": false,
+  "retrievedAt": "2026-09-19T00:00:01Z",
+  "anchorAt": "2026-09-19T00:00:01Z",
+  "availableAt": null,
+  "qualityScope": "TOP_N_STRUCTURE_AND_REQUEST_TIME",
+  "freshnessLimitMs": 15000,
+  "timeSource": "EXCHANGE",
+  "observedAt": "2026-09-19T00:00:00Z",
+  "receivedAt": "2026-09-19T00:00:00.500Z",
+  "available": true,
+  "qualityStatus": "PASSED",
+  "timestamp": 1789776000000,
+  "asOf": 1789776000000,
+  "staleness": 1000,
+  "lastUpdateId": 42,
+  "bids": [[100, 2]],
+  "asks": [[101, 1]],
+  "basePrice": 100.5,
+  "liquidity": {
+    "spread": 1,
+    "relativeSpread": 0.009950248756,
+    "imbalance1pct": 0.333333333333,
+    "bidDepth1pct": 2,
+    "askDepth1pct": 1
+  }
+}

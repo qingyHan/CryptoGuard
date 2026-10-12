@@ -68,6 +68,9 @@ class AgentResponse(_BaseSchema):
     mode: str = Field(default="agent", pattern=r"^(agent|facts_only)$")
     answer: str
     steps: list[ChatStep] = Field(default_factory=list)
+    # 分别记录 prompt/completion 用量；total_tokens 保留为兼容聚合字段。
+    tokens_in: int = Field(default=0, ge=0)
+    tokens_out: int = Field(default=0, ge=0)
     total_tokens: int = 0
     total_latency_ms: int = 0
     correlation_id: str

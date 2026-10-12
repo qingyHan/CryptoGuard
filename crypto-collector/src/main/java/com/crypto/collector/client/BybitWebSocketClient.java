@@ -160,6 +160,7 @@ public class BybitWebSocketClient extends WebSocketClient {
             event.setSymbol(symbol);
             event.setSourceExchange("bybit");
             event.setSourceSymbol(item.has("s") ? item.get("s").asText() : symbol);
+            event.setSourceTradeId(tradeId);
             event.setTradeId(parseTradeId(tradeId));
             event.setPrice(price);
             event.setQuantity(qty);

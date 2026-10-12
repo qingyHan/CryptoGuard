@@ -17,6 +17,12 @@ import java.util.Map;
 @Repository
 public interface StrategyConfigMapper extends BaseMapper<StrategyConfig> {
 
-    @Select("SELECT strategy_type AS type, COUNT(*) AS count FROM strategy_config WHERE tenant_id = #{tenantId} GROUP BY strategy_type")
-    List<Map<String, Object>> countByType(@Param("tenantId") Long tenantId);
+    @Select("SELECT strategy_type AS type, COUNT(*) AS count FROM strategy_config "
+            + "WHERE tenant_id = #{tenantId} "
+            + "AND (#{admin} = TRUE OR user_id IS NULL OR user_id = #{userId}) "
+            + "GROUP BY strategy_type")
+    List<Map<String, Object>> countByType(
+            @Param("tenantId") Long tenantId,
+            @Param("userId") Long userId,
+            @Param("admin") boolean admin);
 }

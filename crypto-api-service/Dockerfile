@@ -61,7 +61,7 @@ WORKDIR /app
 RUN mkdir -p /app/logs /app/var/model-training && \
     chown -R 1000:1000 /app
 
-ENV TZ=Asia/Shanghai \
+ENV TZ=UTC \
     CRYPTO_MODEL_TRAINING_ENABLED=false \
     CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT=var/model-training \
     JAVA_OPTS="-Xms512m -Xmx1280m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"

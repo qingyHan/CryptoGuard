@@ -27,6 +27,8 @@ import java.util.Map;
 @RequestMapping("/api/alerts")
 public class AlertController {
 
+    private static final int MAX_BATCH_IDS = 500;
+
     private final AlertService alertService;
 
     public AlertController(AlertService alertService) {
@@ -128,6 +130,9 @@ public class AlertController {
         if (ids == null || ids.isEmpty()) {
             throw BusinessException.badRequest("预警ID列表不能为空");
         }
+        if (ids.size() > MAX_BATCH_IDS) {
+            throw BusinessException.badRequest("单次最多处理 " + MAX_BATCH_IDS + " 条预警");
+        }
         log.info("批量标记预警为已读：数量={}", ids.size());
 
         int count = alertService.batchMarkAsRead(ids);
@@ -181,6 +186,9 @@ public class AlertController {
     public ApiResponse<Map<String, Object>> batchDeleteAlerts(@RequestBody(required = false) List<Long> ids) {
         if (ids == null || ids.isEmpty()) {
             throw BusinessException.badRequest("预警ID列表不能为空");
+        }
+        if (ids.size() > MAX_BATCH_IDS) {
+            throw BusinessException.badRequest("单次最多处理 " + MAX_BATCH_IDS + " 条预警");
         }
         log.info("批量删除预警：数量={}", ids.size());
 

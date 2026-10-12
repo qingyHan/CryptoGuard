@@ -631,6 +631,9 @@ if ($tokenRotationModeCount -gt 0) {
         LLM_PRIMARY_BASE_URL = Resolve-EnvironmentValue -Name "LLM_PRIMARY_BASE_URL"
         LLM_PRIMARY_MODEL = Resolve-EnvironmentValue -Name "LLM_PRIMARY_MODEL"
         LLM_PRIMARY_API_KEY = Resolve-EnvironmentValue -Name "LLM_PRIMARY_API_KEY"
+        LLM_SECONDARY_BASE_URL = Resolve-EnvironmentValue -Name "LLM_SECONDARY_BASE_URL"
+        LLM_SECONDARY_MODEL = Resolve-EnvironmentValue -Name "LLM_SECONDARY_MODEL"
+        LLM_SECONDARY_API_KEY = Resolve-EnvironmentValue -Name "LLM_SECONDARY_API_KEY"
         MYSQL_MIGRATION_USER = Resolve-EnvironmentValue -Name "MYSQL_MIGRATION_USER"
         MYSQL_MIGRATION_PASSWORD = Resolve-EnvironmentValue -Name "MYSQL_MIGRATION_PASSWORD"
         ALERT_WEBHOOK_URL = Resolve-EnvironmentValue -Name "ALERT_WEBHOOK_URL"
@@ -705,6 +708,20 @@ if (-not $clearOnly) {
         Assert-HttpsUrl -Name "LLM_PRIMARY_BASE_URL" -Value $values.LLM_PRIMARY_BASE_URL
         Assert-SecretValue -Name "LLM_PRIMARY_MODEL" -Value $values.LLM_PRIMARY_MODEL -MinLength 2
         Assert-SecretValue -Name "LLM_PRIMARY_API_KEY" -Value $values.LLM_PRIMARY_API_KEY -MinLength 12
+        $secondaryValues = @(
+            $values.LLM_SECONDARY_BASE_URL,
+            $values.LLM_SECONDARY_MODEL,
+            $values.LLM_SECONDARY_API_KEY
+        )
+        $secondaryProvided = @($secondaryValues | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count
+        if ($secondaryProvided -ne 0 -and $secondaryProvided -ne 3) {
+            throw "LLM secondary configuration must provide base URL, model, and API key together"
+        }
+        if ($secondaryProvided -eq 3) {
+            Assert-HttpsUrl -Name "LLM_SECONDARY_BASE_URL" -Value $values.LLM_SECONDARY_BASE_URL
+            Assert-SecretValue -Name "LLM_SECONDARY_MODEL" -Value $values.LLM_SECONDARY_MODEL -MinLength 2
+            Assert-SecretValue -Name "LLM_SECONDARY_API_KEY" -Value $values.LLM_SECONDARY_API_KEY -MinLength 12
+        }
         Assert-SecretValue -Name "MYSQL_MIGRATION_USER" -Value $values.MYSQL_MIGRATION_USER -MinLength 4
         Assert-SecretValue -Name "MYSQL_MIGRATION_PASSWORD" -Value $values.MYSQL_MIGRATION_PASSWORD -MinLength 16
         if ($values.MYSQL_MIGRATION_USER -eq "crypto_app") {
@@ -821,6 +838,9 @@ if (-not $clearOnly -and $tokenRotationModeCount -eq 0) {
         COGNITION_LLM_PRIMARY_BASE_URL = $values.LLM_PRIMARY_BASE_URL
         COGNITION_LLM_PRIMARY_MODEL = $values.LLM_PRIMARY_MODEL
         COGNITION_LLM_PRIMARY_KEY = $values.LLM_PRIMARY_API_KEY
+        COGNITION_LLM_SECONDARY_BASE_URL = $values.LLM_SECONDARY_BASE_URL
+        COGNITION_LLM_SECONDARY_MODEL = $values.LLM_SECONDARY_MODEL
+        COGNITION_LLM_SECONDARY_KEY = $values.LLM_SECONDARY_API_KEY
     }
     foreach ($entry in $optionalApplicationValues.GetEnumerator()) {
         $applicationValues[$entry.Key] = $entry.Value

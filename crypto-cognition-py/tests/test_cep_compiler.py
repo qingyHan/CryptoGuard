@@ -93,3 +93,25 @@ async def test_cep_compiler_rejects_unsupported_kline_interval(monkeypatch):
 
     with pytest.raises(ValueError, match="interval"):
         await CepRuleCompiler().compile("BTC 30 秒 K 线高于 2", "BTCUSDT")
+
+
+@pytest.mark.asyncio
+async def test_cep_compiler_rejects_unknown_ir_fields(monkeypatch):
+    async def invalid_rule(**_kwargs):
+        class Response:
+            content = (
+                '{"ruleName":"价格告警","symbol":"BTCUSDT",'
+                '"windowSizeMinutes":5,"unexpected":"execute",'
+                '"steps":[{"patternName":"current","conditionType":"PRICE_ABOVE",'
+                '"operator":"GREATER_THAN","value":"2"}]}'
+            )
+
+        return Response()
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.cep.compiler.complete_llm",
+        invalid_rule,
+    )
+
+    with pytest.raises(ValueError, match="顶层字段"):
+        await CepRuleCompiler().compile("BTC 高于 2", "BTCUSDT")

@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 import java.util.Map;
 
 /**
- * Periodically retries failed external alert notification deliveries when enabled.
+ * 定期恢复已持久化的站内、事件广播和外部渠道失败任务。
  */
 @Slf4j
 @Service
@@ -31,18 +31,18 @@ public class AlertNotificationRetryScheduler {
     }
 
     @Scheduled(fixedDelayString = "${crypto.notification.retryIntervalMs:300000}")
-    public void retryFailedExternalDeliveries() {
+    public void retryFailedDeliveries() {
         if (!properties.isRetryEnabled()) {
             return;
         }
-        scheduledJobCoordinator.run(JOB_NAME, this::retryFailedExternalDeliveriesInternal);
+        scheduledJobCoordinator.run(JOB_NAME, this::retryFailedDeliveriesInternal);
     }
 
-    private void retryFailedExternalDeliveriesInternal() {
+    private void retryFailedDeliveriesInternal() {
         Map<String, Object> result = routingService.retryFailedDeliveries(
                 null, null, properties.getRetryBatchLimit());
         if (((Number) result.getOrDefault("scanned", 0)).intValue() > 0) {
-            log.info("external alert notification retry completed: {}", result);
+            log.info("告警通知重试完成: {}", result);
         }
     }
 }

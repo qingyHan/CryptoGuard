@@ -23,7 +23,7 @@ public class NotificationProperties {
     private ExternalChannel webhook = new ExternalChannel();
     private ExternalChannel email = new ExternalChannel();
     private TelegramChannel telegram = new TelegramChannel();
-    private boolean retryEnabled = false;
+    private boolean retryEnabled = true;
     private long retryIntervalMs = 300000;
     private int retryBatchLimit = 50;
     private Digest digest = new Digest();

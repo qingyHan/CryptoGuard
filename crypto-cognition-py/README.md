@@ -5,6 +5,16 @@ Agent、Prompt、LLM Gateway、Why/CEP 生成、受约束诊断与报告叙事�
 `/api/internal/**` 端口读取 Java 业务事实。对话会话是明确的例外：由 Sidecar 独占写入 PostgreSQL，
 Java 只负责认证并透传服务端派生的用户身份。
 
+K线证据门禁要求有限正OHLC、正确高低价关系、非负成交量、Java合同的UTC `open_time`、
+无重复开盘时刻且不晚于带偏移的 `retrievedAt`。来源已声明且计数一致的空集合仍是空结果，
+不改成工具失败；其他不合格K线以失败原因替代，原价格不进入模型观察文本或动态视图。
+这不证明窗口连续、当前新鲜、来源质量合格或历史可见时刻正确；这些资格与逐主张校验仍需补齐。
+
+会话存储的 JSON 编解码统一由 asyncpg 连接执行：写入 `response/steps/view_spec` 必须传入
+Python 字典或列表，禁止提前 `json.dumps`。启动兼容迁移在事务中还原旧版双重编码与重复信封，
+保留原回答、步骤及图表快照；无效 JSON 导致事务回滚并拒绝初始化，不以空证据替代。
+已有数据升级前应备份三个 `cog_chat_*` 会话表；生产发布应先在备份恢复库演练迁移。
+
 架构决策见 [`docs/adr/0002-python-sidecar.md`](../docs/adr/0002-python-sidecar.md)。
 
 ## 目录与职责
@@ -52,7 +62,7 @@ Windows 事件循环和会话连接池被多进程重复初始化。
 
 依赖只在 `pyproject.toml` 声明：`project.dependencies` 是运行时依赖，`dev` extra 是测试与静态检查依赖；
 `uv.lock` 是由该声明生成并提交的传递依赖与哈希锁，更新依赖后必须重新锁定并运行完整门禁。
-Dockerfile 使用 `uv sync --frozen --no-dev` 构建可复现的 Sidecar 镜像；根目录 `docker/` 与
+Dockerfile 使用 `uv sync --frozen --no-dev --no-editable` 构建可复制运行的 Sidecar 镜像；根目录 `docker/` 与
 `docker-compose.yml` 负责整个平台的运行编排，两者不是重复配置。
 
 根目录 `.env.example` 是 Compose/平台部署的输入，Compose 会把 `LLM_PRIMARY_*` 等平台变量映射为
@@ -86,7 +96,10 @@ scope 和有限有效期；Python 只采信签名中的 `userId`，不采信请�
 | `POST /internal/models/predict` | 校验工件身份后执行批量线性推断（不启动训练） |
 | `POST /internal/models/training-jobs` | 训练任务接纳入口；未配置独立 worker 时明确返回 `NOT_SCHEDULED` |
 | `GET /capabilities` | 各 AI 能力及其缺失原因（服务间鉴权） |
+| `GET /internal/configuration/llm` | 服务间鉴权的只读配置存在性快照：主/备用三元组存在性、强制关闭、能否尝试、超时/重试；不返回端点、模型原文或密钥，不探测外部连接。Java 管理员代理 `/api/admin/settings/ai` 与设置页已接入；配置写入、应用与回滚尚未实现 |
 | `GET /health`、`/ready`、`/metrics` | 存活、就绪和指标 |
 
 不存在公共案例库、反事实回放或交易执行路由。所有 LLM 调用必须经过 `llm/gateway.py`；所有外部
 调用必须有超时和有限重试，非幂等请求不得由传输层盲目重试。
+
+模型兼容客户端关闭 SDK 内置重试，由项目客户端统一执行 `llm_max_retries + 1` 次以内的尝试（每个 provider）。主备降级另计一次 provider 选择；显式 `SECONDARY_ONLY` 成功不标记主模型失败。此次数上限不是整次调查的耗时或费用保证。

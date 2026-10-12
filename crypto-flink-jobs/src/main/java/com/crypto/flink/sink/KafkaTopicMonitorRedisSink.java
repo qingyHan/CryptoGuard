@@ -76,7 +76,7 @@ public class KafkaTopicMonitorRedisSink<T> implements Sink<T> {
             poolConfig.setTestOnBorrow(true);
             poolConfig.setTestWhileIdle(true);
             poolConfig.setMaxWait(Duration.ofMillis(POOL_MAX_WAIT_MS));
-            this.jedisPool = new JedisPool(poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
+            this.jedisPool = RedisPoolFactory.create(poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
             this.lastStatsUpdateTime = System.currentTimeMillis();
 
             initTopicMonitorState();

@@ -6,6 +6,7 @@ import com.crypto.api.service.DqAutonomyMonitorService;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
+import com.crypto.api.service.AlertLatencyMetricsService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
@@ -39,6 +40,7 @@ public class MonitorController {
     private final DqIncidentMonitorService dqIncidentMonitorService;
     private final DqAutonomyMonitorService dqAutonomyMonitorService;
     private final SourceHealthEvidenceService sourceHealthEvidenceService;
+    private AlertLatencyMetricsService alertLatencyMetricsService;
 
     public MonitorController(StringRedisTemplate redisTemplate,
             DataFlowMonitorService dataFlowMonitorService,
@@ -58,11 +60,20 @@ public class MonitorController {
         this.sourceHealthEvidenceService = sourceHealthEvidenceService;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAlertLatencyMetricsService(AlertLatencyMetricsService alertLatencyMetricsService) {
+        this.alertLatencyMetricsService = alertLatencyMetricsService;
+    }
+
     @GetMapping("/latency")
     public ApiResponse<Map<String, Object>> latency() {
         Map<String, Object> data = new HashMap<>();
         data.put("sourceToFusedP95Ms", MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:latency:source_to_fused:p95")));
-        data.put("sourceToAlertP95Ms", MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:latency:source_to_alert:p95")));
+        data.put("sourceToAlertP95Ms",
+                alertLatencyMetricsService == null ? null : alertLatencyMetricsService.p95Millis());
+        data.put("sourceToAlertSampleCount",
+                alertLatencyMetricsService == null ? 0 : alertLatencyMetricsService.sampleCount());
+        data.put("sourceToAlertScope", "api_instance_last_512_alerts");
         data.put("timestamp", System.currentTimeMillis());
         return ApiResponse.success(data);
     }
@@ -79,7 +90,7 @@ public class MonitorController {
     @GetMapping("/dq")
     public ApiResponse<Map<String, Object>> dq() {
         Map<String, Object> data = new HashMap<>();
-        double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_AVG_SCORE));
+        double avgScore = averageDqScore();
         double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_MISSING_RATE));
         double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
         double coverage = 1.0 - missingRate;
@@ -94,6 +105,18 @@ public class MonitorController {
         data.put("coverage", coverage);
         data.put("timestamp", System.currentTimeMillis());
         return ApiResponse.success(data);
+    }
+
+    private double averageDqScore() {
+        Map<Object, Object> scores = redisTemplate.opsForHash().entries(RedisKeys.DQ_AVG_SCORE);
+        if (scores == null || scores.isEmpty()) {
+            return 0.0;
+        }
+        return scores.values().stream()
+                .map(String::valueOf)
+                .mapToDouble(MonitoringUtils::toDouble)
+                .average()
+                .orElse(0.0);
     }
 
     @GetMapping("/dq/trend")

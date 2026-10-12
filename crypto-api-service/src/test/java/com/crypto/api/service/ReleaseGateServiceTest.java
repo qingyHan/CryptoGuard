@@ -373,7 +373,7 @@ class ReleaseGateServiceTest {
     }
 
     @Test
-    void evaluateShouldTreatDroppedEventsAsIngressGuardWhenPressureModeIsActive() {
+    void evaluateShouldFailWhenDroppedEventsAreReported() {
         StorageStatsRepository repository = mock(StorageStatsRepository.class);
         BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
         FlinkMonitorService flinkMonitorService = mock(FlinkMonitorService.class);
@@ -427,7 +427,9 @@ class ReleaseGateServiceTest {
 
         ReleaseGateService.ReleaseGateSnapshot snapshot = service.evaluate();
 
-        assertTrue(snapshot.collectorIngress().ready());
+        assertFalse(snapshot.collectorIngress().ready());
+        assertTrue(snapshot.collectorIngress().reasons().stream()
+                .anyMatch(reason -> reason.startsWith("ingress_dropped_events=")));
     }
 
     @Test

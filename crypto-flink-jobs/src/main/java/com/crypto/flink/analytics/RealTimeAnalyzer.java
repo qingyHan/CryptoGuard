@@ -43,7 +43,22 @@ public class RealTimeAnalyzer implements Serializable {
      * 添加新数据并触发分析
      */
     public AnalysisResult analyze(KlineData newData) {
-        dataWindow.add(newData);
+        if (newData == null || newData.getOpenTime() == null) {
+            return AnalysisResult.insufficient(symbol);
+        }
+        boolean correction = false;
+        for (int i = 0; i < dataWindow.size(); i++) {
+            KlineData existing = dataWindow.get(i);
+            if (existing.getOpenTime() != null && existing.getOpenTime().equals(newData.getOpenTime())) {
+                dataWindow.set(i, newData);
+                correction = true;
+                break;
+            }
+        }
+        if (!correction) {
+            dataWindow.add(newData);
+            dataWindow.sort(java.util.Comparator.comparing(KlineData::getOpenTime));
+        }
 
         // 保持窗口大小
         while (dataWindow.size() > Math.max(TREND_WINDOW, VOLATILITY_WINDOW)) {
@@ -56,9 +71,10 @@ public class RealTimeAnalyzer implements Serializable {
 
         AnalysisResult result = new AnalysisResult();
         result.setSymbol(symbol);
-        result.setCurrentPrice(newData.getClose());
+        KlineData latest = dataWindow.get(dataWindow.size() - 1);
+        result.setCurrentPrice(latest.getClose());
         result.setTimestamp(
-                newData.getCloseTime() != null ? newData.getCloseTime().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                latest.getCloseTime() != null ? latest.getCloseTime().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
                         : null);
 
         // 1. 趋势分析
@@ -66,8 +82,8 @@ public class RealTimeAnalyzer implements Serializable {
         result.setTrendStrength(calculateTrendStrength());
 
         // 2. 异常检测
-        result.setPriceSpike(detectPriceSpike(newData));
-        result.setVolumeAnomaly(detectVolumeAnomaly(newData));
+        result.setPriceSpike(detectPriceSpike(latest));
+        result.setVolumeAnomaly(detectVolumeAnomaly(latest));
 
         // 3. 波动率计算
         result.setVolatility(calculateVolatility());
@@ -423,7 +439,8 @@ public class RealTimeAnalyzer implements Serializable {
         private BigDecimal supportLevel;
         private BigDecimal resistanceLevel;
         private double momentum;
-        private double rsi; // 0-100
+        /** RSI；样本不足时为 null，而不是把“未知”编码成可触发阈值的 0。 */
+        private Double rsi; // 0-100
 
         public static AnalysisResult insufficient(String symbol) {
             AnalysisResult result = new AnalysisResult();
@@ -433,6 +450,7 @@ public class RealTimeAnalyzer implements Serializable {
             result.setSupportLevel(BigDecimal.ZERO);
             result.setResistanceLevel(BigDecimal.ZERO);
             result.setCurrentPrice(BigDecimal.ZERO);
+            result.setRsi(null);
             return result;
         }
 
@@ -444,7 +462,9 @@ public class RealTimeAnalyzer implements Serializable {
             report.append(String.format("【%s 实时分析报告】\n", symbol));
             report.append(String.format("当前价格: %s\n", currentPrice));
             report.append(String.format("趋势: %s (强度: %.1f%%)\n", trend.getDescription(), trendStrength));
-            report.append(String.format("RSI: %.2f %s\n", rsi, getRSISignal()));
+            report.append(rsi == null
+                    ? "RSI: unavailable (insufficient samples)\n"
+                    : String.format("RSI: %.2f %s\n", rsi, getRSISignal()));
             report.append(String.format("波动率: %.2f (%s)\n", volatility, riskLevel.getDescription()));
             report.append(String.format("支撑位: %s | 压力位: %s\n", supportLevel, resistanceLevel));
 
@@ -459,6 +479,8 @@ public class RealTimeAnalyzer implements Serializable {
         }
 
         private String getRSISignal() {
+            if (rsi == null)
+                return "(数据不足)";
             if (rsi > 70)
                 return "(超买)";
             if (rsi < 30)

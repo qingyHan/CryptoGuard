@@ -489,11 +489,15 @@ CREATE TABLE IF NOT EXISTS cog_llm_call_log (
     correlation_id String CODEC(ZSTD(3)),
     purpose LowCardinality(String),
     model String CODEC(ZSTD(3)),
+    provider LowCardinality(String) DEFAULT '',
     tokens_in UInt32 CODEC(T64, ZSTD(3)),
     tokens_out UInt32 CODEC(T64, ZSTD(3)),
     latency_ms UInt32 CODEC(T64, ZSTD(3)),
     status LowCardinality(String),
     cost_usd Decimal(10, 6) CODEC(ZSTD(3)),
+    cached UInt8 DEFAULT 0,
+    fallback_used UInt8 DEFAULT 0,
+    fallback_reason String DEFAULT '' CODEC(ZSTD(3)),
     created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
     INDEX idx_llm_purpose purpose TYPE set(10) GRANULARITY 4,
     INDEX idx_llm_status status TYPE set(10) GRANULARITY 4
@@ -983,15 +987,15 @@ SELECT
     base.signal_source,
     base.strategy_type,
     base.timeframe,
-    outcome.outcome_horizon_minutes,
-    outcome.outcome_return_bps,
-    outcome.outcome_aligned_return_bps,
-    outcome.outcome_max_adverse_excursion_bps,
-    outcome.outcome_label,
-    outcome.outcome_mode,
-    outcome.risk_metric_type,
-    outcome.outcome_provenance,
-    outcome.outcome_evaluated_at_ms
+    outcome.outcome_horizon_minutes AS outcome_horizon_minutes,
+    outcome.outcome_return_bps AS outcome_return_bps,
+    outcome.outcome_aligned_return_bps AS outcome_aligned_return_bps,
+    outcome.outcome_max_adverse_excursion_bps AS outcome_max_adverse_excursion_bps,
+    outcome.outcome_label AS outcome_label,
+    outcome.outcome_mode AS outcome_mode,
+    outcome.risk_metric_type AS risk_metric_type,
+    outcome.outcome_provenance AS outcome_provenance,
+    outcome.outcome_evaluated_at_ms AS outcome_evaluated_at_ms
 FROM ads_decision_quality_fact base
 INNER JOIN (
     SELECT

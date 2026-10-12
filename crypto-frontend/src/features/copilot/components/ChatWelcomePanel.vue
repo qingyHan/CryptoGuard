@@ -3,7 +3,7 @@
     <div class="welcome-icon">
       <el-icon><Cpu /></el-icon>
     </div>
-    <h3>加密资产智能协同大脑</h3>
+    <h3>智能研判</h3>
     <p>基于受限调查工作流，调用项目内行情 / 告警 / 套利 / 链上数据进行多轮分析与追因。</p>
     <div class="quick-commands">
       <button

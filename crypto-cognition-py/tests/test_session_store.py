@@ -209,7 +209,7 @@ async def test_add_message_serializes_steps_to_json():
     )
     _, args = conn.execute_calls[0]
     assert args[2] == "assistant"
-    assert json.loads(args[4]) == steps  # steps 序列化为 JSON 字符串
+    assert args[4] == steps  # JSON 编码只由连接处理。
 
 
 @pytest.mark.asyncio
@@ -386,7 +386,7 @@ async def test_complete_and_fail_turn_only_change_current_owner_claims():
     assert "status = 'COMPLETED'" in complete_sql
     assert "owner_token = $3::uuid" in complete_sql
     assert "lease_expires_at > clock_timestamp()" in complete_sql
-    assert json.loads(complete_args[3]) == {"answer": "saved"}
+    assert complete_args[3] == {"answer": "saved"}
     insert_sql, insert_args = conn.execute_calls[1]
     assert "INSERT INTO cog_chat_message" in insert_sql
     assert insert_args[2] == "saved"
@@ -504,6 +504,8 @@ async def test_get_messages_parses_steps_json():
             "role": "assistant",
             "content": "a",
             "steps": json.dumps([{"stepIndex": 1}]),
+            "is_template_fallback": "true",
+            "fallback_reason": "llm_unavailable",
             "grounded": True,
             "evidence_count": 1,
             "data_missing_reason": None,
@@ -524,6 +526,9 @@ async def test_get_messages_parses_steps_json():
     store = _store_with(conn)
     msgs = await store.get_messages("sess-1")
     assert msgs[0]["steps"] == [{"stepIndex": 1}]
+    assert msgs[0]["is_template_fallback"] is True
+    assert msgs[0]["fallback_reason"] == "llm_unavailable"
+    assert msgs[1]["is_template_fallback"] is None
     assert msgs[0]["grounded"] is True
     assert msgs[0]["evidence_count"] == 1
     assert msgs[0]["data_missing_reason"] is None
@@ -684,14 +689,16 @@ async def test_init_tables_migrates_legacy_steps_without_dropping_legacy_table()
 
 
 @pytest.mark.asyncio
-async def test_init_tables_fails_closed_when_legacy_steps_are_orphaned():
+async def test_init_tables_quarantines_orphaned_legacy_steps_without_blocking_startup():
     conn = FakeConn()
     conn.fetchval_results = [None, None, None, None, None, "cog_chat_step", 1]
 
-    with pytest.raises(RuntimeError, match="legacy_chat_steps_have_no_message"):
-        await ChatSessionStore._init_tables(FakePool(conn))
+    await ChatSessionStore._init_tables(FakePool(conn))
 
     assert not any("DROP TABLE cog_chat_step" in sql for sql, _ in conn.execute_calls)
+    ddl = "\n".join(sql for sql, _ in conn.execute_calls)
+    assert "cog_chat_step_orphan_archive" in ddl
+    assert "ON CONFLICT (message_id, step_number) DO NOTHING" in ddl
 
 
 @pytest.mark.asyncio

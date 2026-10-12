@@ -39,6 +39,8 @@ class RedisKeysTest {
     @DisplayName("buildKlineKey: 正常构建")
     void buildKlineKey_normal() {
         assertEquals("crypto:kline:ETH-USDT:1m:latest", RedisKeys.buildKlineKey("ETH-USDT", "1m"));
+        assertEquals("crypto:kline:event-time:ETH-USDT:1m",
+                RedisKeys.buildKlineEventTimeKey("ETH-USDT", "1m"));
     }
 
     @ParameterizedTest
@@ -53,6 +55,8 @@ class RedisKeysTest {
     @DisplayName("buildKlineKey: interval无效 → 异常")
     void buildKlineKey_invalidInterval(String interval) {
         assertThrows(IllegalArgumentException.class, () -> RedisKeys.buildKlineKey("BTC-USDT", interval));
+        assertThrows(IllegalArgumentException.class,
+                () -> RedisKeys.buildKlineEventTimeKey("BTC-USDT", interval));
     }
 
     // ──────────────────────────────────────────────

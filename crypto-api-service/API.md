@@ -16,6 +16,46 @@
 
 ## 1. 基础约定
 
+### 运维控制台目录
+
+`GET /api/admin/system/consoles` 仅 ADMIN/OPS 可读，返回原始 JSON 数组及 `Cache-Control: no-store`。
+固定目录为 Flink、Grafana、Prometheus，各项包含 `id/name/status/checkScope/checkedAt/reason/consoleUrl/linkState/accessRoles`。
+Flink 复用必需作业检查，`checkScope=REQUIRED_FLINK_JOBS`；`checkedAt` 是本次检查结束时刻，不是检查点或消息时间。
+Grafana/Prometheus 未接探针，返回 `status=UNKNOWN`、`checkScope=NOT_CHECKED`、`reason=NO_PROBE`，不生成检查时间。
+链接通过 `SYSTEM_CONSOLE_FLINK_URL`、`SYSTEM_CONSOLE_GRAFANA_URL`、`SYSTEM_CONSOLE_PROMETHEUS_URL` 显式配置，默认空。
+只允许绝对 HTTP(S) URL，禁止用户信息、查询参数及片段；非法或未配置时不返回可跳转地址，`linkState` 分别为 `INVALID_CONFIGURATION`/`NOT_CONFIGURED`。
+目录不探测这些跳转地址，亦不授予外部控制台权限；外部页面仍须自身认证及网络访问限制。数据库协议端口不作为网页链接。
+
+### 管理员 AI 配置存在性快照
+
+`GET /api/admin/settings/ai` 仅 `ROLE_ADMIN` 可访问（OPS 不具有该权限），不执行模型探测或写入。返回 `Cache-Control: no-store`。成功为原始 JSON 对象：`configurationSource=PROCESS_SETTINGS`、`forcedOff`、`canAttemptLlm`、`connectivity=NOT_TESTED`、`evidenceValidation=NOT_TESTED`、`timeoutSeconds`、`maxRetries`，以及 `providers` 中 primary/secondary 的 `hasEndpoint/hasModel/hasKey/configured` 布尔值。配置齐全不证明连接或证据有效；强制关闭时仍可显示字段齐全，但不能尝试 LLM。
+
+Java 仅输出白名单字段，密钥、端点与模型原文不返回。Sidecar 禁用为 HTTP 503 / `reason=SIDECAR_DISABLED`，失败或合同不合法为 HTTP 502 / `reason=CONFIGURATION_UNAVAILABLE`，错误体只含 `code/reason`。读取来自 Sidecar `/internal/configuration/llm`，不是配置保存或热更新协议。设置页只读接入及本地正常旅程已验证；当前配置版本、预算和模型标识尚未纳入此合同，其他验证范围见实施台账。
+
+### Kafka 监控消息时间
+
+`GET /api/monitor/kafka/stats` 与 `/api/monitor/overview` 的 `kafka` 使用同一消息时间判定。
+只有消息计数大于 0，且时间为正整数毫秒、不晚于 API 当前读取时刻，才输出 `messageTimeStatus=OBSERVED`、`lastMessageTime` 与 `lastMessageAgeMs`。
+其余时间资格为 `UNKNOWN`，时间和年龄不补当前值（为 null 或被序列化配置省略）。已有消息但无有效时间时状态为 `DEGRADED`，零消息仍为 `STARTING`；有效消息年龄超过 30 秒为 `DEGRADED`。
+该时间反映 Collector 成功发送统计，不代表 Kafka 所有分区或下游处理均健康；主题门禁仍独立参与最终状态。
+
+### Flink 检查点时间
+
+`GET /api/monitor/flink/jobs` 及总览中的 `flink.lastCheckpointTime` 仅在所有必需作业均有有效完成时间时给出最旧完成时间。
+无检查点、查询失败、缺少必需作业或未来完成时间时为未知，不补当前时间；`checkpointTimeStatus` 为 `OBSERVED`/`UNKNOWN`。
+逐作业 `requiredJobLastCheckpointTimes` 的未知值也不表示为零时刻。作业 RUNNING 只证明运行状态，不能证明检查点完整；发布门禁仍独立检查计数、必需作业和检查点年龄。
+
+### 源健康快照时点资格
+
+`GET /api/monitor/sources` 的 `updatedAt` 只保留 Collector 生产时间（毫秒），缺失时不补当前时间。
+`retrievedAt` 是 API 读取时间，不代表行情事件时间或历史可见时间。
+`available` 表示该聚合快照具有当前时间资格；`qualityStatus` 为 `CURRENT`、`MISSING_TIMESTAMP`、
+`FUTURE_TIMESTAMP` 或 `STALE`（超过 180 秒）。不可用时 `status=UNKNOWN`，`missingReason` 给出原因，
+保留的计数仅供诊断，不可据此认定当前系统稳定。`available=true` 不代表所有来源健康。
+逐源 `connected` 同时要求快照可用、有活跃交易对及 180 秒内的非未来心跳；
+`connectedSources` 和 `selectedSourceCoverage` 使用同一资格，不再仅由旧的活跃计数推定连接。
+内部运行态接口复用该快照；DQ 事件计算遇到 `available=false` 返回证据不可用，而非 PASS。
+
 | 项 | 约定 |
 |---|---|
 | Base URL（开发） | 前端经 Vite 代理 `'/api' → http://127.0.0.1:18080`；容器内经 nginx 反代 |
@@ -68,6 +108,12 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 前端令牌模型：`accessToken` 仅存内存（抗 XSS），`refreshToken` 由服务端通过 `HttpOnly; SameSite=Lax` Cookie 管理，以支持刷新页面后静默续签。前后端若是不同 origin 但仍属于同一站点，前端请求需携带凭据；生产环境必须启用 `Secure`。若确需跨站点 Cookie，必须把 SameSite 改为受控的 `None`、同时启用 `Secure` 和 CSRF 防护。
 连接 WebSocket 前需确保 accessToken 就绪（`ensureAccessToken()`）。
 
+浏览器跨标签会话同步使用不含身份、令牌或草稿的随机代次标记；显式登录/登出发布，普通续签不发布。
+收到其他标签页的会话变更或身份缓存删除时，本页清除内存令牌、卸载工作区并整页返回登录确认，
+不调用登出接口清除另一标签页的新会话。当前页显式登出也销毁工作区和模块内状态；
+迟到认证响应同时核对本页与共享代次，不能恢复旧账号。此机制是浏览器隐私清理，不替代后端鉴权，
+不证明请求已经在服务端取消；真实双账号、休眠恢复与共享刷新 Cookie 的并发行为仍须独立验收。
+
 ### 2.1 安全前提与约束（务必遵守）
 
 - **CSRF 约束**：access token 仍只通过 `Authorization` 头发送；refresh Cookie 仅作用于 `/api/auth`，并设置 `SameSite=Lax`，因此不会作为业务 API 的认证凭据自动附带。若放宽 Cookie 的 SameSite 策略、扩大 Path，或改用 Cookie 承载 access token，必须同步引入 CSRF 防护（如双提交令牌）并重新审查注销/刷新接口。
@@ -78,6 +124,27 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 ## 3. 公开 / 行情接口（GET 行情类免鉴权）
 
 ### 行情（`MarketRealtimeController` + `MarketDataController`，base `/api/market`）
+
+融合报价 `/api/market/price?source=fused` 的 `sourceTrust` 是实际用于权重计算的综合因子，
+不是已验证可信概率。新增 `sourceRollingTrust` 按来源返回滚动评分资格，并与 `sources` 过滤一致：
+`status` 为 CURRENT/MISSING/INVALID/FUTURE/STALE/ERROR；仅 CURRENT 提供有效 `score`，
+其他状态的 score 为 null 或省略，`effectiveFactor=1` 只是沿用降级计算策略，不代表满信任。
+`windowEnd`、`evaluatedAt` 为 Unix 毫秒，`maxAgeMs` 为允许年龄，均属于融合快照生成时的评估，
+API 读取不会刷新这些时间。无此元数据的旧缓存返回空映射，不补造 CURRENT。
+同一融合快照也通过价格 WebSocket 主题传递：collector 不再按数值价格去重，
+已有融合调度每次成功均发布，故同价资格变化不会被采集端忽略。API 仍有 100ms 节流，
+不保证所有中间快照送达；断线恢复仍须 HTTP 补读。推送不改写原始来源事件时间。
+collector 用一次 Redis MGET 读取评分与窗口时间，正数配置 `TRUST_ROLLING_MAX_AGE_MS` 默认
+300000ms；缓存 2h TTL 仅负责回收，不代表两小时内的评分均有效。当前 DQ 和跨源偏离惩罚
+不因滚动评分不可用而被移除。前端多源对比已展示快照资格、有效评分、降级默认因子与评估时间，
+明确标记为快照时状态而非当前实时有效性；旧缓存或自相矛盾的 CURRENT 元数据展示资格未知。
+完整浏览器与真实 collector/API 联调验收仍在实施中。
+
+报价响应新增 `quoteOrigin`，区别于表示请求路由的 `source`：`FUSED_SNAPSHOT` 为融合状态快照、
+`SOURCE_SNAPSHOT` 为单源状态快照、`HISTORICAL_KLINE` 为历史 K 线兜底、`UNKNOWN` 为来源不明的旧缓存。
+这些枚举只描述生成路径，不保证当前新鲜度；读取不会更新原始时间。历史兜底的 `confidence` 不伪造为零，
+无有效评分时为空或省略。共享 PriceData 与缓存复制保留来源；模拟盘融合 tick 兜底拒绝非融合来源、
+缺失/未来时间及非正价格，不再补造当前时间。历史 K 线仍可经显式 K 线路径读取。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -102,16 +169,37 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 
 ### 预警 `AlertController`（base `/api/alerts`）
 
+来源与归属：`sourceExchange=composite` 表示跨源市场分析，`unknown` 表示未提供来源；禁止解释成 OKX。
+没有 userId/strategyId 的系统市场事件由 `SYSTEM_ALERT_TENANT_ID` 绑定运营工作区（本地默认 1）；
+私有事件必须由生产者携带有效 tenantId。REST 的用户过滤与以下实时 Topic 保持一致。
+历史已有记录不能仅凭默认值证明来源；`dqScore=null` 表示未提供，不表示满分或零分。
+
 `GET /api/alerts`、`GET /{id}`、`PUT /{id}/read`、`PUT /{id}/resolve`、`PUT /batch-read`、
 `DELETE /{id}`、`DELETE /batch`、`GET /statistics`、`GET /recent/{symbol}`、`GET /unread/count`、`DELETE /expired`
 
 ### 预警通知 `AlertNotificationController`（base `/api/alerts/notifications`）
 
+告警、输入事件去重凭据、接收人和渠道载荷在同一事务内保存，后台分发器发送。
+`PENDING` 表示等待发送（含静默期延期），`FAILED` 保留原载荷并重试；`DELIVERED` 仅表示
+WebSocket broker 或外部提供方接受，不证明用户实际阅读。只有站内 `DELIVERED/READ` 可标记已读，
+不能把外部通知或失败任务改成 `READ`。内部 `ALERT_EVENT` 任务不出现在个人通知概览。
+概览 `summary.recentPending` 是最近查询窗口的待发送数量，`retryBacklog` 包含站内和外部失败。
+站内消息携带稳定 `notificationId` 和 `queuedAt`，前端按身份去重；渠道请求重试复用原 payload 和幂等键。
+渠道及接收人按接受时快照确定；之后订阅变化只影响新事件。默认开启失败重试，使用已有
+`ALERT_NOTIFICATION_RETRY_ENABLED` / `ALERT_NOTIFICATION_RETRY_INTERVAL_MS` 控制；首次分发默认每秒检查。
+无报价告警的 `currentPrice=null` 表示未知，不能显示成 0 或推断市场价格。
+
 `GET /overview`、`PUT /{id}/read`、`POST /retry-failed`、`GET /rules`、`POST /rules`、`DELETE /rules/{id}`
 
 ### 套利 `ArbitrageController`（base `/api/arbitrage`）
 
-`GET /api/arbitrage/opportunities` — 跨交易所套利机会（**净价差判据**：已扣双边 taker 费 + 滑点后仍有净利才上报）
+`GET /api/arbitrage/opportunities` — 跨交易所套利事件工作台，包含独立作业与主链预警；不能把全部记录理解为已扣成本的可执行净收益。
+
+- `spread_pct`单位为百分数，`spread_basis`标识`GROSS`（独立作业毛价差）或`NET`（主链净价差）。`source_type=merged`只表示事件来源去重，不改变保留报价的口径。
+- 主链metadata的`netSpreadPct/grossSpreadPct`已是百分数；`roundTripCost/buyLegFee/sellLegFee/slippageBuffer`为比例，映射到`*_pct`时乘100。合法零值保留，缺失费用不默认零；仅净值缺失或无效时回落旧记录`changePercent`，无有效净值的记录不通过价差阈值筛选。
+- 跨口径事件不直接比较价差大小；保留已有有效报价，同口径才取较大值，并整体替换报价、成本分解和置信度。独立作业先进入合并，因此双源均有效时保留独立作业报价口径。
+- 缺失或非有限价差为未知；空有效样本的平均、最大价差为null，事件计数仍可为0。存储查询失败返回错误，不以成功空列表代替（资源不可用503、超时504、其他查询失败500）。
+- 当前汇总仍可能混合毛/净口径，且基于有上限的读取样本；不得解释为全市场净收益统计。这两项限制仍在整改，未完成验收。
 
 ### 分析 `AnalysisController` + `AnalysisAdvancedController`（base `/api/analysis`）
 
@@ -244,10 +332,24 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
   和数据库 lease 计算出的数字 `Retry-After` 秒数告知稳定原因与重试时机。公开 Java 网关只允许格式受控的
   Sidecar `detail` 穿过该 header，不会把任意上游正文或堆栈暴露给浏览器。前端仅在尚未收到任何有效
   `sequence` 时回退 JSON；一旦收到 `session` 或后续事件后断流，不得重放该请求，而应保留会话并让用户从历史中查看或显式提交新问题。
-- 用户取消通过 `AbortController` 关闭浏览器请求；Java 网关关闭上游输入流，Python 取消未完成 Agent task，
-  该 turn 不会标为完成；Sidecar 会清理其部分消息和 `RUNNING` claim。请求在 Sidecar 打开流之前失败时，公开网关返回 HTTP `503`；流已经开始后，客户端应按
+- 用户停止接收通过 `AbortController` 关闭浏览器请求，**不保证服务端已取消**。若断开被传递至 Sidecar 且任务尚未完成，取消分支清理部分消息和 `RUNNING` claim；若服务端已完成或断开未及时传递，结果仍可能持久化，客户端须从历史确认，不自动重发。本地真实验收已观察到停止接收后服务端完成、历史可恢复的分支。请求在 Sidecar 打开流之前失败时，公开网关返回 HTTP `503`；流已经开始后，客户端应按
   `error`/`done` 处理失败。真实反向代理缓冲、慢客户端背压、连接阈值、长链路超时和真实 LLM 行为均为
   `RUNTIME_PENDING`，不得据此宣称线上流式能力已经验收。
+
+Sidecar 对响应体未启动、ASGI断连事件及响应体发送异常统一回收：已启动响应主动关闭迭代器，
+生产者取消与等待使用有界清理，避免重复取消跳过会话状态回收。此机制不构成浏览器端的取消确认；
+数据库不可用或清理超时仍需按租约与历史状态核对，不能将本地停止接收显示为服务端取消成功。
+
+历史消息 `GET /api/cognition/chat/sessions/{sessionId}/messages` 保留原回答的
+`isTemplateFallback`（可空布尔）与 `fallbackReason`（可空字符串），仅从同一会话、同一请求的
+已完成轮次快照读取，不从正文猜测；用户消息和缺失元数据的旧消息为未知。
+历史恢复不执行新的模型调用，也不表示降级回答已恢复模型推理能力。
+
+K线动态视图使用原回答中的快照，不重新请求行情。内部K线合同的 `open_time` 为UTC时间、
+查询结果为倒序；绘图只对副本按时间升序排列，再由最早/最晚收盘价计算区间涨跌。
+前端兼容既有 `openTime/time` 与数组格式；缺失时间、重复时间、无效或非正OHLC、
+高低价不能包含开收盘价时拒绝绘图并显示异常，空数组单独显示无样本。
+缺失成交量不补零，而以未知量提示；这只是呈现资格，不证明样本连续、来源健康或结论有语义支持。
 
 Agent 对话和会话端点的 Java→Python 调用同时携带 `X-Internal-Token` 与独立的
 `X-Cognition-Principal`。后者由 `COGNITION_PRINCIPAL_SIGNING_SECRET` 生成，绑定 requestId、用户主体、
@@ -481,13 +583,19 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 
 | Topic | 内容 |
 |---|---|
-| `/topic/alerts`（及 `/statistics` `/unread-count` `/read-status`）| 预警实时推送 |
-| `/topic/alert-brief` | 告警自动简报（高严重度告警的 Agent 只读建议简报） |
+| `/topic/tenant/{tenantId}/alerts` | 工作区共享告警；无 userId |
+| `/topic/tenant/{tenantId}/user/{userId}/alerts` | 用户私有告警；两个范围必须匹配认证主体 |
+| `/topic/tenant/{tenantId}/alert-brief` | 工作区共享告警简报 |
+| `/topic/tenant/{tenantId}/user/{userId}/alert-brief` | 用户私有告警简报 |
+| `/topic/alerts`、`/topic/alert-brief` | 仅适用于显式公共载荷，禁止私有内容降级广播 |
 | `/topic/arbitrage` | 套利机会 |
 | `/topic/price/{symbol}` | 行情/价格 |
 | `/topic/dq-quarantine`、`/topic/dq` | 数据质量隔离/事件 |
-| `/topic/notification` | 个人通知 |
-| `/topic/heartbeat` | 心跳 |
+| `/user/queue/notifications` | 当前用户通知 |
+
+WebSocket 仅用于服务端推送，客户端 STOMP `SEND` 被拒绝；已读、解除、统计等命令使用 REST。
+已移除未被前端调用、且缺少 HTTP SecurityContext 的旧 `/app/alerts/*` 命令和 `/app/heartbeat`。
+连接心跳由 STOMP 协议协商，不需要业务广播。私有 Topic 变更要求 API 与前端同批更新，禁止双播泄漏。
 
 `/topic/alert-brief` payload 会携带 `evidenceRefs`，每个证据引用的 `provenance` 只能是
 `OBSERVED`、`DERIVED` 或 `SYNTHETIC`。若 Java API 收到 sidecar 返回的未声明 provenance，会在持久化和推送前
@@ -517,6 +625,49 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 
 ## 7. 内部接口（Java ↔ Python，非公开）
 
+### 模型信号证据合同
+
+`GET /api/internal/model/prediction?symbol=BTC-USDT&ts=<ISO8601>` 与 Why 的
+`MODEL_PREDICTION` 节点共用 `ModelPredictionSourceImpl.predictionAt`，只读
+`ads_model_signal_active_1m`；按 `ts <= 请求时刻` 筛选，按 `ts DESC, updated_at DESC`
+选最新记录。该查询不是“当时可知”保证：尚未按 availableAt 冻结修订版本。
+
+规范字段为 `symbol`、`model_name`、`signal`、`score`、`score_semantics`、
+`gate_status`、`gate_action`、`recommendation_status`、`model_version`、`feature_version`、
+`ts`、`timeframe`、`source`、`provenance`。`ts` 使用带 `Z` 的 UTC 字符串，缺失保持 null；
+`source=ads_model_signal_active_1m`、`provenance=DERIVED`，不是交易所直接观测。
+当前 active 表未保存评分语义，故 `score_semantics=UNKNOWN`；不得根据模型名称把历史记录
+标成概率或当前线性模型的未校准分数。`score=0` 是有效数值，不得替换成 0.5。
+
+内部接口暂保留 `signal_time=ts`、`prediction_score=score`、`label=signal` 三个旧别名；
+Why 节点与新消费者使用规范字段。无样本返回 HTTP 404 `no_prediction`，查询失败返回
+HTTP 503 `internal_data_unavailable` 与脱敏 `errorType`，不得把失败伪装成无样本。
+Why 响应新增 `collection_status`（Java 拥有，模型返回值不能覆盖），按节点类型报告本次查询状态：
+`RETURNED` 非空返回、`EMPTY` 空匹配、`UNAVAILABLE` 不可用、`TIMEOUT` 超时、`BUSY` 收集器拒绝任务。
+字段缺失视为未知，`RETURNED` 不等于证据质量合格；不可用不能解释成“市场事件未发生”。
+本地降级摘要仅列出实际证据及来源标记，`drivers`、`counter_evidence`、`analogies` 为显式空列表；
+案例原始数据仍在 `nodes` 中供复核，不以节点重要程度生成置信度/相似度，也不把模型节点自动当作反证。
+引用校验允许空驱动列表，但仍拒绝缺失字段、空主张和不存在的引用；无证据的本地错误说明不伪造占位引用。
+Java→Sidecar 请求使用 `collectionStatus`，Python 同时接受蛇形字段；前端以折叠详情展示每路状态。
+收集器只能分类已暴露的异常，底层来源自行吞掉异常的剩余路径仍需逐项审查。
+跨 Java/Python/Vue 的共享测试样例见
+[`model-prediction.json`](src/test/resources/contracts/model-prediction.json)。
+
+### 内部端点与失败约定
+
+集合事实 `/kline`、`/alerts`、`/arbitrage`、`/onchain`、`/suspect`、`/cases/recall`
+成功时均保留数据数组、`count`、`source`、`provenance`，Python 不再拆出数组后重造信封。
+当前来源分别为 `canonical-kline`、`mysql/alert_record`、`clickhouse/ads_arbitrage_alerts`、
+`clickhouse/dwd_onchain_transfer_norm`、`clickhouse/ads_dq_suspect_events`、`postgres/cog_case_library`；
+聚合/规则/规范化结果标记 DERIVED，不能把内部查询成功等同交易所原始观测。
+`/feature/snapshot` 声明 `clickhouse/ads_feature_snapshot_1m`；真实盘口声明
+`redis/depth-snapshot/<exchange>`；事实读取不再生成合成盘口。
+Agent 的统一来源/结构门槛拒绝未知/合成来源、错误/不可用、元数据空壳、数量不符及嵌套跨标的；
+同一门槛用于回答、SSE 证据、动态图表和自动简报引用。真实零值保留。
+`retrievedAt` 是来源读取时刻（缺失时 Sidecar 只补本次检索时间），不是事件时刻或 availableAt；
+除下述盘口结构/时钟校验外，其他来源质量与全局历史当时可知、逐项结论支持仍未完成。
+Java/Python 共用 [`arbitrage-evidence.json`](src/test/resources/contracts/arbitrage-evidence.json) 验证信封。
+
 - 前缀 `/api/internal`（[`InternalDataController`](src/main/java/com/crypto/api/cognition/sidecar/InternalDataController.java)），
   以 `X-Internal-Token` 鉴权，仅供 Python Sidecar 回调拉数：`/kline` `/alerts` `/arbitrage` `/onchain`
   `/model/prediction` `/model/outcome/hit-rate` `/feature/snapshot` `/orderbook` `/suspect` `/ops/runtime`
@@ -528,18 +679,32 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
   `/arbitrage` 失败时返回空 `events`、`count=0`、`error=internal_data_unavailable` 与 `errorType`；
   `/onchain` 失败时返回空 `events`、`count=0`、`error=internal_data_unavailable` 与 `errorType`；
   `/feature/snapshot` 失败时返回 HTTP 500、`error=internal_data_unavailable` 与 `errorType`；
-  `/model/prediction` 失败时返回 HTTP 500、`error=internal_data_unavailable` 与 `errorType`；
+  `/model/prediction` 失败时返回 HTTP 503、`error=internal_data_unavailable` 与 `errorType`；
   `/model/outcome/hit-rate` 失败时返回 `historicalHitRate=null`、`error=internal_data_unavailable`
   与 `errorType`；
-  `/orderbook` 复用 Redis depth 优先的 `OrderbookSource`，返回真实快照时必须标记
-  `provenance=OBSERVED`、`synthetic=false`；缺少新鲜 depth 时只能返回明确标记的 `SYNTHETIC` 降级盘口；
-  调用失败时返回 HTTP 500、`error=internal_data_unavailable` 与 `errorType`；
+  `/orderbook` 复用 `OrderbookSource`，仅读取 Redis 最新真实 top-N 快照；成功必须包含
+  `available=true`、`qualityStatus=PASSED`、`provenance=OBSERVED`、`synthetic=false`。
+  无样本、坏快照、过期、未来或锚点之后数据返回 HTTP 200 的 `available=false`、
+  `qualityStatus=REJECTED` 和稳定 `missingReason`，不返回 bids/asks/liquidity；基础设施故障为
+  HTTP 503、`error=internal_data_unavailable` 与脱敏 `errorType`。旧空 Map 兼容路径仍为 404。
   `/suspect` 失败时返回空 `events`、`count=0`、`error=internal_data_unavailable` 与 `errorType`；
   `/cases/recall` 失败时返回空 `cases`、`count=0`、`error=internal_data_unavailable` 与 `errorType`。
   `/ops/runtime` 是只读运行态证据包，聚合 release gate、pipeline、scheduler、freshness 与 source health，
   供 Python Agent 回答数据质量/运维问题时 grounding 使用，不执行任何调度、修复或参数变更；单个运行态
   signal 读取失败时仅该 signal 返回 `status=UNAVAILABLE`、`error=internal_data_unavailable` 与 `errorType`，
   顶层证据包和其他可用 signal 保持返回。
+
+盘口时间字段 `observedAt/receivedAt/retrievedAt/anchorAt` 使用带 UTC `Z` 的 ISO 8601。
+`timeSource=EXCHANGE` 才有真实 observedAt；`RECEIVED` 时 observedAt=null，旧消息 UNKNOWN 被拒绝。
+`timestamp/asOf` 是 epoch 毫秒的兼容快照时钟，不是历史可见性声明；`availableAt=null` 表示未记录。
+`qualityScope=TOP_N_STRUCTURE_AND_REQUEST_TIME` 仅证明双边有序、正价格/数量、不交叉、标的/交易所一致，
+以及快照/接收/锚点/读取时序和 `freshnessLimitMs` 校验；不证明跨源一致或全量订单簿完整。
+`staleness` 是读取时刻减快照时钟的毫秒数。价格/绝对价差以报价币计，档位数量/深度以基础币计，
+relativeSpread/imbalance1pct 是比例，不是百分数。
+Java/Python 共用 [`orderbook-evidence.json`](src/test/resources/contracts/orderbook-evidence.json)；
+Python 保留来源元信息，Why 不将 available=false 的盘口加入证据图。滚动更新先部署消费者
+（Flink/API/Sidecar），再部署 collector，避免旧反序列化器拒绝新增字段。
+旧 Redis 消息缺少 eventTimeSource 时不会被补造为交易所时钟，需等待新快照替换或原 TTL 过期。
 - 反向：api-service 与 crypto-cognition 调 Python Sidecar 时统一走 **`/api/cognition/*`**（无版本号），
   例如 `/api/cognition/agent/chat`、`/api/cognition/why/analyze`、`/api/cognition/cep/compile`。
 

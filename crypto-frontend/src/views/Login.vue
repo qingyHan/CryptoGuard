@@ -72,7 +72,10 @@
       <section class="access-card" aria-labelledby="login-title">
         <p class="eyebrow">ACCESS TERMINAL</p>
         <h2 id="login-title" class="access-title">登录</h2>
-        <p class="access-subtitle">输入凭证以进入监控控制台</p>
+        <p v-if="route.query.reason === 'session-changed'" class="access-subtitle" role="status">
+          其他标签页的登录状态已变更，本页已清空旧会话。请重新登录。
+        </p>
+        <p v-else class="access-subtitle">输入凭证以进入监控控制台</p>
 
         <form class="login-form" novalidate @submit.prevent="submitLogin">
           <div class="field" :class="{ 'has-error': errors.username }">
@@ -168,7 +171,7 @@
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { reactive, ref, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { login, startDevelopmentDemoSession } from '@/api/auth'
@@ -176,6 +179,10 @@ import { login, startDevelopmentDemoSession } from '@/api/auth'
 const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+})
 const showPassword = ref(false)
 const showDemoAccess = import.meta.env.DEV
 const buildStamp = new Date().getFullYear()
@@ -222,6 +229,7 @@ const resolveRedirect = (value) => {
 }
 
 const submitLogin = async () => {
+  if (disposed) return
   const usernameValid = validateField('username')
   const passwordValid = validateField('password')
   if (!usernameValid || !passwordValid || loading.value) return
@@ -229,6 +237,7 @@ const submitLogin = async () => {
   loading.value = true
   try {
     const authData = await login(form.username, form.password)
+    if (disposed) return
     if (!authData?.accessToken) {
       ElMessage.error(authData?.message || '认证失败：后端未返回令牌')
       return
@@ -236,24 +245,26 @@ const submitLogin = async () => {
     ElMessage.success('认证成功，欢迎回来')
     await router.replace(resolveRedirect(route.query.redirect))
   } catch (error) {
+    if (disposed) return
     const detail = error.response?.data?.message || error.message || '网络连接异常'
     ElMessage.error('登录失败: ' + detail)
   } finally {
-    loading.value = false
+    if (!disposed) loading.value = false
   }
 }
 
 const enterDemo = async () => {
-  if (loading.value) return
+  if (disposed || loading.value) return
   loading.value = true
   try {
     startDevelopmentDemoSession()
     ElMessage.success('已进入本地演示模式')
     await router.replace(resolveRedirect(route.query.redirect))
   } catch (error) {
+    if (disposed) return
     ElMessage.error(error.message || '无法创建本地演示会话')
   } finally {
-    loading.value = false
+    if (!disposed) loading.value = false
   }
 }
 </script>

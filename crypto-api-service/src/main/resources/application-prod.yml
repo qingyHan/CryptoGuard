@@ -42,6 +42,9 @@ crypto:
   rate-limit:
     enabled: true
     fail-closed-on-redis-error: true
+  scheduler:
+    # 多实例生产环境不能在 Redis 故障时退回进程内锁，否则会并发执行同一个定时任务。
+    fallback-local-on-error: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_LOCAL_ON_ERROR:false}
   auth:
     refresh-cookie-secure: true
 

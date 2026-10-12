@@ -44,5 +44,11 @@ scrape_configs:
     static_configs:
       - targets:
           - 'flink-taskmanager:9249'
-          - 'flink-taskmanager-2:9249'
+    # 第二个实例属于可选 scale profile；未部署时不创建永久 DOWN 目标。
+    # 主实例仍固定抓取，避免服务消失时监控目标也消失。
+    dns_sd_configs:
+      - names: ['flink-taskmanager-2']
+        type: A
+        port: 9249
+        refresh_interval: 30s
     scrape_interval: 15s

@@ -257,7 +257,7 @@ public class RuntimeLineageService {
             }
         }
         for (String jobName : discoveredJobs) {
-            if (jobName.isBlank() || knownJobs.contains(jobName)) {
+            if (jobName.isBlank() || knownJobs.stream().anyMatch(known -> sameJob(known, jobName))) {
                 continue;
             }
             NodeDefinition definition = discoveredJobNode(jobName, context.requiredFlinkJobs().contains(jobName));
@@ -346,6 +346,15 @@ public class RuntimeLineageService {
 
     private String linkKey(String source, String target) {
         return source + "->" + target;
+    }
+
+    /**
+     * Flink 作业名可能带有描述性后缀（例如 DWD ETL Job — ODS→DWD Trade Normalization）。
+     * 只要已注册的规范名是实际作业名的前缀，就应视为同一节点，避免血缘图重复显示。
+     */
+    private boolean sameJob(String registeredName, String observedName) {
+        return registeredName.equals(observedName)
+                || observedName.startsWith(registeredName + " ");
     }
 
     private NodeRuntime evaluateNode(NodeDefinition definition, RuntimeContext context) {

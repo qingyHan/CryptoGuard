@@ -26,6 +26,23 @@ const navigate = async (to) => {
 }
 
 describe('router role metadata', () => {
+  it('assigns every main workspace to a task group without moving its URL', () => {
+    const mainRoutes = routes
+      .find((route) => route.name === 'Layout')
+      .children.filter((route) => route.meta.navigation !== 'footer')
+    expect(mainRoutes).toHaveLength(13)
+    expect([...new Set(mainRoutes.map((route) => route.meta.navigationGroup))]).toEqual([
+      '观察',
+      '调查',
+      '验证',
+      '数据与运行'
+    ])
+    expect(
+      mainRoutes.filter((route) => route.meta.navigationGroup === '观察').map((route) => route.path)
+    ).toEqual(['dashboard', 'market', 'arbitrage'])
+    expect(childRoute('settings').meta.navigation).toBe('footer')
+  })
+
   it('allows admin-only routes only for administrators', () => {
     const route = childRoute('symbol-management')
 
@@ -72,6 +89,17 @@ describe('router authentication guard', () => {
     requestAuth.ensureAccessToken.mockReset()
     requestAuth.getAccessToken.mockReset().mockReturnValue(null)
     requestAuth.getRefreshToken.mockReset().mockReturnValue('refresh-only-token')
+  })
+
+  it('does not silently restore a demo after another tab changes the session', async () => {
+    const next = await navigate({
+      path: '/login',
+      query: { reason: 'session-changed' },
+      meta: { public: true }
+    })
+    expect(authApi.restoreDevelopmentDemoSession).not.toHaveBeenCalled()
+    expect(requestAuth.ensureAccessToken).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledWith()
   })
 
   it('does not bounce from login when refresh-only renewal is unavailable', async () => {

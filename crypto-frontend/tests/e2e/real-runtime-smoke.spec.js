@@ -17,11 +17,11 @@ test.describe('真实最小运行链路', () => {
     await expect(page).toHaveURL(/\/dashboard$/)
     await expect(page.getByRole('heading', { name: '运行总览' })).toBeVisible()
 
-    await page.getByRole('menuitem', { name: /行情中心/ }).click()
+    await page.getByRole('link', { name: '行情中心', exact: true }).click()
     await expect(page).toHaveURL(/\/market$/)
     await expect(page.getByRole('heading', { name: '行情中心' })).toBeVisible()
 
-    await page.getByRole('menuitem', { name: /预警管理/ }).click()
+    await page.getByRole('link', { name: '预警管理', exact: true }).click()
     await expect(page).toHaveURL(/\/alerts$/)
     await expect(page.getByRole('heading', { name: '预警管理' })).toBeVisible()
   })

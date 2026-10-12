@@ -4,7 +4,7 @@ param(
     [string]$Symbols = $env:MODEL_TRAIN_SYMBOLS,
     [string]$Timeframe = $env:MODEL_TRAIN_TIMEFRAME,
     [int]$LookbackDays = 30,
-    [int]$HorizonMinutes = 15,
+    [int]$HorizonMinutes = 30,
     [int]$MinSamples = 1000,
     [string]$OutputDir = $env:MODEL_TRAIN_OUTPUT_DIR,
     [string]$ReportPath = "deploy/reports/model-training-latest.json",
@@ -46,6 +46,9 @@ if (-not $PSBoundParameters.ContainsKey("HorizonMinutes") -and -not [string]::Is
 }
 if (-not $PSBoundParameters.ContainsKey("MinSamples") -and -not [string]::IsNullOrWhiteSpace($env:MODEL_TRAIN_MIN_SAMPLES)) {
     $MinSamples = [int]$env:MODEL_TRAIN_MIN_SAMPLES
+}
+if ($HorizonMinutes -ne 30) {
+    throw "The initial signal model contract requires a 30-minute horizon. Use -HorizonMinutes 30."
 }
 
 if ($BootstrapOnly) {

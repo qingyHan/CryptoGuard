@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { shallowMount } from '@vue/test-utils'
 import DynamicViewRenderer from './DynamicViewRenderer.vue'
+import ProvenanceBadge from '@/components/ProvenanceBadge.vue'
 
 const Passthrough = {
   props: ['type', 'effect'],
@@ -12,7 +13,7 @@ const stubs = {
   'el-scrollbar': { template: '<div><slot /></div>' },
   'el-icon': { template: '<i><slot /></i>' },
   Right: { template: '<span />' },
-  'v-chart': { template: '<div class="chart-stub" />' }
+  VChart: { template: '<div class="chart-stub" />' }
 }
 
 const mountRenderer = (props) =>
@@ -23,10 +24,30 @@ const mountRenderer = (props) =>
       data: {},
       ...props
     },
-    global: { stubs }
+    global: { stubs: { ...stubs, ProvenanceBadge } }
   })
 
 describe('DynamicViewRenderer', () => {
+  it.each([
+    [{ klines: [] }, '暂无 K 线样本'],
+    [{ klines: [{}] }, '暂不绘图']
+  ])('does not draw empty or invalid K line evidence', (data, explanation) => {
+    const wrapper = mountRenderer({ type: 'KLINE_TREND', data })
+    expect(wrapper.find('[role="status"]').text()).toContain(explanation)
+    expect(wrapper.find('[role="img"]').exists()).toBe(false)
+    expect(wrapper.find('.kline-summary').exists()).toBe(false)
+  })
+
+  it('discloses unknown volume without hiding valid price evidence', () => {
+    const wrapper = mountRenderer({
+      type: 'KLINE_TREND',
+      data: {
+        klines: [{ openTime: 1781740800000, open: 100, high: 110, low: 95, close: 105 }]
+      }
+    })
+    expect(wrapper.find('[role="status"]').text()).toContain('1 条 K 线成交量未知')
+    expect(wrapper.find('[role="img"]').exists(), wrapper.html()).toBe(true)
+  })
   it('renders registered view metadata from the registry', () => {
     const wrapper = mountRenderer({
       type: 'ORDERBOOK_SNAPSHOT',
@@ -53,5 +74,15 @@ describe('DynamicViewRenderer', () => {
     expect(wrapper.find('.stub-tag').attributes('data-type')).toBe('info')
     expect(wrapper.find('.json-code').text()).toContain('"alpha": 1')
     expect(wrapper.find('.json-code').text()).toContain('"beta": true')
+  })
+
+  it('labels synthetic orderbook data instead of presenting it as live depth', () => {
+    const wrapper = mountRenderer({
+      type: 'ORDERBOOK_SNAPSHOT',
+      data: { synthetic: true, bids: [[100, 2]], asks: [[102, 3]] }
+    })
+
+    expect(wrapper.find('.provenance-badge').text()).toContain('SYNTHETIC')
+    expect(wrapper.find('.synthetic-warning').text()).toContain('合成数据')
   })
 })

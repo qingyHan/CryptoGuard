@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from tools.model.train_signal_model import TrainingDataset, normalize_features, split_dataset
+from tools.model.train_signal_model import (
+    TrainingDataset,
+    normalize_features,
+    split_dataset,
+    validate_clickhouse_base_url,
+)
 from tools.model.verify_signal_model import check_manifest
 
 
@@ -59,3 +64,20 @@ def test_manifest_rejects_machine_specific_artifact_path(tmp_path):
     )
     errors = check_manifest(tmp_path, strict=True)
     assert any("not portable" in error for error in errors)
+
+
+def test_clickhouse_url_requires_allowlisted_http_endpoint(monkeypatch):
+    assert validate_clickhouse_base_url("HTTP://localhost:8123/") == "http://localhost:8123"
+
+    with pytest.raises(ValueError, match="http or https"):
+        validate_clickhouse_base_url("file:///etc/passwd")
+    with pytest.raises(ValueError, match="embedded credentials"):
+        validate_clickhouse_base_url("http://user:pass@localhost:8123")
+    with pytest.raises(ValueError, match="not allowlisted"):
+        validate_clickhouse_base_url("https://metadata.google.internal")
+
+    monkeypatch.setenv("MODEL_TRAIN_ALLOWED_HOSTS", "warehouse.example.com")
+    assert (
+        validate_clickhouse_base_url("https://warehouse.example.com:8443/")
+        == "https://warehouse.example.com:8443"
+    )

@@ -1,5 +1,10 @@
 <template>
-  <div class="message-wrapper" :class="message.sender === 'user' ? 'is-user' : 'is-agent'">
+  <div
+    class="message-wrapper"
+    :class="message.sender === 'user' ? 'is-user' : 'is-agent'"
+    role="article"
+    :aria-label="message.sender === 'user' ? '用户消息' : '研判回答'"
+  >
     <div class="message-avatar">
       <el-icon v-if="message.sender === 'user'"><User /></el-icon>
       <el-icon v-else><Cpu /></el-icon>
@@ -11,13 +16,16 @@
         :steps="message.steps"
         :is-template-fallback="message.isTemplateFallback"
         :fallback-reason="message.fallbackReason"
-        :grounded="inferredGrounded"
-        :evidence-count="inferredEvidenceCount"
-        :data-missing-reason="inferredDataMissingReason"
+        :grounded="reportedGrounded"
+        :evidence-count="reportedEvidenceCount"
+        :data-missing-reason="reportedDataMissingReason"
       />
 
       <div class="message-bubble">
         <div class="message-content" v-html="renderMarkdown(message.content)"></div>
+        <p v-if="message.truncated" role="status" class="message-content">
+          本次流式结果未完整展示，部分步骤或图表已省略。请从历史会话重新读取完整记录；这不表示没有证据。
+        </p>
 
         <div
           v-if="message.viewSpec && hasValidViewSpec(message.viewSpec)"
@@ -77,57 +85,36 @@ const props = defineProps({
 
 const emit = defineEmits(['feedback'])
 
-const PROJECT_EVIDENCE_ACTIONS = new Set([
-  'query_kline',
-  'query_alerts',
-  'query_arbitrage_events',
-  'query_ops_runtime',
-  'query_dq_suspect_events',
-  'query_funding_rate',
-  'query_orderbook_snapshot',
-  'fetch_onchain_near',
-  'recall_similar_cases',
-  'build_evidence_graph',
-  'get_model_prediction',
-  'compute_feature_snapshot'
-])
-
 const isAgentMessage = computed(() => props.message?.sender === 'agent')
 
 const emitFeedback = (feedback) => {
   emit('feedback', {
     message: props.message,
     feedback,
-    grounded: inferredGrounded.value,
-    evidenceCount: inferredEvidenceCount.value,
-    dataMissingReason: inferredDataMissingReason.value
+    grounded: reportedGrounded.value,
+    evidenceCount: reportedEvidenceCount.value,
+    dataMissingReason: reportedDataMissingReason.value
   })
 }
 
-const inferredEvidenceCount = computed(() => {
+const reportedEvidenceCount = computed(() => {
   if (Number.isFinite(props.message.evidenceCount)) {
     return props.message.evidenceCount
   }
-  return (props.message.steps || []).filter((step) => {
-    if (!PROJECT_EVIDENCE_ACTIONS.has(step.action)) return false
-    const observation = step.observation || ''
-    return !String(observation).includes('"error"')
-  }).length
+  // 工具执行不等于证据通过资格校验，旧消息缺失摘要时保留未知。
+  return null
 })
 
-const inferredGrounded = computed(() => {
+const reportedGrounded = computed(() => {
   if (typeof props.message.grounded === 'boolean') {
     return props.message.grounded
   }
-  return inferredEvidenceCount.value > 0
+  return null
 })
 
-const inferredDataMissingReason = computed(() => {
+const reportedDataMissingReason = computed(() => {
   if (props.message.dataMissingReason) {
     return props.message.dataMissingReason
-  }
-  if (!inferredGrounded.value && props.message.isTemplateFallback) {
-    return props.message.fallbackReason || 'missing_project_evidence'
   }
   return null
 })
@@ -185,7 +172,6 @@ const formatTimeOnly = (timestamp) => {
     align-items: center;
     color: var(--color-text-tertiary);
     flex-shrink: 0;
-    height: fit-content;
   }
 
   &.is-user {
@@ -207,6 +193,8 @@ const formatTimeOnly = (timestamp) => {
 
   &.is-agent {
     align-self: flex-start;
+    width: 100%;
+    max-width: 960px;
 
     .message-avatar {
       background: var(--color-cognition-bg);
@@ -223,6 +211,7 @@ const formatTimeOnly = (timestamp) => {
 }
 
 .message-bubble-wrapper {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -247,12 +236,16 @@ const formatTimeOnly = (timestamp) => {
 
 .feedback-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   align-self: flex-start;
 }
 
 .feedback-action {
+  flex: 0 0 auto;
+  min-height: 44px;
+  white-space: nowrap;
   border: 1px solid color-mix(in srgb, var(--color-success) 30%, var(--color-border-base));
   background: var(--color-success-bg);
   color: var(--color-success);
@@ -434,5 +427,19 @@ const formatTimeOnly = (timestamp) => {
 
 .font-mono {
   font-family: var(--font-mono);
+}
+
+/* 使用消息容器而非浏览器宽度，停靠栏与手机共享同一紧凑规则。 */
+@container chat-messages (max-width: 600px) {
+  .message-wrapper {
+    max-width: 100%;
+    gap: 0;
+  }
+  .message-wrapper .message-avatar {
+    display: none;
+  }
+  .message-bubble {
+    padding: var(--space-2);
+  }
 }
 </style>

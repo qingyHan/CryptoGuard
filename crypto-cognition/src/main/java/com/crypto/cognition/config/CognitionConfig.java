@@ -4,6 +4,11 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
 /**
  * 认知模块核心 Spring Bean 装配配置类。
  * <p>
@@ -14,6 +19,28 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 @EnableConfigurationProperties(CognitionProperties.class)
 public class CognitionConfig {
+
+    /**
+     * 认知侧异步落库共享执行器。队列有界，避免反馈、决策日志和运维诊断
+     * 在数据库抖动时无限创建线程或堆积任务。
+     */
+    @Bean(name = "cognitionAsyncExecutor", destroyMethod = "shutdown")
+    public ExecutorService cognitionAsyncExecutor() {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                2,
+                4,
+                60L,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(256),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "cognition-async-writer");
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
 
     /**
      * 注册 PostgreSQL 数据源，供 pgvector 向量检索案例库使用。

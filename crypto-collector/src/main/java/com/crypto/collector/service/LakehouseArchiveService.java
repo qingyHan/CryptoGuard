@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -97,14 +98,21 @@ public class LakehouseArchiveService {
         }
     }
 
+    /**
+     * 同步落盘关键故障信封。该方法不依赖常规 lakehouse 开关，供 Kafka 主通道失败时
+     * 在尝试远端 DLQ 之前建立本地持久化屏障。
+     */
+    public void persistDurableRecovery(String reason, Long eventTimeMs, Object payload) throws Exception {
+        LakehouseDlqWriter.appendDurable(properties, "collector", reason, eventTimeMs, payload);
+    }
+
     private void runLoop() {
         while (running || (queue != null && !queue.isEmpty())) {
             ArchiveRecord record = null;
             try {
                 record = queue.poll(1, TimeUnit.SECONDS);
                 if (record == null) {
-                    flushIfNeeded(true);
-                    continue;
+                continue;
                 }
                 String date = formatDate(record.eventTimeMs());
                 String hour = formatHour(record.eventTimeMs());
@@ -112,7 +120,6 @@ public class LakehouseArchiveService {
                 Path dwdPath = buildPath(properties.getDwdPath(), date, hour);
                 writeLine(odsWriter, odsPath, record.rawJson());
                 writeLine(dwdWriter, dwdPath, record.dwdJson());
-                flushIfNeeded(false);
             } catch (InterruptedException e) {
                 if (running) {
                     log.warn("Lakehouse archive worker interrupted unexpectedly");
@@ -141,18 +148,10 @@ public class LakehouseArchiveService {
         }
         state.writer.write(line);
         state.writer.newLine();
-        state.pending++;
-    }
-
-    private void flushIfNeeded(boolean idle) {
-        long now = System.currentTimeMillis();
-        long interval = properties.getFlushIntervalMs();
-        if (odsWriter.shouldFlush(now, interval, idle)) {
-            odsWriter.flush();
-        }
-        if (dwdWriter.shouldFlush(now, interval, idle)) {
-            dwdWriter.flush();
-        }
+        // 只有当前行完成 flush 才视为已归档。若未刷新的记录只存在 BufferedWriter 中，
+        // WriterState 又只保存计数而不保存载荷，flush/close 异常后便无法恢复。
+        // 归档是恢复边界，因此在此承担少量刷盘缓冲成本，写入或刷新失败时由调用方恢复该记录。
+        state.writer.flush();
     }
 
     private void closeWriters() {
@@ -191,6 +190,7 @@ public class LakehouseArchiveService {
             activeWorker = worker;
         }
         if (activeWorker == null) {
+            LakehouseDlqWriter.close(properties, "jsonl", properties.getShutdownTimeoutMs());
             return;
         }
         // 不打断写线程：Windows NIO/Parquet 在通道写入期间响应 interrupt 会产生残缺文件。
@@ -205,6 +205,7 @@ public class LakehouseArchiveService {
             log.error("Lakehouse archive shutdown timed out with {} queued records",
                     queue == null ? 0 : queue.size());
         }
+        LakehouseDlqWriter.close(properties, "jsonl", properties.getShutdownTimeoutMs());
     }
 
     boolean isWorkerAlive() {
@@ -219,11 +220,15 @@ public class LakehouseArchiveService {
 
     private void recover(ArchiveRecord record, String reason) {
         try {
-            LakehouseDlqWriter.append(properties, "jsonl", reason, record.eventTimeMs(), Map.of(
-                    "raw", record.rawJson(),
-                    "dwd", record.dwdJson()));
+            // HashMap/LinkedHashMap 允许 dwdJson 为 null；Map.of 会在恢复路径中
+            // 先抛 NPE，导致原始记录无法进入 DLQ，掩盖真正的序列化故障。
+            Map<String, Object> recoveryPayload = new LinkedHashMap<>(2);
+            recoveryPayload.put("raw", record.rawJson());
+            recoveryPayload.put("dwd", record.dwdJson());
+            LakehouseDlqWriter.append(properties, "jsonl", reason,
+                    record.eventTimeMs(), recoveryPayload);
             increment(recoveryRecordsCounter);
-            log.warn("Lakehouse archive record persisted to recovery queue: reason={}", reason);
+            log.warn("Lakehouse 归档记录已写入本地恢复日志：reason={}", reason);
         } catch (Exception recoveryError) {
             increment(droppedRecordsCounter);
             log.error("Lakehouse archive recovery write failed; record was lost: reason={}",
@@ -234,34 +239,6 @@ public class LakehouseArchiveService {
     private static class WriterState {
         private BufferedWriter writer;
         private Path currentPath;
-        private int pending = 0;
-        private long lastFlush = System.currentTimeMillis();
-
-        boolean shouldFlush(long now, long intervalMs, boolean idle) {
-            if (writer == null) {
-                return false;
-            }
-            if (pending >= 200) {
-                return true;
-            }
-            if (idle && pending > 0 && (now - lastFlush) >= intervalMs) {
-                return true;
-            }
-            return pending > 0 && (now - lastFlush) >= intervalMs;
-        }
-
-        void flush() {
-            try {
-                if (writer != null) {
-                    writer.flush();
-                }
-                pending = 0;
-                lastFlush = System.currentTimeMillis();
-            } catch (java.io.IOException e) {
-                log.error("Lakehouse flush失败, 可能丢失{}条数据: {}", pending, e.getMessage());
-            }
-        }
-
         void close() {
             try {
                 if (writer != null) {
@@ -273,7 +250,6 @@ public class LakehouseArchiveService {
             } finally {
                 writer = null;
                 currentPath = null;
-                pending = 0;
             }
         }
     }

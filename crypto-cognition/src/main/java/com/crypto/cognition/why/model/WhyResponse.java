@@ -34,6 +34,11 @@ public class WhyResponse {
     /** 本次追因相关的证据图节点快照，供前端渲染节点及迷你图表 */
     private List<EvidenceNode> nodes;
 
+    /** Java 收集器拥有的查询状态，不代表来源质量或结论支持程度。 */
+    @JsonProperty("collection_status")
+    @JsonAlias("collectionStatus")
+    private java.util.Map<String, String> collectionStatus;
+
     /** 实际生成结果的模型标识；确定性降级时为固定模板标识。 */
     private String model;
 

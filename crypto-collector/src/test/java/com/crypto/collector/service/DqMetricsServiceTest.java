@@ -61,4 +61,5 @@ class DqMetricsServiceTest {
         verify(valueOperations).set("monitor:dq:outlier_rate", "0.200000");
         verify(valueOperations).set("monitor:dq:missing_rate", "0.333333");
     }
+
 }

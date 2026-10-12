@@ -22,6 +22,7 @@ import java.time.LocalDateTime;
 public class DqRejectedTradeClickHouseSink implements Sink<DqRejectedTradeEvent> {
 
     private static final long serialVersionUID = 1L;
+    private static final long FLUSH_INTERVAL_MS = 1_000L;
     private static final long MAX_UINT32 = 0xFFFF_FFFFL;
     private static final BigDecimal MAX_DECIMAL_18_8 = new BigDecimal("9999999999.99999999");
     private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("999999999999.99999999");
@@ -36,13 +37,14 @@ public class DqRejectedTradeClickHouseSink implements Sink<DqRejectedTradeEvent>
 
     @Override
     public SinkWriter<DqRejectedTradeEvent> createWriter(WriterInitContext context) throws IOException {
-        return new DqRejectedTradeSinkWriter(clickhouseUrl, password);
+        return new DqRejectedTradeSinkWriter(clickhouseUrl, password, context.getProcessingTimeService());
     }
 
     private static class DqRejectedTradeSinkWriter extends AbstractClickHouseSinkWriter<DqRejectedTradeEvent> {
 
-        DqRejectedTradeSinkWriter(String clickhouseUrl, String password) {
-            super(clickhouseUrl, password);
+        DqRejectedTradeSinkWriter(String clickhouseUrl, String password,
+                org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService) {
+            super(clickhouseUrl, password, DEFAULT_BATCH_SIZE, processingTimeService, FLUSH_INTERVAL_MS);
         }
 
         @Override

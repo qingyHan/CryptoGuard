@@ -239,7 +239,8 @@ public class ReplayValidationTool {
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         String type = rs.getString(1);
-                        LocalDateTime triggerTime = rs.getTimestamp(2).toLocalDateTime();
+                        LocalDateTime triggerTime = com.crypto.common.utils.DateTimeUtil
+                                .dateToUtcDateTime(rs.getTimestamp(2));
                         BigDecimal currentPrice = rs.getBigDecimal(3);
                         total++;
                         if (isConfirmed(clickhouse, symbol, type, triggerTime, currentPrice,

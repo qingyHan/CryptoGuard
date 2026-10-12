@@ -51,6 +51,11 @@ public final class FlinkCheckpointUtils {
         long timeoutMs = params.getLong("checkpoint.timeout", DEFAULT_TIMEOUT_MS);
         long minPauseMs = params.getLong("checkpoint.min-pause", DEFAULT_MIN_PAUSE_MS);
         int maxConcurrent = params.getInt("checkpoint.max-concurrent", DEFAULT_MAX_CONCURRENT);
+        if (intervalMs <= 0L || timeoutMs <= 0L || minPauseMs < 0L || maxConcurrent <= 0) {
+            throw new IllegalArgumentException(
+                    "checkpoint.interval/timeout must be positive, checkpoint.min-pause must be non-negative, "
+                            + "checkpoint.max-concurrent must be positive");
+        }
 
         // 启用 Checkpoint 并指定 EXACTLY_ONCE 语义
         env.enableCheckpointing(intervalMs, CheckpointingMode.EXACTLY_ONCE);
@@ -93,7 +98,7 @@ public final class FlinkCheckpointUtils {
      *
      * <ul>
      *   <li>{@code "earliest"} — 从最早可用偏移量消费</li>
-     *   <li>其他任意值（含 {@code "latest"}）— 从最新偏移量消费</li>
+     *   <li>{@code "latest"} — 从最新偏移量消费</li>
      * </ul>
      *
      * <p>原来各 Flink Job 中各自维护了逐字相同的私有方法，提取至此统一管理，
@@ -104,8 +109,12 @@ public final class FlinkCheckpointUtils {
      */
     public static org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer
             resolveOffsetsInitializer(String mode) {
-        return "earliest".equalsIgnoreCase(mode)
-                ? org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer.earliest()
-                : org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer.latest();
+        if (mode == null || mode.isBlank() || "latest".equalsIgnoreCase(mode)) {
+            return org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer.latest();
+        }
+        if ("earliest".equalsIgnoreCase(mode)) {
+            return org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer.earliest();
+        }
+        throw new IllegalArgumentException("kafka.starting.offsets must be either earliest or latest");
     }
 }

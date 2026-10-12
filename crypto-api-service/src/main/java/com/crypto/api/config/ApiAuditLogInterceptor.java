@@ -49,7 +49,9 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
             Long start = (Long) request.getAttribute(ATTR_START);
             long duration = start == null ? 0L : System.currentTimeMillis() - start;
             String requestId = request.getHeader("X-Request-Id");
-            if (requestId == null || requestId.isBlank()) {
+            if (requestId == null || requestId.isBlank()
+                    || requestId.length() > 64
+                    || !requestId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")) {
                 requestId = UUID.randomUUID().toString().replace("-", "");
             }
             boolean deprecatedHit = Boolean.TRUE.equals(request.getAttribute(DeprecatedApiInterceptor.ATTR_DEPRECATED_HIT));
@@ -57,7 +59,7 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
             String resourceDomain = stringAttribute(request, DeprecatedApiInterceptor.ATTR_RESOURCE_DOMAIN);
 
             ApiAuditLog logRecord = ApiAuditLog.builder()
-                    .tenantId(CurrentUserContext.tenantIdOrDefault())
+                    .tenantId(CurrentUserContext.get() == null ? null : CurrentUserContext.get().getTenantId())
                     .userId(CurrentUserContext.userIdOrNull())
                     .endpoint(uri)
                     .method(request.getMethod())

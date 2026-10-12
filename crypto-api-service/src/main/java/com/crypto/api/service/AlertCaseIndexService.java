@@ -86,6 +86,7 @@ public class AlertCaseIndexService {
                 .triggerTime(alert.getTriggerTime())
                 .message(alert.getMessage())
                 .payloadJson(payloadJson)
+                .provenance(com.crypto.cognition.evidence.model.DataProvenance.DERIVED)
                 .build();
     }
 }

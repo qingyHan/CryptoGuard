@@ -29,17 +29,23 @@
       <div class="input-actions">
         <span class="tips font-mono">Enter 发送 · Shift+Enter 换行</span>
         <el-button
-          v-if="loading"
+          v-if="loading && canStop"
           type="danger"
           plain
           :icon="VideoPause"
           class="send-btn"
           @click="$emit('stop')"
         >
-          中止生成
+          停止接收
         </el-button>
-        <el-button v-else type="primary" @click="$emit('send')" class="send-btn">
-          发送指令
+        <el-button
+          v-else
+          type="primary"
+          :disabled="loading"
+          @click="$emit('send')"
+          class="send-btn"
+        >
+          {{ loading ? '加载历史中' : '发送指令' }}
         </el-button>
       </div>
     </div>
@@ -56,6 +62,10 @@ const props = defineProps({
     default: ''
   },
   loading: {
+    type: Boolean,
+    default: false
+  },
+  canStop: {
     type: Boolean,
     default: false
   },

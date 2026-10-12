@@ -105,6 +105,27 @@ async def test_primary_fail_secondary_success(fresh_gateway):
 
 
 @pytest.mark.asyncio
+async def test_secondary_only_success_is_not_a_primary_failure(fresh_gateway):
+    """显式选择备用模型不是降级，不能制造主模型失败的审计与页面状态。"""
+    primary = MagicMock()
+    primary.complete = AsyncMock()
+    secondary = MagicMock()
+    secondary.complete = AsyncMock(return_value=_resp(text="selected-secondary"))
+    fresh_gateway._primary = primary
+    fresh_gateway._secondary = secondary
+    req = _req()
+    req.fallback_strategy = FallbackStrategy.SECONDARY_ONLY
+
+    result = await fresh_gateway.complete(req)
+
+    primary.complete.assert_not_called()
+    secondary.complete.assert_awaited_once()
+    assert result.fallback_used is False
+    assert result.fallback_reason is None
+    fresh_gateway._logger.record.assert_awaited_once_with(result)
+
+
+@pytest.mark.asyncio
 async def test_all_llm_fail_template_fallback(fresh_gateway):
     """主+次全失败 → 走 template_fallback"""
     primary = MagicMock()

@@ -83,6 +83,22 @@ class KpiEventServiceTest {
     }
 
     @Test
+    void recordClientEventShouldRemoveServerResultFields() {
+        JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
+        KpiEventService service = newService(clickHouseJdbcTemplate, new SimpleMeterRegistry());
+
+        service.recordClientEvent(
+                "paper_trading_signal", "alert-1", "BTC-USDT", 100L, 1_787_000_000_010L,
+                "{\"resultTotalReturnPct\":99,\"signal\":\"BUY\",\"view\":\"opened\"}"
+        );
+
+        verify(clickHouseJdbcTemplate).update(
+                anyString(), eq("paper_trading_signal"), eq("alert-1"), eq("BTC-USDT"),
+                eq(100L), eq(1_787_000_000_010L),
+                eq("{\"view\":\"opened\",\"source\":\"CLIENT_INTERACTION\"}"));
+    }
+
+    @Test
     void recordEventShouldPersistEmptyJsonObjectWhenExtraIsNull() {
         JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         KpiEventService service = newService(clickHouseJdbcTemplate, new SimpleMeterRegistry());

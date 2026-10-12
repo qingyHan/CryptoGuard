@@ -4,6 +4,7 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.DepthEvent;
 import com.crypto.common.entity.OrderBookLevel;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -99,5 +100,26 @@ class DepthEventProcessorTest {
 
         verify(valueOps).set(any(), any(), anyLong(), any());
         verify(kafkaTemplate, never()).send(any(), any(), any());
+    }
+
+    @Test
+    void exchangeLagDoesNotRecordReceivedOrUnknownClockAsZero() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        try {
+            processor.setMeterRegistry(registry);
+            DepthEvent event = sample();
+            processor.process(event);
+            event.setEventTimeSource("RECEIVED");
+            event.setEventTime(event.getIngestTime());
+            processor.process(event);
+            assertThat(registry.get("collector.depth.event.time.lag.ms").summary().count()).isZero();
+            event.setEventTimeSource("EXCHANGE");
+            event.setEventTime(event.getIngestTime() - 50);
+            processor.process(event);
+            assertThat(registry.get("collector.depth.event.time.lag.ms").summary().count()).isEqualTo(1);
+            assertThat(registry.get("collector.depth.event.time.lag.ms").summary().max()).isEqualTo(50);
+        } finally {
+            registry.close();
+        }
     }
 }

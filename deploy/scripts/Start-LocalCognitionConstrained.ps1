@@ -45,14 +45,8 @@ if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyCon
     throw "TCP port $Port is already in use."
 }
 
-# 认知侧车只需要 PostgreSQL 保存会话账本；Redis 和 ClickHouse 保留用于缓存与读取，
-# Java、Kafka、MySQL、Flink 以及 Docker 前端在此受限阶段保持停止。
-$mutuallyExclusive = @(
-    "crypto-cognition-py", "crypto-api", "crypto-frontend", "crypto-collector",
-    "crypto-kafka", "crypto-mysql", "crypto-flink-jobmanager",
-    "crypto-flink-taskmanager", "crypto-flink-taskmanager-2",
-    "crypto-prometheus", "crypto-grafana"
-)
+# 仅停止重复的 Python 实例，保留 Java 和真实数据依赖供工具回调。
+$mutuallyExclusive = @("crypto-cognition-py")
 $running = @(docker ps --format "{{.Names}}")
 $toStop = @($mutuallyExclusive | Where-Object { $running -contains $_ })
 if ($toStop.Count -gt 0) { docker stop $toStop | Out-Null }
@@ -73,6 +67,9 @@ Get-Content -LiteralPath $envPath | ForEach-Object {
     }
     $values[$parts[0].Trim()] = $value
 }
+if (-not $values.ContainsKey("POSTGRES_PASSWORD") -or [string]::IsNullOrWhiteSpace($values["POSTGRES_PASSWORD"])) {
+    throw "POSTGRES_PASSWORD must be set in $envPath before starting the local cognition sidecar."
+}
 
 $python = Join-Path $repoRoot ".venv\cognition-win\Scripts\python.exe"
 if (-not (Test-Path -LiteralPath $python)) {
@@ -90,7 +87,7 @@ $env:PG_HOST = "127.0.0.1"
 $env:PG_PORT = "15432"
 $env:PG_DATABASE = "crypto_analysis"
 $env:PG_USER = "postgres"
-$env:PG_PASSWORD = if ($values.ContainsKey("POSTGRES_PASSWORD")) { $values["POSTGRES_PASSWORD"] } else { "" }
+$env:PG_PASSWORD = $values["POSTGRES_PASSWORD"]
 $env:PG_SSLMODE = "disable"
 $env:PG_POOL_MIN = "1"
 $env:PG_POOL_MAX = "2"
@@ -107,8 +104,11 @@ $env:JAVA_API_BASE_URL = "http://127.0.0.1:18080"
 $env:JAVA_API_INTERNAL_TOKEN = if ($values.ContainsKey("JAVA_API_INTERNAL_TOKEN")) { $values["JAVA_API_INTERNAL_TOKEN"] } else { "local-java-disabled" }
 $env:COGNITION_PY_INTERNAL_TOKEN = if ($values.ContainsKey("COGNITION_PY_INTERNAL_TOKEN")) { $values["COGNITION_PY_INTERNAL_TOKEN"] } else { "local-cognition-token" }
 $env:COGNITION_PY_INTERNAL_TOKEN_ROTATION = ""
-# 受限本地模式不经过 Java 网关，不启用主体签名校验；生产部署必须显式注入该密钥。
-$env:COGNITION_PRINCIPAL_SIGNING_SECRET = ""
+# Java 网关和 Python 必须读取同一主体签名密钥。
+if (-not $values.ContainsKey("COGNITION_PRINCIPAL_SIGNING_SECRET") -or $values["COGNITION_PRINCIPAL_SIGNING_SECRET"].Length -lt 32) {
+    throw "COGNITION_PRINCIPAL_SIGNING_SECRET must contain at least 32 characters in .env."
+}
+$env:COGNITION_PRINCIPAL_SIGNING_SECRET = $values["COGNITION_PRINCIPAL_SIGNING_SECRET"]
 $env:COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION = ""
 $env:COGNITION_LOCAL_NO_LLM = "true"
 # Pydantic 设置会将仓库 .env 作为回退来源；显式清空所有 LLM 别名，确保受限阶段不会
@@ -138,5 +138,19 @@ $process = Start-Process -FilePath $python `
     -PassThru
 $process.Id | Set-Content -LiteralPath $pidPath
 @($stdout, $stderr) | Set-Content -LiteralPath $latestLogPath
+$startupDeadline = (Get-Date).AddSeconds(30)
+$healthy = $false
+while ((Get-Date) -lt $startupDeadline -and -not $process.HasExited) {
+    try {
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -NoProxy -TimeoutSec 2
+        if ($response.StatusCode -eq 200) { $healthy = $true; break }
+    } catch {
+        Start-Sleep -Milliseconds 500
+    }
+    $process.Refresh()
+}
+if (-not $healthy) {
+    throw "Cognition startup did not pass the health check. Inspect $stderr and restore dependencies from crypto-cognition-py/uv.lock."
+}
 Write-Host "Started current cognition sidecar as process $($process.Id) on port $Port."
 Write-Host "Logs: $stdout and $stderr"

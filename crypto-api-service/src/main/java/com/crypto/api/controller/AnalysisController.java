@@ -20,6 +20,10 @@ import java.util.Map;
 @Slf4j
 public class AnalysisController {
 
+    private static final int MAX_ANALYSIS_MINUTES = 10_080;
+    private static final int MAX_ANALYSIS_HOURS = 168;
+    private static final int MAX_CORRELATION_SYMBOLS = 20;
+
     private final AnalysisService analysisService;
 
     public AnalysisController(AnalysisService analysisService) {
@@ -82,6 +86,9 @@ public class AnalysisController {
             @PathVariable String symbol,
             @RequestParam(defaultValue = "30") int window) {
 
+        if (window < 1 || window > MAX_ANALYSIS_MINUTES) {
+            throw new IllegalArgumentException("window must be between 1 and " + MAX_ANALYSIS_MINUTES + " minutes");
+        }
         log.info("检测价格异常: symbol={}, window={}", symbol, window);
         Map<String, Object> anomalies = analysisService.detectAnomalies(symbol, window);
         return ApiResponse.success(anomalies);
@@ -103,6 +110,9 @@ public class AnalysisController {
             @PathVariable String symbol,
             @RequestParam(defaultValue = "24") int hours) {
 
+        if (hours < 1 || hours > MAX_ANALYSIS_HOURS) {
+            throw new IllegalArgumentException("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
+        }
         log.info("获取支撑/压力位: symbol={}, hours={}", symbol, hours);
         Map<String, Object> levels = analysisService.getSupportResistanceLevels(symbol, hours);
         return ApiResponse.success(levels);
@@ -161,6 +171,10 @@ public class AnalysisController {
             @RequestParam(required = false) String symbols) {
 
         log.info("获取市场概览分析: symbols={}", symbols);
+        if (symbols != null && Arrays.stream(symbols.split(","))
+                .map(String::trim).filter(s -> !s.isBlank()).distinct().count() > MAX_CORRELATION_SYMBOLS) {
+            throw new IllegalArgumentException("symbols must contain at most " + MAX_CORRELATION_SYMBOLS + " values");
+        }
         List<Map<String, Object>> overview = analysisService.getMarketOverview(symbols);
         return ApiResponse.success(overview);
     }
@@ -181,6 +195,9 @@ public class AnalysisController {
             @PathVariable String symbol,
             @RequestParam(defaultValue = "24") int hours) {
 
+        if (hours < 1 || hours > MAX_ANALYSIS_HOURS) {
+            throw new IllegalArgumentException("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
+        }
         log.info("获取波动率分析: symbol={}, hours={}", symbol, hours);
         Map<String, Object> volatility = analysisService.getVolatilityAnalysis(symbol, hours);
         return ApiResponse.success(volatility);
@@ -207,7 +224,14 @@ public class AnalysisController {
 
         // 如果提供了symbols参数（批量分析）
         if (symbols != null && !symbols.isEmpty()) {
-            List<String> symbolList = Arrays.asList(symbols.split(","));
+            List<String> symbolList = Arrays.stream(symbols.split(","))
+                    .map(String::trim).filter(s -> !s.isBlank()).distinct().toList();
+            if (symbolList.isEmpty() || symbolList.size() > MAX_CORRELATION_SYMBOLS) {
+                throw new IllegalArgumentException("symbols must contain 1-" + MAX_CORRELATION_SYMBOLS + " values");
+            }
+            if (hours < 1 || hours > MAX_ANALYSIS_HOURS) {
+                throw new IllegalArgumentException("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
+            }
             log.info("获取批量相关性分析: symbols={}, hours={}", symbols, hours);
             Map<String, Object> matrix = analysisService.getCorrelationMatrix(symbolList, hours);
             return ApiResponse.success(matrix);
@@ -216,6 +240,9 @@ public class AnalysisController {
         // 单个相关性分析
         if (symbol1 == null || symbol2 == null) {
             throw new IllegalArgumentException("请提供symbol1和symbol2参数，或提供symbols参数进行批量分析");
+        }
+        if (hours < 1 || hours > MAX_ANALYSIS_HOURS) {
+            throw new IllegalArgumentException("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
         }
 
         log.info("获取相关性分析: symbol1={}, symbol2={}, hours={}", symbol1, symbol2, hours);

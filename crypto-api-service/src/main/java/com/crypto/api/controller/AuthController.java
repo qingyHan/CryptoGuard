@@ -81,7 +81,12 @@ public class AuthController {
         String refreshToken = request != null && request.getRefreshToken() != null
                 && !request.getRefreshToken().isBlank()
                 ? request.getRefreshToken() : readRefreshCookie(httpRequest);
-        authService.logout(refreshToken);
+        String accessToken = extractBearerToken(httpRequest);
+        if (accessToken == null) {
+            authService.logout(refreshToken);
+        } else {
+            authService.logout(refreshToken, accessToken);
+        }
         clearRefreshCookie(httpResponse);
         return ApiResponse.success("logout success", null);
     }
@@ -130,5 +135,17 @@ public class AuthController {
             }
         }
         return null;
+    }
+
+    private String extractBearerToken(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        String authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            return null;
+        }
+        String token = authorization.substring("Bearer ".length()).trim();
+        return token.isEmpty() ? null : token;
     }
 }

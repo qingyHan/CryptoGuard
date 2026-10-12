@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 from urllib.parse import quote
@@ -24,6 +25,7 @@ from tenacity import (
 
 from crypto_cognition_sidecar import __version__
 from crypto_cognition_sidecar.config import get_settings
+from crypto_cognition_sidecar.integrations.java_api.context import get_principal_header
 
 logger = logging.getLogger(__name__)
 
@@ -60,17 +62,22 @@ class JavaApiClient:
         self._base_url = s.java_api.java_api_base_url.rstrip("/")
         self._token = s.java_api.java_api_internal_token
         self._client: httpx.AsyncClient | None = None
+        self._client_lock = asyncio.Lock()
 
     async def _ensure(self) -> httpx.AsyncClient:
         if self._client is None:
-            headers = {"X-Internal-Caller": f"crypto-cognition-py/{__version__}"}
-            if self._token:
-                headers["X-Internal-Token"] = self._token
-            self._client = httpx.AsyncClient(
-                base_url=self._base_url,
-                headers=headers,
-                timeout=httpx.Timeout(connect=2, read=15, write=5, pool=2),
-            )
+            async with self._client_lock:
+                if self._client is None:
+                    headers = {"X-Internal-Caller": f"crypto-cognition-py/{__version__}"}
+                    if self._token:
+                        headers["X-Internal-Token"] = self._token
+                    self._client = httpx.AsyncClient(
+                        base_url=self._base_url,
+                        headers=headers,
+                        timeout=httpx.Timeout(connect=2, read=15, write=5, pool=2),
+                        # 服务内回调不经过系统外网代理，避免 localhost/容器域名被转发。
+                        trust_env=False,
+                    )
         return self._client
 
     async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
@@ -84,7 +91,7 @@ class JavaApiClient:
         response: httpx.Response | None = None
         async for attempt in retryer:
             with attempt:
-                response = await client.get(path, params=params)
+                response = await client.get(path, params=params, headers=self._principal_headers())
         if response is None:
             raise JavaApiError(path, 0, "no response")
         if response.status_code >= 400:
@@ -102,12 +109,19 @@ class JavaApiClient:
         response: httpx.Response | None = None
         async for attempt in retryer:
             with attempt:
-                response = await client.post(path, json=json_body)
+                response = await client.post(
+                    path, json=json_body, headers=self._principal_headers()
+                )
         if response is None:
             raise JavaApiError(path, 0, "no response")
         if response.status_code >= 400:
             raise JavaApiError(path, response.status_code, response.text[:500])
         return self._decode_json(path, response)
+
+    @staticmethod
+    def _principal_headers() -> dict[str, str]:
+        value = get_principal_header()
+        return {"X-Cognition-Principal": value} if value else {}
 
     def _decode_json(self, path: str, response: httpx.Response) -> Any:
         try:
@@ -136,14 +150,14 @@ class JavaApiClient:
         start_ts: str | None = None,
         end_ts: str | None = None,
         limit: int = 200,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         params = {"symbol": symbol, "tf": timeframe, "limit": limit}
         if start_ts:
             params["start"] = start_ts
         if end_ts:
             params["end"] = end_ts
         data = await self._get("/api/internal/kline", params)
-        return data.get("klines", []) if isinstance(data, dict) else data
+        return data
 
     async def get_alerts(
         self,
@@ -151,7 +165,7 @@ class JavaApiClient:
         start_ts: str | None = None,
         end_ts: str | None = None,
         limit: int = 50,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         params: dict[str, Any] = {"limit": limit}
         if symbol:
             params["symbol"] = symbol
@@ -160,7 +174,7 @@ class JavaApiClient:
         if end_ts:
             params["end"] = end_ts
         data = await self._get("/api/internal/alerts", params)
-        return data.get("alerts", []) if isinstance(data, dict) else data
+        return data
 
     async def get_alert_by_id(self, alert_id: str) -> dict[str, Any] | None:
         try:
@@ -176,21 +190,21 @@ class JavaApiClient:
         symbol: str,
         start_ts: str | None = None,
         end_ts: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         params: dict[str, Any] = {"symbol": symbol}
         if start_ts:
             params["start"] = start_ts
         if end_ts:
             params["end"] = end_ts
         data = await self._get("/api/internal/arbitrage", params)
-        return data.get("events", []) if isinstance(data, dict) else data
+        return data
 
     async def get_onchain_events(
         self, symbol: str, ts: str, window_seconds: int = 300
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         params = {"symbol": symbol, "ts": ts, "windowSec": window_seconds}
         data = await self._get("/api/internal/onchain", params)
-        return data.get("events", []) if isinstance(data, dict) else data
+        return data
 
     async def get_model_prediction(self, symbol: str, ts: str) -> dict[str, Any] | None:
         try:
@@ -227,25 +241,19 @@ class JavaApiClient:
                 return None
             raise
 
-    async def recall_similar_cases(self, event_id: str, k: int = 5) -> list[dict[str, Any]]:
+    async def recall_similar_cases(self, event_id: str, k: int = 5) -> dict[str, Any]:
         data = await self._post("/api/internal/cases/recall", {"eventId": event_id, "k": k})
-        return data.get("cases", []) if isinstance(data, dict) else data
+        return data
 
     async def get_suspect_events(
         self, symbol: str, start_ts: str | None = None, end_ts: str | None = None
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         params: dict[str, Any] = {"symbol": symbol}
         if start_ts:
             params["start"] = start_ts
         if end_ts:
             params["end"] = end_ts
-        try:
-            data = await self._get("/api/internal/suspect", params)
-            return data.get("events", []) if isinstance(data, dict) else data
-        except JavaApiError as e:
-            if e.status == 404:
-                return []
-            raise
+        return await self._get("/api/internal/suspect", params)
 
     async def get_ops_runtime(self) -> dict[str, Any]:
         data = await self._get("/api/internal/ops/runtime")

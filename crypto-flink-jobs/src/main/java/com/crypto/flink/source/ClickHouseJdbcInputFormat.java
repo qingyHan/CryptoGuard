@@ -97,7 +97,7 @@ public class ClickHouseJdbcInputFormat extends RichInputFormat<Row, GenericInput
     }
 
     /**
-     * Maps the current JDBC row to a Flink {@link Row} with 10 fields:
+     * 将当前 JDBC 行映射为包含 11 个字段的 Flink {@link Row}：
      * <ol>
      *   <li>symbol (String)</li>
      *   <li>interval (String)</li>
@@ -124,7 +124,8 @@ public class ClickHouseJdbcInputFormat extends RichInputFormat<Row, GenericInput
                     resultSet.getBigDecimal(7),   // low
                     resultSet.getBigDecimal(8),   // close
                     resultSet.getBigDecimal(9),   // volume
-                    resultSet.getBigDecimal(10)   // quote_volume
+                    resultSet.getBigDecimal(10),  // quote_volume
+                    resultSet.getInt(11)          // 成交笔数
             );
             hasNext = resultSet.next();
             return row;
@@ -180,7 +181,8 @@ public class ClickHouseJdbcInputFormat extends RichInputFormat<Row, GenericInput
 
     public static final class Builder {
         private String url;
-        private String user = "default";
+        private String user = System.getProperty("clickhouse.user",
+                System.getenv().getOrDefault("CLICKHOUSE_USER", "default"));
         private String password = "";
         private String query;
         private int fetchSize = 5_000;

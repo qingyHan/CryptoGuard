@@ -48,6 +48,9 @@ public class EvidenceGraph {
     /** 图中所有边 */
     private final List<EvidenceEdge> edges = new ArrayList<>();
 
+    /** 每路查询的收集状态；RETURNED 只表示返回非空，不等于证据质量合格。 */
+    private final Map<String, String> collectionStatus = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** 图创建时间 */
     private final LocalDateTime createdAt;
 

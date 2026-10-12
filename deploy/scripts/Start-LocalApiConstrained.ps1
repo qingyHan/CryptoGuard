@@ -108,8 +108,12 @@ $env:REDIS_PORT = "17379"
 $env:KAFKA_BOOTSTRAP_SERVERS = "127.0.0.1:19092"
 $env:COGNITION_CASELIB_DATASOURCE_URL = "jdbc:postgresql://127.0.0.1:15432/crypto_analysis"
 $env:COGNITION_CASELIB_DATASOURCE_USERNAME = "postgres"
-$env:COGNITION_CASELIB_DATASOURCE_PASSWORD = ""
+if ([string]::IsNullOrWhiteSpace($env:POSTGRES_PASSWORD)) {
+    throw "POSTGRES_PASSWORD must be set in $envPath before starting the local API."
+}
+$env:COGNITION_CASELIB_DATASOURCE_PASSWORD = $env:POSTGRES_PASSWORD
 $env:COGNITION_PY_ENABLED = "false"
+$env:COGNITION_PRINCIPAL_SIGNING_SECRET = "local-dev-principal-signing-secret-0123456789abcd"
 $env:CRYPTO_MODEL_TRAINING_ENABLED = "false"
 $env:CORS_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
 $env:CRYPTO_MONITOR_FLINK_BASE_URL = "http://127.0.0.1:18081"

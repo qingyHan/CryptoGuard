@@ -1,6 +1,10 @@
-export const MARKET_REFRESH_INTERVAL_SYNC_MS = 180000
-export const MARKET_REFRESH_INTERVAL_FALLBACK_MS = 10000
+export const MARKET_REFRESH_INTERVAL_SYNC_MS = 15000
+export const MARKET_REFRESH_INTERVAL_FALLBACK_MS = 3000
 
+/**
+ * @param {{websocketConnected: boolean, subscribedSymbolsCount: number}} connection
+ * @returns {{mode: 'sync'|'fallback', intervalMs: number, label: string, reason: string}}
+ */
 export function resolveMarketRefreshPlan({ websocketConnected, subscribedSymbolsCount }) {
   const connected = Boolean(websocketConnected)
   const subscriptionCount = Number.isFinite(Number(subscribedSymbolsCount))

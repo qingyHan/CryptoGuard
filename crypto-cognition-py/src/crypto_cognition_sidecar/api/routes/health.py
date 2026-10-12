@@ -12,11 +12,17 @@ from fastapi import APIRouter, Request
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from crypto_cognition_sidecar.config import get_settings
-from crypto_cognition_sidecar.llm.configuration import llm_configured
+from crypto_cognition_sidecar.llm.configuration import configuration_snapshot, llm_configured
 from crypto_cognition_sidecar.models.inference import inspect_configured_artifact
 
 logger = logging.getLogger("crypto_cognition_sidecar.api.routes.health")
 router = APIRouter(tags=["health"])
+
+
+@router.get("/internal/configuration/llm")
+async def llm_configuration() -> dict:
+    """内部鉴权保护的配置存在性快照；外部访问仍需 Java 管理员鉴权。"""
+    return configuration_snapshot(get_settings())
 
 
 @router.get("/health")

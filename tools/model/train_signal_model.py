@@ -26,7 +26,7 @@ import pathlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 import numpy as np
@@ -168,6 +168,43 @@ def quote_clickhouse_string(value: str) -> str:
     return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
+def validate_clickhouse_base_url(base_url: str) -> str:
+    """在发起请求前校验训练操作者提供的 ClickHouse 地址。
+
+    训练脚本会处理数据库凭据，也可能被自动化任务调用。显式主机白名单可以避免
+    恶意或误配置的 ``--clickhouse-url`` 变成 SSRF 入口，同时通过
+    ``MODEL_TRAIN_ALLOWED_HOSTS`` 保留托管环境的扩展能力。
+    """
+    try:
+        parsed = urlsplit(str(base_url).strip())
+        hostname = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid ClickHouse URL") from exc
+    if parsed.scheme.lower() not in {"http", "https"} or not hostname:
+        raise ValueError("ClickHouse URL must use http or https and include a host")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("ClickHouse URL must not contain embedded credentials")
+    if parsed.query or parsed.fragment:
+        raise ValueError("ClickHouse URL must not contain query or fragment components")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("ClickHouse URL port must be between 1 and 65535")
+    configured_hosts = os.getenv(
+        "MODEL_TRAIN_ALLOWED_HOSTS", "localhost,127.0.0.1,::1,clickhouse"
+    )
+    allowed_hosts = {
+        item.strip().lower().strip("[]")
+        for item in configured_hosts.split(",")
+        if item.strip()
+    }
+    if hostname not in allowed_hosts:
+        raise ValueError(
+            f"ClickHouse URL host {hostname!r} is not allowlisted; "
+            "set MODEL_TRAIN_ALLOWED_HOSTS explicitly for managed endpoints"
+        )
+    return urlunsplit((parsed.scheme.lower(), parsed.netloc, parsed.path.rstrip("/"), "", ""))
+
+
 def clickhouse_query_json_each_row(
     base_url: str,
     database: str,
@@ -176,6 +213,7 @@ def clickhouse_query_json_each_row(
     password: str | None = None,
     timeout: int = 30,
 ) -> list[dict]:
+    base_url = validate_clickhouse_base_url(base_url)
     params = {"database": database, "default_format": "JSONEachRow"}
     if user:
         params["user"] = user

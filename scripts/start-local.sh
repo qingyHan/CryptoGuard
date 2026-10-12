@@ -5,9 +5,9 @@
 # 资源受限编排统一由 local-minimal-up.sh 实现，避免维护两套启动逻辑。
 #
 # 用法：
-#   ./scripts/start-local.sh
-#   FRONTEND_MODE=docker ./scripts/start-local.sh
-#   SKIP_MAVEN_BUILD=true ./scripts/start-local.sh
+#   bash scripts/start-local.sh
+#   FRONTEND_MODE=docker bash scripts/start-local.sh
+#   SKIP_MAVEN_BUILD=true bash scripts/start-local.sh
 
 set -euo pipefail
 

@@ -95,17 +95,19 @@ public class DataFlowMonitorService {
                             : Long.parseLong(consumerLag.toString()))
                     : 0L;
             long lastMessageTs = MonitoringUtils.toLong(lastMessageTime);
-            if (lastMessageTs <= 0L) {
-                lastMessageTs = System.currentTimeMillis();
-            }
-            long lastMessageAgeMs = Math.max(0L, System.currentTimeMillis() - lastMessageTs);
-            boolean stale = received > 0 && lastMessageAgeMs > KAFKA_MESSAGE_STALE_THRESHOLD_MS;
+            long observedAt = System.currentTimeMillis();
+            // 缺失或未来时间不能用读取时间代替，否则旧计数会被误判为新消息。
+            boolean validMessageTime = received > 0 && lastMessageTs > 0L && lastMessageTs <= observedAt;
+            Long lastMessageAgeMs = validMessageTime ? observedAt - lastMessageTs : null;
+            boolean stale = received > 0 && validMessageTime
+                    && lastMessageAgeMs > KAFKA_MESSAGE_STALE_THRESHOLD_MS;
             KafkaTopicMonitorService.TopicHealthSnapshot topicHealth = kafkaTopicMonitorService.evaluate();
 
             stats.put("messagesReceived", received);
             stats.put("messagesPerSecond", mps);
-            stats.put("lastMessageTime", lastMessageTs);
+            stats.put("lastMessageTime", validMessageTime ? lastMessageTs : null);
             stats.put("lastMessageAgeMs", lastMessageAgeMs);
+            stats.put("messageTimeStatus", validMessageTime ? "OBSERVED" : "UNKNOWN");
             stats.put("consumerLag", lag);
             stats.put("lag", lag); // 别名
             stats.put("topicStats", topicHealth.topics());
@@ -114,8 +116,10 @@ public class DataFlowMonitorService {
             stats.put("topicGateStatus", topicHealth.status());
             stats.put("topicGateReasons", topicHealth.reasons());
             if (received > 0) {
-                stats.put("status", stale ? "DEGRADED" : "RUNNING");
-                if (stale) {
+                stats.put("status", stale || !validMessageTime ? "DEGRADED" : "RUNNING");
+                if (!validMessageTime) {
+                    stats.put("statusReason", "message-time-unavailable");
+                } else if (stale) {
                     stats.put("statusReason", "stale-no-new-messages");
                 }
             } else {

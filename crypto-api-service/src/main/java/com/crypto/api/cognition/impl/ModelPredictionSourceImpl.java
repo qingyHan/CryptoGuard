@@ -2,16 +2,18 @@ package com.crypto.api.cognition.impl;
 
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.ModelPredictionSource;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -64,42 +66,43 @@ public class ModelPredictionSourceImpl implements ModelPredictionSource {
                 "FROM ads_model_signal_active_1m " +
                 "WHERE std_symbol = ? " +
                 "  AND ts <= toDateTime(?) " +
-                "ORDER BY ts DESC LIMIT 1";
+                "ORDER BY ts DESC, updated_at DESC LIMIT 1";
 
-        try {
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(
-                    sql,
-                    (rs, rowNum) -> {
-                        Map<String, Object> map = new HashMap<>();
-                        map.put("model_name", rs.getString("model_name"));
-                        map.put("signal", rs.getString("signal"));
-                        map.put("score", rs.getBigDecimal("score"));
-                        map.put("gate_status", rs.getString("gate_status"));
-                        map.put("gate_action", rs.getString("gate_action"));
-                        map.put("recommendation_status", rs.getString("recommendation_status"));
-                        map.put("model_version", rs.getString("model_version"));
-                        map.put("feature_version", rs.getString("feature_version"));
-                        map.put("ts", rs.getTimestamp("ts") != null ? rs.getTimestamp("ts").toLocalDateTime() : null);
-                        map.put("timeframe", rs.getString("timeframe"));
-                        return map;
-                    },
-                    symbol,
-                    timeStr
-            );
+        List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(
+                sql,
+                (rs, rowNum) -> {
+                    Map<String, Object> map = new LinkedHashMap<>();
+                    map.put("symbol", symbol);
+                    map.put("model_name", rs.getString("model_name"));
+                    map.put("signal", rs.getString("signal"));
+                    map.put("score", rs.getBigDecimal("score"));
+                    // 此历史读模型没有保存评分语义，不能按名称推断为概率或当前模型的方向分数。
+                    map.put("score_semantics", "UNKNOWN");
+                    map.put("gate_status", rs.getString("gate_status"));
+                    map.put("gate_action", rs.getString("gate_action"));
+                    map.put("recommendation_status", rs.getString("recommendation_status"));
+                    map.put("model_version", rs.getString("model_version"));
+                    map.put("feature_version", rs.getString("feature_version"));
+                    LocalDateTime observedAt = DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("ts"));
+                    map.put("ts", observedAt == null ? null : observedAt.toInstant(ZoneOffset.UTC).toString());
+                    map.put("timeframe", rs.getString("timeframe"));
+                    map.put("source", "ads_model_signal_active_1m");
+                    map.put("provenance", "DERIVED");
+                    return map;
+                },
+                symbol,
+                timeStr
+        );
 
-            if (rows.isEmpty()) {
-                log.info("未抓取到模型预测信号：交易对={}, 截止时间={}", symbol, timeStr);
-                return Collections.emptyMap();
-            }
-
-            Map<String, Object> result = rows.get(0);
-            log.info("成功抓取模型预测信号：交易对={}, ts={}, model_name={}, score={}",
-                    symbol, result.get("ts"), result.get("model_name"), result.get("score"));
-            return result;
-        } catch (Exception e) {
-            log.error("从 ClickHouse 抓取模型预测信号发生异常：symbol={}, error={}", symbol, e.getMessage(), e);
+        if (rows.isEmpty()) {
+            log.info("未抓取到模型预测信号：交易对={}, 截止时间={}", symbol, timeStr);
             return Collections.emptyMap();
         }
+
+        Map<String, Object> result = rows.get(0);
+        log.info("成功抓取模型预测信号：交易对={}, ts={}, model_name={}, score={}",
+                symbol, result.get("ts"), result.get("model_name"), result.get("score"));
+        return result;
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {

@@ -2,6 +2,7 @@ package com.crypto.collector.service;
 
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.constants.SourceConstants;
+import com.crypto.common.metrics.RollingLongPercentile;
 import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,44 +20,34 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 多源价格融合引擎（动态信任度增强版 3.2）
+ * 多源价格融合引擎。
  * <p>
- * 从 Redis 中读取各交易所的最新报价，通过加权中位数算法合成融合价格，
- * 并将结果写回 Redis，供下游消费。
- * </p>
- *
- * <h3>3.2 动态信任度加权升级</h3>
- * <p>
- * 融合价格计算公式由原来的纯静态权重升级为
+ * 从 Redis 读取各交易所报价，以加权中位数合成价格：
  * {@code effectiveWeight = staticBaseWeight × currentDq × rollingDq × deviationTrust}。
  * {@code rollingDq} 由 Flink {@code TrustScoreRollingJob} 以 1 分钟滑动窗口持续更新；
  * {@code deviationTrust} 来自跨源证伪短期热信号，无有效信号时为 1。
  * </p>
  * <p>
- * <strong>安全防线</strong>：
- * <ul>
- * <li>当某源综合信任因子不高于 0.2 时，物理将其权重降为 0</li>
- * <li>当 Redis 超时或连接异常时，秒级退回到默认静态权重硬防线</li>
- * </ul>
+ * 综合信任因子不高于阈值的来源不参与价格、覆盖率与质量统计。
+ * 滚动信任读取失败时仅该因子回退为 1，当前 DQ 与偏离惩罚仍参与计算；
+ * 这不代表原始报价读取失败时可以继续融合。
  * </p>
- *
-     * <h3>提取背景</h3>
- * 原位于 {@code DataCollectorService}，因职责单一且可独立测试，
- * 按 SRP 提取为独立 Spring Bean。
- *
+ * 结果写回 Redis 并交由 ClickHouse 写入器处理；快照生成时间与逐源事件时间分别保留。
  */
 @Slf4j
 @Service
 public class FusionPriceEngine {
 
     static final String PRICE_CHANNEL = "crypto:price";
-    /** 信任度极低阈值——低于此值的数据源将被物理阻断 (3.2 安全防线) */
+    /** 综合信任因子不高于此值的来源不参与融合。 */
     static final BigDecimal TRUST_BLOCK_THRESHOLD = new BigDecimal("0.2");
     /** 信任度缓存未命中或 Redis 故障时的默认信任因子 (静态权重退避防线) */
     static final BigDecimal TRUST_DEFAULT = BigDecimal.ONE;
 
     private static final Map<String, BigDecimal> SOURCE_BASE_WEIGHTS = SourceConstants.SOURCE_BASE_WEIGHTS;
     private static final BigDecimal DQ_FALLBACK_SCORE = new BigDecimal("0.70");
+    private static final String SOURCE_TO_FUSED_P95_KEY = "monitor:latency:source_to_fused:p95";
+    private static final int LATENCY_WINDOW_SIZE = 512;
 
     @Value("${collector.fusion.deviation.sigma-threshold:3.0}")
     private BigDecimal deviationSigmaThreshold = new BigDecimal("3.0");
@@ -70,10 +61,22 @@ public class FusionPriceEngine {
     @Value("${collector.fusion.deviation.max-signal-age-ms:120000}")
     private long deviationMaxSignalAgeMs = 120_000L;
 
+    private long rollingTrustMaxAgeMs = 300_000L;
+
+    @Value("${collector.fusion.rolling-trust-max-age-ms:300000}")
+    void setRollingTrustMaxAgeMs(long value) {
+        if (value <= 0) {
+            throw new IllegalArgumentException("collector.fusion.rolling-trust-max-age-ms must be positive");
+        }
+        rollingTrustMaxAgeMs = value;
+    }
+
     private final StringRedisTemplate redisTemplate;
     private final SourceHealthService sourceHealthService;
     private final FusedTickerClickHouseWriter fusedTickerClickHouseWriter;
-    private final Map<String, BigDecimal> lastPublishedPrices = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastFusedEventTimes = new ConcurrentHashMap<>();
+    private final RollingLongPercentile sourceToFusedLatency =
+            new RollingLongPercentile(LATENCY_WINDOW_SIZE);
 
     @Autowired
     public FusionPriceEngine(StringRedisTemplate redisTemplate,
@@ -98,19 +101,24 @@ public class FusionPriceEngine {
      */
     public int updateFusedMarketState(String symbol) {
         List<SourceHealthService.SourceQuote> quotes = new ArrayList<>();
+        Map<String, Long> sourceEventTimes = new ConcurrentHashMap<>();
+        Map<String, RollingTrust> sourceRollingTrust = new ConcurrentHashMap<>();
         for (String source : SOURCE_BASE_WEIGHTS.keySet()) {
             String sourceStateKey = RedisKeys.buildMarketSourceStateKey(source, symbol);
             String raw = redisTemplate.opsForValue().get(sourceStateKey);
-            SourceHealthService.SourceQuote quote = toSourceQuote(source, raw, symbol);
+            SourceHealthService.SourceQuote quote = toSourceQuote(source, raw, symbol, sourceEventTimes,
+                    sourceRollingTrust);
             if (quote != null) {
                 quotes.add(quote);
             }
         }
         sourceHealthService.updateSourceCoverageMetrics(symbol, quotes);
         if (quotes.isEmpty()) {
-            lastPublishedPrices.remove(symbol);
             return 0;
         }
+
+        long fusionTimestamp = System.currentTimeMillis();
+        recordSourceToFusedLatency(symbol, sourceEventTimes, fusionTimestamp);
 
         BigDecimal fusedPrice = weightedMedianPrice(quotes);
         BigDecimal avgDq = quotes.stream()
@@ -133,7 +141,7 @@ public class FusionPriceEngine {
             sourceTrust.put(q.source(), q.trustFactor());
         }
 
-        Instant timestamp = Instant.now();
+        Instant timestamp = Instant.ofEpochMilli(fusionTimestamp);
         Map<String, Object> fusedPayload = new ConcurrentHashMap<>();
         fusedPayload.put("stdSymbol",     symbol);
         fusedPayload.put("fusedPrice",    fusedPrice);
@@ -141,6 +149,9 @@ public class FusionPriceEngine {
         fusedPayload.put("sourceWeights", sourceWeights);
         fusedPayload.put("sourceDq",      sourceDq);
         fusedPayload.put("sourceTrust",   sourceTrust);
+        fusedPayload.put("sourceRollingTrust", sourceRollingTrust);
+        // 快照生成时间与输入事件时间分开，重复融合旧报价不能刷新源数据年龄。
+        fusedPayload.put("sourceEventTimes", sourceEventTimes);
         fusedPayload.put("confidence",    confidence);
         fusedPayload.put("timestamp",     timestamp.toString());
 
@@ -150,10 +161,12 @@ public class FusionPriceEngine {
                 RedisKeys.buildMarketFusedStateKey(symbol), JsonUtil.toJson(fusedPayload), 2, TimeUnit.MINUTES);
         // 以纯字符串写入（与 missing_rate/outlier_rate 等同口径）：避免 GenericJackson 类型化序列化
         // (["java.math.BigDecimal",..]) 在 api 侧按非 Number 反序列化导致 toDouble 解析失败 → DQ 评分恒 0。
-        redisTemplate.opsForValue().set(RedisKeys.DQ_AVG_SCORE, avgDq.toPlainString());
+        // 按交易对写入 hash；逐 symbol 调度不能再用单一字符串键互相覆盖。
+        redisTemplate.opsForHash().put(RedisKeys.DQ_AVG_SCORE, symbol, avgDq.toPlainString());
+        redisTemplate.expire(RedisKeys.DQ_AVG_SCORE, 2, TimeUnit.MINUTES);
         fusedTickerClickHouseWriter.write(new FusedTickerClickHouseWriter.FusedTickerSnapshot(
                 symbol, fusedPrice, sourcePrices, sourceWeights, confidence, timestamp));
-        publishPriceUpdateIfNeeded(symbol, fusedPrice, confidence, fusedPayload.get("timestamp"));
+        publishFusedSnapshot(symbol, fusedPrice, fusedPayload);
         return quotes.size();
     }
 
@@ -165,18 +178,22 @@ public class FusionPriceEngine {
      * @param symbol 交易对符号
      * @return 转换后的 SourceQuote 对象，如果转换失败则返回 {@code null}
      */
-    private SourceHealthService.SourceQuote toSourceQuote(String source, String raw, String symbol) {
+    private SourceHealthService.SourceQuote toSourceQuote(String source, String raw, String symbol,
+                                                          Map<String, Long> sourceEventTimes,
+                                                          Map<String, RollingTrust> sourceRollingTrust) {
         if (raw == null) {
             return null;
         }
         try {
             BigDecimal price = null;
             BigDecimal dqScore = null;
+            Long eventTime = null;
 
             Map<String, Object> map = JsonUtil.fromJsonToMap(raw);
             if (!map.isEmpty()) {
                 price = toBigDecimal(map.get("price"));
                 dqScore = toBigDecimal(map.get("dqScore"));
+                eventTime = toLong(map.get("eventTime"));
             }
 
             if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
@@ -192,18 +209,24 @@ public class FusionPriceEngine {
             }
 
             // 获取滚动信任因子
-            BigDecimal rollingTrust = readRollingTrust(source, symbol);
+            RollingTrust rollingTrust = readRollingTrust(source, symbol);
+            sourceRollingTrust.put(source, rollingTrust);
             BigDecimal deviationTrust = readDeviationTrust(source, symbol);
-            BigDecimal compositeTrust = rollingTrust.multiply(deviationTrust)
+            BigDecimal compositeTrust = rollingTrust.effectiveFactor().multiply(deviationTrust)
                     .max(BigDecimal.ZERO)
                     .min(BigDecimal.ONE);
             if (compositeTrust.compareTo(TRUST_BLOCK_THRESHOLD) <= 0) {
                 log.warn("数据源 [{}:{}] 综合信任度 {} 低于阈值 {}，融合权重归零",
                         source, symbol, compositeTrust, TRUST_BLOCK_THRESHOLD);
-                compositeTrust = BigDecimal.ZERO;
+                // 被阻断的数据源不能继续进入报价列表：否则它仍会抬高
+                // avgDq/coverage，并在无权重兜底时影响普通中位数。
+                return null;
             }
             // 计算有效融合权重
             BigDecimal effectiveWeight = baseWeight.multiply(dqScore).multiply(compositeTrust);
+            if (eventTime != null && eventTime > 0L) {
+                sourceEventTimes.put(source, eventTime);
+            }
 
             return new SourceHealthService.SourceQuote(source, price, dqScore, effectiveWeight, compositeTrust);
         } catch (Exception e) {
@@ -212,31 +235,93 @@ public class FusionPriceEngine {
         }
     }
 
+    /** 只在融合调度真正读取并合成报价后记录 Source→Fused 延迟。 */
+    private void recordSourceToFusedLatency(String symbol, Map<String, Long> sourceEventTimes,
+                                            long fusionTimestamp) {
+        if (sourceEventTimes == null || sourceEventTimes.isEmpty()) {
+            return;
+        }
+        try {
+            boolean recorded = false;
+            for (Map.Entry<String, Long> entry : sourceEventTimes.entrySet()) {
+                String source = entry.getKey();
+                Long eventTime = entry.getValue();
+                if (eventTime == null) {
+                    continue;
+                }
+                long latencyMs = fusionTimestamp - eventTime;
+                if (latencyMs < 0L) {
+                    continue;
+                }
+                String observationKey = symbol + "|" + source;
+                Long previousEventTime = lastFusedEventTimes.put(observationKey, eventTime);
+                if (previousEventTime == null || previousEventTime.longValue() != eventTime) {
+                    sourceToFusedLatency.record(latencyMs);
+                    recorded = true;
+                }
+            }
+            if (!recorded) {
+                return;
+            }
+            Long p95 = sourceToFusedLatency.valueAt(0.95d);
+            if (p95 != null) {
+                redisTemplate.opsForValue().set(SOURCE_TO_FUSED_P95_KEY, String.valueOf(p95),
+                        2, TimeUnit.MINUTES);
+            }
+        } catch (Exception ex) {
+            log.debug("Failed to publish source-to-fused latency: {}", ex.getMessage());
+        }
+    }
+
     /**
      * 从 Redis 中读取滚动信任评分，并应用安全防线。
      *
      * @param source 交易所名称
      * @param symbol 交易对符号
-     * @return 过滤后的动态信任评分
+     * @return 评分资格与实际使用因子；默认因子不等于已验证的满信任
      */
-    private BigDecimal readRollingTrust(String source, String symbol) {
-        String key = RedisKeys.buildTrustScoreKey(source, symbol);
+    private RollingTrust readRollingTrust(String source, String symbol) {
         try {
-            String val = redisTemplate.opsForValue().get(key);
-            if (val == null) {
-                return TRUST_DEFAULT;
-            }
-            BigDecimal trust = toBigDecimal(val);
-            if (trust == null) {
-                return TRUST_DEFAULT;
-            }
-            return trust.max(BigDecimal.ZERO).min(BigDecimal.ONE);
+            // Lua 成对写入，读取也必须原子获取，不能拼接不同窗口的评分与时间。
+            List<String> snapshot = redisTemplate.opsForValue().multiGet(List.of(
+                    RedisKeys.buildTrustScoreKey(source, symbol),
+                    RedisKeys.buildTrustScoreEventTimeKey(source, symbol)));
+            return qualifyRollingTrust(snapshot, System.currentTimeMillis(), rollingTrustMaxAgeMs);
         } catch (Exception e) {
-            log.warn("从 Redis 读取数据源 [{}:{}] 滚动信任评分时发生故障，将秒级退回到默认静态权重硬防线！错误：{}",
-                    source, symbol, e.getMessage());
-            return TRUST_DEFAULT;
+            log.warn("滚动信任读取失败，使用默认因子: source={}, symbol={}, type={}",
+                    source, symbol, e.getClass().getSimpleName());
+            return new RollingTrust("ERROR", null, null, System.currentTimeMillis(), rollingTrustMaxAgeMs,
+                    TRUST_DEFAULT);
         }
     }
+
+    static RollingTrust qualifyRollingTrust(List<String> snapshot, long evaluatedAt, long maxAgeMs) {
+        String status = "MISSING";
+        Long windowEnd = null;
+        BigDecimal score = null;
+        if (snapshot != null && snapshot.size() == 2 && snapshot.get(0) != null && snapshot.get(1) != null) {
+            try {
+                score = new BigDecimal(snapshot.get(0));
+                windowEnd = Long.parseLong(snapshot.get(1));
+                if (score.signum() < 0 || score.compareTo(BigDecimal.ONE) > 0 || windowEnd <= 0 || maxAgeMs <= 0) {
+                    status = "INVALID";
+                } else if (windowEnd > evaluatedAt) {
+                    status = "FUTURE";
+                } else {
+                    status = evaluatedAt - windowEnd > maxAgeMs ? "STALE" : "CURRENT";
+                }
+            } catch (NumberFormatException exception) {
+                status = "INVALID";
+            }
+        }
+        boolean current = "CURRENT".equals(status);
+        return new RollingTrust(status, current ? score : null, windowEnd, evaluatedAt, maxAgeMs,
+                current ? score : TRUST_DEFAULT);
+    }
+
+    /** 窗口时间和评估时间均为 Unix 毫秒；score 缺失时 effectiveFactor 仅表示降级计算策略。 */
+    record RollingTrust(String status, BigDecimal score, Long windowEnd, long evaluatedAt,
+                        long maxAgeMs, BigDecimal effectiveFactor) { }
 
     private BigDecimal readDeviationTrust(String source, String symbol) {
         String key = RedisKeys.buildTrustDeviationKey(source, symbol);
@@ -355,25 +440,33 @@ public class FusionPriceEngine {
         }
     }
 
-    private void publishPriceUpdateIfNeeded(String symbol,
+    private Long toLong(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private void publishFusedSnapshot(String symbol,
                                             BigDecimal fusedPrice,
-                                            BigDecimal confidence,
-                                            Object timestamp) {
+                                            Map<String, Object> fusedPayload) {
         if (symbol == null || symbol.isBlank() || fusedPrice == null || fusedPrice.compareTo(BigDecimal.ZERO) <= 0) {
             return;
         }
-        BigDecimal previous = lastPublishedPrices.put(symbol, fusedPrice);
-        if (previous != null && previous.compareTo(fusedPrice) == 0) {
-            return;
-        }
-
-        Map<String, Object> priceUpdate = new ConcurrentHashMap<>();
+        // 已由融合调度限频；同价快照仍可能包含新的来源时间、权重或信任资格。
+        // 不在发布前记录去重状态，确保失败后下一轮可以重新发布。
+        Map<String, Object> priceUpdate = new ConcurrentHashMap<>(fusedPayload);
         priceUpdate.put("symbol", symbol);
         priceUpdate.put("price", fusedPrice);
         priceUpdate.put("lastPrice", fusedPrice);
         priceUpdate.put("source", "fused");
-        priceUpdate.put("confidence", confidence);
-        priceUpdate.put("timestamp", timestamp == null ? Instant.now().toString() : timestamp);
 
         redisTemplate.convertAndSend(PRICE_CHANNEL, JsonUtil.toJson(priceUpdate));
     }

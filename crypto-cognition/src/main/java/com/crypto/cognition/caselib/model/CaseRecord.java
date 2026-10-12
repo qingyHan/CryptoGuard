@@ -61,6 +61,6 @@ public class CaseRecord {
     /** 记录更新时间 */
     private LocalDateTime updatedAt;
 
-    /** 与检索向量的余弦相似度分值，取值范围 [0, 1]，仅在查询时填充 */
+    /** 由 L2 距离映射得到的相似度 1/(1+distance)，取值范围 (0, 1]，仅在查询时填充 */
     private double similarity;
 }

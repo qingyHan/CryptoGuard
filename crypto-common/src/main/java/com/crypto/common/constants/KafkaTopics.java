@@ -6,8 +6,10 @@ import com.crypto.common.entity.DepthEvent;
 import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.entity.DqSuspectEvent;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.entity.KafkaDecodeFailure;
 import com.crypto.common.entity.OnChainTransferEvent;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.entity.TradeDlqEnvelope;
 
 import java.util.List;
 
@@ -48,6 +50,12 @@ public final class KafkaTopics {
     /** 超过流式窗口 watermark 的标准成交，保留原 {@link TradeEvent} JSON 供补偿重放。 */
     public static final String CRYPTO_TRADES_LATE = "crypto-trades-late";
 
+    /** 交易事件生产失败的持久化死信主题。 */
+    public static final String CRYPTO_TRADES_DLQ = "crypto-trades-dlq";
+
+    /** 任何入口 schema 解码失败的原始 Kafka 证据；只用于审计/人工修复，不自动重放。 */
+    public static final String CRYPTO_INGEST_MALFORMED = "crypto-ingest-malformed";
+
     /**
      * DQ 隔离交易事件主题
      * <p>
@@ -58,6 +66,8 @@ public final class KafkaTopics {
      * </p>
      */
     public static final String CRYPTO_TRADES_DQ_QUARANTINE = "crypto-trades-dq-quarantine";
+    /** 超过 DQ 诊断窗口 watermark 的隔离事件，供补偿重放。 */
+    public static final String CRYPTO_TRADES_DQ_LATE = "crypto-trades-dq-late";
 
     /**
      * 交叉证伪质疑异动主题 (3.3)
@@ -161,6 +171,24 @@ public final class KafkaTopics {
                         List.of(),
                         TopicLifecycle.PRODUCER_ONLY),
                 new TopicContract(
+                        CRYPTO_TRADES_DLQ,
+                        TradeDlqEnvelope.SCHEMA_ID,
+                        "TradeDlqEnvelope JSON",
+                        TradeDlqEnvelope.class,
+                        "collector",
+                        List.of("TradeEventProcessor"),
+                        List.of("DlqReplayJob"),
+                        TopicLifecycle.MANUAL_REPLAY),
+                new TopicContract(
+                        CRYPTO_INGEST_MALFORMED,
+                        KafkaDecodeFailure.SCHEMA_ID,
+                        "KafkaDecodeFailure JSON",
+                        KafkaDecodeFailure.class,
+                        "data-quality",
+                        List.of("TradeIngestJob", "FeatureSnapshotJob", "DepthLiquidityJob"),
+                        List.of(),
+                        TopicLifecycle.PRODUCER_ONLY),
+                new TopicContract(
                         CRYPTO_TRADES_DQ_QUARANTINE,
                         "v1.dq-rejected-trade",
                         "DqRejectedTradeEvent JSON",
@@ -169,6 +197,15 @@ public final class KafkaTopics {
                         List.of("DwdEtlJob"),
                         List.of("KafkaConsumerService", "DqDiagnosticJob"),
                         TopicLifecycle.ACTIVE),
+                new TopicContract(
+                        CRYPTO_TRADES_DQ_LATE,
+                        "v1.dq-rejected-trade",
+                        "DqRejectedTradeEvent JSON",
+                        DqRejectedTradeEvent.class,
+                        "replay",
+                        List.of("DqDiagnosticJob"),
+                        List.of(),
+                        TopicLifecycle.PRODUCER_ONLY),
                 new TopicContract(
                         CRYPTO_TRADES_SUSPECT,
                         "v1.suspect-event",
@@ -245,6 +282,8 @@ public final class KafkaTopics {
          * 与 {@link #OPTIONAL} 的区别是它并非由特性开关控制，而是始终在跑。
          */
         PRODUCER_ONLY,
+        /** 持续产出、由运维按批次手工触发消费和重放，不要求常驻消费者。 */
+        MANUAL_REPLAY,
         /** 受特性开关控制，默认不启用。 */
         OPTIONAL,
         /** 由外部系统生产，运行链路不做强校验。 */
@@ -267,9 +306,11 @@ public final class KafkaTopics {
             return lifecycle == TopicLifecycle.ACTIVE;
         }
 
-        /** 必须登记生产者：始终在跑的链路（ACTIVE 与 PRODUCER_ONLY）。 */
+        /** 必须登记生产者：始终在跑的链路与可重放 DLQ。 */
         public boolean requiresProducer() {
-            return lifecycle == TopicLifecycle.ACTIVE || lifecycle == TopicLifecycle.PRODUCER_ONLY;
+            return lifecycle == TopicLifecycle.ACTIVE
+                    || lifecycle == TopicLifecycle.PRODUCER_ONLY
+                    || lifecycle == TopicLifecycle.MANUAL_REPLAY;
         }
 
         /** 必须登记 Kafka 消费者：仅 ACTIVE。PRODUCER_ONLY 的下游走存储表，不经 Kafka。 */

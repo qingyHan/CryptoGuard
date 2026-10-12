@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -57,13 +58,23 @@ async def test_why_service_and_linter():
         created_at=datetime.now(UTC),
     )
 
-    request = WhyRequest(trigger=event, ranked_nodes=[node1], correlation_id="test_why")
+    request = WhyRequest(trigger=event, ranked_nodes=[node1], correlation_id="test_why",
+                         collectionStatus={"CASE_HISTORY": "UNAVAILABLE"})
+    assert request.collection_status == {"CASE_HISTORY": "UNAVAILABLE"}
+    with pytest.raises(ValueError):
+        WhyRequest(trigger=event, ranked_nodes=[node1], collectionStatus={"CASE_HISTORY": "HEALTHY"})
     valid_node_ids = {node1.node_id}
     assert request.trigger.event_id == event.event_id
 
     # 验证 Why 服务可以完成实例化。
     service = WhyEngineService()
     assert service is not None
+    service._gateway = AsyncMock()
+    service._gateway.complete.side_effect = RuntimeError("offline test")
+    await service.analyze(request)
+    sent = service._gateway.complete.call_args.args[0]
+    assert '"CASE_HISTORY": "UNAVAILABLE"' in sent.prompt
+    assert "never evidence that an event did not occur" in sent.prompt
 
     # 验证引用校验器的核心约束。
     linter = CitationLinter()
@@ -156,3 +167,15 @@ def test_template_fallback_passes_the_same_citation_contract():
     assert CitationLinter().verify(response, {node.node_id}) is True
     assert response.execution_path == "DETERMINISTIC_FALLBACK"
     assert response.degraded_reason == "llm_gateway_error"
+    assert response.drivers == []
+    assert response.counter_evidence == []
+    assert response.analogies == []
+    assert "来源未知" in response.summary
+    empty = render_template_narrative(event, [], "corr-empty")
+    assert "[n/a]" not in empty.summary
+    assert event.symbol not in empty.summary
+    assert empty.nodes == []
+    synthetic = node.model_copy(update={"node_type": "MODEL_PREDICTION", "provenance": "SYNTHETIC"})
+    simulated = render_template_narrative(event, [synthetic], "corr-synthetic")
+    assert "模拟数据，非真实观测" in simulated.summary
+    assert simulated.counter_evidence == []

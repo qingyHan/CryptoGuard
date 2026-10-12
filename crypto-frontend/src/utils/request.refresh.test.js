@@ -13,6 +13,31 @@ const installLocalStorage = () => {
 }
 
 describe('request refresh cooldown', () => {
+  it('does not clear a newer login when an older refresh fails', async () => {
+    const instance = vi.fn()
+    instance.interceptors = { request: { use: vi.fn() }, response: { use: vi.fn() } }
+    vi.doMock('axios', () => ({ default: { create: () => instance, isCancel: () => false } }))
+    vi.doMock('element-plus', () => ({ ElMessage: { error: vi.fn() } }))
+    let fail
+    const refreshToken = vi.fn(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject
+        })
+    )
+    vi.doMock('@/api/auth', () => ({ refreshToken }))
+    const { setAuthTokens, getAccessToken } = await import('./request')
+    setAuthTokens('old')
+    const onError = instance.interceptors.response.use.mock.calls[0][1]
+    const error = { response: { status: 401 }, config: { url: '/test' } }
+    const pending = onError(error)
+    const result = expect(pending).rejects.toBe(error)
+    await vi.waitFor(() => expect(refreshToken).toHaveBeenCalledOnce())
+    setAuthTokens('new')
+    fail(new Error('stale refresh'))
+    await result
+    expect(getAccessToken()).toBe('new')
+  })
   beforeEach(() => {
     vi.resetModules()
     installLocalStorage()

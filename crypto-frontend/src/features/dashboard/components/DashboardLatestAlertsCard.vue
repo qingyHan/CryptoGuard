@@ -22,6 +22,7 @@
         </el-empty>
         <!-- aria-label 帮助屏幕阅读器识别表格用途 -->
         <el-table
+          :scrollbar-tabindex="0"
           v-else
           :data="alerts"
           :row-class-name="getAlertRowClass"

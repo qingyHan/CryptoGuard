@@ -46,7 +46,8 @@ async def test_reserve_uses_atomic_script_and_returns_tracked_result():
     assert reservation.tokens == 120
     assert reservation.purpose == LlmPurpose.WHY_ENGINE
     assert len(redis.calls) == 1
-    assert redis.calls[0][1] == 3
+    assert redis.calls[0][1] == 5
+    assert reservation.reservation_key is not None
 
 
 @pytest.mark.asyncio
@@ -69,8 +70,9 @@ async def test_settle_adjusts_tracked_reservation_by_actual_tokens():
 
     assert len(redis.calls) == 2
     settle_call = redis.calls[1]
-    assert settle_call[1] == 3
-    assert settle_call[5] == -40
+    assert settle_call[1] == 5
+    assert settle_call[7] == -40
+    assert settle_call[5] == reservation.reservation_key
 
 
 @pytest.mark.asyncio

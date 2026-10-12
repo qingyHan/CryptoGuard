@@ -12,9 +12,18 @@
           {{ getSeverityName(alert.severity) }}
         </el-tag>
       </el-descriptions-item>
-      <el-descriptions-item label="当前价格"
-        >${{ formatPrice(alert.currentPrice) }}</el-descriptions-item
-      >
+      <el-descriptions-item label="当前价格">
+        {{ alert.currentPrice == null ? '未提供' : '$' + formatPrice(alert.currentPrice) }}
+      </el-descriptions-item>
+      <el-descriptions-item label="数据来源">{{
+        getSourceName(alert.sourceExchange)
+      }}</el-descriptions-item>
+      <el-descriptions-item label="数据质量分">{{
+        alert.dqScore ?? '未提供'
+      }}</el-descriptions-item>
+      <el-descriptions-item v-if="alert.sourceExchange === 'composite'" label="来源口径" :span="2">
+        跨交易所市场分析，不代表单一交易所可执行报价；套利各腿来源见明细。
+      </el-descriptions-item>
       <el-descriptions-item label="涨跌幅">
         <span
           v-if="alert.changePercent != null"
@@ -58,7 +67,7 @@
               :class="alert.alertType === 'PRICE_SPIKE' ? 'price-up' : 'price-down'"
             >
               {{ alert.alertType === 'PRICE_SPIKE' ? '+' : ''
-              }}{{ alert.changePercent || alert.metadata?.changePercent || '-' }}%
+              }}{{ alert.changePercent ?? alert.metadata?.changePercent ?? '-' }}%
             </span>
           </div>
           <div class="meta-row" v-if="alert.metadata?.threshold">
@@ -312,7 +321,8 @@ const {
   formatPrice,
   formatLargeNumber,
   formatTime,
-  formatExplanation
+  formatExplanation,
+  getSourceName
 } = useAlertPresentation()
 </script>
 

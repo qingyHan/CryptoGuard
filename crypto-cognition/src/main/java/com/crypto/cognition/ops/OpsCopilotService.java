@@ -20,6 +20,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Ops 故障诊断服务。
@@ -41,18 +43,30 @@ public class OpsCopilotService {
     private final ObjectMapper objectMapper;
     private final OpsRuntimeEvidenceProvider runtimeEvidenceProvider;
     private final CognitionSidecarOutcomeRecorder outcomeRecorder;
+    private final Executor asyncExecutor;
 
     @Autowired
     public OpsCopilotService(
             CognitionSidecarGateway sidecarGateway,
             @Autowired(required = false) @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             OpsRuntimeEvidenceProvider runtimeEvidenceProvider,
-            CognitionSidecarOutcomeRecorder outcomeRecorder) {
+            CognitionSidecarOutcomeRecorder outcomeRecorder,
+            @Qualifier("cognitionAsyncExecutor") Executor asyncExecutor) {
         this.sidecarGateway = sidecarGateway;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.objectMapper = new ObjectMapper();
         this.runtimeEvidenceProvider = runtimeEvidenceProvider;
         this.outcomeRecorder = outcomeRecorder;
+        this.asyncExecutor = asyncExecutor;
+    }
+
+    /** 兼容独立单元测试和非 Spring 宿主；生产由有界 Bean 执行。 */
+    public OpsCopilotService(
+            CognitionSidecarGateway sidecarGateway,
+            JdbcTemplate clickHouseJdbcTemplate,
+            OpsRuntimeEvidenceProvider runtimeEvidenceProvider,
+            CognitionSidecarOutcomeRecorder outcomeRecorder) {
+        this(sidecarGateway, clickHouseJdbcTemplate, runtimeEvidenceProvider, outcomeRecorder, Runnable::run);
     }
 
     /**
@@ -230,39 +244,42 @@ public class OpsCopilotService {
             String runtimeEvidence,
             DiagnosisResult result) {
         
-        CompletableFuture.runAsync(() -> {
-            String sql = "INSERT INTO cog_ops_diagnosis_records " +
-                    "(event_time, service_name, error_message, stack_trace, cpu_usage, memory_usage, jvm_heap_usage, " +
-                    "runtime_evidence, cause, confidence, suggested_action, remediation_steps, created_at) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-            
-            try {
-                clickHouseJdbcTemplate.update(sql, ps -> {
-                    ps.setTimestamp(1, java.sql.Timestamp.valueOf(eventTime));
-                    ps.setString(2, serviceName);
-                    ps.setString(3, errorMessage);
-                    ps.setString(4, stackTrace);
-                    ps.setFloat(5, (float) cpuUsage);
-                    ps.setFloat(6, (float) memoryUsage);
-                    ps.setFloat(7, (float) jvmHeapUsage);
-                    ps.setString(8, runtimeEvidence);
-                    ps.setString(9, result.getCause());
-                    ps.setFloat(10, result.getConfidence());
-                    ps.setString(11, result.getSuggestedAction());
-                    
-                    String[] stepsArray = result.getRemediationSteps() != null ? 
-                            result.getRemediationSteps().toArray(new String[0]) : new String[0];
-                    java.sql.Array sqlArray = ps.getConnection().createArrayOf("String", stepsArray);
-                    ps.setArray(12, sqlArray);
-                    
-                    ps.setTimestamp(13, java.sql.Timestamp.valueOf(DateTimeUtil.nowUtc()));
-                });
-                log.info("Ops 诊断记录已写入 ClickHouse: service={}", serviceName);
-            } catch (Exception e) {
-                log.error("写入 Ops 诊断记录失败: service={}, type={}",
-                        serviceName, e.getClass().getSimpleName());
-            }
-        });
+        try {
+            CompletableFuture.runAsync(() -> {
+                String sql = "INSERT INTO cog_ops_diagnosis_records " +
+                        "(event_time, service_name, error_message, stack_trace, cpu_usage, memory_usage, jvm_heap_usage, " +
+                        "runtime_evidence, cause, confidence, suggested_action, remediation_steps, created_at) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                try {
+                    clickHouseJdbcTemplate.update(sql, ps -> {
+                        ps.setTimestamp(1, DateTimeUtil.toUtcTimestamp(eventTime));
+                        ps.setString(2, serviceName);
+                        ps.setString(3, errorMessage);
+                        ps.setString(4, stackTrace);
+                        ps.setFloat(5, (float) cpuUsage);
+                        ps.setFloat(6, (float) memoryUsage);
+                        ps.setFloat(7, (float) jvmHeapUsage);
+                        ps.setString(8, runtimeEvidence);
+                        ps.setString(9, result.getCause());
+                        ps.setFloat(10, result.getConfidence());
+                        ps.setString(11, result.getSuggestedAction());
+
+                        String[] stepsArray = result.getRemediationSteps() != null
+                                ? result.getRemediationSteps().toArray(new String[0]) : new String[0];
+                        java.sql.Array sqlArray = ps.getConnection().createArrayOf("String", stepsArray);
+                        ps.setArray(12, sqlArray);
+
+                        ps.setTimestamp(13, DateTimeUtil.toUtcTimestamp(DateTimeUtil.nowUtc()));
+                    });
+                    log.info("Ops 诊断记录已写入 ClickHouse: service={}", serviceName);
+                } catch (Exception e) {
+                    log.error("写入 Ops 诊断记录失败: service={}, type={}",
+                            serviceName, e.getClass().getSimpleName());
+                }
+            }, asyncExecutor);
+        } catch (RejectedExecutionException e) {
+            log.warn("Ops 诊断记录队列已满，丢弃本次异步记录: service={}", serviceName);
+        }
     }
 
     /**

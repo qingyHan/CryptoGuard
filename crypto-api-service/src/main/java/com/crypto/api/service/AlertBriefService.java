@@ -32,7 +32,7 @@ public class AlertBriefService {
     private static final String JSON_TYPE_HANDLER_MAPPING =
             "typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler";
     private static final Set<String> ALLOWED_EVIDENCE_PROVENANCE =
-            Set.of("OBSERVED", "DERIVED", "SYNTHETIC");
+            Set.of("OBSERVED", "DERIVED", "SYNTHETIC", "UNKNOWN");
     private static final Set<String> ALLOWED_DATA_MISSING_REASONS = Set.of(
             "missing_project_evidence",
             "project_evidence_empty",
@@ -114,7 +114,7 @@ public class AlertBriefService {
         fallbackRef.put("type", "alert_brief_service");
         fallbackRef.put("toolName", "alert_brief_service");
         fallbackRef.put("source", "java-api");
-        fallbackRef.put("provenance", "DERIVED");
+        fallbackRef.put("provenance", "UNKNOWN");
         fallbackRef.put("observedAt", brief.get("generatedAt"));
         fallbackRef.put("payloadHash", sha256(payloadForHash.toString()));
         brief.put("evidenceRefs", List.of(fallbackRef));
@@ -150,7 +150,7 @@ public class AlertBriefService {
         if (rawProvenance != null) {
             ref.put("originalProvenance", String.valueOf(rawProvenance));
         }
-        ref.put("provenance", "DERIVED");
+        ref.put("provenance", "UNKNOWN");
         ref.put("provenanceWarning", "INVALID_PROVENANCE_NORMALIZED");
     }
 
@@ -203,7 +203,7 @@ public class AlertBriefService {
                 .set(AlertRecordPO::getUpdatedAt, DateTimeUtil.nowUtc());
         int updated = alertRecordMapper.update(null, updateWrapper);
         if (updated > 0) {
-            webSocketPushService.pushAlertBrief(brief);
+            webSocketPushService.pushAlertBrief(existing.getTenantId(), existing.getUserId(), brief);
             recordBriefKpiEvent(existing, brief);
         }
     }
@@ -229,6 +229,7 @@ public class AlertBriefService {
             extra.put("dataMissingReason", dataMissingReason(brief.get("dataMissingReason")));
         }
         String alertId = resolveBriefAlertId(existing, brief.get("alertId"));
+        extra.put("source", "SERVER_AGENT");
         extra.put("decisionTraceId", "alert:" + safeDecisionTracePart(alertId));
         Long decisionTriggerTimestamp = alertTriggerTimestamp(existing);
         if (decisionTriggerTimestamp != null) {

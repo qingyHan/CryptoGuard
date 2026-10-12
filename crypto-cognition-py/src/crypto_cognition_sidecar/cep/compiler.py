@@ -23,6 +23,17 @@ class CepRuleCompiler:
         "PRICE_BELOW": {"LESS_THAN", "LESS_THAN_OR_EQUAL"},
     }
 
+    @staticmethod
+    def _normalize_symbol(value: str) -> str:
+        """使用与 Java CepRuleDefinition 相同的 BASE-QUOTE 规范化。"""
+        symbol = str(value or "").strip().upper().replace("_", "-").replace("/", "-")
+        if "-" not in symbol:
+            for quote in ("USDT", "USDC", "BUSD", "TUSD", "DAI", "BTC", "ETH"):
+                if symbol.endswith(quote) and len(symbol) > len(quote):
+                    symbol = f"{symbol[: -len(quote)]}-{quote}"
+                    break
+        return symbol
+
     def _clean_json_response(self, content: str) -> str:
         if not content:
             return "{}"
@@ -37,7 +48,9 @@ class CepRuleCompiler:
 
     async def compile(self, natural_language: str, default_symbol: str) -> str:
         logger.info(
-            f"开始编译自然语言 Flink CEP 规则: naturalLanguage='{natural_language}', symbol={default_symbol}"
+            "开始编译自然语言 Flink CEP 规则: naturalLanguageLength=%d, symbol=%s",
+            len(str(natural_language or "")),
+            default_symbol,
         )
 
         # 1. 定义 Few-shot prompts
@@ -127,7 +140,8 @@ class CepRuleCompiler:
             raise e
         except Exception as e:
             logger.error(
-                f"解析编译出的 CEP JSON IR 发生异常. rawContent='{raw_json if 'raw_json' in locals() else ''}'",
+                "解析编译出的 CEP JSON IR 发生异常: rawContentLength=%d",
+                len(raw_json) if "raw_json" in locals() else 0,
                 exc_info=True,
             )
             raise RuntimeError(f"大模型编译 JSON IR 格式错乱，原因为: {str(e)}") from e
@@ -136,10 +150,8 @@ class CepRuleCompiler:
         """把有限、无歧义的中英文规则编译为同一 IR；无法识别时拒绝猜测。"""
         text = str(natural_language or "").strip()
         symbol_match = re.search(r"\b([A-Za-z]{2,12}[-_]?(?:USDT|USDC|USD|BTC))\b", text, re.I)
-        symbol = (
-            (symbol_match.group(1) if symbol_match else default_symbol).replace("_", "-").upper()
-        )
-        if not re.fullmatch(r"[A-Z0-9-]{2,64}", symbol):
+        symbol = self._normalize_symbol(symbol_match.group(1) if symbol_match else default_symbol)
+        if not re.fullmatch(r"[A-Z0-9]{1,20}-[A-Z0-9]{1,20}", symbol):
             raise ValueError("无法从规则中确定安全的交易对")
 
         window_match = re.search(r"(\d{1,4})\s*(?:分钟|分|min(?:ute)?s?|m)\b", text, re.I)
@@ -208,15 +220,29 @@ class CepRuleCompiler:
         if not isinstance(root, dict):
             raise ValueError("规则 JSON 根节点必须是对象")
 
+        allowed_root_fields = {
+            "ruleId",
+            "ruleVersion",
+            "ruleName",
+            "symbol",
+            "interval",
+            "windowSizeMinutes",
+            "steps",
+        }
+        unknown_root_fields = set(root) - allowed_root_fields
+        if unknown_root_fields:
+            raise ValueError(f"规则包含不支持的顶层字段: {sorted(unknown_root_fields)}")
+
         rule_name_value = root.get("ruleName")
         symbol_value = root.get("symbol")
         if not isinstance(rule_name_value, str) or not 1 <= len(rule_name_value.strip()) <= 160:
             raise ValueError("ruleName 必须包含 1 到 160 个字符")
         if not isinstance(symbol_value, str):
             raise ValueError("symbol 必须是安全的交易对标识")
-        symbol = symbol_value.strip()
-        if not symbol or len(symbol) > 64 or not re.fullmatch(r"[A-Za-z0-9_-]+", symbol):
+        symbol = self._normalize_symbol(symbol_value)
+        if not re.fullmatch(r"[A-Z0-9]{1,20}-[A-Z0-9]{1,20}", symbol):
             raise ValueError("symbol 必须是安全的交易对标识")
+        root["symbol"] = symbol
         interval = str(root.get("interval", "1m")).lower()
         if interval not in self._SUPPORTED_INTERVALS:
             raise ValueError("interval 必须是 1m、5m、15m 或 1h")
@@ -231,7 +257,13 @@ class CepRuleCompiler:
                 raise ValueError(f"{field} 不是安全标识")
 
         try:
-            window_size_minutes = int(root.get("windowSizeMinutes", 10))
+            raw_window_size = root.get("windowSizeMinutes", 10)
+            if isinstance(raw_window_size, bool):
+                raise ValueError("boolean is not an integer")
+            window_size_number = float(raw_window_size)
+            if not window_size_number.is_integer():
+                raise ValueError("fractional value")
+            window_size_minutes = int(window_size_number)
         except (TypeError, ValueError) as exc:
             raise ValueError("windowSizeMinutes 必须是整数") from exc
         if not 1 <= window_size_minutes <= 1440:
@@ -245,6 +277,10 @@ class CepRuleCompiler:
         for index, step in enumerate(steps):
             if not isinstance(step, dict):
                 raise ValueError(f"steps[{index}] 必须是对象")
+            allowed_step_fields = {"patternName", "conditionType", "operator", "value"}
+            unknown_step_fields = set(step) - allowed_step_fields
+            if unknown_step_fields:
+                raise ValueError(f"steps[{index}] 包含不支持的字段: {sorted(unknown_step_fields)}")
             pattern_name = step.get("patternName")
             if not isinstance(pattern_name, str) or not self._SAFE_IDENTIFIER.fullmatch(
                 pattern_name
@@ -253,8 +289,10 @@ class CepRuleCompiler:
             if pattern_name in pattern_names:
                 raise ValueError(f"steps[{index}] patternName 重复")
             pattern_names.add(pattern_name)
-            condition = str(step.get("conditionType", ""))
-            operator = str(step.get("operator", ""))
+            condition = str(step.get("conditionType", "")).strip().upper()
+            operator = str(step.get("operator", "")).strip().upper()
+            step["conditionType"] = condition
+            step["operator"] = operator
             allowed = self._CONDITION_OPERATORS.get(condition)
             if allowed is None:
                 raise ValueError(f"steps[{index}] conditionType 不受支持: {condition}")

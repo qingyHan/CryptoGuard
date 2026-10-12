@@ -44,7 +44,7 @@ class PaperTradingServiceTest {
     void feedRealtime_shouldUseReadOnlyFeedSourceAndPersistAdvisorySnapshot() {
         PaperTradingEngine engine = PaperTradingEngine.start(
                 "paper-realtime", "BTC-USDT", "MACD", params());
-        when(persistenceService.loadEngine("paper-realtime")).thenReturn(engine);
+        when(persistenceService.loadEngineForUpdate("paper-realtime")).thenReturn(engine);
         when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), any(), eq("MACD")))
                 .thenReturn(PaperTradingBarRequest.builder()
                         .timestamp(1_000L)

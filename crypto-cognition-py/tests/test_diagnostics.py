@@ -161,11 +161,15 @@ async def test_operations_diagnosis_uses_runtime_evidence(monkeypatch):
         cpuUsage=50.0,
         physicalMemoryUsage=80.0,
         jvmHeapUsage=95.0,
-        runtimeEvidence={"provenance": "OBSERVED_DEPLOYMENT_RUNTIME"},
+        runtimeEvidence={
+            "source": "test-runtime",
+            "provenance": "OBSERVED",
+            "observedAt": 1_700_000_000_000,
+        },
     )
 
     response = await OperationsDiagnoser().diagnose(request)
 
     assert response.suggested_action == "CAPTURE_HEAP_DUMP"
-    assert "OBSERVED_DEPLOYMENT_RUNTIME" in captured["user_message"]
+    assert "test-runtime" in captured["user_message"]
     assert "Git" not in captured["user_message"]

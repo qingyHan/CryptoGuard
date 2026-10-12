@@ -7,14 +7,17 @@ import com.crypto.common.utils.SymbolUtils;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.model.FeatureSnapshot;
-import com.crypto.flink.schema.KlineDataDeserializationSchema;
+import com.crypto.flink.schema.DecodedKafkaRecord;
+import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
 import com.crypto.flink.sink.FeatureSnapshotClickHouseSink;
+import com.crypto.flink.schema.KafkaDecodedSource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
+import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.util.Collector;
@@ -76,23 +79,28 @@ public class FeatureSnapshotJob {
         env.setParallelism(params.getInt("parallelism", 2));
         FlinkCheckpointUtils.configure(env, params);
 
-        KafkaSource<KlineData> source = KafkaSource.<KlineData>builder()
+        KafkaSource<DecodedKafkaRecord<KlineData>> source =
+                KafkaSource.<DecodedKafkaRecord<KlineData>>builder()
                 .setBootstrapServers(kafkaServers)
                 .setTopics(klineSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
-                .setValueOnlyDeserializer(new KlineDataDeserializationSchema())
+                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(
+                        KlineData.class, "v1.kline-data"))
                 .build();
 
         log.info("FeatureSnapshotJob starting: sourceTopic={}, timeframes={}, lookbackBars={}",
                 klineSourceTopic, enabledTimeframes, lookbackBars);
 
-        SingleOutputStreamOperator<FeatureSnapshot> snapshots = env.fromSource(
+        DataStream<KlineData> klineStream = KafkaDecodedSource.read(env,
                         source,
-                        WatermarkStrategy.<KlineData>forBoundedOutOfOrderness(Duration.ofSeconds(10))
+                        WatermarkStrategy.<KlineData>forBoundedOutOfOrderness(
+                                        Duration.ofSeconds(10))
                                 .withTimestampAssigner((event, timestamp) -> eventTimeMillis(event))
                                 .withIdleness(Duration.ofSeconds(30)),
-                        "Kline Kafka Source")
+                        "Kline Kafka Source", kafkaServers, "feature-kline-malformed", KlineData.class);
+
+        SingleOutputStreamOperator<FeatureSnapshot> snapshots = klineStream
                 .filter(Objects::nonNull)
                 .filter(KlineData::isValid)
                 .filter(kline -> enabledTimeframes.contains(normalizeTimeframe(kline.getInterval())))
@@ -191,8 +199,9 @@ public class FeatureSnapshotJob {
                 .rsi(rsi.setScale(4, RoundingMode.HALF_UP))
                 .macd(macd.setScale(6, RoundingMode.HALF_UP))
                 .vol(volume)
-                .macdRatio(macdRatio.setScale(10, RoundingMode.HALF_UP))
-                .realizedVolatility20(realizedVolatility20.setScale(10, RoundingMode.HALF_UP))
+                .macdRatio(macdRatio == null ? null : macdRatio.setScale(10, RoundingMode.HALF_UP))
+                .realizedVolatility20(realizedVolatility20 == null
+                        ? null : realizedVolatility20.setScale(10, RoundingMode.HALF_UP))
                 .trend(trend)
                 .featureVersion(featureVersion)
                 .sourceWindowStart(normalizedOpenTime(window.get(0)))
@@ -401,8 +410,7 @@ public class FeatureSnapshotJob {
             long key = openTime.atZone(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
             String symbol = SymbolUtils.normalizeSymbol(kline.getSymbol());
             String timeframe = normalizeTimeframe(kline.getInterval());
-            windowState.put(key, new KlinePoint(symbol, timeframe, openTime, kline.getClose(), kline.getVolume(),
-                    kline.getCloseTime()));
+            windowState.put(key, KlinePoint.from(kline, symbol, timeframe, openTime));
 
             // 收集所有 entries 排序；超出 lookback 则删除最早。
             // 对热门 symbol，一次性遍历 ~lookbackBars 个条目，开销远小于全 List 回写。
@@ -424,8 +432,13 @@ public class FeatureSnapshotJob {
                         .interval(p.getTimeframe())
                         .openTime(p.getOpenTime())
                         .closeTime(p.getCloseTime())
+                        .open(p.getOpen())
+                        .high(p.getHigh())
+                        .low(p.getLow())
                         .close(p.getClose())
                         .volume(p.getVolume())
+                        .quoteVolume(p.getQuoteVolume())
+                        .trades(p.getTrades())
                         .build());
             }
             FeatureSnapshot snapshot = toFeatureSnapshot(klines, lookbackBars, featureVersion);
@@ -457,7 +470,7 @@ public class FeatureSnapshotJob {
             String symbol = SymbolUtils.normalizeSymbol(kline.getSymbol());
             String timeframe = normalizeTimeframe(kline.getInterval());
             points.removeIf(point -> Objects.equals(point.getOpenTime(), ts));
-            points.add(new KlinePoint(symbol, timeframe, ts, kline.getClose(), kline.getVolume()));
+            points.add(KlinePoint.from(kline, symbol, timeframe, ts));
             points.sort(Comparator.comparing(KlinePoint::getOpenTime));
             int safeMaxSize = Math.max(MIN_REQUIRED_BARS, maxSize);
             while (points.size() > safeMaxSize) {
@@ -475,14 +488,13 @@ public class FeatureSnapshotJob {
                         .closeTime(point.getCloseTime() == null
                                 ? normalizedCloseTimeFromOpen(point.getOpenTime(), point.getTimeframe())
                                 : point.getCloseTime())
-                        .closeTime(point.getOpenTime() == null ? null : point.getOpenTime().plusSeconds(59))
-                        .open(point.getClose())
-                        .high(point.getClose())
-                        .low(point.getClose())
+                        .open(point.getOpen())
+                        .high(point.getHigh())
+                        .low(point.getLow())
                         .close(point.getClose())
                         .volume(point.getVolume())
-                        .quoteVolume(BigDecimal.ZERO)
-                        .trades(1)
+                        .quoteVolume(point.getQuoteVolume())
+                        .trades(point.getTrades())
                         .build());
             }
             return result;
@@ -499,6 +511,11 @@ public class FeatureSnapshotJob {
         private LocalDateTime closeTime;
         private BigDecimal close;
         private BigDecimal volume;
+        private BigDecimal open;
+        private BigDecimal high;
+        private BigDecimal low;
+        private BigDecimal quoteVolume;
+        private Integer trades;
 
         public KlinePoint() {
         }
@@ -511,6 +528,17 @@ public class FeatureSnapshotJob {
             this.close = close;
             this.volume = volume;
             this.closeTime = closeTime;
+        }
+
+        static KlinePoint from(KlineData kline, String symbol, String timeframe, LocalDateTime openTime) {
+            KlinePoint point = new KlinePoint(symbol, timeframe, openTime, kline.getClose(), kline.getVolume(),
+                    kline.getCloseTime());
+            point.open = kline.getOpen();
+            point.high = kline.getHigh();
+            point.low = kline.getLow();
+            point.quoteVolume = kline.getQuoteVolume();
+            point.trades = kline.getTrades();
+            return point;
         }
 
         KlinePoint(String symbol, String timeframe, LocalDateTime openTime, BigDecimal close, BigDecimal volume) {
@@ -564,5 +592,16 @@ public class FeatureSnapshotJob {
         public void setVolume(BigDecimal volume) {
             this.volume = volume;
         }
+
+        public BigDecimal getOpen() { return open; }
+        public void setOpen(BigDecimal open) { this.open = open; }
+        public BigDecimal getHigh() { return high; }
+        public void setHigh(BigDecimal high) { this.high = high; }
+        public BigDecimal getLow() { return low; }
+        public void setLow(BigDecimal low) { this.low = low; }
+        public BigDecimal getQuoteVolume() { return quoteVolume; }
+        public void setQuoteVolume(BigDecimal quoteVolume) { this.quoteVolume = quoteVolume; }
+        public Integer getTrades() { return trades; }
+        public void setTrades(Integer trades) { this.trades = trades; }
     }
 }

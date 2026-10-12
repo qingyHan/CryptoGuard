@@ -105,6 +105,7 @@ class MonitorControllerIntegrationTest {
         when(stringValueOperations.get("monitor:source:health:global")).thenReturn("""
                 {
                   "trackedSymbols": 4,
+                  "updatedAt": %d,
                   "activeSymbols": 4,
                   "expectedSources": 3,
                   "healthySymbols": 3,
@@ -113,7 +114,9 @@ class MonitorControllerIntegrationTest {
                   "minHealthyCoverage": 0.666,
                   "sourceActiveSymbols": {"okx": 4, "binance": 0, "bybit": 2}
                 }
-                """);
+                """.formatted(System.currentTimeMillis()));
+        when(stringValueOperations.get("monitor:source:last_seen:okx"))
+                .thenReturn(String.valueOf(System.currentTimeMillis()));
 
         mockMvc.perform(get("/api/monitor/sources")
                         .param("sources", "okx,binance"))
@@ -133,12 +136,13 @@ class MonitorControllerIntegrationTest {
         when(stringValueOperations.get("monitor:source:health:global")).thenReturn("""
                 {
                   "activeSymbols": 4,
+                  "updatedAt": %d,
                   "degradedSymbols": 0,
                   "globalCoverage": 1.0,
                   "minHealthyCoverage": 0.666,
                   "sourceActiveSymbols": {"okx": 4, "binance": 0}
                 }
-                """);
+                """.formatted(System.currentTimeMillis()));
         // okx 心跳新鲜 → 不 stale；binance 无心跳记录 → stale。
         when(stringValueOperations.get("monitor:source:last_seen:okx")).thenReturn(String.valueOf(System.currentTimeMillis()));
         when(stringValueOperations.get("monitor:source:last_seen:binance")).thenReturn(null);

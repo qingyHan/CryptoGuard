@@ -22,6 +22,8 @@ function nextBackoffDelay() {
 // WebSocket 连接状态
 let stompClient = null
 let isConnected = false
+let initPromise = null
+let lifecycleEpoch = 0
 
 // connect/disconnect 改为 ref-count，避免任一 Workspace 卸载触发 closeWebSocket()
 // 清空全员 callbacks 造成串货。只有当 connectRefCount 归零时才真正断开。
@@ -29,6 +31,8 @@ let connectRefCount = 0
 
 // 订阅回调存储
 const subscriptions = new Map()
+// 一个交易对可被多个工作区同时消费；回调与 broker 订阅句柄分离，避免互相退订。
+const priceSubscriptions = new Map()
 const callbacks = {
   onConnect: new Set(),
   onDisconnect: new Set(),
@@ -110,6 +114,25 @@ export async function initWebSocket() {
     return true
   }
 
+  // Only one connection attempt may own the shared client.  Other workspaces
+  // join the same promise instead of creating parallel SockJS/STOMP clients.
+  if (initPromise) {
+    return initPromise
+  }
+
+  const epoch = lifecycleEpoch
+  const promise = connectWebSocket(epoch)
+  initPromise = promise
+  try {
+    return await promise
+  } finally {
+    if (initPromise === promise) {
+      initPromise = null
+    }
+  }
+}
+
+async function connectWebSocket(epoch) {
   // accessToken 是内存态：刷新页面后要等 refresh 往返才会被填充。
   // 旧实现用同步 getAccessToken()，在 token 尚未就绪时立刻 resolve(false) 降级到
   // HTTP 轮询——表现为"刷新页面后实时通道总是降级、需要再刷一次才恢复"。这里先
@@ -122,6 +145,10 @@ export async function initWebSocket() {
   }
 
   return new Promise((resolve) => {
+    if (epoch !== lifecycleEpoch || connectRefCount === 0) {
+      resolve(false)
+      return
+    }
     const token = getAccessToken()
     if (!token) {
       devWarn('[WebSocket] Missing access token, skip authenticated socket connection')
@@ -150,6 +177,10 @@ export async function initWebSocket() {
     // Promise.all 并行加载 SockJS + STOMP，避免嵌套 then 任一悬挂导致外层永不 settle
     Promise.all([import('sockjs-client'), import('@stomp/stompjs')])
       .then(([SockJS, { Client }]) => {
+        if (epoch !== lifecycleEpoch || connectRefCount === 0) {
+          finish(false)
+          return
+        }
         const wsUrl = buildSockJsUrl()
         stompClient = new Client({
           webSocketFactory: () => new SockJS.default(wsUrl),
@@ -193,6 +224,7 @@ export async function initWebSocket() {
             }
           },
           onWebSocketClose: () => {
+            clearSubscriptions()
             // 每次关闭累加 attempt，放大下一次重连延迟
             reconnectAttempt = Math.min(8, reconnectAttempt + 1)
             if (isConnected) {
@@ -227,7 +259,8 @@ export async function initWebSocket() {
 // 按需：arbitrage / dq-quarantine / dq-incident —— 仅相关 Workspace 打开时订阅。
 const FEATURE_TOPIC_DESCRIPTORS = {
   arbitrage: {
-    destination: '/topic/arbitrage',
+    destination: (tenantId) =>
+      tenantId === null ? '/topic/arbitrage' : `/topic/tenant/${tenantId}/arbitrage`,
     callbackKey: 'onArbitrage',
     parseLabel: 'arbitrage'
   },
@@ -245,6 +278,12 @@ const FEATURE_TOPIC_DESCRIPTORS = {
 
 const featureRefCount = new Map()
 
+function resolveFeatureDestination(descriptor) {
+  return typeof descriptor.destination === 'function'
+    ? descriptor.destination(getTenantId())
+    : descriptor.destination
+}
+
 function safeSubscribe(key, destination, parseLabel, dispatchKey) {
   if (subscriptions.has(key)) return
   const sub = stompClient.subscribe(destination, (message) => {
@@ -258,12 +297,86 @@ function safeSubscribe(key, destination, parseLabel, dispatchKey) {
   subscriptions.set(key, sub)
 }
 
+function getProfileId(field) {
+  try {
+    const profile = JSON.parse(localStorage.getItem('user_profile') || 'null')
+    const id = Number(profile?.[field])
+    return Number.isSafeInteger(id) && id > 0 ? id : null
+  } catch {
+    return null
+  }
+}
+
+function getTenantId() {
+  return getProfileId('tenantId')
+}
+
+function clearSubscriptions() {
+  subscriptions.forEach((sub) => {
+    try {
+      sub.unsubscribe()
+    } catch (_) {
+      // The broker may already have discarded the subscription after a close.
+    }
+  })
+  subscriptions.clear()
+  priceSubscriptions.forEach((entry) => {
+    entry.subscription = null
+  })
+}
+
+function subscribePriceEntry(symbol, entry) {
+  if (!stompClient || !isConnected || entry.subscription) return
+  entry.subscription = stompClient.subscribe(`/topic/price/${symbol}`, (message) => {
+    try {
+      const priceData = JSON.parse(message.body)
+      emitEvent('priceUpdate', { ...priceData, symbol })
+      entry.callbacks.forEach((callback) => {
+        try {
+          callback(priceData)
+        } catch (error) {
+          devError(`[WebSocket] Price subscriber failed for ${symbol}:`, error)
+        }
+      })
+    } catch (e) {
+      devError(`[WebSocket] Failed to parse price update for ${symbol}:`, e)
+    }
+  })
+}
+
+function resubscribePriceUpdates() {
+  priceSubscriptions.forEach((entry, symbol) => subscribePriceEntry(symbol, entry))
+}
+
 function subscribeToTopics() {
   if (!stompClient || !isConnected) return
 
   // ── 核心主题（始终订阅）─────────────────────────────────────────
   safeSubscribe('alerts', '/topic/alerts', 'alert', 'onAlert')
+  const tenantId = getTenantId()
+  if (tenantId !== null) {
+    safeSubscribe('tenant-alerts', `/topic/tenant/${tenantId}/alerts`, 'tenant alert', 'onAlert')
+  }
   safeSubscribe('alert-brief', '/topic/alert-brief', 'alert brief', 'onAlertBrief')
+  if (tenantId !== null) {
+    safeSubscribe(
+      'tenant-alert-brief',
+      `/topic/tenant/${tenantId}/alert-brief`,
+      'tenant alert brief',
+      'onAlertBrief'
+    )
+    const userId = getProfileId('userId')
+    if (userId !== null) {
+      const prefix = `/topic/tenant/${tenantId}/user/${userId}`
+      safeSubscribe('private-alerts', `${prefix}/alerts`, 'private alert', 'onAlert')
+      safeSubscribe(
+        'private-alert-brief',
+        `${prefix}/alert-brief`,
+        'private alert brief',
+        'onAlertBrief'
+      )
+    }
+  }
 
   const notificationSub = stompClient.subscribe('/user/queue/notifications', (message) => {
     try {
@@ -292,10 +405,11 @@ function subscribeToTopics() {
     if (count > 0) {
       const desc = FEATURE_TOPIC_DESCRIPTORS[name]
       if (desc) {
-        safeSubscribe(name, desc.destination, desc.parseLabel, desc.callbackKey)
+        safeSubscribe(name, resolveFeatureDestination(desc), desc.parseLabel, desc.callbackKey)
       }
     }
   }
+  resubscribePriceUpdates()
 }
 
 /**
@@ -308,7 +422,7 @@ export function subscribeFeatureTopic(feature) {
   const next = (featureRefCount.get(feature) || 0) + 1
   featureRefCount.set(feature, next)
   if (stompClient && isConnected) {
-    safeSubscribe(feature, desc.destination, desc.parseLabel, desc.callbackKey)
+    safeSubscribe(feature, resolveFeatureDestination(desc), desc.parseLabel, desc.callbackKey)
   }
 }
 
@@ -341,35 +455,53 @@ export function subscribeToPriceUpdate(symbol, callback) {
     devWarn('[WebSocket] Not connected, cannot subscribe to price updates')
     return null
   }
-
-  const subId = `price-${symbol}`
-  if (subscriptions.has(subId)) {
-    return subscriptions.get(subId)
+  if (typeof callback !== 'function') return null
+  let entry = priceSubscriptions.get(symbol)
+  if (!entry) {
+    entry = { subscription: null, callbacks: new Set() }
+    priceSubscriptions.set(symbol, entry)
   }
-
-  const sub = stompClient.subscribe(`/topic/price/${symbol}`, (message) => {
-    try {
-      const priceData = JSON.parse(message.body)
-      callback(priceData)
-    } catch (e) {
-      devError(`[WebSocket] Failed to parse price update for ${symbol}:`, e)
+  entry.callbacks.add(callback)
+  subscribePriceEntry(symbol, entry)
+  let active = true
+  return {
+    unsubscribe: () => {
+      if (!active) return
+      active = false
+      const current = priceSubscriptions.get(symbol)
+      if (!current) return
+      current.callbacks.delete(callback)
+      if (current.callbacks.size === 0) {
+        try {
+          current.subscription?.unsubscribe()
+        } catch (_) {
+          // broker 可能已在断线时回收句柄
+        }
+        priceSubscriptions.delete(symbol)
+      }
     }
-  })
-
-  subscriptions.set(subId, sub)
-  return sub
+  }
 }
 
 /**
  * 取消订阅指定交易对的价格更新
  * @param {string} symbol 交易对符号
  */
-export function unsubscribeFromPriceUpdate(symbol) {
-  const subId = `price-${symbol}`
-  const sub = subscriptions.get(subId)
-  if (sub) {
-    sub.unsubscribe()
-    subscriptions.delete(subId)
+export function unsubscribeFromPriceUpdate(symbol, callback) {
+  const entry = priceSubscriptions.get(symbol)
+  if (!entry) return
+  if (typeof callback === 'function') {
+    entry.callbacks.delete(callback)
+  } else {
+    entry.callbacks.clear()
+  }
+  if (entry.callbacks.size === 0) {
+    try {
+      entry.subscription?.unsubscribe()
+    } catch (_) {
+      // broker 可能已在断线时回收句柄
+    }
+    priceSubscriptions.delete(symbol)
   }
 }
 
@@ -415,20 +547,15 @@ export function closeWebSocket() {
 
 export function forceCloseWebSocket() {
   connectRefCount = 0
-  subscriptions.forEach((sub) => {
-    try {
-      sub.unsubscribe()
-    } catch (e) {
-      // ignore
-    }
-  })
-  subscriptions.clear()
+  lifecycleEpoch += 1
+  clearSubscriptions()
 
   if (stompClient) {
     stompClient.deactivate()
   }
   stompClient = null
   isConnected = false
+  priceSubscriptions.clear()
   featureRefCount.clear()
   Object.keys(callbacks).forEach((key) => {
     callbacks[key].clear()
@@ -443,35 +570,11 @@ export function getConnectionStatus() {
   return isConnected
 }
 
-/**
- * 发送消息到后端
- * @param {string} destination 目标地址
- * @param {Object} body 消息体
- */
-export function sendMessage(destination, body) {
-  if (!stompClient || !isConnected) {
-    devWarn('[WebSocket] Not connected, cannot send message')
-    return false
-  }
-
-  try {
-    stompClient.publish({
-      destination: `/app${destination}`,
-      body: JSON.stringify(body)
-    })
-    return true
-  } catch (e) {
-    devError('[WebSocket] Failed to send message:', e)
-    return false
-  }
-}
-
 export default {
   init: initWebSocket,
   close: closeWebSocket,
   on: onWebSocketEvent,
   off: offWebSocketEvent,
-  send: sendMessage,
   subscribeToPriceUpdate,
   unsubscribeFromPriceUpdate,
   subscribeFeatureTopic,

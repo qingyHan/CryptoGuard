@@ -59,7 +59,7 @@ class DwdEtlJobTest {
         DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(event);
 
         assertNull(rejected);
-        assertEquals(new BigDecimal("1.0000"), event.getDqScore());
+        assertEquals(new BigDecimal("0.8500"), event.getDqScore());
     }
 
     @Test
@@ -138,12 +138,11 @@ class DwdEtlJobTest {
     }
 
     @Test
-    void classifyForQuarantineShouldRejectClickHouseDecimalScaleOverflow() {
+    void classifyForQuarantineShouldRoundClickHouseDecimalScaleOverflow() {
         DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(
                 validTradeEvent().price(new BigDecimal("65000.123456789")).dqScore(new BigDecimal("0.88")).build());
 
-        assertNotNull(rejected);
-        assertEquals("INVALID_DECIMAL_SCALE", rejected.getReasonCode());
+        assertNull(rejected);
     }
 
     @Test

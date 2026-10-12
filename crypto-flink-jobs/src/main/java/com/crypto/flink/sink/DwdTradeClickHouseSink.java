@@ -30,7 +30,7 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
     private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("999999999999.99999999");
     private static final long MAX_UINT32 = 0xFFFF_FFFFL;
     private static final int MAX_TRADE_DECIMAL_SCALE = 8;
-    private static final int MAX_DQ_SCORE_SCALE = 4;
+    private static final long FLUSH_INTERVAL_MS = 1_000L;
 
     private final String clickhouseUrl;
     private final String password;
@@ -47,13 +47,14 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
 
     @Override
     public SinkWriter<TradeEvent> createWriter(WriterInitContext context) throws IOException {
-        return new DwdSinkWriter(clickhouseUrl, password);
+        return new DwdSinkWriter(clickhouseUrl, password, context.getProcessingTimeService());
     }
 
     private static class DwdSinkWriter extends AbstractClickHouseSinkWriter<TradeEvent> {
 
-        DwdSinkWriter(String clickhouseUrl, String password) {
-            super(clickhouseUrl, password);
+        DwdSinkWriter(String clickhouseUrl, String password,
+                org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService) {
+            super(clickhouseUrl, password, DEFAULT_BATCH_SIZE, processingTimeService, FLUSH_INTERVAL_MS);
         }
 
         @Override
@@ -73,7 +74,9 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
         protected void bindRow(PreparedStatement ps, TradeEvent event) throws SQLException {
             LocalDateTime eventTime = toEventTime(event.getEventTime());
             LocalDateTime ingestTime = toIngestTime(event);
-            BigDecimal quoteQty = event.getPrice().multiply(event.getQuantity());
+            BigDecimal price = event.getPrice().setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
+            BigDecimal quantity = event.getQuantity().setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
+            BigDecimal quoteQty = price.multiply(quantity).setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
             ps.setString(1, safe(event.getSourceExchange()));
             ps.setString(2, safe(event.getSourceSymbol()));
             ps.setString(3, event.getSymbol());
@@ -82,8 +85,8 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
             ps.setString(6, eventIdForStorage(event));
             ps.setString(7, event.getTradeId() == null ? "" : String.valueOf(event.getTradeId()));
             ps.setString(8, Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY");
-            ps.setBigDecimal(9, event.getPrice());
-            ps.setBigDecimal(10, event.getQuantity());
+            ps.setBigDecimal(9, price);
+            ps.setBigDecimal(10, quantity);
             ps.setBigDecimal(11, quoteQty);
             ps.setLong(12, event.getLatencyMs() == null ? 0L : event.getLatencyMs());
             ps.setBigDecimal(13, event.getDqScore() == null ? BigDecimal.ONE : event.getDqScore());
@@ -105,18 +108,13 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
             }
             BigDecimal price = event.getPrice().abs();
             BigDecimal quantity = event.getQuantity().abs();
-            return price.compareTo(MAX_DECIMAL_18_8) <= 0
-                    && quantity.compareTo(MAX_DECIMAL_18_8) <= 0
-                    && !exceedsStorageScale(price, MAX_TRADE_DECIMAL_SCALE)
-                    && !exceedsStorageScale(quantity, MAX_TRADE_DECIMAL_SCALE)
-                    && !exceedsStorageScale(price.multiply(quantity), MAX_TRADE_DECIMAL_SCALE)
-                    && price.multiply(quantity).compareTo(MAX_DECIMAL_20_8) <= 0
-                    && (event.getDqScore() == null
-                    || !exceedsStorageScale(event.getDqScore(), MAX_DQ_SCORE_SCALE));
-        }
-
-        private static boolean exceedsStorageScale(BigDecimal value, int maxScale) {
-            return value.stripTrailingZeros().scale() > maxScale;
+            BigDecimal storedPrice = price.setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
+            BigDecimal storedQuantity = quantity.setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
+            BigDecimal storedQuote = storedPrice.multiply(storedQuantity)
+                    .setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
+            return storedPrice.compareTo(MAX_DECIMAL_18_8) <= 0
+                    && storedQuantity.compareTo(MAX_DECIMAL_18_8) <= 0
+                    && storedQuote.compareTo(MAX_DECIMAL_20_8) <= 0;
         }
 
         private static LocalDateTime toEventTime(Long ts) {

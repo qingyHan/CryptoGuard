@@ -92,7 +92,8 @@ class FeatureVectorizerTest {
 
         // 验证平均每笔交易成交量 (第 30 维) 正确合理
         double expectedAvgTradeSize = klines.get(39).getVolume().doubleValue() / klines.get(39).getTrades();
-        assertEquals(expectedAvgTradeSize, vector[29], 1e-6);
+        double expectedNormalizedAvgTradeSize = Math.tanh(expectedAvgTradeSize / klines.get(39).getClose().doubleValue());
+        assertEquals(expectedNormalizedAvgTradeSize, vector[29], 1e-12);
 
         // 检验所有数据均未出现异常 NaN 或 Infinity
         for (int i = 0; i < vector.length; i++) {

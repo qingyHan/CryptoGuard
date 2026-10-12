@@ -15,8 +15,9 @@ class QueryOrderbookSnapshotTool(AbstractTool):
         return ToolSchema(
             name="query_orderbook_snapshot",
             description=(
-                "Get the latest canonical orderbook snapshot. Historical snapshots are not "
-                "available; the response explicitly identifies OBSERVED versus SYNTHETIC provenance."
+                "Get the latest real top-N orderbook snapshot. Historical snapshots are not "
+                "available; missing or rejected snapshots include an explicit availability reason. "
+                "Received time is not exchange event time or historical availability time."
             ),
             input_schema={
                 "type": "object",
@@ -46,10 +47,11 @@ class QueryOrderbookSnapshotTool(AbstractTool):
                         "additionalProperties": True,
                     },
                     "synthetic": {"type": "boolean"},
+                    "source": {"type": "string"},
                     "provenance": {"type": "string", "enum": ["OBSERVED", "SYNTHETIC"]},
                 },
-                "required": ["symbol", "requested_at", "bids", "asks", "synthetic", "provenance"],
-                "additionalProperties": False,
+                "required": ["symbol", "requested_at", "synthetic", "provenance"],
+                "additionalProperties": True,
             },
             cost_tokens_estimate=0,
             latency_p95_ms=80,
@@ -76,12 +78,17 @@ class QueryOrderbookSnapshotTool(AbstractTool):
         if synthetic != (provenance == "SYNTHETIC"):
             raise ValueError("orderbook snapshot provenance is inconsistent")
 
+        # 来源拥有不可用原因和质量/时间元信息；不把缺失盘口补成可用结果。
+        if snapshot.get("available") is False:
+            return {**snapshot, "requested_at": requested_at}
+
         bids = _levels(snapshot.get("bids"), "bids")
         asks = _levels(snapshot.get("asks"), "asks")
         if not bids or not asks:
             raise ValueError("orderbook snapshot has no usable levels")
 
         return {
+            **snapshot,
             "symbol": actual_symbol,
             "requested_at": requested_at,
             "bids": bids,
@@ -94,14 +101,17 @@ class QueryOrderbookSnapshotTool(AbstractTool):
             "liquidity": snapshot.get("liquidity") if not synthetic else None,
             "synthetic": synthetic,
             "provenance": provenance,
+            "source": snapshot.get("source", "UNKNOWN"),
         }
 
 
 def _levels(value: Any, name: str) -> list[list[float]]:
     if not isinstance(value, list):
         raise ValueError(f"orderbook snapshot {name} are invalid")
+    if len(value) > 50:
+        raise ValueError(f"orderbook snapshot {name} exceed the supported depth")
     levels: list[list[float]] = []
-    for level in value[:50]:
+    for level in value:
         if not isinstance(level, (list, tuple)) or len(level) != 2:
             raise ValueError(f"orderbook snapshot {name} contain an invalid level")
         price = _required_positive_number(level[0], name)
@@ -111,6 +121,8 @@ def _levels(value: Any, name: str) -> list[list[float]]:
 
 
 def _required_positive_number(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"orderbook snapshot {name} contain a boolean level")
     try:
         number = float(value)
     except (TypeError, ValueError) as exc:
@@ -121,7 +133,7 @@ def _required_positive_number(value: Any, name: str) -> float:
 
 
 def _optional_number(value: Any) -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         number = float(value)

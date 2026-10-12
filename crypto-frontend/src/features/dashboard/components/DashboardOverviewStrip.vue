@@ -9,6 +9,8 @@
             label="BTC"
             :price="coreData.btcPrice"
             :change="coreData.btcChange"
+            :state="coreData.btcState"
+            :observed-at="coreData.btcObservedAt"
           />
         </el-col>
         <el-col :xs="12" :sm="6">
@@ -18,6 +20,8 @@
             label="ETH"
             :price="coreData.ethPrice"
             :change="coreData.ethChange"
+            :state="coreData.ethState"
+            :observed-at="coreData.ethObservedAt"
           />
         </el-col>
         <el-col :xs="12" :sm="6">
@@ -51,22 +55,24 @@
             </el-tag>
             <div class="mini-services">
               <el-tooltip
-                :content="'数据采集: ' + getStatusText(serviceStatus.kafka)"
+                v-for="(label, key) in serviceLabels"
+                :key="key"
+                :content="label + ': ' + getStatusText(serviceStatus[key])"
                 placement="top"
               >
-                <span :class="'dot-' + serviceStatus.kafka" />
-              </el-tooltip>
-              <el-tooltip :content="'Flink: ' + getStatusText(serviceStatus.flink)" placement="top">
-                <span :class="'dot-' + serviceStatus.flink" />
-              </el-tooltip>
-              <el-tooltip :content="'API: ' + getStatusText(serviceStatus.api)" placement="top">
-                <span :class="'dot-' + serviceStatus.api" />
+                <span
+                  :class="'dot-' + (serviceStatus[key] || 'unknown')"
+                  role="img"
+                  :aria-label="label + ': ' + getStatusText(serviceStatus[key])"
+                />
               </el-tooltip>
             </div>
             <div v-if="systemStatusType !== 'success'" class="error-info">
-              <template v-if="serviceStatus.kafka !== 'healthy'"> 采集异常 </template>
-              <template v-if="serviceStatus.flink !== 'healthy'"> Flink异常 </template>
-              <template v-if="serviceStatus.api !== 'healthy'"> API异常 </template>
+              <template v-for="(label, key) in serviceLabels" :key="key">
+                <span v-if="serviceStatus[key] !== 'healthy'">
+                  {{ label }}：{{ getStatusText(serviceStatus[key]) }}
+                </span>
+              </template>
             </div>
           </div>
         </el-col>
@@ -75,9 +81,10 @@
     <el-col :xs="24" :lg="8">
       <div class="realtime-stats">
         <div class="stats-header">
-          <span class="live-dot" />
-          <span>实时数据流</span>
-          <span class="update-time">{{ currentDateTime }}</span>
+          <span>数据流统计</span>
+          <span class="update-time" title="本机时钟，不代表数据更新时间">{{
+            currentDateTime
+          }}</span>
         </div>
         <div class="stats-row">
           <div class="stat-item">
@@ -95,13 +102,16 @@
             </span>
           </div>
           <div class="stat-item">
-            <span class="stat-label">延迟</span>
-            <span
-              class="stat-value data-latency"
-              :class="coreData.dataLatency > 100 ? 'warning' : ''"
-            >
-              <AnimatedNumber :value="coreData.dataLatency" :formatter="formatNumber" />
-              <small>ms</small>
+            <span class="stat-label">行情请求耗时</span>
+            <span class="stat-value data-latency">
+              <template v-if="Number.isFinite(coreData.marketRequestDurationMs)">
+                <AnimatedNumber
+                  :value="coreData.marketRequestDurationMs"
+                  :formatter="formatNumber"
+                />
+                <small>ms</small>
+              </template>
+              <span v-else>—</span>
             </span>
           </div>
         </div>
@@ -126,13 +136,23 @@ defineProps({
   currentDateTime: { type: String, default: '' }
 })
 
+const serviceLabels = {
+  kafka: 'Kafka',
+  flink: 'Flink',
+  api: 'API',
+  clickhouse: 'ClickHouse',
+  sources: '行情源'
+}
+
 const getStatusText = (status) => {
   const texts = {
     healthy: '正常',
     warning: '警告',
-    error: '异常'
+    error: '异常',
+    degraded: '降级',
+    offline: '离线'
   }
-  return texts[status] || status
+  return texts[status] || '待确认'
 }
 </script>
 
@@ -208,23 +228,29 @@ const getStatusText = (status) => {
       width: 8px;
       height: 8px;
       border-radius: 50%;
+      background: var(--color-text-secondary);
       cursor: pointer;
 
       &.dot-healthy {
         background: var(--color-success);
       }
-      &.dot-warning {
+      &.dot-warning,
+      &.dot-degraded {
         background: var(--color-warning);
       }
-      &.dot-error {
+      &.dot-error,
+      &.dot-offline {
         background: var(--color-danger);
       }
     }
   }
 
   .error-info {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
     font-size: 10px;
-    color: var(--color-danger-text);
+    color: var(--color-text-secondary);
     margin-top: 4px;
     font-weight: 500;
   }
@@ -244,14 +270,6 @@ const getStatusText = (status) => {
     gap: 8px;
     margin-bottom: 12px;
     font-size: 13px;
-
-    .live-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--color-success);
-      animation: pulse var(--duration-pulse) var(--ease-in-out) infinite;
-    }
 
     .update-time {
       margin-left: auto;
@@ -287,26 +305,10 @@ const getStatusText = (status) => {
 
         small {
           font-size: 12px;
-          opacity: 0.7;
+          color: inherit;
         }
       }
     }
-  }
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .realtime-stats .stats-header .live-dot {
-    animation: none;
   }
 }
 </style>

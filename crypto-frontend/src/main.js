@@ -7,6 +7,7 @@ import { reportFrontendError } from '@/utils/errorReporter'
 import { devWarn } from '@/utils/devLog'
 import { registerChartThemes } from '@/assets/styles/chartTheme'
 import { initializeTheme } from '@/composables/useTheme'
+import { observeBrowserSession } from '@/api/auth'
 import '@fontsource-variable/ibm-plex-sans/wght.css'
 import '@fontsource/ibm-plex-serif/latin-500.css'
 import '@fontsource/ibm-plex-serif/latin-600.css'
@@ -61,3 +62,10 @@ app.use(pinia)
 app.use(router)
 
 app.mount('#app')
+
+const stopSessionObserver = observeBrowserSession((reason) => {
+  // 卸载先清空私有视图并停止流/订阅，再整页导航以销毁 Pinia 与模块内旧状态。
+  app.unmount()
+  window.location.replace(`/login?reason=${reason}`)
+})
+if (import.meta.hot) import.meta.hot.dispose(stopSessionObserver)

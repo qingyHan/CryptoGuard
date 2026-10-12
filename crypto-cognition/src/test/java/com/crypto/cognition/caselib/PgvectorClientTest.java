@@ -2,6 +2,7 @@ package com.crypto.cognition.caselib;
 
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.crypto.cognition.caselib.model.CaseRecord;
+import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -77,7 +78,7 @@ class PgvectorClientTest {
         List<Object> capturedArgs = Arrays.asList(paramCaptor.getValue());
         assertEquals("test-case-001", capturedArgs.get(0));
         assertEquals("BTC_USDT", capturedArgs.get(1));
-        assertEquals(Timestamp.valueOf(record.getTriggerTime()), capturedArgs.get(2));
+        assertEquals(DateTimeUtil.toUtcTimestamp(record.getTriggerTime()), capturedArgs.get(2));
         assertEquals("ALERT_PUMP", capturedArgs.get(3));
         assertEquals("BTC 资金费率暴涨", capturedArgs.get(4));
         // 特征向量必须以 pgvector 支持的标准 "[0.12, -0.34, 0.56, 0.0]" 纯 String 载荷绑定
@@ -133,6 +134,7 @@ class PgvectorClientTest {
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity"));
         assertTrue(sql.contains("representation_digest = ?"));
+        assertTrue(sql.contains("outcome_version = 'case-minute-complete-v1'"));
         assertTrue(sql.contains("ORDER BY representation_vector <-> ?::vector"));
         assertTrue(sql.contains("LIMIT ?"));
 
@@ -140,6 +142,13 @@ class PgvectorClientTest {
         assertEquals("[0.5, 0.5]", args.get(0));
         assertEquals(PgvectorClient.REPRESENTATION_DIGEST, args.get(1));
         assertEquals("[0.5, 0.5]", args.get(2));
+    }
+
+    @Test
+    void recallFailureIsNotEmptyMatch() {
+        when(jdbcTemplate.query(anyString(), MockitoGenericSupport.<CaseRecord>anyRowMapper(), any(), any(), any(), anyInt()))
+                .thenThrow(new IllegalStateException("database offline"));
+        assertThrows(IllegalStateException.class, () -> pgvectorClient.findSimilar(new double[]{0.1}, 5));
     }
 
     @Test
@@ -155,7 +164,7 @@ class PgvectorClientTest {
         verify(jdbcTemplate).query(
                 contains("WHERE status IN ('PENDING', 'WAITING_DATA') AND trigger_time <= ?"),
                 MockitoGenericSupport.<CaseRecord>anyRowMapper(),
-                eq(Timestamp.valueOf(cutoff))
+                eq(DateTimeUtil.toUtcTimestamp(cutoff))
         );
     }
 
@@ -177,9 +186,18 @@ class PgvectorClientTest {
 
         assertTrue(updated);
         verify(jdbcTemplate).update(
-                contains("UPDATE cog_case_library SET status = ?"), 
+                contains("outcome_version = '" + PgvectorClient.OUTCOME_VERSION + "'"),
                 eq("COMPLETED"), eq(0.05), eq(0.12), eq(0.01), eq(0.02), isNull(), eq("case-123")
         );
+    }
+
+    @Test
+    void incompleteOutcomeClearsVersion() {
+        when(jdbcTemplate.update(anyString(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
+        assertTrue(pgvectorClient.updateStatus("case-123", "WAITING_DATA", null, null, null, null, "窗口不完整"));
+        verify(jdbcTemplate).update(contains("outcome_version = NULL"),
+                eq("WAITING_DATA"), isNull(), isNull(), isNull(), isNull(), eq("窗口不完整"), eq("case-123"));
     }
 
     @Test

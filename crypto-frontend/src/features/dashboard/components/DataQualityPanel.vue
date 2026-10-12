@@ -318,6 +318,9 @@ const latestRemediationActionLabel = computed(() =>
   formatActionLabel(latestRemediation.value.action, '无')
 )
 
+const safeDqTrend = computed(() => (Array.isArray(props.dqTrend) ? props.dqTrend : []))
+const safeSourceTrend = computed(() => (Array.isArray(props.sourceTrend) ? props.sourceTrend : []))
+
 const dqTrendOption = computed(() => ({
   tooltip: {
     trigger: 'axis',
@@ -328,7 +331,7 @@ const dqTrendOption = computed(() => ({
   },
   xAxis: {
     type: 'category',
-    data: props.dqTrend.map((item) => formatDqTime(item.ts)),
+    data: safeDqTrend.value.map((item) => formatDqTime(item.ts)),
     boundaryGap: false,
     axisLabel: { fontSize: 10 }
   },
@@ -343,7 +346,7 @@ const dqTrendOption = computed(() => ({
     {
       name: 'DQ评分',
       type: 'line',
-      data: props.dqTrend.map((item) => toFiniteNumber(item.avg_score ?? item.avgScore, 0)),
+      data: safeDqTrend.value.map((item) => toFiniteNumber(item.avg_score ?? item.avgScore, 0)),
       smooth: true,
       symbol: 'none',
       lineStyle: { width: 2 }
@@ -361,7 +364,7 @@ const sourceTrendOption = computed(() => ({
   },
   xAxis: {
     type: 'category',
-    data: props.sourceTrend.map((item) => formatDqTime(item.ts)),
+    data: safeSourceTrend.value.map((item) => formatDqTime(item.ts)),
     boundaryGap: false,
     axisLabel: { fontSize: 10 }
   },
@@ -376,7 +379,7 @@ const sourceTrendOption = computed(() => ({
     {
       name: '源覆盖率',
       type: 'line',
-      data: props.sourceTrend.map((item) =>
+      data: safeSourceTrend.value.map((item) =>
         toFiniteNumber(item.global_coverage ?? item.globalCoverage, 0)
       ),
       smooth: true,

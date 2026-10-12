@@ -23,7 +23,7 @@ public class AuditLogPersistService {
     /**
      * 异步插入审计日志，失败时仅记录 debug 日志，不影响业务链路。
      */
-    @Async
+    @Async("auditTaskExecutor")
     public void persistAsync(ApiAuditLog logRecord) {
         try {
             apiAuditLogMapper.insert(logRecord);

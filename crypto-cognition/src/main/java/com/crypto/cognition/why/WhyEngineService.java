@@ -35,6 +35,7 @@ public class WhyEngineService {
     private final TemplateNarrative templateNarrative;
     private final CognitionSidecarGateway sidecarGateway;
     private final CognitionSidecarOutcomeRecorder outcomeRecorder;
+    private final CitationLinter citationLinter;
 
     /**
      * 装配证据构建、排序、Sidecar 出站端口与确定性降级策略。
@@ -45,12 +46,24 @@ public class WhyEngineService {
             EvidenceRanker ranker,
             TemplateNarrative templateNarrative,
             CognitionSidecarGateway sidecarGateway,
-            CognitionSidecarOutcomeRecorder outcomeRecorder) {
+            CognitionSidecarOutcomeRecorder outcomeRecorder,
+            CitationLinter citationLinter) {
         this.graphBuilder = graphBuilder;
         this.ranker = ranker;
         this.templateNarrative = templateNarrative;
         this.sidecarGateway = sidecarGateway;
         this.outcomeRecorder = outcomeRecorder;
+        this.citationLinter = citationLinter;
+    }
+
+    /** 保留轻量构造器供纯单元测试使用，生产装配使用 Spring 管理的 linter。 */
+    public WhyEngineService(
+            EvidenceGraphBuilder graphBuilder,
+            EvidenceRanker ranker,
+            TemplateNarrative templateNarrative,
+            CognitionSidecarGateway sidecarGateway,
+            CognitionSidecarOutcomeRecorder outcomeRecorder) {
+        this(graphBuilder, ranker, templateNarrative, sidecarGateway, outcomeRecorder, new CitationLinter());
     }
 
     /**
@@ -87,6 +100,7 @@ public class WhyEngineService {
             WhyRequestDto requestDto = WhyRequestDto.builder()
                     .trigger(trigger)
                     .rankedNodes(rankedNodes)
+                    .collectionStatus(java.util.Map.copyOf(graph.getCollectionStatus()))
                     .correlationId(correlationId)
                     .build();
 
@@ -99,14 +113,16 @@ public class WhyEngineService {
                 recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
                 return templateNarrative.fallback(graph, correlationId, "Python sidecar returned invalid response");
             }
-            
-            // 填充或修正元数据审计信息
-            if (whyResponse.getNodes() == null || whyResponse.getNodes().isEmpty()) {
-                whyResponse.setNodes(rankedNodes);
+            if (!citationLinter.verify(whyResponse, graph)) {
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
+                return templateNarrative.fallback(graph, correlationId, "Python sidecar citation contract failed");
             }
-            if (whyResponse.getCorrelationId() == null) {
-                whyResponse.setCorrelationId(correlationId);
-            }
+
+            // 证据节点和关联 ID 由 Java 侧拥有。即使模型返回了伪造/过期节点，也必须
+            // 用本次已排序图谱覆盖，避免响应脱离经过校验的事实边界。
+            whyResponse.setNodes(rankedNodes);
+            whyResponse.setCollectionStatus(java.util.Map.copyOf(graph.getCollectionStatus()));
+            whyResponse.setCorrelationId(correlationId);
             // 执行路径由 Java 编排层确认，不能信任 Sidecar/模型自行声明。
             whyResponse.setExecutionPath("SIDECAR");
             whyResponse.setDegradedReason(null);
@@ -149,6 +165,7 @@ public class WhyEngineService {
     public static class WhyRequestDto {
         private MarketEvent trigger;
         private List<EvidenceNode> rankedNodes;
+        private java.util.Map<String, String> collectionStatus;
         private String correlationId;
     }
 }

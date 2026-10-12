@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import httpx
 import pytest
 import respx
@@ -72,9 +73,11 @@ async def test_chat_round_trip_uses_java_contract_and_bearer_token():
     request = route.calls.last.request
     assert request.headers["Authorization"] == "Bearer jwt-token"
     assert "X-Internal-Token" not in request.headers
-    assert request.read().decode() == (
-        '{"message":"解释风险","symbol":"BTC-USDT","sessionId":null,"requestId":"sdk-request-0001"}'
-    )
+    body = json.loads(request.read())
+    assert body["message"] == "解释风险"
+    assert body["symbol"] == "BTC-USDT"
+    assert body["requestId"] == "sdk-request-0001"
+    assert isinstance(body["sessionId"], str) and len(body["sessionId"]) >= 8
     assert response.answer == "风险来自盘口变薄。"
     assert response.grounded is True
 

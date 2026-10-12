@@ -99,9 +99,9 @@ class LlmResponse(BaseModel):
     provider: str = Field(default="openai-compatible", description="openai-compatible / template")
     purpose: LlmPurpose
     correlation_id: str
-    tokens_in: int = 0
-    tokens_out: int = 0
-    latency_ms: int = 0
+    tokens_in: int = Field(default=0, ge=0)
+    tokens_out: int = Field(default=0, ge=0)
+    latency_ms: int = Field(default=0, ge=0)
     cached: bool = False
     fallback_used: bool = False
     fallback_reason: str | None = None

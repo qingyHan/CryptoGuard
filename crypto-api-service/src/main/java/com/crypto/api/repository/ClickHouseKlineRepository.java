@@ -34,6 +34,13 @@ class ClickHouseKlineRepository {
 
     private static final int DEFAULT_QUERY_LIMIT = 10_000;
     private static final int MAX_QUERY_LIMIT = 50_000;
+    // 聚合后的字段在外层投影，避免 ClickHouse 将同名别名替换进另一聚合函数。
+    private static final String LATEST_KLINE_PROJECTION =
+            "tupleElement(latest, 1) AS open_time, tupleElement(latest, 2) AS close_time, " +
+            "tupleElement(latest, 3) AS open, tupleElement(latest, 4) AS high, " +
+            "tupleElement(latest, 5) AS low, tupleElement(latest, 6) AS close, " +
+            "tupleElement(latest, 7) AS volume, tupleElement(latest, 8) AS quote_volume, " +
+            "tupleElement(latest, 9) AS trades, tupleElement(latest, 10) AS insert_time ";
 
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final boolean canonicalStrictMode;
@@ -195,23 +202,15 @@ class ClickHouseKlineRepository {
             return Map.of();
         }
 
-        String sql = "SELECT " +
-                "symbol, " +
-                "any(`interval`) as interval, " +
-                "max(open_time) as open_time, " +
-                "argMax(close_time, open_time) as close_time, " +
-                "argMax(open, open_time) as open, " +
-                "argMax(high, open_time) as high, " +
-                "argMax(low, open_time) as low, " +
-                "argMax(close, open_time) as close, " +
-                "argMax(volume, open_time) as volume, " +
-                "argMax(quote_volume, open_time) as quote_volume, " +
-                "argMax(trades, open_time) as trades, " +
-                "argMax(insert_time, open_time) as insert_time " +
+        // 整行选取使 OHLCV 来自同一记录；同一开盘时点优先较晚写入的修订。
+        String sql = "SELECT symbol, `interval`, " + LATEST_KLINE_PROJECTION +
+                "FROM (SELECT symbol, `interval`, " +
+                "argMax(tuple(open_time, close_time, open, high, low, close, volume, " +
+                "quote_volume, trades, insert_time), tuple(open_time, insert_time)) AS latest " +
                 "FROM kline_data " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
                 "AND `interval` = ? " +
-                "GROUP BY symbol";
+                "GROUP BY symbol, `interval`)";
 
         try {
             List<Object> params = new ArrayList<>(normalizedSymbols);
@@ -243,22 +242,14 @@ class ClickHouseKlineRepository {
             return queryLatestKlinesBatch(normalizedSymbols, interval);
         }
 
-        String sql = "SELECT " +
-                "std_symbol AS symbol, " +
-                "max(open_time) as open_time, " +
-                "argMax(close_time, open_time) as close_time, " +
-                "argMax(open, open_time) as open, " +
-                "argMax(high, open_time) as high, " +
-                "argMax(low, open_time) as low, " +
-                "argMax(close, open_time) as close, " +
-                "argMax(volume, open_time) as volume, " +
-                "argMax(quote_volume, open_time) as quote_volume, " +
-                "argMax(trades, open_time) as trades, " +
-                "argMax(close_time, open_time) as insert_time " +
+        String sql = "SELECT std_symbol AS symbol, " + LATEST_KLINE_PROJECTION +
+                "FROM (SELECT std_symbol, " +
+                "argMax(tuple(open_time, close_time, open, high, low, close, volume, " +
+                "quote_volume, trades, close_time), open_time) AS latest " +
                 "FROM (" + canonicalLatestVersionSubquery(
                         spec.tableName(),
                         "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ")") + ") " +
-                "GROUP BY std_symbol";
+                "GROUP BY std_symbol)";
 
         try {
             Map<String, KlineData> rows = clickHouseJdbcTemplate.query(sql, rs -> {

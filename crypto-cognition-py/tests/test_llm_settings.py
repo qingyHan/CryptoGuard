@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from crypto_cognition_sidecar.config import AgentSettings, BudgetSettings, get_settings
+from crypto_cognition_sidecar.config import (
+    AgentSettings,
+    BudgetSettings,
+    PostgresSettings,
+    WhyEngineSettings,
+    get_settings,
+)
 from crypto_cognition_sidecar.llm.schemas import LlmPurpose, LlmRequest
 
 
@@ -31,6 +37,13 @@ def test_agent_and_budget_settings_reject_invalid_resource_limits():
         AgentSettings(agent_token_budget_per_session=200_001)
     with pytest.raises(ValidationError):
         BudgetSettings(budget_hard_limit=1.1)
+
+    with pytest.raises(ValidationError):
+        PostgresSettings(pg_pool_min=3, pg_pool_max=2)
+    with pytest.raises(ValidationError):
+        WhyEngineSettings(why_engine_rank_top_k=0)
+    with pytest.raises(ValidationError):
+        WhyEngineSettings(why_engine_build_timeout_ms=0)
 
 
 def test_llm_request_rejects_oversized_prompt_context():

@@ -19,6 +19,7 @@ async with CognitionClient() as client:
     response = await client.chat.send(
         message="解释最近的 BTC 风险状态",
         symbol="BTC-USDT",
+        request_id="client-request-20260831-0001",
     )
     print(response.answer)
 ```

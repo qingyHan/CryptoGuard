@@ -138,7 +138,7 @@ public class DepthLiquidityAggregateFunction implements AggregateFunction<
     }
 
     private boolean isAnalyzable(DepthEvent event) {
-        return event != null && event.isValid()
+        return event != null && event.isUsableSnapshot()
                 && safeLong(event.getEventTime()) > 0L
                 && event.getBids() != null && !event.getBids().isEmpty()
                 && event.getAsks() != null && !event.getAsks().isEmpty()

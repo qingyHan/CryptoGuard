@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { shallowMount } from '@vue/test-utils'
 import ChatMessageBubble from './ChatMessageBubble.vue'
 
+it('distinguishes a truncated stream from missing evidence', () => {
+  const wrapper = mountBubble({ message: { ...agentMessage, truncated: true, viewSpec: null } })
+  expect(wrapper.get('[role="status"]').text()).toContain('这不表示没有证据')
+  expect(wrapper.findComponent({ name: 'DynamicViewRenderer' }).exists()).toBe(false)
+  wrapper.unmount()
+})
+
 const agentMessage = {
   messageId: 'agent-1',
   sender: 'agent',
@@ -68,6 +75,8 @@ describe('ChatMessageBubble', () => {
     const wrapper = mountBubble()
 
     expect(wrapper.classes()).toContain('is-agent')
+    expect(wrapper.attributes('role')).toBe('article')
+    expect(wrapper.attributes('aria-label')).toBe('研判回答')
     expect(wrapper.find('.message-content').text()).toContain('诊断结论')
     expect(wrapper.find('.message-content').html()).toContain('<strong>风险</strong>')
     expect(wrapper.find('.message-time').text()).toBe('01:02:03')
@@ -142,7 +151,11 @@ describe('ChatMessageBubble', () => {
     ])
   })
 
-  it('infers orderbook tool evidence when persisted response lacks summary fields', () => {
+  it('does not crash when an agent message has malformed steps', () => {
+    expect(() => mountBubble({ message: { ...agentMessage, steps: {} } })).not.toThrow()
+  })
+
+  it('preserves unknown evidence qualification despite a successful tool observation', async () => {
     const wrapper = mountBubble({
       message: {
         ...agentMessage,
@@ -159,8 +172,13 @@ describe('ChatMessageBubble', () => {
     })
 
     const timeline = wrapper.findComponent({ name: 'ChatStepTimeline' })
-    expect(timeline.props('grounded')).toBe(true)
-    expect(timeline.props('evidenceCount')).toBe(1)
+    expect(timeline.props('grounded')).toBeNull()
+    expect(timeline.props('evidenceCount')).toBeNull()
+    await wrapper.find('.feedback-action').trigger('click')
+    expect(wrapper.emitted('feedback')[0][0]).toMatchObject({
+      grounded: null,
+      evidenceCount: null
+    })
   })
 
   it('renders a user message without agent-only views', () => {

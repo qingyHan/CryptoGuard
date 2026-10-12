@@ -38,12 +38,27 @@ const stubs = {
   SymbolSelector: { template: '<div />' }
 }
 
+it('discloses composite alert provenance and does not turn missing quality into zero', () => {
+  const wrapper = shallowMount(AlertsDetailDialog, {
+    props: {
+      modelValue: true,
+      alert: { symbol: 'BTC-USDT', sourceExchange: 'composite', dqScore: null }
+    },
+    global: { stubs }
+  })
+  expect(wrapper.text()).toContain('跨交易所复合市场')
+  expect(wrapper.text()).toContain('不代表单一交易所可执行报价')
+  expect(wrapper.text()).toContain('未提供')
+  expect(wrapper.text()).not.toContain('$0.00')
+})
+
 describe('Alerts section components', () => {
   it('renders realtime stats for the alerts workspace', () => {
     const wrapper = shallowMount(AlertsStatsBar, {
       props: {
         wsConnected: true,
         pagination: { total: 12 },
+        pageCount: 10,
         unreadCount: 3,
         todayAlerts: 5,
         lifecycleCounts: { OPEN: 2 },
@@ -53,7 +68,9 @@ describe('Alerts section components', () => {
       global: { stubs }
     })
 
-    expect(wrapper.text()).toContain('总预警')
+    expect(wrapper.text()).toContain('筛选总数')
+    expect(wrapper.text()).toContain('本页未读')
+    expect(wrapper.text()).toContain('10')
     expect(wrapper.text()).toContain('12')
     expect(wrapper.text()).toContain('未读')
     expect(wrapper.text()).toContain('严重 1')
@@ -62,6 +79,14 @@ describe('Alerts section components', () => {
   it('emits management actions from the alerts card shell', async () => {
     const wrapper = shallowMount(AlertsManagementCard, {
       props: {
+        submittedQuery: {
+          symbol: 'ETH-USDT',
+          alertType: '',
+          severity: '',
+          isRead: false,
+          lifecycleStatus: ''
+        },
+        hasPendingFilters: true,
         queryForm: {
           symbol: 'BTC-USDT',
           alertType: '',
@@ -79,6 +104,13 @@ describe('Alerts section components', () => {
     })
 
     const buttons = wrapper.findAll('button')
+    expect(wrapper.text()).toContain('条件已修改，点击查询生效')
+    expect(wrapper.find('.active-filters').text()).toContain('ETH-USDT')
+    expect(wrapper.find('.active-filters').text()).not.toContain('BTC-USDT')
+    expect(wrapper.find('.active-filters').text()).toContain('未读')
+    wrapper.vm.clearFilter('symbol')
+    expect(wrapper.emitted('clear-filter')).toEqual([['symbol']])
+    expect(wrapper.props('queryForm').symbol).toBe('BTC-USDT')
     await buttons[0].trigger('click')
     await buttons[1].trigger('click')
     await buttons[2].trigger('click')
@@ -93,6 +125,13 @@ describe('Alerts section components', () => {
   it(' row dropdown emits view-chart / start-chat with the row', () => {
     const wrapper = shallowMount(AlertsManagementCard, {
       props: {
+        submittedQuery: {
+          symbol: '',
+          alertType: '',
+          severity: '',
+          isRead: '',
+          lifecycleStatus: ''
+        },
         queryForm: { symbol: '', alertType: '', severity: '', isRead: '', lifecycleStatus: '' },
         selectedAlerts: [],
         loading: false,

@@ -13,9 +13,11 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from datetime import datetime
 from typing import Literal
 
+import anyio
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -93,6 +95,8 @@ class StoredChatMessage(_Base):
     grounded: bool | None = None
     evidence_count: int | None = None
     data_missing_reason: str | None = None
+    is_template_fallback: bool | None = None
+    fallback_reason: str | None = None
     created_at: datetime
 
 
@@ -202,13 +206,18 @@ def _effective_user_id(
             ):
                 raise HTTPException(status_code=403, detail="principal_user_required")
         return context.get("userId")
-    settings = get_settings()
-    if settings.is_prod or settings.security.principal_signing_secret.strip():
+    # FastAPI HTTP 请求必须经过 middleware 注入签名主体；仅保留 request=None 的
+    # 纯函数测试兼容路径，绝不允许客户端在 dev/test 环境通过 body 伪造 userId。
+    if request is not None:
         raise HTTPException(status_code=401, detail="principal_context_missing")
     return supplied_user_id
 
 
-async def _prepare_persisted_chat(req: AgentChatRequest, user_id: int | None):
+async def _prepare_persisted_chat(
+    req: AgentChatRequest,
+    user_id: int | None,
+    wait_for_in_progress_seconds: float = 0.0,
+):
     """在响应头提交前完成会话归属校验和 turn claim。"""
     store = get_session_store()
     session_id = req.session_id
@@ -223,17 +232,22 @@ async def _prepare_persisted_chat(req: AgentChatRequest, user_id: int | None):
         # 对调用方隐藏会话是否真实存在，避免用 sessionId 探测其他用户数据。
         raise HTTPException(status_code=404, detail="chat_session_not_found")
 
-    try:
-        claim = await store.begin_turn(
-            session_id,
-            req.request_id,
-            _request_fingerprint(req, user_id),
-            user_id,
-        )
-    except PermissionError as exc:
-        raise HTTPException(status_code=404, detail="chat_session_not_found") from exc
-    except RequestIdConflictError as exc:
-        raise HTTPException(status_code=409, detail="chat_request_id_conflict") from exc
+    deadline = time.monotonic() + max(0.0, wait_for_in_progress_seconds)
+    while True:
+        try:
+            claim = await store.begin_turn(
+                session_id,
+                req.request_id,
+                _request_fingerprint(req, user_id),
+                user_id,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=404, detail="chat_session_not_found") from exc
+        except RequestIdConflictError as exc:
+            raise HTTPException(status_code=409, detail="chat_request_id_conflict") from exc
+        if claim.status != "IN_PROGRESS" or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(min(0.2, max(0.01, deadline - time.monotonic())))
     if claim.status != "COMPLETED" and (claim.status != "CLAIMED" or claim.owner_token is None):
         detail = (
             "chat_turn_in_progress"
@@ -395,11 +409,15 @@ async def _run_persisted_chat(
         raise
 
 
-def _sse(event_type: str, payload: dict) -> bytes:
-    frame = (
+def _sse_frame(event_type: str, payload: dict) -> bytes:
+    return (
         f"event: {event_type}\n"
         f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
     ).encode()
+
+
+def _sse(event_type: str, payload: dict) -> bytes:
+    frame = _sse_frame(event_type, payload)
     if len(frame) > _SSE_FRAME_LIMIT:
         raise RuntimeError("agent_stream_payload_too_large")
     return frame
@@ -413,6 +431,34 @@ _SSE_HEARTBEAT_SECONDS = 15.0
 def _stream_final_payload(response: AgentResponse) -> dict:
     payload = response.model_dump(mode="json", by_alias=True)
     payload.pop("answer", None)
+    # 工具观测可能包含完整 K 线、告警和链上载荷，直接塞入一个 SSE frame
+    # 会超过 64 KiB，导致整条流在 final 事件前失败。完整步骤已经持久化，
+    # 流式响应只发送可展示的步骤摘要；动态视图保留 K 线但在超限时降级为元数据。
+    compact_steps = []
+    for step in payload.get("steps") or []:
+        compact = {
+            key: value
+            for key, value in step.items()
+            if key not in {"observation", "actionInput"}
+        }
+        if isinstance(compact.get("thought"), str):
+            compact["thought"] = compact["thought"][:512]
+        compact_steps.append(compact)
+    payload["steps"] = compact_steps
+
+    # 流式视图必须与持久化快照一致；删除中段会改变极值与成交量，不能静默抽样。
+    # 超限时由下方统一移除视图并标记 truncated，完整证据仍可从历史读取。
+
+    envelope = {"version": 1, "sequence": 1, "event": "final", "payload": payload}
+    if len(_sse_frame("final", envelope)) > _SSE_FRAME_LIMIT:
+        payload.pop("viewSpec", None)
+        payload["truncated"] = True
+    if len(_sse_frame("final", {"version": 1, "sequence": 1, "event": "final", "payload": payload})) > _SSE_FRAME_LIMIT:
+        # 极端情况下步骤 thought 或其他扩展字段仍可能过大；保留终态合同
+        # 的标识字段，完整内容可通过会话消息接口读取。
+        payload["steps"] = []
+        payload.pop("viewSpec", None)
+        payload["truncated"] = True
     return payload
 
 
@@ -473,7 +519,7 @@ async def _bounded_shielded_cleanup(awaitable, *, description: str) -> None:
 
 
 class _ClaimedStreamingResponse(StreamingResponse):
-    """ASGI 未能开始消费响应体时释放已预占的 turn。"""
+    """响应退出时关闭生产者，响应体未启动时释放预占的turn。"""
 
     def __init__(self, *args, on_unstarted_close, started: asyncio.Event, **kwargs):
         super().__init__(*args, **kwargs)
@@ -484,11 +530,18 @@ class _ClaimedStreamingResponse(StreamingResponse):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            if not self._started.is_set():
-                await _bounded_shielded_cleanup(
-                    self._on_unstarted_close(),
-                    description="Unstarted Agent stream claim cleanup",
-                )
+            with anyio.CancelScope(shield=True):
+                if self._started.is_set():
+                    # ASGI 2.4发送失败发生在迭代器外部，必须主动关闭才能进入生产者finally。
+                    await _bounded_shielded_cleanup(
+                        self.body_iterator.aclose(),
+                        description="Agent stream body cleanup",
+                    )
+                else:
+                    await _bounded_shielded_cleanup(
+                        self._on_unstarted_close(),
+                        description="Unstarted Agent stream claim cleanup",
+                    )
 
 
 @router.post("/chat/stream")
@@ -586,9 +639,17 @@ async def stream_chat(req: AgentChatRequest, request: Request = None) -> Streami
                 yield _sse(event_type, envelope)
         finally:
             consumer_closed.set()
-            if not task.done():
-                task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+
+            async def cancel_and_join() -> None:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+            # ASGI断连的重复取消不能中断生产者的会话回收；清理仍受统一超时约束。
+            with anyio.CancelScope(shield=True):
+                await _bounded_shielded_cleanup(
+                    cancel_and_join(), description="Agent stream producer cleanup"
+                )
 
     async def release_unstarted_claim() -> None:
         if claim.status != "COMPLETED" and claim.owner_token is not None:
@@ -628,7 +689,10 @@ async def chat(req: AgentChatRequest, request: Request = None) -> AgentResponse:
     """有状态多轮对话：执行受限调查工作流，并由 Python 持久化会话/消息/步骤。"""
     try:
         user_id = _effective_user_id(request, req.user_id, "agent.chat", req.request_id)
-        return await _run_persisted_chat(req, user_id)
+        # SSE 断流后的同 requestId JSON 回退可能与流任务的取消清理发生短暂竞态。
+        # 有界等待让已完成响应直接重放，或待失败 claim 释放后安全重新认领。
+        prepared = await _prepare_persisted_chat(req, user_id, wait_for_in_progress_seconds=5.0)
+        return await _run_persisted_chat(req, user_id, prepared=prepared)
     except SessionInvalidatedError as exc:
         raise HTTPException(status_code=409, detail="chat_session_invalidated") from exc
 

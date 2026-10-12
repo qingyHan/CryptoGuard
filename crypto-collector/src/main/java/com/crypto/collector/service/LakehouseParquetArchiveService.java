@@ -153,9 +153,8 @@ public class LakehouseParquetArchiveService {
                 boolean timeFlush = (now - lastFlush) >= flushInterval;
                 boolean sizeFlush = batch.size() >= batchSize;
                 if ((timeFlush || sizeFlush) && !batch.isEmpty()) {
-                    List<TradeEvent> failed = flushBatch(batch);
+                    flushBatch(batch);
                     batch.clear();
-                    batch.addAll(failed);
                     lastFlush = now;
                 }
             } catch (InterruptedException e) {
@@ -168,16 +167,11 @@ public class LakehouseParquetArchiveService {
         }
 
         if (!batch.isEmpty()) {
-            List<TradeEvent> failed = flushBatch(batch);
-            if (!failed.isEmpty()) {
-                failed.forEach(record -> recover(record, "shutdown_flush_failed"));
-                log.error("Lakehouse parquet shutdown redirected {} unflushed records to recovery queue",
-                        failed.size());
-            }
+            flushBatch(batch);
         }
     }
 
-    private List<TradeEvent> flushBatch(List<TradeEvent> batch) {
+    private void flushBatch(List<TradeEvent> batch) {
         Map<String, List<TradeEvent>> partitions = new HashMap<>();
         for (TradeEvent record : batch) {
             String date = formatDate(record.getEventTime());
@@ -186,26 +180,38 @@ public class LakehouseParquetArchiveService {
             partitions.computeIfAbsent(key, k -> new ArrayList<>()).add(record);
         }
 
-        List<TradeEvent> failed = new ArrayList<>();
         for (Map.Entry<String, List<TradeEvent>> entry : partitions.entrySet()) {
             String[] parts = entry.getKey().split("/");
             String date = parts[0];
             String hour = parts[1];
             java.nio.file.Path path = buildPath(properties.getParquetPath(), date, hour);
-            try {
-                writeParquet(entry.getValue(), path);
-            } catch (Exception e) {
-                try {
-                    Files.deleteIfExists(path);
-                } catch (IOException cleanupError) {
-                    e.addSuppressed(cleanupError);
-                }
-                failed.addAll(entry.getValue());
-                increment(flushFailureCounter);
-                log.warn("Parquet flush failed for partition date={}, hour={}", date, hour, e);
-            }
+            flushPartition(entry.getValue(), path, date, hour);
         }
-        return failed;
+    }
+
+    /**
+     * 失败批次按二分法隔离坏记录；单条记录失败后进入恢复队列，不再无限重试整个批次。
+     */
+    private void flushPartition(List<TradeEvent> records, java.nio.file.Path path, String date, String hour) {
+        try {
+            writeParquet(records, path);
+            return;
+        } catch (Exception error) {
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException cleanupError) {
+                error.addSuppressed(cleanupError);
+            }
+            increment(flushFailureCounter);
+            if (records.size() == 1) {
+                recover(records.getFirst(), "parquet_write_failed");
+                log.warn("Parquet record redirected to recovery queue: date={}, hour={}", date, hour, error);
+                return;
+            }
+            int midpoint = records.size() / 2;
+            flushPartition(new ArrayList<>(records.subList(0, midpoint)), buildPath(properties.getParquetPath(), date, hour), date, hour);
+            flushPartition(new ArrayList<>(records.subList(midpoint, records.size())), buildPath(properties.getParquetPath(), date, hour), date, hour);
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -292,6 +298,7 @@ public class LakehouseParquetArchiveService {
             activeWorker = worker;
         }
         if (activeWorker == null) {
+            LakehouseDlqWriter.close(properties, "parquet", properties.getShutdownTimeoutMs());
             return;
         }
         // 不打断正在写文件的线程；poll 最多等待 1 秒后会观察 running=false 并排空队列。
@@ -305,6 +312,7 @@ public class LakehouseParquetArchiveService {
             log.error("Lakehouse parquet shutdown timed out with {} queued records",
                     queue == null ? 0 : queue.size());
         }
+        LakehouseDlqWriter.close(properties, "parquet", properties.getShutdownTimeoutMs());
     }
 
     boolean isWorkerAlive() {
@@ -322,7 +330,7 @@ public class LakehouseParquetArchiveService {
             LakehouseDlqWriter.append(properties, "parquet", reason,
                     record.getEventTime(), record);
             increment(recoveryRecordsCounter);
-            log.warn("Lakehouse parquet record persisted to recovery queue: reason={}", reason);
+            log.warn("Lakehouse Parquet 记录已写入本地恢复日志：reason={}", reason);
         } catch (Exception recoveryError) {
             increment(droppedRecordsCounter);
             log.error("Lakehouse parquet recovery write failed; record was lost: reason={}",

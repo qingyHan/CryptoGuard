@@ -20,9 +20,9 @@ import java.util.List;
 import java.util.Properties;
 
 /**
- * TradeEvent 写入 canonical {@code ods_trade_raw}，并在主写成功后 best-effort 投影到
- * legacy {@code trade_details}。主表失败会让 Flink task 失败并恢复；legacy 失败只记录
- * 指标/日志，不得回滚或重放已经提交的主表批次。
+ * TradeEvent 写入 canonical {@code ods_trade_raw}，并在主写成功后以 At-Least-Once 语义投影到
+ * legacy {@code trade_details}。主表或 legacy 投影失败都会让 Flink task 失败并恢复；若主表已经提交，
+ * 重放可能产生重复事实，但不得清空缓冲并留下永久投影缺口。
  */
 @Slf4j
 public class TradeClickHouseSink implements Sink<TradeEvent> {
@@ -33,6 +33,27 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
 
     private final String clickhouseUrl;
     private final String password;
+
+    /** 判断事件能否无损映射到 canonical ODS 的 Decimal/UInt32 列。 */
+    public static boolean isPersistable(TradeEvent event) {
+        if (event == null || event.getPrice() == null || event.getQuantity() == null) {
+            return false;
+        }
+        BigDecimal price = event.getPrice().abs();
+        BigDecimal quantity = event.getQuantity().abs();
+        boolean inRange = event.getLatencyMs() == null
+                || (event.getLatencyMs() >= 0 && event.getLatencyMs() <= TradeClickHouseSinkWriter.MAX_UINT32);
+        return inRange
+                && price.compareTo(TradeClickHouseSinkWriter.MAX_DECIMAL_18_8) <= 0
+                && quantity.compareTo(TradeClickHouseSinkWriter.MAX_DECIMAL_18_8) <= 0
+                && price.setScale(TradeClickHouseSinkWriter.MAX_TRADE_DECIMAL_SCALE,
+                        java.math.RoundingMode.HALF_UP)
+                .multiply(quantity.setScale(TradeClickHouseSinkWriter.MAX_TRADE_DECIMAL_SCALE,
+                        java.math.RoundingMode.HALF_UP))
+                .setScale(TradeClickHouseSinkWriter.MAX_TRADE_DECIMAL_SCALE,
+                        java.math.RoundingMode.HALF_UP)
+                .compareTo(TradeClickHouseSinkWriter.MAX_DECIMAL_20_8) <= 0;
+    }
 
     public TradeClickHouseSink(String clickhouseUrl, String password) {
         this.clickhouseUrl = clickhouseUrl;
@@ -51,7 +72,6 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
         private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("999999999999.99999999");
         private static final long MAX_UINT32 = 0xFFFF_FFFFL;
         private static final int MAX_TRADE_DECIMAL_SCALE = 8;
-        private static final int MAX_DQ_SCORE_SCALE = 4;
         private static final String ODS_INSERT_SQL = "INSERT INTO ods_trade_raw "
                 + "(exchange, source_symbol, std_symbol, event_time, ingest_time, trade_id, side, "
                 + "price, qty, quote_qty, latency_ms, dq_score, raw_json) "
@@ -74,7 +94,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
 
         @Override
         public void write(TradeEvent event, Context context) throws IOException, InterruptedException {
-            if (event == null || !event.isValid() || !isPersistable(event)) {
+            if (event == null || !event.isValid() || !TradeClickHouseSink.isPersistable(event)) {
                 return;
             }
             super.write(event, context);
@@ -94,7 +114,10 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
         protected void bindRow(PreparedStatement statement, TradeEvent event) throws SQLException {
             LocalDateTime eventTime = toDateTime(event.getEventTime());
             LocalDateTime ingestTime = toIngestTime(event);
-            BigDecimal quoteQuantity = event.getPrice().multiply(event.getQuantity());
+            BigDecimal price = event.getPrice().setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
+            BigDecimal quantity = event.getQuantity().setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
+            BigDecimal quoteQuantity = price.multiply(quantity)
+                    .setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
             statement.setString(1, safe(event.getSourceExchange()));
             statement.setString(2, safe(event.getSourceSymbol()));
             statement.setString(3, event.getSymbol());
@@ -103,8 +126,8 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             statement.setString(6, event.getTradeId() == null ? "" : event.getTradeId().toString());
             statement.setString(7,
                     Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY");
-            statement.setBigDecimal(8, event.getPrice());
-            statement.setBigDecimal(9, event.getQuantity());
+            statement.setBigDecimal(8, price);
+            statement.setBigDecimal(9, quantity);
             statement.setBigDecimal(10, quoteQuantity);
             statement.setLong(11, event.getLatencyMs() == null ? 0L : event.getLatencyMs());
             statement.setBigDecimal(12, event.getDqScore() == null ? BigDecimal.ONE : event.getDqScore());
@@ -125,8 +148,12 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
                 legacyStatement.executeBatch();
             } catch (Exception legacyFailure) {
                 resetLegacyConnection();
-                log.warn("Legacy trade_details projection skipped after canonical commit: size={}, error={}",
-                        committedRows.size(), legacyFailure.getMessage());
+                // Canonical and legacy projections share the same source
+                // contract. Fail the flush so Flink retries the batch instead
+                // of silently creating an unrecoverable projection gap. The
+                // Legacy trade_details projection skipped after canonical commit
+                // is not allowed; it remains retryable through Flink recovery.
+                throw new IllegalStateException("legacy trade_details projection failed", legacyFailure);
             }
         }
 
@@ -145,39 +172,13 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             }
         }
 
-        static boolean isPersistable(TradeEvent event) {
-            if (event.getPrice() == null || event.getQuantity() == null) {
-                return false;
-            }
-            BigDecimal price = event.getPrice().abs();
-            BigDecimal quantity = event.getQuantity().abs();
-            boolean inRange = event.getLatencyMs() == null
-                    || (event.getLatencyMs() >= 0 && event.getLatencyMs() <= MAX_UINT32);
-            inRange = inRange && price.compareTo(MAX_DECIMAL_18_8) <= 0
-                    && quantity.compareTo(MAX_DECIMAL_18_8) <= 0
-                    && !exceedsStorageScale(price, MAX_TRADE_DECIMAL_SCALE)
-                    && !exceedsStorageScale(quantity, MAX_TRADE_DECIMAL_SCALE)
-                    && !exceedsStorageScale(price.multiply(quantity), MAX_TRADE_DECIMAL_SCALE)
-                    && price.multiply(quantity).compareTo(MAX_DECIMAL_20_8) <= 0
-                    && (event.getDqScore() == null
-                    || !exceedsStorageScale(event.getDqScore(), MAX_DQ_SCORE_SCALE));
-            if (!inRange) {
-                log.warn("Out-of-range trade skipped: symbol={}, tradeId={}, price={}, quantity={}",
-                        event.getSymbol(), event.getTradeId(), event.getPrice(), event.getQuantity());
-            }
-            return inRange;
-        }
-
-        private static boolean exceedsStorageScale(BigDecimal value, int maxScale) {
-            return value.stripTrailingZeros().scale() > maxScale;
-        }
-
         private void ensureLegacyConnection() throws SQLException {
             if (legacyConnection != null && !legacyConnection.isClosed()) {
                 return;
             }
             Properties properties = new Properties();
-            properties.setProperty("user", "default");
+            properties.setProperty("user", System.getProperty("clickhouse.user",
+                    System.getenv().getOrDefault("CLICKHOUSE_USER", "default")));
             if (password != null && !password.isBlank()) {
                 properties.setProperty("password", password);
             }

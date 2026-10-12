@@ -1,5 +1,5 @@
 <template>
-  <PageShell>
+  <PageShell :data-state="backtestDataState.state" :aria-busy="loading">
     <div v-if="strategyLoadWarning" class="strategy-load-warning" role="status">
       <el-alert :title="strategyLoadWarning" type="warning" :closable="false" show-icon />
       <el-button plain @click="loadStrategies">重新读取策略目录</el-button>
@@ -20,8 +20,9 @@
       <el-col :xs="24" :lg="16">
         <BacktestResultPanel
           :result="backtestResult"
+          :data-state="backtestDataState"
           :current-run-id="currentRunId"
-          :initial-capital="backtestForm.initialCapital"
+          :initial-capital="resultInitialCapital"
           :creating-paper-account="creatingPaperAccount"
           @continue-paper-trading="continueInPaperTrading"
         />
@@ -35,15 +36,17 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { createDataState, DATA_STATES } from '@/utils/dataState'
 import {
   createBacktestRun,
   createPaperTradingAccountFromBacktest,
   getBacktestRun,
   getAvailableStrategies
 } from '@/api/backtest'
+import { parsePaperTradingAccountResponse } from '@/contracts/paperTrading'
 import { PageShell } from '@/components/layout'
 import { devError, devWarn } from '@/utils/devLog'
 import BacktestRunHistoryPanel from '@/features/backtest/components/BacktestRunHistoryPanel.vue'
@@ -94,18 +97,43 @@ const formRules = {
 }
 
 const backtestResult = ref(null)
+const resultInitialCapital = ref(backtestForm.initialCapital)
 const currentRunId = ref('')
+const backtestError = ref(false)
+let backtestRunSequence = 0
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+  backtestRunSequence += 1
+})
+const backtestDataState = computed(() =>
+  createDataState({
+    state: loading.value
+      ? DATA_STATES.LOADING
+      : backtestError.value
+        ? DATA_STATES.ERROR
+        : backtestResult.value
+          ? DATA_STATES.SUCCESS
+          : DATA_STATES.EMPTY,
+    data: backtestResult.value,
+    errorCode: backtestError.value ? 'backtest_run_unavailable' : null,
+    retryable: backtestError.value
+  })
+)
 
 const runBacktest = async () => {
+  if (disposed) return
   const valid = await configPanelRef.value?.validate?.()
-  if (!valid) return
+  if (disposed || !valid) return
 
   if (backtestForm.startTime >= backtestForm.endTime) {
     ElMessage.warning('开始时间必须早于结束时间')
     return
   }
 
+  const sequence = ++backtestRunSequence
   loading.value = true
+  backtestError.value = false
   backtestResult.value = null
   currentRunId.value = ''
   try {
@@ -139,31 +167,39 @@ const runBacktest = async () => {
     }
 
     const runResp = await createBacktestRun(params)
+    if (disposed || sequence !== backtestRunSequence) return
     const runId = runResp?.runId || runResp?.data?.runId
     if (!runId) {
+      backtestError.value = true
       ElMessage.error(runResp?.message || '回测创建失败')
       return
     }
 
     const detailResp = await getBacktestRun(runId)
+    if (disposed || sequence !== backtestRunSequence) return
     const result = normalizeBacktestResponse(detailResp)
     if (!result) {
+      backtestError.value = true
       ElMessage.error(detailResp?.message || '回测失败')
       return
     }
 
     backtestResult.value = result
+    resultInitialCapital.value = params.initialCash
     currentRunId.value = runId
     ElMessage.success('回测完成')
   } catch (error) {
+    if (disposed || sequence !== backtestRunSequence) return
+    backtestError.value = true
     devError('回测错误:', error)
     ElMessage.error('回测请求失败: ' + (error.message || '未知错误'))
   } finally {
-    loading.value = false
+    if (!disposed && sequence === backtestRunSequence) loading.value = false
   }
 }
 
 const continueInPaperTrading = async (runId) => {
+  if (disposed || creatingPaperAccount.value) return
   if (!/^[a-f0-9]{32}$/.test(runId || '')) {
     ElMessage.warning('当前回测运行不可用于创建模拟盘')
     return
@@ -171,17 +207,15 @@ const continueInPaperTrading = async (runId) => {
   creatingPaperAccount.value = true
   try {
     const response = await createPaperTradingAccountFromBacktest(runId)
-    const snapshot = response?.data || response
-    if (!snapshot?.accountId) {
-      ElMessage.error(response?.message || '模拟盘账户创建失败')
-      return
-    }
+    if (disposed) return
+    const snapshot = parsePaperTradingAccountResponse(response)
     await router.push({ name: 'PaperTrading', query: { accountId: snapshot.accountId } })
   } catch (error) {
+    if (disposed) return
     devError('从回测创建模拟盘失败:', error)
     ElMessage.error(error?.response?.data?.message || error?.message || '模拟盘账户创建失败')
   } finally {
-    creatingPaperAccount.value = false
+    if (!disposed) creatingPaperAccount.value = false
   }
 }
 
@@ -199,11 +233,15 @@ const normalizeBacktestResponse = (response) => {
   return null
 }
 
+let strategyRequestSequence = 0
 const loadStrategies = async () => {
+  if (disposed) return
+  const sequence = ++strategyRequestSequence
   strategyLoadWarning.value = ''
   try {
     const res = await getAvailableStrategies()
-    const strategyList = Array.isArray(res) ? res : res?.data || []
+    if (disposed || sequence !== strategyRequestSequence) return
+    const strategyList = res
 
     if (Array.isArray(strategyList) && strategyList.length > 0) {
       strategies.value = strategyList
@@ -228,6 +266,7 @@ const loadStrategies = async () => {
         .filter(Boolean)
     }
   } catch (error) {
+    if (disposed || sequence !== strategyRequestSequence) return
     devWarn('加载策略列表失败，使用默认列表:', error)
     strategyLoadWarning.value = '策略目录暂不可用，当前使用内置策略清单；回测参数与结果不受影响。'
   }

@@ -15,10 +15,11 @@ def test_compose_defaults_python_sidecar_to_dev_for_local_stack():
     assert "ENV: ${COGNITION_PY_ENV:-prod}" not in compose
 
 
-def test_compose_marks_postgres_trust_as_local_only():
+def test_compose_requires_postgres_password_authentication():
     compose = read("docker-compose.yml")
 
-    assert "POSTGRES_HOST_AUTH_METHOD: trust # local-only" in compose
+    assert "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}" in compose
+    assert "POSTGRES_HOST_AUTH_METHOD" not in compose
 
 
 def test_local_postgres_host_port_is_configurable_and_avoids_default_service_port_collision():
@@ -40,6 +41,12 @@ def test_local_minimal_skip_build_requires_all_runtime_jars():
     ):
         assert artifact in script
     assert "SKIP_MAVEN_BUILD=true 但缺少运行产物" in script
+
+
+def test_complete_local_startup_requires_flink_submission_unless_explicitly_relaxed():
+    script = read("scripts/local-minimal-up.sh")
+    assert '${STRICT_FLINK_SUBMIT:-true}' in script
+    assert 'STRICT_FLINK_SUBMIT=false 仅保留前端/API 调试' in script
 
 
 def test_python_sidecar_image_excludes_local_virtualenv_from_build_context():
@@ -194,3 +201,9 @@ def test_k8s_prod_overlay_forces_java_prod_profile():
     configmap_patch = read("deploy/k8s/overlays/prod/configmap-patch.yaml")
 
     assert 'SPRING_PROFILES_ACTIVE: "prod"' in configmap_patch
+
+
+def test_java_prod_profile_disables_local_scheduler_fallback_by_default():
+    production = read("crypto-api-service/src/main/resources/application-prod.yml")
+
+    assert "fallback-local-on-error: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_LOCAL_ON_ERROR:false}" in production

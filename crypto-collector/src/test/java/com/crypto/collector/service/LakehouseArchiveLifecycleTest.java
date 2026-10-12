@@ -13,8 +13,11 @@ import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LakehouseArchiveLifecycleTest {
@@ -111,13 +114,50 @@ class LakehouseArchiveLifecycleTest {
         jsonService.append(event(), "{\"late\":true}");
         parquetService.append(event());
 
-        assertTrue(containsFile(tempDir.resolve("dlq"),
+        assertTrue(waitUntil(() -> containsFile(tempDir.resolve("dlq"),
                 path -> read(path).contains("writer_not_running")
-                        && read(path).contains("BTC-USDT")));
-        assertTrue(containsFile(tempDir.resolve("dlq"),
-                path -> path.getFileName().toString().startsWith("jsonl-recovery")));
-        assertTrue(containsFile(tempDir.resolve("dlq"),
-                path -> path.getFileName().toString().startsWith("parquet-recovery")));
+                        && read(path).contains("BTC-USDT")), 2_000));
+        assertTrue(waitUntil(() -> containsFile(tempDir.resolve("dlq"),
+                path -> path.getFileName().toString().startsWith("jsonl-recovery")), 2_000));
+        assertTrue(waitUntil(() -> containsFile(tempDir.resolve("dlq"),
+                path -> path.getFileName().toString().startsWith("parquet-recovery")), 2_000));
+    }
+
+    @Test
+    void recoveryWriterRejectsMissingPayloadBeforeEnqueueing() {
+        LakehouseProperties properties = baseProperties();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> LakehouseDlqWriter.append(properties, "jsonl", "invalid", null, null));
+    }
+
+    @Test
+    void recoveryPayloadKeepsRawWhenDwdSerializationIsMissing() throws Exception {
+        LakehouseProperties properties = baseProperties();
+        properties.setDlqPath(tempDir.resolve("dlq-null-field").toString());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("raw", "{\"raw\":true}");
+        payload.put("dwd", null);
+
+        LakehouseDlqWriter.append(properties, "jsonl", "serialization_failure",
+                1_766_000_000_000L, payload);
+        LakehouseDlqWriter.close(properties, "jsonl", 2_000L);
+
+        assertTrue(waitUntil(() -> containsFile(Path.of(properties.getDlqPath()),
+                path -> read(path).contains("{\\\"raw\\\":true}")), 2_000));
+    }
+
+    @Test
+    void durableRecoveryIsPresentBeforeCallReturns() throws Exception {
+        LakehouseProperties properties = baseProperties();
+        properties.setDlqPath(tempDir.resolve("dlq-durable").toString());
+
+        new LakehouseArchiveService(properties).persistDurableRecovery(
+                "kafka_send_failure", 1_766_000_000_000L, Map.of("eventId", "event-7"));
+
+        assertTrue(containsFile(Path.of(properties.getDlqPath()),
+                path -> read(path).contains("kafka_send_failure")
+                        && read(path).contains("event-7")));
     }
 
     private LakehouseProperties baseProperties() {
@@ -155,6 +195,9 @@ class LakehouseArchiveLifecycleTest {
     }
 
     private static boolean containsFile(Path root, java.util.function.Predicate<Path> predicate) throws Exception {
+        if (!Files.exists(root)) {
+            return false;
+        }
         try (var paths = Files.walk(root)) {
             return paths.filter(Files::isRegularFile).anyMatch(predicate);
         }
@@ -164,6 +207,18 @@ class LakehouseArchiveLifecycleTest {
         try (var paths = Files.walk(root)) {
             return paths.filter(Files::isRegularFile).filter(predicate).findFirst().orElse(null);
         }
+    }
+
+    private static boolean waitUntil(java.util.concurrent.Callable<Boolean> condition, long timeoutMs)
+            throws Exception {
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            if (condition.call()) {
+                return true;
+            }
+            Thread.sleep(20L);
+        }
+        return condition.call();
     }
 
     private static boolean hasCompleteParquetMagic(Path path) {

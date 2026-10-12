@@ -1,6 +1,7 @@
 package com.crypto.api.repository;
 
 import ch.qos.logback.classic.Logger;
+import com.crypto.api.exception.ClickHouseQueryException;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -76,7 +78,7 @@ class ClickHouseArbitrageRepositoryTest {
     }
 
     @Test
-    void queryArbitrageSummaryShouldNotLogFailurePayloadWhenReturningEmptyMap() {
+    void queryArbitrageSummaryShouldPropagateSanitizedFailure() {
         ClickHouseArbitrageRepository repository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(
                 contains("FROM ads_arbitrage_alerts"),
@@ -92,9 +94,9 @@ class ClickHouseArbitrageRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            Map<String, Object> summary = repository.queryArbitrageSummary(24);
-
-            assertEquals(Map.of(), summary);
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryArbitrageSummary(24));
+            assertEquals("queryArbitrageSummary", failure.getSqlKey());
             assertSanitizedFailureLog(appender);
         } finally {
             logger.detachAppender(appender);
@@ -103,7 +105,7 @@ class ClickHouseArbitrageRepositoryTest {
     }
 
     @Test
-    void queryArbitrageSymbolSummaryShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryArbitrageSymbolSummaryShouldPropagateSanitizedFailure() {
         ClickHouseArbitrageRepository repository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(
                 contains("GROUP BY symbol"),
@@ -119,9 +121,8 @@ class ClickHouseArbitrageRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            List<Map<String, Object>> summary = repository.queryArbitrageSymbolSummary(999, 99);
-
-            assertEquals(List.of(), summary);
+            assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryArbitrageSymbolSummary(999, 99));
             assertSanitizedFailureLog(appender);
         } finally {
             logger.detachAppender(appender);
@@ -130,7 +131,7 @@ class ClickHouseArbitrageRepositoryTest {
     }
 
     @Test
-    void queryArbitrageRouteSummaryShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryArbitrageRouteSummaryShouldPropagateSanitizedFailure() {
         ClickHouseArbitrageRepository repository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(
                 contains("GROUP BY low_exchange, high_exchange"),
@@ -146,9 +147,8 @@ class ClickHouseArbitrageRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            List<Map<String, Object>> summary = repository.queryArbitrageRouteSummary(999, 99);
-
-            assertEquals(List.of(), summary);
+            assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryArbitrageRouteSummary(999, 99));
             assertSanitizedFailureLog(appender);
         } finally {
             logger.detachAppender(appender);
@@ -157,7 +157,7 @@ class ClickHouseArbitrageRepositoryTest {
     }
 
     @Test
-    void queryArbitrageAlertsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryArbitrageAlertsShouldPropagateSanitizedFailure() {
         ClickHouseArbitrageRepository repository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(
                 contains("FROM ads_arbitrage_alerts"),
@@ -177,10 +177,8 @@ class ClickHouseArbitrageRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            List<Map<String, Object>> alerts = repository.queryArbitrageAlerts(
-                    "btcusdt", "OKX", 0.30d, 999, 999);
-
-            assertEquals(List.of(), alerts);
+            assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryArbitrageAlerts("btcusdt", "OKX", 0.30d, 999, 999));
             assertSanitizedFailureLog(appender);
         } finally {
             logger.detachAppender(appender);

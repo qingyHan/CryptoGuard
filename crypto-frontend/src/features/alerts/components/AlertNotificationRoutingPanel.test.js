@@ -1,51 +1,66 @@
-import { shallowMount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
-import AlertNotificationRoutingPanel from './AlertNotificationRoutingPanel.vue'
+import { shallowMount } from '@vue/test-utils'
+import Panel from './AlertNotificationRoutingPanel.vue'
 
-const makeComponent = (name) => ({
-  name,
-  template: '<section><slot name="header" /><slot /></section>'
-})
-
-describe('AlertNotificationRoutingPanel', () => {
-  it('should expose retry action when external delivery backlog exists', async () => {
-    const wrapper = shallowMount(AlertNotificationRoutingPanel, {
-      props: {
-        data: {
-          summary: {
-            recentDelivered: 1,
-            recentFailed: 1,
-            retryBacklog: 1,
-            externalAuditSkipped: 0
-          },
-          subscriptions: ['BTC-USDT'],
-          channels: [{ channel: 'WEBHOOK', enabled: true, status: 'READY' }],
-          quietHours: { active: false, startHourUtc: 22, endHourUtc: 7 },
-          fatigue: { fatiguedSymbols: [] },
-          rules: [
-            { name: 'critical-webhook', enabled: true },
-            { name: 'quiet-email', enabled: false }
-          ],
-          deliveries: []
-        }
-      },
-      global: {
-        stubs: {
-          'el-card': makeComponent('ElCard'),
-          'el-tag': makeComponent('ElTag'),
-          'el-table': makeComponent('ElTable'),
-          'el-table-column': true,
-          'el-button': {
-            template: '<button @click="$emit(\'click\')"><slot /></button>'
-          }
-        }
+const mountPanel = (state, data = {}) =>
+  shallowMount(Panel, {
+    props: { data, dataState: { state, retryable: ['error', 'degraded'].includes(state) } },
+    global: {
+      stubs: {
+        'el-card': { template: '<section><slot name="header" /><slot /></section>' },
+        'el-button': {
+          props: ['disabled'],
+          template: '<button :disabled="disabled"><slot /></button>'
+        },
+        'el-alert': { template: '<aside role="alert"><slot /></aside>' },
+        'el-tag': { template: '<span><slot /></span>' },
+        'el-table': { template: '<div class="table" />' }
       }
-    })
+    }
+  })
 
-    expect(wrapper.text()).toContain('重试失败')
-    expect(wrapper.text()).toContain('路由规则')
-    expect(wrapper.text()).toContain('1 启用')
-    await wrapper.find('button').trigger('click')
-    expect(wrapper.emitted('retry')?.length).toBeGreaterThanOrEqual(1)
+describe('notification overview interaction boundary', () => {
+  it('hides restricted snapshots and retry actions even if old data is supplied', () => {
+    const wrapper = mountPanel('permission-denied', {
+      summary: { retryBacklog: 8, recentDelivered: 99 },
+      subscriptions: ['SECRET']
+    })
+    expect(wrapper.text()).toContain('无权读取')
+    expect(wrapper.text()).not.toContain('SECRET')
+    expect(wrapper.find('.routing-grid').exists()).toBe(false)
+    expect(wrapper.find('button').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('送达正常')
+  })
+  it('reloads an unavailable overview without emitting a delivery retry', async () => {
+    const wrapper = mountPanel('error')
+    expect(wrapper.text()).toContain('暂不可用')
+    expect(wrapper.find('.routing-grid').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('未配置订阅')
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.emitted('reload')).toHaveLength(1)
+    expect(wrapper.emitted('retry')).toBeUndefined()
+  })
+
+  it('retains a labelled old snapshot but only reloads on degraded state', async () => {
+    const wrapper = mountPanel('degraded', { summary: { recentDelivered: 7, retryBacklog: 3 } })
+    expect(wrapper.text()).toContain('历史快照')
+    expect(wrapper.get('.routing-grid').text()).toContain('7')
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.emitted('reload')).toHaveLength(1)
+    expect(wrapper.emitted('retry')).toBeUndefined()
+  })
+
+  it('keeps explicit notification retry available for a healthy backlog', async () => {
+    const wrapper = mountPanel('success', { summary: { retryBacklog: 3 } })
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+    expect(wrapper.emitted('reload')).toBeUndefined()
+  })
+
+  it('does not render invented zero statistics during initial loading', () => {
+    const wrapper = mountPanel('loading')
+    expect(wrapper.attributes('aria-busy')).toBe('true')
+    expect(wrapper.text()).toContain('正在读取')
+    expect(wrapper.find('.routing-grid').exists()).toBe(false)
   })
 })

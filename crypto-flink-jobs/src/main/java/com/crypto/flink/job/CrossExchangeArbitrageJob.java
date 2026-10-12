@@ -6,7 +6,9 @@ import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
-import com.crypto.flink.schema.TradeEventDeserializationSchema;
+import com.crypto.flink.schema.DecodedKafkaRecord;
+import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
+import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -19,6 +21,7 @@ import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.state.MapStateDescriptor;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
+import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.typeinfo.TypeHint;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
@@ -113,21 +116,21 @@ public class CrossExchangeArbitrageJob {
         log.info("CrossExchangeArbitrageJob sourceTopic={}", tradeSourceTopic);
 
         // ── Source ────────────────────────────────────────────────────────────
-        KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
+        KafkaSource<DecodedKafkaRecord<TradeEvent>> source = KafkaSource.<DecodedKafkaRecord<TradeEvent>>builder()
                 .setBootstrapServers(kafkaServers)
                 .setTopics(tradeSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
-                .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
+                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(TradeEvent.class, TradeEvent.SCHEMA_ID))
                 .build();
 
-        DataStream<TradeEvent> tradeStream = env
-                .fromSource(source,
+        DataStream<TradeEvent> tradeStream = KafkaDecodedSource.read(env, source,
                         WatermarkStrategy.<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                                 .withTimestampAssigner((event, ts) ->
-                                        event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis())
+                                        event == null || event.getEventTime() == null ? 0L : event.getEventTime())
                                 .withIdleness(Duration.ofMinutes(2)),
-                        "Kafka Trades Source");
+                        "Kafka Trades Source",
+                kafkaServers, "cross-exchange-arbitrage-job-malformed", TradeEvent.class);
 
         // ── Filter: only process events that have a sourceExchange ────────────
         DataStream<TradeEvent> validStream = tradeStream
@@ -256,14 +259,19 @@ public class CrossExchangeArbitrageJob {
 
         @Override
         public void open(OpenContext openContext) {
-            pricesByExchange = getRuntimeContext().getMapState(
-                    new MapStateDescriptor<>("exchange-prices",
-                            TypeInformation.of(String.class),
-                            TypeInformation.of(Double.class)));
-            timestampsByExchange = getRuntimeContext().getMapState(
-                    new MapStateDescriptor<>("exchange-price-ts",
-                            TypeInformation.of(String.class),
-                            TypeInformation.of(Long.class)));
+            StateTtlConfig priceTtl = StateTtlConfig
+                    .newBuilder(Duration.ofSeconds(30))
+                    .setUpdateType(StateTtlConfig.UpdateType.OnCreateAndWrite)
+                    .setStateVisibility(StateTtlConfig.StateVisibility.NeverReturnExpired)
+                    .build();
+            MapStateDescriptor<String, Double> pricesDescriptor = new MapStateDescriptor<>(
+                    "exchange-prices", TypeInformation.of(String.class), TypeInformation.of(Double.class));
+            pricesDescriptor.enableTimeToLive(priceTtl);
+            pricesByExchange = getRuntimeContext().getMapState(pricesDescriptor);
+            MapStateDescriptor<String, Long> timestampsDescriptor = new MapStateDescriptor<>(
+                    "exchange-price-ts", TypeInformation.of(String.class), TypeInformation.of(Long.class));
+            timestampsDescriptor.enableTimeToLive(priceTtl);
+            timestampsByExchange = getRuntimeContext().getMapState(timestampsDescriptor);
             spreadStartTs = getRuntimeContext().getState(
                     new ValueStateDescriptor<>("spread-start-ts",
                             TypeInformation.of(new TypeHint<Long>() {})));
@@ -281,6 +289,11 @@ public class CrossExchangeArbitrageJob {
             long nowMs = event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis();
 
             // 1. Update price for this exchange
+            Long existingTs = timestampsByExchange.get(exchange);
+            if (existingTs != null && existingTs > nowMs) {
+                // 事件时间顺序是权威顺序；迟到更新不得回滚价差和持续时间计算使用的价格。
+                return;
+            }
             pricesByExchange.put(exchange, event.getPrice().doubleValue());
             timestampsByExchange.put(exchange, nowMs);
 
@@ -356,11 +369,19 @@ public class CrossExchangeArbitrageJob {
 
         private SpreadResult computeSpread(Map<String, Double> prices) {
             String highEx = null, lowEx = null;
-            double high = Double.MIN_VALUE, low = Double.MAX_VALUE;
+            double high = -Double.MAX_VALUE, low = Double.MAX_VALUE;
 
             for (Map.Entry<String, Double> entry : prices.entrySet()) {
-                if (entry.getValue() > high) { high = entry.getValue(); highEx = entry.getKey(); }
-                if (entry.getValue() < low)  { low  = entry.getValue(); lowEx  = entry.getKey(); }
+                Double price = entry.getValue();
+                if (price == null || !Double.isFinite(price)) {
+                    continue;
+                }
+                if (price > high) { high = price; highEx = entry.getKey(); }
+                if (price < low)  { low  = price; lowEx  = entry.getKey(); }
+            }
+
+            if (highEx == null || lowEx == null) {
+                return new SpreadResult(null, 0.0, null, 0.0, 0.0, 0.0);
             }
 
             double spread = high - low;

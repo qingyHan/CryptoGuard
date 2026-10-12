@@ -23,7 +23,7 @@
         </el-empty>
       </div>
 
-      <div v-else-if="!loading && analysisData" class="content-layout">
+      <div v-else-if="analysisDataState.state === 'success'" class="content-layout">
         <!-- 头部预警摘要简报 -->
         <div class="alert-brief-card">
           <div class="brief-row">
@@ -60,6 +60,16 @@
             </div>
           </div>
         </div>
+
+        <details class="evidence-section" data-testid="collection-status">
+          <summary>{{ collectionSummary }}</summary>
+          <p>仅表示本次查询状态，不代表证据质量或结论已获验证。</p>
+          <ul>
+            <li v-for="item in collectionRows" :key="item.type">
+              {{ getNodeTypeName(item.type) }}：{{ item.label }}
+            </li>
+          </ul>
+        </details>
 
         <!-- 选项卡导航 -->
         <el-tabs v-model="activeTab" class="custom-tabs">
@@ -142,17 +152,17 @@
           </el-tab-pane>
 
           <!-- 2. 时序归因流 -->
-          <el-tab-pane name="timeline" label="时序归因流">
+          <el-tab-pane name="timeline" label="证据时间线">
             <div class="tab-content scrollable-area timeline-area">
               <div class="section-header">
                 <div class="glow-indicator blue"></div>
-                <h3>因果时间轴 (Causal Timeline)</h3>
+                <h3>证据业务时间</h3>
               </div>
               <el-timeline class="sleek-timeline">
                 <el-timeline-item
                   v-for="node in timelineNodes"
                   :key="node.nodeId"
-                  :timestamp="formatTime(node.createdAt)"
+                  :timestamp="formatEvidenceTime(node.evidenceTime)"
                   placement="top"
                   :type="getTimelineType(node.nodeType)"
                   :hollow="true"
@@ -171,7 +181,7 @@
                     <span class="timeline-node-body">
                       <span class="timeline-desc">{{ getNodeBriefDescription(node) }}</span>
                       <span class="timeline-footer">
-                        <span>相关系数: {{ (node.relevanceScore * 100).toFixed(0) }}%</span>
+                        <span>节点重要程度: {{ (node.relevanceScore * 100).toFixed(0) }}%</span>
                       </span>
                     </span>
                   </button>
@@ -327,6 +337,15 @@
 
 <script setup>
 import { ref, watch, computed, nextTick, onBeforeUnmount } from 'vue'
+import { createDataState, DATA_STATES } from '@/utils/dataState'
+import {
+  parseCaseSimilarity,
+  parseCaseOutcome,
+  parseEvidenceMarketLocation,
+  parseEvidenceTime,
+  parseModelPredictionEvidence
+} from '@/contracts/cognition'
+import { formatDateTime } from '@/utils/datetime'
 import { getWhyAnalysis, trackKpiEvent, submitFeedback } from '@/api/cognition'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'
 import { devError } from '@/utils/devLog'
@@ -377,7 +396,50 @@ const { getAlertTypeName, getAlertTypeTag, formatTime } = useAlertPresentation()
 // 状态声明
 const loading = ref(false)
 const analysisData = ref(null)
+const collectionRows = computed(() => {
+  const statuses = analysisData.value?.collection_status ?? analysisData.value?.collectionStatus
+  const labels = {
+    RETURNED: '已返回数据（待核验）',
+    EMPTY: '查询完成，无匹配数据',
+    UNAVAILABLE: '来源不可用',
+    TIMEOUT: '查询超时',
+    BUSY: '查询资源繁忙'
+  }
+  return [
+    'KLINE_SNAPSHOT',
+    'ORDERBOOK_SNAPSHOT',
+    'TRADE_BURST',
+    'ON_CHAIN_EVENT',
+    'FEATURE',
+    'CASE_HISTORY',
+    'MODEL_PREDICTION',
+    'PRICE_ANOMALY'
+  ].map((type) => {
+    const status = statuses?.[type]
+    return { type, status, label: labels[status] || '收集状态未知' }
+  })
+})
+const collectionSummary = computed(() => {
+  const incomplete = collectionRows.value.filter(
+    ({ status }) => status !== 'RETURNED' && status !== 'EMPTY'
+  ).length
+  return incomplete ? `证据收集：${incomplete} 路不可用或状态未知` : '证据收集：查询已完成'
+})
 const errorMsg = ref('')
+const analysisDataState = computed(() =>
+  createDataState({
+    state: loading.value
+      ? DATA_STATES.LOADING
+      : errorMsg.value
+        ? DATA_STATES.ERROR
+        : analysisData.value
+          ? DATA_STATES.SUCCESS
+          : DATA_STATES.EMPTY,
+    data: analysisData.value,
+    errorCode: errorMsg.value ? 'why_analysis_unavailable' : null,
+    retryable: Boolean(errorMsg.value)
+  })
+)
 const activeTab = ref('narrative')
 const activeNodeId = ref('')
 const evidenceListRef = ref(null)
@@ -394,11 +456,40 @@ const submitting = ref(false)
 const feedbackSubmitted = ref(false)
 const alertOpenedTs = ref(0) // 用于计算 readTime → decisionTime 间隔
 
+// 同步失效旧会话，避免旧响应在 prop 更新与 watcher 刷新之间写入新预警。
+let contextVersion = 0
+let analysisRequest = 0
+let disposed = false
+watch(
+  [visible, () => props.alertRecord?.id ?? props.alertRecord?.alertId],
+  () => {
+    contextVersion += 1
+    analysisRequest += 1
+    loading.value = false
+    if (!visible.value) return
+    analysisData.value = null
+    errorMsg.value = ''
+    activeNodeId.value = ''
+    activeTab.value = 'narrative'
+    verdict.value = ''
+    rationale.value = ''
+    feedbackSubmitted.value = false
+    submitting.value = false
+    alertOpenedTs.value = visible.value ? Date.now() : 0
+  },
+  { flush: 'sync' }
+)
+onBeforeUnmount(() => {
+  disposed = true
+  contextVersion += 1
+  analysisRequest += 1
+})
+
 // 监听预警记录变更
 watch(
-  () => props.alertRecord,
-  (newRecord) => {
-    if (newRecord && visible.value) {
+  [visible, () => props.alertRecord?.id ?? props.alertRecord?.alertId],
+  ([isOpen, alertId]) => {
+    if (alertId != null && isOpen) {
       fetchAnalysisData()
     }
   },
@@ -423,7 +514,6 @@ watch(visible, (isOpen) => {
         })
       )
     })
-    fetchAnalysisData()
   } else if (!isOpen) {
     // 被动关闭只记录查看时长，不属于决策反馈。
     if (drawerOpenTs && props.alertRecord) {
@@ -455,12 +545,14 @@ watch(visible, (isOpen) => {
 // 获取 Why 分析数据
 async function fetchAnalysisData() {
   const alertId = props.alertRecord?.id ?? props.alertRecord?.alertId
-  if (!alertId) return
+  if (disposed || !visible.value || alertId == null || String(alertId).trim() === '') return
+  const request = ++analysisRequest
   loading.value = true
   errorMsg.value = ''
   analysisData.value = null
   try {
     const res = await getWhyAnalysis(alertId)
+    if (disposed || request !== analysisRequest) return
     if (res && res.data) {
       analysisData.value = res.data
     } else if (res) {
@@ -469,10 +561,11 @@ async function fetchAnalysisData() {
       errorMsg.value = '因果分析服务未返回有效载荷。'
     }
   } catch (err) {
+    if (disposed || request !== analysisRequest) return
     devError('获取追因报告失败:', err)
     errorMsg.value = err.message || '获取认知追因报告失败，请检查服务状态。'
   } finally {
-    loading.value = false
+    if (!disposed && request === analysisRequest) loading.value = false
   }
 }
 
@@ -495,19 +588,31 @@ const formatReturnPercent = (value) => {
 
 // 判定链条节点排序 (按照相关度从高到低排序)
 const orderedNodes = computed(() => {
-  const nodes = analysisData.value?.nodes || []
+  const nodes = Array.isArray(analysisData.value?.nodes) ? analysisData.value.nodes : []
   return [...nodes].sort((a, b) => b.relevanceScore - a.relevanceScore)
 })
 
-// 时序归因轴节点排序 (按照时间从早到晚排序)
+// 按业务时间排序，未知时间置后；时间先后不代表因果关系。
 const timelineNodes = computed(() => {
-  const nodes = analysisData.value?.nodes || []
-  return [...nodes].sort(
-    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-  )
+  const nodes = Array.isArray(analysisData.value?.nodes) ? analysisData.value.nodes : []
+  return nodes
+    .map((node) => ({ ...node, evidenceTime: parseEvidenceTime(node) }))
+    .sort((a, b) => (a.evidenceTime.start ?? Infinity) - (b.evidenceTime.start ?? Infinity))
 })
 
-const normalizeProvenance = (value) => String(value || 'OBSERVED').toUpperCase()
+const formatEvidenceTime = ({ start, end, label }) => {
+  if (start === null) return label
+  const range =
+    start === end ? formatDateTime(start) : `${formatDateTime(start)} 至 ${formatDateTime(end)}`
+  return `${label}（本地）：${range}`
+}
+
+const normalizeProvenance = (value) => {
+  const normalized = String(value || 'UNKNOWN').toUpperCase()
+  return ['OBSERVED', 'DERIVED', 'SYNTHETIC', 'UNKNOWN'].includes(normalized)
+    ? normalized
+    : 'UNKNOWN'
+}
 
 const getTraceId = () =>
   analysisData.value?.correlation_id || analysisData.value?.correlationId || null
@@ -543,7 +648,7 @@ const briefEvidenceRefs = computed(() => {
       const nodeId = ref?.nodeId || ref?.node_id || ''
       return {
         nodeId,
-        provenance: normalizeProvenance(ref?.provenance || 'DERIVED'),
+        provenance: normalizeProvenance(ref?.provenance || 'UNKNOWN'),
         originalProvenance: ref?.originalProvenance || ref?.original_provenance || '',
         provenanceWarning: ref?.provenanceWarning || ref?.provenance_warning || ''
       }
@@ -563,7 +668,7 @@ const buildEvidenceAuditExtra = (extra = {}) => {
       acc[provenance] = (acc[provenance] || 0) + 1
       return acc
     },
-    { OBSERVED: 0, DERIVED: 0, SYNTHETIC: 0 }
+    { OBSERVED: 0, DERIVED: 0, SYNTHETIC: 0, UNKNOWN: 0 }
   )
 
   return {
@@ -576,6 +681,7 @@ const buildEvidenceAuditExtra = (extra = {}) => {
     observedEvidenceCount: counts.OBSERVED || 0,
     derivedEvidenceCount: counts.DERIVED || 0,
     syntheticEvidenceCount: counts.SYNTHETIC || 0,
+    unknownEvidenceCount: counts.UNKNOWN || 0,
     nodeIds: nodes.map((node) => node.nodeId).filter(Boolean),
     briefEvidenceNodeIds: briefEvidenceRefs.value.map((ref) => ref.nodeId)
   }
@@ -655,8 +761,12 @@ const scrollToEvidenceNode = (nodeId) => {
 
 // 触发向外大屏的关联下钻
 const triggerGlobalDrilldown = (node) => {
-  const timestamp = props.alertRecord?.triggerTime || node.createdAt
-  const symbol = props.alertRecord?.symbol || 'BTCUSDT'
+  const location = parseEvidenceMarketLocation(node, props.alertRecord?.symbol)
+  if (!location) {
+    ElMessage.warning('该证据缺少明确的交易对或业务时间，无法定位行情')
+    return
+  }
+  const { timestamp, symbol } = location
 
   // 父工作台负责把证据坐标转换为真实路由或主屏定位动作。
   emit('focus-market-event', {
@@ -754,21 +864,22 @@ const getNodeBriefDescription = (node) => {
         }
         return '巨额加密资产链上转移事件'
       case 'CASE_HISTORY': {
-        const outcome = Number(payloadObj.postOutcomePct ?? payloadObj.post_outcome_pct)
-        const status = String(
-          payloadObj.outcomeStatus ?? payloadObj.outcome_status ?? 'UNAVAILABLE'
-        ).toUpperCase()
-        const outcomeText = Number.isFinite(outcome)
-          ? `${outcome >= 0 ? '+' : ''}${(outcome * 100).toFixed(2)}%`
-          : status === 'WAITING_DATA'
-            ? '待结算'
-            : status === 'UNAVAILABLE'
-              ? '不可用'
-              : '结果未知'
-        return `相似案例：余弦相似度 ${(node.relevanceScore * 100).toFixed(0)}%，事后 30min 浮动 ${outcomeText}`
+        const similarity = parseCaseSimilarity(payloadObj)
+        const outcome = parseCaseOutcome(payloadObj)
+        const outcomeText =
+          outcome.value !== null
+            ? `${outcome.value >= 0 ? '+' : ''}${(outcome.value * 100).toFixed(2)}%`
+            : outcome.label
+        const similarityText =
+          similarity === null
+            ? '相似度未知'
+            : `L2 距离映射分数 ${similarity.toFixed(4)}（不是胜率）`
+        return `相似案例：${similarityText}，事后 30min 浮动 ${outcomeText}`
       }
-      case 'MODEL_PREDICTION':
-        return `量化AI预测：模型判定下一周期趋势为【${payloadObj.direction === 'UP' ? '看涨 (UP)' : '看跌 (DOWN)'}】，置信度 ${((payloadObj.confidence || 0.5) * 100).toFixed(0)}%`
+      case 'MODEL_PREDICTION': {
+        const prediction = parseModelPredictionEvidence(payloadObj)
+        return `模型信号：${prediction.modelName}；${prediction.label}；记录分数 ${prediction.scoreText}；${prediction.scoreDescription}`
+      }
       default:
         return '数据流因子节点证据载荷'
     }
@@ -796,7 +907,14 @@ const setVerdict = (v) => {
 }
 
 const submitVerdict = async () => {
-  if (!verdict.value || !props.alertRecord) {
+  if (
+    disposed ||
+    !visible.value ||
+    submitting.value ||
+    feedbackSubmitted.value ||
+    !verdict.value ||
+    !props.alertRecord
+  ) {
     return
   }
   const alertIdRaw = props.alertRecord.alertId || props.alertRecord.id
@@ -805,6 +923,12 @@ const submitVerdict = async () => {
     return
   }
   submitting.value = true
+  const context = contextVersion
+  const symbol = props.alertRecord.symbol
+  const openedTs = alertOpenedTs.value
+  const auditExtra = JSON.stringify(
+    buildEvidenceAuditExtra({ verdict: verdict.value, hasRationale: !!rationale.value })
+  )
   try {
     const now = new Date()
     const alertTime = props.alertRecord.triggerTime
@@ -824,26 +948,23 @@ const submitVerdict = async () => {
       decisionAction: verdict.value,
       userFeedback: rationale.value || ''
     })
-    feedbackSubmitted.value = true
     // 同时打 KPI 埋点（区分"看了"和"看了并决策"）
     trackKpiEvent({
       eventType: 'alert_action',
       alertId: alertIdRaw,
-      symbol: props.alertRecord.symbol,
-      latencyMs: Date.now() - alertOpenedTs.value,
-      extra: JSON.stringify(
-        buildEvidenceAuditExtra({
-          verdict: verdict.value,
-          hasRationale: !!rationale.value
-        })
-      )
+      symbol,
+      latencyMs: Date.now() - openedTs,
+      extra: auditExtra
     })
+    if (disposed || context !== contextVersion) return
+    feedbackSubmitted.value = true
     ElMessage.success('反馈已提交，将进入下周再训练评估池')
   } catch (err) {
+    if (disposed || context !== contextVersion) return
     devError('反馈提交失败', err)
     ElMessage.error(err?.message || '反馈提交失败')
   } finally {
-    submitting.value = false
+    if (!disposed && context === contextVersion) submitting.value = false
   }
 }
 

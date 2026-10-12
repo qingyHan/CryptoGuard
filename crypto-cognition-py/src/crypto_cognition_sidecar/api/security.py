@@ -5,14 +5,20 @@ from __future__ import annotations
 import base64
 import hmac
 import json
+import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
 
+import redis.asyncio as redis_aio
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from crypto_cognition_sidecar.config import get_settings
+from crypto_cognition_sidecar.integrations.java_api.context import (
+    reset_principal_header,
+    set_principal_header,
+)
 
 PUBLIC_PATHS = {"/health", "/metrics"}
 PROTECTED_PREFIXES = ("/api/cognition", "/internal")
@@ -32,6 +38,9 @@ _PRINCIPAL_FIELDS = {
 }
 _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$")
 _SAFE_SCOPE = re.compile(r"^agent\.(chat|sessions)$")
+_NONCE_TTL_SECONDS = 120
+_principal_nonce_store: redis_aio.Redis | None = None
+logger = logging.getLogger("crypto_cognition_sidecar.security")
 
 
 def install_internal_auth_middleware(app: FastAPI) -> None:
@@ -63,15 +72,27 @@ def install_internal_auth_middleware(app: FastAPI) -> None:
         if not valid:
             return _reject("internal_token_invalid")
 
+        principal_token = None
         if _requires_principal_context(request.url.path):
             principal_secret = get_settings().security.principal_signing_secret.strip()
             if principal_secret:
+                encoded = request.headers.get(PRINCIPAL_CONTEXT_HEADER, "").strip()
                 context = _verify_principal_context(request, principal_secret)
                 if context is None:
                     return _reject("principal_context_invalid")
+                if request.method == "DELETE" and not await _consume_principal_nonce(
+                    request, encoded
+                ):
+                    return _reject("principal_context_replayed")
                 request.state.principal_context = context
-
-        return await call_next(request)
+                principal_token = set_principal_header(
+                    request.headers.get(PRINCIPAL_CONTEXT_HEADER)
+                )
+        try:
+            return await call_next(request)
+        finally:
+            if principal_token is not None:
+                reset_principal_header(principal_token)
 
 
 def _requires_internal_auth(path: str) -> bool:
@@ -155,6 +176,30 @@ def _verify_principal_context(request: Request, active_secret: str) -> dict | No
     if principal_type == "SERVICE" and user_id is not None:
         return None
     return payload
+
+
+async def _consume_principal_nonce(request: Request, encoded: str) -> bool:
+    """在多个侧车副本之间原子消费破坏性主体上下文。"""
+    global _principal_nonce_store
+    try:
+        if _principal_nonce_store is None:
+            _principal_nonce_store = redis_aio.from_url(
+                get_settings().redis.url, decode_responses=True
+            )
+        key = f"cognition:principal:nonce:{request.url.path}:{encoded}"
+        return bool(await _principal_nonce_store.set(key, "1", nx=True, ex=_NONCE_TTL_SECONDS))
+    except Exception:
+        # 重放存储不可用时，破坏性操作必须拒绝执行。
+        logger.warning("principal replay store unavailable; rejecting destructive request")
+        return False
+
+
+async def close_internal_auth_resources() -> None:
+    """释放 replay store 连接，避免 reload/测试进程遗留 Redis sockets。"""
+    global _principal_nonce_store
+    if _principal_nonce_store is not None:
+        await _principal_nonce_store.aclose()
+        _principal_nonce_store = None
 
 
 def _decode_base64url(value: str) -> bytes:

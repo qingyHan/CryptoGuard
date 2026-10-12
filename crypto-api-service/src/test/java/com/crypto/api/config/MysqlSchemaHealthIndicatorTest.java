@@ -28,7 +28,7 @@ class MysqlSchemaHealthIndicatorTest {
 
     @Test
     void shouldAcceptMinimumAndForwardCompatibleSchemaHeads() {
-        for (String version : new String[] {"20260811", "20260811.1", "20260812"}) {
+        for (String version : new String[] {"20260912.2", "20260912.3", "20260913"}) {
             when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn(version);
             when(jdbcTemplate.queryForMap(
                     anyString(),
@@ -71,7 +71,7 @@ class MysqlSchemaHealthIndicatorTest {
 
     @Test
     void shouldRejectMissingCriticalSchemaContract() {
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20260811");
+        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20260912.2");
         Map<String, Object> contract = readyContract();
         contract.put("training_lease_index_ready", 0L);
         when(jdbcTemplate.queryForMap(
@@ -90,7 +90,7 @@ class MysqlSchemaHealthIndicatorTest {
 
     @Test
     void shouldRejectRootOwnedOrMissingSchemaObjects() {
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20260811");
+        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20260912.2");
         Map<String, Object> contract = readyContract();
         contract.put("cleanup_routine_ownership_ready", 0L);
         when(jdbcTemplate.queryForMap(
@@ -109,7 +109,7 @@ class MysqlSchemaHealthIndicatorTest {
 
     @Test
     void shouldBindExpectedMigrationPrincipalIntoEveryOwnershipCheck() {
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20260811");
+        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20260912.2");
         when(jdbcTemplate.queryForMap(
                 anyString(),
                 eq("expected_migrator@10.%"),
@@ -154,6 +154,9 @@ class MysqlSchemaHealthIndicatorTest {
     private Map<String, Object> readyContract() {
         Map<String, Object> contract = new LinkedHashMap<>();
         contract.put("history_clean", 1L);
+        contract.put("alert_outbox_ready", 1L);
+        contract.put("alert_receipt_ready", 1L);
+        contract.put("alert_optional_price_ready", 1L);
         contract.put("lifecycle_deadline_ready", true);
         contract.put("running_slot_ready", 1);
         contract.put("training_lease_index_ready", true);

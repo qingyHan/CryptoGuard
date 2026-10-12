@@ -113,6 +113,39 @@ class TradeEventEnricherTest {
         assertEquals("BTC-USDT", event.getSymbol());
     }
 
+    @Test
+    @DisplayName("enrich: 映射关闭时仍将原始符号归一化")
+    void enrich_normalizesRawSymbolWithoutMapping() {
+        when(symbolMappingClient.mapStdSymbol("binance", "BTCUSDT")).thenReturn(null);
+
+        TradeEvent event = TradeEvent.builder()
+                .sourceExchange("binance")
+                .sourceSymbol("BTCUSDT")
+                .symbol("BTCUSDT")
+                .price(new BigDecimal("67000"))
+                .quantity(new BigDecimal("0.5"))
+                .build();
+
+        assertTrue(enricher.enrich(event));
+        assertEquals("BTC-USDT", event.getSymbol());
+    }
+
+    @Test
+    @DisplayName("enrich: 无法识别的符号拒绝进入标准事件流")
+    void enrich_rejectsMalformedSymbol() {
+        when(symbolMappingClient.mapStdSymbol("binance", "UNKNOWN")).thenReturn(null);
+
+        TradeEvent event = TradeEvent.builder()
+                .sourceExchange("binance")
+                .sourceSymbol("UNKNOWN")
+                .symbol("UNKNOWN")
+                .price(new BigDecimal("1"))
+                .quantity(new BigDecimal("1"))
+                .build();
+
+        assertFalse(enricher.enrich(event));
+    }
+
     // ──────────────────────────────────────────────
     // normalizeSource()
     // ──────────────────────────────────────────────
@@ -123,9 +156,9 @@ class TradeEventEnricherTest {
 
         @ParameterizedTest
         @NullAndEmptySource
-        @DisplayName("null/空串默认返回okx")
-        void nullOrEmpty_returnsOkx(String input) {
-            assertEquals("okx", enricher.normalizeSource(input));
+        @DisplayName("null/空串返回null并由上游丢弃")
+        void nullOrEmpty_returnsNull(String input) {
+            assertNull(enricher.normalizeSource(input));
         }
 
         @ParameterizedTest
@@ -142,9 +175,9 @@ class TradeEventEnricherTest {
         }
 
         @Test
-        @DisplayName("未知交易所默认返回okx")
-        void unknownExchange_returnsOkx() {
-            assertEquals("okx", enricher.normalizeSource("coinbase"));
+        @DisplayName("未知交易所返回null")
+        void unknownExchange_returnsNull() {
+            assertNull(enricher.normalizeSource("coinbase"));
         }
     }
 

@@ -6,6 +6,8 @@ import com.crypto.api.dto.PaperTradingRealtimeFeedRequest;
 import com.crypto.api.service.MarketDataService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -16,6 +18,7 @@ import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -26,6 +29,38 @@ class PaperTradingRealtimeFeedSourceTest {
 
     @Mock
     private MarketDataService marketDataService;
+
+    @ParameterizedTest
+    @EnumSource(value = MarketDataDTO.QuoteOrigin.class, names = {"UNKNOWN", "HISTORICAL_KLINE", "SOURCE_SNAPSHOT"})
+    void tickerFallbackRejectsUnprovenFusedOrigin(MarketDataDTO.QuoteOrigin origin) {
+        when(marketDataService.getRealtimePrice("BTC-USDT", "fused"))
+                .thenReturn(MarketDataDTO.PriceData.builder().symbol("BTC-USDT")
+                        .price(BigDecimal.ONE).quoteOrigin(origin).updateTime(Instant.now()).build());
+        assertThatThrownBy(() -> new PaperTradingRealtimeFeedSource(marketDataService)
+                .latestBar("BTC-USDT", "1m", null, "MANUAL"))
+                .isInstanceOf(com.crypto.api.exception.BusinessException.class);
+    }
+
+    @Test
+    void tickerFallbackDoesNotInventMissingTime() {
+        when(marketDataService.getRealtimePrice("BTC-USDT", "fused"))
+                .thenReturn(MarketDataDTO.PriceData.builder().symbol("BTC-USDT")
+                        .price(BigDecimal.ONE).quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).build());
+        assertThatThrownBy(() -> new PaperTradingRealtimeFeedSource(marketDataService)
+                .latestBar("BTC-USDT", "1m", null, "MANUAL"))
+                .isInstanceOf(com.crypto.api.exception.BusinessException.class);
+    }
+
+    @Test
+    void tickerFallbackRejectsFutureTime() {
+        when(marketDataService.getRealtimePrice("BTC-USDT", "fused"))
+                .thenReturn(MarketDataDTO.PriceData.builder().symbol("BTC-USDT")
+                        .price(BigDecimal.ONE).quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT)
+                        .updateTime(Instant.now().plusSeconds(3600)).build());
+        assertThatThrownBy(() -> new PaperTradingRealtimeFeedSource(marketDataService)
+                .latestBar("BTC-USDT", "1m", null, "MANUAL"))
+                .isInstanceOf(com.crypto.api.exception.BusinessException.class);
+    }
 
     @Test
     @DisplayName("实时 feed 只读行情服务，从最新 Kline 构造模拟 Bar，不接触交易执行依赖")
@@ -88,6 +123,7 @@ class PaperTradingRealtimeFeedSourceTest {
                 .thenReturn(MarketDataDTO.PriceData.builder()
                         .symbol("BTC-USDT")
                         .price(new BigDecimal("63200.00"))
+                        .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT)
                         .updateTime(priceTime)
                         .build());
 

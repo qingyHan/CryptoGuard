@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import { shallowMount } from '@vue/test-utils'
 import BacktestConfigPanel from './BacktestConfigPanel.vue'
 import BacktestResultPanel from './BacktestResultPanel.vue'
+import BacktestAttributionPanel from '../../analysis/components/BacktestAttributionPanel.vue'
+
+const chart = vi.hoisted(() => ({ setOption: vi.fn() }))
+vi.mock('@/composables/useECharts', () => ({
+  useECharts: () => ({ chartRef: ref(null), setOption: chart.setOption })
+}))
 
 const Passthrough = {
   template: '<div><slot name="header" /><slot name="image" /><slot /></div>'
@@ -55,6 +62,38 @@ const form = {
 }
 
 describe('Backtest section components', () => {
+  it.each([
+    [0, '不可计算'],
+    [10000, '10.00%']
+  ])('renders equity return with capital %s', (initialCapital, expected) => {
+    chart.setOption.mockClear()
+    const wrapper = shallowMount(BacktestResultPanel, {
+      props: { initialCapital, result: { equityCurve: [11000], trades: [] } },
+      global: { stubs }
+    })
+    wrapper.vm.renderEquityChart()
+    expect(chart.setOption).toHaveBeenCalled()
+    const option = chart.setOption.mock.lastCall[0]
+    const html = option.tooltip.formatter([{ value: 11000, axisValue: 'T+0' }])
+    expect(html).toContain(expected)
+    expect(html).not.toMatch(/Infinity|NaN/)
+    wrapper.unmount()
+  })
+
+  it.each([null, {}, 'invalid', [{ signal: 'MACD', profit: 1 }]])(
+    'passes only arrays to the attribution table: %j',
+    (profitBySignal) => {
+      const table = { name: 'AttributionTable', props: ['data'], template: '<div />' }
+      const wrapper = shallowMount(BacktestAttributionPanel, {
+        props: { data: { profitBySignal } },
+        global: { stubs: { ...stubs, 'el-table': table } }
+      })
+      expect(wrapper.findComponent(table).props('data')).toEqual(
+        Array.isArray(profitBySignal) ? profitBySignal : []
+      )
+      wrapper.unmount()
+    }
+  )
   it('renders the backtest config panel and emits run', async () => {
     const wrapper = shallowMount(BacktestConfigPanel, {
       props: {

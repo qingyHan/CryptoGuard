@@ -16,14 +16,15 @@
       :label="opt.label"
       :value="opt.value"
     />
-    <el-option v-for="s in symbols" :key="s" :label="formatLabel(s)" :value="s" />
+    <el-option v-for="s in symbolOptions" :key="s" :label="formatLabel(s)" :value="s" />
   </el-select>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { getUserSymbolPreferences } from '@/api/userPreference'
 import { devWarn } from '@/utils/devLog'
+import { createDataState, DATA_STATES } from '@/utils/dataState'
 
 const props = defineProps({
   modelValue: { type: String, default: 'BTC-USDT' },
@@ -46,6 +47,22 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'change', 'symbols-loaded'])
 const symbols = ref([...props.defaultSymbols])
+// 自选仅提供候选项，不决定历史查询或当前上下文是否合法；保留明确选择及特殊选项。
+const symbolOptions = computed(() => {
+  const options = new Set(symbols.value)
+  if (props.modelValue) options.add(props.modelValue)
+  for (const option of props.prependOptions) options.delete(option.value)
+  return [...options]
+})
+const preferenceError = ref(null)
+const preferenceDataState = computed(() =>
+  createDataState({
+    state: preferenceError.value ? DATA_STATES.DEGRADED : DATA_STATES.SUCCESS,
+    data: symbols.value,
+    errorCode: preferenceError.value ? 'user_symbol_preferences_unavailable' : null,
+    retryable: Boolean(preferenceError.value)
+  })
+)
 
 const formatLabel = (s) => s.replace('-', '/')
 
@@ -55,11 +72,16 @@ const loadUserSymbols = async () => {
     const selected = Array.isArray(res?.selectedSymbols) ? res.selectedSymbols.filter(Boolean) : []
     if (selected.length === 0) return
     symbols.value = selected
-    if (!symbols.value.includes(props.modelValue)) {
+    if (
+      !props.modelValue &&
+      !props.clearable &&
+      !props.prependOptions.some((option) => option.value === props.modelValue)
+    ) {
       emit('update:modelValue', symbols.value[0])
     }
     emit('symbols-loaded', symbols.value)
   } catch (error) {
+    preferenceError.value = error
     devWarn('加载用户交易对偏好失败，使用默认交易对:', error)
   }
 }
@@ -70,5 +92,5 @@ onMounted(() => {
   }
 })
 
-defineExpose({ symbols, loadUserSymbols })
+defineExpose({ symbols, loadUserSymbols, preferenceDataState })
 </script>

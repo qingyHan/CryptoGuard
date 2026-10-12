@@ -95,12 +95,12 @@ class CaseLibraryServiceIndexEventTest {
         when(pgvectorClient.exists("alert-idx-resolve-first")).thenReturn(true);
         when(klineSource.windowAround(trigger, 60, 0)).thenReturn(klines);
         when(featureVectorizer.vectorize(klines)).thenReturn(featureVector);
-        when(pgvectorClient.findSimilar(featureVector, 5)).thenReturn(List.of());
+        when(pgvectorClient.findSimilar(featureVector, 5, "alert-idx-resolve-first")).thenReturn(List.of());
 
         assertTrue(service.recallTop(trigger, 5).isEmpty());
 
         verify(pgvectorClient, never()).save(any());
-        verify(pgvectorClient).findSimilar(featureVector, 5);
+        verify(pgvectorClient).findSimilar(featureVector, 5, "alert-idx-resolve-first");
     }
 
     @Test

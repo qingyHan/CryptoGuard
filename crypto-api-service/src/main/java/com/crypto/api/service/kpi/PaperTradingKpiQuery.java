@@ -147,9 +147,10 @@ public class PaperTradingKpiQuery {
                 "      countIf(event_type = 'paper_trading_signal' " +
                 "        AND JSONHas(extra_json, 'resultMaxDrawdownPct'))) " +
                 "      as paper_trading_risk_breach_rate " +
-                "  FROM cog_kpi_event";
+                // 浏览器埋点只用于交互观测；收益、回撤和信号 KPI 必须来自服务端自动馈送。
+                "  FROM cog_kpi_event WHERE JSONExtractString(extra_json, 'source') != 'CLIENT_INTERACTION'";
         if (!scope.filterClause().isBlank()) {
-            sql = sql + " WHERE " + scope.filterClause();
+            sql = sql + " AND " + scope.filterClause();
         }
 
         try {

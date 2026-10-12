@@ -30,12 +30,55 @@ class InternalApiAuthInterceptorTest {
     }
 
     @Test
+    void acceptsServiceTokenForDqDiagnosisEndpoint() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest(null, "/api/internal/dq/diagnose");
+        request.addHeader("X-Internal-Token", "active-java-api-token");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertTrue(interceptor.preHandle(request, response, new Object()));
+    }
+
+    @Test
+    void acceptsServiceTokenForSymbolMappingEndpoint() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest(null, "/api/internal/symbol-mappings");
+        request.addHeader("X-Internal-Token", "active-java-api-token");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertTrue(interceptor.preHandle(request, response, new Object()));
+    }
+
+    @Test
+    void rejectsUnclassifiedInternalEndpointEvenWithValidToken() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest(null, "/api/internal/new-endpoint");
+        request.addHeader("X-Internal-Token", "active-java-api-token");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(401, response.getStatus());
+        assertEquals("{\"error\":\"internal_endpoint_not_classified\"}", response.getContentAsString());
+    }
+
+    @Test
     void rejectsUnknownToken() throws Exception {
         AuthorizationResult result = authorize("unknown-token");
 
         assertFalse(result.allowed());
         assertEquals(401, result.response().getStatus());
         assertEquals("{\"error\":\"internal_token_invalid\"}", result.response().getContentAsString());
+    }
+
+    @Test
+    void userScopedEndpointRequiresSignedPrincipalInAdditionToServiceToken() throws Exception {
+        InternalApiAuthInterceptor userInterceptor = new InternalApiAuthInterceptor(
+                "active-java-api-token", "", new ObjectMapper(), null,
+                "principal-secret", "", null, null);
+        MockHttpServletRequest request = new MockHttpServletRequest(null, "/api/internal/alerts");
+        request.addHeader("X-Internal-Token", "active-java-api-token");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertFalse(userInterceptor.preHandle(request, response, new Object()));
+        assertEquals(401, response.getStatus());
+        assertEquals("{\"error\":\"principal_context_required\"}", response.getContentAsString());
     }
 
     @Test
@@ -75,7 +118,7 @@ class InternalApiAuthInterceptorTest {
     void acceptsDistinctGeneratedTokensInProduction() throws Exception {
         InternalApiAuthInterceptor productionInterceptor = new InternalApiAuthInterceptor(
                 GENERATED_ACTIVE, GENERATED_ROTATION, new ObjectMapper(), productionEnvironment());
-        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletRequest request = new MockHttpServletRequest(null, "/api/internal/ops/runtime");
         request.addHeader("X-Internal-Token", GENERATED_ROTATION);
         MockHttpServletResponse response = new MockHttpServletResponse();
 
@@ -89,7 +132,7 @@ class InternalApiAuthInterceptorTest {
     }
 
     private AuthorizationResult authorize(String token) throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletRequest request = new MockHttpServletRequest(null, "/api/internal/ops/runtime");
         request.addHeader("X-Internal-Token", token);
         MockHttpServletResponse response = new MockHttpServletResponse();
         boolean allowed = interceptor.preHandle(request, response, new Object());

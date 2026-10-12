@@ -1,11 +1,8 @@
 <template>
-  <!--
-    迁移至 PageShell：
-      - title/eyebrow/description 自动来自 router meta
-      - 系统状态作为 #actions 槽里的 status chip
-      - 交易对选择 / 周期选择 / 刷新按钮均在 #actions
-  -->
-  <PageShell>
+  <PageShell
+    :data-state="analysisDataState.state"
+    :aria-busy="analysisDataState.state === 'loading'"
+  >
     <template #actions>
       <el-tag
         :type="systemStatus === 'healthy' ? 'success' : 'warning'"
@@ -53,7 +50,7 @@
       @empty-action="loadAnalysisData"
     >
       <el-row :gutter="16" class="ops-section">
-        <el-col :xs="24" :lg="12">
+        <el-col :xs="24">
           <el-card shadow="hover" class="pipeline-card">
             <template #header>
               <div class="card-header">
@@ -109,13 +106,16 @@
                   {{ formatAgeSeconds(pipelineSnapshot.clickhouseLastWriteTime) }}
                 </div>
                 <div class="pipeline-meta">
-                  <span>全链路状态由 `/monitor/pipeline` 提供</span>
+                  <span>ClickHouse 最近成功写入距今</span>
                 </div>
               </div>
             </div>
           </el-card>
         </el-col>
-        <el-col :xs="24" :lg="12">
+      </el-row>
+
+      <el-row :gutter="16" class="decision-section equal-panels">
+        <el-col :xs="24" :lg="13">
           <DataQualityPanel
             :stats="dqStats"
             :source-health="sourceHealth"
@@ -129,11 +129,14 @@
             :source-trend="sourceTrend"
           />
         </el-col>
+        <el-col :xs="24" :lg="11">
+          <RiskDecisionPanel :data="riskDecision" />
+        </el-col>
       </el-row>
 
-      <!-- 综合分析报告卡片 -->
-      <el-row :gutter="16" class="report-section">
-        <el-col :xs="24" :lg="16">
+      <!-- 综合分析报告与多周期信号共同构成行情上下文 -->
+      <el-row :gutter="16" class="report-section equal-panels">
+        <el-col :xs="24" :lg="15" class="report-stack">
           <AnalysisReportCard
             :symbol="selectedSymbol"
             :last-update-time="lastUpdateTime"
@@ -141,19 +144,10 @@
             :sentiment="sentimentData"
             :volatility="volatilityData"
           />
-        </el-col>
-        <el-col :xs="24" :lg="8">
-          <SentimentDriversPanel :sentiment="sentimentData" />
-        </el-col>
-      </el-row>
-
-      <!-- 多周期共振与实时风控 -->
-      <el-row :gutter="16" class="analysis-section">
-        <el-col :xs="24" :lg="12">
           <MultiTimeframeConfluencePanel :data="timeframeConfluence" />
         </el-col>
-        <el-col :xs="24" :lg="12">
-          <RiskDecisionPanel :data="riskDecision" />
+        <el-col :xs="24" :lg="9">
+          <SentimentDriversPanel :sentiment="sentimentData" />
         </el-col>
       </el-row>
 
@@ -176,6 +170,8 @@
         :correlation-matrix="correlationMatrix"
         :anomaly-data="anomalyData"
         :price-compare-data="priceCompareData"
+        :price-compare-errors="priceCompareErrors"
+        :price-compare-states="priceCompareStates"
       />
 
       <!-- 模型信号与漂移监控 -->
@@ -239,6 +235,7 @@ const {
   loading,
   initialLoading,
   loadError,
+  analysisDataState,
   marketStore,
   selectedSymbol,
   symbols,
@@ -257,6 +254,8 @@ const {
   levels,
   correlationMatrix,
   priceCompareData,
+  priceCompareErrors,
+  priceCompareStates,
   dqStats,
   sourceHealth,
   dqQuarantine,
@@ -314,17 +313,35 @@ const {
   color: var(--color-text-tertiary);
 }
 
-.ops-section {
+.ops-section,
+.decision-section {
   margin-bottom: 16px;
 }
-
-.pipeline-card {
-  min-height: 100%;
+.equal-panels {
+  align-items: stretch;
+  row-gap: 16px;
 }
-
+.equal-panels > .el-col {
+  display: flex;
+  min-width: 0;
+}
+.equal-panels > .el-col > :deep(*) {
+  width: 100%;
+  margin-bottom: 0;
+}
+.report-stack {
+  flex-direction: column;
+  gap: 16px;
+  align-items: stretch;
+}
+.pipeline-card {
+  width: 100%;
+}
 .pipeline-grid {
+  flex: 1;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+
   gap: 12px;
 }
 
@@ -365,29 +382,7 @@ const {
   margin-top: 16px;
 }
 
-/* 综合报告: now owned by AnalysisReportCard */
-
-/* 归因统计卡片：now owned by BacktestAttributionPanel */
-
-/* 指标卡片：now owned by TechnicalIndicatorsPanel */
-
-/* 响应式 */
 @media (max-width: 768px) {
-  .page-header {
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .header-left {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .header-right {
-    width: 100%;
-    justify-content: flex-start;
-  }
-
   .pipeline-grid {
     grid-template-columns: 1fr;
   }

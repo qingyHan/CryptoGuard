@@ -155,13 +155,15 @@ class CitationLinterTest {
     }
 
     @Test
-    @DisplayName("verify — Driver 列表为空或 claim 为空 (校验失败)")
+    @DisplayName("verify — 允许无驱动结论，仍拒绝缺失字段或空主张")
     void testDriverEmptyAndNullFields() {
         WhyResponse r1 = WhyResponse.builder()
                 .summary("核心摘要句一 [trigger-test]。")
                 .drivers(Collections.emptyList())
                 .build();
-        assertFalse(linter.verify(r1, graph), "Drivers 列表为空，应校验失败");
+        assertTrue(linter.verify(r1, graph), "不得强制证据不足的响应生成驱动因素");
+        r1.setDrivers(null);
+        assertFalse(linter.verify(r1, graph), "字段缺失仍拒绝");
 
         WhyResponse r2 = WhyResponse.builder()
                 .summary("核心摘要句一 [trigger-test]。")

@@ -14,7 +14,9 @@ import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.function.KlineWindowBoundaryFunction;
 import com.crypto.flink.function.TradeToKlineAggregateFunction;
-import com.crypto.flink.schema.TradeEventDeserializationSchema;
+import com.crypto.flink.schema.DecodedKafkaRecord;
+import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
+import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.ClickHouseSink;
 import com.crypto.flink.sink.DwsKlineClickHouseSink;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
@@ -91,21 +93,22 @@ public class KlineAggregationJob {
         FlinkCheckpointUtils.configure(env, params);
 
         // ── Kafka Source ──────────────────────────────────────────────────────
-        KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
+        KafkaSource<DecodedKafkaRecord<TradeEvent>> source = KafkaSource.<DecodedKafkaRecord<TradeEvent>>builder()
                 .setBootstrapServers(kafkaServers)
                 .setTopics(tradeSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
-                .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
+                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(TradeEvent.class, TradeEvent.SCHEMA_ID))
                 .build();
 
         log.info("KlineAggregationJob starting: sourceTopic={}", tradeSourceTopic);
 
-        DataStream<TradeEvent> rawTradeStream = env.fromSource(source, WatermarkStrategy
+        DataStream<TradeEvent> rawTradeStream = KafkaDecodedSource.read(env, source, WatermarkStrategy
                 .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                 .withTimestampAssigner((event, timestamp) ->
-                        event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis())
-                .withIdleness(Duration.ofSeconds(30)), "Kafka Source");
+                        event == null || event.getEventTime() == null ? 0L : event.getEventTime())
+                .withIdleness(Duration.ofSeconds(30)), "Kafka Source",
+                kafkaServers, "kline-aggregation-job-malformed", TradeEvent.class);
 
         // ── 1. 原始流过滤 ────────────────────────────────────────────────────
         SingleOutputStreamOperator<TradeEvent> processedStream = rawTradeStream

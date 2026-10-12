@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import WhyDrawer from './WhyDrawer.vue'
+import modelPrediction from '../../../../../crypto-api-service/src/test/resources/contracts/model-prediction.json'
 
 const cognitionApi = vi.hoisted(() => ({
   getWhyAnalysis: vi.fn(),
@@ -129,7 +130,7 @@ const analysisData = {
       relevanceScore: 0.92,
       provenance: 'OBSERVED',
       createdAt: '2026-06-19T08:00:30',
-      payload: { bids: [[100, 2]], asks: [[101, 1]] }
+      payload: { bids: [[100, 2]], asks: [[101, 1]], observedAt: '2026-06-19T08:00:15Z' }
     },
     {
       nodeId: 'feature-node',
@@ -160,6 +161,37 @@ const mountDrawer = async (props = {}) => {
   return wrapper
 }
 
+const deferred = () => {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+it('区分收集失败、空匹配与返回数据，不把缺失状态判为成功', async () => {
+  cognitionApi.getWhyAnalysis.mockResolvedValue({
+    data: {
+      ...analysisData,
+      collection_status: {
+        CASE_HISTORY: 'UNAVAILABLE',
+        KLINE_SNAPSHOT: 'RETURNED',
+        FEATURE: 'EMPTY'
+      }
+    }
+  })
+  const wrapper = await mountDrawer()
+  const status = wrapper.get('[data-testid="collection-status"]')
+  expect(status.text()).toContain('来源不可用')
+  expect(status.text()).toContain('查询完成，无匹配数据')
+  expect(status.text()).toContain('已返回数据（待核验）')
+  expect(status.text()).toContain('收集状态未知')
+  expect(status.text()).toContain('6 路不可用或状态未知')
+  wrapper.unmount()
+})
+
 beforeEach(() => {
   cognitionApi.getWhyAnalysis.mockResolvedValue({ data: analysisData })
   cognitionApi.trackKpiEvent.mockResolvedValue()
@@ -179,6 +211,194 @@ afterEach(() => {
 })
 
 describe('WhyDrawer evidence decision loop', () => {
+  it('drills into the historical case symbol and event time, not the current alert', async () => {
+    const wrapper = await mountDrawer()
+    wrapper.vm.triggerGlobalDrilldown({
+      nodeId: 'eth-history',
+      nodeType: 'CASE_HISTORY',
+      createdAt: '2026-09-19T12:00:00Z',
+      payload: JSON.stringify({ symbol: 'ETH-USDT', trigger_time: '2026-09-18T10:00:00' })
+    })
+    expect(wrapper.emitted('focus-market-event')?.[0]?.[0]).toMatchObject({
+      symbol: 'ETH-USDT',
+      timestamp: Date.parse('2026-09-18T10:00:00Z'),
+      nodeId: 'eth-history'
+    })
+    wrapper.unmount()
+  })
+
+  it.each([{}, { symbol: 'ETH-USDT' }, { trigger_time: '2026-09-18T10:00:00Z' }])(
+    'does not invent coordinates for an incomplete historical case %j',
+    async (payload) => {
+      const wrapper = await mountDrawer()
+      wrapper.vm.triggerGlobalDrilldown({ nodeId: 'case', nodeType: 'CASE_HISTORY', payload })
+      expect(wrapper.emitted('focus-market-event')).toBeUndefined()
+      expect(elementPlus.ElMessage.warning).toHaveBeenCalled()
+      wrapper.unmount()
+    }
+  )
+  it('orders business times, leaves unknown times last, and does not claim causality', async () => {
+    cognitionApi.getWhyAnalysis.mockResolvedValue({
+      data: {
+        ...analysisData,
+        nodes: [
+          {
+            nodeId: 'unknown',
+            nodeType: 'FEATURE',
+            createdAt: '2020-01-01T00:00:00Z',
+            payload: {}
+          },
+          {
+            nodeId: 'later',
+            nodeType: 'MODEL_PREDICTION',
+            createdAt: '2020-01-01T00:00:00Z',
+            payload: { ts: '2026-09-18T11:00:00Z' }
+          },
+          {
+            nodeId: 'earlier',
+            nodeType: 'CASE_HISTORY',
+            createdAt: '2026-09-19T00:00:00Z',
+            payload: { trigger_time: '2026-09-18T10:00:00Z' }
+          }
+        ]
+      }
+    })
+    const wrapper = await mountDrawer()
+    expect(wrapper.vm.timelineNodes.map((node) => node.nodeId)).toEqual([
+      'earlier',
+      'later',
+      'unknown'
+    ])
+    expect(wrapper.vm.formatEvidenceTime(wrapper.vm.timelineNodes[2].evidenceTime)).toBe(
+      '业务时间未知'
+    )
+    expect(wrapper.text()).toContain('证据业务时间')
+    expect(wrapper.text()).not.toContain('因果时间轴')
+    wrapper.unmount()
+  })
+  it.each([
+    [0.23, '0.2300'],
+    [0, '0.0000'],
+    [undefined, '相似度未知']
+  ])('uses case payload similarity %s in the timeline', async (similarity, expected) => {
+    cognitionApi.getWhyAnalysis.mockResolvedValue({
+      data: {
+        ...analysisData,
+        nodes: [
+          {
+            nodeId: 'case-1',
+            nodeType: 'CASE_HISTORY',
+            relevanceScore: 0.7,
+            provenance: 'DERIVED',
+            payload: { similarity, post_return_30m: 0.02 }
+          }
+        ]
+      }
+    })
+    const wrapper = await mountDrawer()
+    expect(wrapper.text()).toContain(expected)
+    expect(wrapper.text()).not.toContain('余弦相似度')
+    expect(wrapper.text()).toContain('事后 30min 浮动 +2.00%')
+    expect(wrapper.text()).not.toContain('相似度 70%')
+    wrapper.unmount()
+  })
+
+  it('uses the same model contract in the timeline summary as the evidence card', async () => {
+    cognitionApi.getWhyAnalysis.mockResolvedValue({
+      data: {
+        ...analysisData,
+        nodes: [
+          {
+            nodeId: 'model-1',
+            nodeType: 'MODEL_PREDICTION',
+            relevanceScore: 0.7,
+            provenance: 'DERIVED',
+            payload: JSON.stringify(modelPrediction)
+          }
+        ]
+      }
+    })
+    const wrapper = await mountDrawer()
+    expect(wrapper.text()).toContain('linear-candidate；观望 (HOLD)；记录分数 0.000000')
+    expect(wrapper.text()).toContain('分数语义未声明')
+    expect(wrapper.text()).not.toContain('置信度 50%')
+    wrapper.unmount()
+  })
+  it.each(['resolve', 'reject'])(
+    'ignores stale analysis %s while the next alert loads',
+    async (outcome) => {
+      const old = deferred()
+      const current = deferred()
+      cognitionApi.getWhyAnalysis
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValueOnce(current.promise)
+      const wrapper = await mountDrawer()
+      await wrapper.setProps({ alertRecord: { ...alertRecord, id: 8, symbol: 'ETH-USDT' } })
+      old[outcome](outcome === 'resolve' ? { data: analysisData } : new Error('old failure'))
+      await flushPromises()
+      expect(wrapper.vm.loading).toBe(true)
+      expect(wrapper.vm.analysisData).toBeNull()
+      expect(wrapper.vm.errorMsg).toBe('')
+      current.resolve({ data: { ...analysisData, summary: 'current report' } })
+      await flushPromises()
+      expect(wrapper.text()).toContain('current report')
+      expect(wrapper.vm.loading).toBe(false)
+      wrapper.unmount()
+    }
+  )
+
+  it('invalidates a closed request and loads once on simultaneous reopen and alert change', async () => {
+    const old = deferred()
+    cognitionApi.getWhyAnalysis.mockReturnValueOnce(old.promise)
+    const wrapper = await mountDrawer()
+    await wrapper.setProps({ modelValue: false })
+    old.resolve({ data: analysisData })
+    await flushPromises()
+    expect(wrapper.vm.analysisData).toBeNull()
+    expect(wrapper.vm.loading).toBe(false)
+    await wrapper.setProps({ modelValue: true, alertRecord: { ...alertRecord, id: 8 } })
+    await flushPromises()
+    expect(cognitionApi.getWhyAnalysis.mock.calls).toEqual([[7], [8]])
+    wrapper.unmount()
+  })
+
+  it('keeps feedback audit tied to the submitted alert without marking the next alert submitted', async () => {
+    const pending = deferred()
+    cognitionApi.submitFeedback.mockReturnValueOnce(pending.promise)
+    const wrapper = await mountDrawer()
+    await wrapper.findAll('.verdict-btn')[0].trigger('click')
+    await wrapper.find('.feedback-submit-row button').trigger('click')
+    await wrapper.setProps({
+      alertRecord: { ...alertRecord, id: 8, alertId: 'alert-8', symbol: 'ETH-USDT' }
+    })
+    await flushPromises()
+    pending.resolve()
+    await flushPromises()
+    expect(wrapper.vm.feedbackSubmitted).toBe(false)
+    expect(wrapper.vm.verdict).toBe('')
+    expect(elementPlus.ElMessage.success).not.toHaveBeenCalled()
+    const event = cognitionApi.trackKpiEvent.mock.calls.find(
+      ([event]) => event.eventType === 'alert_action'
+    )[0]
+    expect(event).toMatchObject({ alertId: 'alert-p4-7', symbol: 'BTC-USDT' })
+    expect(JSON.parse(event.extra)).toMatchObject({
+      verdict: 'ACCEPT',
+      decisionTraceId: 'alert:alert-p4-7'
+    })
+    wrapper.unmount()
+  })
+
+  it('does not write analysis after unmount', async () => {
+    const pending = deferred()
+    cognitionApi.getWhyAnalysis.mockReturnValueOnce(pending.promise)
+    const wrapper = await mountDrawer()
+    const state = wrapper.vm
+    wrapper.unmount()
+    pending.resolve({ data: analysisData })
+    await flushPromises()
+    expect(state.analysisData).toBeNull()
+  })
+
   it('renders brief context and ordered evidence cards with provenance', async () => {
     const wrapper = await mountDrawer()
 

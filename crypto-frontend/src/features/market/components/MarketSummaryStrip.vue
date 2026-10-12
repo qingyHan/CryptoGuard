@@ -12,16 +12,10 @@
       <span class="summary-label">下跌</span>
       <span class="summary-value">{{ downCount }}</span>
     </div>
-    <div class="summary-item">
-      <span class="summary-label">24H总成交量</span>
-      <span class="summary-value">{{ formatVolume(totalVolume) }}</span>
-    </div>
   </div>
 </template>
 
 <script setup>
-import { formatVolume } from '@/utils/formatters'
-
 defineOptions({ name: 'MarketSummaryStrip' })
 
 defineProps({
@@ -34,10 +28,6 @@ defineProps({
     default: 0
   },
   downCount: {
-    type: Number,
-    default: 0
-  },
-  totalVolume: {
     type: Number,
     default: 0
   }

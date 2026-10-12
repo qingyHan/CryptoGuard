@@ -11,6 +11,8 @@ import com.crypto.api.security.JwtTokenProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -131,6 +133,51 @@ class WebSocketAuthIntegrationTest {
                         || sessionHandler.transportErrorFuture.isDone()
                         || executionException.getCause() != null,
                 "Expected websocket authentication failure to surface");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/topic/tenant/1/user/2/alerts", "/topic/tenant/1/user/2/alert-brief",
+            "/topic/tenant/2/user/1/alerts"})
+    void shouldRejectCrossUserOrCrossTenantSubscriptions(String destination) throws Exception {
+        TestSessionHandler handler = new TestSessionHandler();
+        StompSession session = connect(buildAccessToken(), handler);
+        session.subscribe(destination, handler);
+        Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void shouldRejectClientInjectionIntoBrokerTopics() throws Exception {
+        TestSessionHandler handler = new TestSessionHandler();
+        StompSession session = connect(buildAccessToken(), handler);
+        session.send("/topic/tenant/2/alerts", Map.of("message", "forged"));
+        Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void shouldDeliverPrivateBriefToItsAuthenticatedOwner() throws Exception {
+        TestSessionHandler handler = new TestSessionHandler();
+        StompSession session = connect(buildAccessToken(), handler);
+        BlockingQueue<Map<?, ?>> payloads = new LinkedBlockingQueue<>();
+        session.subscribe("/topic/tenant/1/user/1/alert-brief", new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return Map.class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+                payloads.offer((Map<?, ?>) payload);
+            }
+        });
+        Map<?, ?> received = null;
+        // 等待 broker 安装订阅，不依赖单次固定延迟判断异步协议是否完成。
+        for (int attempt = 0; attempt < 20 && received == null; attempt++) {
+            webSocketPushService.pushAlertBrief(1L, 1L, Map.of("alertId", "private-brief"));
+            received = payloads.poll(100, TimeUnit.MILLISECONDS);
+        }
+        Assertions.assertNotNull(received);
+        Assertions.assertEquals("private-brief", received.get("alertId"));
+        session.disconnect();
     }
 
     @Test

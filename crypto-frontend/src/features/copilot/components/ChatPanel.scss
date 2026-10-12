@@ -29,7 +29,9 @@
 }
 
 .chat-header {
-  height: 52px;
+  min-height: 52px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   background: var(--color-bg-card);
   border-bottom: 1px solid var(--color-border-light);
   padding: 0 20px;
@@ -42,22 +44,8 @@
     align-items: center;
     gap: 10px;
 
-    .status-indicator {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--color-success);
-    }
-
-    .header-title {
-      font-size: 14px;
-      font-weight: 700;
-      color: var(--color-text-primary);
-    }
-
     .symbol-selector {
       width: 110px;
-      margin-left: 8px;
 
       :deep(.el-input__wrapper.el-input__wrapper) {
         background: var(--color-bg-hover);
@@ -71,6 +59,25 @@
     font-size: 11px;
     color: var(--color-text-secondary);
   }
+}
+
+.history-toggle {
+  min-width: 44px;
+  min-height: 44px;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.history-toggle:hover,
+.history-toggle:focus-visible {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .trace-button {
@@ -144,7 +151,7 @@
 
 @media (max-width: 1024px) {
   .collaboration-container {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
 
@@ -171,4 +178,9 @@
   .chat-context-alert {
     display: none;
   }
+}
+
+.collaboration-container.history-hidden {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }

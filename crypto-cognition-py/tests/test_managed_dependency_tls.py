@@ -39,7 +39,7 @@ def test_postgres_dsn_encodes_reserved_credentials(monkeypatch):
     monkeypatch.setenv("PG_DATABASE", "crypto/db")
 
     assert PostgresSettings().dsn == (
-        "postgresql://user%2Fname:p%2Fword%3F%23@postgres:5432/crypto%2Fdb"
+        "postgresql://user%2Fname:p%2Fword%3F%23@postgres:5432/crypto%2Fdb?sslmode=prefer"
     )
 
 

@@ -6,6 +6,7 @@ import java.time.*;
 import java.time.format.DateTimeParseException;
 import java.time.format.DateTimeFormatter;
 import java.util.Date;
+import java.sql.Timestamp;
 
 /**
  * 日期时间工具类
@@ -172,6 +173,15 @@ public final class DateTimeUtil {
      */
     public static Instant nowUtcInstant() {
         return Instant.now();
+    }
+
+    /**
+     * 将项目内部 UTC 墙钟时间安全转换为 JDBC 时间戳。
+     * {@link Timestamp#valueOf(LocalDateTime)} 使用 JVM 默认时区解释输入，
+     * 在非 UTC 容器中会产生隐蔽的时移；所有数据库边界统一走此方法。
+     */
+    public static Timestamp toUtcTimestamp(LocalDateTime localDateTime) {
+        return localDateTime == null ? null : Timestamp.from(utcDateTimeToInstant(localDateTime));
     }
 
     /**

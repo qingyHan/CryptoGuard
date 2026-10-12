@@ -32,6 +32,9 @@
         <if test="tenantId != null">
             AND tenant_id = #{tenantId}
         </if>
+        <if test="userId != null">
+            AND (user_id IS NULL OR user_id = #{userId})
+        </if>
     </select>
 
     <!-- 按类型统计预警数量 -->
@@ -43,6 +46,9 @@
         WHERE trigger_time BETWEEN #{startTime} AND #{endTime}
         <if test="tenantId != null">
             AND tenant_id = #{tenantId}
+        </if>
+        <if test="userId != null">
+            AND (user_id IS NULL OR user_id = #{userId})
         </if>
         GROUP BY alert_type
         ORDER BY count DESC
@@ -58,6 +64,9 @@
         <if test="tenantId != null">
             AND tenant_id = #{tenantId}
         </if>
+        <if test="userId != null">
+            AND (user_id IS NULL OR user_id = #{userId})
+        </if>
         GROUP BY severity
         ORDER BY
             CASE severity
@@ -72,6 +81,14 @@
     <delete id="deleteExpiredAlerts">
         DELETE FROM alert_records
         WHERE created_at &lt; DATE_SUB(NOW(), INTERVAL #{days} DAY)
+          AND tenant_id = #{tenantId}
     </delete>
+
+    <select id="selectByAlertId" resultType="com.crypto.api.entity.AlertRecordPO">
+        SELECT *
+        FROM alert_records
+        WHERE alert_id = #{alertId}
+        LIMIT 1
+    </select>
 
 </mapper>

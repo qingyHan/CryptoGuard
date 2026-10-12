@@ -17,6 +17,30 @@ from crypto_cognition_sidecar.agent.session_store import (
 from crypto_cognition_sidecar.api.routes import agent as agent_router
 
 
+def test_stream_view_preserves_middle_extrema_and_all_candles():
+    klines = [{"high": 100, "low": 90, "volume": 1} for _ in range(120)]
+    klines[60] = {"high": 200, "low": 50, "volume": 999}
+    response = AgentResponse(
+        session_id="session-snapshot", answer="事实", correlation_id="snapshot-test",
+        view_spec={"type": "KLINE_TREND", "data": {"klines": klines}},
+    )
+    payload = agent_router._stream_final_payload(response)
+    assert payload["viewSpec"] == response.view_spec
+    assert len(payload["viewSpec"]["data"]["klines"]) == 120
+    assert payload["truncated"] is False
+
+
+def test_oversized_stream_view_is_explicitly_omitted_not_sampled():
+    response = AgentResponse(
+        session_id="session-snapshot", answer="事实", correlation_id="snapshot-test",
+        view_spec={"type": "KLINE_TREND", "data": {"klines": [{"raw": "x" * 70000}]}},
+    )
+    payload = agent_router._stream_final_payload(response)
+    assert "viewSpec" not in payload
+    assert payload["truncated"] is True
+    assert len(response.view_spec["data"]["klines"][0]["raw"]) == 70000
+
+
 class FakeStore:
     def __init__(self) -> None:
         self.messages: list[dict] = []
@@ -548,6 +572,60 @@ async def test_stream_disconnect_cancels_producer_even_when_queue_is_full(monkey
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("spec_version", ["2.0", "2.4"])
+async def test_asgi_disconnect_cancels_running_turn_and_removes_partial_messages(monkeypatch, spec_version):
+    store = FakeStore()
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    class BlockingOrchestrator:
+        async def run(self, **kwargs):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
+    monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: BlockingOrchestrator())
+    request = agent_router.AgentChatRequest(
+        sessionId="session-asgi-disconnect", symbol="BTC-USDT", query="disconnect running turn",
+        requestId="request-asgi-disconnect-0001", userId=7,
+    )
+    response = await agent_router.stream_chat(request)
+    sent = []
+
+    async def receive():
+        # 只有工作真正启动后才模拟断连，区别于响应头发送前的取消。
+        await started.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+        if spec_version == "2.4" and message["type"] == "http.response.body":
+            await started.wait()
+            raise OSError("client disconnected")
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": spec_version},
+        "http_version": "1.1", "method": "POST", "scheme": "http",
+        "path": "/api/cognition/agent/chat/stream", "headers": [], "query_string": b"",
+    }
+    if spec_version == "2.4":
+        from starlette.requests import ClientDisconnect
+        with pytest.raises(ClientDisconnect):
+            await asyncio.wait_for(response(scope, receive, send), timeout=2.0)
+    else:
+        await asyncio.wait_for(response(scope, receive, send), timeout=2.0)
+    assert cancelled.is_set()
+    assert store.turns[(request.session_id, request.request_id)] == "FAILED"
+    assert store.messages == []
+    assert store.responses == {}
+    assert any(message["type"] == "http.response.start" for message in sent)
+    assert not any(b"event: completed" in message.get("body", b"") for message in sent)
+
+
+@pytest.mark.asyncio
 async def test_stream_emits_versioned_ordered_single_terminal_sequence(monkeypatch):
     store = FakeStore()
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
@@ -766,7 +844,7 @@ async def test_stream_chunks_json_escaped_answer_by_wire_bytes(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_stream_rejects_oversized_terminal_metadata_before_completion(monkeypatch):
+async def test_stream_bounds_oversized_terminal_metadata_before_completion(monkeypatch):
     store = FakeStore()
 
     class OversizedMetadataOrchestrator(FakeOrchestrator):
@@ -791,10 +869,17 @@ async def test_stream_rejects_oversized_terminal_metadata_before_completion(monk
     frames = [chunk.decode("utf-8") async for chunk in response.body_iterator]
     events = [frame.split("\n", 1)[0].removeprefix("event: ") for frame in frames]
 
-    assert "final" not in events
-    assert events[-3:] == ["failed", "error", "done"]
-    assert store.turns[("session-large-metadata", "request-large-metadata-0001")] == "FAILED"
-    assert ("session-large-metadata", "request-large-metadata-0001") not in store.responses
+    assert "final" in events
+    assert events[-2:] == ["completed", "done"]
+    final_payload = next(
+        envelope["payload"]
+        for envelope in (json.loads(frame.split("data: ", 1)[1]) for frame in frames)
+        if envelope["event"] == "final"
+    )
+    assert final_payload["truncated"] is True
+    assert len(max(frames, key=len).encode("utf-8")) <= 65_536
+    assert store.turns[("session-large-metadata", "request-large-metadata-0001")] == "COMPLETED"
+    assert ("session-large-metadata", "request-large-metadata-0001") in store.responses
 
 
 @pytest.mark.asyncio

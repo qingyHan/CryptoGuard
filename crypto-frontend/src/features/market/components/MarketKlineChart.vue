@@ -10,12 +10,20 @@
         </div>
         <div class="controls">
           <!-- 信号叠加切换：BUY/SELL 箭头、支撑压力位、异常 -->
-          <el-tooltip content="显示模型 BUY/SELL 信号箭头" placement="top">
+          <el-tooltip
+            :content="
+              hasSignals
+                ? '显示或隐藏模型 BUY/SELL 信号箭头'
+                : '当前时间窗口暂无可绘制的 BUY/SELL 信号，仍可切换显示状态'
+            "
+            placement="top"
+          >
             <el-checkbox
               v-model="showSignalsModel"
+              :disabled="historical"
               size="small"
               class="overlay-toggle"
-              :disabled="!hasSignals"
+              :class="{ 'is-empty': !hasSignals }"
               @change="onToggleSignals"
             >
               信号 ({{ signalCount }})
@@ -26,7 +34,7 @@
               v-model="showLevelsModel"
               size="small"
               class="overlay-toggle"
-              :disabled="!hasLevels"
+              :disabled="historical || !hasLevels"
               @change="onToggleLevels"
             >
               支撑/压力
@@ -57,6 +65,15 @@
         </div>
       </div>
     </template>
+    <div v-if="focusStatus" role="status">
+      {{ focusStatus }}
+      <el-button size="small" :loading="loading" @click="emit('refresh')"
+        >重试 / 刷新 K 线</el-button
+      >
+      <el-button v-if="historical" size="small" @click="emit('return-latest')"
+        >返回最新行情</el-button
+      >
+    </div>
     <VChart v-loading="loading" :option="chartOption" style="height: 500px" autoresize />
   </el-card>
 </template>
@@ -91,6 +108,8 @@ use([
 ])
 
 const props = defineProps({
+  historical: { type: Boolean, default: false },
+  focusStatus: { type: String, default: '' },
   symbol: { type: String, default: '' },
   interval: { type: String, default: '1m' },
   symbolOptions: { type: Array, default: () => [] },
@@ -107,6 +126,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
+  'refresh',
+  'return-latest',
   'update:symbol',
   'update:interval',
   'update:showSignals',
@@ -180,5 +201,9 @@ const signalSummary = computed(() => {
 
 .overlay-toggle {
   margin-right: 0;
+}
+
+.overlay-toggle.is-empty {
+  opacity: 0.72;
 }
 </style>

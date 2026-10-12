@@ -30,6 +30,8 @@ import java.util.stream.Collectors;
 @Slf4j
 public class AnalysisService {
 
+    private static final int MAX_ANALYSIS_MINUTES = 10_080;
+
     // 趋势方向常量，避免中文字面量散落在比较逻辑中
     private static final String TREND_UP = "上涨";
     private static final String TREND_DOWN = "下跌";
@@ -196,6 +198,7 @@ public class AnalysisService {
      * 检测异常
      */
     public Map<String, Object> detectAnomalies(String symbol, int window) {
+        window = Math.max(1, Math.min(window, MAX_ANALYSIS_MINUTES));
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
         List<KlineData> klines = toTimeAscending(queryRecentKlinesLatestFirst(dbSymbol, window, null));
 
@@ -1144,13 +1147,13 @@ public class AnalysisService {
     }
 
     private List<KlineData> queryRecentKlinesLatestFirst(String dbSymbol, int minutes, Integer limit) {
-        int safeMinutes = Math.max(1, minutes);
+        int safeMinutes = Math.max(1, Math.min(minutes, MAX_ANALYSIS_MINUTES));
         return safeKlines(clickHouseRepository.queryCanonicalKlineData(
                 dbSymbol,
                 ANALYSIS_KLINE_INTERVAL,
                 DateTimeUtil.nowUtc().minusMinutes(safeMinutes),
                 null,
-                limit));
+                limit == null ? 1_000_000 : Math.min(limit, 1_000_000)));
     }
 
     private List<PricePoint> queryClosePrices(String dbSymbol, int hours, int limit) {

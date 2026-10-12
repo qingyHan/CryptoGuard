@@ -1,5 +1,5 @@
 <template>
-  <div class="backtest-result-panel">
+  <div class="backtest-result-panel" :data-state="dataState?.state">
     <el-card v-if="result" shadow="hover">
       <template #header>
         <div class="card-header">
@@ -126,7 +126,7 @@
           <span class="trade-count">共 {{ result.trades.length }} 笔交易</span>
         </div>
       </template>
-      <el-table :data="result.trades" height="400" style="width: 100%">
+      <el-table :scrollbar-tabindex="0" :data="result.trades" height="400" style="width: 100%">
         <el-table-column prop="timestamp" label="交易时间" width="180">
           <template #default="{ row }">
             <span class="trade-time">{{ formatTime(row.timestamp) }}</span>
@@ -212,6 +212,7 @@ use([
 ])
 
 const props = defineProps({
+  dataState: { type: Object, default: null },
   result: {
     type: Object,
     default: null
@@ -271,7 +272,7 @@ const profitClass = (value) => {
 const renderEquityChart = () => {
   if (!chartRef.value || !props.result?.equityCurve) return
 
-  const equityCurve = props.result.equityCurve || []
+  const equityCurve = Array.isArray(props.result.equityCurve) ? props.result.equityCurve : []
   const times = equityCurve.map((point, i) => {
     if (point && point.timestamp) {
       return formatTime(point.timestamp)
@@ -298,14 +299,17 @@ const renderEquityChart = () => {
         const p = params[0]
         const val = Number(p.value)
         const profit = val - props.initialCapital
-        const profitRate = ((profit / props.initialCapital) * 100).toFixed(2)
+        const profitRate =
+          Number(props.initialCapital) !== 0
+            ? ((profit / props.initialCapital) * 100).toFixed(2) + '%'
+            : '不可计算'
         const color = profit >= 0 ? colors['color-up'] : colors['color-down']
 
         return `
           <div style="font-weight:bold; margin-bottom:4px">${p.axisValue}</div>
           <div>总资产: <b>$${val.toLocaleString()}</b></div>
           <div style="color:${color}">
-            盈亏: ${profit >= 0 ? '+' : ''}${profit.toLocaleString()} (${profitRate}%)
+            盈亏: ${profit >= 0 ? '+' : ''}${profit.toLocaleString()} (${profitRate})
           </div>
         `
       }

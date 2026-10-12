@@ -1,5 +1,10 @@
 <template>
-  <el-card shadow="hover" class="run-history-card">
+  <el-card
+    shadow="hover"
+    class="run-history-card"
+    :data-state="runsDataState.state"
+    :aria-busy="loading"
+  >
     <template #header>
       <div class="card-header">
         <span class="card-title">回测历史</span>
@@ -9,7 +14,15 @@
       </div>
     </template>
 
-    <el-table :data="runs" v-loading="loading" height="320" @row-click="handleRowClick">
+    <LoadErrorPlaceholder v-if="permissionDenied" :data-state="runsDataState" />
+    <el-table
+      v-else
+      :data="runs"
+      :scrollbar-tabindex="0"
+      v-loading="loading"
+      height="320"
+      @row-click="handleRowClick"
+    >
       <el-table-column prop="strategyType" label="策略" width="100">
         <template #default="{ row }">
           <el-tag size="small">{{ row.strategyType || '-' }}</el-tag>
@@ -46,6 +59,7 @@
       <el-table-column label="对比" width="60" fixed="right">
         <template #default="{ row }">
           <el-checkbox
+            :aria-label="`对比运行 ${row.runId}`"
             :model-value="isSelected(row.runId)"
             :disabled="!isSelected(row.runId) && selectedRuns.length >= 2"
             @click.stop
@@ -78,8 +92,15 @@
       </div>
     </div>
 
+    <el-alert
+      v-if="runsDataState.state === 'error'"
+      title="回测历史加载失败，请重试"
+      type="error"
+      :closable="false"
+      show-icon
+    />
     <el-empty
-      v-if="!loading && runs.length === 0"
+      v-else-if="runsDataState.state === 'empty'"
       description="尚无可对比运行；完成一次策略回测后将在此沉淀历史"
       :image-size="60"
     />
@@ -87,35 +108,80 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { getRecentBacktestRuns } from '@/api/analysis'
 import { formatDateTime } from '@/utils/datetime'
 import { devError } from '@/utils/devLog'
+import { createDataState, DATA_STATES, isPermissionError } from '@/utils/dataState'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 
 const loading = ref(false)
+/** @type {import('vue').Ref<import('@/contracts/backtest').BacktestRun[]>} */
 const runs = ref([])
+const loadError = ref(false)
+const permissionDenied = ref(false)
+const runsDataState = computed(() =>
+  createDataState({
+    state: permissionDenied.value
+      ? DATA_STATES.PERMISSION_DENIED
+      : loading.value
+        ? DATA_STATES.LOADING
+        : loadError.value
+          ? DATA_STATES.ERROR
+          : runs.value.length
+            ? DATA_STATES.SUCCESS
+            : DATA_STATES.EMPTY,
+    data: permissionDenied.value ? null : runs.value,
+    errorCode: permissionDenied.value
+      ? 'backtest_history_forbidden'
+      : loadError.value
+        ? 'backtest_history_unavailable'
+        : null,
+    retryable: !permissionDenied.value && loadError.value
+  })
+)
 const selectedRuns = ref([])
+let fetchSequence = 0
+let disposed = false
 
 const fetchRuns = async () => {
+  if (disposed) return
+  const sequence = ++fetchSequence
   loading.value = true
+  loadError.value = false
   try {
     const res = await getRecentBacktestRuns(20)
-    runs.value = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : []
+    /** @type {import('@/contracts/backtest').RecentBacktestRunsResponse} */
+    const payload = res
+    if (!Array.isArray(payload)) throw new Error('回测历史响应格式无效')
+    if (disposed || sequence !== fetchSequence) return
+    runs.value = payload
+    selectedRuns.value = selectedRuns.value.filter((id) => payload.some((run) => run.runId === id))
+    permissionDenied.value = false
   } catch (err) {
+    if (disposed || sequence !== fetchSequence) return
     devError('获取回测历史失败:', err)
+    if (isPermissionError(err)) permissionDenied.value = true
+    loadError.value = !permissionDenied.value
     runs.value = []
+    selectedRuns.value = []
   } finally {
-    loading.value = false
+    if (!disposed && sequence === fetchSequence) loading.value = false
   }
 }
 
 onMounted(fetchRuns)
+onUnmounted(() => {
+  disposed = true
+  fetchSequence++
+})
 
 const isSelected = (runId) => selectedRuns.value.includes(runId)
 
 const toggleSelect = (runId, checked) => {
+  if (disposed || permissionDenied.value || !runs.value.some((run) => run.runId === runId)) return
   if (checked) {
-    if (selectedRuns.value.length < 2) selectedRuns.value.push(runId)
+    if (!isSelected(runId) && selectedRuns.value.length < 2) selectedRuns.value.push(runId)
   } else {
     selectedRuns.value = selectedRuns.value.filter((id) => id !== runId)
   }
@@ -141,20 +207,25 @@ const compareMetrics = [
 ]
 
 function formatReturn(val) {
-  const v = Number(val || 0)
+  const v = metricNumber(val)
+  if (v === null) return '--'
   return `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`
 }
 
 function formatPercent(val) {
-  return `${Number(val || 0).toFixed(2)}%`
+  const v = metricNumber(val)
+  return v === null ? '--' : `${v.toFixed(2)}%`
 }
 
 function formatNumber(val) {
-  return Number(val || 0).toFixed(2)
+  const v = metricNumber(val)
+  return v === null ? '--' : v.toFixed(2)
 }
 
 function formatCash(val) {
-  return Number(val || 0).toLocaleString('en-US', {
+  const v = metricNumber(val)
+  if (v === null) return '--'
+  return v.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })
@@ -165,25 +236,39 @@ function formatTime(date) {
 }
 
 function returnClass(val) {
-  const v = Number(val || 0)
+  const v = metricNumber(val)
+  if (v === null) return ''
   if (v > 0) return 'positive'
   if (v < 0) return 'negative'
   return ''
 }
 
 function formatDiff(metric, a, b) {
-  const diff = Number(a || 0) - Number(b || 0)
+  const left = metricNumber(a)
+  const right = metricNumber(b)
+  if (left === null || right === null) return '--'
+  const diff = left - right
   const sign = diff >= 0 ? '+' : ''
   return `${sign}${diff.toFixed(2)}`
 }
 
 function diffClass(metric, a, b) {
   if (metric.higherBetter === null) return ''
-  const diff = Number(a || 0) - Number(b || 0)
+  const left = metricNumber(a)
+  const right = metricNumber(b)
+  if (left === null || right === null) return ''
+  const diff = left - right
   if (metric.higherBetter) {
     return diff > 0 ? 'diff-better' : diff < 0 ? 'diff-worse' : ''
   }
   return diff < 0 ? 'diff-better' : diff > 0 ? 'diff-worse' : ''
+}
+
+function metricNumber(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null
+  if (typeof value === 'string' && !value.trim()) return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
 }
 </script>
 

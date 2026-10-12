@@ -81,7 +81,8 @@ public class BinanceDepthWebSocketClient extends WebSocketClient {
                 depthHandler.accept(event);
             }
         } catch (Exception e) {
-            log.error("Error processing depth message for {}: {}", connectionLabel, e.getMessage(), e);
+            // 报文解析异常可能含原始载荷，不将价格字段或服务异常内容写入日志。
+            log.warn("盘口报文处理失败：connection={}, reason={}", connectionLabel, e.getClass().getSimpleName());
         }
     }
 
@@ -127,15 +128,15 @@ public class BinanceDepthWebSocketClient extends WebSocketClient {
             return null;
         }
 
-        Long eventTime = payload.has("E") && !payload.get("E").isNull() ? payload.get("E").asLong() : null;
-        Long lastUpdateId = payload.has("lastUpdateId") && !payload.get("lastUpdateId").isNull()
-                ? payload.get("lastUpdateId").asLong() : null;
+        Long eventTime = optionalPositiveLong(payload.get("E"));
+        Long lastUpdateId = optionalPositiveLong(payload.get("lastUpdateId"));
 
         return DepthEvent.builder()
                 .symbol(SymbolUtils.normalizeSymbol(sourceSymbol))
                 .sourceSymbol(sourceSymbol.toUpperCase())
                 .exchange("binance")
                 .eventTime(eventTime != null ? eventTime : now)
+                .eventTimeSource(eventTime != null ? "EXCHANGE" : "RECEIVED")
                 .ingestTime(now)
                 .lastUpdateId(lastUpdateId)
                 .bids(bids)
@@ -147,24 +148,35 @@ public class BinanceDepthWebSocketClient extends WebSocketClient {
     private List<OrderBookLevel> parseLevels(JsonNode arr) {
         List<OrderBookLevel> levels = new ArrayList<>();
         if (arr == null || !arr.isArray()) {
-            return levels;
+            throw new IllegalArgumentException("盘口档位数组缺失或无效");
         }
         for (JsonNode lv : arr) {
-            if (lv == null || !lv.isArray() || lv.size() < 2) {
-                continue;
+            if (lv == null || !lv.isArray() || lv.size() != 2) {
+                throw new IllegalArgumentException("盘口档位格式无效");
             }
             try {
                 BigDecimal price = new BigDecimal(lv.get(0).asText());
                 BigDecimal qty = new BigDecimal(lv.get(1).asText());
-                // 量为 0 的档位在部分深度里表示该价位已撤单，跳过
+                if (price.signum() <= 0 || qty.signum() < 0) {
+                    throw new IllegalArgumentException("盘口价格或数量无效");
+                }
+                // 零数量没有挂单；负值和无法解析的档位不能被静默删除后当作完整快照。
                 if (qty.compareTo(BigDecimal.ZERO) > 0) {
                     levels.add(new OrderBookLevel(price, qty));
                 }
-            } catch (NumberFormatException ignore) {
-                // 跳过坏档位
+            } catch (NumberFormatException invalid) {
+                throw new IllegalArgumentException("盘口档位数值无效", invalid);
             }
         }
         return levels;
+    }
+
+    private Long optionalPositiveLong(JsonNode value) {
+        if (value == null || value.isNull()) return null;
+        if (!value.isIntegralNumber() || !value.canConvertToLong() || value.longValue() <= 0) {
+            throw new IllegalArgumentException("盘口时间或更新序号无效");
+        }
+        return value.longValue();
     }
 
     // ── heartbeat ────────────────────────────────────────────────────────────

@@ -17,6 +17,15 @@ function mountBanner(setupStore) {
 }
 
 describe('GlobalRealtimeBanner', () => {
+  it('does not describe source coverage degradation as transport latency', () => {
+    const wrapper = mountBanner((store) => {
+      store.setWsConnected(true)
+      store.updateServiceStatus('sources', 'warning')
+    })
+    expect(wrapper.text()).toContain('行情源已降级')
+    expect(wrapper.text()).toContain('WS ONLINE')
+    expect(wrapper.text()).not.toContain('实时数据延迟')
+  })
   it('hides when websocket and system health are normal', () => {
     const wrapper = mountBanner((store) => {
       store.setWsConnected(true)

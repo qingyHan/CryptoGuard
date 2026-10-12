@@ -19,7 +19,7 @@ import java.time.LocalDateTime;
  * 
  * <h3>数据来源与存储：</h3>
  * <ul>
- *   <li><strong>来源</strong>：由 Flink 作业从实时 {@link TradeEvent} 流聚合生成，或从 OKX API 补录。</li>
+ *   <li><strong>来源</strong>：由 Flink 作业从实时 {@link TradeEvent} 流聚合生成，或由有界历史回补作业从数仓补录。</li>
  *   <li><strong>存储</strong>：ClickHouse (历史分析) + Redis (实时缓存)。</li>
  * </ul>
  * 

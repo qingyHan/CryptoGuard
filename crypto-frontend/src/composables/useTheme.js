@@ -4,6 +4,7 @@ export const THEME_PREFERENCES = Object.freeze(['system', 'light', 'dark'])
 export const THEME_STORAGE_KEY = 'crypto-guard-theme'
 
 const themePreference = ref('system')
+const themeStorageError = ref(false)
 const systemPrefersDark = ref(false)
 const resolvedTheme = computed(() =>
   themePreference.value === 'system'
@@ -25,6 +26,7 @@ const readStoredPreference = () => {
     const value = window.localStorage.getItem(THEME_STORAGE_KEY)
     return THEME_PREFERENCES.includes(value) ? value : 'system'
   } catch {
+    themeStorageError.value = true
     return 'system'
   }
 }
@@ -58,8 +60,10 @@ export const setThemePreference = (preference) => {
   if (isBrowser()) {
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, normalized)
+      themeStorageError.value = false
     } catch {
       // 存储不可用时仍保留当前会话主题。
+      themeStorageError.value = true
     }
   }
   applyResolvedTheme()
@@ -71,6 +75,7 @@ export const useTheme = () => {
     themePreference: readonly(themePreference),
     resolvedTheme: readonly(resolvedTheme),
     chartThemeName: readonly(chartThemeName),
+    themeStorageError: readonly(themeStorageError),
     setThemePreference
   }
 }

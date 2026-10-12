@@ -97,7 +97,9 @@ public final class OrderBookAnalytics {
 
     /**
      * 给定计价币预算（如 10000 USDT），求该方向能成交的基础币数量与均价。
-     * 适合"我有 N 美金，市价能买到多少、均价多少"。
+     * 适合"我有 N 美金，市价能买到多少、均价多少"。由于调用方没有提供基础币目标量，
+     * 返回结果中的 {@code requestedBaseQty} 为 {@code null}，预算本身由 {@code quoteSpent}
+     * 与 {@code fullyFilled} 表达。
      */
     public static Fill walkTheBookByQuote(DepthEvent depth, Side side, BigDecimal quoteBudget) {
         if (depth == null || side == null || quoteBudget == null || quoteBudget.signum() <= 0) {
@@ -137,7 +139,7 @@ public final class OrderBookAnalytics {
                 ? slippage(side, avg, mid)
                 : null;
         boolean full = budgetLeft.signum() <= 0;
-        return new Fill(filled, filled, avg, quote, slippage, levels, full);
+        return new Fill(null, filled, avg, quote, slippage, levels, full);
     }
 
     /** 绝对价差 = 卖一 − 买一；任一缺失返回 null。 */

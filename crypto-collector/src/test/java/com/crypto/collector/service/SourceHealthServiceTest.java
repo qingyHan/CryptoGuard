@@ -94,9 +94,35 @@ class SourceHealthServiceTest {
         verify(valueOperations).set("monitor:source:degraded_symbols", "0", 5, TimeUnit.MINUTES);
     }
 
+    @Test
+    void expectedSourcesShouldUseActiveSourceInsteadOfFixedOkxFallback() {
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        long heartbeat = System.currentTimeMillis();
+        when(valueOperations.get(anyString())).thenAnswer(invocation -> {
+            String key = invocation.getArgument(0, String.class);
+            return "monitor:source:last_seen:bybit".equals(key) ? String.valueOf(heartbeat) : null;
+        });
+
+        SourceHealthService service = new SourceHealthService(
+                stringRedisTemplate,
+                symbolMappingClient,
+                disabledBinanceProperties(),
+                enabledBybitProperties(),
+                binanceEndpointManager);
+        ReflectionTestUtils.setField(service, "sourceHealthStaleMs", 180_000L);
+
+        assertEquals(Set.of("bybit"), service.expectedSourceSetForSymbol("SOL-USDT"));
+    }
+
     private BinanceProperties enabledBinanceProperties() {
         BinanceProperties properties = new BinanceProperties();
         properties.setEnabled(true);
+        return properties;
+    }
+
+    private BinanceProperties disabledBinanceProperties() {
+        BinanceProperties properties = new BinanceProperties();
+        properties.setEnabled(false);
         return properties;
     }
 
@@ -105,4 +131,5 @@ class SourceHealthServiceTest {
         properties.setEnabled(true);
         return properties;
     }
+
 }

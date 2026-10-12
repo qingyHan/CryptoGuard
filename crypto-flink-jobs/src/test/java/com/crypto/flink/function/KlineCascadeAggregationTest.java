@@ -141,6 +141,37 @@ class KlineCascadeAggregationTest {
     }
 
     @Test
+    void testAdd_unversionedLateSnapshotCannotReplaceVersionedSnapshot() {
+        LocalDateTime openTime = LocalDateTime.of(2026, 5, 21, 11, 0);
+        KlineData versioned = KlineData.builder()
+                .symbol("BTC_USDT")
+                .open(new BigDecimal("100"))
+                .close(new BigDecimal("105"))
+                .high(new BigDecimal("106"))
+                .low(new BigDecimal("99"))
+                .volume(new BigDecimal("2"))
+                .openTime(openTime)
+                .insertTime(openTime.plusSeconds(5))
+                .build();
+        KlineData unversioned = KlineData.builder()
+                .symbol("BTC_USDT")
+                .open(new BigDecimal("1"))
+                .close(new BigDecimal("2"))
+                .high(new BigDecimal("3"))
+                .low(new BigDecimal("0"))
+                .volume(new BigDecimal("99"))
+                .openTime(openTime)
+                .build();
+
+        KlineToKlineAggregateFunction.Acc acc = fn.add(versioned, fn.createAccumulator());
+        fn.add(unversioned, acc);
+
+        assertEquals(new BigDecimal("105"), acc.close);
+        assertEquals(new BigDecimal("2"), acc.volume);
+        assertEquals(versioned, acc.points.get(openTime));
+    }
+
+    @Test
     void testMerge_combinesTwoAccumulators() {
         LocalDateTime baseTime = LocalDateTime.of(2026, 5, 21, 10, 0);
 

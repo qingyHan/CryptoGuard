@@ -19,7 +19,7 @@
       show-icon
       :closable="false"
     />
-    <el-empty v-else-if="!latest" description="暂无已观测资金费率，等待采集器生成小时事实" />
+    <el-empty v-else-if="!latest" description="暂无已观测资金费率样本" />
     <div v-else class="funding-content">
       <div class="funding-metrics">
         <div class="funding-metric">
@@ -67,6 +67,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { readChartTokens } from '@/assets/styles/chartTheme'
 import { useTheme } from '@/composables/useTheme'
+import { parseFiniteNumber } from '@/utils/formatters'
 
 use([CanvasRenderer, LineChart, GridComponent, LegendComponent, TooltipComponent])
 
@@ -89,9 +90,10 @@ const provenanceLabel = computed(() =>
 )
 const provenanceTagType = computed(() => (props.provenance === 'OBSERVED' ? 'success' : 'info'))
 
-const finite = (value) => {
-  const number = Number(value)
-  return Number.isFinite(number) ? number : null
+const finite = parseFiniteNumber
+const percentValue = (value) => {
+  const numeric = finite(value)
+  return numeric === null ? null : numeric * 100
 }
 const percent = (value, digits) => {
   const number = finite(value)
@@ -104,6 +106,7 @@ const number = (value) => {
     : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 }).format(numeric)
 }
 const timestamp = (value) => {
+  if (value === null || value === undefined || value === '') return '—'
   const parsed = dayjs(value)
   return parsed.isValid() ? parsed.format('MM-DD HH:mm') : '—'
 }
@@ -114,8 +117,11 @@ const valueTone = (value) => {
 }
 
 const chartOption = computed(() => {
-  const rows = props.history
-    .filter((row) => dayjs(row.bucketTime).isValid())
+  const rows = (Array.isArray(props.history) ? props.history : [])
+    .filter(
+      (row) =>
+        row && row.bucketTime != null && row.bucketTime !== '' && dayjs(row.bucketTime).isValid()
+    )
     .slice()
     .reverse()
   if (rows.length < 2) return null
@@ -123,7 +129,7 @@ const chartOption = computed(() => {
     animation: false,
     tooltip: {
       trigger: 'axis',
-      valueFormatter: (value) => `${Number(value).toFixed(4)}%`
+      valueFormatter: (value) => (finite(value) === null ? '—' : `${finite(value).toFixed(4)}%`)
     },
     legend: {
       data: ['资金费率', '基差率'],
@@ -145,14 +151,14 @@ const chartOption = computed(() => {
         name: '资金费率',
         type: 'line',
         showSymbol: false,
-        data: rows.map((row) => finite(row.fundingRate) * 100),
+        data: rows.map((row) => percentValue(row.fundingRate)),
         lineStyle: { color: chartColors.value['color-brand-500'] }
       },
       {
         name: '基差率',
         type: 'line',
         showSymbol: false,
-        data: rows.map((row) => finite(row.basisRate) * 100),
+        data: rows.map((row) => percentValue(row.basisRate)),
         lineStyle: { color: chartColors.value['color-warning'] }
       }
     ]

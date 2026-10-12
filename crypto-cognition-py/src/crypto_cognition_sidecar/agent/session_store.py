@@ -94,7 +94,7 @@ class ChatSessionStore:
 
     @staticmethod
     async def _configure_connection(conn: asyncpg.Connection) -> None:
-        """为每个池连接把 PostgreSQL JSON 值解码为 Python 对象。"""
+        """统一 JSON 边界：调用者传 Python 对象，连接负责唯一一次编解码。"""
         for type_name in ("json", "jsonb"):
             await conn.set_type_codec(
                 type_name,
@@ -252,7 +252,53 @@ class ChatSessionStore:
                     """
                 )
                 if orphan_steps:
-                    raise RuntimeError("legacy_chat_steps_have_no_message")
+                    # 脏数据不应阻断整个 Sidecar 启动：先按原字段归档，再从旧表移除，
+                    # 保留人工恢复所需的全部内容，同时避免每次启动重复扫描同一批孤儿行。
+                    await conn.execute(
+                        f"""
+                        CREATE TABLE IF NOT EXISTS {_LEGACY_STEP_TABLE}_orphan_archive (
+                            session_id VARCHAR(64) NOT NULL,
+                            message_id VARCHAR(64) NOT NULL,
+                            step_number INTEGER NOT NULL,
+                            thought TEXT,
+                            action VARCHAR(128),
+                            action_input TEXT,
+                            observation TEXT,
+                            duration_ms BIGINT,
+                            created_at TIMESTAMPTZ,
+                            quarantined_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                            PRIMARY KEY (message_id, step_number)
+                        )
+                        """
+                    )
+                    await conn.execute(
+                        f"""
+                        INSERT INTO {_LEGACY_STEP_TABLE}_orphan_archive
+                            (session_id, message_id, step_number, thought, action,
+                             action_input, observation, duration_ms, created_at)
+                        SELECT s.session_id, s.message_id, s.step_number, s.thought, s.action,
+                               s.action_input, s.observation, s.duration_ms, s.created_at
+                        FROM {_LEGACY_STEP_TABLE} AS s
+                        LEFT JOIN {_MESSAGE_TABLE} AS m ON m.message_id = s.message_id
+                        WHERE m.message_id IS NULL
+                        ON CONFLICT (message_id, step_number) DO NOTHING
+                        """
+                    )
+                    await conn.execute(
+                        f"""
+                        DELETE FROM {_LEGACY_STEP_TABLE} AS s
+                        WHERE NOT EXISTS (
+                            SELECT 1
+                            FROM {_MESSAGE_TABLE} AS m
+                            WHERE m.message_id = s.message_id
+                        )
+                        """
+                    )
+                    logger.error(
+                        "检测到 %s 条无关联消息的 legacy chat step，已归档到 %s",
+                        orphan_steps,
+                        f"{_LEGACY_STEP_TABLE}_orphan_archive",
+                    )
                 await conn.execute(
                     f"""
                     WITH migrated AS (
@@ -357,6 +403,30 @@ class ChatSessionStore:
             )
             if invalid_completed:
                 raise RuntimeError("completed_chat_turn_has_no_response")
+            # 旧写入先 dumps、连接再编码，导致 JSONB 存成字符串。
+            # 在同一事务中还原已知格式；无效 JSON 会回滚并阻止接流量，不丢弃证据。
+            for table, column in (
+                (_TURN_TABLE, "response"),
+                (_MESSAGE_TABLE, "steps"),
+                (_MESSAGE_TABLE, "view_spec"),
+            ):
+                await conn.execute(
+                    f"UPDATE {table} SET {column} = ({column} #>> '{{}}')::jsonb "
+                    f"WHERE jsonb_typeof({column}) = 'string'"
+                )
+            # 旧启动逻辑可能又把编码后的完整信封包进 response，恢复原信封。
+            await conn.execute(
+                f"""
+                UPDATE {_TURN_TABLE}
+                SET response = CASE
+                    WHEN (response->>'response')::jsonb->>'schemaVersion' = '1'
+                    THEN (response->>'response')::jsonb
+                    ELSE jsonb_set(response, '{{response}}', (response->>'response')::jsonb)
+                END
+                WHERE response->>'schemaVersion' = '1'
+                  AND jsonb_typeof(response->'response') = 'string'
+                """
+            )
             await conn.execute(
                 f"""
                 UPDATE {_TURN_TABLE}
@@ -365,6 +435,7 @@ class ChatSessionStore:
                     'response', response
                 )
                 WHERE status = 'COMPLETED' AND response IS NOT NULL
+                  AND jsonb_typeof(response) = 'object'
                   AND NOT (response ? 'schemaVersion')
                 """
             )
@@ -677,8 +748,6 @@ class ChatSessionStore:
         """在同一事务内 fence 所有权、保存终态和 assistant 消息。"""
         pool = await self._ensure()
         message_id = str(uuid.uuid4())
-        steps_json = json.dumps(steps) if steps else None
-        view_spec_json = json.dumps(view_spec) if view_spec else None
         async with pool.acquire() as conn, conn.transaction():
             owned = await conn.fetchval(
                 f"SELECT 1 FROM {_SESSION_TABLE} "
@@ -701,7 +770,7 @@ class ChatSessionStore:
                 session_id,
                 request_id,
                 owner_token,
-                json.dumps(response),
+                response,
             )
             if status.split()[-1] != "1":
                 raise SessionInvalidatedError("chat_session_or_turn_invalid")
@@ -715,8 +784,8 @@ class ChatSessionStore:
                 message_id,
                 session_id,
                 assistant_content,
-                steps_json,
-                view_spec_json,
+                steps,
+                view_spec,
                 grounded,
                 evidence_count,
                 data_missing_reason,
@@ -770,8 +839,6 @@ class ChatSessionStore:
         """仅在本人会话及可选 RUNNING claim 仍有效时持久化消息。"""
         pool = await self._ensure()
         message_id = str(uuid.uuid4())
-        steps_json = json.dumps(steps) if steps else None
-        view_spec_json = json.dumps(view_spec) if view_spec else None
         async with pool.acquire() as conn, conn.transaction():
             owned = await conn.fetchval(
                 f"SELECT 1 FROM {_SESSION_TABLE} "
@@ -806,8 +873,8 @@ class ChatSessionStore:
                 session_id,
                 role,
                 content,
-                steps_json,
-                view_spec_json,
+                steps,
+                view_spec,
                 grounded,
                 evidence_count,
                 data_missing_reason,
@@ -900,11 +967,20 @@ class ChatSessionStore:
                 f"""
                 SELECT recent.message_id, recent.session_id, recent.role, recent.content,
                        recent.steps, recent.view_spec, recent.grounded, recent.evidence_count,
-                       recent.data_missing_reason, recent.created_at
+                       recent.data_missing_reason, recent.created_at,
+                       recent.is_template_fallback, recent.fallback_reason
                 FROM (
                     SELECT m.message_id, m.session_id, m.role, m.content, m.steps, m.view_spec,
-                           m.grounded, m.evidence_count, m.data_missing_reason, m.created_at
+                           m.grounded, m.evidence_count, m.data_missing_reason, m.created_at,
+                           CASE WHEN m.role = 'assistant' AND t.response->>'schemaVersion' = '1'
+                                THEN t.response->'response'->'isTemplateFallback'
+                           END AS is_template_fallback,
+                           CASE WHEN m.role = 'assistant' AND t.response->>'schemaVersion' = '1'
+                                THEN t.response->'response'->>'fallbackReason'
+                           END AS fallback_reason
                     FROM {_MESSAGE_TABLE} m
+                    LEFT JOIN {_TURN_TABLE} t ON t.session_id = m.session_id
+                        AND t.request_id = m.request_id AND t.status = 'COMPLETED'
                     WHERE m.session_id = $1
                       AND (
                           m.request_id IS NULL OR EXISTS (
@@ -929,6 +1005,11 @@ class ChatSessionStore:
         out: list[dict] = []
         for r in rows:
             d = dict(r)
+            # asyncpg 默认将 JSONB 返回为文本；仅接受原始布尔值，不猜测旧记录。
+            fallback = d.get("is_template_fallback")
+            if isinstance(fallback, str):
+                fallback = json.loads(fallback)
+            d["is_template_fallback"] = fallback if isinstance(fallback, bool) else None
             raw = d.get("steps")
             if raw:
                 d["steps"] = json.loads(raw) if isinstance(raw, str) else raw

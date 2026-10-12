@@ -46,6 +46,10 @@ vi.mock('./devLog', () => ({
   devWarn: vi.fn()
 }))
 
+vi.mock('@/api/auth', () => ({
+  refreshToken: vi.fn().mockRejectedValue(new Error('refresh unavailable'))
+}))
+
 // 模块状态由 forceCloseWebSocket/clearAuthTokens 显式复位。不要在每个用例中
 // resetModules 后重新转换整棵 axios/STOMP 依赖图，这在 Windows 上既慢也掩盖隔离缺陷。
 const websocket = await import('./websocket')
@@ -94,6 +98,7 @@ describe('websocket utility', () => {
   })
 
   it('should fallback immediately when access token is missing', async () => {
+    // 认证刷新失败由桩模拟，单元测试不向本机端口发送真实请求。
     const onError = vi.fn()
     websocket.onWebSocketEvent('error', onError)
 
@@ -208,5 +213,35 @@ describe('websocket utility', () => {
     expect(createdClients[0].deactivate).toHaveBeenCalledTimes(1)
     expect(subscriptionHandles.every((item) => item.unsubscribe.mock.calls.length === 1)).toBe(true)
     expect(websocket.getConnectionStatus()).toBe(false)
+  })
+
+  it('should subscribe tenant-scoped alert topics when the profile has a tenant', async () => {
+    request.setAuthTokens('jwt-token', null)
+    localStorage.setItem('user_profile', JSON.stringify({ tenantId: 7, userId: 23 }))
+
+    await websocket.initWebSocket()
+
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith(
+      '/topic/tenant/7/alerts',
+      expect.any(Function)
+    )
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith(
+      '/topic/tenant/7/alert-brief',
+      expect.any(Function)
+    )
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith(
+      '/topic/tenant/7/user/23/alerts',
+      expect.any(Function)
+    )
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith(
+      '/topic/tenant/7/user/23/alert-brief',
+      expect.any(Function)
+    )
+
+    websocket.subscribeFeatureTopic('arbitrage')
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith(
+      '/topic/tenant/7/arbitrage',
+      expect.any(Function)
+    )
   })
 })

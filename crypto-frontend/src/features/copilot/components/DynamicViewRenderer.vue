@@ -15,6 +15,16 @@
     <div class="view-body">
       <!-- 1. K线走势走势图 (KLINE_TREND) -->
       <div v-if="type === 'KLINE_TREND'" class="chart-wrapper">
+        <p v-if="klineState.status !== 'valid'" role="status">
+          {{
+            klineState.status === 'empty'
+              ? '暂无 K 线样本，不能据此判断行情。'
+              : 'K 线证据格式、价格关系或时间顺序异常，暂不绘图。'
+          }}
+        </p>
+        <p v-else-if="klineState.missingVolumeCount" role="status">
+          {{ klineState.missingVolumeCount }} 条 K 线成交量未知，未按零成交量绘制。
+        </p>
         <div class="kline-summary" v-if="klineSummary">
           <span class="symbol-text">{{ symbol }}</span>
           <span :class="klineSummary.change >= 0 ? 'text-up' : 'text-down'">
@@ -26,6 +36,7 @@
           >
         </div>
         <VChart
+          v-if="klineState.status === 'valid'"
           :option="klineOption"
           style="height: 320px; width: 100%"
           autoresize
@@ -39,6 +50,15 @@
         v-else-if="type === 'ORDERBOOK_AREA' || type === 'ORDERBOOK_SNAPSHOT'"
         class="chart-wrapper"
       >
+        <div class="depth-provenance" role="status">
+          <ProvenanceBadge :value="depthProvenance" />
+          <span v-if="depthProvenance === 'SYNTHETIC'" class="synthetic-warning">
+            当前盘口为系统合成数据，仅供示意，不代表真实挂单
+          </span>
+          <span v-else-if="depthProvenance === 'UNKNOWN'" class="synthetic-warning">
+            盘口来源未声明，暂不作为真实观测使用
+          </span>
+        </div>
         <div class="depth-summary" v-if="depthSummary">
           <span class="summary-item"
             >中间价:
@@ -210,12 +230,13 @@ import {
   AriaComponent
 } from 'echarts/components'
 import { Right } from '@element-plus/icons-vue'
+import ProvenanceBadge from '@/components/ProvenanceBadge.vue'
 import dayjs from 'dayjs'
 import { devWarn } from '@/utils/devLog'
 import { readChartTokens } from '@/assets/styles/chartTheme'
 import { useTheme } from '@/composables/useTheme'
 import { getDynamicViewMeta } from './dynamicViewRegistry'
-import { buildKlineOption, buildKlineSummary } from './dynamicViewKline'
+import { buildKlineOption, buildKlineSummary, qualifyKlines } from './dynamicViewKline'
 import { buildDepthOption, buildDepthSummary } from './dynamicViewOrderbook'
 import {
   buildTradeRatioOption,
@@ -306,6 +327,7 @@ const viewTypeClass = computed(() => {
 // ══════════════════════════════════════════════════════════
 // 1. K 线走势分析 (KLINE_TREND) 属性处理
 // ══════════════════════════════════════════════════════════
+const klineState = computed(() => qualifyKlines(parsedData.value))
 const klineSummary = computed(() => {
   return buildKlineSummary(parsedData.value)
 })
@@ -324,6 +346,13 @@ const klineAriaLabel = computed(() => {
 // ══════════════════════════════════════════════════════════
 const depthSummary = computed(() => {
   return buildDepthSummary(parsedData.value)
+})
+
+const depthProvenance = computed(() => {
+  const data = parsedData.value || {}
+  if (data.synthetic === true) return 'SYNTHETIC'
+  const value = String(data.provenance || '').toUpperCase()
+  return ['OBSERVED', 'DERIVED', 'SYNTHETIC', 'UNKNOWN'].includes(value) ? value : 'UNKNOWN'
 })
 
 const depthOption = computed(() => {
@@ -505,6 +534,18 @@ const withAccessibleAria = (option) => ({
 
 .chart-wrapper {
   position: relative;
+}
+
+.depth-provenance {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.synthetic-warning {
+  color: var(--color-warning-hover);
+  font-size: 11px;
 }
 
 .kline-summary {

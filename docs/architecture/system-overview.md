@@ -3,6 +3,7 @@
 > **本文定位**：项目的常青架构说明——讲"系统是什么、数据怎么流"。
 > 当前任务和验收口径见 `../plans/roadmap.md`；历史审查证据见 `../reviews/`。
 > 最近源码级核实：2026-08-29。凡与历史文档冲突处，以当前源码与可执行契约为准。
+> 2026-09-17 局部更新：模型证据 reader、核心报价合同、Agent 证据来源/结构边界；不代表本文其他分支已在当日重新全量审计。
 
 ---
 
@@ -17,8 +18,14 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 | 红线 | 固化方式 |
 |---|---|
 | **Agent 只建议、不执行** | `ToolRegistry` 当前默认注册工具均为只读事实、计算或回答终态工具；无下单、改风控参数、改配置、发消息等业务副作用。工具数量必须从当前 registry 重建，不在架构文档固化 |
-| **无证据不下金融判断** | `AgentOrchestrator` 硬约束：模型未发起 `tool_calls` 即判 `missing_project_tool_call`；`final_answer` 必须建立在至少一次成功的项目工具观测之上，否则返回"项目内证据不足" |
-| **合成数据必须自曝** | `DataProvenance{OBSERVED/DERIVED/SYNTHETIC}` 全链路透传至前端展示，降级证据明确标注 |
+| **无证据不下金融判断** | `AgentOrchestrator` 要求项目工具与问题数据面匹配，并通过 `agent/evidence.py` 的来源、记录结构、数量和嵌套标的校验；回答、SSE、图表与简报引用复用此门槛，否则返回证据不足 |
+| **来源必须可追溯** | `DataProvenance{OBSERVED/DERIVED/SYNTHETIC/UNKNOWN}` 全链路透传至前端展示；缺失来源保持 UNKNOWN，合成证据明确标注 |
+
+这些是当前护栏与产品约束，不是完整正确性证明：成功工具观测不等于合格事实，合法引用也不等于支持结论。
+Java 声明来源，Python 客户端/工具保留原信封；编排器只记录读取时间，缺失来源保持 UNKNOWN。
+证据图当前只把取证节点以 RELATED_TO 关联到调查事件；案例有实际有限 [0,1] 分数时才生成 SIMILAR_TO。
+RELATED_TO 的 weight=null，不能解读为概率、同时发生、因果或真实输入血缘。Why 请求仅传 rankedNodes，不传这些边。
+质量/时点资格和逐主张支持仍有已确认缺口，见 [AI 实施方案](../development/ai-upgrade-implementation-plan.md)。
 
 ### 价值分层
 
@@ -106,7 +113,21 @@ crypto-frontend (Vue3) / nginx
 `dws_funding_rate_1h`。同一 `FUNDING_HISTORY_ENABLED` 同时控制采集与 ReleaseGate；不存在第二套 Docker、
 Python 或部署级启停权威。
 
-**高可用**：`CollectorLeadershipCoordinator` 基于 Redis `SETNX` 租约（TTL 30s / 续约 10s），状态机 `STARTING → ACTIVE / STANDBY / STANDALONE`。关键设计是 **fencing**——非 leader 只落 Redis 与 Lakehouse，**不写 Kafka**，消息带 `x-leadership-run-id` 头。
+**主备协调**：`CollectorLeadershipCoordinator` 基于 Redis `SETNX` 租约（TTL 30s / 续约 10s），主要状态为 `STARTING / LEADER / STANDBY / STANDALONE / DEGRADED / SHUTDOWN`。当前 **fencing** 是写入前的本地所有权、保守有效期与运行代次检查；Kafka 消息带 `x-leadership-run-id` 头。它不是存储端拒绝旧代次的原子事务，检查后到实际副作用的失权窗口仍需处理，不能据此宣称完整高可用。
+
+本地有效期使用 `System.nanoTime()` 单调时钟，从 Redis 请求发出时计算，不从响应抵达时延长。
+即使续租线程阻塞，所有权查询和写入 gate 也在截止时失效；迟于旧截止时间的成功续租不能恢复旧授权，
+只能经过失权、清理及重新抢锁。Redis 仍是授予/延长租约的唯一权威，本地时钟只提前拒绝不确定资格。
+续租间隔最多为 TTL 的三分之一；状态接口在本地过期时呈现 STANDBY/lease-expired，不沿用旧状态镜像。
+
+租约线程不执行慢连接：`DataCollectorService` 将获锁、失权、心跳自愈合并为独立串行生命周期任务。
+所有权变化提升本地代次并立即关闭运行门闩；旧代次初始化即使迟到返回，也不能重新获得写入资格。
+新代次启动前先清理旧连接；重复心跳不堆积初始化任务。续租失败先隔离写入，再查询远端持有者。
+
+成交写入资格与连接全部就绪分离：当前所有权下已经连通的数据源无需等待其他源握手。
+连接回调冻结创建时的代次；入队包装 `PendingTrade(event, generation, runId)` 保留该代次至出队。
+处理器在富化前及去重记账前再次检查，过期代次拒绝后不留下去重命中；Kafka 头使用入队快照的 runId。
+运行态状态字段仍在初始化完成后变为 true；被拒事件的自动补采不在此内存队列机制中实现。
 
 **降级链**：`BinanceEndpointManager` 主备端点 + 端点惩罚 5min + symbol 惩罚 15min + 连续 3 次陈旧后抑制 30min；`CollectorLoadSheddingPolicy` 压力持续 30s 后只保 BTC/ETH，恢复需 120s；Redis 故障静默吞异常不阻断 Kafka 主链路。
 
@@ -159,6 +180,11 @@ collector/API 共享的 source/fusion、DQ 汇总、source-health 与 last-seen 
 
 由 `docker/flink/submit-jobs.sh` 幂等提交，`FLINK_EXPECTED_CORE_JOBS=7`，checkpoint 间隔 120s。
 
+本地 Compose 默认一个 TaskManager、8 slots；Kline 并行度为 2，其余六个核心作业为 1，
+七项并行度均由根级环境变量透传至提交器。不同作业不能共享 slot，不能将 REST 的
+`jobs-running` 等同于全部任务部署成功。提高并行度或启用可选作业前须同步扩容
+（例如启用 `scale` profile 的第二个 worker），并复核内存预算；该默认值不代表生产吞吐保证。
+
 | # | 作业 | 消费 → 产出 |
 |---|---|---|
 | 1 | **KlineAggregationJob**（复合作业） | `crypto-trades-dwd` → `crypto-kline` + `crypto-alerts`；ClickHouse `dws_kline_1m/5m/15m/1h`；Redis 热状态。内含 1m 聚合、级联多周期、技术分析和 `EnhancedAlertEngine`；不再承担套利 |
@@ -182,14 +208,14 @@ collector/API 共享的 source/fusion、DQ 汇总、source-health 与 last-seen 
 ```text
 第一层 采集端打分 TradeEventEnricher
  price/qty ≤ 0 → dqScore = 0
- 延迟 >2000 / >1000 / >500ms → -0.30 / -0.20 / -0.10（基线 1.0）
+ 延迟 >2000 / >1000 / >500ms → -0.30 / -0.20 / -0.10（采集档位；DWD 缺失分数补算使用更保守的 -0.60 / -0.35 / -0.15，均由 DqScorePolicy 集中维护）
  + tradeId LRU 去重
 
 第二层 结构有效性 TradeEvent.isValid()
 
 第三层 DWD 质量门 DwdEtlJob 阈值 dqScore < 0.5 → 隔离
  reasonCode: INVALID_SYMBOL / PRICE / QUANTITY / EVENT_TIME / TRADE_TIME / LOW_DQ_SCORE
- TradeDeduplicator: key = symbol|tradeId，ValueState TTL 10min
+ TradeDeduplicator: key = symbol|tradeId，ValueState TTL 默认 48h（可配置，最长 30 天）
  Flink metrics: dwd_quality_gate.{input, passed, quarantined, late_event, reason.*}
 
 L4 跨源证伪 CrossSourceValidator（生产至少 3 个源）
@@ -211,14 +237,37 @@ L4 跨源证伪 CrossSourceValidator（生产至少 3 个源）
 ```
 
 **信任分**：`TrustScoreRollingJob` 用 1 分钟滑窗（10s 步长）算 dqScore 均值，写 Redis（TTL 2h）；
+异步写入使用 4 个 worker，Flink in-flight 和执行器等待队列共同引用上限 100。
+完成回调释放 Flink 名额时仍可能占用 worker，因此队列容量不能扣除线程数；
+Redis 故障仍按旁路降级，不代表当前评分已成功更新。
+collector 单次 MGET 读取评分与窗口时间，依据 `TRUST_ROLLING_MAX_AGE_MS`（默认 300000ms，
+必须为正数）判定新鲜度；缺失、非法、未来、过期和读取异常均不提供当前有效评分。
+`sourceRollingTrust` 保留状态、原窗口时间、评估时刻与实际默认因子，API 原样透传并按来源过滤；
+`sourceTrust` 只是实际参与权重计算的综合因子，不能当作已验证可信概率。旧缓存缺元信息时不补造。
 `CrossSourceValidator` 把达到阈值的偏离 σ 写成短期热信号。`FusionPriceEngine` 在消费点合成滚动 DQ 与
 偏离惩罚，逐源 `sourceTrust/sourceWeights` 随融合事实公开。断连不重复计入信任分：缺失报价已经是零权重，
 覆盖率会独立降低 confidence；collector 内存中的端点惩罚也不跨运行时伪装成 Flink 输入。
 既有事件/表字段 `stddev` 为兼容名称，当前保存的是实际用于复算 σ 的 `deviationScale`。
 
+**行情时间契约**：融合 Redis 状态与 `crypto:price` 推送中的 `timestamp` 是融合快照生成时间，
+每次已有融合调度成功后发布完整快照（默认每标的一秒一次），不按价格去重；同价时也传递
+来源时间、权重和信任资格变化。API 保留既有 100ms 节流，发布失败后下一轮融合可重试。
+该推送是可恢复的实时快照，不承诺每条中间状态必达；断线后仍需 HTTP 补读。
+`sourceEventTimes` 是参与来源名称到原始报价事件时间（Unix 毫秒）的映射；API
+`GET /api/market/price?source=fused` 原样保留事件时间，并随 `sources` 参数过滤来源。
+顶部行情年龄按返回的参与来源中最早的事件时间计算；任一参与来源缺失或损坏时间时显示未知，
+事件时间明显超前时提示时钟异常。重复融合或重复获取不能重置源数据年龄；该值也不证明缺席来源在线。
+WebSocket 的 `LIVE` 单独表示连接状态。历史缓存没有逐源事件时间时，不用融合快照时间冒充源时间。
+
+**报价生成路径**：`MarketDataDTO.PriceData.quoteOrigin` 在共享读取与缓存复制中保留实际路径：
+FUSED_SNAPSHOT、SOURCE_SNAPSHOT、HISTORICAL_KLINE、UNKNOWN。`/api/market/price` 的 source
+仍表示请求路由，不能据此断言实际数据来自融合器；前端多源对比使用 quoteOrigin 区分历史兜底。
+生成路径本身不是时效性资格。模拟盘融合 tick 兜底拒绝非融合来源及缺失/未来时间，不补造当前时间；
+其完整最大年龄策略、行情列表与策略监控的来源传播仍在实施台账跟踪。
+
 ### 4.6 存储分层
 
-**ClickHouse `crypto_data`**（`docker/clickhouse/init/schema-00-layered.sql` 为唯一建表事实源）
+**ClickHouse `crypto_data`**（`schema-00-layered.sql` 定义分层主事实表；诊断、报告、LLM 审计与兼容表由同目录的后续 schema 文件补充）
 
 | 层 | 表 | 引擎 |
 |---|---|---|
@@ -307,27 +356,89 @@ LLM。成本按 `COGNITION_LLM_PRICE_*_PER_1M_USD` 折算；**未配置单价时
 
 ### 4.9 前端
 
+**模型证据的共享读取**：Why 图与 Agent 内部接口复用
+[`ModelPredictionSourceImpl.predictionAt`](../../crypto-api-service/src/main/java/com/crypto/api/cognition/impl/ModelPredictionSourceImpl.java)，
+读取 active 信号的 `model_name/signal/score`，追加明确来源、DERIVED 与 UTC 时间；当前历史表未保存评分语义，
+故返回 UNKNOWN。内部接口旧别名只由规范字段派生；Python 透传，前端 EvidenceCard/WhyDrawer 共用解析器。
+无样本、源失败与未知字段不能靠默认模型名、方向或 50% 置信度填充。
+详细字段及 404/503 约定见 [API 合同](../../crypto-api-service/API.md#模型信号证据合同)。
+
 页面采用懒加载路由；views 已薄壳化（除 Login），实现下沉到
 `features/<domain>/`。WebSocket 客户端有连接引用计数（避免单个 Workspace 卸载导致全员断线）、
 指数退避 3s→30s + jitter、feature 级懒订阅。Pinia 的 app/market store 持有运行态，Copilot launch store
 只传递下一次路由跳转的富上下文且消费即清空；Sidecar 仍是会话与消息唯一所有者。`realtimePrices` 用
 `shallowRef + Map + triggerRef` 做高频优化。
 
+Dashboard BTC/ETH 核心报价用 nullable 数值、读取状态与来源事件时间；空/拒绝清空，普通失败保留旧值并标为未更新。
+HTTP 请求耗时独立记录；请求版本与事件时间防止迟到快照覆盖新推送。此约定尚未推广到所有管线与 DQ 指标。
+
+Dashboard 的读取显式传入 `errorFeedback=inline`，由页面已有降级区展示各来源失败和恢复；
+自动轮询不再重复弹窗，默认调用仍使用 toast。此 Axios 本地选项不发送给后端，不改变失败拒绝、
+状态码、401 刷新或会话隔离；内部 token 刷新不单独弹错。概览、DQ、来源健康、发布门禁分别记录结果，
+概览失败不阻断其他读取；预警总量复用预警列表，避免数据流刷新再读一遍。
+趋势成功空集清除旧曲线，失败保留历史并明确未更新，401/403 清除曲线；其余指标权限清理和未知值仍待推广。
+
+全局外壳每 30 秒分别读取 overview 与 sources，来源健康独立写入 Pinia `serviceStatus.sources`，
+不把源覆盖率降级归因给 Kafka。任一已监测项异常阻止全健康结论，未知项保持待确认；源响应必须有
+180 秒内的非未来数值 updatedAt。此处仅聚合已监测链路，不代表所有模型、数据库和业务流程健康；
+后端共享来源服务保留生产 updatedAt、单列 retrievedAt，不再补造缺失时间；不可用快照返回
+available=false/status=UNKNOWN，DQ 不以该快照得出 PASS。连接资格还要求逐源心跳有效。
+该读取链路已通过隔离真实 Redis 负例、API 部署和 Python→Java 实际调用；未通过在线 HTTP 注入故障。
+前端接收时间不构成来源时点证据，其他 AI 证据的时点资格仍须逐项验收。
+
 **智能研判前端边界**：`/copilot` 是跨行情、预警、套利、DQ、分析与运行态的一级只读工作台；业务页通过
 `CopilotContext` 只传稳定标识，完整启动提示不进入 URL。Alerts 继续拥有单告警 `WhyDrawer`，但不再持有
 Chat 生命周期；Why 的证据继续对话会导航到工作台。工作台占用 AppLayout 剩余视口，消息区内部滚动，
 不继承源页面高度。该决策见 ADR-0004。
 
+Agent 的混合运行态按子系统取得证据资格：有效失败状态（如 FAIL/DEGRADED）仍是可用事实，
+但 available=false、错误或不合格来源子树不能借用其他探针的成功进入摘要或模型上下文。
+观察归一化将被拒绝子树替换为 UNKNOWN/不可用标识。当前状态图每轮初始化 messages/steps，
+检查点持久化不等于已实现中间节点续跑；历史对话文本仍不具备当前证据资格。
+
 ---
 
 ## 5. 工程治理
+
+### 告警持久化与通知恢复边界
+
+Kafka 和本地策略统一进入 `AlertServiceImpl`：输入事件身份去重与活跃业务指纹聚合分开。
+`alert_ingestion_receipts`、`alert_records`、逐用户/渠道 `alert_notification_deliveries` 共同提交；
+通知接收人、载荷和幂等键在该事务固定，后续不得按变化后的告警内容重新生成重试消息。
+
+```mermaid
+flowchart LR
+  K[Kafka 告警] --> I[AlertServiceImpl]
+  S[本地策略] --> I
+  I --> T[MySQL 事务: 输入凭据 + 告警 + 通知任务]
+  T --> P[PENDING]
+  P --> D[Dispatcher 单行锁 / SKIP LOCKED]
+  D --> W[私有或租户实时主题 / 个人通知]
+  D --> E[外部渠道: 稳定幂等键]
+  D --> F[FAILED: 原始载荷 + 退避]
+  F --> R[定时或手动重试]
+  R --> D
+  D --> Q[静默期: 延期至 UTC 07:00]
+  Q --> P
+```
+
+`DELIVERED` 是 broker/提供方接受，不是用户阅读确认；只有站内成功记录可 `READ`。
+私有告警的失败/跳过审计也保留 userId，内部广播任务不进入个人通知列表。
+分发进程在发送成功、事务提交前退出仍可能重发，第三方无幂等支持时不能保证恰好一次。
+接收人按接受时快照确定，订阅变更影响新事件。可选 LLM 简报仍为提交后的异步增强，不阻断通知投递。
+新 API 要求 MySQL 至少 `20260912.2` 且通过结构检查；迁移必须先于应用启动。
+
+当前迁移头为 `20260917`，额外固定视图/过程的创建字符集，消除 clean/adopted 的会话默认值差异；
+兼容最低版本不等于已经应用全部迁移。旧 root-definer 接管需要显式管理员交接，不能给日常迁移主体永久
+SYSTEM_USER，也不允许向未知结构直接套累计 baseline。流程和失败恢复以 [MySQL 迁移规范](../../docker/mysql/README.md) 为准。
+Flyway 13.2 的 validate 不检查已应用 B baseline 本体的变更；冻结 SHA-256 与不可变镜像校验承担这一边界。
 
 | 机制 | 实现 |
 |---|---|
 | OpenAPI 契约门禁 | 6 个域基线文件入库；`*OpenApiContractTest` 生成 head；`tools/api/openapi_diff.py --fail-on-risky` 拦破坏性变更。基线变更必须与代码变更同提交 |
 | 仓库级治理测试 | `tests/` 下 pytest 反向锁定：API.md 与基线一致、CI 自身必须跑 e2e、生产配置红线、架构叙事一致、跨产物基础设施契约 |
 | 源码规范门禁 | `tools/quality/source_conventions.py` 校验命名、中文注释、Python `src` 布局、SDK 公私边界和 Java LLM 禁入 |
-| CI（4 个 job） | backend（5 模块 + 6 域契约 diff + ReleaseGate 子集）/ frontend（单测 + 文件数门禁 + build + core e2e）/ cognition-py（pytest + SDK smoke）/ script-gates（windows：治理测试 + PS1 语法 + 模型脚本编译） |
+| CI | backend（Java reactor、数据库迁移与契约）/ frontend（静态检查、单测、build、完整 Playwright）/ cognition-py（pytest、SDK）/ script-gates（Windows 治理与部署脚本）；以 `.github/workflows/ci.yml` 为准 |
 | 部署 | k8s kustomize（base + dev/stage/prod）、NetworkPolicy default-deny、ArgoCD 模板、12 个 PowerShell 运维演练脚本 |
 | 可观测 | Prometheus 6 抓取目标 + 9 条告警规则；Grafana 2 个面板（管道可观测 + LLM 成本审计） |
 
@@ -337,10 +448,19 @@ Chat 生命周期；Why 的证据继续对话会导航到工作台。工作台�
 
 ## 6. 已知边界
 
-- 信任分只有 dqScore 单一维度（见 §4.5）。
+### 市场与实时边界
+
+当前为本地 Docker 开发项目，尚无生产环境。核心市场 K 线按 symbol 汇总不同交易所成交，
+与 Collector 的加权中位数融合报价不同；成交量是已接入来源的汇总，不能作为单交易所可执行容量。
+来源未知的历史回灌不自动获得“可信复合来源”标签。告警来源、运营工作区、用户私有 Topic、
+统一 Kafka 解码与升级限制见 [ADR-0006](../adr/0006-market-alert-and-stream-boundaries.md)。
+Java 实时通道仅推送，业务命令走 REST；Redis 只订阅价格，告警先经过 Kafka 摄取与 MySQL 生命周期。
+
+- 融合权重为静态权重 × 当前 DQ × 滚动 DQ × 跨源偏离信任；`FusionPriceEngine` 使用加权中位数。
+  这些权重来自观测规则，尚未经过长期样本校准，不应称为已验证的概率置信度。
 - `crypto-trades-suspect` 刻意没有 Kafka 消费者，下游一律从 ClickHouse 读；`crypto-depth` 已有
  `DepthLiquidityJob`，但 producer/consumer 仍由统一开关默认关闭，真实连续运行尚未验收。
 - 资金费率小时链路已离线实现但默认关闭；结算周期由配置显式声明，Market 页已消费公开历史 API 展示费率、简单年化、期现基差、观测来源与无样本/失败状态。30 天连续性、告警实际送达和交易所临时调整结算周期时的运维更新仍属于真实运行验收。
-- `query_orderbook_snapshot` 已接通 Java canonical `/api/internal/orderbook`：只查询 latest canonical snapshot，优先返回 Redis 中的新鲜真实深度并标记 `OBSERVED`，缺失时只返回明确 `SYNTHETIC` 的合成盘口；工具拒绝历史 `ts`，严格校验 symbol、盘口档位和 provenance 一致性，合成数据不得暴露真实盘口专属 liquidity 指标。真实 depth producer 默认关闭及连续运行仍属于运行时验收。
+- `query_orderbook_snapshot` 通过 Java `/api/internal/orderbook` 只读取最新真实 top-N 盘口，不生成随机合成替代品。DepthEvent 新增 eventTimeSource=EXCHANGE/RECEIVED，旧消息 UNKNOWN 不作时间推断；窗口 eventTime 保持兼容时钟，只有 EXCHANGE 才可作为真实 observedAt 或采集出口交易所滞后指标。Java 共享来源和 Flink 聚合复用完整双边/全档位/有序/不交叉检查；Java 还验证 symbol、exchange、未来时间、事件锚点与新鲜度。不可用盘口提供 available=false/qualityStatus/missingReason，不进入 Why 节点或 Agent 共享资格；Redis 故障由内部接口返回脱敏 503。Python 保留 receivedAt/retrievedAt/observedAt/availableAt 等元信息，不将检索时间补成历史可见时间。此源未保存历史可见性，availableAt=null，全局 AS_OF/RETROSPECTIVE 仍未实现；真实 depth producer 默认关闭与连续运行另行验收。
 - promptfoo provider 已与运行时统一为 OpenAI-compatible `LLM_PRIMARY_*` 配置，并有静态守卫；真实凭据下的 第三层 Golden Set 尚未重跑，因此当前只能证明配置一致，不能声称线上模型质量已重新验证。
-- k8s HPA base 层 min=max=1（单节点模拟基线）；全量 e2e 未进 CI，CI 只跑 core 子集。
+- k8s HPA base 层 min=max=1（单节点模拟基线）；CI 运行完整无后端 Playwright 回归，真实服务联调仍单独验收。

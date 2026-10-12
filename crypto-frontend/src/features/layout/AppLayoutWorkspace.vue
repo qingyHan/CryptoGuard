@@ -60,35 +60,74 @@
         tabindex="0"
         aria-label="可滚动主导航区域"
       >
-        <el-menu
-          :default-active="activeMenu"
-          :router="true"
-          :collapse="navigationCollapsed"
-          aria-label="主导航"
-          background-color="transparent"
-          text-color="var(--color-nav-text)"
-          active-text-color="var(--color-nav-text-strong)"
-          :collapse-transition="false"
-          @select="handleMenuSelect"
-        >
-          <el-menu-item
-            v-for="item in menuRoutes"
-            :key="item.path"
-            :index="item.path"
-            class="menu-item-custom"
-          >
-            <el-icon><component :is="item.meta.icon" /></el-icon>
-            <template #title>
-              {{ item.meta.title }}
-            </template>
-          </el-menu-item>
-        </el-menu>
+        <nav aria-label="主导航">
+          <div v-for="(group, index) in menuGroups" :key="group.name" class="navigation-group">
+            <button
+              v-if="!navigationCollapsed"
+              type="button"
+              class="navigation-group-toggle"
+              :aria-label="group.name + '导航分组'"
+              :aria-expanded="!collapsedGroups.has(group.name)"
+              :aria-controls="'navigation-group-' + index"
+              @click="toggleNavigationGroup(group.name)"
+            >
+              <span>{{ group.name }}</span>
+              <span aria-hidden="true">{{ collapsedGroups.has(group.name) ? '+' : '−' }}</span>
+            </button>
+            <ul
+              :id="'navigation-group-' + index"
+              :hidden="!navigationCollapsed && collapsedGroups.has(group.name)"
+            >
+              <li v-for="item in group.items" :key="item.path">
+                <router-link
+                  :to="item.path"
+                  class="menu-item-custom"
+                  :class="{ 'is-active': activeMenu === item.path }"
+                  :aria-label="item.meta.title"
+                  :aria-current="activeMenu === item.path ? 'page' : undefined"
+                  :title="navigationCollapsed ? item.meta.title : undefined"
+                  @click="handleMenuSelect"
+                >
+                  <el-icon><component :is="item.meta.icon" /></el-icon>
+                  <span v-if="!navigationCollapsed">{{ item.meta.title }}</span>
+                </router-link>
+              </li>
+            </ul>
+          </div>
+        </nav>
       </div>
 
       <!-- 系统状态指示 -->
       <div v-if="!navigationCollapsed" class="system-status" role="status">
         <div class="status-dot" :class="systemHealthClass" />
         <span class="status-text">{{ systemHealthText }}</span>
+      </div>
+      <div class="sidebar-account" :class="{ 'is-collapsed': navigationCollapsed }">
+        <el-avatar v-if="!navigationCollapsed" :size="24" class="user-avatar">
+          <el-icon><User /></el-icon>
+        </el-avatar>
+        <div v-if="!navigationCollapsed" class="account-identity">
+          <span class="user-name" :title="userName">{{ userName }}</span>
+          <span v-if="developmentDemo" class="demo-session-badge">LOCAL DEMO</span>
+        </div>
+        <el-dropdown trigger="click" placement="top-end" @command="handleAccountCommand">
+          <button
+            type="button"
+            class="account-settings"
+            :aria-label="'账户设置：' + userName"
+            title="账户设置"
+          >
+            <el-icon :size="18"><Setting /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="settings" :icon="Setting">系统与设置</el-dropdown-item>
+              <el-dropdown-item command="logout" :icon="SwitchButton" divided
+                >退出登录</el-dropdown-item
+              >
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </el-aside>
 
@@ -132,38 +171,42 @@
         </div>
         <div class="header-right">
           <LinkHealthIndicator class="header-health" />
-          <ThemeSwitcher class="header-theme" />
-          <div class="header-time">
-            <el-icon><Clock /></el-icon>
-            <span>{{ currentTime }}</span>
-          </div>
-          <el-tooltip content="预警消息" placement="bottom">
-            <el-badge :value="unreadCount" :hidden="unreadCount === 0" class="badge-item">
-              <button type="button" class="icon-btn" aria-label="查看预警消息" @click="goToAlerts">
+          <el-button
+            :icon="Refresh"
+            :loading="refreshingMarket"
+            aria-label="更新行情"
+            title="立即获取最新行情"
+            @click="refreshMarketNow"
+            >更新</el-button
+          >
+          <el-tooltip
+            :content="unreadRequestFailed ? '未读数获取失败，点击查看预警' : '预警消息'"
+            placement="bottom"
+          >
+            <el-badge
+              :value="unreadRequestFailed ? '?' : unreadCount"
+              :hidden="!unreadRequestFailed && unreadCount === 0"
+              class="badge-item"
+            >
+              <button
+                type="button"
+                class="icon-btn"
+                :aria-label="unreadRequestFailed ? '查看预警消息：未读数获取失败' : '查看预警消息'"
+                @click="goToAlerts"
+              >
                 <el-icon :size="18">
                   <BellFilled />
                 </el-icon>
               </button>
             </el-badge>
           </el-tooltip>
-          <div class="user-info">
-            <span v-if="developmentDemo" class="demo-session-badge">LOCAL DEMO</span>
-            <el-avatar :size="36" class="user-avatar">
-              <el-icon><User /></el-icon>
-            </el-avatar>
-            <span class="user-name">{{ userName }}</span>
-            <el-tooltip content="退出登录" placement="bottom">
-              <button type="button" class="icon-btn" aria-label="退出登录" @click="handleLogout">
-                <el-icon :size="16">
-                  <SwitchButton />
-                </el-icon>
-              </button>
-            </el-tooltip>
-          </div>
         </div>
       </el-header>
 
       <GlobalRealtimeBanner />
+      <div v-if="headerPriceUnavailable" class="header-price-warning" role="status">
+        {{ marketStore.selectedSymbol }} 行情快照请求失败；已有数据保留原始时间，可点击“更新”重试。
+      </div>
 
       <!-- 主体内容 -->
       <!-- 路由出口：使用最朴素的 <router-view/>，由 vue-router 直接驱动组件切换。
@@ -171,29 +214,40 @@
            新视图永不挂载”的假死（点击导航右侧不刷新，仅刷新页面才生效）。入场淡入改为
            PageShell 自身的 CSS animation 实现，与路由切换解耦，不会再阻塞视图挂载。 -->
       <el-main id="main-content" ref="mainContent" class="layout-main" tabindex="-1">
-        <router-view />
+        <div v-show="route.name !== 'Copilot'" ref="routeWorkspace" class="route-workspace">
+          <router-view />
+        </div>
+        <CopilotWorkspace
+          v-if="copilotOpened"
+          :docked="route.name !== 'Copilot'"
+          :dock-available="dockAvailable"
+        />
       </el-main>
     </el-container>
   </el-container>
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch, nextTick, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { canAccessRouteMeta } from '@/router/routeAccess'
 import GlobalRealtimeBanner from '@/components/layout/GlobalRealtimeBanner.vue'
+import { useCopilotLaunchStore } from '@/features/copilot/stores/copilotLaunch'
 import LinkHealthIndicator from '@/components/layout/LinkHealthIndicator.vue'
-import ThemeSwitcher from '@/components/layout/ThemeSwitcher.vue'
-import { useAppStore } from '@/stores'
+import { useAppStore, useMarketStore } from '@/stores'
 import { useWebSocket } from '@/composables/useWebSocket'
+import { provide, shallowRef } from 'vue'
+import { getMarketPrice } from '@/api/market'
+import { subscribeToPriceUpdate } from '@/utils/websocket'
 import { getUnreadCount } from '@/api/alert'
+import { parseUnreadCount } from '@/utils/unreadCountResponse'
+import { getDataFlowOverview, getSourceHealth } from '@/api/monitor'
 import { logout, fetchMe, getUserProfile, isDevelopmentDemoSession } from '@/api/auth'
-import { formatMonthDayTime } from '@/utils/datetime'
 import { devError } from '@/utils/devLog'
 import {
+  Refresh,
   BellFilled,
-  Clock,
   Coin,
   Cpu,
   DataAnalysis,
@@ -211,11 +265,139 @@ import {
   WarningFilled
 } from '@element-plus/icons-vue'
 
+// 仅在首次打开助手时加载聊天代码，实例随后跟随应用壳生命周期。
+const CopilotWorkspace = defineAsyncComponent(
+  () => import('@/features/copilot/CopilotWorkspace.vue')
+)
 const route = useRoute()
+const copilotLaunchStore = useCopilotLaunchStore()
+const copilotOpened = ref(route.name === 'Copilot')
+watch(
+  () => route.name,
+  (name) => {
+    if (name === 'Copilot') copilotOpened.value = true
+  }
+)
 const router = useRouter()
 const appStore = useAppStore()
 const { connect: wsConnect, disconnect: wsDisconnect } = useWebSocket()
 const mainContent = ref(null)
+const dockAvailable = ref(false)
+let workspaceObserver = null
+const routeWorkspace = ref(null)
+const marketStore = useMarketStore()
+const pageRefresh = shallowRef(null)
+provide('pageRefresh', pageRefresh)
+const refreshingMarket = ref(false)
+let priceSubscription = null
+let priceFallbackTimer = null
+let priceRequest = null
+const headerPriceUnavailable = ref(false)
+let layoutDisposed = false
+let healthRequest = null
+const unreadRequestFailed = ref(false)
+let unreadRequestSequence = 0
+const refreshSystemHealth = () => {
+  if (healthRequest) return healthRequest
+  healthRequest = Promise.all([
+    getDataFlowOverview({ errorFeedback: 'inline' })
+      .then((data) => {
+        if (layoutDisposed) return
+        appStore.updateServiceStatus('api', unreadRequestFailed.value ? 'warning' : 'healthy')
+        for (const service of ['kafka', 'flink', 'clickhouse']) {
+          const status = String(data?.[service]?.status || 'UNKNOWN').toUpperCase()
+          appStore.updateServiceStatus(
+            service,
+            status === 'RUNNING'
+              ? 'healthy'
+              : status === 'UNKNOWN' || status === 'STARTING'
+                ? 'unknown'
+                : 'warning'
+          )
+        }
+      })
+      .catch((error) => {
+        devError('获取全局系统状态失败:', error)
+        if (!layoutDisposed) appStore.updateServiceStatus('api', 'error')
+      }),
+    getSourceHealth([], { errorFeedback: 'inline' })
+      .then((data) => {
+        if (layoutDisposed) return
+        // 与源心跳的 180 秒过期门槛对齐；收到响应不等于其中的快照仍然新鲜。
+        const updatedAt = typeof data?.updatedAt === 'number' ? data.updatedAt : Number.NaN
+        const age = Date.now() - updatedAt
+        const fresh = Number.isFinite(age) && updatedAt > 0 && age >= 0 && age <= 180000
+        const status = String(data?.status || 'UNKNOWN').toUpperCase()
+        appStore.updateServiceStatus(
+          'sources',
+          !fresh
+            ? 'unknown'
+            : status === 'HEALTHY'
+              ? 'healthy'
+              : status === 'DEGRADED'
+                ? 'warning'
+                : 'unknown'
+        )
+      })
+      .catch((error) => {
+        devError('获取全局行情源状态失败:', error)
+        if (!layoutDisposed) appStore.updateServiceStatus('sources', 'error')
+      })
+  ]).finally(() => {
+    healthRequest = null
+  })
+  return healthRequest
+}
+const refreshHeaderPrice = () => {
+  if (priceRequest) return priceRequest
+  const symbol = marketStore.selectedSymbol
+  priceRequest = getMarketPrice(symbol, 'fused', [], { errorFeedback: 'inline' })
+    .then((data) => {
+      // request.js 返回完整信封；行情字段位于 data 内。统一解包后再写入共享状态，
+      // 否则顶部只能看到“已收到”却拿不到 sourceEventTimes，错误显示“时间未知”。
+      const payload = data?.data && typeof data.data === 'object' ? data.data : data
+      if (!layoutDisposed && payload) {
+        appStore.updatePrice(symbol, payload)
+        if (symbol === marketStore.selectedSymbol) headerPriceUnavailable.value = false
+      }
+    })
+    .catch((error) => {
+      devError('更新顶部行情失败:', error)
+      if (!layoutDisposed && symbol === marketStore.selectedSymbol) {
+        headerPriceUnavailable.value = true
+      }
+      return false
+    })
+    .finally(() => {
+      priceRequest = null
+    })
+  return priceRequest
+}
+const refreshMarketNow = async () => {
+  if (refreshingMarket.value) return
+  refreshingMarket.value = true
+  try {
+    const [result] = await Promise.all([refreshHeaderPrice(), pageRefresh.value?.()])
+    if (result === false) ElMessage.error('行情更新失败，请检查连接后重试')
+  } catch (error) {
+    devError('手动更新行情失败:', error)
+    ElMessage.error('部分行情更新失败，请稍后重试')
+  } finally {
+    refreshingMarket.value = false
+  }
+}
+watch([() => marketStore.selectedSymbol, () => appStore.wsConnected], () => {
+  headerPriceUnavailable.value = false
+  priceSubscription?.unsubscribe()
+  const symbol = marketStore.selectedSymbol
+  priceSubscription = appStore.wsConnected
+    ? subscribeToPriceUpdate(symbol, (data) => {
+        if (layoutDisposed || symbol !== marketStore.selectedSymbol) return
+        appStore.updatePrice(symbol, data)
+        headerPriceUnavailable.value = false
+      })
+    : null
+})
 
 // Use Pinia store as single source of truth
 const unreadCount = computed(() => appStore.unreadAlertCount)
@@ -226,7 +408,6 @@ const isMobile = ref(false)
 const mobileNavOpen = ref(false)
 const mobileCloseButton = ref(null)
 const navigationToggleButton = ref(null)
-const currentTime = ref('')
 const userName = ref('Admin')
 const userRoles = ref([])
 const developmentDemo = isDevelopmentDemoSession()
@@ -269,16 +450,43 @@ const menuRoutes = computed(() => {
   const layoutRoute = router.options?.routes?.find((r) => r.name === 'Layout')
   const children = Array.isArray(layoutRoute?.children) ? layoutRoute.children : []
   return children
+    .filter((item) => item.meta?.navigation !== 'footer')
     .filter((item) => canAccessRouteMeta(item.meta, userRoles.value))
     .map((item) => ({
       path: `/${item.path}`,
       meta: {
         title: item.meta?.title || item.path,
+        navigationGroup: item.meta?.navigationGroup || '其他',
         icon: iconMap[item.meta?.icon] || DataAnalysis,
         roles: item.meta?.roles
       }
     }))
 })
+
+// 先按权限过滤，再由路由元数据分组，不维护第二份菜单或显示空分组。
+const menuGroups = computed(() => {
+  const groups = new Map()
+  for (const item of menuRoutes.value) {
+    const name = item.meta.navigationGroup
+    if (!groups.has(name)) groups.set(name, { name, items: [] })
+    groups.get(name).items.push(item)
+  }
+  return [...groups.values()]
+})
+// 折叠状态只由用户操作修改，行情刷新不重置导航。
+const collapsedGroups = ref(new Set())
+const toggleNavigationGroup = (name) => {
+  if (collapsedGroups.value.has(name)) collapsedGroups.value.delete(name)
+  else collapsedGroups.value.add(name)
+}
+// 从页面快捷入口进入新路由时显露当前位置，不重置其他分组的折叠选择。
+watch(
+  () => route.path,
+  (path) => {
+    const group = menuGroups.value.find((item) => item.items.some((entry) => entry.path === path))
+    if (group) collapsedGroups.value.delete(group.name)
+  }
+)
 
 const activeMenu = computed(() => route.path)
 const currentPageTitle = computed(() => route.meta?.title || '概览')
@@ -292,13 +500,13 @@ const systemHealthClass = computed(() => ({
 
 const systemHealthText = computed(() => {
   const texts = {
-    healthy: '系统运行正常',
-    warning: '部分服务延迟',
-    degraded: '部分服务延迟',
+    healthy: '已监测链路正常',
+    warning: '部分链路异常',
+    degraded: '部分链路异常',
     error: '服务连接异常',
     offline: '服务连接异常'
   }
-  return texts[systemHealth.value] || '检测中...'
+  return texts[systemHealth.value] || '系统状态待确认'
 })
 
 const toggleCollapse = () => {
@@ -329,6 +537,16 @@ const goToAlerts = () => {
   router.push('/alerts')
 }
 
+const openSettings = () => {
+  router.push('/settings')
+  if (isMobile.value) closeMobileNav(false)
+}
+
+const handleAccountCommand = (command) => {
+  if (command === 'settings') openSettings()
+  if (command === 'logout') handleLogout()
+}
+
 const handleLogout = async () => {
   try {
     await ElMessageBox.confirm('确定要退出登录吗？', '退出确认', {
@@ -344,24 +562,23 @@ const handleLogout = async () => {
   } catch (e) {
     /* 忽略服务端登出错误 */
   }
-  // logout() 内部已通过 clearAuthTokens 清空内存 access，并请求服务端清除 HttpOnly Cookie；
-  // 这里仅清理 user_profile 与历史版本遗留的本地令牌键。
-  localStorage.removeItem('user_profile')
+  // 认证模块独占资料清理；已卸载的旧壳不能再清除另一标签页的新账号。
+  if (layoutDisposed) return
   router.replace('/login')
 }
 
-const updateTime = () => {
-  currentTime.value = formatMonthDayTime(new Date(), { showSeconds: true })
-}
-
 const fetchUnreadCount = async () => {
+  const sequence = ++unreadRequestSequence
   try {
-    const result = await getUnreadCount()
-    const count = typeof result === 'number' ? result : result?.count || 0
+    const result = await getUnreadCount({ errorFeedback: 'inline' })
+    if (layoutDisposed || sequence !== unreadRequestSequence) return
+    const count = parseUnreadCount(result)
+    unreadRequestFailed.value = false
     appStore.setUnreadCount(count)
   } catch (error) {
+    if (layoutDisposed || sequence !== unreadRequestSequence) return
     devError('Failed to fetch unread count:', error)
-    appStore.setUnreadCount(0)
+    unreadRequestFailed.value = true
     appStore.updateServiceStatus('api', 'warning')
   }
 }
@@ -384,7 +601,6 @@ const loadCurrentUser = async () => {
   }
 }
 
-let timeInterval = null
 let refreshInterval = null
 let mobileMediaQuery = null
 
@@ -395,11 +611,9 @@ const syncViewportMode = (event) => {
 }
 
 const resetMainScroll = () => {
-  // Element Plus owns the inner scroll container, so vue-router's window
-  // scrollBehavior cannot reset it. Without this, a long workbench can leave
-  // the next route partially scrolled and make page headers appear unstable.
+  // 业务页独立滚动，切页重置它而不是窗口；停靠助手的会话滚动位置保持不变。
   nextTick(() => {
-    const element = mainContent.value?.$el ?? mainContent.value
+    const element = routeWorkspace.value
     if (!element) return
     const reset = () => {
       element.scrollTop = 0
@@ -420,20 +634,41 @@ watch(
 )
 
 onMounted(() => {
+  const workspace = mainContent.value?.$el ?? mainContent.value
+  if (workspace && typeof ResizeObserver !== 'undefined') {
+    workspaceObserver = new ResizeObserver(([entry]) => {
+      // 给业务区保留至少720px，断点同时驱动呈现与键盘焦点恢复。
+      dockAvailable.value = entry.contentRect.width > 1200
+    })
+    workspaceObserver.observe(workspace)
+  }
   mobileMediaQuery = window.matchMedia?.('(max-width: 768px)') || null
   syncViewportMode(mobileMediaQuery)
   mobileMediaQuery?.addEventListener?.('change', syncViewportMode)
   loadCurrentUser()
-  updateTime()
   fetchUnreadCount()
-  wsConnect() // Initialize WebSocket connection
-  timeInterval = setInterval(updateTime, 1000)
-  refreshInterval = setInterval(fetchUnreadCount, 30000)
+  refreshSystemHealth()
+  wsConnect()
+  refreshHeaderPrice()
+  priceFallbackTimer = setInterval(() => {
+    const price = appStore.realtimePrices.get(marketStore.selectedSymbol)
+    if (!price?.updatedAt || Date.now() - price.updatedAt > 3000) refreshHeaderPrice()
+  }, 3000)
+  refreshInterval = setInterval(() => {
+    fetchUnreadCount()
+    refreshSystemHealth()
+  }, 30000)
 })
 
 onUnmounted(() => {
+  workspaceObserver?.disconnect()
+  // 登录壳退出后，不让待消费的私有上下文留给后续账号。
+  copilotLaunchStore.pendingContext = null
+  layoutDisposed = true
+  unreadRequestSequence++
+  priceSubscription?.unsubscribe()
+  clearInterval(priceFallbackTimer)
   mobileMediaQuery?.removeEventListener?.('change', syncViewportMode)
-  if (timeInterval) clearInterval(timeInterval)
   if (refreshInterval) clearInterval(refreshInterval)
   wsDisconnect()
 })
@@ -589,21 +824,15 @@ onUnmounted(() => {
   }
 }
 
-/* 收起时菜单居中 */
-.el-menu--collapse.el-menu--collapse {
-  width: 100%;
-}
-
-.el-menu--collapse .el-menu-item.el-menu-item {
-  justify-content: center;
-  padding: 0;
-}
-
-.el-menu--collapse .el-menu-item.el-menu-item .el-icon {
-  margin: 0;
-}
-
 .menu-item-custom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 12px;
+  color: var(--color-nav-text);
+  font-size: 14px;
+  text-decoration: none;
   margin-bottom: 4px;
   border-radius: 8px;
   transition: all var(--duration-slow);
@@ -617,6 +846,41 @@ onUnmounted(() => {
   background: var(--color-nav-active);
   color: var(--color-nav-text-strong);
   box-shadow: inset 3px 0 0 var(--color-nav-accent);
+}
+
+.navigation-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.navigation-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--color-nav-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-section.is-collapsed .menu-item-custom {
+  justify-content: center;
+  padding: 0;
+}
+
+.menu-section.is-collapsed .navigation-group + .navigation-group {
+  margin-top: 0;
+}
+
+.navigation-group + .navigation-group {
+  margin-top: 8px;
 }
 
 .system-status {
@@ -687,6 +951,7 @@ onUnmounted(() => {
 
 .header-left {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 16px;
 }
@@ -725,6 +990,7 @@ onUnmounted(() => {
 }
 
 .page-title {
+  white-space: nowrap;
   font-family: var(--font-sans);
   font-size: var(--text-md);
   font-weight: var(--font-weight-semibold);
@@ -737,18 +1003,6 @@ onUnmounted(() => {
   align-items: center;
   gap: 16px;
   min-width: 0;
-}
-
-.header-time {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  background: var(--color-bg-hover);
-  border-radius: 8px;
-  font-size: 13px;
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
 }
 
 .icon-btn {
@@ -772,17 +1026,59 @@ onUnmounted(() => {
   color: var(--color-brand-500);
 }
 
-.user-info {
+.sidebar-account {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 12px 6px 6px;
-  border-radius: 10px;
-  transition: all var(--duration-base);
-}
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-top: 1px solid var(--color-nav-border);
+  color: var(--color-nav-text-strong);
 
-.user-info:hover {
-  background: var(--color-bg-hover);
+  .account-settings {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 44px;
+    min-height: 44px;
+    padding: 6px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .account-settings:hover {
+    background: var(--color-nav-surface);
+  }
+  .account-settings:focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: -2px;
+  }
+  .user-avatar {
+    flex-shrink: 0;
+    font-size: 13px;
+  }
+  .user-name {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: inherit;
+  }
+  .account-identity {
+    flex: 1;
+    min-width: 0;
+  }
+  .account-settings {
+    justify-content: center;
+    color: var(--color-nav-text);
+  }
+  &.is-collapsed {
+    justify-content: center;
+  }
 }
 
 .demo-session-badge {
@@ -802,16 +1098,32 @@ onUnmounted(() => {
 }
 
 .user-name {
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--color-text-primary);
 }
 
 .layout-main {
   background: var(--color-bg-page);
-  padding: 24px;
-  overflow: auto;
+  padding: 0;
+  display: flex;
+  overflow: hidden;
   min-height: 0;
+}
+
+.route-workspace {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.header-price-warning {
+  padding: var(--space-2) var(--space-5);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-warning-bg);
+  border-bottom: 1px solid var(--color-border-light);
 }
 
 /* 动画 */
@@ -823,35 +1135,6 @@ onUnmounted(() => {
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
-}
-
-/* 菜单样式覆盖 */
-:deep(.el-menu) {
-  border: none;
-}
-
-.menu-section.is-collapsed :deep(.el-menu--collapse) {
-  /* The menu lives inside a section with 12px horizontal padding. A fixed 64px width
-     overflowed that 40px content box and moved every icon 12-15px to the right. */
-  width: 100%;
-}
-
-:deep(.el-menu-item) {
-  height: 44px;
-  line-height: 44px;
-  font-size: 14px;
-}
-
-.menu-section.is-collapsed :deep(.el-menu-item) {
-  justify-content: center;
-}
-
-.menu-section.is-collapsed :deep(.el-menu-tooltip__trigger) {
-  /* Element Plus positions the collapsed tooltip trigger against the padded menu
-     content box. Move that internal trigger back to the rail origin; its own 20px
-     icon inset then lands exactly on the 32px center line without !important. */
-  inset-inline-start: -12px;
-  inset-inline-end: auto;
 }
 
 /* Badge样式 */
@@ -917,24 +1200,12 @@ onUnmounted(() => {
     gap: var(--space-1);
   }
 
-  .header-time {
+  .header-health {
     display: none;
-  }
-
-  .header-health,
-  .demo-session-badge,
-  .user-avatar,
-  .user-name {
-    display: none;
-  }
-
-  .user-info {
-    gap: 0;
-    padding: 0;
   }
 
   .layout-main {
-    padding: var(--space-4);
+    padding: 0;
   }
 }
 
@@ -946,11 +1217,6 @@ onUnmounted(() => {
 
   .menu-section {
     padding-block: var(--space-2);
-  }
-
-  :deep(.el-menu-item) {
-    height: 38px;
-    line-height: 38px;
   }
 
   .system-status {

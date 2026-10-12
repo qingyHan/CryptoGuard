@@ -64,6 +64,32 @@ class CepRuleRuntimeJobTest {
     }
 
     @Test
+    void previousVolumeEnricherShouldKeepLatestVersionForSameEventTime() throws Exception {
+        KeyedProcessOperator<String, KlineData, CepKlineEvent> operator =
+                new KeyedProcessOperator<>(new CepRuleRuntimeJob.PreviousVolumeEnricher());
+        try (KeyedOneInputStreamOperatorTestHarness<String, KlineData, CepKlineEvent> harness =
+                     new KeyedOneInputStreamOperatorTestHarness<>(
+                             operator, KlineData::getSymbol, Types.STRING)) {
+            harness.open();
+            KlineData oldSnapshot = kline("2026-08-20T10:01:59", "10");
+            oldSnapshot.setInsertTime(LocalDateTime.parse("2026-08-20T10:02:00"));
+            KlineData newSnapshot = kline("2026-08-20T10:01:59", "20");
+            newSnapshot.setInsertTime(LocalDateTime.parse("2026-08-20T10:03:00"));
+            long eventTime = timestamp(oldSnapshot);
+
+            harness.processElement(oldSnapshot, eventTime);
+            harness.processElement(newSnapshot, eventTime);
+            harness.processWatermark(new Watermark(eventTime));
+
+            List<? extends CepKlineEvent> output = harness.extractOutputStreamRecords().stream()
+                    .map(StreamRecord::getValue)
+                    .toList();
+            assertEquals(1, output.size());
+            assertEquals(new BigDecimal("20"), output.getFirst().kline().getVolume());
+        }
+    }
+
+    @Test
     void buildPatternShouldProduceRealTwoStepFlinkCepNfaDefinition() {
         CepRuleDefinition rule = CepRuleDefinition.parse("""
                 {"ruleId":"rule-1","ruleVersion":"v1","ruleName":"two-step","symbol":"BTCUSDT",

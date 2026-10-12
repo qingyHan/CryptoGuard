@@ -54,7 +54,7 @@ public class NarrativeReportServiceTest {
     @Test
     public void testGenerateReport_无高危预警触发优雅降级空报告() {
         // Arrange
-        when(mysqlJdbcTemplate.query(anyString(), MockitoGenericSupport.<MarketEvent>anyRowMapper(), any(Timestamp.class)))
+        when(mysqlJdbcTemplate.query(anyString(), MockitoGenericSupport.<MarketEvent>anyRowMapper(), any(Timestamp.class), anyInt()))
                 .thenReturn(Collections.emptyList());
 
         // Act
@@ -92,7 +92,7 @@ public class NarrativeReportServiceTest {
                 .payloadJson("{}")
                 .build();
 
-        when(mysqlJdbcTemplate.query(anyString(), MockitoGenericSupport.<MarketEvent>anyRowMapper(), any(Timestamp.class)))
+        when(mysqlJdbcTemplate.query(anyString(), MockitoGenericSupport.<MarketEvent>anyRowMapper(), any(Timestamp.class), anyInt()))
                 .thenReturn(List.of(event1));
 
         WhyResponse whyResponse = WhyResponse.builder()
@@ -153,7 +153,7 @@ public class NarrativeReportServiceTest {
                 .payloadJson("{}")
                 .build();
 
-        when(mysqlJdbcTemplate.query(anyString(), MockitoGenericSupport.<MarketEvent>anyRowMapper(), any(Timestamp.class)))
+        when(mysqlJdbcTemplate.query(anyString(), MockitoGenericSupport.<MarketEvent>anyRowMapper(), any(Timestamp.class), anyInt()))
                 .thenReturn(List.of(event1));
 
         WhyResponse whyResponse = WhyResponse.builder()

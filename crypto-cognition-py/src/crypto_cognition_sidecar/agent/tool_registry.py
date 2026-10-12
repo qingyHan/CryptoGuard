@@ -32,6 +32,56 @@ from crypto_cognition_sidecar.observability.metrics import record_agent_tool_inv
 
 logger = logging.getLogger("crypto_cognition_sidecar.agent.tool_registry")
 
+_MAX_SCHEMA_DEPTH = 16
+_SCHEMA_ANNOTATIONS = {
+    "$schema",
+    "$id",
+    "title",
+    "description",
+    "default",
+    "examples",
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+}
+_SCHEMA_KEYWORDS = _SCHEMA_ANNOTATIONS | {
+    "$ref",
+    "type",
+    "enum",
+    "const",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "not",
+    "if",
+    "then",
+    "else",
+    "properties",
+    "patternProperties",
+    "additionalProperties",
+    "required",
+    "minProperties",
+    "maxProperties",
+    "propertyNames",
+    "items",
+    "prefixItems",
+    "contains",
+    "minContains",
+    "maxContains",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "format",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+}
+
 
 def _validate_tool_args(schema: dict[str, Any], args: Any) -> str | None:
     """校验工具 JSON Schema，拒绝未知字段、非法数组项和越界值。
@@ -39,45 +89,108 @@ def _validate_tool_args(schema: dict[str, Any], args: Any) -> str | None:
     工具 schema 是代码拥有的安全边界，不能把模型传入的未知字段静默放行。
     返回值只包含字段名和约束类型，不回显用户或模型参数内容。
     """
-    return _validate_schema_value(schema, args, "")
+    return _validate_schema_value(schema, args, "", 0)
 
 
-def _validate_schema_value(schema: dict[str, Any], value: Any, path: str) -> str | None:
+def _validate_schema_value(
+    schema: dict[str, Any], value: Any, path: str, depth: int = 0
+) -> str | None:
     if not isinstance(schema, dict):
         return "invalid_schema"
+    if depth > _MAX_SCHEMA_DEPTH:
+        return "schema_depth_exceeded"
+    if any(key not in _SCHEMA_KEYWORDS for key in schema):
+        return "unsupported_schema_keyword"
+    if "$ref" in schema:
+        return "unsupported_schema_reference"
     for candidate in schema.get("allOf", []):
-        error = _validate_schema_value(candidate, value, path)
+        error = _validate_schema_value(candidate, value, path, depth + 1)
         if error:
             return error
-    any_of = schema.get("anyOf") or schema.get("oneOf")
-    if any_of and not any(
-        _validate_schema_value(candidate, value, path) is None for candidate in any_of
-    ):
-        return f"invalid_union:{path or 'value'}"
+    if "anyOf" in schema:
+        candidates = schema["anyOf"]
+        if not isinstance(candidates, list) or not candidates:
+            return "invalid_schema"
+        if not any(
+            _validate_schema_value(candidate, value, path, depth + 1) is None
+            for candidate in candidates
+        ):
+            return f"invalid_union:{path or 'value'}"
+    if "oneOf" in schema:
+        candidates = schema["oneOf"]
+        if not isinstance(candidates, list) or not candidates:
+            return "invalid_schema"
+        matches = sum(
+            _validate_schema_value(candidate, value, path, depth + 1) is None
+            for candidate in candidates
+        )
+        if matches != 1:
+            return f"invalid_union:{path or 'value'}"
+    if "not" in schema and _validate_schema_value(schema["not"], value, path, depth + 1) is None:
+        return f"invalid_not:{path or 'value'}"
     if "const" in schema and value != schema["const"]:
         return f"invalid_const:{path or 'value'}"
     if "enum" in schema and value not in schema["enum"]:
         return f"invalid_enum:{path or 'value'}"
     expected = schema.get("type")
-    if expected and not _matches_json_type(value, expected):
+    if expected is not None and not _matches_json_type(value, expected):
+        if not isinstance(expected, (str, list)) or any(
+            item not in {"object", "array", "string", "integer", "number", "boolean", "null"}
+            for item in ([expected] if isinstance(expected, str) else expected)
+        ):
+            return "invalid_schema"
         return f"invalid_type:{path or 'value'}"
 
     if isinstance(value, dict):
         properties = schema.get("properties") or {}
+        if not isinstance(properties, dict):
+            return "invalid_schema"
         for name in schema.get("required", []):
             if name not in value:
                 return f"missing_required:{_join_path(path, name)}"
-        # 工具 schema 由服务端维护；未显式声明动态字段时也拒绝未知参数。
-        if schema.get("additionalProperties", False) is False:
-            unknown = next((name for name in value if name not in properties), None)
-            if unknown is not None:
-                return f"unknown_argument:{_join_path(path, unknown)}"
+        if not isinstance(schema.get("required", []), list) or any(
+            not isinstance(name, str) for name in schema.get("required", [])
+        ):
+            return "invalid_schema"
+        if "minProperties" in schema and len(value) < schema["minProperties"]:
+            return f"below_min_properties:{path or 'value'}"
+        if "maxProperties" in schema and len(value) > schema["maxProperties"]:
+            return f"above_max_properties:{path or 'value'}"
+        additional = schema.get("additionalProperties", True)
+        unknown = [name for name in value if name not in properties]
+        if additional is False and unknown:
+            return f"unknown_argument:{_join_path(path, unknown[0])}"
+        if isinstance(additional, dict):
+            for name in unknown:
+                error = _validate_schema_value(
+                    additional, value[name], _join_path(path, name), depth + 1
+                )
+                if error:
+                    return error
+        elif not isinstance(additional, bool):
+            return "invalid_schema"
+        pattern_properties = schema.get("patternProperties", {})
+        if not isinstance(pattern_properties, dict):
+            return "invalid_schema"
         for name, item in value.items():
             rule = properties.get(name)
             if isinstance(rule, dict):
-                error = _validate_schema_value(rule, item, _join_path(path, name))
+                error = _validate_schema_value(rule, item, _join_path(path, name), depth + 1)
                 if error:
                     return error
+            elif name not in unknown:
+                return "invalid_schema"
+            for pattern, pattern_rule in pattern_properties.items():
+                try:
+                    matched = re.search(pattern, name) is not None
+                except re.error:
+                    return "invalid_schema"
+                if matched:
+                    error = _validate_schema_value(
+                        pattern_rule, item, _join_path(path, name), depth + 1
+                    )
+                    if error:
+                        return error
         return None
 
     if isinstance(value, list):
@@ -85,10 +198,27 @@ def _validate_schema_value(schema: dict[str, Any], value: Any, path: str) -> str
             return f"below_min_items:{path or 'value'}"
         if "maxItems" in schema and len(value) > schema["maxItems"]:
             return f"above_max_items:{path or 'value'}"
+        if (
+            "uniqueItems" in schema
+            and schema["uniqueItems"]
+            and len({repr(item) for item in value}) != len(value)
+        ):
+            return f"duplicate_items:{path or 'value'}"
+        prefix_items = schema.get("prefixItems") or []
+        if not isinstance(prefix_items, list):
+            return "invalid_schema"
+        for index, item_schema in enumerate(prefix_items):
+            if index >= len(value):
+                break
+            error = _validate_schema_value(item_schema, value[index], f"{path}[{index}]", depth + 1)
+            if error:
+                return error
         item_schema = schema.get("items")
+        if item_schema is False and len(value) > len(prefix_items):
+            return f"too_many_items:{path or 'value'}"
         if isinstance(item_schema, dict):
-            for index, item in enumerate(value):
-                error = _validate_schema_value(item_schema, item, f"{path}[{index}]")
+            for index, item in enumerate(value[len(prefix_items) :], start=len(prefix_items)):
+                error = _validate_schema_value(item_schema, item, f"{path}[{index}]", depth + 1)
                 if error:
                     return error
         return None
@@ -113,6 +243,33 @@ def _validate_schema_value(schema: dict[str, Any], value: Any, path: str) -> str
             return f"below_minimum:{path or 'value'}"
         if "maximum" in schema and value > schema["maximum"]:
             return f"above_maximum:{path or 'value'}"
+        if "exclusiveMinimum" in schema:
+            bound = schema["exclusiveMinimum"]
+            if not isinstance(bound, (int, float)) or isinstance(bound, bool):
+                return "invalid_schema"
+            if value <= bound:
+                return f"below_exclusive_minimum:{path or 'value'}"
+        if "exclusiveMaximum" in schema:
+            bound = schema["exclusiveMaximum"]
+            if not isinstance(bound, (int, float)) or isinstance(bound, bool):
+                return "invalid_schema"
+            if value >= bound:
+                return f"above_exclusive_maximum:{path or 'value'}"
+        if "multipleOf" in schema:
+            divisor = schema["multipleOf"]
+            if not isinstance(divisor, (int, float)) or isinstance(divisor, bool) or divisor <= 0:
+                return "invalid_schema"
+            quotient = value / divisor
+            if not math.isclose(quotient, round(quotient), rel_tol=0.0, abs_tol=1e-9):
+                return f"not_multiple_of:{path or 'value'}"
+    if isinstance(value, str) and schema.get("format"):
+        if schema["format"] == "date-time":
+            from datetime import datetime
+
+            try:
+                datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return f"invalid_format:{path or 'value'}"
     return None
 
 
@@ -131,7 +288,9 @@ def _matches_json_type(value: Any, expected: str | list[str]) -> bool:
         "boolean": lambda item: isinstance(item, bool),
         "null": lambda item: item is None,
     }
-    return any(checks.get(kind, lambda _: True)(value) for kind in expected_types)
+    if not isinstance(expected_types, list) or any(kind not in checks for kind in expected_types):
+        return False
+    return any(checks[kind](value) for kind in expected_types)
 
 
 class ToolRegistry:
@@ -219,7 +378,7 @@ class ToolRegistry:
     async def dispatch(self, tool_name: str, args: dict[str, Any]) -> Observation:
         tool = self._tools.get(tool_name)
         if tool is None:
-            record_agent_tool_invocation(tool_name, "failure")
+            record_agent_tool_invocation(tool_name, "failure", self._tools.keys())
             return Observation(
                 tool_name=tool_name,
                 success=False,
@@ -227,7 +386,7 @@ class ToolRegistry:
             )
         validation_error = _validate_tool_args(tool.schema().input_schema, args)
         if validation_error:
-            record_agent_tool_invocation(tool_name, "failure")
+            record_agent_tool_invocation(tool_name, "failure", self._tools.keys())
             return Observation(
                 tool_name=tool_name,
                 success=False,
@@ -239,14 +398,16 @@ class ToolRegistry:
             if output_schema:
                 output_error = _validate_schema_value(output_schema, observation.result, "result")
                 if output_error:
-                    record_agent_tool_invocation(tool_name, "failure")
+                    record_agent_tool_invocation(tool_name, "failure", self._tools.keys())
                     return Observation(
                         tool_name=tool_name,
                         success=False,
                         error=f"invalid_tool_output:{output_error}",
                         latency_ms=observation.latency_ms,
                     )
-        record_agent_tool_invocation(tool_name, "success" if observation.success else "failure")
+        record_agent_tool_invocation(
+            tool_name, "success" if observation.success else "failure", self._tools.keys()
+        )
         return observation
 
 

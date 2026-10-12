@@ -70,7 +70,9 @@ public class AgentExperienceKpiQuery {
                 "      AND JSONExtractString(extra_json, 'feedback') = 'ADOPTED') + " +
                 "      countIf(event_type = 'agent_chat_feedback' " +
                 "      AND JSONExtractString(extra_json, 'feedback') = 'IGNORED'))) as agent_adoption_rate " +
-                "  FROM cog_kpi_event";
+                "  FROM cog_kpi_event "
+                        + "WHERE event_type IN ('agent_chat_response', 'agent_chat_feedback') "
+                        + "AND JSONExtractString(extra_json, 'source') = 'SERVER_AGENT'";
 
         try {
             return clickHouseJdbcTemplate.query(sql, rs -> {
@@ -111,7 +113,9 @@ public class AgentExperienceKpiQuery {
                 "        AND JSONExtractBool(extra_json, 'hasProvenanceWarning'))) / " +
                 "      countIf(event_type = 'alert_brief_generated')) " +
                 "      as alert_brief_provenance_warning_rate " +
-                "  FROM cog_kpi_event";
+                "  FROM cog_kpi_event "
+                        + "WHERE event_type = 'alert_brief_generated' "
+                        + "AND JSONExtractString(extra_json, 'source') = 'SERVER_AGENT'";
 
         try {
             return clickHouseJdbcTemplate.query(sql, rs -> {

@@ -13,17 +13,17 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * 主要功能：
  * - 服务启动：启动Spring Boot应用，初始化数据采集服务
  * - 自动初始化：通过@PostConstruct注解，自动初始化DataCollectorService
- * - WebSocket连接：自动建立与OKX交易所的WebSocket连接
+ * - WebSocket连接：按配置建立 OKX、Binance、Bybit 等交易所的连接
  * - Kafka生产者：初始化Kafka生产者，准备发送数据到消息队列
  * 
  * 启动后的初始化流程（DataCollectorService.init()）：
- * 1. 读取配置的交易对列表（如：BTC-USDT, ETH-USDT）
- * 2. 为每个交易对创建OkxWebSocketClient
- * 3. 建立WebSocket连接并订阅交易频道
+ * 1. 读取配置的交易对列表（如：BTC-USDT, ETH-USDT）与来源配置
+ * 2. 为各交易所创建对应的 WebSocket 客户端并按来源规范化符号
+ * 3. 建立连接、订阅交易频道，并由健康协调器维护重连与降载
  * 4. 初始化Redis监控统计
  * 5. 启动监控线程，定期检查连接状态
  * 
- * 数据流向：OKX交易所 → WebSocket → TradeEvent → JSON序列化 → Kafka (crypto-trades主题)
+ * 数据流向：交易所 WebSocket → TradeEvent 富化/DQ → JSON序列化 → Kafka (crypto-trades主题)
  */
 @Slf4j
 @EnableScheduling

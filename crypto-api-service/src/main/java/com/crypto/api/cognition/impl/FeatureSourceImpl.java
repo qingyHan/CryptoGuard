@@ -2,6 +2,7 @@ package com.crypto.api.cognition.impl;
 
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.FeatureSource;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -78,12 +79,10 @@ public class FeatureSourceImpl implements FeatureSource {
                         map.put("realized_volatility_20", rs.getBigDecimal("realized_volatility_20"));
                         map.put("trend", rs.getString("trend"));
                         map.put("feature_version", rs.getString("feature_version"));
-                        map.put("ts", rs.getTimestamp("ts") != null ? rs.getTimestamp("ts").toLocalDateTime() : null);
+                        map.put("ts", DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("ts")));
                         map.put("timeframe", rs.getString("timeframe"));
-                        map.put("closed_at", rs.getTimestamp("closed_at") != null
-                                ? rs.getTimestamp("closed_at").toLocalDateTime() : null);
-                        map.put("available_at", rs.getTimestamp("available_at") != null
-                                ? rs.getTimestamp("available_at").toLocalDateTime() : null);
+                        map.put("closed_at", DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("closed_at")));
+                        map.put("available_at", DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("available_at")));
                         map.put("feature_spec_digest", rs.getString("feature_spec_digest"));
                         return map;
                     },

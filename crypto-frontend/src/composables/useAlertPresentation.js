@@ -1,13 +1,30 @@
+const alertTypeLabels = {
+  PRICE_SPIKE: '价格暴涨',
+  PRICE_DROP: '价格暴跌',
+  VOLUME_ANOMALY: '交易量异常',
+  WHALE_TRADE: '巨鲸交易',
+  ARBITRAGE_OPPORTUNITY: '价差套利',
+  VOLATILITY_ANOMALY: '波动率异常',
+  MARKET_DEPTH_IMBALANCE: '市场深度失衡',
+  FUNDING_RATE_ANOMALY: '资金费率异常',
+  BASIS_ANOMALY: '期现基差异常',
+  VOLATILITY_SURGE: '波动率激增',
+  TREND_REVERSAL: '趋势反转',
+  SUPPORT_BREAK: '跌破支撑',
+  RESISTANCE_BREAK: '突破压力',
+  RSI_OVERBOUGHT: 'RSI超买',
+  RSI_OVERSOLD: 'RSI超卖',
+  MOMENTUM_SHIFT: '动量变化'
+}
+
+export const alertTypeOptions = Object.entries(alertTypeLabels).map(([value, label]) => ({
+  value,
+  label
+}))
+
 export function useAlertPresentation() {
   const getAlertTypeName = (type) => {
-    const types = {
-      PRICE_SPIKE: '价格暴涨',
-      PRICE_DROP: '价格暴跌',
-      VOLUME_ANOMALY: '交易量异常',
-      WHALE_TRADE: '巨鲸交易',
-      ARBITRAGE_OPPORTUNITY: '价差套利'
-    }
-    return types[type] || type
+    return alertTypeLabels[type] || type
   }
 
   const getAlertTypeTag = (type) => {
@@ -16,9 +33,9 @@ export function useAlertPresentation() {
       PRICE_DROP: 'warning',
       VOLUME_ANOMALY: 'success',
       WHALE_TRADE: 'info',
-      ARBITRAGE_OPPORTUNITY: ''
+      ARBITRAGE_OPPORTUNITY: 'primary'
     }
-    return tags[type] || ''
+    return tags[type] || 'info'
   }
 
   const getSeverityName = (severity) => {
@@ -38,7 +55,7 @@ export function useAlertPresentation() {
       MEDIUM: 'info',
       LOW: 'success'
     }
-    return types[severity] || ''
+    return types[severity] || 'info'
   }
 
   const getLifecycleName = (status) => {
@@ -60,11 +77,20 @@ export function useAlertPresentation() {
   }
 
   const formatPrice = (price) => {
-    if (!price) return '0.00'
+    if (price == null || price === '' || !Number.isFinite(Number(price))) return '未提供'
     return Number(price).toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2
     })
+  }
+
+  const getSourceName = (source) => {
+    const key = String(source || '')
+      .trim()
+      .toLowerCase()
+    if (!key || key === 'unknown') return '来源未知'
+    if (key === 'composite') return '跨交易所复合市场'
+    return { okx: 'OKX', binance: 'Binance', bybit: 'Bybit' }[key] || source
   }
 
   const formatLargeNumber = (num) => {
@@ -117,6 +143,7 @@ export function useAlertPresentation() {
     getLifecycleName,
     getLifecycleTag,
     formatPrice,
+    getSourceName,
     formatLargeNumber,
     formatTime,
     formatExplanation

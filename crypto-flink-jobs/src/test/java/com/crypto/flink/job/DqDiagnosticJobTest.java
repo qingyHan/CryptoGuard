@@ -6,13 +6,21 @@ import com.crypto.flink.model.DqDiagnosisRecord;
 import com.crypto.flink.job.DqDiagnosticJob.DqAggregateAccumulator;
 import com.crypto.flink.job.DqDiagnosticJob.DqMetricsAggregator;
 import com.crypto.flink.job.DqDiagnosticJob.DqDiagnoseAsyncFunction;
+import com.sun.net.httpserver.HttpServer;
+import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.streaming.api.functions.async.ResultFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -30,9 +38,74 @@ class DqDiagnosticJobTest {
     void setUp() throws Exception {
         aggregator = new DqMetricsAggregator();
         // 初始化异步方法实例并利用反射获取私有的 executeRuleBasedDiagnostics 方法
-        asyncFunction = new DqDiagnoseAsyncFunction("http://dummy-url:8080/diagnose");
+        asyncFunction = new DqDiagnoseAsyncFunction(
+                "http://dummy-url:8080/api/internal/dq/diagnose", "test-token");
         ruleDiagnosticsMethod = DqDiagnoseAsyncFunction.class.getDeclaredMethod("executeRuleBasedDiagnostics", DqAggregateResult.class);
         ruleDiagnosticsMethod.setAccessible(true);
+    }
+
+    @Test
+    void internalDiagnosisRequestShouldSendServiceTokenAndConsumeHttp200() throws Exception {
+        AtomicReference<String> token = new AtomicReference<>();
+        AtomicReference<String> body = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/api/internal/dq/diagnose", exchange -> {
+            token.set(exchange.getRequestHeaders().getFirst("X-Internal-Token"));
+            body.set(new String(exchange.getRequestBody().readAllBytes()));
+            byte[] response = ("{\"code\":200,\"data\":{"
+                    + "\"cause\":\"clock_skew\",\"confidence\":0.91,"
+                    + "\"suggestedAction\":\"throttle\",\"reason\":\"clock\"}}")
+                    .getBytes();
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+
+        try {
+            DqDiagnoseAsyncFunction function = new DqDiagnoseAsyncFunction(
+                    "http://127.0.0.1:" + server.getAddress().getPort()
+                            + "/api/internal/dq/diagnose",
+                    "service-token");
+            function.open(new OpenContext() { });
+            DqAggregateResult input = DqAggregateResult.builder()
+                    .symbol("BTC-USDT")
+                    .source("OKX")
+                    .windowEnd(1_710_000_000_000L)
+                    .totalCount(1)
+                    .clockSkewCount(1)
+                    .reasonCodes(List.of("CLOCK_SKEW"))
+                    .build();
+            CompletableFuture<Collection<DqDiagnosisRecord>> completed = new CompletableFuture<>();
+            function.asyncInvoke(input, new ResultFuture<>() {
+                @Override
+                public void complete(Collection<DqDiagnosisRecord> result) {
+                    completed.complete(result);
+                }
+
+                @Override
+                public void completeExceptionally(Throwable error) {
+                    completed.completeExceptionally(error);
+                }
+            });
+
+            DqDiagnosisRecord record = completed.get(5, TimeUnit.SECONDS).iterator().next();
+            assertEquals("service-token", token.get());
+            assertTrue(body.get().contains("\"symbol\":\"BTC-USDT\""));
+            assertEquals("clock_skew", record.getCause());
+            assertEquals("throttle", record.getSuggestedAction());
+            assertEquals(0.91f, record.getConfidence(), 0.0001f);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void diagnosisClientShouldRejectPublicEndpointOrMissingServiceToken() {
+        assertThrows(IllegalArgumentException.class, () -> new DqDiagnoseAsyncFunction(
+                "http://crypto-api:8080/api/cognition/diagnose", "service-token"));
+        assertThrows(IllegalArgumentException.class, () -> new DqDiagnoseAsyncFunction(
+                "http://crypto-api:8080/api/internal/dq/diagnose", ""));
     }
 
     private DqDiagnosisRecord invokeRuleBasedDiagnostics(DqAggregateResult result) throws Exception {

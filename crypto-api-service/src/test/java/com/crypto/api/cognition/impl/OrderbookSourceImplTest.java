@@ -1,7 +1,5 @@
 package com.crypto.api.cognition.impl;
 
-import com.crypto.api.dto.MarketDataDTO;
-import com.crypto.api.service.MarketDataService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.common.entity.DepthEvent;
 import com.crypto.common.entity.OrderBookLevel;
@@ -15,124 +13,168 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class OrderbookSourceImplTest {
-
-    @Mock MarketDataService marketDataService;
-    @Mock StringRedisTemplate stringRedisTemplate;
+    @Mock StringRedisTemplate redis;
     @Mock ValueOperations<String, String> valueOps;
-
-    private final ObjectMapper objectMapper = new ObjectMapper();
-    private OrderbookSourceImpl source;
-
-    private static final long FRESHNESS_MS = 15_000L;
+    private final ObjectMapper json = new ObjectMapper();
+    private static final Instant NOW = Instant.parse("2026-09-19T00:00:01Z");
     private static final String KEY = "market:depth:binance:BTC-USDT";
+    private OrderbookSourceImpl source;
 
     @BeforeEach
     void setUp() {
-        lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
-        source = new OrderbookSourceImpl(marketDataService, stringRedisTemplate, objectMapper, FRESHNESS_MS);
+        lenient().when(redis.opsForValue()).thenReturn(valueOps);
+        source = new OrderbookSourceImpl(redis, json, 15000, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private MarketEvent event() {
-        return MarketEvent.builder().symbol("BTC-USDT").build();
+        return MarketEvent.builder().symbol("BTC-USDT")
+                .triggerTime(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC)).build();
     }
 
-    private String freshDepthJson() throws Exception {
-        DepthEvent depth = DepthEvent.builder()
-                .symbol("BTC-USDT").sourceSymbol("BTCUSDT").exchange("binance")
-                .eventTime(System.currentTimeMillis()).ingestTime(System.currentTimeMillis())
-                .bids(List.of(new OrderBookLevel(new BigDecimal("60000.1"), new BigDecimal("1.5"))))
-                .asks(List.of(new OrderBookLevel(new BigDecimal("60000.2"), new BigDecimal("0.8"))))
-                .build();
-        return objectMapper.writeValueAsString(depth);
+    private DepthEvent depth() {
+        return DepthEvent.builder().symbol("BTC-USDT").sourceSymbol("BTCUSDT").exchange("binance")
+                .eventTime(NOW.toEpochMilli() - 1000).eventTimeSource("EXCHANGE")
+                .ingestTime(NOW.toEpochMilli() - 500).lastUpdateId(42L)
+                .bids(List.of(level("100", "2"))).asks(List.of(level("101", "1"))).build();
     }
 
-    @Test
-    void returnsObservedDepth_whenFreshSnapshotPresent() throws Exception {
-        when(valueOps.get(eq(KEY))).thenReturn(freshDepthJson());
+    private OrderBookLevel level(String price, String quantity) {
+        return new OrderBookLevel(new BigDecimal(price), new BigDecimal(quantity));
+    }
 
-        Map<String, Object> result = source.latestNear(event());
-
-        assertThat(result.get("provenance")).isEqualTo("OBSERVED");
-        assertThat(result.get("synthetic")).isEqualTo(false);
-        assertThat(result.get("exchange")).isEqualTo("binance");
-        assertThat(result).containsKey("asOf").containsKey("staleness");
-        List<?> bids = (List<?>) result.get("bids");
-        List<?> firstBid = (List<?>) bids.getFirst();
-        assertThat(firstBid).hasSize(2);
-        assertThat(firstBid.get(0)).isEqualTo(60000.1);
-        assertThat(firstBid.get(1)).isEqualTo(1.5);
-        // 真实盘口附带流动性指标
-        Map<?, ?> liq = (Map<?, ?>) result.get("liquidity");
-        assertThat(liq).isNotNull();
-        assertThat((double) liq.get("spread")).isCloseTo(0.1, org.assertj.core.data.Offset.offset(1e-9)); // 60000.2-60000.1
-        assertThat(liq.containsKey("relativeSpread")).isTrue();
-        assertThat(liq.containsKey("imbalance1pct")).isTrue();
-        assertThat(liq.containsKey("bidDepth1pct")).isTrue();
-        assertThat(liq.containsKey("askDepth1pct")).isTrue();
-        // 命中真实盘口时不应触碰行情服务
-        org.mockito.Mockito.verifyNoInteractions(marketDataService);
+    private Map<String, Object> read(DepthEvent depth, MarketEvent anchor) throws Exception {
+        when(valueOps.get(KEY)).thenReturn(json.writeValueAsString(depth));
+        return source.latestNear(anchor);
     }
 
     @Test
-    void fallsBackToSynthetic_whenSnapshotMissing() {
-        when(valueOps.get(eq(KEY))).thenReturn(null);
-        MarketDataDTO.PriceData price = new MarketDataDTO.PriceData();
-        price.setPrice(new BigDecimal("60000"));
-        when(marketDataService.getRealtimePrice("BTC-USDT")).thenReturn(price);
-
-        Map<String, Object> result = source.latestNear(event());
-
-        assertThat(result.get("provenance")).isEqualTo("SYNTHETIC");
-        assertThat(result.get("synthetic")).isEqualTo(true);
-        assertThat(result.get("bids")).isNotNull();
+    void serializesTheContractConsumedByPython() throws Exception {
+        var expected = json.readTree(getClass().getResourceAsStream("/contracts/orderbook-evidence.json"));
+        assertThat(json.readTree(json.writeValueAsString(read(depth(), event())))).isEqualTo(expected);
     }
 
     @Test
-    void fallsBackToSynthetic_whenSnapshotStale() throws Exception {
-        DepthEvent stale = DepthEvent.builder()
-                .symbol("BTC-USDT").sourceSymbol("BTCUSDT").exchange("binance")
-                .eventTime(System.currentTimeMillis() - (FRESHNESS_MS + 60_000L))
-                .ingestTime(System.currentTimeMillis() - (FRESHNESS_MS + 60_000L))
-                .bids(List.of(new OrderBookLevel(new BigDecimal("60000"), new BigDecimal("1"))))
-                .asks(List.of(new OrderBookLevel(new BigDecimal("60001"), new BigDecimal("1"))))
-                .build();
-        when(valueOps.get(eq(KEY))).thenReturn(objectMapper.writeValueAsString(stale));
-        MarketDataDTO.PriceData price = new MarketDataDTO.PriceData();
-        price.setPrice(new BigDecimal("60000"));
-        when(marketDataService.getRealtimePrice("BTC-USDT")).thenReturn(price);
-
-        Map<String, Object> result = source.latestNear(event());
-
-        assertThat(result.get("provenance")).isEqualTo("SYNTHETIC");
+    void receivedClockNeverBecomesExchangeOrAvailabilityTime() throws Exception {
+        DepthEvent depth = depth();
+        depth.setEventTimeSource("RECEIVED");
+        depth.setEventTime(depth.getIngestTime());
+        assertThat(read(depth, event())).containsEntry("available", true)
+                .containsEntry("observedAt", null).containsEntry("availableAt", null)
+                .containsEntry("timeSource", "RECEIVED");
     }
 
     @Test
-    void fallsBackToSynthetic_whenRedisThrows() {
-        when(valueOps.get(any())).thenThrow(new RuntimeException("redis down"));
-        MarketDataDTO.PriceData price = new MarketDataDTO.PriceData();
-        price.setPrice(new BigDecimal("60000"));
-        when(marketDataService.getRealtimePrice("BTC-USDT")).thenReturn(price);
-
-        Map<String, Object> result = source.latestNear(event());
-
-        assertThat(result.get("provenance")).isEqualTo("SYNTHETIC");
+    void latestQueryFreezesTimeAfterRedisReadInsteadOfRejectingNewlyArrivedSnapshot() throws Exception {
+        Clock changingClock = mock(Clock.class);
+        boolean[] readCompleted = {false};
+        when(changingClock.millis()).thenAnswer(ignored -> NOW.toEpochMilli() - (readCompleted[0] ? 0 : 1000));
+        when(valueOps.get(KEY)).thenAnswer(ignored -> {
+            readCompleted[0] = true;
+            return json.writeValueAsString(depth());
+        });
+        var latestSource = new OrderbookSourceImpl(redis, json, 15000, changingClock);
+        assertThat(latestSource.latestNear(MarketEvent.builder().symbol("BTC-USDT").build()))
+                .containsEntry("available", true).containsEntry("retrievedAt", NOW.toString());
     }
 
     @Test
-    void emptyForNullOrBlankSymbol() {
+    void missingOrMalformedSnapshotNeverCreatesLevels() {
+        for (String payload : List.of("", "null", "{broken")) {
+            when(valueOps.get(KEY)).thenReturn(payload);
+            assertThat(source.latestNear(event())).containsEntry("available", false)
+                    .doesNotContainKeys("bids", "asks", "liquidity");
+        }
+        when(valueOps.get(KEY)).thenReturn(null);
+        assertThat(source.latestNear(event())).containsEntry("missingReason", "no_snapshot");
+    }
+
+    @Test
+    void redisFailureRemainsFailure() {
+        when(valueOps.get(KEY)).thenThrow(new IllegalStateException("redis unavailable"));
+        assertThatThrownBy(() -> source.latestNear(event())).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void validatesBothIdentityAndEveryLevel() throws Exception {
+        for (Consumer<DepthEvent> mutation : List.<Consumer<DepthEvent>>of(
+                d -> d.setSymbol("ETH-USDT"), d -> d.setExchange("okx"))) {
+            DepthEvent depth = depth();
+            mutation.accept(depth);
+            assertThat(read(depth, event())).containsEntry("available", false)
+                    .containsEntry("missingReason", "scope_mismatch");
+        }
+        for (List<OrderBookLevel> bids : List.of(
+                List.<OrderBookLevel>of(), List.of(level("101", "1")), List.of(level("102", "1")),
+                List.of(level("100", "1"), level("100", "2")),
+                List.of(level("99", "1"), level("100", "1")),
+                List.of(level("100", "1"), level("99", "-1")))) {
+            DepthEvent depth = depth();
+            depth.setBids(bids);
+            assertThat(read(depth, event())).containsEntry("missingReason", "invalid_snapshot");
+        }
+        DepthEvent depth = depth();
+        depth.setAsks(List.of(level("102", "1"), level("101", "1")));
+        assertThat(read(depth, event())).containsEntry("missingReason", "invalid_snapshot");
+    }
+
+    @Test
+    void validatesMissingFutureAndInconsistentClocks() throws Exception {
+        for (Consumer<DepthEvent> mutation : List.<Consumer<DepthEvent>>of(
+                d -> d.setIngestTime(null), d -> d.setIngestTime(d.getEventTime() - 1),
+                d -> d.setEventTimeSource("RECEIVED"))) {
+            DepthEvent depth = depth();
+            mutation.accept(depth);
+            assertThat(read(depth, event())).containsEntry("missingReason", "invalid_time");
+        }
+        DepthEvent future = depth();
+        future.setIngestTime(NOW.toEpochMilli() + 1);
+        assertThat(read(future, event())).containsEntry("missingReason", "future_snapshot");
+        DepthEvent unknown = depth();
+        unknown.setEventTimeSource(null);
+        assertThat(read(unknown, event())).containsEntry("missingReason", "unknown_time_source");
+        var legacy = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(depth());
+        legacy.remove("eventTimeSource");
+        when(valueOps.get(KEY)).thenReturn(legacy.toString());
+        assertThat(source.latestNear(event())).containsEntry("timeSource", "UNKNOWN")
+                .containsEntry("available", false);
+    }
+
+    @Test
+    void respectsBothReadFreshnessAndEventAnchor() throws Exception {
+        MarketEvent historical = MarketEvent.builder().symbol("BTC-USDT")
+                .triggerTime(event().getTriggerTime().minusHours(1)).build();
+        assertThat(read(depth(), historical)).containsEntry("missingReason", "snapshot_after_anchor");
+        MarketEvent future = MarketEvent.builder().symbol("BTC-USDT")
+                .triggerTime(event().getTriggerTime().plusSeconds(1)).build();
+        assertThat(source.latestNear(future)).containsEntry("missingReason", "future_anchor");
+        DepthEvent edge = depth();
+        edge.setEventTime(NOW.toEpochMilli() - 15000);
+        assertThat(read(edge, event())).containsEntry("available", true);
+        edge.setEventTime(edge.getEventTime() - 1);
+        assertThat(read(edge, event())).containsEntry("missingReason", "stale_snapshot");
+    }
+
+    @Test
+    void invalidRequestAndConfigurationDoNotReadRedis() {
         assertThat(source.latestNear(null)).isEmpty();
-        MarketEvent blank = MarketEvent.builder().symbol("  ").build();
-        assertThat(source.latestNear(blank)).isEmpty();
+        assertThat(source.latestNear(MarketEvent.builder().symbol(" ").build())).isEmpty();
+        assertThatThrownBy(() -> new OrderbookSourceImpl(redis, json, 0))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

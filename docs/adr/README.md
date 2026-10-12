@@ -13,3 +13,4 @@
 - [0003：认知 HTTP 适配层不拥有查询与诊断策略](0003-thin-cognition-http-adapter.md)
 - [0004：智能研判采用全局工作台与业务上下文入口](0004-global-copilot-workspace.md)
 - [0005：Agent 对话使用认证 SSE 进度流](0005-agent-authenticated-sse.md)
+- [0006：市场告警归属、来源与流式解码边界](0006-market-alert-and-stream-boundaries.md)

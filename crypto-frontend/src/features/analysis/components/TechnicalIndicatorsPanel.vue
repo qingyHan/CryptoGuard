@@ -1,5 +1,5 @@
 <template>
-  <el-row :gutter="16">
+  <el-row :gutter="16" class="indicators-grid">
     <!-- RSI -->
     <el-col :xs="24" :sm="12" :lg="6">
       <el-card shadow="hover" class="indicator-card">
@@ -128,14 +128,14 @@ const props = defineProps({
 })
 
 const getRSIStatus = (rsi) => {
-  if (!rsi) return { type: 'info', text: '加载中' }
+  if (rsi == null || !Number.isFinite(Number(rsi))) return { type: 'info', text: '暂无数据' }
   if (rsi > 70) return { type: 'danger', text: '超买' }
   if (rsi < 30) return { type: 'success', text: '超卖' }
   return { type: 'warning', text: '中性' }
 }
 
 const getRSIColor = (rsi) => {
-  if (!rsi) return 'var(--color-text-tertiary)'
+  if (rsi == null) return 'var(--color-text-tertiary)'
   if (rsi > 70) return 'var(--color-down)'
   if (rsi < 30) return 'var(--color-up)'
   return 'var(--color-brand-500)'
@@ -157,7 +157,7 @@ const bollingerStatus = computed(() => {
 
 const kdjStatus = computed(() => {
   const kdj = props.indicators.kdj
-  if (!kdj || !kdj.j) return { type: 'info', text: '加载中' }
+  if (!kdj || kdj.j == null) return { type: 'info', text: '暂无数据' }
   if (kdj.j > 80) return { type: 'danger', text: '超买区' }
   if (kdj.j < 20) return { type: 'success', text: '超卖区' }
   if (kdj.k > kdj.d) return { type: 'success', text: '金叉' }
@@ -166,8 +166,19 @@ const kdjStatus = computed(() => {
 </script>
 
 <style scoped>
+.indicators-grid {
+  align-items: stretch;
+  row-gap: 16px;
+}
+.indicators-grid > .el-col {
+  display: flex;
+}
 .indicator-card {
-  height: 180px;
+  width: 100%;
+  min-height: 228px;
+}
+.indicator-card :deep(.el-card__body) {
+  overflow: visible;
 }
 
 .indicator-header {

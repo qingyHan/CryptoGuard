@@ -51,6 +51,14 @@ class BinanceEndpointManagerTest {
         assertEquals("wss://stream.binance.com:9443/stream?streams=btcusdt@trade/ethusdt@trade", url);
     }
 
+    @Test
+    void endpointCandidatesDoNotMixBinanceUsIntoGlobalSource() {
+        List<String> candidates = manager.buildEndpointCandidatesForSymbol("BTCUSDT");
+
+        assertTrue(candidates.stream().noneMatch(url -> url.contains("binance.us")));
+        assertTrue(candidates.stream().anyMatch(url -> url.contains("stream.binance.com")));
+    }
+
     // ========== normalizeToStdSymbol ==========
 
     @Test
@@ -215,7 +223,7 @@ class BinanceEndpointManagerTest {
     @Test
     void clearAll_emptiesAllMaps() {
         manager.markEndpointSuccess("BTC-USDT", "wss://test");
-        manager.clearAll();
+        manager.clearAllState();
 
         // After clear, no preferred endpoint
         List<String> candidates = manager.buildEndpointCandidatesForSymbol("BTC-USDT");

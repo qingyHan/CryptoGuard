@@ -4,7 +4,8 @@ metadata:
   name: crypto-config
 data:
   SPRING_PROFILES_ACTIVE: "prod"
-  ENV: "stage"
+  # Sidecar accepts dev|test|prod; stage is production-like and must use strict prod validation.
+  ENV: "prod"
   WORKERS: "2"
   MYSQL_USE_SSL: "true"
   CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER: "${STAGE_MYSQL_MIGRATION_DEFINER}"

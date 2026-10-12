@@ -1,14 +1,20 @@
 <template>
-  <PageShell>
+  <PageShell
+    :data-state="arbitrageDataState.state"
+    :aria-busy="arbitrageDataState.state === 'loading'"
+  >
     <template #title> 套利监控 </template>
 
     <template #actions>
+      <el-button v-if="permissionDenied" :loading="loading" @click="refreshData"
+        >重新检查权限</el-button
+      >
       <CopilotLaunchButton
         :context="{
           kind: 'ARBITRAGE',
-          symbol: queryForm.symbol || 'BTC-USDT',
+          symbol: appliedQuery.symbol || 'BTC-USDT',
           sourceRoute: '/arbitrage',
-          label: `来自套利监控 · ${queryForm.symbol || '全市场'}`,
+          label: `来自套利监控 · ${appliedQuery.symbol || '全市场'}`,
           initialMessage:
             '请结合跨所套利事件、K 线、资金费率和相关预警，评估当前机会与风险，仅提供只读建议。'
         }"
@@ -16,14 +22,7 @@
     </template>
 
     <template #meta>
-      <div class="stats-bar">
-        <RealtimeStatusCard
-          class="stat-card realtime-link-card"
-          :active="wsConnected"
-          :connected="fallbackAvailable"
-          variant="card"
-          compact
-        />
+      <div v-if="!permissionDenied" class="stats-bar">
         <div class="stat-card">
           <div class="stat-label">24h 唯一机会</div>
           <div class="stat-value">
@@ -45,12 +44,12 @@
         <div class="stat-card" :class="netProfitClass">
           <div class="stat-label">平均净价差</div>
           <div class="stat-value">{{ formatPercent(netProfitPct) }}</div>
-          <div class="stat-subtle">逐机会扣除真实往返成本后均值</div>
+          <div class="stat-subtle">有效机会均值；无成本分解时含估算</div>
         </div>
         <div class="stat-card subtle">
-          <div class="stat-label">套利频率</div>
+          <div class="stat-label">样本套利频率</div>
           <div class="stat-value">{{ formatFrequency }}</div>
-          <div class="stat-subtle">{{ queryForm.recentHours }}h 窗口内</div>
+          <div class="stat-subtle">{{ appliedQuery.recentHours }}h 窗口内</div>
         </div>
         <div class="stat-card subtle">
           <div class="stat-label">最近机会</div>
@@ -59,12 +58,22 @@
       </div>
     </template>
 
-    <div v-if="loadError" class="workspace-load-error" role="alert">
-      <el-alert :title="loadError" type="error" :closable="false" show-icon />
-      <el-button type="primary" plain @click="loadData">重新加载</el-button>
+    <div v-if="loadError && !permissionDenied" class="workspace-load-error" role="alert">
+      <el-alert
+        :title="
+          snapshotUpdatedAt !== null
+            ? `刷新失败，保留上次快照（${formatTime(snapshotUpdatedAt)}）；实时事件不代表汇总已更新。${loadError}`
+            : loadError
+        "
+        :type="snapshotUpdatedAt !== null ? 'warning' : 'error'"
+        :closable="false"
+        show-icon
+      />
+      <el-button type="primary" plain @click="refreshData">重新加载</el-button>
     </div>
 
-    <el-row :gutter="16" class="top-panels">
+    <LoadErrorPlaceholder v-if="permissionDenied" :data-state="arbitrageDataState" />
+    <el-row v-else :gutter="16" class="top-panels">
       <el-col :xs="24" :lg="12">
         <el-card class="panel-card">
           <template #header>
@@ -115,7 +124,7 @@
       </el-col>
     </el-row>
 
-    <el-card class="table-card">
+    <el-card v-if="!permissionDenied" class="table-card">
       <template #header>
         <div class="panel-header">
           <span>套利机会工作台</span>
@@ -137,7 +146,7 @@
             <span class="panel-hint"
               >最近实时事件：{{ liveEventAt ? formatTime(liveEventAt) : '暂无' }}</span
             >
-            <el-button type="primary" :loading="loading" @click="loadData">刷新</el-button>
+            <el-button type="primary" :loading="loading" @click="refreshData">刷新</el-button>
           </div>
         </div>
       </template>
@@ -186,24 +195,30 @@
 
       <div v-if="hasFilters" class="active-filters">
         <span class="filter-label">当前筛选</span>
-        <el-tag v-if="queryForm.symbol" closable @close="clearFilter('symbol')">
-          {{ queryForm.symbol }}
-        </el-tag>
-        <el-tag v-if="queryForm.exchange" type="success" closable @close="clearFilter('exchange')">
-          {{ queryForm.exchange }}
+        <el-tag v-if="appliedQuery.symbol" closable @close="clearFilter('symbol')">
+          {{ appliedQuery.symbol }}
         </el-tag>
         <el-tag
-          v-if="queryForm.minSpreadPct > 0"
+          v-if="appliedQuery.exchange"
+          type="success"
+          closable
+          @close="clearFilter('exchange')"
+        >
+          {{ appliedQuery.exchange }}
+        </el-tag>
+        <el-tag
+          v-if="appliedQuery.minSpreadPct > 0"
           type="warning"
           closable
           @close="clearFilter('minSpreadPct', 0)"
         >
-          >= {{ formatPercent(queryForm.minSpreadPct) }}
+          >= {{ formatPercent(appliedQuery.minSpreadPct) }}
         </el-tag>
       </div>
 
       <el-table
         :data="items"
+        :scrollbar-tabindex="0"
         v-loading="loading"
         :empty-text="
           hasFilters ? '当前筛选条件没有匹配的套利机会' : '最近窗口内暂无可展示的套利机会'
@@ -307,13 +322,14 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { PageShell } from '@/components/layout'
-import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import CopilotLaunchButton from '@/features/copilot/components/CopilotLaunchButton.vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import { getArbitrageOpportunities } from '@/api/arbitrage'
 import { getConnectionStatus, offWebSocketEvent, onWebSocketEvent } from '@/utils/websocket'
 import { formatDateTime } from '@/utils/datetime'
 import { devError } from '@/utils/devLog'
+import { createDataState, DATA_STATES, isPermissionError } from '@/utils/dataState'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import {
   numOrNull,
   grossPctOf,
@@ -328,6 +344,33 @@ import {
 
 const loading = ref(false)
 const loadError = ref('')
+const permissionDenied = ref(false)
+const snapshotUpdatedAt = ref(null)
+const arbitrageDataState = computed(() =>
+  createDataState({
+    state: permissionDenied.value
+      ? DATA_STATES.PERMISSION_DENIED
+      : loading.value
+        ? DATA_STATES.LOADING
+        : loadError.value
+          ? snapshotUpdatedAt.value !== null
+            ? DATA_STATES.STALE
+            : DATA_STATES.ERROR
+          : items.value.length
+            ? DATA_STATES.SUCCESS
+            : DATA_STATES.EMPTY,
+    data: permissionDenied.value ? null : items.value,
+    updatedAt: snapshotUpdatedAt.value,
+    isStale:
+      !permissionDenied.value && snapshotUpdatedAt.value !== null && Boolean(loadError.value),
+    errorCode: permissionDenied.value
+      ? 'arbitrage_forbidden'
+      : loadError.value
+        ? 'arbitrage_unavailable'
+        : null,
+    retryable: !permissionDenied.value && Boolean(loadError.value)
+  })
+)
 const items = ref([])
 const topSymbols = ref([])
 const topRoutes = ref([])
@@ -350,25 +393,27 @@ const queryForm = reactive({
   minSpreadPct: 0,
   recentHours: 24
 })
+const appliedQuery = reactive({ ...queryForm })
 
-// 平均净价差：逐行取真实净价差后求均值（避免对汇总值再减一次费率的双重扣减）
+// 平均净价差仅统计有效值；独立作业沿用显式估算成本，不把缺失值计为零。
 const netProfitPct = computed(() => {
-  const rows = items.value || []
-  if (!rows.length) return 0
-  const sum = rows.reduce((acc, row) => acc + netPctOf(row), 0)
-  return sum / rows.length
+  const values = (items.value || []).map(netPctOf).filter((value) => value !== null)
+  if (!values.length) return null
+  return values.reduce((sum, value) => sum + value, 0) / values.length
 })
 
 const netProfitClass = computed(() => {
   const net = netProfitPct.value
+  if (net === null) return ''
   if (net > 0.3) return 'highlight'
   if (net > 0) return 'subtle'
   return 'warning'
 })
 
 const formatFrequency = computed(() => {
-  const count = Number(summary.value.alerts_last_24h ?? summary.value.total_alerts ?? 0)
-  const hours = queryForm.recentHours || 24
+  const count = numOrNull(summary.value.total_alerts)
+  if (count === null || !Number.isInteger(count) || count < 0) return '—'
+  const hours = appliedQuery.recentHours || 24
   const freq = count / hours
   if (freq >= 1) return `${freq.toFixed(1)} 次/h`
   return `${(freq * 24).toFixed(1)} 次/天`
@@ -376,46 +421,61 @@ const formatFrequency = computed(() => {
 
 const getNetProfitClass = (row) => {
   const net = netPctOf(row)
+  if (net === null) return ''
   if (net > 0.3) return 'profit-high'
   if (net > 0) return 'profit-low'
   return 'profit-negative'
 }
 
 const sortByNetProfit = (a, b) => {
-  return netPctOf(a) - netPctOf(b)
+  const left = netPctOf(a)
+  const right = netPctOf(b)
+  if (left === null) return right === null ? 0 : -1
+  if (right === null) return 1
+  return left - right
 }
 
 const hasFilters = computed(() =>
-  Boolean(queryForm.symbol || queryForm.exchange || queryForm.minSpreadPct > 0)
+  Boolean(appliedQuery.symbol || appliedQuery.exchange || appliedQuery.minSpreadPct > 0)
 )
 
 const buildParams = () => {
   const params = {
-    recentHours: queryForm.recentHours,
-    minSpreadPct: queryForm.minSpreadPct,
+    recentHours: appliedQuery.recentHours,
+    minSpreadPct: appliedQuery.minSpreadPct,
     limit: 120
   }
-  if (queryForm.symbol) {
-    params.symbol = queryForm.symbol
+  if (appliedQuery.symbol) {
+    params.symbol = appliedQuery.symbol
   }
-  if (queryForm.exchange) {
-    params.exchange = queryForm.exchange
+  if (appliedQuery.exchange) {
+    params.exchange = appliedQuery.exchange
   }
-  if (queryForm.minSpreadPct <= 0) {
+  if (appliedQuery.minSpreadPct <= 0) {
     delete params.minSpreadPct
   }
   return params
 }
 
-const loadData = async () => {
+const loadData = async (applyDraft = true) => {
+  if (disposed) return
+  if (applyDraft) Object.assign(appliedQuery, queryForm)
+  const params = buildParams()
+  const queryKey = JSON.stringify(params)
+  if (queryKey !== loadedQueryKey) clearSnapshot()
+  loadedQueryKey = queryKey
+  const sequence = ++loadSequence
+  pendingLiveEvents = []
   loading.value = true
   loadError.value = ''
   try {
-    const res = await getArbitrageOpportunities(buildParams())
-    const data = res?.data || {}
+    const response = await getArbitrageOpportunities(params)
+    if (sequence !== loadSequence) return
+    // 兼容旧页面测试替身的 Axios 信封；真实 API 已在边界层返回业务对象。
+    const data = response?.data ?? response
     summary.value = data.summary || {}
-    topSymbols.value = data.topSymbols || []
-    topRoutes.value = data.topRoutes || []
+    topSymbols.value = Array.isArray(data.topSymbols) ? data.topSymbols : []
+    topRoutes.value = Array.isArray(data.topRoutes) ? data.topRoutes : []
     sourceBreakdown.value = data.sourceBreakdown || {
       independentJobCount: 0,
       mainlineAlertCount: 0,
@@ -425,20 +485,32 @@ const loadData = async () => {
       mainlineAlertEnabled: false
     }
     items.value = Array.isArray(data.items) ? data.items : []
+    permissionDenied.value = false
+    snapshotUpdatedAt.value = Date.now()
+    // REST 快照可能早于等待期间收到的事件；按到达顺序重放并沿用业务键去重。
+    pendingLiveEvents.forEach(mergeLiveItem)
     fallbackAvailable.value = true
   } catch (error) {
+    if (sequence !== loadSequence) return
     fallbackAvailable.value = false
     devError('加载套利工作台失败:', error)
+    if (isPermissionError(error)) {
+      permissionDenied.value = true
+      clearSnapshot()
+    }
+    if (permissionDenied.value) return
     loadError.value = error?.message || '套利工作台加载失败，请检查服务状态后重试'
     ElMessage.error('加载套利工作台失败')
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) {
+      pendingLiveEvents = []
+      loading.value = false
+    }
   }
 }
 
-const handleQuery = () => {
-  loadData()
-}
+const refreshData = () => loadData(false)
+const handleQuery = () => loadData()
 
 const resetQuery = () => {
   queryForm.symbol = ''
@@ -449,22 +521,26 @@ const resetQuery = () => {
 }
 
 const selectTopSymbol = (symbol) => {
+  Object.assign(queryForm, appliedQuery)
   queryForm.symbol = symbol
-  loadData()
+  return loadData()
 }
 
 const clearFilter = (field, value = '') => {
+  Object.assign(queryForm, appliedQuery)
   queryForm[field] = value
-  loadData()
+  return loadData()
 }
 
 const formatPercent = (value) => {
-  const numeric = Number(value || 0)
+  const numeric = numOrNull(value)
+  if (numeric === null) return '—'
   return `${numeric.toFixed(2)}%`
 }
 
 const formatPrice = (value) => {
-  const numeric = Number(value || 0)
+  const numeric = numOrNull(value)
+  if (numeric === null) return '—'
   return numeric.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 6
@@ -494,16 +570,12 @@ const formatExchangeCount = (value) => {
 const formatTime = (value) => formatDateTime(value, { fallback: '-' })
 
 const applyRoute = (route) => {
+  Object.assign(queryForm, appliedQuery)
   queryForm.exchange = route.low_exchange || ''
-  loadData()
+  return loadData()
 }
 
-const normalizeSpreadPct = (item) => {
-  if (item?.spread_pct !== undefined && item?.spread_pct !== null && item?.spread_pct !== '') {
-    return Number(item.spread_pct || 0)
-  }
-  return Number(item?.spreadPct || 0) * 100
-}
+const normalizeSpreadPct = (item) => scaleToPct(item?.spread_pct, item?.spreadPct)
 
 const mergeLiveItem = (item) => {
   const normalized = {
@@ -514,9 +586,9 @@ const mergeLiveItem = (item) => {
     source_label: item.sourceLabel || item.source_label || '独立套利作业',
     detected_at: item.detectedAt || item.detected_at,
     high_exchange: item.highExchange || item.high_exchange,
-    high_price: item.highPrice || item.high_price,
+    high_price: numOrNull(item.highPrice ?? item.high_price),
     low_exchange: item.lowExchange || item.low_exchange,
-    low_price: item.lowPrice || item.low_price,
+    low_price: numOrNull(item.lowPrice ?? item.low_price),
     spread_pct: normalizeSpreadPct(item),
     duration_ms: item.durationMs ?? item.duration_ms ?? null,
     exchange_count: item.exchangeCount ?? item.exchange_count ?? null,
@@ -538,41 +610,65 @@ const mergeLiveItem = (item) => {
 }
 
 const handleArbitrageEvent = (event) => {
+  if (disposed || permissionDenied.value) return
   wsConnected.value = true
   if (!event?.symbol) {
     return
   }
   const exchangeMatch =
-    !queryForm.exchange ||
-    event.highExchange === queryForm.exchange ||
-    event.lowExchange === queryForm.exchange
-  const symbolMatch = !queryForm.symbol || event.symbol === queryForm.symbol
+    !appliedQuery.exchange ||
+    (event.highExchange ?? event.high_exchange) === appliedQuery.exchange ||
+    (event.lowExchange ?? event.low_exchange) === appliedQuery.exchange
+  const symbolMatch = !appliedQuery.symbol || event.symbol === appliedQuery.symbol
   const spreadPct = normalizeSpreadPct(event)
-  const spreadMatch = spreadPct >= Number(queryForm.minSpreadPct || 0)
+  const spreadMatch = spreadPct !== null && spreadPct >= Number(appliedQuery.minSpreadPct || 0)
   if (exchangeMatch && symbolMatch && spreadMatch) {
+    if (loading.value) pendingLiveEvents = [...pendingLiveEvents, event].slice(-120)
     mergeLiveItem(event)
   }
 }
 
 const handleWsConnect = () => {
+  if (disposed) return
   wsConnected.value = true
 }
 
 const handleWsDisconnect = () => {
+  if (disposed) return
   wsConnected.value = false
 }
 
 let refreshTimer = null
+let disposed = false
+let loadedQueryKey = ''
+let loadSequence = 0
+let pendingLiveEvents = []
+
+function clearSnapshot() {
+  items.value = []
+  summary.value = {}
+  topSymbols.value = []
+  topRoutes.value = []
+  sourceBreakdown.value = {}
+  liveEventAt.value = 0
+  snapshotUpdatedAt.value = null
+  pendingLiveEvents = []
+}
 
 onMounted(() => {
   loadData()
   onWebSocketEvent('connect', handleWsConnect)
   onWebSocketEvent('disconnect', handleWsDisconnect)
   onWebSocketEvent('arbitrage', handleArbitrageEvent)
-  refreshTimer = window.setInterval(loadData, 60_000)
+  refreshTimer = window.setInterval(() => {
+    if (!permissionDenied.value) refreshData()
+  }, 60_000)
 })
 
 onUnmounted(() => {
+  disposed = true
+  loadSequence++
+  pendingLiveEvents = []
   offWebSocketEvent('connect', handleWsConnect)
   offWebSocketEvent('disconnect', handleWsDisconnect)
   offWebSocketEvent('arbitrage', handleArbitrageEvent)
@@ -600,11 +696,6 @@ onUnmounted(() => {
   background: var(--color-bg-card);
   border: 1px solid var(--color-border-light);
   box-shadow: var(--shadow-xs);
-}
-
-.stat-card.realtime-link-card {
-  flex-direction: row;
-  align-items: center;
 }
 
 .stat-card.highlight {

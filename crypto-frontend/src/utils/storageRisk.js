@@ -37,7 +37,7 @@ function normalizeLevel(rawLevel) {
 
 function buildDescription(level, reason, auditStatus) {
   if (level === 'CRITICAL') {
-    return '数据卷磁盘已越过临界阈值，建议立即执行清理或扩容，避免影响 ClickHouse、Kafka 与 Lakehouse 的落盘。'
+    return '文件系统占用已触发配置的使用率或字节预算阈值。请先确认实际剩余空间及占用来源，再决定清理或扩容；整盘占用不等于本项目用量。'
   }
   if (level === 'WARN') {
     return '数据卷磁盘已接近告警阈值，建议尽快完成策略清理、数据回收或归档，避免继续恶化。'
@@ -74,10 +74,12 @@ export function normalizeStorageRisk(rawRisk = {}, overview = {}) {
     description: buildDescription(level, reason, auditStatus),
     reason,
     auditStatus,
-    usedBytes,
-    totalBytes,
-    usageRate,
+    usedBytes: level === 'UNKNOWN' ? null : usedBytes,
+    totalBytes: level === 'UNKNOWN' ? null : totalBytes,
+    usageRate: level === 'UNKNOWN' ? null : usageRate,
     warnRate,
-    criticalRate
+    criticalRate,
+    warnBytes: toFiniteNumber(rawRisk.warnBytes),
+    criticalBytes: toFiniteNumber(rawRisk.criticalBytes)
   }
 }

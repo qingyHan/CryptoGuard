@@ -16,6 +16,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
@@ -41,6 +42,8 @@ public class SecurityConfig {
                 .cors(cors -> {})
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .securityContext(context -> context.securityContextRepository(
+                        new RequestAttributeSecurityContextRepository()))
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())
                 .authorizeHttpRequests(authz -> {
@@ -78,14 +81,18 @@ public class SecurityConfig {
 
                         // Protected endpoints
                         .requestMatchers(HttpMethod.GET, "/api/monitor/**").authenticated()
-                        .requestMatchers("/api/symbol-config/**").hasRole("ADMIN")
+                         .requestMatchers(HttpMethod.DELETE, "/api/alerts/expired").hasAnyRole("ADMIN", "OPS")
+                         .requestMatchers("/api/symbol-config/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/storage/**", "/api/admin/lifecycle/**")
                         .hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/admin/symbols/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/system/consoles").hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers("/api/admin/settings/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/monitor/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers(HttpMethod.POST, "/api/analysis/model/registry/**",
                                 "/api/analysis/model/training/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers(HttpMethod.GET, "/api/analysis/model/training/**").hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers(HttpMethod.GET, "/api/cognition/kpi").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/user/symbols/**").authenticated()
                         .requestMatchers("/api/user/preferences/**").authenticated()
                         .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()

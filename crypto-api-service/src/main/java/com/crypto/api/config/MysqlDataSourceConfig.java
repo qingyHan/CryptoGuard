@@ -2,6 +2,7 @@ package com.crypto.api.config;
 
 import com.alibaba.druid.pool.DruidDataSource;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -74,14 +75,19 @@ public class MysqlDataSourceConfig {
      * 设置Mapper XML文件位置和实体类别名包，配置MyBatis Plus相关参数
      *
      * @param mysqlDataSource MySQL数据源
+     * @param mybatisPlusInterceptor 共享分页拦截器
      * @return SqlSessionFactory实例
      * @throws Exception 配置异常
      */
     @Bean(name = "mysqlSqlSessionFactory")
     @Primary
-    public SqlSessionFactory mysqlSqlSessionFactory(DataSource mysqlDataSource) throws Exception {
+    public SqlSessionFactory mysqlSqlSessionFactory(
+            @Qualifier("mysqlDataSource") DataSource mysqlDataSource,
+            MybatisPlusInterceptor mybatisPlusInterceptor) throws Exception {
         MybatisSqlSessionFactoryBean factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(mysqlDataSource);
+        // 自建工厂不会自动安装 Spring 中的插件；所有 MySQL mapper 必须共用此分页边界。
+        factory.setPlugins(mybatisPlusInterceptor);
         // 设置Mapper XML文件位置：扫描classpath下所有mapper目录的XML文件
         factory.setMapperLocations(new PathMatchingResourcePatternResolver()
                 .getResources("classpath*:/mapper/**/*.xml"));

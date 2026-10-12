@@ -130,11 +130,14 @@ public class BacktestTradingEngine {
      * 因此末仓盈亏会进入胜率/盈亏统计，而非只体现在最终资金里。</p>
      */
     public void closePosition(BigDecimal lastPrice) {
-        if (position.compareTo(BigDecimal.ZERO) <= 0) return;
+        if (position.compareTo(BigDecimal.ZERO) <= 0 || lastPrice == null
+                || lastPrice.compareTo(BigDecimal.ZERO) <= 0) return;
         long timestamp = result.getEquityCurve().isEmpty()
                 ? 0L
                 : result.getEquityCurve().get(result.getEquityCurve().size() - 1).getTimestamp();
         executeSell(lastPrice, timestamp, "FINAL CLOSE");
+        // 强平后的现金状态必须进入资金曲线，否则最终资金与回撤/夏普使用的曲线末点不一致。
+        recordEquity(timestamp, lastPrice);
     }
 
     public BacktestResult getResult() {

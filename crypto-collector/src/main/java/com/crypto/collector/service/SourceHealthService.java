@@ -247,7 +247,18 @@ public class SourceHealthService {
             return expectedSources;
         }
 
-        expectedSources.add("okx");
+        // 基线尚未建立时，优先使用当前仍有心跳的已启用来源；若所有来源暂时没有心跳，
+        // 再使用配置中启用的来源集合。不能把固定的 OKX 当成默认值，否则纯 Bybit/Binance
+        // 部署会被永久判定为缺源。
+        expectedSources.addAll(activeSourcesByHeartbeat());
+        if (!expectedSources.isEmpty()) {
+            return expectedSources;
+        }
+        for (String source : SOURCE_BASE_WEIGHTS.keySet()) {
+            if (isSourceEnabled(source)) {
+                expectedSources.add(source);
+            }
+        }
         return expectedSources;
     }
 
@@ -355,10 +366,6 @@ public class SourceHealthService {
             return expected;
         }
         expected.addAll(activeSourcesByHeartbeat());
-        if (!expected.isEmpty()) {
-            return expected;
-        }
-        expected.add("okx");
         return expected;
     }
 

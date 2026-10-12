@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 @Component("mysqlSchema")
 public class MysqlSchemaHealthIndicator implements HealthIndicator {
 
-    static final long MINIMUM_COMPATIBLE_VERSION = 20260811L;
+    static final long MINIMUM_COMPATIBLE_VERSION = 20260912L;
     private static final Pattern VERSION_PATTERN = Pattern.compile("([0-9]+)(?:\\.([0-9]+))?");
     private static final Pattern MYSQL_DEFINER_PATTERN = Pattern.compile(
             "([A-Za-z0-9_]{1,32})@([A-Za-z0-9_.:%-]{1,255})");
@@ -32,6 +32,20 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
 
     private static final String SCHEMA_CONTRACT_SQL = """
             SELECT
+              EXISTS (
+                SELECT 1 FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'alert_ingestion_receipts'
+              ) AS alert_receipt_ready,
+              2 = (
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'alert_notification_deliveries'
+                  AND COLUMN_NAME IN ('attempt_count', 'next_attempt_at')
+              ) AS alert_outbox_ready,
+              EXISTS (
+                SELECT 1 FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'alert_records'
+                  AND COLUMN_NAME = 'current_price' AND IS_NULLABLE = 'YES'
+              ) AS alert_optional_price_ready,
               NOT EXISTS (
                 SELECT 1 FROM flyway_schema_history WHERE success = 0
               ) AS history_clean,
@@ -177,7 +191,7 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
 
             return Health.up()
                     .withDetail("latestSuccessfulVersion", latestVersion)
-                    .withDetail("contract", "20260811-schema-object-ownership")
+                    .withDetail("contract", "20260912.2-alert-outbox-and-schema-ownership")
                     .build();
         } catch (RuntimeException ex) {
             return Health.down()
@@ -199,7 +213,7 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
             long major = Long.parseLong(matcher.group(1));
             long minor = matcher.group(2) == null ? 0L : Long.parseLong(matcher.group(2));
             return major > MINIMUM_COMPATIBLE_VERSION
-                    || (major == MINIMUM_COMPATIBLE_VERSION && minor >= 0L);
+                    || (major == MINIMUM_COMPATIBLE_VERSION && minor >= 2L);
         } catch (NumberFormatException ex) {
             return false;
         }

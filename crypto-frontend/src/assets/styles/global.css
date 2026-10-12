@@ -60,6 +60,16 @@ html.dark[data-theme='dark'] .el-tag.el-tag--info {
   --el-tag-bg-color: color-mix(in srgb, var(--color-info) 12%, transparent);
 }
 
+/* Toast 也属于用户可见的状态反馈；暗色主题下不能沿用 Element 的深红文字，
+   否则网络失败提示会落在暗红底上，无法满足 WCAG AA 对比度。 */
+html.dark[data-theme='dark'] .el-message.el-message--error {
+  --el-message-text-color: var(--color-danger-text);
+}
+
+html.dark[data-theme='dark'] .el-message.el-message--error .el-message__content {
+  color: var(--color-danger-text);
+}
+
 /* 衬线字体专用类：用于页面标题 H1、显眼数字 */
 .font-display {
   font-family: var(--font-display);
@@ -136,6 +146,27 @@ html.dark[data-theme='dark'] .el-tag.el-tag--info {
     background var(--duration-fast) var(--ease-out),
     border-color var(--duration-fast) var(--ease-out),
     color var(--duration-fast) var(--ease-out);
+}
+
+/* 普通按钮的交互文字不能复用白字实心按钮的深蓝底色；保留有类型按钮的配色。 */
+html.dark[data-theme='dark']
+  .el-button:not(
+    :is(
+      .el-button--primary,
+      .el-button--success,
+      .el-button--warning,
+      .el-button--danger,
+      .el-button--info,
+      .el-button--text
+    )
+  ) {
+  --el-button-hover-text-color: var(--color-accent-text);
+  --el-button-active-text-color: var(--color-accent-text);
+}
+
+/* Plain 主按钮的静态文字使用暗色前景，悬停实心背景仍配白字。 */
+html.dark[data-theme='dark'] .el-button.el-button--primary.is-plain {
+  --el-button-text-color: var(--color-accent-text);
 }
 
 /* Link 风格按钮（操作列高频）*/
@@ -237,6 +268,15 @@ html.dark[data-theme='dark'] .el-tag.el-tag--info {
 .copilot-drawer-overlay {
   --el-transition-duration: var(--duration-drawer);
   --el-transition-function-ease-in-out-bezier: var(--ease-out);
+}
+
+/* 浅底警告使用文字语义色；实心按钮的深色填充 token 不适合暗色提示文本。 */
+.el-alert.el-alert--warning.is-light {
+  --el-color-warning: var(--color-warning-text);
+}
+
+.el-empty.el-empty {
+  --el-text-color-secondary: var(--color-text-secondary);
 }
 
 /* 图表容器 */

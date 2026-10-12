@@ -41,6 +41,8 @@ import java.util.UUID;
 @RequestMapping("/api/backtests")
 public class BacktestRunController {
 
+    private static final long MAX_BACKTEST_SPAN_MS = 31L * 24 * 60 * 60 * 1000;
+
     /** runId 格式：32 位十六进制（UUID 去横线） */
     private static final java.util.regex.Pattern RUN_ID_PATTERN =
             java.util.regex.Pattern.compile("[a-f0-9]{32}");
@@ -93,6 +95,17 @@ public class BacktestRunController {
             // 这里只保留跨字段约束（start < end），避免与 DTO 声明重复。
             if (params.getStartTime() >= params.getEndTime()) {
                 throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid time range: start must be < end");
+            }
+            long spanMs;
+            try {
+                spanMs = Math.subtractExact(params.getEndTime(), params.getStartTime());
+            } catch (ArithmeticException overflow) {
+                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
+                        "invalid time range: timestamp span overflow");
+            }
+            if (spanMs > MAX_BACKTEST_SPAN_MS) {
+                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
+                        "backtest time range cannot exceed 31 days");
             }
             if (params.getInitialCash() == null) {
                 params.setInitialCash(BigDecimal.valueOf(10000));

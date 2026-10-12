@@ -121,37 +121,19 @@ class AuthServiceTest {
     }
 
     @Test
-    void login_authFails_legacyPasswordSucceeds() {
+    void login_authFails_legacyPasswordIsRejected() {
         LoginRequest req = new LoginRequest();
         req.setUsername("legacy");
         req.setPassword("plaintext123");
 
         when(authManager.authenticate(any())).thenThrow(new BadCredentialsException("bad"));
 
-        // legacy password scenario: user has plaintext password stored
+        // 旧记录中的明文 password_hash 不得被比较或自动迁移。
         User user = buildUser(2L, "legacy");
         user.setPasswordHash("plaintext123");
         when(userMapper.selectOne(any())).thenReturn(user);
-        when(passwordEncoder.encode("plaintext123")).thenReturn("$2a$10$encoded");
-        when(userMapper.updateById(any())).thenReturn(1);
-
-        Role role = new Role();
-        role.setRoleCode("USER");
-        when(roleMapper.selectRolesByUserId(2L)).thenReturn(List.of(role));
-
-        when(jwtTokenProvider.createAccessToken(any())).thenReturn("at");
-        when(jwtTokenProvider.createRefreshToken(any())).thenReturn("rt");
-        when(jwtTokenProvider.getExpiration(anyString())).thenReturn(LocalDateTime.now().plusDays(7));
-        when(jwtTokenProvider.getAccessTokenTtlSeconds()).thenReturn(3600L);
-        when(refreshTokenMapper.insert(any())).thenReturn(1);
-
-        AuthTokenResponse response = authService.login(req);
-
-        assertNotNull(response);
-        // verify password was migrated
-        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
-        verify(userMapper).updateById(captor.capture());
-        assertEquals("$2a$10$encoded", captor.getValue().getPasswordHash());
+        assertThrows(BadCredentialsException.class, () -> authService.login(req));
+        verify(userMapper, never()).updateById(any());
     }
 
     @Test
@@ -221,6 +203,10 @@ class AuthServiceTest {
                 .build();
         when(refreshTokenMapper.selectOne(any())).thenReturn(dbToken);
         when(userMapper.selectById(1L)).thenReturn(buildUser(1L, "admin"));
+        when(refreshTokenMapper.update(isNull(), any())).thenAnswer(invocation -> {
+            dbToken.setRevoked(1);
+            return 1;
+        });
         Role role = new Role();
         role.setRoleCode("USER");
         when(roleMapper.selectRolesByUserId(1L)).thenReturn(List.of(role));
@@ -234,8 +220,7 @@ class AuthServiceTest {
         assertEquals("new-access-token", response.getAccessToken());
         assertEquals(newToken, response.getRefreshToken());
         assertEquals(1, dbToken.getRevoked());
-        assertNotEquals(oldToken, dbToken.getToken());
-        assertEquals(64, dbToken.getToken().length());
+        verify(refreshTokenMapper).update(isNull(), any());
         ArgumentCaptor<RefreshToken> tokenCaptor = ArgumentCaptor.forClass(RefreshToken.class);
         verify(refreshTokenMapper).insert(tokenCaptor.capture());
         assertNotEquals(newToken, tokenCaptor.getValue().getToken());

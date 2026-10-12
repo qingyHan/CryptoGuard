@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { effectScope } from 'vue'
 
 // 使用 vi.hoisted 确保 mock 在 import 阶段已经准备好
 const analysisApi = vi.hoisted(() => ({
@@ -63,6 +64,26 @@ describe('useKlineOverlays', () => {
       }
     })
 
+  it('does not forward a late overlay after its component scope stops', async () => {
+    let finish
+    analysisApi.getModelSignals.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    analysisApi.getSupportResistanceLevels.mockResolvedValue({})
+    const scope = effectScope()
+    const overlay = scope.run(createComposable)
+    const pending = overlay.fetchOverlays()
+    scope.stop()
+    finish({ items: [] })
+    await pending
+    expect(appliedOverlay).toBeNull()
+    await overlay.fetchOverlays()
+    expect(analysisApi.getModelSignals).toHaveBeenCalledTimes(1)
+  })
+
   it('builds BUY/SELL markPoint at low/high anchors when signal aligns with kline', async () => {
     analysisApi.getModelSignals.mockResolvedValue({
       items: [
@@ -104,6 +125,39 @@ describe('useKlineOverlays', () => {
 
     expect(appliedOverlay.markPoint.data).toHaveLength(1)
     expect(appliedOverlay.markPoint.data[0].value).toBe('SELL')
+    expect(overlay.signalCount.value).toBe(1)
+  })
+
+  it('accepts API timestamp aliases and excludes HOLD rows from the signal count', async () => {
+    analysisApi.getModelSignals.mockResolvedValue({
+      data: {
+        items: [
+          { signal_ts: snapshot.times[1], signal: 'BUY' },
+          { ts: snapshot.times[2], signal: 'HOLD' }
+        ]
+      }
+    })
+    analysisApi.getSupportResistanceLevels.mockResolvedValue({ data: {} })
+
+    const overlay = createComposable()
+    await overlay.fetchOverlays()
+
+    expect(overlay.signalCount.value).toBe(1)
+    expect(appliedOverlay.markPoint.data).toHaveLength(1)
+    expect(appliedOverlay.markPoint.data[0].value).toBe('BUY')
+  })
+
+  it('requests levels at the same scale as the selected kline timeframe', async () => {
+    analysisApi.getModelSignals.mockResolvedValue({ items: [] })
+    analysisApi.getSupportResistanceLevels.mockResolvedValue({ data: {} })
+
+    const overlay = createComposable()
+    await overlay.fetchOverlays()
+    expect(analysisApi.getSupportResistanceLevels).toHaveBeenCalledWith('BTC-USDT', 2)
+
+    timeframeRef.value = '1h'
+    await overlay.fetchOverlays()
+    expect(analysisApi.getSupportResistanceLevels).toHaveBeenLastCalledWith('BTC-USDT', 120)
   })
 
   it('emits markLine for support/resistance levels', async () => {

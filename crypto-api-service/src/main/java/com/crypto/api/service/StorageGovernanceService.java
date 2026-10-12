@@ -6,7 +6,6 @@ import com.crypto.api.config.StorageGovernanceProperties;
 import com.crypto.api.entity.DataRetentionPolicy;
 import com.crypto.api.entity.LifecycleJobRun;
 import com.crypto.api.entity.StorageUsageSnapshot;
-import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
@@ -50,26 +49,9 @@ public class StorageGovernanceService {
     private static final String JOB_TYPE_RETENTION_CYCLE = "RETENTION_CYCLE";
     private static final Set<String> JOB_STATUS_ACTIVE_OR_DONE = Set.of(JOB_STATUS_RUNNING, JOB_STATUS_SUCCESS);
 
-    private static final List<String> CLICKHOUSE_TRACKED_TABLES = List.of(
-            "trade_details",
-            "kline_data",
-            "ods_trade_raw",
-            "dwd_trade_norm",
-            "dws_fused_ticker_1s",
-            "dws_kline_1m",
-            "ads_feature_snapshot_1m",
-            "ads_model_signal_1m",
-            "ads_model_signal_active_1m",
-            "ads_model_drift_1h",
-            "ads_signal_outcome_eval_1m",
-            "ads_dq_event_quarantine",
-            "ads_dq_metrics_1m",
-            "ads_source_health_1m");
-
     private final DataRetentionPolicyMapper dataRetentionPolicyMapper;
     private final LifecycleJobRunMapper lifecycleJobRunMapper;
     private final StorageUsageSnapshotMapper storageUsageSnapshotMapper;
-    private final StorageStatsRepository storageStatsRepository;
     private final JdbcTemplate mysqlJdbcTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final StorageGovernanceProperties properties;
@@ -79,14 +61,12 @@ public class StorageGovernanceService {
     public StorageGovernanceService(DataRetentionPolicyMapper dataRetentionPolicyMapper,
             LifecycleJobRunMapper lifecycleJobRunMapper,
             StorageUsageSnapshotMapper storageUsageSnapshotMapper,
-            StorageStatsRepository storageStatsRepository,
             @Qualifier("mysqlJdbcTemplate") JdbcTemplate mysqlJdbcTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             StorageGovernanceProperties properties) {
         this.dataRetentionPolicyMapper = dataRetentionPolicyMapper;
         this.lifecycleJobRunMapper = lifecycleJobRunMapper;
         this.storageUsageSnapshotMapper = storageUsageSnapshotMapper;
-        this.storageStatsRepository = storageStatsRepository;
         this.mysqlJdbcTemplate = mysqlJdbcTemplate;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.properties = properties;
@@ -110,17 +90,14 @@ public class StorageGovernanceService {
         if (policy == null) {
             return null;
         }
-        if (ttlDays != null && ttlDays > 0) {
+        if (ttlDays != null && (ttlDays < 1 || ttlDays > 3650)) {
+            throw com.crypto.api.exception.BusinessException.badRequest("保留天数必须在 1 至 3650 之间");
+        }
+        if (ttlDays != null) {
             policy.setTtlDays(ttlDays);
         }
-        if (compressCodec != null && !compressCodec.isBlank()) {
-            policy.setCompressCodec(compressCodec.trim().toLowerCase());
-        }
-        if (archiveEnabled != null) {
-            policy.setArchiveEnabled(Boolean.TRUE.equals(archiveEnabled) ? 1 : 0);
-        }
-        if (activeWindow != null && !activeWindow.isBlank()) {
-            policy.setActiveWindow(activeWindow.trim());
+        if (compressCodec != null || archiveEnabled != null || activeWindow != null) {
+            throw com.crypto.api.exception.BusinessException.badRequest("压缩、归档和执行时段由部署配置管理，此接口仅修改保留天数与任务启停");
         }
         if (enabled != null) {
             policy.setEnabled(Boolean.TRUE.equals(enabled) ? 1 : 0);
@@ -129,13 +106,7 @@ public class StorageGovernanceService {
         policy.setUpdatedAt(DateTimeUtil.nowUtc());
         dataRetentionPolicyMapper.updateById(policy);
 
-        if (policy.getLayer() != null && policy.getLayer().startsWith("CLICKHOUSE_")) {
-            try {
-                applyClickHouseTtl(policy);
-            } catch (Exception ex) {
-                log.warn("Apply ClickHouse TTL failed, layer={}, err={}", policy.getLayer(), ex.getMessage());
-            }
-        }
+        // 保留策略只控制治理任务；表级 TTL 独立由 schema 维护，避免跨数据库部分提交。
         return policy;
     }
 
@@ -154,7 +125,7 @@ public class StorageGovernanceService {
             Long createdBy,
             boolean force,
             boolean dryRun) {
-        String normalizedJobType = normalizeJobType(jobType);
+        String normalizedJobType = dryRun ? "RETENTION_PREVIEW" : normalizeJobType(jobType);
         String normalizedTrigger = normalizeTriggerMode(triggerMode);
         LocalDateTime now = DateTimeUtil.nowUtc();
 
@@ -193,20 +164,18 @@ public class StorageGovernanceService {
                 try {
                     reclaimedBytesByDeletion += applyPolicy(policy, dryRun);
                 } catch (Exception ex) {
-                    errors.add(policy.getLayer() + ": " + ex.getMessage());
+                    log.warn("Retention policy failed: layer={}", policy.getLayer(), ex);
+                    errors.add(policy.getLayer() + ": " + ex.getClass().getSimpleName());
                 }
             }
 
             UsageSnapshot after = collectUsageSnapshot();
             run.setBytesAfter(after.totalBytes());
-            long reclaimed = Math.max(0L, run.getBytesBefore() - run.getBytesAfter());
-            if (reclaimed == 0L && reclaimedBytesByDeletion > 0L) {
-                reclaimed = reclaimedBytesByDeletion;
-            }
-            run.setReclaimedBytes(reclaimed);
+            // 数据库返回的行数不是字节，后台合并/新写入也不能归因于本次清理。
+            run.setReclaimedBytes(dryRun ? 0L : reclaimedBytesByDeletion);
             run.setEndAt(DateTimeUtil.nowUtc());
             run.setStatus(errors.isEmpty() ? JOB_STATUS_SUCCESS : JOB_STATUS_FAILED);
-            run.setErrorSummary(errors.isEmpty() ? null : String.join("; ", errors));
+            run.setErrorSummary(errors.isEmpty() ? null : boundedErrorSummary(String.join("; ", errors)));
             run.setUpdatedAt(DateTimeUtil.nowUtc());
             lifecycleJobRunMapper.updateById(run);
 
@@ -216,7 +185,7 @@ public class StorageGovernanceService {
         } catch (Exception ex) {
             run.setStatus(JOB_STATUS_FAILED);
             run.setEndAt(DateTimeUtil.nowUtc());
-            run.setErrorSummary(ex.getMessage());
+            run.setErrorSummary(ex.getClass().getSimpleName());
             run.setUpdatedAt(DateTimeUtil.nowUtc());
             lifecycleJobRunMapper.updateById(run);
             log.error("Lifecycle job failed: {}", ex.getMessage(), ex);
@@ -229,7 +198,9 @@ public class StorageGovernanceService {
         UsageSnapshot usage = collectUsageSnapshot();
         StorageUsageSnapshot latest = latestSnapshot();
         long previousTotal = latest == null ? 0L : sumBytes(latest);
-        BigDecimal growthRate = calculateGrowthRate(previousTotal, usage.totalBytes());
+        BigDecimal growthRate = usage.complete() && latest != null && latest.getMysqlBytes() != null
+                && latest.getClickhouseBytes() != null && latest.getKafkaBytes() != null && latest.getLakehouseBytes() != null
+                ? calculateGrowthRate(previousTotal, usage.totalBytes()) : null;
 
         Map<String, Object> policyStats = new LinkedHashMap<>();
         List<DataRetentionPolicy> policies = listPolicies();
@@ -247,6 +218,7 @@ public class StorageGovernanceService {
             latestJobInfo.put("startAt", latestJob.getStartAt());
             latestJobInfo.put("endAt", latestJob.getEndAt());
             latestJobInfo.put("reclaimedBytes", latestJob.getReclaimedBytes());
+            latestJobInfo.put("errorSummary", latestJob.getErrorSummary());
         }
 
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -256,6 +228,8 @@ public class StorageGovernanceService {
         payload.put("lakehouseBytes", usage.lakehouseBytes());
         payload.put("dockerWslBytes", usage.dockerWslBytes());
         payload.put("totalBytes", usage.totalBytes());
+        payload.put("totalComplete", usage.complete());
+        payload.put("measurementScope", "MySQL 当前库表估算 + ClickHouse 当前库 active parts + 可读 Kafka/Lakehouse 目录；整盘占用单列，不参与相加");
         payload.put("growthRate", growthRate);
         payload.put("policyStats", policyStats);
         payload.put("latestJob", latestJobInfo);
@@ -270,7 +244,7 @@ public class StorageGovernanceService {
 
         LambdaQueryWrapper<StorageUsageSnapshot> wrapper = new LambdaQueryWrapper<>();
         wrapper.ge(StorageUsageSnapshot::getTs, start)
-                .orderByAsc(StorageUsageSnapshot::getTs)
+                .orderByDesc(StorageUsageSnapshot::getTs)
                 .last("LIMIT 3000");
         List<StorageUsageSnapshot> snapshots = storageUsageSnapshotMapper.selectList(wrapper);
         if (snapshots.isEmpty()) {
@@ -283,13 +257,13 @@ public class StorageGovernanceService {
         for (StorageUsageSnapshot item : snapshots) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("ts", item.getTs());
-            row.put("mysqlBytes", defaultLong(item.getMysqlBytes()));
-            row.put("clickhouseBytes", defaultLong(item.getClickhouseBytes()));
-            row.put("kafkaBytes", defaultLong(item.getKafkaBytes()));
-            row.put("lakehouseBytes", defaultLong(item.getLakehouseBytes()));
-            row.put("dockerWslBytes", defaultLong(item.getDockerWslBytes()));
+            row.put("mysqlBytes", item.getMysqlBytes());
+            row.put("clickhouseBytes", item.getClickhouseBytes());
+            row.put("kafkaBytes", item.getKafkaBytes());
+            row.put("lakehouseBytes", item.getLakehouseBytes());
+            row.put("dockerWslBytes", item.getDockerWslBytes());
             row.put("totalBytes", sumBytes(item));
-            row.put("growthRate", item.getGrowthRate() == null ? BigDecimal.ZERO : item.getGrowthRate());
+            row.put("growthRate", item.getGrowthRate());
             trend.add(row);
         }
         return trend;
@@ -315,6 +289,11 @@ public class StorageGovernanceService {
             return JOB_TYPE_RETENTION_CYCLE;
         }
         return jobType.trim().toUpperCase();
+    }
+
+    private static String boundedErrorSummary(String summary) {
+        // 表字段为 VARCHAR(1000)。完整异常留在服务日志，UI 只暴露策略名与异常类型。
+        return summary.length() <= 1000 ? summary : summary.substring(0, 997) + "...";
     }
 
     private String normalizeTriggerMode(String triggerMode) {
@@ -374,12 +353,13 @@ public class StorageGovernanceService {
         if (dryRun) {
             String countSql = "SELECT COUNT(*) FROM " + mapping.table() +
                     " WHERE " + mapping.timeColumn() + " < ?";
-            Long count = mysqlJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
-            return count == null ? 0L : count;
+            mysqlJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
+            return 0L;
         }
         String deleteSql = "DELETE FROM " + mapping.table() +
                 " WHERE " + mapping.timeColumn() + " < ?";
-        return mysqlJdbcTemplate.update(deleteSql, expireBefore);
+        mysqlJdbcTemplate.update(deleteSql, expireBefore);
+        return 0L;
     }
 
     private long cleanupClickHouseLayer(String layer, int ttlDays, boolean dryRun) {
@@ -389,29 +369,18 @@ public class StorageGovernanceService {
         }
         validateIdentifier(mapping.table());
         validateIdentifier(mapping.timeColumn());
-        LocalDateTime expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays);
+        String expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays)
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         if (dryRun) {
             String countSql = "SELECT count() FROM " + mapping.table() +
                     " WHERE " + mapping.timeColumn() + " < ?";
-            Long count = clickHouseJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
-            return count == null ? 0L : count;
+            clickHouseJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
+            return 0L;
         }
         String deleteSql = "ALTER TABLE " + mapping.table() +
                 " DELETE WHERE " + mapping.timeColumn() + " < ?";
         clickHouseJdbcTemplate.update(deleteSql, expireBefore);
         return 0L;
-    }
-
-    private void applyClickHouseTtl(DataRetentionPolicy policy) {
-        LayerTableMapping mapping = clickHouseLayerMapping(policy.getLayer());
-        if (mapping == null || policy.getTtlDays() == null || policy.getTtlDays() <= 0) {
-            return;
-        }
-        validateIdentifier(mapping.table());
-        validateIdentifier(mapping.timeColumn());
-        String sql = "ALTER TABLE " + mapping.table() +
-                " MODIFY TTL " + mapping.timeColumn() + " + INTERVAL " + policy.getTtlDays() + " DAY";
-        clickHouseJdbcTemplate.execute(sql);
     }
 
     private long cleanupLakehouseLayer(String layer, int ttlDays, boolean dryRun) {
@@ -439,9 +408,8 @@ public class StorageGovernanceService {
                     continue;
                 }
                 long size = Files.size(file);
-                reclaimed += size;
-                if (!dryRun) {
-                    Files.deleteIfExists(file);
+                if (!dryRun && Files.deleteIfExists(file)) {
+                    reclaimed += size;
                 }
             }
         } catch (IOException ex) {
@@ -451,16 +419,17 @@ public class StorageGovernanceService {
     }
 
     private UsageSnapshot collectUsageSnapshot() {
-        long mysqlBytes = queryMySqlBytes();
-        long clickhouseBytes = queryClickHouseBytes();
-        long kafkaBytes = queryKafkaBytes();
-        long lakehouseBytes = queryLakehouseBytes();
+        Long mysqlBytes = queryMySqlBytes();
+        Long clickhouseBytes = queryClickHouseBytes();
+        Long kafkaBytes = queryKafkaBytes();
+        Long lakehouseBytes = queryLakehouseBytes();
         // 数据卷已用字节（跨平台主源）。沿用 dockerWslBytes 槽位以保持响应/快照表字段兼容。
-        long dockerWslBytes = probeDataVolume().usedBytes();
+        VolumeStat volume = probeDataVolume();
+        Long dockerWslBytes = volume.available() ? volume.usedBytes() : null;
         return new UsageSnapshot(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes, dockerWslBytes);
     }
 
-    private long queryMySqlBytes() {
+    private Long queryMySqlBytes() {
         try {
             String sql = "SELECT COALESCE(SUM(data_length + index_length), 0) " +
                     "FROM information_schema.tables WHERE table_schema = DATABASE()";
@@ -468,55 +437,44 @@ public class StorageGovernanceService {
             return value == null ? 0L : value;
         } catch (Exception ex) {
             log.warn("Query MySQL bytes failed: {}", ex.getMessage());
-            return 0L;
+            return null;
         }
     }
 
-    private long queryClickHouseBytes() {
+    private Long queryClickHouseBytes() {
         try {
-            List<Map<String, Object>> rows = storageStatsRepository.queryTableStorageStats(CLICKHOUSE_TRACKED_TABLES);
-            long total = 0L;
-            for (Map<String, Object> row : rows) {
-                total += MonitoringUtils.toLong(row == null ? null : row.get("bytes_on_disk"));
-            }
-            return total;
+            return clickHouseJdbcTemplate.queryForObject(
+                    "SELECT coalesce(sum(bytes_on_disk), 0) FROM system.parts WHERE active AND database = currentDatabase()",
+                    Long.class);
         } catch (Exception ex) {
             log.warn("Query ClickHouse bytes failed: {}", ex.getMessage());
-            return 0L;
+            return null;
         }
     }
 
-    private long queryLakehouseBytes() {
-        long total = 0L;
-        total += folderSize(properties.getLakehouseOdsPath());
-        total += folderSize(properties.getLakehouseDwdPath());
-        total += folderSize(properties.getLakehouseParquetPath());
-        return total;
+    private Long queryLakehouseBytes() {
+        Long ods = folderSize(properties.getLakehouseOdsPath());
+        Long dwd = folderSize(properties.getLakehouseDwdPath());
+        Long parquet = folderSize(properties.getLakehouseParquetPath());
+        return ods == null || dwd == null || parquet == null ? null : ods + dwd + parquet;
     }
 
-    private long folderSize(String folder) {
-        if (folder == null || folder.isBlank()) {
-            return 0L;
-        }
+    private Long folderSize(String folder) {
+        if (folder == null || folder.isBlank()) return null;
         Path path = Paths.get(folder);
-        if (!Files.exists(path)) {
-            return 0L;
-        }
+        if (!Files.isDirectory(path)) return null;
         try (var stream = Files.walk(path)) {
-            return stream.filter(Files::isRegularFile).mapToLong(file -> {
-                try {
-                    return Files.size(file);
-                } catch (IOException ex) {
-                    return 0L;
-                }
-            }).sum();
-        } catch (IOException ex) {
+            long bytes = 0;
+            var iterator = stream.filter(Files::isRegularFile).iterator();
+            while (iterator.hasNext()) bytes += Files.size(iterator.next());
+            return bytes;
+        } catch (IOException | java.io.UncheckedIOException ex) {
             log.warn("Calculate folder size failed: path={}, err={}", folder, ex.getMessage());
-            return 0L;
+            return null;
         }
     }
 
-    private long queryKafkaBytes() {
+    private Long queryKafkaBytes() {
         // 审计 override 开启时优先用审计文件中的 kafkaBytes；否则按配置的 Kafka 日志目录大小统计（为空则 0）。
         if (properties.isDockerAuditOverrideEnabled()) {
             long fromAudit = MonitoringUtils.toLong(readDockerAuditReport().values().get("kafkaBytes"));
@@ -524,7 +482,9 @@ public class StorageGovernanceService {
                 return fromAudit;
             }
         }
-        return folderSize(properties.getKafkaLogDir());
+        String logDir = properties.getKafkaLogDir();
+        return logDir == null || logDir.isBlank() || !Files.isDirectory(Paths.get(logDir))
+                ? null : folderSize(logDir);
     }
 
     /**
@@ -667,7 +627,9 @@ public class StorageGovernanceService {
         }
         StorageUsageSnapshot latest = latestSnapshot();
         long previousTotal = latest == null ? 0L : sumBytes(latest);
-        BigDecimal growthRate = calculateGrowthRate(previousTotal, usage.totalBytes());
+        BigDecimal growthRate = usage.complete() && latest != null && latest.getMysqlBytes() != null
+                && latest.getClickhouseBytes() != null && latest.getKafkaBytes() != null && latest.getLakehouseBytes() != null
+                ? calculateGrowthRate(previousTotal, usage.totalBytes()) : null;
         LocalDateTime snapshotTs = ts == null ? DateTimeUtil.nowUtc() : ts.withNano(0);
 
         StorageUsageSnapshot snapshot = StorageUsageSnapshot.builder()
@@ -742,8 +704,7 @@ public class StorageGovernanceService {
         return defaultLong(snapshot.getMysqlBytes())
                 + defaultLong(snapshot.getClickhouseBytes())
                 + defaultLong(snapshot.getKafkaBytes())
-                + defaultLong(snapshot.getLakehouseBytes())
-                + defaultLong(snapshot.getDockerWslBytes());
+                + defaultLong(snapshot.getLakehouseBytes());
     }
 
     private long defaultLong(Long value) {
@@ -813,10 +774,15 @@ public class StorageGovernanceService {
         }
     }
 
-    private record UsageSnapshot(long mysqlBytes, long clickhouseBytes, long kafkaBytes, long lakehouseBytes,
-            long dockerWslBytes) {
+    private record UsageSnapshot(Long mysqlBytes, Long clickhouseBytes, Long kafkaBytes, Long lakehouseBytes,
+            Long dockerWslBytes) {
         long totalBytes() {
-            return mysqlBytes + clickhouseBytes + kafkaBytes + lakehouseBytes + dockerWslBytes;
+            return java.util.stream.Stream.of(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes)
+                    .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+        }
+
+        boolean complete() {
+            return mysqlBytes != null && clickhouseBytes != null && kafkaBytes != null && lakehouseBytes != null;
         }
     }
 }

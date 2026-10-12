@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * DepthCollectorService 纯函数单测（URL 构建 / 分组），不触发真实连接。
@@ -50,5 +51,15 @@ class DepthCollectorServiceTest {
         assertThat(groups.get(0)).containsExactly("A", "B");
         assertThat(groups.get(1)).containsExactly("C", "D");
         assertThat(groups.get(2)).containsExactly("E");
+    }
+
+    @Test
+    void rejectsRegionalBinanceEndpointInsteadOfRelabelingItAsGlobalSource() {
+        DepthCollectorProperties props = new DepthCollectorProperties();
+        props.setBinanceWsBaseUrl("wss://stream.binance.us:9443");
+
+        assertThatThrownBy(() -> service(props).buildCombinedStreamUrl(List.of("BTCUSDT")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("unsupported Binance depth endpoint");
     }
 }

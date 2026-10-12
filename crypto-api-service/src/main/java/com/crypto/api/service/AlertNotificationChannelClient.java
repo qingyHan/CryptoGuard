@@ -42,14 +42,6 @@ public class AlertNotificationChannelClient {
                 buildClient(restTemplateBuilder, properties.getTelegram()));
     }
 
-    public DeliveryAttempt send(String channel, AlertRecord alertRecord, String username) {
-        String normalizedChannel = channel.toUpperCase(Locale.ROOT);
-        return sendPayload(
-                normalizedChannel,
-                preparePayload(normalizedChannel, alertRecord, username),
-                alertRecord == null ? null : alertRecord.getAlertId());
-    }
-
     DeliveryAttempt sendPayload(String channel, Map<String, Object> payload, String notificationId) {
         NotificationProperties.ExternalChannel config = properties.channel(channel);
         if (!isConfigured(channel)) {

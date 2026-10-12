@@ -2,13 +2,16 @@ package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.dq.DqReasonCode;
+import com.crypto.common.dq.DqScorePolicy;
 import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
-import com.crypto.flink.schema.TradeEventDeserializationSchema;
+import com.crypto.flink.schema.DecodedKafkaRecord;
+import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
+import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.DqRejectedTradeClickHouseSink;
 import com.crypto.flink.sink.DwdTradeClickHouseSink;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
@@ -63,14 +66,10 @@ public class DwdEtlJob {
     /** 数据质量评分最低阈值 — 低于此值的交易事件视为脏数据 */
     private static final BigDecimal DQ_SCORE_THRESHOLD = new BigDecimal("0.5000");
     private static final String DQ_STAGE_NAME = "DWD_ETL";
-    private static final BigDecimal DQ_PENALTY_HIGH = new BigDecimal("0.60");
-    private static final BigDecimal DQ_PENALTY_MEDIUM = new BigDecimal("0.35");
-    private static final BigDecimal DQ_PENALTY_LOW = new BigDecimal("0.15");
     private static final BigDecimal MAX_PRICE_OR_QUANTITY = new BigDecimal("9999999999.99999999");
     private static final BigDecimal MAX_QUOTE_QUANTITY = new BigDecimal("999999999999.99999999");
     private static final long MAX_UINT32 = 0xFFFF_FFFFL;
     private static final int MAX_TRADE_DECIMAL_SCALE = 8;
-    private static final int MAX_DQ_SCORE_SCALE = 4;
     static final String DQ_METRIC_GROUP = "dwd_quality_gate";
     static final String DQ_METRIC_INPUT_TOTAL = "input_total";
     static final String DQ_METRIC_PASSED_TOTAL = "passed_total";
@@ -136,12 +135,12 @@ public class DwdEtlJob {
         FlinkCheckpointUtils.configure(env, params);
 
         // ========== Kafka Source ==========
-        KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
+        KafkaSource<DecodedKafkaRecord<TradeEvent>> source = KafkaSource.<DecodedKafkaRecord<TradeEvent>>builder()
                 .setBootstrapServers(kafkaServers)
                 .setTopics(tradeSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
-                .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
+                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(TradeEvent.class, TradeEvent.SCHEMA_ID))
                 .build();
 
         KafkaSink<TradeEvent> dwdKafkaSink = KafkaSinkUtils.withExactlyOnce(
@@ -160,13 +159,14 @@ public class DwdEtlJob {
         log.info("DwdEtlJob starting: sourceTopic={}, outputTopic={}, quarantineTopic={}",
                 tradeSourceTopic, tradeOutputTopic, quarantineTopic);
 
-        DataStream<TradeEvent> rawStream = env.fromSource(
+        DataStream<TradeEvent> rawStream = KafkaDecodedSource.read(env,
                 source,
                 WatermarkStrategy.<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                         .withTimestampAssigner((event, ts) ->
-                                event.getEventTime() == null ? 0L : event.getEventTime())
+                                event == null || event.getEventTime() == null ? 0L : event.getEventTime())
                         .withIdleness(Duration.ofMinutes(1)),
-                "Kafka Trade Source (DWD)");
+                "Kafka Trade Source (DWD)",
+                kafkaServers, "dwd-etl-job-malformed", TradeEvent.class);
 
         OutputTag<DqRejectedTradeEvent> quarantineTag = new OutputTag<>("dq-quarantine-events", Types.POJO(DqRejectedTradeEvent.class));
 
@@ -182,7 +182,8 @@ public class DwdEtlJob {
                 // tradeId 缺失时合成键改用 BigDecimal.stripTrailingZeros().toPlainString()，
                 // 避免 1.0 与 1.00 的 hashCode 不同导致同一笔被认为不重复。
                 .keyBy(DwdEtlJob::deduplicationKey)
-                .process(new TradeDeduplicator())
+                .process(new TradeDeduplicator(Duration.ofHours(
+                        Math.max(1, Math.min(24 * 30, params.getInt("dedup.ttl.hours", 48))))))
                 .name("Trade Deduplicator");
 
         // ========== Sink to DWD ==========
@@ -237,16 +238,7 @@ public class DwdEtlJob {
     }
 
     private static BigDecimal computeFallbackDqScore(TradeEvent event) {
-        BigDecimal score = BigDecimal.ONE;
-        long latency = event.getLatencyMs() == null ? 0L : event.getLatencyMs();
-        if (latency > 2_000L) {
-            score = score.subtract(DQ_PENALTY_HIGH);
-        } else if (latency > 1_000L) {
-            score = score.subtract(DQ_PENALTY_MEDIUM);
-        } else if (latency > 500L) {
-            score = score.subtract(DQ_PENALTY_LOW);
-        }
-        return score.max(BigDecimal.ZERO).setScale(4, RoundingMode.HALF_UP);
+        return DqScorePolicy.fallbackScore(event.getPrice(), event.getQuantity(), event.getLatencyMs());
     }
 
     /**
@@ -305,6 +297,10 @@ public class DwdEtlJob {
     }
 
     private static String determineInvalidReasonCode(TradeEvent event) {
+        if (event.getSourceExchange() == null || event.getSourceExchange().isBlank()
+                || event.getSourceSymbol() == null || event.getSourceSymbol().isBlank()) {
+            return DqReasonCode.INVALID_SOURCE_IDENTITY.wireCode();
+        }
         if (event.getSymbol() == null || event.getSymbol().isBlank()) {
             return DqReasonCode.INVALID_SYMBOL.wireCode();
         }
@@ -329,19 +325,11 @@ public class DwdEtlJob {
                 || event.getDqScore().compareTo(BigDecimal.ONE) > 0)) {
             return DqReasonCode.INVALID_DQ_SCORE.wireCode();
         }
-        if (exceedsStorageScale(event.getPrice(), MAX_TRADE_DECIMAL_SCALE)
-                || exceedsStorageScale(event.getQuantity(), MAX_TRADE_DECIMAL_SCALE)
-                || (event.getDqScore() != null && exceedsStorageScale(event.getDqScore(), MAX_DQ_SCORE_SCALE))) {
-            return DqReasonCode.INVALID_DECIMAL_SCALE.wireCode();
-        }
         if (event.getPrice().compareTo(MAX_PRICE_OR_QUANTITY) > 0
                 || event.getQuantity().compareTo(MAX_PRICE_OR_QUANTITY) > 0) {
             return DqReasonCode.INVALID_DECIMAL_RANGE.wireCode();
         }
         BigDecimal quoteQty = event.getPrice().multiply(event.getQuantity());
-        if (exceedsStorageScale(quoteQty, MAX_TRADE_DECIMAL_SCALE)) {
-            return DqReasonCode.INVALID_DECIMAL_SCALE.wireCode();
-        }
         if (quoteQty.compareTo(MAX_QUOTE_QUANTITY) > 0) {
             return DqReasonCode.INVALID_DECIMAL_RANGE.wireCode();
         }
@@ -354,12 +342,13 @@ public class DwdEtlJob {
                 || quantity.compareTo(MAX_PRICE_OR_QUANTITY) > 0) {
             return BigDecimal.ZERO;
         }
-        BigDecimal quote = price.multiply(quantity);
+        BigDecimal quote = price.multiply(quantity).setScale(MAX_TRADE_DECIMAL_SCALE, RoundingMode.HALF_UP);
         return quote.compareTo(MAX_QUOTE_QUANTITY) > 0 ? BigDecimal.ZERO : quote;
     }
 
     private static String determineInvalidReasonDetail(String reasonCode) {
         return switch (reasonCode) {
+            case "INVALID_SOURCE_IDENTITY" -> "source exchange and source symbol are required and must be consistent";
             case "INVALID_SYMBOL" -> "symbol is blank";
             case "INVALID_PRICE" -> "price is null or <= 0";
             case "INVALID_QUANTITY" -> "quantity is null or <= 0";
@@ -368,13 +357,9 @@ public class DwdEtlJob {
             case "INVALID_LATENCY" -> "latencyMs is negative or exceeds UInt32 range";
             case "INVALID_DQ_SCORE" -> "dqScore must be within [0,1]";
             case "INVALID_DECIMAL_RANGE" -> "price, quantity or quote quantity exceeds ClickHouse Decimal range";
-            case "INVALID_DECIMAL_SCALE" -> "price, quantity, quote quantity or dqScore exceeds ClickHouse scale";
+            case "INVALID_DECIMAL_SCALE" -> "value exceeds the configured storage precision";
             default -> "trade event failed the DWD quality contract";
         };
-    }
-
-    private static boolean exceedsStorageScale(BigDecimal value, int maxScale) {
-        return value != null && value.stripTrailingZeros().scale() > maxScale;
     }
 
     static class DqQualityGateMetrics {
@@ -534,16 +519,28 @@ public class DwdEtlJob {
      * 基于 Flink Keyed State 的精确去重
      *
      * 以 symbol|tradeId 为 key，首条写入后标记 seen=true，
-     * TTL 设为 10 分钟（超过此时间窗口的重复交易视为新数据可重新接纳）。
+     * TTL 默认 48 小时，可通过 {@code --dedup.ttl.hours} 调整（最长 30 天）。
      */
     static class TradeDeduplicator extends KeyedProcessFunction<String, TradeEvent, TradeEvent> {
         private transient ValueState<Boolean> seenState;
         private transient DeduplicationMetrics metrics;
+        private final Duration stateTtl;
 
         private TradeDeduplicator() {
+            this(Duration.ofHours(48));
         }
 
         TradeDeduplicator(DeduplicationMetrics metrics) {
+            this(Duration.ofHours(48), metrics);
+        }
+
+        TradeDeduplicator(Duration stateTtl) {
+            this(stateTtl, null);
+        }
+
+        private TradeDeduplicator(Duration stateTtl, DeduplicationMetrics metrics) {
+            this.stateTtl = stateTtl == null || stateTtl.isNegative() || stateTtl.isZero()
+                    ? Duration.ofHours(48) : stateTtl;
             this.metrics = metrics;
         }
 
@@ -551,9 +548,9 @@ public class DwdEtlJob {
         public void open(OpenContext openContext) throws Exception {
             ValueStateDescriptor<Boolean> desc =
                     new ValueStateDescriptor<>("trade-seen", Types.BOOLEAN);
-            // 10分钟 TTL — 超时自动清理，防止状态无限增长
+            // TTL 覆盖交易所重连/回补窗口，防止短 TTL 让历史重复穿透 DWD。
             var ttlConfig = org.apache.flink.api.common.state.StateTtlConfig.newBuilder(
-                            java.time.Duration.ofMinutes(10))
+                            stateTtl)
                     .setUpdateType(org.apache.flink.api.common.state.StateTtlConfig.UpdateType.OnCreateAndWrite)
                     .setStateVisibility(org.apache.flink.api.common.state.StateTtlConfig.StateVisibility.NeverReturnExpired)
                     .build();

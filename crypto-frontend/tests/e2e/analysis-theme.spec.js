@@ -40,6 +40,7 @@ test('analysis dark theme keeps nested analytical panels on semantic surfaces', 
     if (path.endsWith('/api/auth/me')) {
       return ok(route, { userId: 4002, username: 'analysis-e2e', roles: ['ROLE_USER'] })
     }
+    if (path.endsWith('/api/alerts/unread/count')) return ok(route, 0)
     if (path.endsWith('/api/auth/refresh')) {
       return ok(route, {
         accessToken: 'e2e-access-token',
@@ -58,7 +59,8 @@ test('analysis dark theme keeps nested analytical panels on semantic surfaces', 
     }
     if (
       path.endsWith('/api/analysis/model/signals') ||
-      path.endsWith('/api/analysis/model/drift')
+      path.endsWith('/api/analysis/model/drift') ||
+      path.endsWith('/api/analysis/model/outcomes')
     ) {
       return ok(route, { items: [] })
     }

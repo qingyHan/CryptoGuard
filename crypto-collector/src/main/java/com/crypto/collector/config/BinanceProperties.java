@@ -25,9 +25,10 @@ public class BinanceProperties {
     private String baseUrl;
 
     /**
-     * 备用WebSocket基础URL列表（用于区域限制时自动回退）
+     * 备用 WebSocket 基础 URL 列表。只能填写与 Binance 主源同一数据语义的官方端点；
+     * Binance US 必须作为独立数据源接入，不能伪装成 Binance 主源。
      */
-    private List<String> fallbackBaseUrls = List.of("wss://stream.binance.us:9443");
+    private List<String> fallbackBaseUrls = List.of();
 
     /**
      * 端点全局惩罚窗口（毫秒）

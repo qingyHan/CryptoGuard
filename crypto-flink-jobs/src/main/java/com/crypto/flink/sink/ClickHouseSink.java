@@ -178,7 +178,7 @@ public class ClickHouseSink implements Sink<KlineData> {
             poolConfig.setMinIdle(2);
             poolConfig.setTestOnBorrow(true);
             poolConfig.setMaxWait(Duration.ofMillis(3000));
-            return new JedisPool(poolConfig, redisHost, redisPort, 5000);
+            return RedisPoolFactory.create(poolConfig, redisHost, redisPort, 5000);
         }
 
         private void initializeMonitoringKeys() {

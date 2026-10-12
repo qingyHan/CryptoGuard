@@ -15,10 +15,10 @@ describe('ProvenanceBadge', () => {
     expect(wrapper.attributes('title')).toBe(title)
   })
 
-  it('normalizes unknown provenance to DERIVED', () => {
+  it('normalizes unknown provenance to UNKNOWN', () => {
     const wrapper = mount(ProvenanceBadge, { props: { value: 'external' } })
 
-    expect(wrapper.text()).toContain('DERIVED')
-    expect(wrapper.classes()).toContain('is-derived')
+    expect(wrapper.text()).toContain('UNKNOWN')
+    expect(wrapper.classes()).toContain('is-unknown')
   })
 })

@@ -186,6 +186,9 @@ security-config:
 
 # 监控与DQ持久化配置（已成功解耦迁移至 application-monitor.yml，通过 spring.config.import 载入）
 crypto:
+  alert:
+    # 无用户/策略归属的市场告警进入此运营工作区；不用于补全私有告警权限。
+    system-tenant-id: ${SYSTEM_ALERT_TENANT_ID:1}
   kline:
     # 生产迁移完成后设为 true；canonical 查询异常时 fail-closed，不再静默改变数据口径。
     canonical-strict-mode: ${KLINE_CANONICAL_STRICT_MODE:false}
@@ -221,8 +224,9 @@ cognition:
     riskAlertEnabled: ${STORAGE_RISK_ALERT_ENABLED:true}
     dockerWslWarnRate: ${STORAGE_DOCKER_WSL_WARN_RATE:0.70}
     dockerWslCriticalRate: ${STORAGE_DOCKER_WSL_CRITICAL_RATE:0.85}
-    dockerWslWarnBytes: ${STORAGE_DOCKER_WSL_WARN_BYTES:85899345920}
-    dockerWslCriticalBytes: ${STORAGE_DOCKER_WSL_CRITICAL_BYTES:107374182400}
+    # 文件系统容量不同，默认按使用率告警；绝对字节预算仅在部署显式配置后启用。
+    dockerWslWarnBytes: ${STORAGE_DOCKER_WSL_WARN_BYTES:0}
+    dockerWslCriticalBytes: ${STORAGE_DOCKER_WSL_CRITICAL_BYTES:0}
     trendDaysDefault: ${STORAGE_TREND_DAYS_DEFAULT:7}
     lakehouseOdsPath: ${LAKEHOUSE_ODS_PATH:lakehouse/ods}
     lakehouseDwdPath: ${LAKEHOUSE_DWD_PATH:lakehouse/dwd}
@@ -253,7 +257,7 @@ cognition:
       scorecardLimit: ${MODEL_GATE_SCORECARD_LIMIT:12}
       auditLimit: ${MODEL_GATE_AUDIT_LIMIT:50}
   notification:
-    retryEnabled: ${ALERT_NOTIFICATION_RETRY_ENABLED:false}
+    retryEnabled: ${ALERT_NOTIFICATION_RETRY_ENABLED:true}
     retryIntervalMs: ${ALERT_NOTIFICATION_RETRY_INTERVAL_MS:300000}
     retryBatchLimit: ${ALERT_NOTIFICATION_RETRY_BATCH_LIMIT:50}
     digest:

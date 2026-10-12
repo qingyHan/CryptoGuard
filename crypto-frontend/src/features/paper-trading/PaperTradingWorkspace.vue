@@ -1,5 +1,8 @@
 <template>
-  <PageShell>
+  <PageShell
+    :data-state="starting ? DATA_STATES.LOADING : accountDataState.state"
+    :aria-busy="starting"
+  >
     <div class="paper-trading-grid">
       <section class="control-column">
         <el-card shadow="hover">
@@ -88,6 +91,20 @@
               {{ accountId ? '按当前配置重新启动' : '启动模拟盘' }}
             </el-button>
           </el-form>
+
+          <el-alert
+            v-if="accountDataState.state === 'error'"
+            title="来源模拟盘账户读取失败"
+            description="请重试，或直接使用当前配置启动新的模拟盘会话。"
+            type="warning"
+            show-icon
+            :closable="false"
+            class="account-load-alert"
+          >
+            <template #default>
+              <el-button link type="primary" @click="loadAccountFromRoute">重新读取</el-button>
+            </template>
+          </el-alert>
 
           <div v-if="accountId" class="session-strip">
             <span>Account</span>
@@ -230,7 +247,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { PageShell } from '@/components/layout'
@@ -245,6 +262,7 @@ import {
 import { trackKpiEvent } from '@/api/cognition'
 import { formatDateTime } from '@/utils/datetime'
 import { devWarn } from '@/utils/devLog'
+import { createDataState, DATA_STATES } from '@/utils/dataState'
 
 const signalOptions = ['BUY', 'HOLD', 'SELL']
 const route = useRoute()
@@ -255,7 +273,28 @@ const realtimeSubmitting = ref(false)
 const accountId = ref('')
 const snapshot = ref(null)
 const activeAccountConfig = ref(null)
+const accountLoadError = ref(false)
+const accountDataState = computed(() =>
+  createDataState({
+    state: starting.value
+      ? DATA_STATES.LOADING
+      : accountLoadError.value
+        ? DATA_STATES.ERROR
+        : accountId.value
+          ? DATA_STATES.SUCCESS
+          : DATA_STATES.EMPTY,
+    data: activeAccountConfig.value,
+    errorCode: accountLoadError.value ? 'paper_trading_account_unavailable' : null,
+    retryable: accountLoadError.value
+  })
+)
 const feedMode = ref('REALTIME')
+let accountRequestSequence = 0
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+  accountRequestSequence += 1
+})
 
 const accountForm = reactive({
   symbol: 'BTC-USDT',
@@ -285,13 +324,18 @@ const lastBarLabel = computed(() => {
 })
 
 const loadAccountFromRoute = async () => {
+  if (disposed) return
   const requestedAccountId = typeof route.query.accountId === 'string' ? route.query.accountId : ''
   if (!requestedAccountId) return
+  const sequence = ++accountRequestSequence
   starting.value = true
+  accountLoadError.value = false
   try {
     const response = await getPaperTradingAccount(requestedAccountId)
-    const data = response?.data || response
-    if (!data?.accountId) {
+    if (disposed || sequence !== accountRequestSequence) return
+    const data = unwrapSnapshot(response)
+    if (!data) {
+      accountLoadError.value = true
       ElMessage.error(response?.message || '模拟盘账户不可用')
       return
     }
@@ -305,35 +349,47 @@ const loadAccountFromRoute = async () => {
     }
     Object.assign(accountForm, activeAccountConfig.value)
   } catch (error) {
+    if (disposed || sequence !== accountRequestSequence) return
+    accountLoadError.value = true
     devWarn('读取来源模拟盘账户失败:', error)
     ElMessage.error(error?.response?.data?.message || error?.message || '模拟盘账户不可用')
   } finally {
-    starting.value = false
+    if (!disposed && sequence === accountRequestSequence) starting.value = false
   }
 }
 
+const unwrapSnapshot = (response) => {
+  const data = response?.data ?? response
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !data.accountId) {
+    throw new Error('模拟盘响应格式无效')
+  }
+  return data
+}
+
 const startAccount = async () => {
+  if (disposed) return
+  const sequence = ++accountRequestSequence
   starting.value = true
   try {
     const requestedConfig = { ...accountForm }
     const response = await startPaperTradingAccount(requestedConfig)
-    const data = response?.data || response
-    if (!data?.accountId) {
-      ElMessage.error(response?.message || '模拟盘启动失败')
-      return
-    }
+    if (disposed || sequence !== accountRequestSequence) return
+    const data = unwrapSnapshot(response)
     accountId.value = data.accountId
+    accountLoadError.value = false
     activeAccountConfig.value = requestedConfig
     snapshot.value = data
     ElMessage.success('模拟盘已启动')
   } catch (error) {
+    if (disposed || sequence !== accountRequestSequence) return
     ElMessage.error(error?.message || '模拟盘启动失败')
   } finally {
-    starting.value = false
+    if (!disposed && sequence === accountRequestSequence) starting.value = false
   }
 }
 
 const feedRealtimeBar = async () => {
+  if (disposed || starting.value || submitting.value || realtimeSubmitting.value) return
   if (!accountId.value) {
     ElMessage.warning('请先启动模拟盘')
     return
@@ -341,27 +397,32 @@ const feedRealtimeBar = async () => {
   realtimeSubmitting.value = true
   const startedAt = Date.now()
   const sessionConfig = activeAccountConfig.value || accountForm
+  const requestedAccountId = accountId.value
   try {
-    const response = await feedPaperTradingRealtimeBar(accountId.value, {
+    const response = await feedPaperTradingRealtimeBar(requestedAccountId, {
       interval: sessionConfig.interval,
       signalSource: defaultSignalSource()
     })
-    const nextSnapshot = response?.data || response
+    if (disposed || requestedAccountId !== accountId.value) return
+    const nextSnapshot = unwrapSnapshot(response)
     snapshot.value = nextSnapshot
     recordPaperTradingKpi(nextSnapshot, Date.now() - startedAt, {
       feedMode: 'REALTIME',
       signalSource: defaultSignalSource(),
       interval: sessionConfig.interval
     })
-    ElMessage.success('实时 Bar 已写入')
+    if (!disposed) ElMessage.success('实时 Bar 已写入')
   } catch (error) {
-    ElMessage.error(error?.message || '实时 Bar 写入失败')
+    if (!disposed && requestedAccountId === accountId.value) {
+      ElMessage.error(error?.message || '实时 Bar 写入失败')
+    }
   } finally {
-    realtimeSubmitting.value = false
+    if (!disposed) realtimeSubmitting.value = false
   }
 }
 
 const submitBar = async () => {
+  if (disposed || starting.value || submitting.value || realtimeSubmitting.value) return
   if (!accountId.value) {
     ElMessage.warning('请先启动模拟盘')
     return
@@ -370,35 +431,40 @@ const submitBar = async () => {
   const startedAt = Date.now()
   const barTimestamp = Date.now()
   const sessionConfig = activeAccountConfig.value || accountForm
+  const requestedAccountId = accountId.value
+  const requestedSignal = barForm.signal
   try {
-    const response = await feedPaperTradingBar(accountId.value, {
+    const response = await feedPaperTradingBar(requestedAccountId, {
       timestamp: barTimestamp,
       open: barForm.open,
       close: barForm.close,
-      signal: barForm.signal,
-      signalLabel: `MANUAL ${barForm.signal}`,
+      signal: requestedSignal,
+      signalLabel: `MANUAL ${requestedSignal}`,
       feedMode: 'MANUAL_DEBUG',
       interval: sessionConfig.interval,
       signalSource: 'MANUAL',
       dataSource: 'MANUAL',
       dataFreshnessMs: 0
     })
-    const nextSnapshot = response?.data || response
+    if (disposed || requestedAccountId !== accountId.value) return
+    const nextSnapshot = unwrapSnapshot(response)
     snapshot.value = nextSnapshot
     recordPaperTradingKpi(nextSnapshot, Date.now() - startedAt, {
       feedMode: 'MANUAL_DEBUG',
-      signal: barForm.signal,
+      signal: requestedSignal,
       signalSource: 'MANUAL',
       dataSource: 'MANUAL',
       dataFreshnessMs: 0,
       interval: sessionConfig.interval,
       decisionTriggerTimestamp: barTimestamp
     })
-    ElMessage.success('Bar 已写入')
+    if (!disposed) ElMessage.success('Bar 已写入')
   } catch (error) {
-    ElMessage.error(error?.message || 'Bar 写入失败')
+    if (!disposed && requestedAccountId === accountId.value) {
+      ElMessage.error(error?.message || 'Bar 写入失败')
+    }
   } finally {
-    submitting.value = false
+    if (!disposed) submitting.value = false
   }
 }
 

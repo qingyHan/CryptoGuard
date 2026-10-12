@@ -4,7 +4,10 @@ import { devError } from './devLog'
 import { createRefreshBackoff } from './refreshBackoff'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/api'
+/** @type {string|null} */
 let accessTokenInMemory = null
+/** @type {WeakMap<object, string|null>} */
+const dispatchedTokens = new WeakMap()
 
 export const getAccessToken = () => accessTokenInMemory
 // 刷新令牌由后端通过 HttpOnly Cookie 管理，脚本无法读取其内容。
@@ -30,7 +33,12 @@ const request = axios.create({
 request.interceptors.request.use(
   (config) => {
     const token = accessTokenInMemory
-    if (token && !config.url.includes('/auth/login') && !config.url.includes('/auth/register')) {
+    dispatchedTokens.set(config, token)
+    if (
+      token &&
+      !String(config.url || '').includes('/auth/login') &&
+      !String(config.url || '').includes('/auth/register')
+    ) {
       config.headers['Authorization'] = `Bearer ${token}`
     }
     return config
@@ -38,7 +46,7 @@ request.interceptors.request.use(
   (error) => Promise.reject(error)
 )
 
-// 响应拦截器 - 最简化版，确保错误不被静默吞噬
+// 页面显式接管反馈时只关闭弹窗；异常仍交给调用方更新可见状态。
 let lastRateLimitToast = 0
 
 // 业务"非错误空状态"码白名单：后端约定 204 = no-content；
@@ -48,6 +56,7 @@ const BUSINESS_EMPTY_CODES = new Set([204])
 const SILENT_BUSINESS_CODES = new Set([401, 403])
 
 // 401 单飞刷新：并发请求只触发一次 refresh，其他请求挂起等待
+/** @type {Promise<boolean>|null} */
 let refreshInFlight = null
 const refreshBackoff = createRefreshBackoff()
 
@@ -57,7 +66,7 @@ async function attemptRefreshOnce() {
   refreshInFlight = (async () => {
     try {
       const mod = await import('@/api/auth')
-      await mod.refreshToken()
+      await mod.refreshToken({ errorFeedback: 'inline' })
       refreshBackoff.recordSuccess()
       return true
     } catch (err) {
@@ -78,8 +87,12 @@ request.interceptors.response.use(
       if (BUSINESS_EMPTY_CODES.has(res.code) || SILENT_BUSINESS_CODES.has(res.code)) {
         return res
       }
-      ElMessage.error(res.message || '业务请求失败')
-      return Promise.reject(new Error(res.message || 'Error'))
+      if (response.config.errorFeedback !== 'inline') {
+        ElMessage.error(res.message || '业务请求失败')
+      }
+      return Promise.reject(
+        Object.assign(new Error(res.message || '业务请求失败'), { status: res.code })
+      )
     }
     return res
   },
@@ -91,9 +104,19 @@ request.interceptors.response.use(
     const status = error.response ? error.response.status : null
     const originalConfig = error.config
 
+    // 旧会话请求不得使用新会话令牌重放，也不能清除新会话。
+    if (
+      status === 401 &&
+      originalConfig &&
+      dispatchedTokens.has(originalConfig) &&
+      dispatchedTokens.get(originalConfig) !== accessTokenInMemory
+    ) {
+      return Promise.reject(error)
+    }
+
     if (status === 429) {
       const now = Date.now()
-      if (now - lastRateLimitToast > 10000) {
+      if (originalConfig?.errorFeedback !== 'inline' && now - lastRateLimitToast > 10000) {
         lastRateLimitToast = now
         ElMessage.warning({
           message: '请求频率过高，部分数据暂缓加载',
@@ -113,9 +136,11 @@ request.interceptors.response.use(
         clearAuthTokens()
         return Promise.reject(error)
       }
+      const tokenBeforeRefresh = accessTokenInMemory
       const ok = await attemptRefreshOnce()
       if (!ok) {
-        clearAuthTokens()
+        // 等待刷新期间可能已经建立新登录会话。
+        if (accessTokenInMemory === tokenBeforeRefresh) clearAuthTokens()
         return Promise.reject(error)
       }
       // 刷新后用最新 token 重发原请求
@@ -137,6 +162,8 @@ request.interceptors.response.use(
       return Promise.reject(error)
     }
 
+    if (originalConfig?.errorFeedback === 'inline') return Promise.reject(error)
+
     const message = error.response?.data?.message || error.message || '网络连接异常'
     ElMessage.error({
       message: `请求失败(${status || 'ERR'}): ${message}`,
@@ -147,6 +174,7 @@ request.interceptors.response.use(
   }
 )
 
+/** @param {string|null|undefined} accessToken @param {string|null|undefined} [refreshToken] */
 export const setAuthTokens = (accessToken, refreshToken) => {
   accessTokenInMemory = accessToken || null
   if (accessTokenInMemory) {

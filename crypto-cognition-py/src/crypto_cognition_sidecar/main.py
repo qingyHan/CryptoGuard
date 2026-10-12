@@ -19,7 +19,10 @@ from crypto_cognition_sidecar.api.routes import brief as router_brief
 from crypto_cognition_sidecar.api.routes import cognition as cognition_routes
 from crypto_cognition_sidecar.api.routes import health as router_health
 from crypto_cognition_sidecar.api.routes import models as router_models
-from crypto_cognition_sidecar.api.security import install_internal_auth_middleware
+from crypto_cognition_sidecar.api.security import (
+    close_internal_auth_resources,
+    install_internal_auth_middleware,
+)
 from crypto_cognition_sidecar.config import get_settings
 
 # 日志格式在组合根统一配置。
@@ -83,37 +86,44 @@ async def lifespan(app: FastAPI):
     app.state.agent_checkpoint_error = None
 
     async def initialize_store() -> None:
-        try:
-            await _initialize_with_retry("PostgreSQL 会话存储", session_store.initialize)
-            app.state.session_store_ready = True
+        while not app.state.session_store_ready:
             try:
-                purged = await session_store.purge_expired_sessions(
-                    s.agent.agent_session_retention_days
+                await _initialize_with_retry("PostgreSQL 会话存储", session_store.initialize)
+                app.state.session_store_ready = True
+                try:
+                    purged = await session_store.purge_expired_sessions(
+                        s.agent.agent_session_retention_days
+                    )
+                    if purged:
+                        logger.info("清理过期认知会话: count=%s", purged)
+                except Exception:
+                    logger.warning("清理过期认知会话失败，保留现有数据继续启动", exc_info=True)
+            except Exception as exc:
+                app.state.session_store_error = type(exc).__name__
+                logger.warning(
+                    "PostgreSQL 会话存储尚未就绪，chat 将返回 503；30 秒后继续重试: %s",
+                    type(exc).__name__,
                 )
-                if purged:
-                    logger.info("清理过期认知会话: count=%s", purged)
-            except Exception:
-                logger.warning("清理过期认知会话失败，保留现有数据继续启动", exc_info=True)
-        except Exception as exc:
-            app.state.session_store_error = type(exc).__name__
-            logger.warning("PostgreSQL 会话存储尚未就绪，chat 将返回 503: %s", type(exc).__name__)
+                await asyncio.sleep(30)
 
     store_task = asyncio.create_task(initialize_store(), name="cognition-session-store-init")
 
     async def initialize_checkpoint() -> None:
         if not s.agent.agent_checkpoint_enabled:
             return
-        try:
-            await _initialize_with_retry(
-                "LangGraph PostgreSQL checkpointer", checkpoint_manager.initialize
-            )
-            app.state.agent_checkpoint_ready = True
-        except Exception as exc:
-            app.state.agent_checkpoint_error = type(exc).__name__
-            logger.warning(
-                "LangGraph PostgreSQL checkpointer 尚未就绪，Agent 将返回 503: %s",
-                type(exc).__name__,
-            )
+        while not app.state.agent_checkpoint_ready:
+            try:
+                await _initialize_with_retry(
+                    "LangGraph PostgreSQL checkpointer", checkpoint_manager.initialize
+                )
+                app.state.agent_checkpoint_ready = True
+            except Exception as exc:
+                app.state.agent_checkpoint_error = type(exc).__name__
+                logger.warning(
+                    "LangGraph PostgreSQL checkpointer 尚未就绪，Agent 将返回 503；30 秒后继续重试: %s",
+                    type(exc).__name__,
+                )
+                await asyncio.sleep(30)
 
     checkpoint_task = asyncio.create_task(
         initialize_checkpoint(), name="cognition-agent-checkpoint-init"
@@ -147,6 +157,10 @@ async def lifespan(app: FastAPI):
             await get_java_client().close()
         except Exception:
             logger.warning("关闭 Java API 客户端失败", exc_info=True)
+        try:
+            await close_internal_auth_resources()
+        except Exception:
+            logger.warning("关闭内部鉴权 replay store 失败", exc_info=True)
         logger.info("Cognition-py 已完成关闭")
 
 

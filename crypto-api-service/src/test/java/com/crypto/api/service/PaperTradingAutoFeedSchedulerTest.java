@@ -97,7 +97,7 @@ class PaperTradingAutoFeedSchedulerTest {
     void internal_shouldSkipWhenBarNotNewerThanLastFed() {
         PaperTradingEngine engine = engineWithLastBar("acc-idem", 2_000L);
         when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-idem"));
-        when(persistenceService.loadEngineSystem("acc-idem")).thenReturn(engine);
+        when(persistenceService.loadEngineSystemForUpdate("acc-idem")).thenReturn(engine);
         when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString()))
                 .thenReturn(realtimeKlineBar(2_000L));
 
@@ -114,7 +114,7 @@ class PaperTradingAutoFeedSchedulerTest {
     void internal_shouldRejectFusedTickerFallbackBars() {
         PaperTradingEngine engine = engineWithLastBar("acc-tick", 2_000L);
         when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-tick"));
-        when(persistenceService.loadEngineSystem("acc-tick")).thenReturn(engine);
+        when(persistenceService.loadEngineSystemForUpdate("acc-tick")).thenReturn(engine);
         PaperTradingBarRequest tickerBar = realtimeKlineBar(9_000L);
         tickerBar.setDataSource("FUSED_TICKER");
         when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString()))
@@ -133,7 +133,7 @@ class PaperTradingAutoFeedSchedulerTest {
     void internal_shouldFeedNewBarAndRecordContractCompliantKpiEvent() {
         PaperTradingEngine engine = engineWithLastBar("acc-feed", 2_000L);
         when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-feed"));
-        when(persistenceService.loadEngineSystem("acc-feed")).thenReturn(engine);
+        when(persistenceService.loadEngineSystemForUpdate("acc-feed")).thenReturn(engine);
         when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), isNull(), eq("MANUAL")))
                 .thenReturn(realtimeKlineBar(3_000L));
 
@@ -173,10 +173,10 @@ class PaperTradingAutoFeedSchedulerTest {
     void internal_shouldIsolatePerAccountFailures() {
         when(persistenceService.listRealtimeFeedCandidates(anyInt()))
                 .thenReturn(List.of("acc-bad", "acc-good"));
-        when(persistenceService.loadEngineSystem("acc-bad"))
+        when(persistenceService.loadEngineSystemForUpdate("acc-bad"))
                 .thenThrow(new IllegalStateException("corrupted state"));
         PaperTradingEngine good = engineWithLastBar("acc-good", 2_000L);
-        when(persistenceService.loadEngineSystem("acc-good")).thenReturn(good);
+        when(persistenceService.loadEngineSystemForUpdate("acc-good")).thenReturn(good);
         when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString()))
                 .thenReturn(realtimeKlineBar(3_000L));
 

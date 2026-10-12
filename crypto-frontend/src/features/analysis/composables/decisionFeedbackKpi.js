@@ -119,7 +119,11 @@ const SOURCE_NUMBER_FIELDS = Object.freeze([
 ])
 
 const hasValue = (value) => value !== undefined && value !== null && value !== ''
-const numberOr = (value, fallback = 0) => (hasValue(value) ? Number(value) : fallback)
+const numberOr = (value, fallback = 0) => {
+  if (!hasValue(value) || typeof value === 'boolean' || typeof value === 'object') return fallback
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? numeric : fallback
+}
 
 export const createDecisionFeedbackKpiState = () => ({
   ...DEFAULTS,

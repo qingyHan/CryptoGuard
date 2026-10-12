@@ -104,10 +104,10 @@ public class StorageGovernanceProperties {
     /**
      * DockerDesktopWSL 占用告警阈值（WARN，bytes，0=禁用）
      */
-    private long dockerWslWarnBytes = 85899345920L;
+    private long dockerWslWarnBytes = 0L;
 
     /**
      * DockerDesktopWSL 占用告警阈值（CRITICAL，bytes，0=禁用）
      */
-    private long dockerWslCriticalBytes = 107374182400L;
+    private long dockerWslCriticalBytes = 0L;
 }

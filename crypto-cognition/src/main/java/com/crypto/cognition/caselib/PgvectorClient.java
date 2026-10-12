@@ -1,6 +1,7 @@
 package com.crypto.cognition.caselib;
 
 import com.crypto.cognition.caselib.model.CaseRecord;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -27,8 +28,9 @@ import java.util.List;
 @Repository
 public class PgvectorClient {
 
-    public static final String REPRESENTATION_VERSION = "case-technical-30d-l2-2026-08";
-    public static final String REPRESENTATION_DIGEST = "a0f77871005dfdf6b60a8e37677830b6351041fc7c81f1970afe1d8d27a57011";
+    public static final String REPRESENTATION_VERSION = "case-technical-30d-l2-normalized-v2-2026-08";
+    public static final String OUTCOME_VERSION = "case-minute-complete-v1";
+    public static final String REPRESENTATION_DIGEST = "bbf01139be62fd397d41b27d390c915d2e92ff0c0008513e2620d132968bfdae";
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -71,7 +73,7 @@ public class PgvectorClient {
             int rows = jdbcTemplate.update(sql,
                     record.getCaseId(),
                     record.getSymbol(),
-                    Timestamp.valueOf(record.getTriggerTime()),
+                    DateTimeUtil.toUtcTimestamp(record.getTriggerTime()),
                     record.getEventType(),
                     record.getMessage(),
                     vectorStr,
@@ -97,27 +99,42 @@ public class PgvectorClient {
      * @return 相似案例实体列表（按相似度降序排列）
      */
     public List<CaseRecord> findSimilar(double[] queryVector, int k) {
+        return findSimilar(queryVector, k, null);
+    }
+
+    /**
+     * 召回已完成案例并排除当前正在索引的事件。
+     * 排除条件在 SQL 中执行，即使当前待处理行已先提交，也不会被作为自身相似案例返回。
+     */
+    public List<CaseRecord> findSimilar(double[] queryVector, int k, String excludeCaseId) {
+        int safeK = Math.max(1, Math.min(k, 100));
+        String exclusion = excludeCaseId == null || excludeCaseId.isBlank()
+                ? "" : " AND case_id <> ?";
         String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
                 "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
                 "status, created_at, updated_at, " +
                 "1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity " +
                 "FROM cog_case_library " +
                 "WHERE status = 'COMPLETED' AND representation_vector IS NOT NULL " +
+                "AND outcome_version = '" + OUTCOME_VERSION + "' " +
                 "AND representation_digest = ? " +
+                exclusion +
                 "ORDER BY representation_vector <-> ?::vector " +
                 "LIMIT ?";
 
         long startTime = System.currentTimeMillis();
         try {
             String vectorStr = toPgVectorString(queryVector);
-            List<CaseRecord> results = jdbcTemplate.query(sql, new CaseRecordRowMapper(),
-                    vectorStr, REPRESENTATION_DIGEST, vectorStr, k);
+            Object[] args = exclusion.isEmpty()
+                    ? new Object[]{vectorStr, REPRESENTATION_DIGEST, vectorStr, safeK}
+                    : new Object[]{vectorStr, REPRESENTATION_DIGEST, excludeCaseId, vectorStr, safeK};
+            List<CaseRecord> results = jdbcTemplate.query(sql, new CaseRecordRowMapper(), args);
             long cost = System.currentTimeMillis() - startTime;
             log.info("pgvector L2 距离查询完成: 召回数量={}, 耗时={}ms", results.size(), cost);
             return results;
         } catch (Exception e) {
-            log.error("查询 pgvector 相似案例失败, error={}", e.getMessage(), e);
-            return List.of();
+            // 上层收集器必须区分查询失败与真实的零匹配，不向展示层透传数据库细节。
+            throw new IllegalStateException("case_recall_unavailable", e);
         }
     }
 
@@ -136,7 +153,7 @@ public class PgvectorClient {
                 "ORDER BY trigger_time ASC";
         
         try {
-            return jdbcTemplate.query(sql, new CaseRecordRowMapper(), Timestamp.valueOf(beforeTime));
+            return jdbcTemplate.query(sql, new CaseRecordRowMapper(), DateTimeUtil.toUtcTimestamp(beforeTime));
         } catch (Exception e) {
             log.error("查询待回标 PENDING 案例列表失败, error={}", e.getMessage(), e);
             return List.of();
@@ -159,7 +176,8 @@ public class PgvectorClient {
                                 Double drawdown30m, Double drawdown2h, String errorMessage) {
         String sql = "UPDATE cog_case_library " +
                 "SET status = ?, post_return_30m = ?, post_return_2h = ?, " +
-                "max_drawdown_30m = ?, max_drawdown_2h = ?, error_message = ?, updated_at = CURRENT_TIMESTAMP " +
+                "max_drawdown_30m = ?, max_drawdown_2h = ?, error_message = ?, updated_at = CURRENT_TIMESTAMP, " +
+                "outcome_version = " + ("COMPLETED".equals(status) ? "'" + OUTCOME_VERSION + "'" : "NULL") + " " +
                 "WHERE case_id = ?";
         
         try {
@@ -190,7 +208,8 @@ public class PgvectorClient {
             CaseRecord record = new CaseRecord();
             record.setCaseId(rs.getString("case_id"));
             record.setSymbol(rs.getString("symbol"));
-            record.setTriggerTime(rs.getTimestamp("trigger_time").toLocalDateTime());
+            record.setTriggerTime(com.crypto.common.utils.DateTimeUtil
+                    .dateToUtcDateTime(rs.getTimestamp("trigger_time")));
             record.setEventType(rs.getString("event_type"));
             record.setMessage(rs.getString("message"));
             

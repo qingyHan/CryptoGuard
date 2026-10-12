@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable
@@ -65,7 +66,10 @@ class AgentGraphState(TypedDict, total=False):
     started_at: float
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]]
+    allowed_tool_names: list[str]
     steps: list[dict[str, Any]]
+    tokens_in: int
+    tokens_out: int
     used_tokens: int
     provider_calls: int
     tool_calls_used: int
@@ -152,7 +156,16 @@ def build_agent_graph(
             "messages": messages,
             # 终止信号是图协议的一部分，不进入可执行数据工具注册表。
             "tools": registered_tools,
+            "allowed_tool_names": [
+                item["function"]["name"]
+                for item in registered_tools
+                if isinstance(item, dict)
+                and isinstance(item.get("function"), dict)
+                and isinstance(item["function"].get("name"), str)
+            ],
             "steps": [],
+            "tokens_in": 0,
+            "tokens_out": 0,
             "used_tokens": 0,
             "provider_calls": 0,
             "tool_calls_used": 0,
@@ -179,9 +192,13 @@ def build_agent_graph(
             payload = step.observation if isinstance(step.observation, dict) else {}
             await emit(
                 "tool_status",
-                {"stepIndex": step.step_index, "tool": step.action_name, "status": "completed"},
+                {
+                    "stepIndex": step.step_index,
+                    "tool": step.action_name,
+                    "status": "failed" if "error" in payload else "completed",
+                },
             )
-            if orchestrator._is_successful_project_evidence(step):
+            if orchestrator._evidence_matches_request(step, state["symbol"], state["query"]):
                 await emit(
                     "evidence",
                     {
@@ -234,7 +251,16 @@ def build_agent_graph(
             budget_tokens=request_token_budget,
         )
         try:
-            response = await orchestrator._gateway.complete(request)
+            remaining_seconds = _MAX_RUN_SECONDS - (time.time() - state["started_at"])
+            if remaining_seconds <= 0:
+                return {
+                    "fallback_reason": "run_deadline_exceeded",
+                    "truncated": True,
+                    "next_node": "validate",
+                }
+            response = await asyncio.wait_for(
+                orchestrator._gateway.complete(request), timeout=remaining_seconds
+            )
         except Exception as exc:
             orchestrator.logger.warning(
                 "Agent LLM call failed step=%d corr_id=%s: %s",
@@ -253,6 +279,8 @@ def build_agent_graph(
             }
         if not response.tool_calls:
             return {
+                "tokens_in": state.get("tokens_in", 0) + response.tokens_in,
+                "tokens_out": state.get("tokens_out", 0) + response.tokens_out,
                 "used_tokens": state["used_tokens"] + response.total_tokens,
                 "fallback_reason": "missing_project_tool_call",
                 "next_node": "validate",
@@ -260,6 +288,8 @@ def build_agent_graph(
         return {
             # 检查点只保存 JSON 兼容数据，恢复时再构造 Pydantic 响应。
             "llm_response": response.model_dump(mode="json"),
+            "tokens_in": state.get("tokens_in", 0) + response.tokens_in,
+            "tokens_out": state.get("tokens_out", 0) + response.tokens_out,
             "used_tokens": state["used_tokens"] + response.total_tokens,
             "provider_calls": state.get("provider_calls", 0) + 1,
             "iteration": step_index + 1,
@@ -279,7 +309,7 @@ def build_agent_graph(
                 fallback_reason = "tool_call_budget_exhausted"
                 break
             if call.name == "final_answer":
-                if not orchestrator._has_project_evidence(steps):
+                if not orchestrator._has_project_evidence(steps, state["symbol"], state["query"]):
                     fallback_reason = "final_answer_without_project_evidence"
                     break
                 candidate = (
@@ -287,6 +317,9 @@ def build_agent_graph(
                 )
                 if not isinstance(candidate, str) or not candidate.strip():
                     fallback_reason = "empty_final_answer"
+                    break
+                if len(candidate) > 12_000:
+                    fallback_reason = "final_answer_too_long"
                     break
                 steps.append(
                     ChatStep(
@@ -309,13 +342,60 @@ def build_agent_graph(
                 }
 
             args = call.arguments if isinstance(call.arguments, dict) else {}
+            allowed_names = set(state.get("allowed_tool_names", []))
+            if call.name not in allowed_names:
+                steps.append(
+                    ChatStep(
+                        step_index=state["iteration"] - 1,
+                        thought=None,
+                        action_name=call.name,
+                        action_input=args,
+                        observation={"error": "tool_not_allowed_for_query"},
+                        is_final=False,
+                        latency_ms=state.get("last_step_latency_ms", 0),
+                    )
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "name": call.name,
+                        "content": json.dumps({"error": "tool_not_allowed_for_query"}),
+                    }
+                )
+                continue
+            if (
+                call.name in orchestrator.SYMBOL_BOUND_TOOL_NAMES
+                and str(args.get("symbol", "")).strip().upper()
+                != str(state["symbol"]).strip().upper()
+            ):
+                steps.append(
+                    ChatStep(
+                        step_index=state["iteration"] - 1,
+                        thought=None,
+                        action_name=call.name,
+                        action_input=args,
+                        observation={"error": "tool_symbol_mismatch"},
+                        is_final=False,
+                        latency_ms=state.get("last_step_latency_ms", 0),
+                    )
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "name": call.name,
+                        "content": json.dumps({"error": "tool_symbol_mismatch"}),
+                    }
+                )
+                continue
             await emit(
                 "tool_status",
                 {"stepIndex": state["iteration"] - 1, "tool": call.name, "status": "started"},
             )
             observation = await orchestrator._dispatch(call.name, args)
             tool_calls_used += 1
-            payload = orchestrator._observation_payload(observation)
+            payload = orchestrator._observation_payload(observation, state["symbol"])
             steps.append(
                 ChatStep(
                     step_index=state["iteration"] - 1,
@@ -335,7 +415,7 @@ def build_agent_graph(
                     "status": "completed" if observation.success else "failed",
                 },
             )
-            if orchestrator._is_successful_project_evidence(steps[-1]):
+            if orchestrator._evidence_matches_request(steps[-1], state["symbol"], state["query"]):
                 await emit(
                     "evidence",
                     {
@@ -397,6 +477,9 @@ def build_agent_graph(
                 started_at,
                 state["correlation_id"],
                 state["symbol"],
+                state["query"],
+                state.get("tokens_in", 0),
+                state.get("tokens_out", 0),
             )
             return {
                 "response": response.model_dump(mode="json", by_alias=True),
@@ -413,14 +496,20 @@ def build_agent_graph(
             mode=state.get("mode", "agent"),
             answer=answer,
             steps=steps,
+            tokens_in=state.get("tokens_in", 0),
+            tokens_out=state.get("tokens_out", 0),
             total_tokens=state.get("used_tokens", 0),
             total_latency_ms=max(0, int((time.time() - started_at) * 1000)),
             correlation_id=state["correlation_id"],
             is_template_fallback=True,
             fallback_reason=reason,
-            grounded=orchestrator._project_evidence_count(steps) > 0,
-            evidence_count=orchestrator._project_evidence_count(steps),
-            data_missing_reason=orchestrator._data_missing_reason(steps, reason),
+            grounded=orchestrator._has_project_evidence(steps, state["symbol"], state["query"]),
+            evidence_count=orchestrator._project_evidence_count(
+                steps, state["symbol"], state["query"]
+            ),
+            data_missing_reason=orchestrator._data_missing_reason(
+                steps, reason, state["symbol"], state["query"]
+            ),
             truncated=state.get("truncated", False) or len(steps) >= orchestrator._max_steps,
             view_spec=orchestrator._synthesize_view_spec(steps, state["symbol"]),
         )

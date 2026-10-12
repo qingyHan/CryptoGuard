@@ -18,12 +18,13 @@ class AlertNotificationRetrySchedulerTest {
     @Test
     void retryShouldSkipWhenDisabled() {
         NotificationProperties properties = new NotificationProperties();
+        properties.setRetryEnabled(false);
         AlertNotificationRoutingService routingService = mock(AlertNotificationRoutingService.class);
         ScheduledJobCoordinator coordinator = mock(ScheduledJobCoordinator.class);
         AlertNotificationRetryScheduler scheduler = new AlertNotificationRetryScheduler(
                 properties, routingService, coordinator);
 
-        scheduler.retryFailedExternalDeliveries();
+        scheduler.retryFailedDeliveries();
 
         verify(routingService, never()).retryFailedDeliveries(isNull(), isNull(), org.mockito.ArgumentMatchers.anyInt());
         verify(coordinator, never()).run(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
@@ -46,7 +47,7 @@ class AlertNotificationRetrySchedulerTest {
         AlertNotificationRetryScheduler scheduler = new AlertNotificationRetryScheduler(
                 properties, routingService, coordinator);
 
-        scheduler.retryFailedExternalDeliveries();
+        scheduler.retryFailedDeliveries();
 
         verify(routingService).retryFailedDeliveries(null, null, 7);
         verify(coordinator).run(

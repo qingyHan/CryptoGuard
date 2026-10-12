@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from crypto_cognition_sidecar.agent.tools.base import AbstractTool, ToolSchema
+from crypto_cognition_sidecar.agent.tools.base import (
+    AbstractTool,
+    ToolSchema,
+    collection_evidence_schema,
+)
 from crypto_cognition_sidecar.integrations.java_api import get_java_client
 
 
@@ -27,15 +31,7 @@ class RecallSimilarCasesTool(AbstractTool):
                 "required": ["event_id"],
                 "additionalProperties": False,
             },
-            output_schema={
-                "type": "object",
-                "properties": {
-                    "cases": {"type": "array"},
-                    "count": {"type": "integer", "minimum": 0},
-                },
-                "required": ["cases", "count"],
-                "additionalProperties": False,
-            },
+            output_schema=collection_evidence_schema("cases"),
             cost_tokens_estimate=0,
             latency_p95_ms=150,
         )
@@ -44,4 +40,4 @@ class RecallSimilarCasesTool(AbstractTool):
         cases = await get_java_client().recall_similar_cases(
             event_id=args["event_id"], k=args.get("k", 5)
         )
-        return {"cases": cases, "count": len(cases)}
+        return cases

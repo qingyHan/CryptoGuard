@@ -95,7 +95,7 @@
             <template #header>
               <div class="card-header"><span class="card-title">信号贡献</span></div>
             </template>
-            <el-table :data="data.profitBySignal || []" height="220">
+            <el-table :scrollbar-tabindex="0" :data="profitBySignalRows" height="220">
               <el-table-column prop="signal" label="信号" min-width="140" />
               <el-table-column prop="count" label="次数" width="80" align="right" />
               <el-table-column prop="profit" label="利润" min-width="120" align="right">
@@ -119,13 +119,17 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { formatNumber } from '@/utils/formatters'
 
-defineProps({
+const props = defineProps({
   data: { type: Object, default: null },
   loading: { type: Boolean, default: false }
 })
+
+const profitBySignalRows = computed(() =>
+  Array.isArray(props.data?.profitBySignal) ? props.data.profitBySignal : []
+)
 
 const emit = defineEmits(['load'])
 

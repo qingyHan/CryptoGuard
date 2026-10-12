@@ -1,7 +1,6 @@
 package com.crypto.api.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.AlertRecord;
@@ -15,7 +14,6 @@ import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.util.List;
 
 /**
  * Kafka 消费者服务
@@ -25,7 +23,7 @@ import java.util.List;
  * 
  * <h3>核心职责：</h3>
  * <ol>
- * <li><strong>预警处理</strong>: 消费 {@code crypto-alerts} &rarr; 写入 MySQL &rarr; 匹配策略更新触发信息 &rarr; WebSocket 推送。</li>
+ * <li><strong>预警处理</strong>: 消费 {@code crypto-alerts} &rarr; 写入 MySQL &rarr; 按告警权限范围推送。</li>
  * <li><strong>套利机会</strong>: 消费 {@code crypto-arbitrage} &rarr; 直接 WebSocket 推送到套利工作台。</li>
  * <li><strong>DQ 隔离事件</strong>: 消费 {@code crypto-trades-dq-quarantine} &rarr; 直接 WebSocket 推送到 DQ 工作台。</li>
  * </ol>
@@ -34,7 +32,7 @@ import java.util.List;
  * <ul>
  * <li>消费者组: {@code crypto-api-service}</li>
  * <li>并发数: 3 (默认配置)</li>
- * <li>Offset提交: 自动提交 (Auto Commit)</li>
+ * <li>Offset提交: 成功处理后手动提交，失败交由容器重试并投递 DLT</li>
  * </ul>
  */
 @Slf4j
@@ -42,36 +40,30 @@ import java.util.List;
 public class KafkaConsumerService {
 
     private final AlertService alertService;
-    private final StrategyService strategyService;
     private final RealtimeEventPublisher webSocketPushService;
     private final ObjectMapper objectMapper;
-    private final AlertNotificationRoutingService alertNotificationRoutingService;
+    private final AlertLatencyMetricsService alertLatencyMetricsService;
 
-    public KafkaConsumerService(AlertService alertService, 
-                                 StrategyService strategyService,
-                                 RealtimeEventPublisher webSocketPushService,
-                                 ObjectMapper objectMapper) {
-        this(alertService, strategyService, webSocketPushService, objectMapper, null);
+    public KafkaConsumerService(AlertService alertService,
+            RealtimeEventPublisher webSocketPushService, ObjectMapper objectMapper) {
+        this(alertService, webSocketPushService, objectMapper, null);
     }
 
     @Autowired
     public KafkaConsumerService(AlertService alertService,
-                                 StrategyService strategyService,
-                                 RealtimeEventPublisher webSocketPushService,
-                                 ObjectMapper objectMapper,
-                                 AlertNotificationRoutingService alertNotificationRoutingService) {
+            RealtimeEventPublisher webSocketPushService, ObjectMapper objectMapper,
+            AlertLatencyMetricsService alertLatencyMetricsService) {
         this.alertService = alertService;
-        this.strategyService = strategyService;
         this.webSocketPushService = webSocketPushService;
         this.objectMapper = objectMapper;
-        this.alertNotificationRoutingService = alertNotificationRoutingService;
+        this.alertLatencyMetricsService = alertLatencyMetricsService;
     }
 
     /**
      * 消费预警消息
      * <p>
      * 使用 MANUAL ack 模式，确保消息在成功处理后才提交 offset。
-     * 如果 saveAlert() 或推送异常，offset 不会被提交，消息将被重新消费。
+     * 告警及通知任务共同提交后确认 offset；实际投递由持久化队列恢复。
      * </p>
      *
      * @param message 预警 JSON 字符串
@@ -86,9 +78,13 @@ public class KafkaConsumerService {
             AlertRecord alertRecord = objectMapper.readValue(message, AlertRecord.class);
 
             if (alertRecord == null) {
-                log.warn("解析预警消息失败：{}", message);
-                ack.acknowledge(); // 无法解析的消息不值得重试
-                return;
+                throw new IllegalArgumentException("alert_payload_required");
+            }
+            if (alertRecord.getAlertId() == null || alertRecord.getAlertId().isBlank()) {
+                throw new IllegalArgumentException("alert_event_identity_required");
+            }
+            if (alertLatencyMetricsService != null) {
+                alertLatencyMetricsService.record(alertRecord);
             }
 
             // 保存预警记录到MySQL数据库，并在服务层执行生命周期/去重/降噪
@@ -99,35 +95,7 @@ public class KafkaConsumerService {
                 log.info("处理预警：status={}，id={}，交易对={}，类型={}",
                         ingestionResult.status(), persistedAlert.getId(), persistedAlert.getSymbol(), persistedAlert.getAlertType());
 
-                // 匹配策略并更新触发信息（针对Flink生成的没有strategyId的预警）
-                if (ingestionResult.status() == AlertIngestionResult.Status.CREATED
-                        && persistedAlert.getStrategyId() == null) {
-                    matchAndUpdateStrategy(persistedAlert);
-                }
-
-                if (ingestionResult.shouldNotify()) {
-                    // 通过WebSocket推送给前端
-                    webSocketPushService.pushAlert(persistedAlert);
-                    // 补充按交易对推送，让订阅特定交易对的客户端也能收到预警
-                    if (persistedAlert.getSymbol() != null) {
-                        webSocketPushService.pushAlertToSymbol(persistedAlert.getSymbol(), persistedAlert);
-                    }
-                    if (persistedAlert.getAlertType() == AlertType.ARBITRAGE_OPPORTUNITY) {
-                        ArbitrageAlertEvent arbitragePayload = toArbitrageAlertEvent(persistedAlert);
-                        if (arbitragePayload != null) {
-                            webSocketPushService.pushArbitrage(arbitragePayload);
-                            webSocketPushService.pushArbitrageToSymbol(persistedAlert.getSymbol(), arbitragePayload);
-                        }
-                    }
-                    log.debug("推送预警到WebSocket客户端：id={}", persistedAlert.getId());
-                    if (alertNotificationRoutingService != null) {
-                        alertNotificationRoutingService.routeAlert(persistedAlert);
-                    }
-                    // 对 HIGH/CRITICAL 预警异步触发 LLM 归因
-                } else {
-                    log.debug("重复预警已在服务层聚合，跳过实时推送：alertId={}，fingerprint={}",
-                            persistedAlert.getAlertId(), persistedAlert.getFingerprint());
-                }
+                // 通知意图已与告警共同提交，投递失败由持久化队列恢复。
             } else {
                 log.debug("预警未落库（可能重复或无效），跳过推送：alertId={}", alertRecord.getAlertId());
             }
@@ -137,61 +105,9 @@ public class KafkaConsumerService {
 
         } catch (Exception e) {
             log.error("处理预警消息错误（offset 未提交，将重试）：{}", e.getMessage(), e);
-            // 不调用 ack.acknowledge()，offset 不提交，Kafka 将重新投递消息
+            // 必须向 DefaultErrorHandler 抛出异常；仅不 ack 不会触发容器重试策略。
+            throw new IllegalStateException("alert_message_processing_failed", e);
         }
-    }
-
-    /**
-     * 匹配预警对应的策略并更新触发信息
-     * <p>
-     * 根据预警的类型和交易对，查找匹配的已启用策略，并更新其触发次数和最后触发时间。
-     * </p>
-     *
-     * @param alert 预警记录
-     */
-    private void matchAndUpdateStrategy(AlertRecord alert) {
-        try {
-            // 根据预警类型转换为策略类型
-            String strategyType = mapAlertTypeToStrategyType(alert.getAlertType());
-            if (strategyType == null) {
-                return;
-            }
-
-            // 查询匹配该交易对的启用策略
-            List<StrategyConfig> strategies = strategyService.getStrategiesBySymbol(alert.getSymbol());
-
-            for (StrategyConfig strategy : strategies) {
-                if (strategyType.equals(strategy.getStrategyType())) {
-                    // 更新策略触发信息
-                    strategyService.updateTriggerInfo(strategy.getId());
-                    log.info("更新策略触发信息: strategyId={}, strategyName={}, alertType={}",
-                            strategy.getId(), strategy.getStrategyName(), alert.getAlertType());
-                    break; // 只匹配第一个符合条件的策略
-                }
-            }
-        } catch (Exception e) {
-            log.warn("匹配策略失败: symbol={}, alertType={}, error={}",
-                    alert.getSymbol(), alert.getAlertType(), e.getMessage());
-        }
-    }
-
-    /**
-     * 将预警类型映射为策略类型
-     *
-     * @param alertType 预警类型
-     * @return 策略类型字符串
-     */
-    private String mapAlertTypeToStrategyType(AlertType alertType) {
-        if (alertType == null) {
-            return null;
-        }
-        return switch (alertType) {
-            case PRICE_SPIKE -> "PRICE_SPIKE";
-            case PRICE_DROP -> "PRICE_DROP";
-            case VOLUME_ANOMALY -> "VOLUME_ANOMALY";
-            case WHALE_TRADE -> "WHALE_TRADE";
-            default -> null; // 其他类型暂不匹配策略
-        };
     }
 
     /**
@@ -203,9 +119,7 @@ public class KafkaConsumerService {
             log.debug("收到套利机会消息：{}", message);
             ArbitrageAlertEvent event = objectMapper.readValue(message, ArbitrageAlertEvent.class);
             if (event == null || event.getSymbol() == null || event.getSymbol().isBlank()) {
-                log.warn("解析套利机会消息失败：{}", message);
-                ack.acknowledge();
-                return;
+                throw new IllegalArgumentException("arbitrage_symbol_required");
             }
             if (event.getSourceType() == null || event.getSourceType().isBlank()) {
                 event.setSourceType("independent_job");
@@ -219,6 +133,7 @@ public class KafkaConsumerService {
             ack.acknowledge();
         } catch (Exception e) {
             log.error("处理套利机会消息错误（offset 未提交，将重试）：{}", e.getMessage(), e);
+            throw new IllegalStateException("arbitrage_message_processing_failed", e);
         }
     }
 
@@ -231,9 +146,7 @@ public class KafkaConsumerService {
             log.debug("收到 DQ 隔离事件消息：{}", message);
             DqRejectedTradeEvent event = objectMapper.readValue(message, DqRejectedTradeEvent.class);
             if (event == null || event.getStdSymbol() == null || event.getStdSymbol().isBlank()) {
-                log.warn("解析 DQ 隔离事件消息失败：{}", message);
-                ack.acknowledge();
-                return;
+                throw new IllegalArgumentException("dq_symbol_required");
             }
 
             webSocketPushService.pushDqQuarantine(event);
@@ -241,94 +154,9 @@ public class KafkaConsumerService {
             ack.acknowledge();
         } catch (Exception e) {
             log.error("处理 DQ 隔离事件消息错误（offset 未提交，将重试）：{}", e.getMessage(), e);
+            throw new IllegalStateException("dq_message_processing_failed", e);
         }
     }
 
-    private ArbitrageAlertEvent toArbitrageAlertEvent(AlertRecord alertRecord) {
-        if (alertRecord == null || alertRecord.getAlertType() != AlertType.ARBITRAGE_OPPORTUNITY
-                || alertRecord.getMetadata() == null) {
-            return null;
-        }
-        String symbol = alertRecord.getSymbol();
-        if (symbol == null || symbol.isBlank()) {
-            return null;
-        }
-        Object lowExchange = alertRecord.getMetadata().get("minExchange");
-        Object highExchange = alertRecord.getMetadata().get("maxExchange");
-        if (lowExchange == null || highExchange == null) {
-            return null;
-        }
-        return ArbitrageAlertEvent.builder()
-                .symbol(symbol)
-                .detectedAt(alertRecord.getTriggerTime() == null ? System.currentTimeMillis()
-                        : DateTimeUtil.utcDateTimeToTimestamp(alertRecord.getTriggerTime()))
-                .highExchange(String.valueOf(highExchange))
-                .highPrice(toBigDecimal(alertRecord.getMetadata().get("maxPrice")))
-                .lowExchange(String.valueOf(lowExchange))
-                .lowPrice(toBigDecimal(alertRecord.getMetadata().get("minPrice")))
-                .spread(toBigDecimal(alertRecord.getMetadata().get("spread")))
-                .spreadPct(toPercentValueAsRatio(alertRecord.getMetadata().get("spreadPct")))
-                .durationMs(toNullableLong(alertRecord.getMetadata().get("durationMs")))
-                .exchangeCount(toNullableInt(alertRecord.getMetadata().get("exchangeCount")))
-                .sourceType("mainline_alert")
-                .sourceLabel("主链实时套利预警")
-                .build();
-    }
-
-    private Long toNullableLong(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        if (value == null) {
-            return null;
-        }
-        try {
-            return Long.parseLong(String.valueOf(value));
-        } catch (Exception ex) {
-            return null;
-        }
-    }
-
-    private Integer toNullableInt(Object value) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value == null) {
-            return null;
-        }
-        try {
-            return Integer.parseInt(String.valueOf(value));
-        } catch (Exception ex) {
-            return null;
-        }
-    }
-
-    private java.math.BigDecimal toBigDecimal(Object value) {
-        if (value instanceof java.math.BigDecimal decimal) {
-            return decimal;
-        }
-        if (value instanceof Number number) {
-            return java.math.BigDecimal.valueOf(number.doubleValue());
-        }
-        if (value == null) {
-            return java.math.BigDecimal.ZERO;
-        }
-        try {
-            return new java.math.BigDecimal(String.valueOf(value));
-        } catch (Exception ex) {
-            return java.math.BigDecimal.ZERO;
-        }
-    }
-
-    private java.math.BigDecimal toPercentValueAsRatio(Object value) {
-        java.math.BigDecimal percentValue = toBigDecimal(value);
-        if (percentValue.compareTo(java.math.BigDecimal.ZERO) == 0) {
-            return java.math.BigDecimal.ZERO;
-        }
-        return percentValue.divide(
-                java.math.BigDecimal.valueOf(100L),
-                8,
-                java.math.RoundingMode.HALF_UP);
-    }
 
 }

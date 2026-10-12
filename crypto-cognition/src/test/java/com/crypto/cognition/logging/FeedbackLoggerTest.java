@@ -3,9 +3,11 @@ package com.crypto.cognition.logging;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDateTime;
+import java.util.concurrent.Executor;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -23,6 +25,25 @@ class FeedbackLoggerTest {
     void setUp() {
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         feedbackLogger = new FeedbackLogger(clickHouseJdbcTemplate);
+    }
+
+    @Test
+    void shouldWireProductionConstructorsWithTheManagedExecutor() {
+        // 必须通过 Spring 创建，避免直接调用测试构造器掩盖生产装配失败。
+        Executor executor = mock(Executor.class);
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.registerBean("clickHouseJdbcTemplate", JdbcTemplate.class, () -> clickHouseJdbcTemplate);
+            context.registerBean("mysqlJdbcTemplate", JdbcTemplate.class, () -> mock(JdbcTemplate.class));
+            context.registerBean("cognitionAsyncExecutor", Executor.class, () -> executor);
+            context.register(FeedbackLogger.class, DecisionJournalService.class);
+            context.refresh();
+
+            context.getBean(FeedbackLogger.class).logFeedbackAsync(
+                    FeedbackRequest.builder().alertId("wiring-check").build());
+            context.getBean(DecisionJournalService.class).recordAsync(1L, "SIGNAL_VERDICT", "{}", "{}");
+
+            verify(executor, times(2)).execute(any(Runnable.class));
+        }
     }
 
     @Test

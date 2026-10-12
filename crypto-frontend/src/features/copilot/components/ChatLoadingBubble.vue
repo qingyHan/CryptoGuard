@@ -45,7 +45,6 @@ defineProps({
     align-items: center;
     color: var(--color-text-tertiary);
     flex-shrink: 0;
-    height: fit-content;
   }
 
   &.is-agent {
@@ -66,6 +65,7 @@ defineProps({
 }
 
 .message-bubble-wrapper {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -83,6 +83,7 @@ defineProps({
 
 .loading-bubble {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 
@@ -148,5 +149,18 @@ defineProps({
 
 .font-mono {
   font-family: var(--font-mono);
+}
+
+@container chat-messages (max-width: 600px) {
+  .message-wrapper {
+    max-width: 100%;
+    gap: 0;
+  }
+  .message-wrapper .message-avatar {
+    display: none;
+  }
+  .message-bubble {
+    padding: var(--space-2);
+  }
 }
 </style>

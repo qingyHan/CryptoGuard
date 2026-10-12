@@ -1,6 +1,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { formatNumber } from '@/utils/formatters'
+import { parseDateTime } from '@/utils/datetime'
 import { downsampleKlines } from '@/utils/lttb'
 import { devError, devWarn } from '@/utils/devLog'
 import { useMarketStore } from '@/stores'
@@ -21,16 +22,47 @@ import {
 } from '@/api/analysis'
 import { getKpiReport } from '@/api/cognition'
 import { getKlineData } from '@/api/market'
+import { DATA_STATES, createDataState, dataStateFromResponse } from '@/utils/dataState'
 import {
   applyDecisionFeedbackKpiPayload,
   createDecisionFeedbackKpiState
 } from '@/features/analysis/composables/decisionFeedbackKpi'
 
 export function useAnalysisWorkbench() {
+  const unwrapObjectPayload = (payload) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {}
+    if (!Object.prototype.hasOwnProperty.call(payload, 'data')) return payload
+    const data = payload.data
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+  }
+  const unwrapArrayPayload = (response, keys = []) => {
+    if (Array.isArray(response)) return response
+    const data = unwrapObjectPayload(response)
+    for (const key of keys) {
+      if (Array.isArray(data[key])) return data[key]
+    }
+    return Array.isArray(data) ? data : []
+  }
+  let disposed = false
+  let compareGeneration = 0
   // 状态
   const loading = ref(false)
   const initialLoading = ref(true)
   const loadError = ref(false)
+  const analysisDataState = computed(() =>
+    createDataState({
+      state: initialLoading.value
+        ? DATA_STATES.LOADING
+        : loadError.value
+          ? DATA_STATES.ERROR
+          : marketStore.symbols.length
+            ? DATA_STATES.SUCCESS
+            : DATA_STATES.EMPTY,
+      data: marketStore.symbols,
+      errorCode: loadError.value ? 'analysis_data_unavailable' : null,
+      retryable: Boolean(loadError.value)
+    })
+  )
   const marketStore = useMarketStore()
   // Two-way bind to Pinia for cross-view state sharing
   const selectedSymbol = computed({
@@ -78,6 +110,8 @@ export function useAnalysisWorkbench() {
   const levels = reactive({ support: [], resistance: [] })
   const correlationMatrix = ref([])
   const priceCompareData = ref({})
+  const priceCompareErrors = ref({})
+  const priceCompareStates = ref({})
   const dqStats = reactive({ avgScore: 0, missingRate: 0, outlierRate: 0, coverage: 0 })
   const sourceHealth = reactive({
     globalCoverage: 0,
@@ -276,7 +310,7 @@ export function useAnalysisWorkbench() {
   }
 
   const applyComprehensiveReport = (payload) => {
-    const data = payload?.data || payload || {}
+    const data = unwrapObjectPayload(payload)
     const trend = data.trend || {}
     const technicals = data.indicators || {}
     const levelData = data.levels || {}
@@ -325,11 +359,11 @@ export function useAnalysisWorkbench() {
     anomalyData.volumeAnomalies = anomalies.volumeAnomalies ?? []
 
     currentPrice.value = current
-    lastUpdateTime.value = data.generatedAt ? new Date(data.generatedAt) : new Date()
+    lastUpdateTime.value = parseDateTime(data.generatedAt) || new Date()
   }
 
   const applyCorrelationMatrix = (payload) => {
-    const data = payload?.data || payload || {}
+    const data = unwrapObjectPayload(payload)
     if (Array.isArray(data.matrix)) {
       correlationMatrix.value = data.matrix
       return
@@ -338,7 +372,7 @@ export function useAnalysisWorkbench() {
   }
 
   const applyQualityReport = (payload) => {
-    const data = payload?.data || payload || {}
+    const data = unwrapObjectPayload(payload)
     const latestSource = data.latestSourceHealth || {}
 
     dqStats.avgScore = toFiniteNumber(data.avgDqScore, 0)
@@ -365,7 +399,7 @@ export function useAnalysisWorkbench() {
     sourceHealth.status = latestSource.status || 'STARTING'
 
     const quarantineSummary = data.quarantineSummary || {}
-    const quarantineReasons = data.quarantineReasons || []
+    const quarantineReasons = Array.isArray(data.quarantineReasons) ? data.quarantineReasons : []
     const incident = data.incident || {}
     const remediation = data.remediation || {}
     const manualOverride = data.manualOverride || {}
@@ -408,12 +442,12 @@ export function useAnalysisWorkbench() {
     dqAcknowledgement.note = acknowledgement.note || ''
     dqAcknowledgement.incidentStatus = acknowledgement.incidentStatus || 'PASS'
 
-    dqTrend.value = [...(data.dqTrend || [])].reverse()
-    sourceTrend.value = [...(data.sourceTrend || [])].reverse()
+    dqTrend.value = Array.isArray(data.dqTrend) ? [...data.dqTrend].reverse() : []
+    sourceTrend.value = Array.isArray(data.sourceTrend) ? [...data.sourceTrend].reverse() : []
   }
 
   const applyPipelineStatus = (payload) => {
-    const data = payload?.data || payload || {}
+    const data = unwrapObjectPayload(payload)
     const kafka = data.kafka || {}
     const flink = data.flink || {}
     const clickhouse = data.clickhouse || {}
@@ -431,8 +465,8 @@ export function useAnalysisWorkbench() {
   }
 
   const applyModelOutcomes = (payload) => {
-    const data = payload?.data || payload || {}
-    modelOutcomes.value = data.items || []
+    const data = unwrapObjectPayload(payload)
+    modelOutcomes.value = Array.isArray(data.items) ? data.items : []
     modelOutcomeSummary.hitCount = Number(data.hitCount || 0)
     modelOutcomeSummary.missCount = Number(data.missCount || 0)
     modelOutcomeSummary.neutralCount = Number(data.neutralCount || 0)
@@ -454,9 +488,9 @@ export function useAnalysisWorkbench() {
     applyDecisionFeedbackKpiPayload(decisionFeedbackKpi, payload)
 
   const applyModelOutcomeScorecard = (payload) => {
-    const data = payload?.data || payload || {}
-    modelOutcomeScorecards.value = data.items || []
-    modelActiveOutcomeScorecards.value = data.activeItems || []
+    const data = unwrapObjectPayload(payload)
+    modelOutcomeScorecards.value = Array.isArray(data.items) ? data.items : []
+    modelActiveOutcomeScorecards.value = Array.isArray(data.activeItems) ? data.activeItems : []
     const recommendation = data.recommendation || {}
     const gate = data.gate || {}
     modelOutcomeRecommendation.status = recommendation.status || 'NO_DATA'
@@ -471,7 +505,7 @@ export function useAnalysisWorkbench() {
   }
 
   const applyModelGovernance = (payload) => {
-    const data = payload?.data || payload || {}
+    const data = unwrapObjectPayload(payload)
     modelGovernance.value = data.governance || null
     modelPhysicalRegistry.value = data.physicalRegistry || {
       physicalRegistryEnabled: false,
@@ -485,7 +519,7 @@ export function useAnalysisWorkbench() {
   }
 
   const applyTimeframeConfluence = (payload) => {
-    const data = payload?.data || payload || {}
+    const data = unwrapObjectPayload(payload)
     timeframeConfluence.symbol = data.symbol || selectedSymbol.value
     timeframeConfluence.status = data.status || 'INSUFFICIENT_DATA'
     timeframeConfluence.signal = data.signal || 'HOLD'
@@ -498,7 +532,7 @@ export function useAnalysisWorkbench() {
   }
 
   const applyRiskDecision = (payload) => {
-    const data = payload?.data || payload || {}
+    const data = unwrapObjectPayload(payload)
     riskDecision.symbol = data.symbol || selectedSymbol.value
     riskDecision.decisionStatus = data.decisionStatus || 'WATCH_ONLY'
     riskDecision.riskLevel = data.riskLevel || 'UNKNOWN'
@@ -512,7 +546,7 @@ export function useAnalysisWorkbench() {
   }
 
   const applyOnChainExchangeFlow = (payload) => {
-    const data = payload?.data || payload || {}
+    const data = unwrapObjectPayload(payload)
     onChainExchangeFlow.value = {
       status: data.summary?.status || 'NO_DATA',
       symbol: data.symbol || selectedSymbol.value,
@@ -538,8 +572,7 @@ export function useAnalysisWorkbench() {
     }
 
     if (modelSignalsRes.status === 'fulfilled' && modelSignalsRes.value) {
-      const data = modelSignalsRes.value.data || modelSignalsRes.value
-      modelSignals.value = data.items || data.signals || data || []
+      modelSignals.value = unwrapArrayPayload(modelSignalsRes.value, ['items', 'signals'])
     } else {
       devWarn('加载模型信号失败:', modelSignalsRes.reason)
     }
@@ -608,8 +641,7 @@ export function useAnalysisWorkbench() {
       ])
 
     if (driftRes.status === 'fulfilled' && driftRes.value) {
-      const data = driftRes.value?.data || driftRes.value
-      modelDrifts.value = data.items || data.drifts || data || []
+      modelDrifts.value = unwrapArrayPayload(driftRes.value, ['items', 'drifts'])
     } else {
       devWarn('加载模型漂移失败:', driftRes.reason)
     }
@@ -694,8 +726,8 @@ export function useAnalysisWorkbench() {
     attributionLoading.value = true
     try {
       const res = await getBacktestAttribution(id)
-      const data = res?.data || res
-      if (!data) {
+      const data = unwrapObjectPayload(res)
+      if (!Object.keys(data).length) {
         ElMessage.warning('未找到回测归因数据')
         attributionData.value = null
         return
@@ -712,27 +744,65 @@ export function useAnalysisWorkbench() {
 
   // 加载价格对比数据 - 使用1分钟数据
   const loadPriceCompareData = async () => {
-    if (!selectedCompareSymbols.value.length) {
+    const generation = ++compareGeneration
+    const requestedSymbols = [...selectedCompareSymbols.value]
+    if (!requestedSymbols.length) {
       priceCompareData.value = {}
+      priceCompareErrors.value = {}
+      priceCompareStates.value = {}
       return
     }
 
-    const promises = selectedCompareSymbols.value.map(async (symbol) => {
+    priceCompareStates.value = Object.fromEntries(
+      requestedSymbols.map((symbol) => [symbol, createDataState()])
+    )
+
+    const promises = requestedSymbols.map(async (symbol) => {
       try {
         // 使用1m间隔，获取最近8小时数据；渲染前统一降采样，避免图表点数随窗口扩大失控。
         const res = await getKlineData(symbol, '1m', { limit: PRICE_COMPARE_KLINE_LIMIT })
-        return { symbol, data: downsampleKlines(res.data || [], PRICE_COMPARE_MAX_POINTS) || [] }
+        const state =
+          res.dataState ||
+          dataStateFromResponse(res.data || [], {
+            errorCode:
+              res.status === 'UNAVAILABLE' ? res.errorCode || 'market_data_unavailable' : undefined
+          })
+        const unavailable = [DATA_STATES.ERROR, DATA_STATES.PERMISSION_DENIED].includes(state.state)
+        return {
+          symbol,
+          state,
+          data: unavailable
+            ? []
+            : downsampleKlines(state.data || [], PRICE_COMPARE_MAX_POINTS) || [],
+          error: unavailable ? state.errorCode || 'market_data_unavailable' : null
+        }
       } catch {
-        return { symbol, data: [] }
+        return {
+          symbol,
+          data: [],
+          error: 'market_data_unavailable',
+          state: dataStateFromResponse(null, {
+            errorCode: 'market_data_unavailable',
+            retryable: true
+          })
+        }
       }
     })
 
     const results = await Promise.all(promises)
+    // A cleared selection or a newer request owns the chart, even if this batch finishes later.
+    if (disposed || generation !== compareGeneration) return
     const chartData = {}
+    const chartErrors = {}
     results.forEach((r) => {
       chartData[r.symbol] = r.data
+      if (r.error) chartErrors[r.symbol] = r.error
     })
     priceCompareData.value = chartData
+    priceCompareErrors.value = chartErrors
+    priceCompareStates.value = Object.fromEntries(
+      results.map((result) => [result.symbol, result.state])
+    )
   }
 
   // 监听对比币种变化
@@ -752,6 +822,7 @@ export function useAnalysisWorkbench() {
       includeDrift: true,
       includeCompare: true
     })
+    if (disposed) return
     initialLoading.value = false
 
     primaryRefreshTimer = setInterval(() => {
@@ -777,6 +848,8 @@ export function useAnalysisWorkbench() {
   })
 
   onUnmounted(() => {
+    disposed = true
+    compareGeneration++
     if (primaryRefreshTimer) clearInterval(primaryRefreshTimer)
     if (governanceRefreshTimer) clearInterval(governanceRefreshTimer)
     if (driftRefreshTimer) clearInterval(driftRefreshTimer)
@@ -786,6 +859,7 @@ export function useAnalysisWorkbench() {
     loading,
     initialLoading,
     loadError,
+    analysisDataState,
     marketStore,
     selectedSymbol,
     symbols,
@@ -804,6 +878,8 @@ export function useAnalysisWorkbench() {
     levels,
     correlationMatrix,
     priceCompareData,
+    priceCompareErrors,
+    priceCompareStates,
     dqStats,
     sourceHealth,
     dqQuarantine,

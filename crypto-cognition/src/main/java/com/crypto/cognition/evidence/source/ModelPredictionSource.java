@@ -16,7 +16,8 @@ public interface ModelPredictionSource {
      * 获取最邻近指定事件触发时刻的模型预测信号详情。
      *
      * @param trigger 触发事件
-     * @return 包含模型预测分值、方向、版本的 Map 结构，若无数据则返回空 Map
+     * @return 使用 model_name/signal/score/score_semantics/ts 的事实载荷；ts 为 UTC 字符串，
+     *         分数不是默认概率，未保存的语义为 UNKNOWN；无样本返回空 Map，查询故障向调用方传播
      */
     Map<String, Object> predictionAt(MarketEvent trigger);
 }

@@ -63,7 +63,7 @@ public class TrustDeviationRedisSink implements Sink<DqSuspectEvent> {
             config.setTestOnBorrow(true);
             config.setTestWhileIdle(true);
             config.setMaxWait(Duration.ofMillis(250));
-            this.jedisPool = new JedisPool(config, redisHost, redisPort, CONNECT_TIMEOUT_MS);
+            this.jedisPool = RedisPoolFactory.create(config, redisHost, redisPort, CONNECT_TIMEOUT_MS);
             this.ttlSeconds = ttlSeconds;
         }
 

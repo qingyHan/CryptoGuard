@@ -1,6 +1,7 @@
 package com.crypto.flink.sink;
 
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -9,6 +10,7 @@ import org.apache.flink.api.connector.sink2.WriterInitContext;
 import java.io.IOException;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.Set;
 
 /**
  * DWS 汇总层 ClickHouse Sink — 多时间周期K线
@@ -25,6 +27,8 @@ public class DwsKlineClickHouseSink implements Sink<KlineData> {
     private static final long serialVersionUID = 1L;
     private static final int BATCH_SIZE = 100;
     private static final long FLUSH_INTERVAL_MS = 1000L;
+    private static final Set<String> ALLOWED_TABLES = Set.of(
+            "dws_kline_1m", "dws_kline_5m", "dws_kline_15m", "dws_kline_1h");
 
     private final String clickhouseUrl;
     private final String password;
@@ -40,6 +44,9 @@ public class DwsKlineClickHouseSink implements Sink<KlineData> {
     public DwsKlineClickHouseSink(String clickhouseUrl, String password, String tableName) {
         this.clickhouseUrl = clickhouseUrl;
         this.password = password;
+        if (!ALLOWED_TABLES.contains(tableName)) {
+            throw new IllegalArgumentException("Unsupported DWS kline table: " + tableName);
+        }
         this.tableName = tableName;
     }
 
@@ -76,7 +83,7 @@ public class DwsKlineClickHouseSink implements Sink<KlineData> {
 
         @Override
         protected void bindRow(PreparedStatement ps, KlineData kline) throws SQLException {
-            ps.setString(1, kline.getSymbol());
+            ps.setString(1, SymbolUtils.normalizeSymbol(kline.getSymbol()));
             ps.setTimestamp(2, toTimestamp(kline.getOpenTime()));
             ps.setTimestamp(3, toTimestamp(kline.getCloseTime()));
             ps.setBigDecimal(4, safeBD(kline.getOpen()));
@@ -86,7 +93,8 @@ public class DwsKlineClickHouseSink implements Sink<KlineData> {
             ps.setBigDecimal(8, safeBD(kline.getVolume()));
             ps.setBigDecimal(9, safeBD(kline.getQuoteVolume()));
             ps.setInt(10, kline.getTrades() != null ? kline.getTrades() : 0);
-            ps.setLong(11, versionGenerator.nextVersion());
+            ps.setLong(11, versionGenerator.nextVersion(
+                    kline.getInsertTime() == null ? kline.getOpenTime() : kline.getInsertTime()));
         }
 
         /** 避免科学计数法格式引发 ClickHouse JDBC 序列化异常。 */

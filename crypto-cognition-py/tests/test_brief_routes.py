@@ -44,7 +44,12 @@ class FakeOrchestrator:
                     step_index=0,
                     action_name="query_alerts",
                     action_input={"symbol": symbol},
-                    observation={"count": 1},
+                    observation={
+                        "count": 1,
+                        "alerts": [{"symbol": symbol, "alertType": "ARBITRAGE_OPPORTUNITY"}],
+                        "source": "mysql/alert_record",
+                        "provenance": "DERIVED",
+                    },
                     is_final=False,
                 )
             ],
@@ -82,7 +87,7 @@ def test_brief_response_schema_constrains_provenance_and_advisory_only():
     evidence_schema = EvidenceRef.model_json_schema(by_alias=True)["properties"]["provenance"]
     response_schema = BriefResponse.model_json_schema(by_alias=True)["properties"]["isAdvisoryOnly"]
 
-    assert evidence_schema["enum"] == ["OBSERVED", "DERIVED", "SYNTHETIC"]
+    assert evidence_schema["enum"] == ["OBSERVED", "DERIVED", "SYNTHETIC", "UNKNOWN"]
     assert response_schema["const"] is True
 
     with pytest.raises(ValidationError):
@@ -155,7 +160,25 @@ async def test_generate_brief_emits_stable_evidence_nodes_with_provenance_detail
                     "provenance": "DERIVED",
                     "observedAt": 1781275860000,
                     "freshnessMs": 250,
-                    "klines": [{"close": 63586.6}, {"close": 63590.0}],
+                    "klines": [
+                        {
+                            "open_time": "2026-06-12T17:30:00",
+                            "open": 63580,
+                            "high": 63600,
+                            "low": 63570,
+                            "close": 63586.6,
+                            "volume": 1,
+                        },
+                        {
+                            "open_time": "2026-06-12T17:31:00",
+                            "open": 63586.6,
+                            "high": 63600,
+                            "low": 63570,
+                            "close": 63590.0,
+                            "volume": 1,
+                        },
+                    ],
+                    "retrievedAt": "2026-06-12T17:32:00Z",
                 },
                 latency_ms=7,
                 is_final=False,
@@ -215,7 +238,47 @@ async def test_generate_brief_marks_failed_grounding_as_unavailable_not_observed
     assert response.data_missing_reason == "project_evidence_unavailable"
     assert all(ref.type != "query_alerts" for ref in response.evidence_refs)
     assert response.evidence_refs[0].type == "evidence_unavailable"
-    assert response.evidence_refs[0].provenance == "DERIVED"
+    assert response.evidence_refs[0].provenance == "UNKNOWN"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"count": 1},
+        {
+            "count": 1,
+            "alerts": [{"symbol": "BTC-USDT", "alertType": "PRICE_SPIKE"}],
+            "source": "test",
+            "provenance": "SYNTHETIC",
+        },
+        {
+            "count": 1,
+            "alerts": [{"symbol": "ETH-USDT", "alertType": "PRICE_SPIKE"}],
+            "source": "test",
+            "provenance": "DERIVED",
+        },
+    ],
+)
+async def test_brief_cannot_publish_ineligible_tool_results_as_evidence(monkeypatch, payload):
+    orchestrator = FakeOrchestrator(
+        "需要人工复核。",
+        steps=[
+            ChatStep(
+                step_index=0,
+                action_name="query_alerts",
+                action_input={"symbol": "BTC-USDT"},
+                observation=payload,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.api.routes.brief.get_agent_orchestrator", lambda: orchestrator
+    )
+    response = await generate_brief(_req())
+    assert not response.grounded
+    assert response.evidence_count == 0
+    assert [ref.type for ref in response.evidence_refs] == ["evidence_unavailable"]
 
 
 @pytest.mark.asyncio

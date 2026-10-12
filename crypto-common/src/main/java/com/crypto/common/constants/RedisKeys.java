@@ -25,12 +25,16 @@ public final class RedisKeys {
      * 格式: crypto:price:{symbol}
      */
     public static final String PRICE_PREFIX = "crypto:price:";
+    /** 最新价格的事件时间，用于拒绝乱序 K 线覆盖。 */
+    public static final String PRICE_TIME_PREFIX = "crypto:price:event-time:";
 
     /**
      * K线数据键前缀
      * 格式: crypto:kline:{symbol}:{interval}:latest
      */
     public static final String KLINE_PREFIX = "crypto:kline:";
+    /** 最新 K 线的收盘事件时间，用于拒绝旧窗口修正覆盖当前缓存。 */
+    public static final String KLINE_TIME_PREFIX = "crypto:kline:event-time:";
 
     /**
      * 预警列表键
@@ -52,6 +56,7 @@ public final class RedisKeys {
 
     /** 滚动 DQ 信任分：cognition:trust:{source}:{symbol}。 */
     public static final String TRUST_SCORE_PREFIX = "cognition:trust:";
+    public static final String TRUST_SCORE_TIME_PREFIX = "cognition:trust:event-time:";
 
     /** 跨源偏离热信号：cognition:trust:deviation:{source}:{symbol}。 */
     public static final String TRUST_DEVIATION_PREFIX = "cognition:trust:deviation:";
@@ -144,6 +149,11 @@ public final class RedisKeys {
         return PRICE_PREFIX + symbol;
     }
 
+    public static String buildPriceEventTimeKey(String symbol) {
+        validateSymbol(symbol);
+        return PRICE_TIME_PREFIX + symbol;
+    }
+
     /**
      * 构建K线键
      *
@@ -157,6 +167,14 @@ public final class RedisKeys {
             throw new IllegalArgumentException("interval must not be blank");
         }
         return KLINE_PREFIX + symbol + ":" + interval + ":latest";
+    }
+
+    public static String buildKlineEventTimeKey(String symbol, String interval) {
+        validateSymbol(symbol);
+        if (interval == null || interval.isBlank()) {
+            throw new IllegalArgumentException("interval must not be blank");
+        }
+        return KLINE_TIME_PREFIX + symbol + ":" + interval;
     }
 
     /**
@@ -186,6 +204,12 @@ public final class RedisKeys {
 
     public static String buildTrustScoreKey(String source, String symbol) {
         return buildSourceSymbolKey(TRUST_SCORE_PREFIX, source, symbol);
+    }
+
+    public static String buildTrustScoreEventTimeKey(String source, String symbol) {
+        String normalizedSource = normalizeSource(source);
+        validateSymbol(symbol);
+        return TRUST_SCORE_TIME_PREFIX + normalizedSource + ":" + symbol;
     }
 
     public static String buildTrustDeviationKey(String source, String symbol) {

@@ -24,6 +24,9 @@ import java.util.List;
 @AllArgsConstructor
 public class MarketDataDTO implements Serializable {
 
+    /** 报价生成路径，不代表当前新鲜度或证据质量。 */
+    public enum QuoteOrigin { FUSED_SNAPSHOT, SOURCE_SNAPSHOT, HISTORICAL_KLINE, UNKNOWN }
+
     private static final long serialVersionUID = 1L;
 
     /**
@@ -75,6 +78,12 @@ public class MarketDataDTO implements Serializable {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class PriceData implements Serializable {
+        /** 旧缓存缺失来源时保持未知，不能根据请求参数推断实际来源。 */
+        private QuoteOrigin quoteOrigin;
+
+        public QuoteOrigin getQuoteOrigin() {
+            return quoteOrigin == null ? QuoteOrigin.UNKNOWN : quoteOrigin;
+        }
         /**
          * 交易对符号
          */
@@ -236,9 +245,12 @@ public class MarketDataDTO implements Serializable {
         private Integer flatCount;
 
         /**
-         * 总成交额(24h)
+         * 24h 总成交额；计价币不统一或采样不完整时为 null。
          */
         private BigDecimal totalVolume24h;
+
+        /** 总成交额的计价币种，不进行隐式外汇换算。 */
+        private String volumeQuoteCurrency;
 
         /**
          * 平均涨跌幅

@@ -53,7 +53,7 @@ const currentIcon = computed(() =>
 
 <style scoped>
 .theme-switcher {
-  height: 34px;
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -86,20 +86,5 @@ const currentIcon = computed(() =>
   padding-left: var(--space-4);
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-}
-
-@media (max-width: 1024px) {
-  .theme-switcher__label {
-    display: none;
-  }
-}
-
-@media (max-width: 768px) {
-  .theme-switcher {
-    width: 44px;
-    height: 44px;
-    justify-content: center;
-    padding: 0;
-  }
 }
 </style>

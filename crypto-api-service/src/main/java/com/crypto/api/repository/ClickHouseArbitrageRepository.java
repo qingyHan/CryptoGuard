@@ -1,5 +1,6 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -44,7 +45,7 @@ class ClickHouseArbitrageRepository {
             return rows.isEmpty() ? Map.of() : rows.getFirst();
         } catch (Exception e) {
             log.warn("查询套利摘要失败: {}", failureReason(e));
-            return Map.of();
+            throw new ClickHouseQueryException("queryArbitrageSummary", e);
         }
     }
 
@@ -65,7 +66,7 @@ class ClickHouseArbitrageRepository {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
         } catch (Exception e) {
             log.warn("查询套利活跃交易对摘要失败: {}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryArbitrageSymbolSummary", e);
         }
     }
 
@@ -87,7 +88,7 @@ class ClickHouseArbitrageRepository {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
         } catch (Exception e) {
             log.warn("查询套利路线摘要失败: {}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryArbitrageRouteSummary", e);
         }
     }
 
@@ -131,7 +132,7 @@ class ClickHouseArbitrageRepository {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
             log.warn("查询套利明细失败: {}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryArbitrageAlerts", e);
         }
     }
 

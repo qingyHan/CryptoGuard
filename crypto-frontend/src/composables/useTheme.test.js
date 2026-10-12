@@ -66,4 +66,18 @@ describe('useTheme', () => {
     expect(themePreference.value).toBe('system')
     expect(resolvedTheme.value).toBe('light')
   })
+
+  it('存储失败仍应用主题并公开失败状态，恢复后清除提示', async () => {
+    installMatchMedia(false)
+    const { useTheme } = await import('./useTheme')
+    const theme = useTheme()
+    window.localStorage.setItem.mockImplementationOnce(() => {
+      throw new Error('blocked')
+    })
+    theme.setThemePreference('dark')
+    expect(theme.themeStorageError.value).toBe(true)
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    theme.setThemePreference('light')
+    expect(theme.themeStorageError.value).toBe(false)
+  })
 })

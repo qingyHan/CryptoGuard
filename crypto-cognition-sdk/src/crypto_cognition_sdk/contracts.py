@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -41,8 +41,18 @@ class CounterEvidence(ApiModel):
 
 class Analogy(ApiModel):
     case_id: str
-    post_outcome_pct: float = 0.0
-    similarity: float = 0.0
+    # 缺少后市数据不是 0 收益；保留 None 并显式暴露成熟状态。
+    post_outcome_pct: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    outcome_status: Literal["MATURED", "WAITING_DATA", "UNAVAILABLE"] = "MATURED"
+    similarity: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_outcome(self) -> "Analogy":
+        if self.outcome_status == "MATURED" and self.post_outcome_pct is None:
+            raise ValueError("matured analogy must include post_outcome_pct")
+        if self.outcome_status != "MATURED" and self.post_outcome_pct is not None:
+            raise ValueError("unmatured analogy must not include post_outcome_pct")
+        return self
 
 
 class WhyResponse(ApiModel):
@@ -52,9 +62,11 @@ class WhyResponse(ApiModel):
     analogies: list[Analogy] = Field(default_factory=list)
     nodes: list[EvidenceNode] = Field(default_factory=list)
     model: str | None = None
-    tokens_in: int = 0
-    tokens_out: int = 0
-    latency_ms: int = 0
+    execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"] | None = None
+    degraded_reason: str | None = Field(default=None, max_length=256)
+    tokens_in: int | None = 0
+    tokens_out: int | None = 0
+    latency_ms: int | None = 0
     correlation_id: str | None = None
 
 
@@ -70,9 +82,12 @@ class AgentStep(ApiModel):
 
 class AgentResponse(ApiModel):
     session_id: str
+    mode: Literal["agent", "facts_only"] = "agent"
     answer: str
     steps: list[AgentStep] = Field(default_factory=list)
     total_tokens: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
     total_latency_ms: int = 0
     correlation_id: str
     is_template_fallback: bool = False
@@ -108,7 +123,9 @@ class StoredChatMessage(ApiModel):
 
 
 class DataQualityDiagnosis(ApiModel):
-    cause: Literal["clock_skew", "latency_spike", "seq_gap", "unknown"]
+    cause: Literal[
+        "clock_skew", "latency_spike", "seq_gap", "low_dq_score", "invalid_payload", "unknown"
+    ]
     confidence: float = Field(ge=0.0, le=1.0)
     suggested_action: Literal["quarantine", "throttle", "warn", "ignore"]
     reason: str

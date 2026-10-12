@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from typing import Protocol
@@ -24,6 +25,13 @@ from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.llm.schemas import LlmRequest, LlmResponse, ToolCall
 
 logger = logging.getLogger("crypto_cognition_sidecar.llm.clients")
+
+
+def _estimate_tokens(value: object) -> int:
+    """为不返回 usage 的兼容 provider 提供保守的 UTF-8 字节估算。"""
+    serialized = json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")
+    return max(1, math.ceil(len(serialized) / 2))
+
 
 _SENSITIVE_KEY = re.compile(
     r"(?:api[_-]?key|authorization|cookie|credential|password|private[_-]?key|secret|token|dsn|connection[_-]?string)$",
@@ -76,6 +84,8 @@ class OpenAICompatibleClient:
             api_key=api_key,
             base_url=_normalize_base_url(base_url),
             timeout=s.llm.llm_timeout_seconds,
+            # 重试由下方统一控制；关闭 SDK 默认重试，避免两层次数相乘。
+            max_retries=0,
         )
 
     async def complete(self, req: LlmRequest) -> LlmResponse:
@@ -136,14 +146,28 @@ class OpenAICompatibleClient:
         text = message.content or ""
         tool_calls = _parse_tool_calls(message)
         latency_ms = int((time.perf_counter() - start) * 1000)
+        usage = completion.usage
+        if usage is not None:
+            tokens_in = max(0, int(getattr(usage, "prompt_tokens", 0) or 0))
+            tokens_out = max(0, int(getattr(usage, "completion_tokens", 0) or 0))
+        else:
+            # 部分 OpenAI-compatible provider 不返回 usage；按 0 结算会绕过预算并把成本记成免费。
+            # 输入按完整 messages 估算，输出按文本/工具调用估算，至少保留一个实际样本。
+            tokens_in = _estimate_tokens(messages)
+            output_payload = text or [call.model_dump() for call in tool_calls]
+            tokens_out = _estimate_tokens(output_payload) if output_payload else 0
+            logger.warning(
+                "LLM provider omitted usage; token accounting is estimated: model=%s",
+                self.model_id,
+            )
         return LlmResponse(
             text=text,
             model=self.model_id,
             provider=self.provider_name,
             purpose=req.purpose,
             correlation_id=req.correlation_id,
-            tokens_in=completion.usage.prompt_tokens if completion.usage else 0,
-            tokens_out=completion.usage.completion_tokens if completion.usage else 0,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
             latency_ms=latency_ms,
             tool_calls=tool_calls,
         )

@@ -37,6 +37,18 @@ class StorageStatsRepositoryTest {
     }
 
     @Test
+    void queryMaxTimeShouldTreatClickHouseEpochAsEmptyTable() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);
+
+        when(jdbcTemplate.queryForObject(
+                "SELECT max(window_end) FROM dws_depth_liquidity_1m",
+                LocalDateTime.class)).thenReturn(LocalDateTime.of(1970, 1, 1, 0, 0));
+
+        assertNull(repository.queryMaxTime("dws_depth_liquidity_1m", "window_end"));
+    }
+
+    @Test
     void queryMaxTimeShouldAllowDepthLiquidityWindowEndOnlyForItsTable() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);

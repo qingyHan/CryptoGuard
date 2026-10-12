@@ -135,7 +135,7 @@
 
     <div v-if="registryEntryRows.length > 0" class="scorecard-section">
       <div class="section-title">物理模型 Registry</div>
-      <el-table :data="registryEntryRows" height="180">
+      <el-table :scrollbar-tabindex="0" :data="registryEntryRows" height="180">
         <el-table-column prop="role" label="角色" width="90" />
         <el-table-column prop="modelName" label="模型" min-width="120">
           <template #default="{ row }">{{ row.modelName || row.model_name || '-' }}</template>
@@ -164,7 +164,7 @@
 
     <div v-if="registryAuditRows.length > 0" class="scorecard-section">
       <div class="section-title">Registry 审计记录</div>
-      <el-table :data="registryAuditRows" height="170">
+      <el-table :scrollbar-tabindex="0" :data="registryAuditRows" height="170">
         <el-table-column prop="createdAt" label="时间" min-width="150">
           <template #default="{ row }">{{ formatTime(row.createdAt || row.created_at) }}</template>
         </el-table-column>
@@ -182,7 +182,7 @@
 
     <div v-if="gateHistoryRows.length > 0" class="scorecard-section">
       <div class="section-title">最近门控变更</div>
-      <el-table :data="gateHistoryRows" height="180">
+      <el-table :scrollbar-tabindex="0" :data="gateHistoryRows" height="180">
         <el-table-column prop="updatedAt" label="变更时间" min-width="150">
           <template #default="{ row }">{{ formatTime(row.updatedAt) }}</template>
         </el-table-column>
@@ -195,7 +195,7 @@
 
     <div v-if="activeScorecardRows.length > 0" class="scorecard-section">
       <div class="section-title">线上生效评分卡</div>
-      <el-table :data="activeScorecardRows" height="220">
+      <el-table :scrollbar-tabindex="0" :data="activeScorecardRows" height="220">
         <el-table-column prop="model_name" label="模型" min-width="120">
           <template #default="{ row }">{{ row.model_name || row.modelName || '-' }}</template>
         </el-table-column>
@@ -230,7 +230,7 @@
 
     <div v-if="scorecardRows.length > 0" class="scorecard-section">
       <div class="section-title">模型对比评分卡</div>
-      <el-table :data="scorecardRows" height="220">
+      <el-table :scrollbar-tabindex="0" :data="scorecardRows" height="220">
         <el-table-column prop="model_name" label="模型" min-width="120">
           <template #default="{ row }">{{ row.model_name || row.modelName || '-' }}</template>
         </el-table-column>
@@ -273,7 +273,7 @@
     </div>
 
     <div class="section-title">后验明细</div>
-    <el-table :data="outcomeRows" height="260">
+    <el-table :scrollbar-tabindex="0" :data="outcomeRows" height="260">
       <el-table-column prop="evaluated_at" label="评估时间" min-width="150">
         <template #default="{ row }">
           {{ formatTime(row.evaluated_at || row.evaluatedAt || row.signal_ts || row.signalTs) }}
@@ -364,10 +364,16 @@ const props = defineProps({
   }
 })
 
-const outcomeRows = computed(() => (props.items || []).slice(0, 12))
-const scorecardRows = computed(() => (props.scorecards || []).slice(0, 8))
-const activeScorecardRows = computed(() => (props.activeScorecards || []).slice(0, 8))
-const gateHistoryRows = computed(() => (props.gateHistory || []).slice(0, 5))
+const outcomeRows = computed(() => (Array.isArray(props.items) ? props.items : []).slice(0, 12))
+const scorecardRows = computed(() =>
+  (Array.isArray(props.scorecards) ? props.scorecards : []).slice(0, 8)
+)
+const activeScorecardRows = computed(() =>
+  (Array.isArray(props.activeScorecards) ? props.activeScorecards : []).slice(0, 8)
+)
+const gateHistoryRows = computed(() =>
+  (Array.isArray(props.gateHistory) ? props.gateHistory : []).slice(0, 5)
+)
 const pathTypeText = computed(() =>
   props.summary?.pathType === 'COMPARE' ? '模型对比路径' : '线上生效路径'
 )
@@ -379,9 +385,15 @@ const metricProvenance = computed(() =>
 )
 const governanceDecision = computed(() => props.governance?.decision || {})
 const registrySnapshot = computed(() => props.physicalRegistry || {})
-const registryEntryRows = computed(() => (registrySnapshot.value.entries || []).slice(0, 6))
-const registryAuditRows = computed(() => (registrySnapshot.value.audits || []).slice(0, 6))
-const registryReasonTags = computed(() => (registrySnapshot.value.reasons || []).slice(0, 4))
+const registryEntryRows = computed(() =>
+  (Array.isArray(registrySnapshot.value.entries) ? registrySnapshot.value.entries : []).slice(0, 6)
+)
+const registryAuditRows = computed(() =>
+  (Array.isArray(registrySnapshot.value.audits) ? registrySnapshot.value.audits : []).slice(0, 6)
+)
+const registryReasonTags = computed(() =>
+  (Array.isArray(registrySnapshot.value.reasons) ? registrySnapshot.value.reasons : []).slice(0, 4)
+)
 const formatPaperTradingScopePart = (value, fallback) => {
   return value && value !== 'ALL' ? value : fallback
 }

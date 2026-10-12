@@ -280,6 +280,32 @@ describe('cognition api', () => {
     expect(result).toMatchObject({ sessionId: 'session-1', content: '已完成', grounded: true })
   })
 
+  it.each([null, [], 'answer', { steps: {} }])(
+    'rejects malformed final payload %j and releases the stream',
+    async (payload) => {
+      const { streamChatMessage } = await import('./cognition')
+      const reader = {
+        read: vi.fn().mockResolvedValueOnce({
+          done: false,
+          value: new TextEncoder().encode(
+            `event: final\ndata: ${JSON.stringify({ version: 1, sequence: 1, event: 'final', payload })}\n\n`
+          )
+        }),
+        cancel: vi.fn().mockResolvedValue(undefined),
+        releaseLock: vi.fn()
+      }
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({ ok: true, body: { getReader: () => reader } })
+      )
+      await expect(streamChatMessage({ message: '请诊断' })).rejects.toMatchObject({
+        streamFallbackAllowed: false
+      })
+      expect(reader.cancel).toHaveBeenCalledTimes(1)
+      expect(reader.releaseLock).toHaveBeenCalledTimes(1)
+    }
+  )
+
   it('reassembles ordered answer deltas when final metadata omits the duplicated answer', async () => {
     const { streamChatMessage } = await import('./cognition')
     const encoder = new TextEncoder()
@@ -390,6 +416,90 @@ describe('cognition api', () => {
     expect(response).toMatchObject({ sessionId: 'session-1', content: 'valid' })
   })
 
+  it.each(['session', 'final', 'completed', 'done'])(
+    'rejects a changed session identity in %s before notifying the conversation',
+    async (event) => {
+      const { streamChatMessage } = await import('./cognition')
+      const onEvent = vi.fn()
+      const stream = new ReadableStream({
+        start(controller) {
+          const frame = {
+            version: 1,
+            sequence: 1,
+            event,
+            payload: { sessionId: 'wrong-session', answer: '错误会话结果' }
+          }
+          controller.enqueue(
+            new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(frame)}\n\n`)
+          )
+          controller.close()
+        }
+      })
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body: stream }))
+      await expect(
+        streamChatMessage({ sessionId: 'requested-session', message: '请诊断' }, { onEvent })
+      ).rejects.toMatchObject({
+        message: 'chat_stream_protocol_error:session_mismatch',
+        streamFallbackAllowed: false
+      })
+      expect(onEvent).not.toHaveBeenCalled()
+    }
+  )
+
+  it('binds an unspecified session once and rejects a different final identity', async () => {
+    const { streamChatMessage } = await import('./cognition')
+    const onEvent = vi.fn()
+    const stream = new ReadableStream({
+      start(controller) {
+        const frames = [
+          { version: 1, sequence: 1, event: 'session', payload: { sessionId: 'session-first' } },
+          {
+            version: 1,
+            sequence: 2,
+            event: 'final',
+            payload: { sessionId: 'session-other', answer: '错误结果' }
+          }
+        ]
+        controller.enqueue(
+          new TextEncoder().encode(
+            frames
+              .map((frame) => `event: ${frame.event}\ndata: ${JSON.stringify(frame)}\n\n`)
+              .join('')
+          )
+        )
+        controller.close()
+      }
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body: stream }))
+    await expect(streamChatMessage({ message: '请诊断' }, { onEvent })).rejects.toMatchObject({
+      message: 'chat_stream_protocol_error:session_mismatch',
+      streamFallbackAllowed: false
+    })
+    expect(onEvent).toHaveBeenCalledTimes(1)
+    expect(onEvent.mock.calls[0][0]).toBe('session')
+  })
+
+  it('rejects malformed session identity before notifying the conversation', async () => {
+    const { streamChatMessage } = await import('./cognition')
+    const onEvent = vi.fn()
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            'event: session\ndata: {"version":1,"sequence":1,"event":"session","payload":{"sessionId":{}}}\n\n'
+          )
+        )
+        controller.close()
+      }
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body: stream }))
+    await expect(streamChatMessage({ message: '请诊断' }, { onEvent })).rejects.toMatchObject({
+      message: 'chat_stream_protocol_error:invalid_session',
+      streamFallbackAllowed: false
+    })
+    expect(onEvent).not.toHaveBeenCalled()
+  })
+
   it('rejects non-comment malformed frames and does not permit JSON fallback', async () => {
     const { streamChatMessage } = await import('./cognition')
     const encoder = new TextEncoder()
@@ -443,17 +553,17 @@ describe('cognition api', () => {
     })
   })
 
-  it('allows JSON fallback only when the stream fails before response frames exist', async () => {
+  it('does not retry an ambiguous network failure through JSON fallback', async () => {
     const { streamChatMessage } = await import('./cognition')
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network unavailable')))
 
     await expect(streamChatMessage({ message: '请诊断' })).rejects.toMatchObject({
       message: 'network unavailable',
-      streamFallbackAllowed: true
+      streamFallbackAllowed: false
     })
   })
 
-  it('allows JSON fallback when the response body resets before its first frame', async () => {
+  it('does not retry when an accepted response resets before its first frame', async () => {
     const { streamChatMessage } = await import('./cognition')
     const cancel = vi.fn().mockResolvedValue(undefined)
     const reader = {
@@ -468,7 +578,7 @@ describe('cognition api', () => {
 
     await expect(streamChatMessage({ message: '请诊断' })).rejects.toMatchObject({
       message: 'terminated',
-      streamFallbackAllowed: true
+      streamFallbackAllowed: false
     })
     expect(cancel).toHaveBeenCalledWith('terminated')
   })
@@ -492,7 +602,7 @@ describe('cognition api', () => {
     })
   })
 
-  it('allows JSON fallback when the HTTP 200 stream closes before its first frame', async () => {
+  it('does not retry when the HTTP 200 stream closes before its first frame', async () => {
     const { streamChatMessage } = await import('./cognition')
     const stream = new ReadableStream({
       start(controller) {
@@ -503,7 +613,7 @@ describe('cognition api', () => {
 
     await expect(streamChatMessage({ message: '请诊断' })).rejects.toMatchObject({
       message: 'chat_stream_protocol_error:missing_done',
-      streamFallbackAllowed: true
+      streamFallbackAllowed: false
     })
   })
 

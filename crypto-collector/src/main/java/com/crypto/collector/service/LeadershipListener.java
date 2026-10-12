@@ -2,6 +2,7 @@ package com.crypto.collector.service;
 
 /**
  * 主备角色转变及状态流转回调监听器
+ * 所有回调在租约协调线程执行，必须快速返回；连接、关闭和自愈等阻塞操作由监听方异步串行协调。
  *
  */
 public interface LeadershipListener {

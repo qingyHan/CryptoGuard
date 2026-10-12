@@ -1,11 +1,12 @@
 package com.crypto.collector.service;
 
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.dq.DqScorePolicy;
+import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 
 /**
  * 交易事件数据富化组件
@@ -22,13 +23,8 @@ import java.math.RoundingMode;
 @Component
 public class TradeEventEnricher {
 
-    // ── DQ score latency thresholds & penalties ──
-    private static final long DQ_LATENCY_HIGH_MS = 2000L;
-    private static final long DQ_LATENCY_MEDIUM_MS = 1000L;
-    private static final long DQ_LATENCY_LOW_MS = 500L;
-    private static final BigDecimal DQ_PENALTY_HIGH = new BigDecimal("0.30");
-    private static final BigDecimal DQ_PENALTY_MEDIUM = new BigDecimal("0.20");
-    private static final BigDecimal DQ_PENALTY_LOW = new BigDecimal("0.10");
+    private static final java.util.regex.Pattern CANONICAL_SYMBOL =
+            java.util.regex.Pattern.compile("^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}$");
 
     private final SymbolMappingClient symbolMappingClient;
 
@@ -53,6 +49,10 @@ public class TradeEventEnricher {
 
         // Step 1: 数据源归一化
         String source = normalizeSource(event.getSourceExchange());
+        if (source == null) {
+            log.warn("Trade event has missing or unsupported source exchange; dropping event");
+            return false;
+        }
         event.setSourceExchange(source);
 
         // Step 2: 符号映射
@@ -62,14 +62,16 @@ public class TradeEventEnricher {
             stdSymbol = symbolMappingClient.mapStdSymbol(source, event.getSymbol());
         }
         if (stdSymbol != null && !stdSymbol.isBlank()) {
-            event.setSymbol(stdSymbol);
+            event.setSymbol(SymbolUtils.normalizeSymbol(stdSymbol));
         }
 
-        String symbol = event.getSymbol();
-        if (symbol == null || symbol.isBlank()) {
-            log.warn("Trade event has null symbol after enrichment: {}", event);
+        String symbol = SymbolUtils.normalizeSymbol(event.getSymbol());
+        if (symbol == null || symbol.isBlank() || !CANONICAL_SYMBOL.matcher(symbol).matches()) {
+            log.warn("Trade event has invalid symbol after enrichment: source={}, sourceSymbolPresent={}",
+                    source, sourceSymbol != null && !sourceSymbol.isBlank());
             return false;
         }
+        event.setSymbol(symbol);
 
         // Step 3: 数据质量评分与统一契约元数据
         event.setDqScore(computeDqScore(event));
@@ -78,17 +80,18 @@ public class TradeEventEnricher {
     }
 
     /**
-     * 将数据源名称归一化为标准小写标识符：okx / binance / bybit。
+     * 将数据源名称归一化为标准小写标识符。未知或缺失来源返回 {@code null}，
+     * 绝不能把来源不明的事件伪装成某个交易所。
      */
     public String normalizeSource(String source) {
         if (source == null || source.isBlank()) {
-            return "okx";
+            return null;
         }
         String normalized = source.trim().toLowerCase();
         if ("okx".equals(normalized) || "binance".equals(normalized) || "bybit".equals(normalized)) {
             return normalized;
         }
-        return "okx";
+        return null;
     }
 
     /**
@@ -101,22 +104,6 @@ public class TradeEventEnricher {
      * </ul>
      */
     public BigDecimal computeDqScore(TradeEvent event) {
-        BigDecimal score = BigDecimal.ONE;
-        if (event.getPrice() == null || event.getPrice().compareTo(BigDecimal.ZERO) <= 0
-                || event.getQuantity() == null || event.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
-            return BigDecimal.ZERO;
-        }
-        long latency = event.getLatencyMs() == null ? 0L : event.getLatencyMs();
-        if (latency > DQ_LATENCY_HIGH_MS) {
-            score = score.subtract(DQ_PENALTY_HIGH);
-        } else if (latency > DQ_LATENCY_MEDIUM_MS) {
-            score = score.subtract(DQ_PENALTY_MEDIUM);
-        } else if (latency > DQ_LATENCY_LOW_MS) {
-            score = score.subtract(DQ_PENALTY_LOW);
-        }
-        if (score.compareTo(BigDecimal.ZERO) < 0) {
-            score = BigDecimal.ZERO;
-        }
-        return score.setScale(4, RoundingMode.HALF_UP);
+        return DqScorePolicy.score(event.getPrice(), event.getQuantity(), event.getLatencyMs());
     }
 }

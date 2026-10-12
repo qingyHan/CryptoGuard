@@ -10,6 +10,19 @@ def read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
 
 
+def test_alert_presentation_and_filters_cover_backend_types():
+    """告警枚举变化必须同步标签与筛选项，跨模块检查由仓库治理测试承担。"""
+    backend = read("crypto-common/src/main/java/com/crypto/common/enums/AlertType.java")
+    presentation = read("crypto-frontend/src/composables/useAlertPresentation.js")
+    labels = presentation.split("export const alertTypeOptions", 1)[0]
+    backend_types = set(re.findall(r'^\s+([A-Z_]+)\("', backend, re.MULTILINE))
+    frontend_types = set(re.findall(r'^\s+([A-Z_]+):', labels, re.MULTILINE))
+    assert frontend_types == backend_types
+    assert 'v-for="option in alertTypeOptions"' in read(
+        "crypto-frontend/src/features/alerts/components/AlertsManagementCard.vue"
+    )
+
+
 def test_spring_beans_with_test_constructors_declare_the_injection_constructor():
     """多构造器 Bean 必须声明注入构造器，避免 Spring 回退寻找不存在的无参构造器。"""
     java_root = ROOT / "crypto-api-service" / "src" / "main" / "java"

@@ -104,7 +104,7 @@ class DataCollectorServiceNetworkIntegrationTest {
                     event instanceof TradeEvent tradeEvent
                             && "BTC-USDT".equals(tradeEvent.getSymbol())
                             && "binance".equals(tradeEvent.getSourceExchange())
-                            && Long.valueOf(12345L).equals(tradeEvent.getTradeId())));
+                            && Long.valueOf(12345L).equals(tradeEvent.getTradeId())), eq(-1L));
             verify(binanceEndpointManager).markEndpointFailure(eq("btcusdt"), eq(blockedEndpoint), org.mockito.ArgumentMatchers.any());
             verify(binanceEndpointManager).markEndpointSuccess("btcusdt", healthyEndpoint);
             verify(binanceEndpointManager).markEndpointSuccess("ethusdt", healthyEndpoint);
@@ -169,11 +169,11 @@ class DataCollectorServiceNetworkIntegrationTest {
             verify(tradeEventProcessor, timeout(5000)).process(argThat(event ->
                     event instanceof TradeEvent tradeEvent
                             && "BTC-USDT".equals(tradeEvent.getSymbol())
-                            && "okx".equals(tradeEvent.getSourceExchange())));
+                            && "okx".equals(tradeEvent.getSourceExchange())), eq(-1L));
             verify(tradeEventProcessor, timeout(5000)).process(argThat(event ->
                     event instanceof TradeEvent tradeEvent
                             && "SOL-USDT".equals(tradeEvent.getSymbol())
-                            && "okx".equals(tradeEvent.getSourceExchange())));
+                            && "okx".equals(tradeEvent.getSourceExchange())), eq(-1L));
         } finally {
             service.shutdown();
             server.stop(1000);

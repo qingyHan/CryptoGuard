@@ -37,11 +37,12 @@
           clearable
           style="width: 130px"
         >
-          <el-option label="价格暴涨" value="PRICE_SPIKE" />
-          <el-option label="价格暴跌" value="PRICE_DROP" />
-          <el-option label="交易量异常" value="VOLUME_ANOMALY" />
-          <el-option label="巨鲸交易" value="WHALE_TRADE" />
-          <el-option label="价差套利" value="ARBITRAGE_OPPORTUNITY" />
+          <el-option
+            v-for="option in alertTypeOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
         </el-select>
       </el-form-item>
 
@@ -90,35 +91,46 @@
       <el-form-item>
         <el-button type="primary" @click="$emit('query')">查询</el-button>
         <el-button @click="$emit('reset-query')">重置</el-button>
+        <span v-if="hasPendingFilters" role="status">条件已修改，点击查询生效</span>
       </el-form-item>
     </el-form>
 
     <div class="active-filters" v-if="hasActiveFilters">
-      <span class="filter-label">当前筛选:</span>
-      <el-tag v-if="queryForm.symbol" closable @close="clearFilter('symbol')">
-        交易对: {{ queryForm.symbol }}
-      </el-tag>
-      <el-tag v-if="queryForm.alertType" closable @close="clearFilter('alertType')" type="success">
-        类型: {{ getAlertTypeName(queryForm.alertType) }}
+      <span class="filter-label">已提交筛选:</span>
+      <el-tag v-if="submittedQuery.symbol" closable @close="clearFilter('symbol')">
+        交易对: {{ submittedQuery.symbol }}
       </el-tag>
       <el-tag
-        v-if="queryForm.severity"
+        v-if="submittedQuery.alertType"
+        closable
+        @close="clearFilter('alertType')"
+        type="success"
+      >
+        类型: {{ getAlertTypeName(submittedQuery.alertType) }}
+      </el-tag>
+      <el-tag
+        v-if="submittedQuery.severity"
         closable
         @close="clearFilter('severity')"
-        :type="getSeverityTagType(queryForm.severity)"
+        :type="getSeverityTagType(submittedQuery.severity)"
       >
-        严重程度: {{ getSeverityName(queryForm.severity) }}
-      </el-tag>
-      <el-tag v-if="queryForm.isRead !== ''" closable @close="clearFilter('isRead')" type="info">
-        状态: {{ queryForm.isRead ? '已读' : '未读' }}
+        严重程度: {{ getSeverityName(submittedQuery.severity) }}
       </el-tag>
       <el-tag
-        v-if="queryForm.lifecycleStatus"
+        v-if="submittedQuery.isRead !== ''"
+        closable
+        @close="clearFilter('isRead')"
+        type="info"
+      >
+        状态: {{ submittedQuery.isRead ? '已读' : '未读' }}
+      </el-tag>
+      <el-tag
+        v-if="submittedQuery.lifecycleStatus"
         closable
         @close="clearFilter('lifecycleStatus')"
         type="warning"
       >
-        生命周期: {{ getLifecycleName(queryForm.lifecycleStatus) }}
+        生命周期: {{ getLifecycleName(submittedQuery.lifecycleStatus) }}
       </el-tag>
       <el-button size="small" link @click="$emit('reset-query')">清空所有筛选</el-button>
     </div>
@@ -126,6 +138,7 @@
     <LoadErrorPlaceholder
       :loading="loading"
       :error="loadError"
+      :data-state="dataState"
       :empty="!loading && !loadError && alertList.length === 0"
       :empty-text="
         hasActiveFilters
@@ -138,6 +151,7 @@
     >
       <!-- 添加 aria-label 帮助屏幕阅读器识别表格用途 -->
       <el-table
+        :scrollbar-tabindex="0"
         :data="alertList"
         style="width: 100%"
         :row-class-name="getRowClassName"
@@ -297,12 +311,20 @@ import {
 } from '@element-plus/icons-vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
-import { useAlertPresentation } from '@/composables/useAlertPresentation'
+import { alertTypeOptions, useAlertPresentation } from '@/composables/useAlertPresentation'
 
-const props = defineProps({
+defineProps({
   queryForm: {
     type: Object,
     required: true
+  },
+  submittedQuery: {
+    type: Object,
+    required: true
+  },
+  hasPendingFilters: {
+    type: Boolean,
+    default: false
   },
   selectedAlerts: {
     type: Array,
@@ -315,6 +337,10 @@ const props = defineProps({
   loadError: {
     type: [String, Boolean],
     default: ''
+  },
+  dataState: {
+    type: Object,
+    default: null
   },
   alertList: {
     type: Array,
@@ -336,6 +362,7 @@ const emit = defineEmits([
   'clean-expired',
   'load-alerts',
   'query',
+  'clear-filter',
   'reset-query',
   'size-change',
   'page-change',
@@ -386,8 +413,7 @@ const {
 } = useAlertPresentation()
 
 const clearFilter = (field) => {
-  props.queryForm[field] = ''
-  emit('query')
+  emit('clear-filter', field)
 }
 
 const getRowClassName = ({ row }) => {

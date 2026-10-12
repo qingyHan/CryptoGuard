@@ -10,6 +10,21 @@
  */
 import { expect, test } from '@playwright/test'
 
+test.beforeEach(async ({ page }) => {
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  page.__backtestErrors = errors
+})
+
+test.afterEach(async ({ page }) => {
+  if (new URL(page.url()).pathname === '/backtest')
+    await expect(page.locator('.run-history-card')).toHaveAttribute('data-state', 'empty')
+  expect(page.__backtestErrors).toEqual([])
+})
+
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
 const bootstrapSession = async (page) => {
@@ -170,7 +185,8 @@ const setupBacktestMocks = async (page) => {
     if (path.endsWith('/api/auth/refresh')) return ok(route, refreshResponseData)
     if (path.endsWith('/api/auth/me'))
       return ok(route, { userId: 3001, username: 'backtest-e2e', roles: ['ROLE_USER'] })
-    if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 2 })
+    if (path.endsWith('/api/alerts/unread/count')) return ok(route, 2)
+    if (path === '/api/analysis/backtest/runs/recent' && method === 'GET') return ok(route, [])
     if (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols')) {
       return ok(route, {
         selectedSymbols: ['BTC-USDT', 'ETH-USDT'],
@@ -289,8 +305,8 @@ test('backtest form shows strategy selector with MACD option', async ({ page }) 
 
   await page.goto('/backtest')
 
-  // The strategy form-item label should be visible
-  await expect(page.getByText('回测策略')).toBeVisible()
+  await page.getByRole('combobox', { name: '回测策略' }).press('Enter')
+  await expect(page.getByRole('option', { name: 'MACD', exact: true })).toBeVisible()
 })
 
 test('submitting backtest POST request shows result card with key metrics', async ({ page }) => {
@@ -319,6 +335,18 @@ test('submitting backtest POST request shows result card with key metrics', asyn
   })
   await expect(page.locator('.stat-label').filter({ hasText: '总收益率' })).toBeVisible()
   await expect(page.locator('.stat-label').filter({ hasText: '夏普比率' })).toBeVisible()
+  for (const [label, value] of [
+    ['总收益率', '3.00%'],
+    ['夏普比率', '1.80'],
+    ['交易次数', '3']
+  ]) {
+    await expect(
+      page
+        .locator('.stat-card')
+        .filter({ has: page.getByText(label, { exact: true }) })
+        .locator('.stat-value')
+    ).toHaveText(value)
+  }
 })
 
 test('backtest result creates a server-backed paper account and shows source disclosure', async ({
@@ -369,17 +397,8 @@ test('backtest result equity chart section is rendered after run', async ({ page
   await runButton.click()
   await runRequest
 
-  // The equity chart container (canvas or el-card with 权益 or 曲线 in title) should become visible.
-  const equitySection = page
-    .locator('.el-card, canvas, [class*="chart"], [class*="equity"]')
-    .filter({ hasText: /权益|曲线|净值|回测/i })
-    .first()
-
-  // Fallback: at minimum a canvas should be rendered inside the results area
-  const canvas = page.locator('canvas').first()
-
-  await Promise.race([
-    equitySection.waitFor({ state: 'visible', timeout: 15_000 }),
-    canvas.waitFor({ state: 'visible', timeout: 15_000 })
-  ])
+  const equitySection = page.locator('.backtest-result-panel .el-card').filter({
+    has: page.getByText('收益曲线', { exact: true })
+  })
+  await expect(equitySection.locator('canvas')).toBeVisible()
 })

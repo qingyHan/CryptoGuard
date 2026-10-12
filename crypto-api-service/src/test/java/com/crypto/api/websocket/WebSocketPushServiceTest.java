@@ -1,0 +1,83 @@
+package com.crypto.api.websocket;
+
+import com.crypto.api.dto.AlertRealtimeView;
+import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.enums.AlertSeverity;
+import com.crypto.common.enums.AlertType;
+import com.crypto.common.utils.JsonUtil;
+import com.crypto.api.listener.RedisMessageListener;
+import org.junit.jupiter.api.Test;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+
+import java.time.LocalDateTime;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class WebSocketPushServiceTest {
+
+    @Test
+    void redisPriceSnapshotKeepsTrustQualificationThroughWebSocket() {
+        SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
+        var service = new WebSocketPushService(messagingTemplate);
+        var listener = new RedisMessageListener(
+                mock(org.springframework.data.redis.listener.RedisMessageListenerContainer.class), service);
+        Map<String, Object> payload = Map.of("symbol", "BTC-USDT", "price", 100,
+                "sourceRollingTrust", Map.of("okx", Map.of("status", "STALE", "effectiveFactor", 1)));
+        var message = mock(org.springframework.data.redis.connection.Message.class);
+        when(message.getChannel()).thenReturn("crypto:price".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        when(message.getBody()).thenReturn(JsonUtil.toJson(payload).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        listener.onMessage(message, null);
+        verify(messagingTemplate).convertAndSend("/topic/price/BTC-USDT", payload);
+    }
+
+    @Test
+    void privateAlertUsesUserDestinationAndRedactsStorageFields() {
+        SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
+        WebSocketPushService service = new WebSocketPushService(messagingTemplate);
+        AlertRecord alert = AlertRecord.builder()
+                .id(17L)
+                .alertId("alert-17")
+                .alertType(AlertType.PRICE_SPIKE)
+                .symbol("BTC-USDT")
+                .severity(AlertSeverity.HIGH)
+                .triggerTime(LocalDateTime.of(2026, 8, 31, 1, 2, 3))
+                .message("price moved")
+                .tenantId(42L)
+                .userId(99L)
+                .strategyId(7L)
+                .isRead(Boolean.TRUE)
+                .metadata(Map.of("source", "test"))
+                .build();
+
+        service.pushAlert(alert);
+
+        var destination = org.mockito.ArgumentCaptor.forClass(String.class);
+        var payload = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate).convertAndSend(destination.capture(), payload.capture());
+        assertEquals("/topic/tenant/42/user/99/alerts", destination.getValue());
+        AlertRealtimeView view = assertInstanceOf(AlertRealtimeView.class, payload.getValue());
+        assertEquals(17L, view.id());
+        assertEquals("BTC-USDT", view.symbol());
+        assertNull(view.routingChannel());
+        assertFalse(payload.getValue().toString().contains("tenantId"));
+        assertFalse(payload.getValue().toString().contains("userId"));
+    }
+
+    @Test
+    void publicAlertKeepsPublicDestination() {
+        SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
+        WebSocketPushService service = new WebSocketPushService(messagingTemplate);
+
+        service.pushAlert(AlertRecord.builder().alertId("public").symbol("ETH-USDT").build());
+
+        verify(messagingTemplate).convertAndSend(eq("/topic/alerts"), org.mockito.ArgumentMatchers.any(AlertRealtimeView.class));
+    }
+}

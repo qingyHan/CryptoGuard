@@ -10,20 +10,22 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 
 /**
  * 证据图谱构建器。
  * <p>
- * 使用 Java 21 虚拟线程池并发抓取 7 路市场多维数据源，
- * 设定全局 P95 &lt; 800ms 的预算控制（单路 750ms 超时）。
+ * 使用 Java 21 虚拟线程池并发抓取 8 路市场多维数据源，
+ * 每路设置 750ms 硬超时；整体延迟仍取决于调度与下游取消响应，不在源码中虚构 P95 承诺。
  * 抓取结束后，提取数据点组装为证据图节点（EvidenceNode），
- * 并根据时序、微观金融逻辑和算法依赖自动推断证据图谱中的语义边（EvidenceEdge）。
+ * 只连接调查关联与来源实测的案例相似关系，不根据节点存在推断因果或时序。
  * </p>
  * @see EvidenceGraph
  * @see MarketEvent
@@ -42,11 +44,63 @@ public class EvidenceGraphBuilder {
     private final SuspectSource suspectSource;
     private final ObjectMapper objectMapper;
 
-    /** 核心并发调度器：Java 21 虚拟线程池 */
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    /** 受控并发调度器：最多同时执行 8 个数据源查询，避免请求洪峰耗尽连接与线程。 */
+    private final ExecutorService executor = new ThreadPoolExecutor(
+            8, 8, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(64),
+            Thread.ofVirtual().name("evidence-source-", 0).factory(),
+            new ThreadPoolExecutor.AbortPolicy());
+    /** 超时调度器；超时会中断底层查询任务，而不是只完成外层 Future。 */
+    private final ScheduledExecutorService timeoutScheduler = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofVirtual().name("evidence-timeout-", 0).factory());
 
     /** 单路收集任务的硬性超时预算 (毫秒) */
     private static final long TIMEOUT_MS = 750;
+
+    private <T> CompletableFuture<T> collect(Supplier<T> supplier, T fallback, String label,
+                                            EvidenceGraph graph, NodeType type) {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        Future<?> running;
+        try {
+            running = executor.submit(() -> {
+                try {
+                    result.complete(supplier.get());
+                } catch (Throwable error) {
+                    result.completeExceptionally(error);
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            graph.getCollectionStatus().put(type.name(), "BUSY");
+            log.warn("并发收集器 - {} 当前已满，使用降级值", label);
+            return CompletableFuture.completedFuture(fallback);
+        }
+        timeoutScheduler.schedule(() -> {
+            if (result.completeExceptionally(new TimeoutException(label + " timed out"))) {
+                running.cancel(true);
+            }
+        }, TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        return result.handle((value, error) -> {
+            if (error == null) {
+                boolean unavailable = value == null || (value instanceof Map<?, ?> map
+                        && (Boolean.FALSE.equals(map.get("available")) || map.containsKey("error")));
+                boolean empty = value instanceof Collection<?> list && list.isEmpty()
+                        || value instanceof Map<?, ?> map && map.isEmpty();
+                graph.getCollectionStatus().put(type.name(), unavailable ? "UNAVAILABLE" : empty ? "EMPTY" : "RETURNED");
+                return unavailable ? fallback : value;
+            }
+            Throwable cause = error instanceof CompletionException && error.getCause() != null
+                    ? error.getCause() : error;
+            graph.getCollectionStatus().put(type.name(), cause instanceof TimeoutException ? "TIMEOUT" : "UNAVAILABLE");
+            log.warn("并发收集器 - {} 超时或异常: {}", label, cause.getClass().getSimpleName());
+            return fallback;
+        });
+    }
+
+    @PreDestroy
+    public void close() {
+        timeoutScheduler.shutdownNow();
+        executor.shutdownNow();
+    }
 
     @Autowired
     public EvidenceGraphBuilder(
@@ -92,74 +146,28 @@ public class EvidenceGraphBuilder {
                 .nodeType(NodeType.MARKET_EVENT)
                 .payload(toJsonString(trigger))
                 .relevanceScore(1.0f)
+                .provenance(trigger.getProvenance() == null ? DataProvenance.UNKNOWN : trigger.getProvenance())
                 .createdAt(DateTimeUtil.nowUtc())
                 .build();
         graph.addNode(triggerNode);
 
         // 3. 并发抓取 8 路数据源，自带超时与部分容错防护
-        CompletableFuture<List<KlineData>> klineFuture = CompletableFuture
-                .supplyAsync(() -> klineSource.windowAround(trigger, 60, 30), executor)
-                .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .exceptionally(ex -> {
-                    log.warn("并发收集器 - K线快照查询超时或异常: {}", ex.getMessage());
-                    return Collections.emptyList();
-                });
-
-        CompletableFuture<Map<String, Object>> orderbookFuture = CompletableFuture
-                .supplyAsync(() -> orderbookSource.latestNear(trigger), executor)
-                .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .exceptionally(ex -> {
-                    log.warn("并发收集器 - 盘口快照查询超时或异常: {}", ex.getMessage());
-                    return Collections.emptyMap();
-                });
-
-        CompletableFuture<List<TradeEvent>> tradeFuture = CompletableFuture
-                .supplyAsync(() -> tradeSource.burstNear(trigger, 5000L), executor)
-                .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .exceptionally(ex -> {
-                    log.warn("并发收集器 - 成交脉冲查询超时或异常: {}", ex.getMessage());
-                    return Collections.emptyList();
-                });
-
-        CompletableFuture<List<OnChainTransferEvent>> onChainFuture = CompletableFuture
-                .supplyAsync(() -> onChainEventSource.eventsNear(trigger, Duration.ofMinutes(5)), executor)
-                .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .exceptionally(ex -> {
-                    log.warn("并发收集器 - 链上大额异动查询超时或异常: {}", ex.getMessage());
-                    return Collections.emptyList();
-                });
-
-        CompletableFuture<Map<String, Object>> featureFuture = CompletableFuture
-                .supplyAsync(() -> featureSource.snapshotAt(trigger), executor)
-                .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .exceptionally(ex -> {
-                    log.warn("并发收集器 - 技术特征快照查询超时或异常: {}", ex.getMessage());
-                    return Collections.emptyMap();
-                });
-
-        CompletableFuture<List<Map<String, Object>>> caseFuture = CompletableFuture
-                .supplyAsync(() -> caseLibrarySource.recallTop(trigger, 5), executor)
-                .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .exceptionally(ex -> {
-                    log.warn("并发收集器 - 历史案例库检索超时或异常: {}", ex.getMessage());
-                    return Collections.emptyList();
-                });
-
-        CompletableFuture<Map<String, Object>> predictionFuture = CompletableFuture
-                .supplyAsync(() -> modelPredictionSource.predictionAt(trigger), executor)
-                .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .exceptionally(ex -> {
-                    log.warn("并发收集器 - 模型预测信息查询超时或异常: {}", ex.getMessage());
-                    return Collections.emptyMap();
-                });
-
-        CompletableFuture<List<Map<String, Object>>> suspectFuture = CompletableFuture
-                .supplyAsync(() -> suspectSource.suspectNear(trigger), executor)
-                .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .exceptionally(ex -> {
-                    log.warn("并发收集器 - 价格共识偏离异常查询超时或异常: {}", ex.getMessage());
-                    return Collections.emptyList();
-                });
+        CompletableFuture<List<KlineData>> klineFuture = collect(
+                () -> klineSource.windowAround(trigger, 60, 30), Collections.emptyList(), "K线快照查询", graph, NodeType.KLINE_SNAPSHOT);
+        CompletableFuture<Map<String, Object>> orderbookFuture = collect(
+                () -> orderbookSource.latestNear(trigger), Collections.emptyMap(), "盘口快照查询", graph, NodeType.ORDERBOOK_SNAPSHOT);
+        CompletableFuture<List<TradeEvent>> tradeFuture = collect(
+                () -> tradeSource.burstNear(trigger, 5000L), Collections.emptyList(), "成交脉冲查询", graph, NodeType.TRADE_BURST);
+        CompletableFuture<List<OnChainTransferEvent>> onChainFuture = collect(
+                () -> onChainEventSource.eventsNear(trigger, Duration.ofMinutes(5)), Collections.emptyList(), "链上转账查询", graph, NodeType.ON_CHAIN_EVENT);
+        CompletableFuture<Map<String, Object>> featureFuture = collect(
+                () -> featureSource.snapshotAt(trigger), Collections.emptyMap(), "技术特征查询", graph, NodeType.FEATURE);
+        CompletableFuture<List<Map<String, Object>>> caseFuture = collect(
+                () -> caseLibrarySource.recallTop(trigger, 5), Collections.emptyList(), "历史案例查询", graph, NodeType.CASE_HISTORY);
+        CompletableFuture<Map<String, Object>> predictionFuture = collect(
+                () -> modelPredictionSource.predictionAt(trigger), Collections.emptyMap(), "模型预测查询", graph, NodeType.MODEL_PREDICTION);
+        CompletableFuture<List<Map<String, Object>>> suspectFuture = collect(
+                () -> suspectSource.suspectNear(trigger), Collections.emptyList(), "价格异常查询", graph, NodeType.PRICE_ANOMALY);
 
         // 4. 等待所有路并发抓取结束
         try {
@@ -190,13 +198,14 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.KLINE_SNAPSHOT)
                     .payload(toJsonString(klines))
                     .relevanceScore(0.8f)
+                    .provenance(DataProvenance.OBSERVED)
                     .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
         // 注入 ORDERBOOK_SNAPSHOT 节点
         String orderbookNodeId = "orderbook-" + trigger.getSymbol() + "-" + trigger.getEventId();
-        if (!orderbook.isEmpty()) {
+        if (!orderbook.isEmpty() && !Boolean.FALSE.equals(orderbook.get("available"))) {
             graph.addNode(EvidenceNode.builder()
                     .graphId(graphId)
                     .nodeId(orderbookNodeId)
@@ -218,6 +227,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.TRADE_BURST)
                     .payload(toJsonString(trades))
                     .relevanceScore(0.9f)
+                    .provenance(DataProvenance.OBSERVED)
                     .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
@@ -231,6 +241,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.ON_CHAIN_EVENT)
                     .payload(toJsonString(onChains))
                     .relevanceScore(0.85f)
+                    .provenance(DataProvenance.OBSERVED)
                     .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
@@ -244,23 +255,32 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.FEATURE)
                     .payload(toJsonString(feature))
                     .relevanceScore(0.75f)
+                    .provenance(DataProvenance.DERIVED)
                     .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
         // 注入 CASE_HISTORY 节点群 (可能有多个案例，各分配一个独立节点)
-        List<String> caseNodeIds = new ArrayList<>();
+        Map<String, Float> caseSimilarities = new HashMap<>();
         for (int i = 0; i < cases.size(); i++) {
             Map<String, Object> caseItem = cases.get(i);
             Object caseIdObj = caseItem.getOrDefault("case_id", "case-" + trigger.getEventId() + "-" + i);
             String caseNodeId = caseIdObj.toString();
-            caseNodeIds.add(caseNodeId);
+            if (graph.allNodeIds().contains(caseNodeId)) {
+                caseNodeId = caseNodeId + "-" + i;
+            }
+            Object similarity = caseItem.get("similarity");
+            if (similarity instanceof Number number && Double.isFinite(number.doubleValue())
+                    && number.doubleValue() >= 0 && number.doubleValue() <= 1) {
+                caseSimilarities.put(caseNodeId, number.floatValue());
+            }
             graph.addNode(EvidenceNode.builder()
                     .graphId(graphId)
                     .nodeId(caseNodeId)
                     .nodeType(NodeType.CASE_HISTORY)
                     .payload(toJsonString(caseItem))
                     .relevanceScore(0.7f)
+                    .provenance(DataProvenance.DERIVED)
                     .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
@@ -274,6 +294,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.MODEL_PREDICTION)
                     .payload(toJsonString(prediction))
                     .relevanceScore(0.85f)
+                    .provenance(DataProvenance.DERIVED)
                     .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
@@ -287,130 +308,35 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.PRICE_ANOMALY)
                     .payload(toJsonString(suspects))
                     .relevanceScore(0.85f)
+                    .provenance(DataProvenance.DERIVED)
                     .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
-        // 6. 执行拓扑边推断
-        inferEdges(graph, trigger, triggerNode.getNodeId(), klineNodeId, orderbookNodeId, tradeNodeId, onChainNodeId, featureNodeId, caseNodeIds, predictionNodeId, suspectNodeId);
+        // 6. 连接本次调查收集的节点；缺少证明的强关系不得生成。
+        linkCollectedEvidence(graph, triggerNode.getNodeId(), caseSimilarities);
 
         long latency = System.currentTimeMillis() - startTime;
-        log.info("证据图谱构建完成: graphId={}, 节点数={}, 边数={}, 耗时={}ms (P95时延预算 < 800ms)",
+        log.info("证据图谱构建完成: graphId={}, 节点数={}, 边数={}, 耗时={}ms",
                 graph.getGraphId(), graph.nodeCount(), graph.edgeCount(), latency);
 
         return graph;
     }
 
     /**
-     * 拓扑边推理核心算法。
-     * <p>
-     * 严格基于多维节点时空特征及业务因果推断出因果链和时序边。
-     * </p>
+     * 同一调查中的节点仅有检索关联；只有案例来源给出实际分数才标记相似。
+     * RELATED_TO 不暗示同时发生、市场原因、模型输入身份或结论支持。
      */
-    private void inferEdges(
-            EvidenceGraph graph,
-            MarketEvent trigger,
-            String triggerNodeId,
-            String klineNodeId,
-            String orderbookNodeId,
-            String tradeNodeId,
-            String onChainNodeId,
-            String featureNodeId,
-            List<String> caseNodeIds,
-            String predictionNodeId,
-            String suspectNodeId) {
-
-        Set<String> activeIds = graph.allNodeIds();
-
-        // 规则 1：MARKET_EVENT TRIGGERED_BY 成交脉冲 (如果有成交脉冲，则建立触发关系)
-        if (activeIds.contains(tradeNodeId)) {
+    private void linkCollectedEvidence(EvidenceGraph graph, String triggerNodeId,
+                                       Map<String, Float> caseSimilarities) {
+        for (EvidenceNode node : graph.getNodes()) {
+            if (node.getNodeId().equals(triggerNodeId)) continue;
+            Float similarity = caseSimilarities.get(node.getNodeId());
             graph.addEdge(EvidenceEdge.builder()
                     .srcNodeId(triggerNodeId)
-                    .dstNodeId(tradeNodeId)
-                    .edgeType(EdgeType.TRIGGERED_BY)
-                    .weight(0.9f)
-                    .build());
-        }
-
-        // 规则 2：MARKET_EVENT TRIGGERED_BY 链上大额转账 (若存在链上异动，通常是异动引发暴涨/事件)
-        if (activeIds.contains(onChainNodeId)) {
-            graph.addEdge(EvidenceEdge.builder()
-                    .srcNodeId(triggerNodeId)
-                    .dstNodeId(onChainNodeId)
-                    .edgeType(EdgeType.TRIGGERED_BY)
-                    .weight(0.85f)
-                    .build());
-        }
-
-        // 规则 3：MARKET_EVENT TRIGGERED_BY 模型预测 (模型预测预示了该事件的发生)
-        if (activeIds.contains(predictionNodeId)) {
-            graph.addEdge(EvidenceEdge.builder()
-                    .srcNodeId(triggerNodeId)
-                    .dstNodeId(predictionNodeId)
-                    .edgeType(EdgeType.TRIGGERED_BY)
-                    .weight(0.8f)
-                    .build());
-        }
-
-        // 规则 4：MODEL_PREDICTION DERIVED_FROM 技术指标特征 (模型输入来自特征层)
-        if (activeIds.contains(predictionNodeId) && activeIds.contains(featureNodeId)) {
-            graph.addEdge(EvidenceEdge.builder()
-                    .srcNodeId(predictionNodeId)
-                    .dstNodeId(featureNodeId)
-                    .edgeType(EdgeType.DERIVED_FROM)
-                    .weight(0.95f)
-                    .build());
-        }
-
-        // 规则 5：技术指标特征 DERIVED_FROM K线快照 (特征从K线序列中计算而来)
-        if (activeIds.contains(featureNodeId) && activeIds.contains(klineNodeId)) {
-            graph.addEdge(EvidenceEdge.builder()
-                    .srcNodeId(featureNodeId)
-                    .dstNodeId(klineNodeId)
-                    .edgeType(EdgeType.DERIVED_FROM)
-                    .weight(0.9f)
-                    .build());
-        }
-
-        // 规则 6：K线快照 CO_OCCURRED_WITH 盘口深度快照 (量价与盘口同生共存)
-        if (activeIds.contains(klineNodeId) && activeIds.contains(orderbookNodeId)) {
-            graph.addEdge(EvidenceEdge.builder()
-                    .srcNodeId(klineNodeId)
-                    .dstNodeId(orderbookNodeId)
-                    .edgeType(EdgeType.CO_OCCURRED_WITH)
-                    .weight(0.75f)
-                    .build());
-        }
-
-        // 规则 7：MARKET_EVENT SIMILAR_TO 历史相似案例
-        for (String caseNodeId : caseNodeIds) {
-            if (activeIds.contains(caseNodeId)) {
-                graph.addEdge(EvidenceEdge.builder()
-                        .srcNodeId(triggerNodeId)
-                        .dstNodeId(caseNodeId)
-                        .edgeType(EdgeType.SIMILAR_TO)
-                        .weight(0.8f)
-                        .build());
-            }
-        }
-
-        // 规则 8：链上大额大额转账 PRECEDES 成交脉冲 (通常巨鲸充值到交易所发生在前，大笔撮合抛售爆量发生在后)
-        if (activeIds.contains(onChainNodeId) && activeIds.contains(tradeNodeId)) {
-            graph.addEdge(EvidenceEdge.builder()
-                    .srcNodeId(onChainNodeId)
-                    .dstNodeId(tradeNodeId)
-                    .edgeType(EdgeType.PRECEDES)
-                    .weight(0.8f)
-                    .build());
-        }
-
-        // 规则 9：MARKET_EVENT CO_OCCURRED_WITH PRICE_ANOMALY (触发事件伴随着跨所价格异常偏离)
-        if (activeIds.contains(suspectNodeId)) {
-            graph.addEdge(EvidenceEdge.builder()
-                    .srcNodeId(triggerNodeId)
-                    .dstNodeId(suspectNodeId)
-                    .edgeType(EdgeType.CO_OCCURRED_WITH)
-                    .weight(0.85f)
+                    .dstNodeId(node.getNodeId())
+                    .edgeType(similarity == null ? EdgeType.RELATED_TO : EdgeType.SIMILAR_TO)
+                    .weight(similarity)
                     .build());
         }
     }
@@ -426,12 +352,12 @@ public class EvidenceGraphBuilder {
 
     /**
      * 从数据源返回体推断证据来源等级：数据源可在 payload 里自我声明 {@code synthetic=true}
-     * 或 {@code provenance=DERIVED/SYNTHETIC} 来标注自身可信等级；缺省视为真实观测（OBSERVED），
-     * 但显式提供未知 provenance 时按 SYNTHETIC 保守处理，禁止脏标签升级为观测事实。
+     * 或 {@code provenance=...} 来标注自身可信等级。缺少来源声明时返回 UNKNOWN，
+     * 禁止未声明数据升级为观测事实；显式提供未知值同样按 UNKNOWN 处理。
      */
     private DataProvenance provenanceOf(Map<String, Object> source) {
         if (source == null || source.isEmpty()) {
-            return DataProvenance.OBSERVED;
+            return DataProvenance.UNKNOWN;
         }
         Object synthetic = source.get("synthetic");
         if (synthetic instanceof Boolean b && b) {
@@ -442,10 +368,10 @@ public class EvidenceGraphBuilder {
             try {
                 return DataProvenance.valueOf(s.trim().toUpperCase());
             } catch (IllegalArgumentException invalidProvenance) {
-                log.warn("Unknown evidence provenance '{}'; treating as SYNTHETIC", s);
-                return DataProvenance.SYNTHETIC;
+                log.warn("Unknown evidence provenance '{}'; treating as UNKNOWN", s);
+                return DataProvenance.UNKNOWN;
             }
         }
-        return DataProvenance.OBSERVED;
+        return DataProvenance.UNKNOWN;
     }
 }

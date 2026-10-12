@@ -1,4 +1,6 @@
 import request from '@/utils/request'
+import { parseRecentBacktestRuns } from '@/contracts/backtest'
+import { parseModelAnalysisEnvelope, parseDqResponse } from '@/contracts/analysis'
 
 /**
  * 数据分析API
@@ -10,6 +12,8 @@ import request from '@/utils/request'
  * @param {string} symbol - 交易对，如 BTCUSDT
  * @param {number} period - 分析周期（分钟），默认60
  */
+/** @returns {Promise<import('@/contracts/analysis').AnalysisResponse>} */
+/** @param {string} symbol @param {number} period */
 export const getTrendAnalysis = (symbol, period = 60) => {
   return request({
     url: `/analysis/trend/${symbol}`,
@@ -22,6 +26,8 @@ export const getTrendAnalysis = (symbol, period = 60) => {
  * 获取技术指标 (RSI, MACD, 布林带, KDJ)
  * @param {string} symbol - 交易对
  */
+/** @returns {Promise<import('@/contracts/analysis').AnalysisResponse>} */
+/** @param {string} symbol */
 export const getTechnicalIndicators = (symbol) => {
   return request({
     url: `/analysis/indicators/${symbol}`,
@@ -34,6 +40,8 @@ export const getTechnicalIndicators = (symbol) => {
  * @param {string} symbol - 交易对
  * @param {number} window - 检测窗口（分钟），默认30
  */
+/** @returns {Promise<import('@/contracts/analysis').AnalysisResponse>} */
+/** @param {string} symbol @param {number} window */
 export const detectAnomalies = (symbol, window = 30) => {
   return request({
     url: `/analysis/anomaly/${symbol}`,
@@ -47,6 +55,8 @@ export const detectAnomalies = (symbol, window = 30) => {
  * @param {string} symbol - 交易对
  * @param {number} hours - 分析时间窗口（小时），默认24
  */
+/** @returns {Promise<import('@/contracts/analysis').AnalysisResponse>} */
+/** @param {string} symbol @param {number} hours */
 export const getSupportResistanceLevels = (symbol, hours = 24) => {
   return request({
     url: `/analysis/levels/${symbol}`,
@@ -59,6 +69,8 @@ export const getSupportResistanceLevels = (symbol, hours = 24) => {
  * 获取市场情绪分析
  * @param {string} symbol - 交易对
  */
+/** @returns {Promise<import('@/contracts/analysis').AnalysisResponse>} */
+/** @param {string} symbol */
 export const getMarketSentiment = (symbol) => {
   return request({
     url: `/analysis/sentiment/${symbol}`,
@@ -94,6 +106,8 @@ export const batchGetMarketOverview = (symbols) => {
  * @param {string} symbol - 交易对
  * @param {number} hours - 分析时间窗口（小时），默认24
  */
+/** @returns {Promise<import('@/contracts/analysis').AnalysisResponse>} */
+/** @param {string} symbol @param {number} hours */
 export const getVolatilityAnalysis = (symbol, hours = 24) => {
   return request({
     url: `/analysis/volatility/${symbol}`,
@@ -107,6 +121,8 @@ export const getVolatilityAnalysis = (symbol, hours = 24) => {
  * @param {string[]} symbols - 交易对数组
  * @param {number} hours - 分析时间窗口（小时），默认24
  */
+/** @returns {Promise<import('@/contracts/analysis').AnalysisResponse>} */
+/** @param {string[]} symbols @param {number} hours */
 export const getCorrelationAnalysis = (symbols, hours = 24) => {
   return request({
     url: '/analysis/correlation',
@@ -141,7 +157,7 @@ export const getModelSignals = (symbol, model = '', limit = 120, timeframe = '1m
     url: '/analysis/model/signals',
     method: 'get',
     params: { symbol, model, limit, timeframe }
-  })
+  }).then(parseModelAnalysisEnvelope)
 }
 
 /**
@@ -155,7 +171,7 @@ export const getModelDrift = (symbol, model = '', limit = 48) => {
     url: '/analysis/model/drift',
     method: 'get',
     params: { symbol, model, limit }
-  })
+  }).then(parseModelAnalysisEnvelope)
 }
 
 /**
@@ -165,12 +181,17 @@ export const getModelDrift = (symbol, model = '', limit = 48) => {
  * @param {number} horizonMinutes - 评估窗口（分钟，可选）
  * @param {number} limit - 返回条数
  */
-export const getModelOutcomes = (symbol, model = '', horizonMinutes = undefined, limit = 120) => {
+export const getModelOutcomes = (
+  symbol,
+  model = '',
+  /** @type {number|undefined} */ horizonMinutes = undefined,
+  limit = 120
+) => {
   return request({
     url: '/analysis/model/outcomes',
     method: 'get',
     params: { symbol, model, horizonMinutes, limit }
-  })
+  }).then(parseModelAnalysisEnvelope)
 }
 
 /**
@@ -296,7 +317,7 @@ export const getDqQuarantine = (params = {}) => {
     url: '/analysis/dq/quarantine',
     method: 'get',
     params
-  })
+  }).then(parseDqResponse)
 }
 
 /**
@@ -308,7 +329,7 @@ export const acknowledgeDqIncident = (payload = {}) => {
     url: '/monitor/dq/incident/ack',
     method: 'post',
     data: payload
-  })
+  }).then(parseDqResponse)
 }
 
 /**
@@ -320,7 +341,7 @@ export const applyManualDqOverride = (payload = {}) => {
     url: '/monitor/dq/remediation/manual',
     method: 'post',
     data: payload
-  })
+  }).then(parseDqResponse)
 }
 
 /**
@@ -332,7 +353,7 @@ export const releaseManualDqOverride = (payload = {}) => {
     url: '/monitor/dq/remediation/manual/release',
     method: 'post',
     data: payload
-  })
+  }).then(parseDqResponse)
 }
 
 /**
@@ -342,7 +363,7 @@ export const getDqAutonomyStatus = () => {
   return request({
     url: '/monitor/dq/autonomy',
     method: 'get'
-  })
+  }).then(parseDqResponse)
 }
 
 /**
@@ -372,10 +393,11 @@ export const getPipelineStatus = () => {
  * 获取最近回测运行历史
  * @param {number} limit - 返回条数
  */
+/** @returns {Promise<import('@/contracts/backtest').RecentBacktestRunsResponse>} */
 export const getRecentBacktestRuns = (limit = 20) => {
   return request({
     url: '/analysis/backtest/runs/recent',
     method: 'get',
     params: { limit }
-  })
+  }).then(parseRecentBacktestRuns)
 }

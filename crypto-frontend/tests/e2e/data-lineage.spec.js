@@ -9,6 +9,7 @@
  * 5. API 错误时展示错误占位符
  */
 import { expect, test } from '@playwright/test'
+import { expectNoAccessibilityViolations } from './support/accessibility.js'
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -106,6 +107,11 @@ const mockLinks = [
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
 const mockLineageApis = async (page) => {
+  // 注册兜底在前，领域 mock 在后；未知后台轮询不得穿透到本地真实 API。
+  await page.route(
+    (url) => url.pathname.startsWith('/api/'),
+    (route) => ok(route, {})
+  )
   await page.route(/sockjs-client/i, (route) =>
     route.fulfill({
       status: 200,
@@ -130,7 +136,7 @@ const mockLineageApis = async (page) => {
   )
   await page.route('**/api/auth/refresh**', (r) => ok(r, refreshResponseData))
   await page.route('**/api/auth/me**', (r) => ok(r, currentUserData))
-  await page.route('**/api/alerts/unread/count**', (r) => ok(r, { count: 0 }))
+  await page.route('**/api/alerts/unread/count**', (r) => ok(r, 0))
   await page.route('**/api/lineage/nodes**', (r) => ok(r, mockNodes))
   await page.route('**/api/lineage/links**', (r) => ok(r, mockLinks))
 }
@@ -142,6 +148,70 @@ test.describe('DataLineage 数据血缘图', () => {
     await bootstrapSession(page)
     await mockLineageApis(page)
   })
+
+  for (const endpoint of ['nodes', 'links']) {
+    for (const kind of ['business', 'http']) {
+      test(`${endpoint} ${kind} denial clears graph and focus until full recovery`, async ({
+        page
+      }) => {
+        await page.addInitScript(() => localStorage.setItem('crypto-guard-theme', 'dark'))
+        const errors = []
+        page.on('pageerror', (error) => errors.push(error.message))
+        await page.goto('/data-lineage')
+        await page.addStyleTag({ content: '.el-message { transition: none !important; }' })
+        const shell = page.locator('.page-shell')
+        await expect(shell).toHaveAttribute('data-state', 'success')
+        await page.locator('.topology-node').filter({ hasText: 'Binance' }).click()
+        await expect(page.locator('.selection-summary')).toContainText('Binance')
+        await page.getByRole('button', { name: '展开节点清单', exact: true }).click()
+        await expect(page.locator('.node-index')).toBeVisible()
+        const deniedPath = `**/api/lineage/${endpoint}**`
+        await page.route(deniedPath, (route) =>
+          route.fulfill({
+            status: kind === 'http' ? 403 : 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ code: 403, message: 'Forbidden' })
+          })
+        )
+        await page.getByRole('button', { name: '刷新', exact: true }).click()
+        await expect(shell).toHaveAttribute('data-state', 'permission-denied')
+        await expect(page.getByText('无权访问此数据')).toBeVisible()
+        await expect(page.locator('.lineage-workbench, .runtime-summary, .risk-strip')).toHaveCount(
+          0
+        )
+        await expect(page.getByRole('button', { name: '展开节点清单', exact: true })).toBeDisabled()
+        await expectNoAccessibilityViolations(page, expect)
+        await page.route(deniedPath, (route) =>
+          route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ code: 503, message: 'offline' })
+          })
+        )
+        const failedRetry = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === `/api/lineage/${endpoint}` &&
+            response.status() === 503
+        )
+        await page.getByRole('button', { name: '重新检查权限', exact: true }).click()
+        await failedRetry
+        await expect(
+          page.getByRole('button', { name: '重新检查权限', exact: true })
+        ).not.toHaveClass(/is-loading/)
+        await expect(shell).toHaveAttribute('data-state', 'permission-denied')
+        await expect(page.locator('.lineage-workbench')).toHaveCount(0)
+        await page.route(deniedPath, (route) =>
+          ok(route, endpoint === 'nodes' ? mockNodes : mockLinks)
+        )
+        await page.getByRole('button', { name: '重新检查权限', exact: true }).click()
+        await expect(shell).toHaveAttribute('data-state', 'success')
+        await expect(page.locator('svg.lineage-topology')).toBeVisible()
+        await expect(page.locator('.selection-summary, .node-index')).toHaveCount(0)
+        await expect(page.getByRole('button', { name: '展开节点清单', exact: true })).toBeEnabled()
+        expect(errors).toEqual([])
+      })
+    }
+  }
 
   test('T01 — 页面加载并调用 lineage API', async ({ page }) => {
     const nodesCalled = page.waitForRequest('**/api/lineage/nodes**')
@@ -155,43 +225,41 @@ test.describe('DataLineage 数据血缘图', () => {
 
   test('T02 — Graph 模式图表容器可见', async ({ page }) => {
     await page.goto('/data-lineage')
-    await page.waitForLoadState('networkidle')
 
-    // 必须出现 ECharts 的真实 canvas；仅检查外层 class 会把未解析组件误判为成功。
-    await expect(page.locator('.lineage-chart canvas')).toBeVisible({ timeout: 10000 })
+    // 拓扑图使用可访问的 SVG（桑基图才由 ECharts canvas 渲染）。
+    await expect(page.locator('svg.lineage-topology')).toBeVisible({ timeout: 10000 })
   })
 
   test('T03 — 节点标签显示在图中（Binance / OKX）', async ({ page }) => {
     await page.goto('/data-lineage')
-    await page.waitForLoadState('networkidle')
 
     // 节点数 8，其中 "Binance" 和 "OKX" 标签应出现在页面某处
-    await expect(page.getByText('Binance', { exact: false })).toBeVisible({ timeout: 8000 })
-    await expect(page.getByText('OKX', { exact: false })).toBeVisible({ timeout: 8000 })
+    await expect(page.locator('.topology-node').filter({ hasText: 'Binance' })).toBeVisible({
+      timeout: 8000
+    })
+    await expect(page.locator('.topology-node').filter({ hasText: 'OKX' })).toBeVisible({
+      timeout: 8000
+    })
   })
 
   test('T04 — 切换到 Sankey 视图不崩溃', async ({ page }) => {
     await page.goto('/data-lineage')
-    await page.waitForLoadState('networkidle')
 
-    const sankeyBtn = page.locator('button').filter({ hasText: /sankey|桑基/i })
-    if ((await sankeyBtn.count()) > 0) {
-      await sankeyBtn.first().click()
-      await page.waitForTimeout(500)
-      await expect(page.locator('.lineage-chart canvas')).toBeVisible()
-    }
+    const sankeyBtn = page.getByText('桑基图', { exact: true })
+    await expect(sankeyBtn).toBeVisible()
+    await sankeyBtn.click()
+    await expect(page.locator('.lineage-chart canvas')).toBeVisible()
   })
 
   test('T05 — 点击 Graph 视图按钮恢复关系图', async ({ page }) => {
     await page.goto('/data-lineage')
-    await page.waitForLoadState('networkidle')
+    await page.getByText('桑基图', { exact: true }).click()
+    await expect(page.locator('.lineage-chart canvas')).toBeVisible()
 
-    const graphBtn = page.locator('button').filter({ hasText: /graph|关系图/i })
-    if ((await graphBtn.count()) > 0) {
-      await graphBtn.first().click()
-      await page.waitForTimeout(500)
-      await expect(page.locator('.lineage-chart canvas')).toBeVisible()
-    }
+    const graphBtn = page.getByText('拓扑图', { exact: true })
+    await expect(graphBtn).toBeVisible()
+    await graphBtn.click()
+    await expect(page.locator('svg.lineage-topology')).toBeVisible()
   })
 
   test('T06 — API 错误时展示错误消息', async ({ page }) => {
@@ -204,12 +272,13 @@ test.describe('DataLineage 数据血缘图', () => {
     )
 
     await page.goto('/data-lineage')
-    await page.waitForLoadState('networkidle')
 
-    // 错误提示文案应出现（加载血缘数据失败 / error / 重试）
-    const errorHint = page
-      .locator('[class*="error"], [class*="empty"], [class*="placeholder"]')
-      .or(page.getByText(/失败|error|重试|retry/i))
-    await expect(errorHint.first()).toBeVisible({ timeout: 8000 })
+    await expect(page.locator('[data-state="error"]')).toBeVisible()
+    await expect(page.locator('svg.lineage-topology')).toHaveCount(0)
+    await page.route('**/api/lineage/nodes**', (route) => ok(route, mockNodes))
+    await page.route('**/api/lineage/links**', (route) => ok(route, mockLinks))
+    await page.getByRole('button', { name: '重试', exact: true }).click()
+    await expect(page.locator('[data-state="success"]')).toBeVisible()
+    await expect(page.locator('svg.lineage-topology')).toBeVisible()
   })
 })

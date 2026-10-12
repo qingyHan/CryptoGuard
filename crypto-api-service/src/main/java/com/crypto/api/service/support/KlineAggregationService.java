@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 
 /**
@@ -39,13 +40,16 @@ public class KlineAggregationService {
     public List<KlineData> aggregate(String symbol, String interval,
                                      LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
 
-        int minutesPerBar = getMinutesPerBar(interval);
+        String normalizedInterval = normalizeInterval(interval);
+        int minutesPerBar = getMinutesPerBar(normalizedInterval);
         if (minutesPerBar <= 0) {
             log.warn("不支持的K线周期: {}", interval);
             return Collections.emptyList();
         }
 
-        int minuteLimit = limit * minutesPerBar + minutesPerBar;
+        int safeLimit = limit == null || limit <= 0 ? 100 : Math.min(limit, 1000);
+        // 以时间桶而不是返回行数决定分组；多取一个桶，避免首尾边界的稀疏分钟导致结果不足。
+        int minuteLimit = Math.min(100_000, safeLimit * minutesPerBar + minutesPerBar * 2);
         List<KlineData> minuteData = clickHouseRepository.queryCanonicalKlineData(
                 symbol, "1m", startTime, endTime, minuteLimit);
 
@@ -54,33 +58,46 @@ public class KlineAggregationService {
             return Collections.emptyList();
         }
 
-        minuteData.sort(Comparator.comparing(KlineData::getOpenTime));
+        // 仓储可能返回不可变列表或异常行；先统一清洗再排序，确保聚合契约稳定且安全。
+        List<KlineData> validMinutes = minuteData.stream()
+                .filter(Objects::nonNull)
+                .filter(kline -> kline.getOpenTime() != null)
+                .sorted(Comparator.comparing(KlineData::getOpenTime))
+                .toList();
 
-        List<KlineData> aggregatedList = new ArrayList<>();
+        Map<LocalDateTime, List<KlineData>> buckets = new TreeMap<>();
+        for (KlineData kline : validMinutes) {
+            LocalDateTime bucketStart = bucketStart(kline.getOpenTime(), minutesPerBar);
+            buckets.computeIfAbsent(bucketStart, ignored -> new ArrayList<>()).add(kline);
+        }
 
-        for (int i = 0; i < minuteData.size(); i += minutesPerBar) {
-            int endIdx = Math.min(i + minutesPerBar, minuteData.size());
-            List<KlineData> group = minuteData.subList(i, endIdx);
-
-            if (group.size() < minutesPerBar && i + minutesPerBar < minuteData.size()) {
-                continue;
-            }
-
-            KlineData aggregated = aggregateGroup(group, interval);
+        List<KlineData> aggregatedList = new ArrayList<>(buckets.size());
+        for (Map.Entry<LocalDateTime, List<KlineData>> entry : buckets.entrySet()) {
+            List<KlineData> group = entry.getValue();
+            group.sort(Comparator.comparing(KlineData::getOpenTime));
+            KlineData aggregated = aggregateGroup(group, normalizedInterval);
             if (aggregated != null) {
+                // 统一输出桶起点；稀疏分钟不会被错误地拼入下一个时间段。
+                aggregated.setOpenTime(entry.getKey());
                 aggregatedList.add(aggregated);
             }
         }
 
         aggregatedList.sort(Comparator.comparing(KlineData::getOpenTime).reversed());
-        if (aggregatedList.size() > limit) {
-            aggregatedList = aggregatedList.subList(0, limit);
+        if (aggregatedList.size() > safeLimit) {
+            aggregatedList = aggregatedList.subList(0, safeLimit);
         }
 
         log.debug("K线聚合完成: symbol={}, interval={}, 原始数据={}条, 聚合后={}条",
-                symbol, interval, minuteData.size(), aggregatedList.size());
+                symbol, normalizedInterval, validMinutes.size(), aggregatedList.size());
 
         return aggregatedList;
+    }
+
+    private LocalDateTime bucketStart(LocalDateTime time, int minutesPerBar) {
+        long epochMinutes = time.toEpochSecond(ZoneOffset.UTC) / 60L;
+        long bucketMinutes = Math.floorDiv(epochMinutes, minutesPerBar) * minutesPerBar;
+        return LocalDateTime.ofEpochSecond(bucketMinutes * 60L, 0, ZoneOffset.UTC);
     }
 
     /**
@@ -91,27 +108,38 @@ public class KlineAggregationService {
             return null;
         }
 
-        KlineData first = group.get(0);
-        KlineData last = group.get(group.size() - 1);
+        List<KlineData> completeBars = group.stream()
+                .filter(Objects::nonNull)
+                .filter(KlineAggregationService::hasCompleteOhlcv)
+                .sorted(Comparator.comparing(KlineData::getOpenTime))
+                .toList();
+        if (completeBars.isEmpty()) {
+            return null;
+        }
+
+        KlineData first = completeBars.get(0);
+        KlineData last = completeBars.get(completeBars.size() - 1);
 
         BigDecimal open = first.getOpen();
         BigDecimal close = last.getClose();
-        BigDecimal high = group.stream()
+        BigDecimal high = completeBars.stream()
                 .map(KlineData::getHigh)
                 .max(Comparator.naturalOrder())
                 .orElse(BigDecimal.ZERO);
-        BigDecimal low = group.stream()
+        BigDecimal low = completeBars.stream()
                 .map(KlineData::getLow)
                 .min(Comparator.naturalOrder())
                 .orElse(BigDecimal.ZERO);
-        BigDecimal volume = group.stream()
+        BigDecimal volume = completeBars.stream()
                 .map(KlineData::getVolume)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal quoteVolume = group.stream()
+        BigDecimal quoteVolume = completeBars.stream()
                 .map(KlineData::getQuoteVolume)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        int trades = group.stream()
-                .mapToInt(KlineData::getTrades)
+        int trades = completeBars.stream()
+                .map(KlineData::getTrades)
+                .filter(Objects::nonNull)
+                .mapToInt(Integer::intValue)
                 .sum();
 
         return KlineData.builder()
@@ -134,7 +162,10 @@ public class KlineAggregationService {
      * 获取每根K线包含的分钟数
      */
     public int getMinutesPerBar(String interval) {
-        return switch (interval) {
+        if (interval == null) {
+            return 0;
+        }
+        return switch (normalizeInterval(interval)) {
             case "1m" -> 1;
             case "5m" -> 5;
             case "15m" -> 15;
@@ -144,5 +175,22 @@ public class KlineAggregationService {
             case "1d" -> 1440;
             default -> 0;
         };
+    }
+
+    private static String normalizeInterval(String interval) {
+        return interval == null ? "" : interval.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean hasCompleteOhlcv(KlineData kline) {
+        return kline.getOpenTime() != null
+                && kline.getCloseTime() != null
+                && kline.getOpen() != null
+                && kline.getHigh() != null
+                && kline.getLow() != null
+                && kline.getClose() != null
+                && kline.getVolume() != null
+                && kline.getQuoteVolume() != null
+                && kline.getTrades() != null
+                && kline.getTrades() >= 0;
     }
 }

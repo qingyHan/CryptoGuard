@@ -1,10 +1,14 @@
 package com.crypto.api.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.crypto.api.entity.User;
+import com.crypto.api.repository.UserMapper;
+import com.crypto.api.repository.RoleMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.lang.NonNull;
@@ -17,6 +21,10 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.Set;
+import java.time.Instant;
 
 import static com.crypto.api.security.ProductionTokenPolicy.isProduction;
 import static com.crypto.api.security.ProductionTokenPolicy.validateProductionToken;
@@ -44,16 +52,28 @@ import static com.crypto.api.security.ProductionTokenPolicy.validateProductionTo
 @Component
 public class InternalApiAuthInterceptor implements HandlerInterceptor {
 
+    private static final java.util.regex.Pattern REQUEST_ID_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$");
+    private static final java.util.regex.Pattern SCOPE_PATTERN =
+            java.util.regex.Pattern.compile("^agent\\.(chat|sessions)$");
+
     private final List<byte[]> acceptedTokenBytes;
     private final boolean isTokenConfigured;
     private final ObjectMapper objectMapper;
+    private final List<String> principalSecrets;
+    private final ObjectProvider<UserMapper> userMapperProvider;
+    private final ObjectProvider<RoleMapper> roleMapperProvider;
 
     @Autowired
     public InternalApiAuthInterceptor(
             @Value("${cognition.internal-api-token:}") String expectedToken,
             @Value("${cognition.internal-api-rotation-token:}") String rotationToken,
             ObjectMapper objectMapper,
-            Environment environment) {
+            Environment environment,
+            @Value("${cognition.py.principal-signing-secret:}") String principalSecret,
+            @Value("${cognition.py.principal-signing-secret-rotation:}") String principalRotationSecret,
+            ObjectProvider<UserMapper> userMapperProvider,
+            ObjectProvider<RoleMapper> roleMapperProvider) {
         String active = expectedToken == null ? "" : expectedToken.trim();
         String rotation = rotationToken == null ? "" : rotationToken.trim();
         validateTokenContract(active, rotation, environment);
@@ -68,6 +88,12 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
         this.acceptedTokenBytes = List.copyOf(accepted);
         this.isTokenConfigured = !acceptedTokenBytes.isEmpty();
         this.objectMapper = objectMapper;
+        List<String> secrets = new ArrayList<>(2);
+        if (principalSecret != null && !principalSecret.isBlank()) secrets.add(principalSecret.trim());
+        if (principalRotationSecret != null && !principalRotationSecret.isBlank()) secrets.add(principalRotationSecret.trim());
+        this.principalSecrets = List.copyOf(secrets);
+        this.userMapperProvider = userMapperProvider;
+        this.roleMapperProvider = roleMapperProvider;
         if (!isTokenConfigured) {
             log.warn("内部 API token 未配置（cognition.internal-api-token 为空）；"
                     + "/api/internal/** 将全部拒绝（fail-closed）。请配置内部 token 后再启用 Python Sidecar 回调。");
@@ -78,7 +104,15 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             String expectedToken,
             String rotationToken,
             ObjectMapper objectMapper) {
-        this(expectedToken, rotationToken, objectMapper, null);
+        this(expectedToken, rotationToken, objectMapper, null, "", "", null, null);
+    }
+
+    InternalApiAuthInterceptor(
+            String expectedToken,
+            String rotationToken,
+            ObjectMapper objectMapper,
+            Environment environment) {
+        this(expectedToken, rotationToken, objectMapper, environment, "", "", null, null);
     }
 
     private static void validateTokenContract(
@@ -129,6 +163,127 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
         if (!isAccepted) {
             return reject(response, "internal_token_invalid");
         }
+        String path = request.getRequestURI();
+        AccessScope accessScope = accessScope(path);
+        if (accessScope == null) {
+            // 新增内部端点必须先声明数据范围，避免 token-only 访问策略悄然扩散。
+            return reject(response, "internal_endpoint_not_classified");
+        }
+        if (accessScope == AccessScope.USER) {
+            if (principalSecrets.isEmpty()) {
+                return reject(response, "principal_signing_not_configured");
+            }
+            String encoded = request.getHeader("X-Cognition-Principal");
+            Map<String, Object> principal = verifyPrincipal(encoded);
+            if (principal == null) {
+                // 内部 token 只证明 sidecar 身份，不能替代最终用户授权。
+                return reject(response, "principal_context_required");
+            } else {
+                if (!setSecurityContext(principal)) {
+                    return reject(response, "principal_user_not_found");
+                }
+                request.setAttribute("cognitionPrincipal", principal);
+            }
+        } else {
+            Map<String, Object> principal = verifyPrincipal(request.getHeader("X-Cognition-Principal"));
+            if (principal != null) {
+                if (!setSecurityContext(principal)) {
+                    return reject(response, "principal_user_not_found");
+                }
+                request.setAttribute("cognitionPrincipal", principal);
+            }
+        }
+        return true;
+    }
+
+    private enum AccessScope {
+        /** 与最终用户租户/权限相关，必须携带签名 principal。 */
+        USER,
+        /** 只读的服务级市场/运行时事实，不绑定单一用户。 */
+        SERVICE
+    }
+
+    /**
+     * 内部端点的显式数据范围策略。
+     * <p>服务级端点仍必须同时满足 token 与网络边界；该列表不是对外授权。</p>
+     */
+    private AccessScope accessScope(String path) {
+        if (path == null) {
+            return null;
+        }
+        if (path.matches(".*/api/internal/alerts$")
+                || path.matches(".*/api/internal/alert/[^/]+$")) {
+            return AccessScope.USER;
+        }
+        if (path.matches(".*/api/internal/(ops/runtime|kline|arbitrage|onchain|orderbook|suspect|dq/diagnose|symbol-mappings)$")
+                || path.matches(".*/api/internal/model/(prediction|outcome/hit-rate)$")
+                || path.matches(".*/api/internal/feature/snapshot$")
+                || path.matches(".*/api/internal/cases/recall$")
+                || path.matches(".*/api/internal/funding-rate$")) {
+            return AccessScope.SERVICE;
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> verifyPrincipal(String encoded) {
+        if (principalSecrets.isEmpty() || encoded == null || encoded.isBlank()) return null;
+        try {
+            String[] parts = encoded.split("\\.");
+            if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank()) return null;
+            byte[] payloadBytes = Base64.getUrlDecoder().decode(parts[0]);
+            byte[] signature = Base64.getUrlDecoder().decode(parts[1]);
+            Map<String, Object> payload = objectMapper.readValue(payloadBytes, Map.class);
+            Set<String> expected = Set.of("expiresAt", "issuedAt", "principalType", "requestId", "scope", "userId");
+            if (!new HashSet<>(payload.keySet()).equals(expected)) return null;
+            String canonical = Base64.getUrlEncoder().withoutPadding().encodeToString(payloadBytes);
+            if (!canonical.equals(parts[0])) return null;
+            boolean valid = false;
+            for (String secret : principalSecrets) {
+                var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+                mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+                valid |= MessageDigest.isEqual(mac.doFinal(parts[0].getBytes(StandardCharsets.US_ASCII)), signature);
+            }
+            if (!valid || !"USER".equals(payload.get("principalType"))
+                    || !(payload.get("requestId") instanceof String requestId)
+                    || !REQUEST_ID_PATTERN.matcher(requestId).matches()
+                    || !(payload.get("scope") instanceof String scope)
+                    || !SCOPE_PATTERN.matcher(scope).matches()
+                    || !(payload.get("userId") instanceof Number)
+                    || ((Number) payload.get("userId")).longValue() <= 0
+                    || !(payload.get("issuedAt") instanceof Number)
+                    || !(payload.get("expiresAt") instanceof Number)) return null;
+            long issued = ((Number) payload.get("issuedAt")).longValue();
+            long expires = ((Number) payload.get("expiresAt")).longValue();
+            if (expires <= issued || expires - issued > 120 || issued > Instant.now().getEpochSecond() + 30
+                    || expires <= Instant.now().getEpochSecond()) return null;
+            return payload;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private boolean setSecurityContext(Map<String, Object> principal) {
+        Long userId = ((Number) principal.get("userId")).longValue();
+        UserMapper userMapper = userMapperProvider == null ? null : userMapperProvider.getIfAvailable();
+        User user = userMapper == null ? null : userMapper.selectById(userId);
+        if (user == null || user.getStatus() == null || user.getStatus() != 1
+                || user.getTenantId() == null) {
+            return false;
+        }
+        RoleMapper roleMapper = roleMapperProvider == null ? null : roleMapperProvider.getIfAvailable();
+        List<String> roles = roleMapper == null ? List.of("ROLE_USER") : roleMapper.selectRolesByUserId(userId).stream()
+                .map(role -> role.getRoleCode() == null ? "ROLE_USER" : role.getRoleCode())
+                .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase())
+                .distinct()
+                .toList();
+        var context = com.crypto.api.security.AuthContext.builder().userId(userId)
+                .tenantId(user.getTenantId()).username(user.getUsername()).roles(roles).build();
+        var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                context.getUsername(), null, roles.stream()
+                        .map(org.springframework.security.core.authority.SimpleGrantedAuthority::new).toList());
+        authentication.setDetails(context);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(authentication);
         return true;
     }
 

@@ -33,6 +33,8 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: model-training-artifacts
+              mountPath: /app/var/model-training
           env:
             - name: PG_PASSWORD
               valueFrom:
@@ -64,6 +66,26 @@ spec:
                 secretKeyRef:
                   name: crypto-secrets
                   key: COGNITION_LLM_PRIMARY_KEY
+            - name: COGNITION_LLM_SECONDARY_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_LLM_SECONDARY_BASE_URL
+                  optional: true
+            - name: COGNITION_LLM_SECONDARY_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_LLM_SECONDARY_MODEL
+                  optional: true
+            - name: COGNITION_LLM_SECONDARY_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_LLM_SECONDARY_KEY
+                  optional: true
+            - name: COGNITION_MODEL_ARTIFACT_DIR
+              value: /app/var/model-training
             - name: JAVA_API_INTERNAL_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -124,3 +146,6 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: model-training-artifacts
+          persistentVolumeClaim:
+            claimName: model-training-artifacts

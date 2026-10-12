@@ -1,6 +1,7 @@
 package com.crypto.api.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -31,19 +32,19 @@ public class StorageUsageSnapshot implements Serializable {
     @TableField("ts")
     private LocalDateTime ts;
 
-    @TableField("mysql_bytes")
+    @TableField(value = "mysql_bytes", insertStrategy = FieldStrategy.ALWAYS)
     private Long mysqlBytes;
 
-    @TableField("clickhouse_bytes")
+    @TableField(value = "clickhouse_bytes", insertStrategy = FieldStrategy.ALWAYS)
     private Long clickhouseBytes;
 
-    @TableField("kafka_bytes")
+    @TableField(value = "kafka_bytes", insertStrategy = FieldStrategy.ALWAYS)
     private Long kafkaBytes;
 
-    @TableField("lakehouse_bytes")
+    @TableField(value = "lakehouse_bytes", insertStrategy = FieldStrategy.ALWAYS)
     private Long lakehouseBytes;
 
-    @TableField("docker_wsl_bytes")
+    @TableField(value = "docker_wsl_bytes", insertStrategy = FieldStrategy.ALWAYS)
     private Long dockerWslBytes;
 
     @TableField("growth_rate")

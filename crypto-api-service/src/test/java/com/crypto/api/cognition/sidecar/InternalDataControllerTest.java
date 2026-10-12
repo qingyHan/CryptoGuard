@@ -10,11 +10,14 @@ import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.service.DqDiagnosisService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.cognition.evidence.source.OrderbookSource;
+import com.crypto.cognition.evidence.source.ModelPredictionSource;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -45,6 +48,42 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class InternalDataControllerTest {
 
+    @Test
+    void arbitrageEnvelopeMatchesTheSharedPythonContract() throws Exception {
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenReturn(List.of(Map.of("symbol", "BTC-USDT", "exchange_a", "binance",
+                        "exchange_b", "okx", "spread_pct", 0.004,
+                        "alert_time", "2026-09-17T00:00:00Z", "severity", "MEDIUM")));
+        ObjectMapper json = new ObjectMapper();
+        var expected = json.readTree(getClass().getResourceAsStream("/contracts/arbitrage-evidence.json"));
+        var actual = newController().getArbitrage("BTC-USDT", null, null);
+        assertEquals(expected, json.readTree(json.writeValueAsString(actual)));
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(clickHouseJdbcTemplate).queryForList(sql.capture(), any(Object[].class));
+        assertTrue(sql.getValue().contains("FROM ads_arbitrage_alerts FINAL"));
+    }
+
+    @Test
+    void collectionSourcesAreDeclaredAtTheFactBoundaryEvenWhenEmpty() {
+        when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
+                .thenReturn(List.of());
+        when(alertRecordMapper.selectList(anyAlertQuery())).thenReturn(List.of());
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+        InternalDataController controller = newController();
+        Map<String, Object> responses = Map.of(
+                "canonical-kline", controller.getKline("BTC-USDT", "1m", null, null, 2),
+                "mysql/alert_record", controller.getAlerts("BTC-USDT", null, null, 2),
+                "clickhouse/ads_dq_suspect_events", controller.getSuspectEvents("BTC-USDT", null, null),
+                "clickhouse/dwd_onchain_transfer_norm", controller.getOnchain("BTC-USDT", "2026-09-17T00:00:00Z", 300));
+        responses.forEach((source, response) -> {
+            assertTrue(response instanceof Map<?, ?>);
+            Map<?, ?> envelope = (Map<?, ?>) response;
+            assertEquals(source, envelope.get("source"));
+            assertEquals("DERIVED", envelope.get("provenance"));
+            assertEquals(0, envelope.get("count"));
+        });
+    }
+
     @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
 
@@ -74,6 +113,12 @@ class InternalDataControllerTest {
 
     @Mock
     private OrderbookSource orderbookSource;
+
+    @Mock
+    private DqDiagnosisService dqDiagnosisService;
+
+    @Mock
+    private ModelPredictionSource modelPredictionSource;
 
     @Test
     void getOpsRuntimeEvidenceShouldAggregateReadOnlyRuntimeSignals() {
@@ -318,6 +363,19 @@ class InternalDataControllerTest {
     }
 
     @Test
+    void getFeatureSnapshotShouldMarkAdsRowAsDerived() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenReturn(List.of(Map.of("symbol", "BTC-USDT", "feature_version", "feature-1")));
+
+        Object response = controller.getFeatureSnapshot("BTC-USDT", "2026-06-19T00:00:00");
+
+        assertTrue(response instanceof Map<?, ?>);
+        assertEquals("DERIVED", ((Map<?, ?>) response).get("provenance"));
+        assertEquals("clickhouse/ads_feature_snapshot_1m", ((Map<?, ?>) response).get("source"));
+    }
+
+    @Test
     void getAlertByIdShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
         when(alertService.getAlertById(42L))
@@ -335,8 +393,8 @@ class InternalDataControllerTest {
     @Test
     void getModelPredictionShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
-                .thenThrow(sensitiveFailure("ads_model_signal_1m"));
+        when(modelPredictionSource.predictionAt(any()))
+                .thenThrow(sensitiveFailure("ads_model_signal_active_1m"));
 
         ResponseEntity<?> response = captureControllerLogs(() ->
                 (ResponseEntity<?>) controller.getModelPrediction("BTC-USDT", "2026-06-19T00:00:00"));
@@ -345,6 +403,37 @@ class InternalDataControllerTest {
         Map<?, ?> body = (Map<?, ?>) response.getBody();
         assertEquals("internal_data_unavailable", body.get("error"));
         assertEquals("RuntimeException", body.get("errorType"));
+    }
+
+    @Test
+    void getModelPredictionShouldReadActiveSignalAndExposeGateState() {
+        InternalDataController controller = newController();
+        when(modelPredictionSource.predictionAt(any())).thenReturn(Map.ofEntries(
+                Map.entry("symbol", "BTC-USDT"),
+                Map.entry("ts", "2026-06-19T00:00:00Z"),
+                Map.entry("score", 0.72d),
+                Map.entry("score_semantics", "UNKNOWN"),
+                Map.entry("signal", "BUY"),
+                Map.entry("provenance", "DERIVED"),
+                Map.entry("model_name", "rule-based"),
+                Map.entry("model_version", "model-1"),
+                Map.entry("timeframe", "1m"),
+                Map.entry("feature_version", "feature-1"),
+                Map.entry("gate_status", "ACTIVE"),
+                Map.entry("gate_action", "ALLOW"),
+                Map.entry("recommendation_status", "PUBLISHED")));
+
+        Map<?, ?> response = (Map<?, ?>) controller.getModelPrediction("BTC-USDT", "2026-06-19T00:00:00");
+
+        assertEquals("BUY", response.get("label"));
+        assertEquals("ACTIVE", response.get("gate_status"));
+        assertEquals("ALLOW", response.get("gate_action"));
+        assertEquals("DERIVED", response.get("provenance"));
+        assertEquals(response.get("signal"), response.get("label"));
+        assertEquals(response.get("score"), response.get("prediction_score"));
+        assertEquals(response.get("ts"), response.get("signal_time"));
+        assertEquals("UNKNOWN", response.get("score_semantics"));
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Test
@@ -381,6 +470,9 @@ class InternalDataControllerTest {
         assertEquals(false, body.get("synthetic"));
         assertTrue(body.containsKey("bids"));
         assertTrue(body.containsKey("asks"));
+        var request = ArgumentCaptor.forClass(com.crypto.cognition.evidence.model.MarketEvent.class);
+        verify(orderbookSource).latestNear(request.capture());
+        assertNull(request.getValue().getTriggerTime(), "latest 查询不使用进入 controller 前的时间冒充历史锚点");
     }
 
     @Test
@@ -417,6 +509,23 @@ class InternalDataControllerTest {
         assertEquals(0, response.get("count"));
         assertEquals("internal_data_unavailable", response.get("error"));
         assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    @Test
+    void recallCasesRequiresCurrentOutcomeVersion() {
+        when(pgJdbcTemplate.queryForMap(anyString(), any(Object[].class)))
+                .thenReturn(Map.of("vector", "[0.1, 0.2]", "representation_digest",
+                        com.crypto.cognition.caselib.PgvectorClient.REPRESENTATION_DIGEST));
+        when(pgJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+
+        Map<?, ?> response = (Map<?, ?>) newController().recallCases(Map.of("eventId", "evt-1", "k", 5));
+
+        assertEquals(true, response.get("available"));
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(pgJdbcTemplate).queryForList(sql.capture(), any(Object[].class));
+        assertTrue(sql.getValue().contains("outcome_version = '"
+                + com.crypto.cognition.caselib.PgvectorClient.OUTCOME_VERSION + "'"));
+        assertTrue(sql.getValue().contains("case_id <> ?"));
     }
 
     @Test
@@ -487,7 +596,9 @@ class InternalDataControllerTest {
                 dataFlowMonitorService,
                 latencyMonitorService,
                 sourceHealthEvidenceService,
-                orderbookSource);
+                orderbookSource,
+                dqDiagnosisService,
+                modelPredictionSource);
     }
 
     private static SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerSnapshot(

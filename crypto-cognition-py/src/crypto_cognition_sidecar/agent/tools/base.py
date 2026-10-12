@@ -76,6 +76,25 @@ class Observation(BaseModel):
     latency_ms: int = 0
 
 
+def collection_evidence_schema(collection: str) -> dict[str, Any]:
+    """集合工具保留事实端信封，校验核心字段并透传来源专属描述。"""
+    return {
+        "type": "object",
+        "properties": {
+            collection: {"type": "array", "items": {"type": "object"}},
+            "count": {"type": "integer", "minimum": 0},
+            "source": {"type": "string", "minLength": 1},
+            "provenance": {
+                "type": "string",
+                "enum": ["OBSERVED", "DERIVED", "SYNTHETIC", "UNKNOWN"],
+            },
+        },
+        "required": [collection, "count", "source", "provenance"],
+        # representation、时间窗口等由 Java 定义，不能因工具重组结果而丢失。
+        "additionalProperties": True,
+    }
+
+
 class AbstractTool(ABC):
     """所有 Tool 必须继承此基类"""
 

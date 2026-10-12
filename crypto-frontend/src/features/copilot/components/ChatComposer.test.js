@@ -71,16 +71,24 @@ describe('ChatComposer', () => {
     expect(wrapper.emitted('select-suggestion')[0]).toEqual([suggestions[1]])
   })
 
-  it('shows stop control and emits stop while loading', async () => {
+  it('shows stop control only for an active cancellable request', async () => {
     const wrapper = mountComposer({
       loading: true,
+      canStop: true,
       modelValue: '仍在推理'
     })
 
-    expect(wrapper.text()).toContain('中止')
+    expect(wrapper.text()).toContain('停止接收')
     await wrapper.find('.send-btn').trigger('click')
 
     expect(wrapper.emitted('stop')).toHaveLength(1)
     expect(wrapper.emitted('send')).toBeUndefined()
+  })
+
+  it('does not offer a fake stop action during history loading', () => {
+    const wrapper = mountComposer({ loading: true, canStop: false })
+    expect(wrapper.text()).toContain('加载历史中')
+    expect(wrapper.text()).not.toContain('停止接收')
+    expect(wrapper.find('.send-btn').attributes('disabled')).toBeDefined()
   })
 })

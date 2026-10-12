@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const e2ePort = process.env.PLAYWRIGHT_PORT || '38075'
+// 真实 API 只接受已配置的开发来源；模拟回归继续使用隔离端口。
+const e2ePort =
+  process.env.PLAYWRIGHT_PORT || (process.env.REAL_RUNTIME_SMOKE === 'true' ? '5173' : '38075')
 const e2eBaseUrl = `http://127.0.0.1:${e2ePort}`
 const configuredWorkers = Number.parseInt(process.env.PLAYWRIGHT_WORKERS || '', 10)
 // Windows 下 Vite 开发服务器并发承载浏览器 worker 时，偶发动态模块请求中断。

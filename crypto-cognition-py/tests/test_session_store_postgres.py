@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import uuid
 
@@ -25,16 +26,29 @@ pytestmark = pytest.mark.integration
 _DSN = os.getenv("TEST_POSTGRES_DSN")
 
 
-@pytest_asyncio.fixture
-async def store():
+@pytest_asyncio.fixture(autouse=True)
+async def require_test_database():
+    # 所有用例（包括独立 DDL 测试）必须先确认隔离数据库，不能只保护 store fixture。
     if not _DSN:
         pytest.skip("TEST_POSTGRES_DSN is not configured")
-    pool = await asyncpg.create_pool(_DSN, min_size=2, max_size=8, command_timeout=30)
-    async with pool.acquire() as conn:
+    conn = await asyncpg.connect(_DSN, command_timeout=30)
+    try:
         database = await conn.fetchval("SELECT current_database()")
-    if not database or "test" not in database.lower():
-        await pool.close()
-        pytest.fail("TEST_POSTGRES_DSN must name a dedicated test database")
+        if not database or "test" not in database.lower():
+            pytest.fail("TEST_POSTGRES_DSN must name a dedicated test database")
+    finally:
+        await conn.close()
+
+
+@pytest_asyncio.fixture
+async def store():
+    pool = await asyncpg.create_pool(
+        _DSN,
+        min_size=2,
+        max_size=8,
+        command_timeout=30,
+        init=ChatSessionStore._configure_connection,
+    )
     await ChatSessionStore._init_tables(pool)
     await ChatSessionStore._init_indexes(pool)
     value = ChatSessionStore()
@@ -57,6 +71,203 @@ async def _session(store: ChatSessionStore, user_id: int = 42) -> str:
     assert len(session_id) <= 64
     assert await store.upsert_session(session_id, "BTC-USDT", user_id, "lease test")
     return session_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spec_version", ["2.0", "2.4"])
+async def test_asgi_disconnect_releases_real_turn_and_allows_next_request(store, monkeypatch, spec_version):
+    from starlette.requests import ClientDisconnect
+
+    from crypto_cognition_sidecar.api.routes import agent as route
+
+    session_id = await _session(store)
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    class BlockingOrchestrator:
+        async def run(self, **kwargs):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    monkeypatch.setattr(route, "get_session_store", lambda: store)
+    monkeypatch.setattr(route, "get_agent_orchestrator", lambda: BlockingOrchestrator())
+    request = route.AgentChatRequest(
+        sessionId=session_id, symbol="BTC-USDT", query="取消回收验收",
+        requestId="request-disconnect-test", userId=42,
+    )
+    response = await route.stream_chat(request)
+
+    async def receive():
+        await started.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if spec_version == "2.4" and message["type"] == "http.response.body":
+            await started.wait()
+            raise OSError("client disconnected")
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": spec_version},
+        "http_version": "1.1", "method": "POST", "scheme": "http",
+        "path": "/api/cognition/agent/chat/stream", "headers": [], "query_string": b"",
+    }
+    if spec_version == "2.4":
+        with pytest.raises(ClientDisconnect):
+            await asyncio.wait_for(response(scope, receive, send), timeout=5)
+    else:
+        await asyncio.wait_for(response(scope, receive, send), timeout=5)
+
+    assert cancelled.is_set()
+    assert await store.get_messages(session_id, 42) == []
+    async with store._pool.acquire() as conn:
+        assert await conn.fetchval(
+            "SELECT status FROM cog_chat_turn WHERE session_id=$1 AND request_id=$2",
+            session_id, request.request_id,
+        ) == "FAILED"
+    # 新请求能立即获租约，不必等待旧RUNNING轮次过期。
+    next_claim = await store.begin_turn(session_id, "request-after-disconnect", "a" * 64, 42)
+    assert next_claim.status == "CLAIMED"
+    await store.fail_turn(session_id, "request-after-disconnect", next_claim.owner_token)
+
+
+@pytest.mark.asyncio
+async def test_history_restores_completed_turn_fallback_without_cross_user_access(store):
+    session_id = await _session(store)
+    claim = await store.begin_turn(session_id, "request-fallback", "a" * 64, 42)
+    await store.add_message(
+        session_id,
+        "user",
+        "只读问题",
+        request_id="request-fallback",
+        owner_token=claim.owner_token,
+        user_id=42,
+    )
+    await store.complete_turn(
+        session_id,
+        "request-fallback",
+        claim.owner_token,
+        {
+            "schemaVersion": 1,
+            "response": {
+                "isTemplateFallback": True,
+                "fallbackReason": "llm_unavailable",
+            },
+        },
+        "证据摘要",
+        steps=[{"stepIndex": 1}],
+        view_spec={"type": "KLINE"},
+        user_id=42,
+    )
+    messages = await store.get_messages(session_id, 42)
+    user = next(item for item in messages if item["role"] == "user")
+    assistant = next(item for item in messages if item["role"] == "assistant")
+    assert user["is_template_fallback"] is None
+    assert user["fallback_reason"] is None
+    assert assistant["is_template_fallback"] is True
+    assert assistant["fallback_reason"] == "llm_unavailable"
+    assert assistant["steps"] == [{"stepIndex": 1}]
+    assert assistant["view_spec"] == {"type": "KLINE"}
+    assert await store.get_messages(session_id, 43) == []
+    # 同时占用多个池连接，保证新旧连接均遵循同一编解码契约。
+    async with store._pool.acquire() as first, store._pool.acquire() as second:
+        for conn in (first, second):
+            assert await conn.fetchval("SELECT $1::jsonb", {"native": True}) == {"native": True}
+            assert (
+                await conn.fetchval(
+                    "SELECT jsonb_typeof(response) FROM cog_chat_turn WHERE session_id=$1",
+                    session_id,
+                )
+                == "object"
+            )
+            row = await conn.fetchrow(
+                "SELECT jsonb_typeof(steps) AS steps, jsonb_typeof(view_spec) AS view "
+                "FROM cog_chat_message WHERE session_id=$1 AND role='assistant'",
+                session_id,
+            )
+            assert dict(row) == {"steps": "array", "view": "object"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_double_encoded_history_migration_is_lossless_and_idempotent(store, wrapped):
+    session_id = await _session(store)
+    response = {
+        "schemaVersion": 1,
+        "response": {
+            "answer": "原始证据",
+            "isTemplateFallback": True,
+            "fallbackReason": "llm_unavailable",
+        },
+    }
+    claim = await store.begin_turn(session_id, "legacy-json", "b" * 64, 42)
+    await store.complete_turn(
+        session_id, "legacy-json", claim.owner_token, response, "原始证据", user_id=42
+    )
+    encoded = json.dumps(response)
+    if wrapped:
+        encoded = {"schemaVersion": 1, "response": encoded}
+    async with store._pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE cog_chat_turn SET response=$2::jsonb WHERE session_id=$1", session_id, encoded
+        )
+        await conn.execute(
+            "UPDATE cog_chat_message SET steps=$2::jsonb, view_spec=$3::jsonb WHERE session_id=$1",
+            session_id,
+            json.dumps([{"stepIndex": 1}]),
+            json.dumps({"type": "KLINE"}),
+        )
+    for _ in range(2):
+        await store._init_tables(store._pool)
+        replay = await store.begin_turn(session_id, "legacy-json", "b" * 64, 42)
+        assert replay.status == "COMPLETED"
+        assert replay.response == response
+        messages = await store.get_messages(session_id, 42)
+        assert messages[0]["is_template_fallback"] is True
+        assert messages[0]["steps"] == [{"stepIndex": 1}]
+        assert messages[0]["view_spec"] == {"type": "KLINE"}
+
+
+@pytest.mark.asyncio
+async def test_invalid_legacy_json_rolls_back_normalization(store):
+    session_id = await _session(store)
+    response = {"schemaVersion": 1, "response": {"answer": "保留原始证据"}}
+    claim = await store.begin_turn(session_id, "invalid-json", "c" * 64, 42)
+    await store.complete_turn(
+        session_id,
+        "invalid-json",
+        claim.owner_token,
+        response,
+        "保留原始证据",
+        user_id=42,
+    )
+    async with store._pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE cog_chat_turn SET response=$2::jsonb WHERE session_id=$1",
+            session_id,
+            json.dumps(response),
+        )
+        await conn.execute(
+            "UPDATE cog_chat_message SET steps=$2::jsonb WHERE session_id=$1",
+            session_id,
+            "invalid-json",
+        )
+    with pytest.raises(asyncpg.InvalidTextRepresentationError):
+        await store._init_tables(store._pool)
+    async with store._pool.acquire() as conn:
+        assert await conn.fetchval(
+            "SELECT response FROM cog_chat_turn WHERE session_id=$1",
+            session_id,
+        ) == json.dumps(response)
+        assert (
+            await conn.fetchval(
+                "SELECT steps FROM cog_chat_message WHERE session_id=$1",
+                session_id,
+            )
+            == "invalid-json"
+        )
 
 
 @pytest.mark.asyncio
@@ -127,7 +338,13 @@ async def test_legacy_message_and_step_schema_migrates_without_data_loss():
     message_id = f"message-{suffix}"
     try:
         async with pool.acquire() as conn, conn.transaction():
-            for table in ("cog_chat_step", "cog_chat_message", "cog_chat_turn", "cog_chat_session"):
+            for table in (
+                "cog_chat_step_orphan_archive",
+                "cog_chat_step",
+                "cog_chat_message",
+                "cog_chat_turn",
+                "cog_chat_session",
+            ):
                 await conn.execute(f"DROP TABLE IF EXISTS {table}")
             await conn.execute(
                 """
@@ -189,6 +406,10 @@ async def test_legacy_message_and_step_schema_migrates_without_data_loss():
         await ChatSessionStore._init_tables(pool)
         await ChatSessionStore._init_indexes(pool)
 
+        # 重启时再次迁移不能重复追加 steps，也不能删除兼容审计用的旧表。
+        await ChatSessionStore._init_tables(pool)
+        await ChatSessionStore._init_indexes(pool)
+
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT role, content, steps FROM cog_chat_message WHERE message_id = $1",
@@ -196,13 +417,27 @@ async def test_legacy_message_and_step_schema_migrates_without_data_loss():
             )
             assert row["role"] == "assistant"
             assert row["content"] == "legacy answer"
+            assert len(row["steps"]) == 1
             assert row["steps"][0]["stepIndex"] == 1
             assert row["steps"][0]["actionName"] == "query_kline"
             assert row["steps"][0]["actionInput"] == {"limit": 1}
-            assert await conn.fetchval("SELECT to_regclass('cog_chat_step')") is None
+            assert await conn.fetchval("SELECT to_regclass('cog_chat_step')") is not None
+            legacy = await conn.fetchrow(
+                "SELECT action_input, observation, duration_ms FROM cog_chat_step WHERE message_id = $1",
+                message_id,
+            )
+            assert legacy["action_input"] == '{"limit": 1}'
+            assert legacy["observation"] == "one row"
+            assert legacy["duration_ms"] == 12
     finally:
         async with pool.acquire() as conn:
-            for table in ("cog_chat_message", "cog_chat_turn", "cog_chat_session"):
+            for table in (
+                "cog_chat_step_orphan_archive",
+                "cog_chat_step",
+                "cog_chat_message",
+                "cog_chat_turn",
+                "cog_chat_session",
+            ):
                 await conn.execute(f"DROP TABLE IF EXISTS {table}")
         await pool.close()
 

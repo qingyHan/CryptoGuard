@@ -1,3 +1,9 @@
+import { parseDateTime } from './datetime'
+
+/** @typedef {{symbol: string, price: number, change24h: number|null, timestamp: unknown}} NormalizedPrice */
+/** @typedef {{items: Array<Record<string, unknown>>, previousPrices: Record<string, number>, updated: boolean, payload?: NormalizedPrice|null}} PriceMergeResult */
+
+/** @param {unknown} rawSymbol @returns {string} */
 function normalizeRealtimeSymbol(rawSymbol) {
   if (!rawSymbol) {
     return ''
@@ -10,6 +16,7 @@ function normalizeRealtimeSymbol(rawSymbol) {
     .replace(/\s+/g, '')
 }
 
+/** @param {unknown} value @returns {number|null} */
 function toNumericPrice(value) {
   if (value === null || value === undefined) {
     return null
@@ -41,6 +48,7 @@ function toNumericPrice(value) {
   return null
 }
 
+/** @param {Record<string, unknown>|null|undefined} payload @returns {NormalizedPrice|null} */
 export function normalizeRealtimePricePayload(payload) {
   const symbol = normalizeRealtimeSymbol(payload?.symbol || payload?.stdSymbol)
   const price = toNumericPrice(payload?.lastPrice ?? payload?.price ?? payload?.fusedPrice)
@@ -48,7 +56,7 @@ export function normalizeRealtimePricePayload(payload) {
     return null
   }
 
-  const change24h = toNumericPrice(payload?.change24h ?? payload?.changePercent)
+  const change24h = toNumericPrice(payload?.change24h)
   return {
     symbol,
     price,
@@ -57,6 +65,7 @@ export function normalizeRealtimePricePayload(payload) {
   }
 }
 
+/** @param {Array<Record<string, unknown>>} items @param {Record<string, unknown>|null|undefined} payload @param {Record<string, number>} [previousPrices={}] @returns {PriceMergeResult} */
 export function mergeRealtimePriceUpdate(items, payload, previousPrices = {}) {
   const normalizedPayload = normalizeRealtimePricePayload(payload)
   if (!normalizedPayload) {
@@ -75,6 +84,10 @@ export function mergeRealtimePriceUpdate(items, payload, previousPrices = {}) {
     if (symbol !== normalizedPayload.symbol) {
       return item
     }
+
+    const currentTime = parseDateTime(item.timestamp)?.getTime() ?? 0
+    const incomingTime = parseDateTime(normalizedPayload.timestamp)?.getTime() ?? 0
+    if (currentTime > incomingTime) return item
 
     updated = true
     const existingPrice = toNumericPrice(item?.lastPrice ?? item?.price) ?? 0
@@ -109,6 +122,7 @@ export function mergeRealtimePriceUpdate(items, payload, previousPrices = {}) {
   }
 }
 
+/** @param {Array<Record<string, unknown>>} items @returns {Array<Record<string, unknown>>} */
 export function clearPriceFlashFlags(items) {
   return items.map((item) => ({
     ...item,

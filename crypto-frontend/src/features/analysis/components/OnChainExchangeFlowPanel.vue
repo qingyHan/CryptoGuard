@@ -45,7 +45,7 @@
       </div>
     </div>
 
-    <el-table v-if="flowRows.length > 0" :data="flowRows" height="220">
+    <el-table :scrollbar-tabindex="0" v-if="flowRows.length > 0" :data="flowRows" height="220">
       <el-table-column prop="window_start" label="窗口" min-width="150">
         <template #default="{ row }">{{
           formatTime(row.window_start || row.windowStart)
@@ -91,7 +91,9 @@ const props = defineProps({
 const summary = computed(() => props.flow?.summary || {})
 const labelCoverage = computed(() => props.flow?.labelCoverage || {})
 const evidenceScore = computed(() => props.flow?.evidenceScore || {})
-const flowRows = computed(() => (props.flow?.items || []).slice(0, 12))
+const flowRows = computed(() =>
+  (Array.isArray(props.flow?.items) ? props.flow.items : []).slice(0, 12)
+)
 const statusText = computed(() => summary.value.status || props.flow?.status || 'NO_DATA')
 const signalText = computed(() =>
   normalizeSignal(summary.value.latest_signal || summary.value.latestSignal)

@@ -104,6 +104,19 @@ public class PaperTradingPersistenceService {
 
     public PaperTradingEngine loadEngine(String accountId) {
         PaperTradingPosition position = selectAccessiblePosition(accountId);
+        return restoreEngine(position);
+    }
+
+    /**
+     * 在持有数据库行锁的情况下加载账户。调用方必须在应用下一根 K 线的事务内调用；
+     * 仅在读取期间加锁仍会允许两个请求线程互相覆盖状态。
+     */
+    public PaperTradingEngine loadEngineForUpdate(String accountId) {
+        PaperTradingPosition position = selectAccessiblePositionForUpdate(accountId);
+        return restoreEngine(position);
+    }
+
+    private PaperTradingEngine restoreEngine(PaperTradingPosition position) {
         if (position == null) {
             throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
         }
@@ -180,19 +193,27 @@ public class PaperTradingPersistenceService {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId).last("LIMIT 1");
         PaperTradingPosition position = positionMapper.selectOne(wrapper);
-        if (position == null) {
-            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+        return restoreEngine(position);
+    }
+
+    /** 系统调度器使用的 {@link #loadEngineForUpdate(String)} 变体。 */
+    public PaperTradingEngine loadEngineSystemForUpdate(String accountId) {
+        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(PaperTradingPosition::getAccountId, accountId).last("LIMIT 1 FOR UPDATE");
+        PaperTradingPosition position = positionMapper.selectOne(wrapper);
+        return restoreEngine(position);
+    }
+
+    private PaperTradingPosition selectAccessiblePositionForUpdate(String accountId) {
+        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(PaperTradingPosition::getAccountId, accountId)
+                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault());
+        if (!CurrentUserContext.isAdmin()) {
+            Long userId = CurrentUserContext.userIdOrNull();
+            wrapper.and(qw -> qw.isNull(PaperTradingPosition::getUserId).or().eq(PaperTradingPosition::getUserId, userId));
         }
-        try {
-            BacktestParams params = objectMapper.readValue(position.getParamsJson(), BacktestParams.class);
-            BacktestTradingEngine.State state = objectMapper.readValue(
-                    position.getEngineStateJson(), BacktestTradingEngine.State.class);
-            return PaperTradingEngine.restore(position.getAccountId(), position.getSymbol(),
-                    position.getStrategyType(), params, state);
-        } catch (Exception ex) {
-            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
-                    "paper trading account state is invalid", ex);
-        }
+        wrapper.last("LIMIT 1 FOR UPDATE");
+        return positionMapper.selectOne(wrapper);
     }
 
     private PaperTradingSnapshot toSnapshot(PaperTradingPosition position) {

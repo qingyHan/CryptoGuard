@@ -49,21 +49,39 @@ import java.util.Map;
 @Service
 public class AlertServiceImpl implements AlertService {
 
+    private static final int MAX_BATCH_IDS = 500;
+
     private static final String JSON_TYPE_HANDLER_MAPPING =
             "typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler";
 
     private final AlertRecordMapper alertRecordMapper;
     private final AlertBriefService alertBriefService;
     private final AlertCaseIndexService alertCaseIndexService;
+    private final com.crypto.api.repository.AlertIngestionReceiptMapper receiptMapper;
+    private final com.crypto.api.service.AlertNotificationRoutingService notificationRoutingService;
 
     @Value("${crypto.alert.dedup-suppression-minutes:5}")
     private int dedupSuppressionMinutes = 5;
 
+    @Value("${crypto.alert.system-tenant-id:1}")
+    private long systemTenantId = 1L;
+
+    @jakarta.annotation.PostConstruct
+    void validateSystemTenant() {
+        if (systemTenantId <= 0) {
+            throw new IllegalArgumentException("crypto.alert.system-tenant-id 必须为正整数");
+        }
+    }
+
     public AlertServiceImpl(AlertRecordMapper alertRecordMapper, AlertBriefService alertBriefService,
-            AlertCaseIndexService alertCaseIndexService) {
+            AlertCaseIndexService alertCaseIndexService,
+            com.crypto.api.repository.AlertIngestionReceiptMapper receiptMapper,
+            com.crypto.api.service.AlertNotificationRoutingService notificationRoutingService) {
         this.alertRecordMapper = alertRecordMapper;
         this.alertBriefService = alertBriefService;
         this.alertCaseIndexService = alertCaseIndexService;
+        this.receiptMapper = receiptMapper;
+        this.notificationRoutingService = notificationRoutingService;
     }
 
     /**
@@ -183,6 +201,18 @@ public class AlertServiceImpl implements AlertService {
         return alert;
     }
 
+    @Override
+    public AlertRecord getAlertByExternalId(String alertId) {
+        if (alertId == null || alertId.isBlank()) {
+            return null;
+        }
+        AlertRecordPO po = alertRecordMapper.selectByAlertId(alertId.trim());
+        if (po == null || !isAuthorized(po.toDTO())) {
+            return null;
+        }
+        return po.toDTO();
+    }
+
     /**
      * 标记预警为已读
      * <p>
@@ -224,6 +254,9 @@ public class AlertServiceImpl implements AlertService {
     public int batchMarkAsRead(List<Long> ids) {
         if (ids == null || ids.isEmpty()) {
             return 0;
+        }
+        if (ids.size() > MAX_BATCH_IDS) {
+            throw new IllegalArgumentException("too many alert ids");
         }
 
         LambdaUpdateWrapper<AlertRecordPO> updateWrapper = new LambdaUpdateWrapper<>();
@@ -272,6 +305,9 @@ public class AlertServiceImpl implements AlertService {
         if (ids == null || ids.isEmpty()) {
             return 0;
         }
+        if (ids.size() > MAX_BATCH_IDS) {
+            throw new IllegalArgumentException("too many alert ids");
+        }
 
         LambdaQueryWrapper<AlertRecordPO> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.in(AlertRecordPO::getId, ids);
@@ -300,7 +336,8 @@ public class AlertServiceImpl implements AlertService {
         LocalDateTime safeStart = startTime != null ? startTime : DateTimeUtil.nowUtc().minusHours(24);
         LocalDateTime safeEnd = endTime != null ? endTime : DateTimeUtil.nowUtc();
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        Map<String, Object> result = alertRecordMapper.getAlertStatistics(safeStart, safeEnd, tenantId);
+        Long userId = CurrentUserContext.isAdmin() ? null : CurrentUserContext.userIdOrNull();
+        Map<String, Object> result = alertRecordMapper.getAlertStatistics(safeStart, safeEnd, tenantId, userId);
         return result != null ? result : Map.of(
                 "total_count", 0,
                 "unread_count", 0,
@@ -316,7 +353,8 @@ public class AlertServiceImpl implements AlertService {
         LocalDateTime safeStart = startTime != null ? startTime : DateTimeUtil.nowUtc().minusHours(24);
         LocalDateTime safeEnd = endTime != null ? endTime : DateTimeUtil.nowUtc();
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        List<Map<String, Object>> result = alertRecordMapper.countByType(safeStart, safeEnd, tenantId);
+        Long userId = CurrentUserContext.isAdmin() ? null : CurrentUserContext.userIdOrNull();
+        List<Map<String, Object>> result = alertRecordMapper.countByType(safeStart, safeEnd, tenantId, userId);
         return result != null ? result : List.of();
     }
 
@@ -325,7 +363,8 @@ public class AlertServiceImpl implements AlertService {
         LocalDateTime safeStart = startTime != null ? startTime : DateTimeUtil.nowUtc().minusHours(24);
         LocalDateTime safeEnd = endTime != null ? endTime : DateTimeUtil.nowUtc();
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        List<Map<String, Object>> result = alertRecordMapper.countBySeverity(safeStart, safeEnd, tenantId);
+        Long userId = CurrentUserContext.isAdmin() ? null : CurrentUserContext.userIdOrNull();
+        List<Map<String, Object>> result = alertRecordMapper.countBySeverity(safeStart, safeEnd, tenantId, userId);
         return result != null ? result : List.of();
     }
 
@@ -403,8 +442,8 @@ public class AlertServiceImpl implements AlertService {
             if (item.isEmpty()) {
                 continue;
             }
-            double rowSpreadPct = toDouble(item.get("spread_pct"));
-            if (rowSpreadPct < safeMinSpreadPct) {
+            Double rowSpreadPct = toDouble(item.get("spread_pct"));
+            if (rowSpreadPct == null || rowSpreadPct < safeMinSpreadPct) {
                 continue;
             }
             if (!safeExchange.isBlank()) {
@@ -439,7 +478,7 @@ public class AlertServiceImpl implements AlertService {
      * @return 操作是否成功
      */
     @Override
-    @Transactional
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public boolean saveAlert(AlertRecord alertRecord) {
         AlertIngestionResult result = ingestAlert(alertRecord);
         return result.status() == AlertIngestionResult.Status.CREATED
@@ -447,7 +486,7 @@ public class AlertServiceImpl implements AlertService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public AlertIngestionResult ingestAlert(AlertRecord alertRecord) {
         if (alertRecord == null) {
             return AlertIngestionResult.invalid();
@@ -455,14 +494,34 @@ public class AlertServiceImpl implements AlertService {
 
         LocalDateTime now = DateTimeUtil.nowUtc();
         normalizeIncomingAlert(alertRecord, now);
+        String eventKey = sha256(alertRecord.getTenantId() + "|" + alertRecord.getUserId()
+                + "|" + alertRecord.getSourceExchange() + "|" + alertRecord.getAlertId());
+        if (receiptMapper.claim(eventKey) == 0) {
+            Long existingId = receiptMapper.findAlertId(eventKey);
+            AlertRecordPO existing = existingId == null ? null : alertRecordMapper.selectById(existingId);
+            // 历史告警清理后仍保留身份凭据，重放不能重新创建已经处理过的事件。
+            return existing == null ? AlertIngestionResult.deduped(alertRecord)
+                    : AlertIngestionResult.deduped(existing.toDTO());
+        }
+        AlertIngestionResult result = persistIncomingAlert(alertRecord, now);
+        if (!result.persisted() || alertRecord.getId() == null) {
+            throw new IllegalStateException("告警写入未产生持久化标识");
+        }
+        receiptMapper.complete(eventKey, alertRecord.getId());
+        if (result.shouldNotify()) {
+            notificationRoutingService.enqueueAlert(alertRecord);
+        }
+        return result;
+    }
+
+    private AlertIngestionResult persistIncomingAlert(AlertRecord alertRecord, LocalDateTime now) {
         AlertRecordPO active = findActiveAlert(alertRecord);
         if (active != null) {
-            boolean escalated = isSeverityEscalated(alertRecord.getSeverity(), active.getSeverity());
-            mergeIntoActiveAlert(active, alertRecord, escalated, now);
-            copyPersistedFields(active, alertRecord);
+            ActiveAlertMerge merge = mergeIntoActiveAlert(active, alertRecord, now);
+            copyPersistedFields(merge.record(), alertRecord);
             log.debug("预警已收敛到活跃事件：fingerprint={}，dedupCount={}，escalated={}",
-                    active.getFingerprint(), alertRecord.getDedupCount(), escalated);
-            return escalated
+                    merge.record().getFingerprint(), alertRecord.getDedupCount(), merge.escalated());
+            return merge.escalated()
                     ? AlertIngestionResult.escalated(alertRecord)
                     : AlertIngestionResult.deduped(alertRecord);
         }
@@ -479,8 +538,18 @@ public class AlertServiceImpl implements AlertService {
             }
             return AlertIngestionResult.invalid();
         } catch (DuplicateKeyException ex) {
-            log.debug("重复预警已忽略：alertId={}", alertRecord.getAlertId());
-            return AlertIngestionResult.deduped(alertRecord);
+            // 活跃 fingerprint 唯一键消除 API 副本间的先查后插竞态；
+            // 重新读取胜出记录并合并本次事件，避免并发摄取时丢失去重计数。
+            AlertRecordPO winner = findActiveAlert(alertRecord);
+            if (winner != null) {
+                ActiveAlertMerge merge = mergeIntoActiveAlert(winner, alertRecord, now);
+                copyPersistedFields(merge.record(), alertRecord);
+                return merge.escalated()
+                        ? AlertIngestionResult.escalated(alertRecord)
+                        : AlertIngestionResult.deduped(alertRecord);
+            }
+            throw new IllegalStateException(
+                    "active alert unique-key conflict without a readable winner");
         }
     }
 
@@ -529,14 +598,27 @@ public class AlertServiceImpl implements AlertService {
     }
 
     private void normalizeIncomingAlert(AlertRecord alertRecord, LocalDateTime now) {
+        if (alertRecord.getSymbol() == null || alertRecord.getSymbol().isBlank()
+                || alertRecord.getAlertType() == null || alertRecord.getSeverity() == null) {
+            throw new IllegalArgumentException("告警必须声明交易对、类型和严重程度");
+        }
         if (alertRecord.getAlertId() == null || alertRecord.getAlertId().isBlank()) {
             alertRecord.setAlertId(AlertRecord.generateAlertId());
         }
         if (alertRecord.getTenantId() == null) {
-            alertRecord.setTenantId(1L);
+            if (alertRecord.getUserId() != null || alertRecord.getStrategyId() != null) {
+                throw new IllegalArgumentException("用户或策略告警必须由生产者声明租户，禁止自动归属");
+            }
+            // 公共市场流水线由部署绑定到一个运营工作区，不隐式分发到其他租户。
+            alertRecord.setTenantId(systemTenantId);
+        }
+        if (alertRecord.getTenantId() <= 0 || (alertRecord.getUserId() != null && alertRecord.getUserId() <= 0)) {
+            throw new IllegalArgumentException("告警租户和用户标识必须为正整数");
         }
         if (alertRecord.getSourceExchange() == null || alertRecord.getSourceExchange().isBlank()) {
-            alertRecord.setSourceExchange("okx");
+            alertRecord.setSourceExchange("unknown");
+        } else {
+            alertRecord.setSourceExchange(alertRecord.getSourceExchange().trim().toLowerCase(java.util.Locale.ROOT));
         }
         if (alertRecord.getTriggerTime() == null) {
             alertRecord.setTriggerTime(now);
@@ -591,46 +673,78 @@ public class AlertServiceImpl implements AlertService {
         return alertRecordMapper.selectOne(wrapper);
     }
 
-    private void mergeIntoActiveAlert(AlertRecordPO active, AlertRecord incoming, boolean escalated, LocalDateTime now) {
-        int dedupCount = Math.max(1, active.getDedupCount() == null ? 1 : active.getDedupCount()) + 1;
-        AlertSeverity nextSeverity = escalated ? incoming.getSeverity() : active.getSeverity();
-        AlertLifecycleStatus nextLifecycle = active.getLifecycleStatus() == AlertLifecycleStatus.RESOLVED
-                ? AlertLifecycleStatus.RESOLVED : AlertLifecycleStatus.OPEN;
-        LocalDateTime latestSeenAt = incoming.getTriggerTime() == null ? now : incoming.getTriggerTime();
-        Map<String, Object> mergedMetadata = mergeAlertMetadata(active.toDTO(), incoming, dedupCount);
+    private ActiveAlertMerge mergeIntoActiveAlert(
+            AlertRecordPO initial,
+            AlertRecord incoming,
+            LocalDateTime now) {
+        AlertRecordPO active = initial;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            Integer expectedCount = active.getDedupCount();
+            int dedupCount = Math.max(1, expectedCount == null ? 1 : expectedCount) + 1;
+            boolean escalated = isSeverityEscalated(incoming.getSeverity(), active.getSeverity());
+            AlertSeverity nextSeverity = escalated ? incoming.getSeverity() : active.getSeverity();
+            LocalDateTime incomingSeenAt = incoming.getTriggerTime() == null ? now : incoming.getTriggerTime();
+            LocalDateTime latestSeenAt = active.getLastSeenAt() == null
+                    ? incomingSeenAt
+                    : active.getLastSeenAt().isAfter(incomingSeenAt)
+                    ? active.getLastSeenAt()
+                    : incomingSeenAt;
+            Map<String, Object> mergedMetadata = mergeAlertMetadata(active.toDTO(), incoming, dedupCount);
 
-        LambdaUpdateWrapper<AlertRecordPO> updateWrapper = new LambdaUpdateWrapper<>();
-        updateWrapper.eq(AlertRecordPO::getId, active.getId())
-                .set(AlertRecordPO::getAlertType, incoming.getAlertType())
-                .set(AlertRecordPO::getSeverity, nextSeverity)
-                .set(AlertRecordPO::getTriggerTime, latestSeenAt)
-                .set(AlertRecordPO::getCurrentPrice, incoming.getCurrentPrice())
-                .set(AlertRecordPO::getChangePercent, incoming.getChangePercent())
-                .set(AlertRecordPO::getMessage, incoming.getMessage())
-                .set(AlertRecordPO::getMetadata, mergedMetadata, JSON_TYPE_HANDLER_MAPPING)
-                .set(AlertRecordPO::getDqScore, incoming.getDqScore())
-                .set(AlertRecordPO::getLifecycleStatus, nextLifecycle)
-                .set(AlertRecordPO::getDedupCount, dedupCount)
-                .set(AlertRecordPO::getLastSeenAt, latestSeenAt)
-                .set(AlertRecordPO::getSuppressedUntil, now.plusMinutes(Math.max(1, dedupSuppressionMinutes)))
-                .set(AlertRecordPO::getRoutingChannel, escalated ? resolveRoutingChannel(nextSeverity) : "suppressed")
-                .set(AlertRecordPO::getUpdatedAt, now);
-        alertRecordMapper.update(null, updateWrapper);
+            LambdaUpdateWrapper<AlertRecordPO> updateWrapper = new LambdaUpdateWrapper<>();
+            updateWrapper.eq(AlertRecordPO::getId, active.getId())
+                    .in(AlertRecordPO::getLifecycleStatus,
+                            AlertLifecycleStatus.OPEN, AlertLifecycleStatus.ACKED)
+                    .set(AlertRecordPO::getAlertType, incoming.getAlertType())
+                    .set(AlertRecordPO::getSeverity, nextSeverity)
+                    .set(AlertRecordPO::getTriggerTime, latestSeenAt)
+                    .set(AlertRecordPO::getCurrentPrice, incoming.getCurrentPrice())
+                    .set(AlertRecordPO::getChangePercent, incoming.getChangePercent())
+                    .set(AlertRecordPO::getMessage, incoming.getMessage())
+                    .set(AlertRecordPO::getMetadata, mergedMetadata, JSON_TYPE_HANDLER_MAPPING)
+                    .set(AlertRecordPO::getDqScore, incoming.getDqScore())
+                    .set(AlertRecordPO::getLifecycleStatus, AlertLifecycleStatus.OPEN)
+                    .set(AlertRecordPO::getDedupCount, dedupCount)
+                    .set(AlertRecordPO::getLastSeenAt, latestSeenAt)
+                    .set(AlertRecordPO::getSuppressedUntil,
+                            now.plusMinutes(Math.max(1, dedupSuppressionMinutes)))
+                    .set(AlertRecordPO::getRoutingChannel,
+                            escalated ? resolveRoutingChannel(nextSeverity) : "suppressed")
+                    .set(AlertRecordPO::getUpdatedAt, now);
+            if (expectedCount == null) {
+                updateWrapper.isNull(AlertRecordPO::getDedupCount);
+            } else {
+                updateWrapper.eq(AlertRecordPO::getDedupCount, expectedCount);
+            }
+            if (alertRecordMapper.update(null, updateWrapper) == 1) {
+                active.setAlertType(incoming.getAlertType());
+                active.setSeverity(nextSeverity);
+                active.setTriggerTime(latestSeenAt);
+                active.setCurrentPrice(incoming.getCurrentPrice());
+                active.setChangePercent(incoming.getChangePercent());
+                active.setMessage(incoming.getMessage());
+                active.setMetadata(mergedMetadata);
+                active.setDqScore(incoming.getDqScore());
+                active.setLifecycleStatus(AlertLifecycleStatus.OPEN);
+                active.setDedupCount(dedupCount);
+                active.setLastSeenAt(latestSeenAt);
+                active.setSuppressedUntil(now.plusMinutes(Math.max(1, dedupSuppressionMinutes)));
+                active.setRoutingChannel(escalated ? resolveRoutingChannel(nextSeverity) : "suppressed");
+                active.setUpdatedAt(now);
+                return new ActiveAlertMerge(active, escalated);
+            }
+            AlertRecordPO refreshed = alertRecordMapper.selectById(active.getId());
+            if (refreshed == null
+                    || (refreshed.getLifecycleStatus() != AlertLifecycleStatus.OPEN
+                    && refreshed.getLifecycleStatus() != AlertLifecycleStatus.ACKED)) {
+                throw new IllegalStateException("active alert changed lifecycle during deduplication");
+            }
+            active = refreshed;
+        }
+        throw new IllegalStateException("active alert deduplication exceeded optimistic retry limit");
+    }
 
-        active.setAlertType(incoming.getAlertType());
-        active.setSeverity(nextSeverity);
-        active.setTriggerTime(latestSeenAt);
-        active.setCurrentPrice(incoming.getCurrentPrice());
-        active.setChangePercent(incoming.getChangePercent());
-        active.setMessage(incoming.getMessage());
-        active.setMetadata(mergedMetadata);
-        active.setDqScore(incoming.getDqScore());
-        active.setLifecycleStatus(nextLifecycle);
-        active.setDedupCount(dedupCount);
-        active.setLastSeenAt(latestSeenAt);
-        active.setSuppressedUntil(now.plusMinutes(Math.max(1, dedupSuppressionMinutes)));
-        active.setRoutingChannel(escalated ? resolveRoutingChannel(nextSeverity) : "suppressed");
-        active.setUpdatedAt(now);
+    private record ActiveAlertMerge(AlertRecordPO record, boolean escalated) {
     }
 
     private Map<String, Object> mergeAlertMetadata(AlertRecord active, AlertRecord incoming, int dedupCount) {
@@ -651,6 +765,7 @@ public class AlertServiceImpl implements AlertService {
     private void copyPersistedFields(AlertRecordPO persisted, AlertRecord incoming) {
         incoming.setId(persisted.getId());
         incoming.setAlertId(persisted.getAlertId());
+        incoming.setSeverity(persisted.getSeverity());
         incoming.setLifecycleStatus(persisted.getLifecycleStatus());
         incoming.setFingerprint(persisted.getFingerprint());
         incoming.setDedupCount(persisted.getDedupCount());
@@ -742,8 +857,11 @@ public class AlertServiceImpl implements AlertService {
     @Override
     @Transactional
     public int deleteExpiredAlerts(int days) {
+        if (!CurrentUserContext.isAdmin() && !CurrentUserContext.isOps()) {
+            throw com.crypto.api.exception.BusinessException.forbidden("清理过期预警");
+        }
         int keepDays = days <= 0 ? 30 : days;
-        int count = alertRecordMapper.deleteExpiredAlerts(keepDays);
+        int count = alertRecordMapper.deleteExpiredAlerts(keepDays, CurrentUserContext.tenantIdOrDefault());
 
         log.info("清理过期预警：删除{}条（保留{}天）", count, keepDays);
         return count;
@@ -797,16 +915,12 @@ public class AlertServiceImpl implements AlertService {
         BigDecimal highPrice = toBigDecimal(metadata.get("maxPrice"));
 
         // 净价差成本分解：ArbitrageAnalysisFunction 输出 netSpreadPct/grossSpreadPct/
-        // roundTripCost/buyLegFee/sellLegFee（小数比例）。changePercent 兜底=净价差%（无 metadata 的旧行）。
-        double netSpreadPct = toDouble(metadata.get("netSpreadPct"));
-        if (netSpreadPct <= 0.0d && alertRecord.getChangePercent() != null) {
-            netSpreadPct = alertRecord.getChangePercent().doubleValue();
+        // net/gross 已是百分数，成本字段为小数比例；仅缺失净值时使用旧行 changePercent。
+        Double netSpreadPct = toDouble(metadata.get("netSpreadPct"));
+        if (netSpreadPct == null) {
+            netSpreadPct = toDouble(alertRecord.getChangePercent());
         }
-        double grossSpreadPct = toDouble(metadata.get("grossSpreadPct"));
-        double roundTripCostPct = toDouble(metadata.get("roundTripCost")) * 100.0;
-        double buyLegFeePct = toDouble(metadata.get("buyLegFee")) * 100.0;
-        double sellLegFeePct = toDouble(metadata.get("sellLegFee")) * 100.0;
-        double slippageBufferPct = toDouble(metadata.get("slippageBuffer")) * 100.0;
+        Double grossSpreadPct = toDouble(metadata.get("grossSpreadPct"));
 
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("symbol", alertRecord.getSymbol());
@@ -816,11 +930,11 @@ public class AlertServiceImpl implements AlertService {
         item.put("spread", toBigDecimal(metadata.get("spread")));
         // 成本瀑布分解（前端机会卡片：毛价差 − 往返成本 = 净价差）
         item.put("net_spread_pct", netSpreadPct);
-        item.put("gross_spread_pct", grossSpreadPct > 0.0d ? grossSpreadPct : null);
-        item.put("round_trip_cost_pct", roundTripCostPct > 0.0d ? roundTripCostPct : null);
-        item.put("buy_leg_fee_pct", buyLegFeePct > 0.0d ? buyLegFeePct : null);
-        item.put("sell_leg_fee_pct", sellLegFeePct > 0.0d ? sellLegFeePct : null);
-        item.put("slippage_buffer_pct", slippageBufferPct > 0.0d ? slippageBufferPct : null);
+        item.put("gross_spread_pct", grossSpreadPct);
+        item.put("round_trip_cost_pct", ratioToPercent(metadata.get("roundTripCost")));
+        item.put("buy_leg_fee_pct", ratioToPercent(metadata.get("buyLegFee")));
+        item.put("sell_leg_fee_pct", ratioToPercent(metadata.get("sellLegFee")));
+        item.put("slippage_buffer_pct", ratioToPercent(metadata.get("slippageBuffer")));
         item.put("confidence", metadata.containsKey("confidence") ? toDouble(metadata.get("confidence")) : null);
         item.put("duration_ms", toNullableLong(metadata.get("durationMs")));
         item.put("high_exchange", highExchange);
@@ -840,18 +954,19 @@ public class AlertServiceImpl implements AlertService {
         return value == null ? "" : String.valueOf(value).trim();
     }
 
-    private double toDouble(Object value) {
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        if (value == null) {
-            return 0.0d;
-        }
+    private Double toDouble(Object value) {
+        if (!(value instanceof Number) && !(value instanceof String)) return null;
         try {
-            return Double.parseDouble(String.valueOf(value));
+            double number = Double.parseDouble(String.valueOf(value));
+            return Double.isFinite(number) ? number : null;
         } catch (Exception ex) {
-            return 0.0d;
+            return null;
         }
+    }
+
+    private Double ratioToPercent(Object value) {
+        Double number = toDouble(value);
+        return number == null ? null : toDouble(number * 100.0);
     }
 
     private Long toNullableLong(Object value) {
@@ -907,8 +1022,8 @@ public class AlertServiceImpl implements AlertService {
             return true;
         }
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null && alertRecord.getTenantId() != null
-                && !tenantId.equals(alertRecord.getTenantId())) {
+        if (tenantId == null || alertRecord.getTenantId() == null
+                || !tenantId.equals(alertRecord.getTenantId())) {
             return false;
         }
         Long userId = CurrentUserContext.userIdOrNull();

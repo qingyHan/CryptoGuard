@@ -31,6 +31,12 @@ public interface AlertService {
     AlertRecord getAlertById(Long id);
 
     /**
+     * 按外部告警标识查询当前认证主体可见的告警。
+     * 外部标识不能绕过租户和用户授权边界。
+     */
+    AlertRecord getAlertByExternalId(String alertId);
+
+    /**
      * 标记预警为已读
      *
      * @param id 预警ID

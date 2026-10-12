@@ -57,7 +57,8 @@ public class AlertRecordPO implements Serializable {
     private Map<String, Object> metadata;
 
     public void setMetadata(Map<String, Object> metadata) {
-        this.metadata = (metadata == null) ? null : Map.copyOf(metadata);
+        this.metadata = metadata == null ? null
+                : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(metadata));
     }
 
     private Long strategyId;

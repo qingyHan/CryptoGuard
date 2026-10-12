@@ -56,5 +56,7 @@ class GetEventEvidenceTool(AbstractTool):
             "available": True,
             "event": alert,
             "source": "java-alert-facts",
-            "provenance": "OBSERVED",
+            # 告警记录是 Java 持久化的规则/模型产物，不是交易所原始观测；
+            # 证据契约必须保留这一语义边界。
+            "provenance": "DERIVED",
         }

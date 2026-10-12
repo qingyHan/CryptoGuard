@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.net.URI;
 
 /**
  * Binance WebSocket 端点管理器
@@ -51,7 +52,7 @@ public class BinanceEndpointManager {
     public List<String> buildEndpointCandidatesForSymbol(String symbol) {
         LinkedHashSet<String> endpoints = new LinkedHashSet<>();
         String preferred = preferredEndpointBySymbol.get(symbol);
-        if (preferred != null && !preferred.isBlank()) {
+        if (isAllowedSourceEndpoint(preferred)) {
             endpoints.add(preferred);
         }
         endpoints.addAll(buildEndpointCandidates());
@@ -323,19 +324,6 @@ public class BinanceEndpointManager {
 
     // ==================== 生命周期 ====================
 
-    /**
-     * 清除所有内部状态（在服务关闭时调用）
-     */
-    public void clearAll() {
-        preferredEndpointBySymbol.clear();
-        endpointPenaltyUntilBySymbol.clear();
-        endpointPenaltyUntilGlobal.clear();
-        reconnectFailuresBySymbol.clear();
-        nextRetryAtBySymbol.clear();
-        staleCyclesBySymbol.clear();
-        sourceSuppressedUntilByStdSymbol.clear();
-    }
-
     // ==================== 共享工具方法 ====================
 
     /**
@@ -372,7 +360,7 @@ public class BinanceEndpointManager {
     private List<String> buildEndpointCandidates() {
         Set<String> endpoints = new LinkedHashSet<>();
         String primary = binanceProperties.getBaseUrl();
-        if (primary == null || primary.isBlank()) {
+        if (!isAllowedSourceEndpoint(primary)) {
             primary = DEFAULT_BINANCE_WS_BASE_URL;
         }
         endpoints.add(primary.trim());
@@ -380,14 +368,31 @@ public class BinanceEndpointManager {
         List<String> fallbacks = binanceProperties.getFallbackBaseUrls();
         if (fallbacks != null) {
             for (String fallback : fallbacks) {
-                if (fallback != null && !fallback.isBlank()) {
+                if (isAllowedSourceEndpoint(fallback)) {
                     endpoints.add(fallback.trim());
                 }
             }
         }
         endpoints.add("wss://data-stream.binance.vision");
-        endpoints.add("wss://stream.binance.us:9443");
         return new ArrayList<>(endpoints);
+    }
+
+    private boolean isAllowedSourceEndpoint(String endpoint) {
+        if (endpoint == null || endpoint.isBlank()) {
+            return false;
+        }
+        try {
+            String host = URI.create(endpoint.trim()).getHost();
+            if (host != null && (host.equalsIgnoreCase("binance.us")
+                    || host.endsWith(".binance.us"))) {
+                log.warn("Ignoring Binance US endpoint in Binance source configuration: {}", endpoint);
+                return false;
+            }
+            return true;
+        } catch (IllegalArgumentException ex) {
+            log.warn("Ignoring malformed Binance endpoint: {}", endpoint);
+            return false;
+        }
     }
 
     private long computeBackoffMs(int failures) {

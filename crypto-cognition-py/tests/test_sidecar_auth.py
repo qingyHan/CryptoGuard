@@ -6,10 +6,22 @@ import hmac
 import importlib
 import json
 import time
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
 from crypto_cognition_sidecar.config import get_settings
+
+
+class _NonceStore:
+    def __init__(self) -> None:
+        self.keys: set[str] = set()
+
+    async def set(self, key: str, _value: str, **_kwargs) -> bool:
+        if key in self.keys:
+            return False
+        self.keys.add(key)
+        return True
 
 
 def _client(
@@ -235,3 +247,17 @@ def test_chat_rejects_principal_for_a_different_request_id(monkeypatch):
 
     assert response.status_code == 403
     assert response.json()["detail"] == "principal_request_mismatch"
+
+
+async def test_destructive_principal_nonce_is_scoped_to_target_path(monkeypatch):
+    from crypto_cognition_sidecar.api import security
+
+    store = _NonceStore()
+    monkeypatch.setattr(security, "_principal_nonce_store", store)
+    first = SimpleNamespace(url=SimpleNamespace(path="/api/cognition/agent/sessions/session-a"))
+    second = SimpleNamespace(url=SimpleNamespace(path="/api/cognition/agent/sessions/session-b"))
+
+    assert await security._consume_principal_nonce(first, "signed-principal") is True
+    assert await security._consume_principal_nonce(first, "signed-principal") is False
+    assert await security._consume_principal_nonce(second, "signed-principal") is True
+    assert len(store.keys) == 2

@@ -2,6 +2,7 @@ package com.crypto.api.repository;
 
 import com.crypto.common.entity.KlineData;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.zaxxer.hikari.HikariDataSource;
 
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -41,10 +44,12 @@ class ClickHouseRepositoryIntegrationTest {
 
     private ClickHouseRepository repository;
     private JdbcTemplate jdbcTemplate;
+    private HikariDataSource dataSource;
 
     @BeforeEach
     void setUp() {
         HikariDataSource ds = new HikariDataSource();
+        dataSource = ds;
         ds.setJdbcUrl(CLICKHOUSE.getJdbcUrl());
         ds.setDriverClassName("com.clickhouse.jdbc.ClickHouseDriver");
         ds.setUsername(CLICKHOUSE.getUsername());
@@ -75,6 +80,11 @@ class ClickHouseRepositoryIntegrationTest {
 
         // Clear data
         jdbcTemplate.execute("TRUNCATE TABLE IF EXISTS kline_data");
+    }
+
+    @AfterEach
+    void closeDataSource() {
+        if (dataSource != null) dataSource.close();
     }
 
     private void insertKline(String symbol, String interval,
@@ -277,5 +287,35 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals(2, result.size());
         assertEquals(0, result.get("BTC-USDT").getClose().compareTo(new BigDecimal("61800.00000000")));
         assertEquals(0, result.get("ETH-USDT").getClose().compareTo(new BigDecimal("3180.00000000")));
+    }
+
+    @Test
+    void canonicalBatchUsesLatestVersionWithoutLegacyFallback() throws Exception {
+        // 使用实际建表合同，严格模式保证 canonical 查询失败不会被旧表兜底掩盖。
+        String schema = Files.readString(Path.of("..", "docker", "clickhouse", "init", "schema-00-layered.sql"));
+        int start = schema.indexOf("CREATE TABLE IF NOT EXISTS dws_kline_1m (");
+        jdbcTemplate.execute(schema.substring(start, schema.indexOf(';', start) + 1));
+        jdbcTemplate.execute("TRUNCATE TABLE dws_kline_1m");
+        jdbcTemplate.execute("""
+            INSERT INTO dws_kline_1m
+            (std_symbol, open_time, close_time, open, high, low, close, volume, quote_volume, trades, version)
+            VALUES
+            ('BTC-USDT', now()-60, now(), 100, 110, 90, 101, 10, 1010, 10, 1),
+            ('BTC-USDT', now()-60, now(), 100, 120, 90, 115, 20, 2300, 20, 2),
+            ('BTC-USDT', now()-120, now()-60, 99, 101, 98, 100, 30, 3000, 30, 9),
+            ('ETH-USDT', now()-60, now(), 50, 60, 40, 55, 40, 2200, 40, 1)
+            """);
+        ClickHouseKlineRepository strict = new ClickHouseKlineRepository(jdbcTemplate, true);
+        Map<String, KlineData> rows = strict.queryLatestCanonicalKlinesBatch(
+                List.of("ETHUSDT", "BTCUSDT", "UNKNOWN-USDT"), "1m");
+        assertEquals(List.of("ETH-USDT", "BTC-USDT"), List.copyOf(rows.keySet()));
+        KlineData btc = rows.get("BTC-USDT");
+        assertEquals(0, new BigDecimal("115").compareTo(btc.getClose()));
+        assertEquals(0, new BigDecimal("20").compareTo(btc.getVolume()));
+        assertEquals(20, btc.getTrades());
+        assertEquals("1m", btc.getInterval());
+        assertEquals(btc.getCloseTime(), btc.getInsertTime());
+        assertEquals(2, strict.queryCanonicalKlineData("BTC-USDT", "1m", null, null, 10).size());
+        assertEquals(0, strict.queryLatestCanonicalKline("BTC-USDT", "1m").getClose().compareTo(btc.getClose()));
     }
 }

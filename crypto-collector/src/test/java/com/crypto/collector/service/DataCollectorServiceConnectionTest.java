@@ -37,6 +37,20 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class DataCollectorServiceConnectionTest {
 
+    @Test
+    void interruptedBinanceHandshakeMustCloseUnregisteredClient() throws Exception {
+        BinanceWebSocketClient client = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        when(binanceClientFactory.create(any(URI.class), anyList(), any())).thenReturn(client);
+        org.mockito.Mockito.doThrow(new InterruptedException("shutdown")).when(client).connectBlocking();
+        try {
+            Assertions.assertThrows(IllegalStateException.class, () -> service.reconnectBinance("BTCUSDT"));
+            verify(client).close();
+            Assertions.assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     @Mock
     private BinanceEndpointManager binanceEndpointManager;
 

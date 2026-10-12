@@ -1,7 +1,11 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import ChatPanel from './ChatPanel.vue'
+import CopilotWorkspace from '../CopilotWorkspace.vue'
+import { createPinia } from 'pinia'
+import { createRouter, createMemoryHistory } from 'vue-router'
 
 const cognitionApi = vi.hoisted(() => ({
   sendChatMessage: vi.fn(),
@@ -148,6 +152,7 @@ describe('ChatPanel characterization', () => {
     installMemoryStorage()
     vi.stubGlobal('navigator', { clipboard: { writeText: clipboardWrite } })
     localStorage.clear()
+    localStorage.setItem('user_profile', JSON.stringify({ userId: 1 }))
     cognitionApi.listChatSessions.mockResolvedValue([])
     cognitionApi.getChatSessionMessages.mockResolvedValue([])
     cognitionApi.sendChatMessage.mockResolvedValue({
@@ -181,6 +186,343 @@ describe('ChatPanel characterization', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('toggles history without reloading, sending, or replacing the current conversation', async () => {
+    const wrapper = await mountPanel()
+    const sidebar = wrapper.findComponent({ name: 'ChatSessionList' })
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    const originalComposer = composer.vm
+    composer.vm.$emit('update:modelValue', '未发送的草稿')
+    await nextTick()
+    const requests = cognitionApi.listChatSessions.mock.calls.length
+    expect(sidebar.attributes('style')).toContain('display: none')
+    const toggle = wrapper.find('.history-toggle')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(sidebar.attributes('style') || '').not.toContain('display: none')
+    await wrapper.setProps({ docked: true })
+    expect(wrapper.find('.history-toggle').exists()).toBe(false)
+    expect(sidebar.attributes('style')).toContain('display: none')
+    await wrapper.setProps({ docked: false })
+    expect(wrapper.find('.history-toggle').attributes('aria-expanded')).toBe('true')
+    await wrapper.find('.history-toggle').trigger('click')
+    expect(sidebar.attributes('style')).toContain('display: none')
+    expect(wrapper.findComponent({ name: 'ChatComposer' }).vm).toBe(originalComposer)
+    expect(composer.props('modelValue')).toBe('未发送的草稿')
+    expect(cognitionApi.listChatSessions).toHaveBeenCalledTimes(requests)
+    expect(cognitionApi.streamChatMessage).not.toHaveBeenCalled()
+    expect(cognitionApi.sendChatMessage).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('keeps a real chat request alive across workspace modes and aborts it on unmount', async () => {
+    let requestSignal
+    cognitionApi.streamChatMessage.mockImplementationOnce((_payload, { signal }) => {
+      requestSignal = signal
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')))
+      })
+    })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/copilot', name: 'Copilot', component: { template: '<div />' } },
+        { path: '/market', name: 'Market', component: { template: '<div />' } }
+      ]
+    })
+    await router.push('/copilot')
+    const wrapper = shallowMount(CopilotWorkspace, {
+      global: {
+        plugins: [createPinia(), router],
+        stubs: {
+          ...stubs,
+          ChatPanel: false,
+          PageShell: { template: '<main><slot name="actions" /><slot /></main>' }
+        }
+      }
+    })
+    await flushPromises()
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    composer.vm.$emit('update:modelValue', '核对已有证据')
+    composer.vm.$emit('send')
+    await flushPromises()
+    const originalPanel = wrapper.findComponent(ChatPanel).vm.$.uid
+    await router.push('/market')
+    await wrapper.setProps({ docked: true })
+    expect(requestSignal.aborted).toBe(false)
+    await router.push('/copilot')
+    await wrapper.setProps({ docked: false })
+    expect(wrapper.findComponent(ChatPanel).vm.$.uid).toBe(originalPanel)
+    expect(cognitionApi.streamChatMessage).toHaveBeenCalledTimes(1)
+    expect(requestSignal.aborted).toBe(false)
+    wrapper.unmount()
+    expect(requestSignal.aborted).toBe(true)
+    await flushPromises()
+  })
+
+  it('prefills a contextual command before history resolves without executing it or replacing edits', async () => {
+    let resolveHistory
+    cognitionApi.listChatSessions.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveHistory = resolve
+      })
+    )
+    localStorage.setItem('copilot:chat:draft:user:1', '已有草稿')
+    const wrapper = await mountPanel({ initialMessage: '/rule 检查价格异常' })
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    expect(composer.props('modelValue')).toBe('/rule 检查价格异常')
+    expect(wrapper.emitted('context-consumed')).toHaveLength(1)
+    composer.vm.$emit('update:modelValue', '用户修改后的问题')
+    await nextTick()
+    resolveHistory([])
+    await flushPromises()
+    expect(composer.props('modelValue')).toBe('用户修改后的问题')
+    expect(cognitionApi.streamChatMessage).not.toHaveBeenCalled()
+    expect(cognitionApi.sendChatMessage).not.toHaveBeenCalled()
+    expect(cognitionApi.compileCepRule).not.toHaveBeenCalled()
+    expect(cognitionApi.replaySandbox).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('restores a saved draft without starting an investigation', async () => {
+    localStorage.setItem('copilot:chat:draft:user:1', '待确认的问题')
+    const wrapper = await mountPanel()
+    expect(wrapper.findComponent({ name: 'ChatComposer' }).props('modelValue')).toBe('待确认的问题')
+    expect(wrapper.emitted('context-consumed')).toBeUndefined()
+    expect(cognitionApi.streamChatMessage).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('isolates drafts across accounts and never restores the unowned legacy draft', async () => {
+    localStorage.setItem('copilot:chat:draft', '旧版私有问题')
+    localStorage.setItem('copilot:chat:draft:user:1', '账号一的问题')
+    localStorage.setItem('user_profile', JSON.stringify({ userId: 2 }))
+    const wrapper = await mountPanel()
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    expect(composer.props('modelValue')).toBe('')
+    composer.vm.$emit('input', '账号二的问题')
+    expect(localStorage.getItem('copilot:chat:draft:user:2')).toBe('账号二的问题')
+    localStorage.setItem('user_profile', JSON.stringify({ userId: 1 }))
+    composer.vm.$emit('input', '迟到的输入')
+    expect(localStorage.getItem('copilot:chat:draft:user:1')).toBe('账号一的问题')
+    expect(localStorage.getItem('copilot:chat:draft:user:2')).toBe('账号二的问题')
+    wrapper.unmount()
+  })
+
+  it.each([null, { userId: '1' }, { userId: -1 }])(
+    'does not persist drafts without a valid owner: %j',
+    async (profile) => {
+      localStorage.setItem('user_profile', JSON.stringify(profile))
+      const wrapper = await mountPanel()
+      wrapper.findComponent({ name: 'ChatComposer' }).vm.$emit('input', '临时输入')
+      expect(localStorage.length).toBe(1)
+      wrapper.unmount()
+    }
+  )
+
+  it('ignores out-of-order history results and does not unlock the newer request', async () => {
+    const pending = new Map()
+    cognitionApi.getChatSessionMessages.mockImplementation(
+      (id) => new Promise((resolve) => pending.set(id, resolve))
+    )
+    const wrapper = await mountPanel()
+    const sidebar = wrapper.findComponent({ name: 'ChatSessionList' })
+    sidebar.vm.$emit('select', 'old')
+    sidebar.vm.$emit('select', 'new')
+    await nextTick()
+    pending.get('old')([{ messageId: 'old-message', sender: 'user', content: '旧内容' }])
+    await flushPromises()
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    expect(composer.props('loading')).toBe(true)
+    expect(wrapper.text()).not.toContain('旧内容')
+    pending.get('new')([{ messageId: 'new-message', sender: 'user', content: '新内容' }])
+    await flushPromises()
+    expect(wrapper.text()).toContain('新内容')
+    expect(sidebar.props('activeSessionId')).toBe('new')
+    expect(composer.props('loading')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('does not repopulate a new conversation from a pending history response', async () => {
+    let resolveHistory
+    cognitionApi.getChatSessionMessages.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveHistory = resolve
+      })
+    )
+    const wrapper = await mountPanel()
+    const sidebar = wrapper.findComponent({ name: 'ChatSessionList' })
+    sidebar.vm.$emit('select', 'old')
+    sidebar.vm.$emit('create')
+    resolveHistory([{ messageId: 'late', sender: 'user', content: '迟到历史' }])
+    await flushPromises()
+    expect(sidebar.props('activeSessionId')).toBe('')
+    expect(wrapper.text()).not.toContain('迟到历史')
+    expect(wrapper.findComponent({ name: 'ChatComposer' }).props('loading')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps an in-flight investigation in its original conversation until stopped', async () => {
+    cognitionApi.streamChatMessage.mockImplementationOnce(
+      (_payload, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')))
+        })
+    )
+    const wrapper = await mountPanel()
+    const sidebar = wrapper.findComponent({ name: 'ChatSessionList' })
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    sidebar.vm.$emit('select', 'original')
+    await flushPromises()
+    composer.vm.$emit('update:modelValue', '检查当前证据')
+    composer.vm.$emit('send')
+    await nextTick()
+    sidebar.vm.$emit('select', 'other')
+    sidebar.vm.$emit('create')
+    sidebar.vm.$emit('delete', 'original')
+    await flushPromises()
+    expect(sidebar.props('activeSessionId')).toBe('original')
+    expect(cognitionApi.getChatSessionMessages).toHaveBeenCalledTimes(1)
+    expect(cognitionApi.deleteChatSession).not.toHaveBeenCalled()
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+    expect(composer.props('loading')).toBe(true)
+    composer.vm.$emit('stop')
+    await flushPromises()
+    expect(composer.props('loading')).toBe(false)
+    expect(wrapper.text()).toContain('服务端是否已停止或保存结果尚未确认')
+    sidebar.vm.$emit('select', 'other')
+    await flushPromises()
+    expect(sidebar.props('activeSessionId')).toBe('other')
+    wrapper.unmount()
+  })
+
+  it('rechecks running state when a pending delete confirmation resolves', async () => {
+    let confirmDeletion
+    ElMessageBox.confirm.mockReturnValueOnce(
+      new Promise((resolve) => {
+        confirmDeletion = resolve
+      })
+    )
+    cognitionApi.streamChatMessage.mockImplementationOnce(
+      (_payload, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')))
+        })
+    )
+    const wrapper = await mountPanel()
+    const sidebar = wrapper.findComponent({ name: 'ChatSessionList' })
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    sidebar.vm.$emit('select', 'original')
+    await flushPromises()
+    sidebar.vm.$emit('delete', 'original')
+    composer.vm.$emit('update:modelValue', '检查当前证据')
+    composer.vm.$emit('send')
+    confirmDeletion('confirm')
+    await flushPromises()
+    expect(cognitionApi.deleteChatSession).not.toHaveBeenCalled()
+    expect(sidebar.props('activeSessionId')).toBe('original')
+    composer.vm.$emit('stop')
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('blocks sending into a deleting session without clearing its draft', async () => {
+    let finishDelete
+    cognitionApi.deleteChatSession.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishDelete = resolve
+      })
+    )
+    ElMessageBox.confirm.mockResolvedValueOnce('confirm')
+    const wrapper = await mountPanel()
+    const sidebar = wrapper.findComponent({ name: 'ChatSessionList' })
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    sidebar.vm.$emit('select', 'deleting-session')
+    await flushPromises()
+    sidebar.vm.$emit('delete', 'deleting-session')
+    await flushPromises()
+    composer.vm.$emit('update:modelValue', '保留待发送问题')
+    composer.vm.$emit('send')
+    sidebar.vm.$emit('select', 'deleting-session')
+    sidebar.vm.$emit('delete', 'deleting-session')
+    await flushPromises()
+    expect(cognitionApi.streamChatMessage).not.toHaveBeenCalled()
+    expect(cognitionApi.deleteChatSession).toHaveBeenCalledTimes(1)
+    expect(cognitionApi.getChatSessionMessages).toHaveBeenCalledTimes(1)
+    expect(composer.props('modelValue')).toBe('保留待发送问题')
+    sidebar.vm.$emit('create')
+    finishDelete({ deleted: true })
+    await flushPromises()
+    expect(sidebar.props('activeSessionId')).toBe('')
+    wrapper.unmount()
+  })
+
+  it.each(['rejected', 'not-deleted'])(
+    'retains the conversation and releases deletion after %s',
+    async (outcome) => {
+      ElMessageBox.confirm.mockResolvedValueOnce('confirm')
+      if (outcome === 'rejected')
+        cognitionApi.deleteChatSession.mockRejectedValueOnce(new Error('delete unavailable'))
+      else
+        cognitionApi.deleteChatSession.mockResolvedValueOnce({
+          deleted: false,
+          sessionId: 'retained-session'
+        })
+      const wrapper = await mountPanel()
+      const sidebar = wrapper.findComponent({ name: 'ChatSessionList' })
+      const composer = wrapper.findComponent({ name: 'ChatComposer' })
+      sidebar.vm.$emit('select', 'retained-session')
+      await flushPromises()
+      composer.vm.$emit('update:modelValue', '保留的问题')
+      sidebar.vm.$emit('delete', 'retained-session')
+      await flushPromises()
+      expect(sidebar.props('activeSessionId')).toBe('retained-session')
+      expect(composer.props('modelValue')).toBe('保留的问题')
+      composer.vm.$emit('send')
+      await flushPromises()
+      expect(cognitionApi.streamChatMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'retained-session', message: '保留的问题' }),
+        expect.any(Object)
+      )
+      wrapper.unmount()
+    }
+  )
+
+  it('keeps failed history distinct from empty history and allows retry recovery', async () => {
+    cognitionApi.getChatSessionMessages.mockRejectedValueOnce(new Error('history unavailable'))
+    const wrapper = await mountPanel()
+    const sidebar = wrapper.findComponent({ name: 'ChatSessionList' })
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    sidebar.vm.$emit('select', 'history-session')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').text()).toContain('不能视为空会话')
+    expect(wrapper.findComponent({ name: 'ChatMessageList' }).exists()).toBe(false)
+    composer.vm.$emit('update:modelValue', '待发送问题')
+    composer.vm.$emit('send')
+    await flushPromises()
+    expect(cognitionApi.streamChatMessage).not.toHaveBeenCalled()
+    expect(composer.props('modelValue')).toBe('待发送问题')
+    await wrapper.find('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'ChatMessageList' }).exists()).toBe(true)
+    expect(cognitionApi.getChatSessionMessages).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('reports session loading failure through the page-state event', async () => {
+    const failure = new Error('session service unavailable')
+    cognitionApi.listChatSessions.mockRejectedValueOnce(failure)
+    const wrapper = await mountPanel()
+
+    expect(wrapper.emitted('data-state-change')).toEqual(
+      expect.arrayContaining([
+        [expect.objectContaining({ state: 'loading' })],
+        [expect.objectContaining({ state: 'error', errorCode: 'copilot_sessions_unavailable' })]
+      ])
+    )
   })
 
   it('loads sessions when opened and renders selected conversation details', async () => {
@@ -404,6 +746,47 @@ describe('ChatPanel characterization', () => {
     })
   })
 
+  it('refreshes persisted metadata after continuing an existing session', async () => {
+    const wrapper = await mountPanel()
+    const sessionList = wrapper.findComponent({ name: 'ChatSessionList' })
+    await sessionList.vm.$emit('select', 'session-abc12345-long')
+    await flushPromises()
+    cognitionApi.listChatSessions.mockResolvedValueOnce([
+      {
+        sessionId: 'session-abc12345-long',
+        symbol: 'BTC-USDT',
+        messageCount: 4,
+        updatedAt: '2026-06-18T00:02:00Z'
+      }
+    ])
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    await composer.vm.$emit('update:modelValue', '继续只读调查')
+    await composer.vm.$emit('send')
+    await flushPromises()
+    expect(cognitionApi.listChatSessions).toHaveBeenCalledTimes(2)
+    expect(sessionList.props('sessions')[0]).toMatchObject({
+      messageCount: 4,
+      updatedAt: '2026-06-18T00:02:00Z'
+    })
+    expect(cognitionApi.streamChatMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves unknown qualification in feedback telemetry', async () => {
+    const wrapper = await mountPanel()
+    await wrapper.findComponent({ name: 'ChatMessageList' }).vm.$emit('feedback', {
+      message: { sender: 'agent', messageId: 'legacy', sessionId: 'old' },
+      feedback: 'HELPFUL',
+      grounded: null,
+      evidenceCount: null
+    })
+    expect(cognitionApi.trackKpiEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'agent_chat_feedback',
+        extra: expect.objectContaining({ grounded: null, evidenceCount: null })
+      })
+    )
+  })
+
   it('preserves alert context in the banner and decision-quality events', async () => {
     const wrapper = await mountPanel({
       kind: 'ALERT',
@@ -416,6 +799,12 @@ describe('ChatPanel characterization', () => {
     expect(wrapper.text()).toContain('来自智能追因 · ETH-USDT · Trace trace-42')
     expect(wrapper.text()).toContain('告警 alert-42')
     expect(wrapper.emitted('context-consumed')).toHaveLength(1)
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    expect(composer.props('modelValue')).toBe('请继续复核追因证据')
+    expect(cognitionApi.streamChatMessage).not.toHaveBeenCalled()
+    expect(cognitionApi.trackKpiEvent).not.toHaveBeenCalled()
+    await composer.vm.$emit('send')
+    await flushPromises()
     expect(cognitionApi.streamChatMessage).toHaveBeenCalledWith(
       {
         sessionId: expect.stringMatching(/^session-/),
@@ -485,46 +874,49 @@ describe('ChatPanel characterization', () => {
     expect(composer.props('modelValue')).toBe('/replay 0xbc3a67d6db6c382f')
   })
 
-  it('renders CEP dry-run evidence without claiming Flink deployment or invented health fields', async () => {
-    cognitionApi.compileCepRule.mockResolvedValue({ data: '{"ruleName":"rule-1"}' })
-    cognitionApi.dryRunCepRule.mockResolvedValue({
-      data: {
-        status: 'NO_MATCHES',
-        engine: 'DETERMINISTIC_TWO_STEP_APPROXIMATION',
+  it.each([[], {}, ['2026-05-01T00:00:00Z']])(
+    'renders CEP dry-run evidence with matchedTimes %j without claiming deployment',
+    async (matchedTimes) => {
+      cognitionApi.compileCepRule.mockResolvedValue({ data: '{"ruleName":"rule-1"}' })
+      cognitionApi.dryRunCepRule.mockResolvedValue({
+        data: {
+          status: 'NO_MATCHES',
+          engine: 'DETERMINISTIC_TWO_STEP_APPROXIMATION',
+          totalTriggers: 0,
+          triggerFrequencyPerDay: 0,
+          sampleBars: 1440,
+          observedDays: 1,
+          matchedTimes,
+          diagnostics: '观测窗口内没有匹配',
+          limitations: ['仅支持 1–2 步规则', '不等价于 Flink CEP 运行时']
+        }
+      })
+      const wrapper = await mountPanel()
+      const composer = wrapper.findComponent({ name: 'ChatComposer' })
+
+      await composer.vm.$emit('update:modelValue', '/rule BTC 5分钟上涨 3%')
+      await composer.vm.$emit('input', '/rule BTC 5分钟上涨 3%')
+      await composer.vm.$emit('send')
+      await flushPromises()
+      await nextTick()
+
+      const messages = wrapper.findComponent({ name: 'ChatMessageList' }).props('messages')
+      const report = messages.find((message) => message.messageId.startsWith('cep-dryrun-result-'))
+      const viewSpec = JSON.parse(report.viewSpec)
+
+      expect(report.content).toContain('NO_MATCHES')
+      expect(report.content).toContain('1440 条')
+      expect(report.content).toContain('不表示规则已部署')
+      expect(report.content).not.toContain('适合注入主网生产集群')
+      expect(report.content).not.toContain('Local Mini-Cluster')
+      expect(viewSpec.data).toMatchObject({
         totalTriggers: 0,
-        triggerFrequencyPerDay: 0,
+        matchedTimes: Array.isArray(matchedTimes) ? matchedTimes : [],
         sampleBars: 1440,
-        observedDays: 1,
-        matchedTimes: [],
-        diagnostics: '观测窗口内没有匹配',
-        limitations: ['仅支持 1–2 步规则', '不等价于 Flink CEP 运行时']
-      }
-    })
-    const wrapper = await mountPanel()
-    const composer = wrapper.findComponent({ name: 'ChatComposer' })
-
-    await composer.vm.$emit('update:modelValue', '/rule BTC 5分钟上涨 3%')
-    await composer.vm.$emit('input', '/rule BTC 5分钟上涨 3%')
-    await composer.vm.$emit('send')
-    await flushPromises()
-    await nextTick()
-
-    const messages = wrapper.findComponent({ name: 'ChatMessageList' }).props('messages')
-    const report = messages.find((message) => message.messageId.startsWith('cep-dryrun-result-'))
-    const viewSpec = JSON.parse(report.viewSpec)
-
-    expect(report.content).toContain('NO_MATCHES')
-    expect(report.content).toContain('1440 条')
-    expect(report.content).toContain('不表示规则已部署')
-    expect(report.content).not.toContain('适合注入主网生产集群')
-    expect(report.content).not.toContain('Local Mini-Cluster')
-    expect(viewSpec.data).toMatchObject({
-      totalTriggers: 0,
-      matchedTimes: [],
-      sampleBars: 1440,
-      observedDays: 1
-    })
-  })
+        observedDays: 1
+      })
+    }
+  )
 
   it('falls back once with the identical request id before any stream event arrives', async () => {
     const transportError = new Error('chat_stream_failed:503')
@@ -584,6 +976,33 @@ describe('ChatPanel characterization', () => {
     expect(wrapper.text()).toContain('Trace session-streamed')
   })
 
+  it('retains the acknowledged session after stopping without resending the investigation', async () => {
+    cognitionApi.streamChatMessage.mockImplementationOnce((_payload, { signal, onEvent }) => {
+      onEvent('session', { sequence: 1, payload: { sessionId: 'persisted-session' } })
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')))
+      })
+    })
+    const wrapper = await mountPanel()
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+    const sidebar = wrapper.findComponent({ name: 'ChatSessionList' })
+    composer.vm.$emit('update:modelValue', '读取已有证据')
+    composer.vm.$emit('send')
+    await nextTick()
+    expect(sidebar.props('activeSessionId')).toBe('persisted-session')
+    composer.vm.$emit('stop')
+    await flushPromises()
+    expect(sidebar.props('activeSessionId')).toBe('persisted-session')
+    expect(cognitionApi.listChatSessions).toHaveBeenCalledTimes(2)
+    expect(cognitionApi.sendChatMessage).not.toHaveBeenCalled()
+    expect(cognitionApi.trackKpiEvent).not.toHaveBeenCalled()
+    sidebar.vm.$emit('select', 'persisted-session')
+    await flushPromises()
+    expect(cognitionApi.getChatSessionMessages).toHaveBeenCalledWith('persisted-session')
+    expect(cognitionApi.streamChatMessage).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   it('passes loading stage and elapsed seconds to the loading bubble while waiting', async () => {
     cognitionApi.streamChatMessage.mockReturnValue(new Promise(() => {}))
     const wrapper = await mountPanel()
@@ -597,7 +1016,7 @@ describe('ChatPanel characterization', () => {
     const messageList = wrapper.findComponent({ name: 'ChatMessageList' })
     expect(messageList.exists()).toBe(true)
     expect(messageList.props('loading')).toBe(true)
-    expect(messageList.props('loadingStage')).toBe('正在理解你的问题…')
+    expect(messageList.props('loadingStage')).toBe('正在连接研判服务…')
     expect(messageList.props('loadingElapsed')).toBe(0)
   })
 })

@@ -10,7 +10,6 @@ import com.crypto.api.repository.AlertNotificationDeliveryMapper;
 import com.crypto.api.repository.AlertNotificationRuleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.repository.UserSymbolPreferenceMapper;
-import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.utils.DateTimeUtil;
@@ -32,7 +31,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * Routes alert events to user notification channels and records delivery status.
+ * 在告警事务内固化接收人和渠道载荷；发送由持久化任务分发器负责。
  */
 @Slf4j
 @Service
@@ -46,6 +45,7 @@ public class AlertNotificationRoutingService {
     public static final String STATUS_FAILED = "FAILED";
     public static final String STATUS_SKIPPED = "SKIPPED";
     public static final String STATUS_READ = "READ";
+    public static final String STATUS_PENDING = "PENDING";
     private static final List<String> EXTERNAL_CHANNELS = List.of(CHANNEL_WEBHOOK, CHANNEL_EMAIL, CHANNEL_TELEGRAM);
     private static final int QUIET_HOUR_START_UTC = 22;
     private static final int QUIET_HOUR_END_UTC = 7;
@@ -55,7 +55,7 @@ public class AlertNotificationRoutingService {
     private final AlertNotificationRuleMapper ruleMapper;
     private final UserSymbolPreferenceMapper symbolPreferenceMapper;
     private final UserMapper userMapper;
-    private final RealtimeEventPublisher webSocketPushService;
+    private final AlertNotificationDispatcher dispatcher;
     private final AlertNotificationChannelClient externalChannelClient;
     private final Supplier<LocalDateTime> utcClock;
 
@@ -65,9 +65,9 @@ public class AlertNotificationRoutingService {
             AlertNotificationRuleMapper ruleMapper,
             UserSymbolPreferenceMapper symbolPreferenceMapper,
             UserMapper userMapper,
-            RealtimeEventPublisher webSocketPushService,
+            AlertNotificationDispatcher dispatcher,
             AlertNotificationChannelClient externalChannelClient) {
-        this(deliveryMapper, ruleMapper, symbolPreferenceMapper, userMapper, webSocketPushService,
+        this(deliveryMapper, ruleMapper, symbolPreferenceMapper, userMapper, dispatcher,
                 externalChannelClient, DateTimeUtil::nowUtc);
     }
 
@@ -75,9 +75,9 @@ public class AlertNotificationRoutingService {
             AlertNotificationDeliveryMapper deliveryMapper,
             UserSymbolPreferenceMapper symbolPreferenceMapper,
             UserMapper userMapper,
-            RealtimeEventPublisher webSocketPushService,
+            AlertNotificationDispatcher dispatcher,
             AlertNotificationChannelClient externalChannelClient) {
-        this(deliveryMapper, null, symbolPreferenceMapper, userMapper, webSocketPushService,
+        this(deliveryMapper, null, symbolPreferenceMapper, userMapper, dispatcher,
                 externalChannelClient, DateTimeUtil::nowUtc);
     }
 
@@ -85,10 +85,10 @@ public class AlertNotificationRoutingService {
             AlertNotificationDeliveryMapper deliveryMapper,
             UserSymbolPreferenceMapper symbolPreferenceMapper,
             UserMapper userMapper,
-            RealtimeEventPublisher webSocketPushService,
+            AlertNotificationDispatcher dispatcher,
             AlertNotificationChannelClient externalChannelClient,
             Supplier<LocalDateTime> utcClock) {
-        this(deliveryMapper, null, symbolPreferenceMapper, userMapper, webSocketPushService,
+        this(deliveryMapper, null, symbolPreferenceMapper, userMapper, dispatcher,
                 externalChannelClient, utcClock);
     }
 
@@ -97,60 +97,55 @@ public class AlertNotificationRoutingService {
             AlertNotificationRuleMapper ruleMapper,
             UserSymbolPreferenceMapper symbolPreferenceMapper,
             UserMapper userMapper,
-            RealtimeEventPublisher webSocketPushService,
+            AlertNotificationDispatcher dispatcher,
             AlertNotificationChannelClient externalChannelClient,
             Supplier<LocalDateTime> utcClock) {
         this.deliveryMapper = deliveryMapper;
         this.ruleMapper = ruleMapper;
         this.symbolPreferenceMapper = symbolPreferenceMapper;
         this.userMapper = userMapper;
-        this.webSocketPushService = webSocketPushService;
+        this.dispatcher = dispatcher;
         this.externalChannelClient = externalChannelClient;
         this.utcClock = utcClock == null ? DateTimeUtil::nowUtc : utcClock;
     }
 
-    public AlertNotificationRoutingResult routeAlert(AlertRecord alertRecord) {
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void enqueueAlert(AlertRecord alertRecord) {
         if (alertRecord == null) {
-            return new AlertNotificationRoutingResult(0, 0, 0, "INVALID_ALERT");
+            throw new IllegalArgumentException("通知任务必须关联告警");
         }
+        AlertNotificationDelivery event = newDelivery(alertRecord, alertRecord.getUserId(), null,
+                "ALERT_BROADCAST", STATUS_PENDING, "ALERT_COMMITTED",
+                JsonUtil.fromJsonToMap(JsonUtil.toJson(alertRecord)));
+        event.setNotificationType(AlertNotificationDelivery.TYPE_ALERT_EVENT);
+        deliveryMapper.insert(event);
         String routingChannel = safeString(alertRecord.getRoutingChannel(), "realtime");
         if ("suppressed".equalsIgnoreCase(routingChannel)) {
-            persistDelivery(alertRecord, null, null, CHANNEL_IN_APP_WEBSOCKET, STATUS_SKIPPED, "SUPPRESSED_BY_DEDUP");
-            return new AlertNotificationRoutingResult(0, 0, 1, "SUPPRESSED_BY_DEDUP");
+            persistDelivery(alertRecord, alertRecord.getUserId(), null,
+                    CHANNEL_IN_APP_WEBSOCKET, STATUS_SKIPPED, "SUPPRESSED_BY_DEDUP");
+            return;
         }
 
         List<UserRouteTarget> targets = resolveTargets(alertRecord);
         if (targets.isEmpty()) {
-            persistDelivery(alertRecord, null, null, CHANNEL_IN_APP_WEBSOCKET, STATUS_SKIPPED, "NO_SUBSCRIBERS");
-            return new AlertNotificationRoutingResult(0, 0, 1, "NO_SUBSCRIBERS");
+            persistDelivery(alertRecord, alertRecord.getUserId(), null,
+                    CHANNEL_IN_APP_WEBSOCKET, STATUS_SKIPPED, "NO_SUBSCRIBERS");
+            return;
         }
 
-        int delivered = 0;
-        int failed = 0;
-        int skipped = 0;
         String routingReason = alertRecord.getUserId() == null ? "SYMBOL_SUBSCRIPTION" : "DIRECT_USER";
         Map<String, Object> payload = buildNotificationPayload(alertRecord);
         for (UserRouteTarget target : targets) {
-            boolean pushed = webSocketPushService.pushToUser(target.username(), payload);
-            if (pushed) {
-                delivered++;
-                persistDelivery(alertRecord, target.userId(), target.username(),
-                        CHANNEL_IN_APP_WEBSOCKET, STATUS_DELIVERED, routingReason);
-            } else {
-                failed++;
-                persistDelivery(alertRecord, target.userId(), target.username(),
-                        CHANNEL_IN_APP_WEBSOCKET, STATUS_FAILED, "WEBSOCKET_PUSH_FAILED");
-            }
+            persistDelivery(alertRecord, target.userId(), target.username(),
+                    CHANNEL_IN_APP_WEBSOCKET, STATUS_PENDING, routingReason, payload);
             if (requiresExternalChannelAudit(alertRecord)) {
-                ChannelRouteCounts externalCounts = routeExternalChannels(alertRecord, target);
-                delivered += externalCounts.delivered();
-                failed += externalCounts.failed();
-                skipped += externalCounts.skipped();
+                for (String channel : resolveExternalChannels(alertRecord, target)) {
+                    persistDelivery(alertRecord, target.userId(), target.username(), channel,
+                            STATUS_PENDING, routingReason,
+                            externalChannelClient.preparePayload(channel, alertRecord, target.username()));
+                }
             }
         }
-        log.debug("alert notification routed: alertId={}, delivered={}, failed={}, skipped={}",
-                alertRecord.getAlertId(), delivered, failed, skipped);
-        return new AlertNotificationRoutingResult(delivered, failed, skipped, routingReason);
     }
 
     public Map<String, Object> getNotificationOverview(Long tenantId, Long userId, int limit) {
@@ -161,12 +156,15 @@ public class AlertNotificationRoutingService {
         long delivered = deliveries.stream().filter(row -> STATUS_DELIVERED.equals(row.getDeliveryStatus())).count();
         long failed = deliveries.stream().filter(row -> STATUS_FAILED.equals(row.getDeliveryStatus())).count();
         long skipped = deliveries.stream().filter(row -> STATUS_SKIPPED.equals(row.getDeliveryStatus())).count();
-        long unread = deliveries.stream().filter(row -> STATUS_DELIVERED.equals(row.getDeliveryStatus())).count();
+        long unread = deliveries.stream().filter(row -> STATUS_DELIVERED.equals(row.getDeliveryStatus()))
+                .filter(row -> CHANNEL_IN_APP_WEBSOCKET.equals(row.getChannel())).count();
 
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("recentDelivered", delivered);
         summary.put("recentFailed", failed);
         summary.put("recentSkipped", skipped);
+        summary.put("recentPending", deliveries.stream()
+                .filter(row -> STATUS_PENDING.equals(row.getDeliveryStatus())).count());
         summary.put("unreadNotifications", unread);
         summary.put("recentTotal", deliveries.size());
         summary.put("retryBacklog", countRetryableExternalFailures(deliveries));
@@ -197,6 +195,7 @@ public class AlertNotificationRoutingService {
     public List<AlertNotificationDelivery> listDeliveries(Long tenantId, Long userId, int limit) {
         int safeLimit = Math.max(1, Math.min(limit, 200));
         QueryWrapper<AlertNotificationDelivery> wrapper = new QueryWrapper<>();
+        wrapper.ne("notification_type", AlertNotificationDelivery.TYPE_ALERT_EVENT);
         if (tenantId != null) {
             wrapper.eq("tenant_id", tenantId);
         }
@@ -216,6 +215,8 @@ public class AlertNotificationRoutingService {
         UpdateWrapper<AlertNotificationDelivery> wrapper = new UpdateWrapper<>();
         wrapper.eq("id", deliveryId)
                 .eq("user_id", userId)
+                .in("delivery_status", STATUS_DELIVERED, STATUS_READ)
+                .eq("channel", CHANNEL_IN_APP_WEBSOCKET)
                 .set("delivery_status", STATUS_READ)
                 .set("read_at", now)
                 .set("updated_at", now);
@@ -226,41 +227,7 @@ public class AlertNotificationRoutingService {
     }
 
     public Map<String, Object> retryFailedDeliveries(Long tenantId, Long userId, int limit) {
-        int safeLimit = Math.max(1, Math.min(limit, 100));
-        QueryWrapper<AlertNotificationDelivery> wrapper = new QueryWrapper<>();
-        wrapper.eq("notification_type", AlertNotificationDelivery.TYPE_ALERT)
-                .eq("delivery_status", STATUS_FAILED)
-                .in("channel", EXTERNAL_CHANNELS)
-                .orderByAsc("created_at", "id")
-                .last("LIMIT " + safeLimit);
-        if (tenantId != null) {
-            wrapper.eq("tenant_id", tenantId);
-        }
-        if (userId != null) {
-            wrapper.eq("user_id", userId);
-        }
-        List<AlertNotificationDelivery> candidates = deliveryMapper.selectList(wrapper);
-        int delivered = 0;
-        int failed = 0;
-        int skipped = 0;
-        for (AlertNotificationDelivery candidate : candidates) {
-            AlertNotificationChannelClient.DeliveryAttempt attempt = retryExternalDelivery(candidate);
-            if (STATUS_DELIVERED.equals(attempt.status())) {
-                delivered++;
-            } else if (STATUS_FAILED.equals(attempt.status())) {
-                failed++;
-            } else {
-                skipped++;
-            }
-            updateRetryCandidate(candidate, attempt);
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("scanned", candidates.size());
-        result.put("delivered", delivered);
-        result.put("failed", failed);
-        result.put("skipped", skipped);
-        result.put("retriedAt", nowUtc());
-        return result;
+        return dispatcher.retryFailedDeliveries(tenantId, userId, limit);
     }
 
     public List<AlertNotificationRule> listNotificationRules(Long tenantId, Long userId) {
@@ -421,7 +388,7 @@ public class AlertNotificationRoutingService {
         payload.put("routingChannel", safeString(alertRecord.getRoutingChannel(), "realtime"));
         payload.put("message", safeString(alertRecord.getMessage(), ""));
         payload.put("triggerTime", alertRecord.getTriggerTime());
-        payload.put("deliveredAt", nowUtc());
+        payload.put("queuedAt", nowUtc());
         return payload;
     }
 
@@ -429,53 +396,6 @@ public class AlertNotificationRoutingService {
         return alertRecord.getSeverity() == AlertSeverity.CRITICAL;
     }
 
-    private ChannelRouteCounts routeExternalChannels(AlertRecord alertRecord, UserRouteTarget target) {
-        ChannelRouteCounts counts = new ChannelRouteCounts(0, 0, 0);
-        for (String channel : resolveExternalChannels(alertRecord, target)) {
-            counts = counts.plus(persistExternalChannel(alertRecord, target, channel));
-        }
-        return counts;
-    }
-
-    private ChannelRouteCounts persistExternalChannel(AlertRecord alertRecord, UserRouteTarget target, String channel) {
-        Map<String, Object> payload = externalChannelClient.preparePayload(channel, alertRecord, target.username());
-        AlertNotificationChannelClient.DeliveryAttempt attempt = attemptExternalDelivery(
-                channel, alertRecord, target.username(), payload);
-        persistDelivery(
-                alertRecord,
-                target.userId(),
-                target.username(),
-                channel,
-                attempt.status(),
-                attempt.reason(),
-                payload);
-        return ChannelRouteCounts.from(attempt.status());
-    }
-
-    private AlertNotificationChannelClient.DeliveryAttempt attemptExternalDelivery(
-            String channel,
-            AlertRecord alertRecord,
-            String username,
-            Map<String, Object> payload) {
-        if (isQuietHoursActive(nowUtc())) {
-            return AlertNotificationChannelClient.DeliveryAttempt.skipped("QUIET_HOURS");
-        }
-        return externalChannelClient.sendPayload(channel, payload, alertRecord == null ? null : alertRecord.getAlertId());
-    }
-
-    private AlertNotificationChannelClient.DeliveryAttempt retryExternalDelivery(
-            AlertNotificationDelivery delivery) {
-        if (isQuietHoursActive(nowUtc())) {
-            return AlertNotificationChannelClient.DeliveryAttempt.skipped("QUIET_HOURS");
-        }
-        Map<String, Object> persistedPayload = JsonUtil.fromJsonToMap(delivery.getPayloadJson());
-        if (!persistedPayload.isEmpty()) {
-            return externalChannelClient.sendPayload(
-                    delivery.getChannel(), persistedPayload, delivery.getAlertId());
-        }
-        return externalChannelClient.send(
-                delivery.getChannel(), toAlertRecord(delivery), delivery.getUsername());
-    }
 
     private List<String> resolveExternalChannels(AlertRecord alertRecord, UserRouteTarget target) {
         if (ruleMapper == null || alertRecord == null || target == null) {
@@ -605,33 +525,9 @@ public class AlertNotificationRoutingService {
     private long countRetryableExternalFailures(List<AlertNotificationDelivery> deliveries) {
         return deliveries.stream()
                 .filter(delivery -> STATUS_FAILED.equals(delivery.getDeliveryStatus()))
-                .filter(delivery -> EXTERNAL_CHANNELS.contains(delivery.getChannel()))
                 .count();
     }
 
-    private void updateRetryCandidate(
-            AlertNotificationDelivery delivery,
-            AlertNotificationChannelClient.DeliveryAttempt attempt) {
-        LocalDateTime now = nowUtc();
-        delivery.setDeliveryStatus(attempt.status());
-        delivery.setRoutingReason("RETRY_" + attempt.reason());
-        delivery.setDeliveredAt(STATUS_DELIVERED.equals(attempt.status()) ? now : null);
-        delivery.setUpdatedAt(now);
-        deliveryMapper.updateById(delivery);
-    }
-
-    private AlertRecord toAlertRecord(AlertNotificationDelivery delivery) {
-        return AlertRecord.builder()
-                .id(delivery.getAlertRecordId())
-                .tenantId(delivery.getTenantId())
-                .userId(delivery.getUserId())
-                .alertId(delivery.getAlertId())
-                .symbol(delivery.getSymbol())
-                .severity(parseSeverity(delivery.getSeverity()))
-                .message("retry external alert notification")
-                .triggerTime(delivery.getCreatedAt())
-                .build();
-    }
 
     private AlertSeverity parseSeverity(String severity) {
         if (severity == null || severity.isBlank()) {
@@ -703,8 +599,19 @@ public class AlertNotificationRoutingService {
             String status,
             String reason,
             Map<String, Object> payload) {
+        deliveryMapper.insert(newDelivery(alertRecord, userId, username, channel, status, reason, payload));
+    }
+
+    private AlertNotificationDelivery newDelivery(AlertRecord alertRecord, Long userId, String username,
+            String channel, String status, String reason, Map<String, Object> payload) {
         LocalDateTime now = nowUtc();
-        AlertNotificationDelivery delivery = AlertNotificationDelivery.builder()
+        String key = "alert:" + alertRecord.getId() + ":" + alertRecord.getDedupCount()
+                + ":" + userId + ":" + channel;
+        if (CHANNEL_IN_APP_WEBSOCKET.equals(channel) && payload != null) {
+            payload = new LinkedHashMap<>(payload);
+            payload.put("notificationId", key);
+        }
+        return AlertNotificationDelivery.builder()
                 .tenantId(alertRecord.getTenantId() == null ? 1L : alertRecord.getTenantId())
                 .userId(userId)
                 .username(username)
@@ -716,12 +623,14 @@ public class AlertNotificationRoutingService {
                 .deliveryStatus(status)
                 .routingReason(reason)
                 .notificationType(AlertNotificationDelivery.TYPE_ALERT)
+                .idempotencyKey(key)
+                .attemptCount(0)
+                .nextAttemptAt(now)
                 .payloadJson(payload == null || payload.isEmpty() ? null : JsonUtil.toJson(payload))
                 .deliveredAt(STATUS_DELIVERED.equals(status) ? now : null)
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
-        deliveryMapper.insert(delivery);
     }
 
     private String safeString(Object value, String fallback) {
@@ -739,30 +648,4 @@ public class AlertNotificationRoutingService {
     private record UserRouteTarget(Long userId, String username) {
     }
 
-    private record ChannelRouteCounts(int delivered, int failed, int skipped) {
-        static ChannelRouteCounts from(String status) {
-            if (STATUS_DELIVERED.equals(status)) {
-                return new ChannelRouteCounts(1, 0, 0);
-            }
-            if (STATUS_FAILED.equals(status)) {
-                return new ChannelRouteCounts(0, 1, 0);
-            }
-            return new ChannelRouteCounts(0, 0, 1);
-        }
-
-        ChannelRouteCounts plus(ChannelRouteCounts other) {
-            return new ChannelRouteCounts(
-                    delivered + other.delivered,
-                    failed + other.failed,
-                    skipped + other.skipped);
-        }
-    }
-
-    public record AlertNotificationRoutingResult(
-            int deliveredCount,
-            int failedCount,
-            int skippedCount,
-            String reason
-    ) {
-    }
 }

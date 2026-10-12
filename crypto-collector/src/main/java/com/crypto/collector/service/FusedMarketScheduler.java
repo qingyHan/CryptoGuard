@@ -3,6 +3,7 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
+import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -97,7 +98,10 @@ public class FusedMarketScheduler {
             if (value == null || value.isBlank()) {
                 continue;
             }
-            target.add(value.trim().toUpperCase());
+            String normalized = SymbolUtils.normalizeSymbol(value);
+            if (normalized != null && !normalized.isBlank()) {
+                target.add(normalized);
+            }
         }
     }
 }

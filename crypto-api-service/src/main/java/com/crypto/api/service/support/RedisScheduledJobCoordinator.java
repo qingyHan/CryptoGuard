@@ -29,9 +29,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * Redis-backed scheduled job coordinator with local fallback.
  *
  * <p>Uses SET NX PX semantics via Spring Data Redis to ensure only one
- * instance runs a logical job at a time across replicas. When Redis is
- * unavailable, it can optionally fall back to the local-process coordinator
- * so scheduled jobs do not silently stop.</p>
+ * instance runs a logical job at a time across replicas. Development may
+ * optionally fall back to the local-process coordinator when Redis is
+ * unavailable; production disables that fallback to avoid duplicate jobs.</p>
  */
 @Slf4j
 @Primary

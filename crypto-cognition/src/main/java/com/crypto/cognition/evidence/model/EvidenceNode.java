@@ -41,11 +41,11 @@ public class EvidenceNode {
 
     /**
      * 数据来源等级：标注本节点是真实观测、推导还是合成数据。
-     * 默认 {@link DataProvenance#OBSERVED}，合成数据源（如模拟盘口）需显式置为 SYNTHETIC，
-     * 以便叙事层给出免责说明、前端渲染"模拟数据"标记。
+     * 默认 {@link DataProvenance#UNKNOWN}。构建器必须依据数据源契约显式设置来源等级；
+     * 未声明来源不得被误认为直接观测，前端与叙事层应按未知数据处理。
      */
     @Builder.Default
-    private DataProvenance provenance = DataProvenance.OBSERVED;
+    private DataProvenance provenance = DataProvenance.UNKNOWN;
 
     /** 创建时间 */
     @Builder.Default

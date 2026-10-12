@@ -1,5 +1,6 @@
 from pathlib import Path
 import hashlib
+import json
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,16 +16,13 @@ def protected_e2e_specs():
     ]
 
 
-def test_frontend_ci_runs_core_playwright_e2e_gate():
+def test_frontend_ci_runs_full_playwright_regression():
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    package_json = (ROOT / "crypto-frontend" / "package.json").read_text(encoding="utf-8")
+    package_json = json.loads((ROOT / "crypto-frontend" / "package.json").read_text(encoding="utf-8"))
 
-    assert '"test:e2e:core": "playwright test tests/e2e/dashboard.spec.js tests/e2e/market-kline.spec.js"' in package_json
-    assert '"test:e2e:journeys": "playwright test tests/e2e/backtest-run.spec.js tests/e2e/alerts-copilot-theme.spec.js"' in package_json
-    assert "name: Core Playwright e2e smoke" in workflow
-    assert "run: npm run test:e2e:core" in workflow
-    assert "name: Critical journey Playwright e2e" in workflow
-    assert "run: npm run test:e2e:journeys" in workflow
+    assert package_json["scripts"]["test:e2e"] == "playwright test"
+    assert "run: npm run test:e2e\n" in workflow
+    assert "FRONTEND_RESPONSIVE_AUDIT: 'true'" in workflow
 
 
 def test_ci_runs_repository_governance_tests():
@@ -113,6 +111,7 @@ def test_ci_syntax_checks_every_powershell_deployment_script():
     assert "[scriptblock]::Create" in workflow
 
 
+def test_root_pytest_keeps_independent_python_projects_out_of_collection():
     """根 pytest 不得收集拥有独立依赖环境的 Python 子项目。
 
     Sidecar 与 SDK 各自拥有依赖环境和 pytest 配置；若从仓库根自动发现它们，结果会取决于

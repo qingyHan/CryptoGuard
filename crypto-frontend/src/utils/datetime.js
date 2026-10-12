@@ -1,7 +1,10 @@
+/** @param {number} num @returns {string} */
 const pad2 = (num) => String(num).padStart(2, '0')
 
+/** @param {unknown} value @returns {boolean} */
 const isFiniteNumber = (value) => Number.isFinite(Number(value))
 
+/** @param {string} value @returns {Date|null} */
 const parseNaiveUtcString = (value) => {
   const normalized = value.includes(' ') ? value.replace(' ', 'T') : value
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?$/.test(normalized)) {
@@ -11,6 +14,7 @@ const parseNaiveUtcString = (value) => {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+/** @param {unknown} value @returns {Date|null} */
 export const parseDateTime = (value) => {
   if (value === null || value === undefined || value === '') {
     return null
@@ -63,6 +67,7 @@ export const parseDateTime = (value) => {
   return null
 }
 
+/** @param {unknown} value @param {{fallback?: string, showDate?: boolean, showSeconds?: boolean}} [options={}] @returns {string} */
 export const formatDateTime = (value, options = {}) => {
   const { fallback = '-', showDate = true, showSeconds = true } = options
 
@@ -79,9 +84,11 @@ export const formatDateTime = (value, options = {}) => {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${timePart}`
 }
 
+/** @param {unknown} value @param {{fallback?: string, showSeconds?: boolean}} [options={}] @returns {string} */
 export const formatTimeOnly = (value, options = {}) =>
   formatDateTime(value, { ...options, showDate: false, showSeconds: options.showSeconds ?? true })
 
+/** @param {unknown} value @param {{fallback?: string, showSeconds?: boolean}} [options={}] @returns {string} */
 export const formatMonthDayTime = (value, options = {}) => {
   const { fallback = '-', showSeconds = false } = options
   const date = parseDateTime(value)

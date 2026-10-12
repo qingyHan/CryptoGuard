@@ -84,25 +84,25 @@ public class EnhancedAlertEngine implements Serializable {
         if (analysis.isPriceSpike()) {
             createAlert(symbol, AlertType.PRICE_SPIKE, AlertSeverity.HIGH,
                     String.format("价格突变：当前价格 %s，建议关注", analysis.getCurrentPrice()),
-                    0.85, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
+                    0.85, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
         }
 
         // 2. 交易量异常预警
         if (analysis.isVolumeAnomaly()) {
             createAlert(symbol, AlertType.VOLUME_ANOMALY, AlertSeverity.MEDIUM,
                     "交易量异常：交易量突增3倍以上",
-                    0.75, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
+                    0.75, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
         }
 
         // 3. 波动率预警
         if (analysis.getRiskLevel() == RealTimeAnalyzer.RiskLevel.EXTREME) {
             createAlert(symbol, AlertType.VOLATILITY_SURGE, AlertSeverity.CRITICAL,
                     String.format("极高波动率：%.4f，市场极不稳定", analysis.getVolatility()),
-                    0.90, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
+                    0.90, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
         } else if (analysis.getRiskLevel() == RealTimeAnalyzer.RiskLevel.HIGH) {
             createAlert(symbol, AlertType.VOLATILITY_SURGE, AlertSeverity.MEDIUM,
                     String.format("高波动率：%.4f，注意风险", analysis.getVolatility()),
-                    0.70, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
+                    0.70, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
         }
 
         // 4. 趋势反转预警
@@ -110,18 +110,18 @@ public class EnhancedAlertEngine implements Serializable {
             createAlert(symbol, AlertType.TREND_REVERSAL, AlertSeverity.HIGH,
                     String.format("趋势反转：%s (强度: %.1f%%)",
                             analysis.getTrend().getDescription(), analysis.getTrendStrength()),
-                    0.80, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
+                    0.80, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
         }
 
         // 5. RSI 超买/超卖预警
-        if (analysis.getRsi() > 70) {
+        if (analysis.getRsi() != null && analysis.getRsi() > 70) {
             createAlert(symbol, AlertType.RSI_OVERBOUGHT, AlertSeverity.MEDIUM,
                     String.format("RSI超买：%.2f，可能回调", analysis.getRsi()),
-                    0.65, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
-        } else if (analysis.getRsi() < 30) {
+                    0.65, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
+        } else if (analysis.getRsi() != null && analysis.getRsi() < 30) {
             createAlert(symbol, AlertType.RSI_OVERSOLD, AlertSeverity.MEDIUM,
                     String.format("RSI超卖：%.2f，可能反弹", analysis.getRsi()),
-                    0.65, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
+                    0.65, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
         }
 
         // 6. 支撑位/压力位突破预警
@@ -129,13 +129,13 @@ public class EnhancedAlertEngine implements Serializable {
             createAlert(symbol, AlertType.SUPPORT_BREAK, AlertSeverity.HIGH,
                     String.format("跌破支撑位：%s < %s",
                             analysis.getCurrentPrice(), analysis.getSupportLevel()),
-                    0.75, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
+                            0.75, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
         }
         if (detectResistanceBreak(analysis)) {
             createAlert(symbol, AlertType.RESISTANCE_BREAK, AlertSeverity.MEDIUM,
                     String.format("突破压力位：%s > %s",
                             analysis.getCurrentPrice(), analysis.getResistanceLevel()),
-                    0.70, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
+                    0.70, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
         }
 
         // 7. 动量预警
@@ -143,7 +143,7 @@ public class EnhancedAlertEngine implements Serializable {
             AlertSeverity severity = analysis.getMomentum() > 0 ? AlertSeverity.MEDIUM : AlertSeverity.HIGH;
             createAlert(symbol, AlertType.MOMENTUM_SHIFT, severity,
                     String.format("强劲动量：%.2f%%，市场活跃", analysis.getMomentum()),
-                    0.60, analysis.getCurrentPrice(), null, effectiveStateStore).ifPresent(alerts::add);
+                    0.60, analysis.getCurrentPrice(), null, analysis.getTimestamp(), effectiveStateStore).ifPresent(alerts::add);
         }
 
         return alerts;
@@ -166,9 +166,10 @@ public class EnhancedAlertEngine implements Serializable {
                                                          double confidence,
                                                          BigDecimal currentPrice,
                                                          BigDecimal changePercent,
+                                                         String currentTimestamp,
                                                          AlertStateStore stateStore) {
         String cooldownKey = symbol + "_" + type.name();
-        LocalDateTime now = DateTimeUtil.nowUtc();
+        LocalDateTime now = alertTime(currentTimestamp);
 
         // 冷却期检查
         LocalDateTime lastAlert = stateStore.getRecentAlert(cooldownKey);
@@ -191,11 +192,14 @@ public class EnhancedAlertEngine implements Serializable {
         Map<String, Object> metadata = new HashMap<>();
         metadata.put("confidence", confidence);
         metadata.put("score", score);
+        // 当前指标来自按 symbol 聚合的跨交易所成交 K 线，不代表任一单独交易所。
+        metadata.put("marketScope", "COMPOSITE_TRADES");
 
         AlertRecord record = AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
                 .alertType(type)
                 .symbol(symbol)
+                .sourceExchange("composite")
                 .severity(severity)
                 .triggerTime(now)
                 .currentPrice(currentPrice)
@@ -208,6 +212,11 @@ public class EnhancedAlertEngine implements Serializable {
 
         log.info("生成预警: symbol={}, type={}, severity={}, message={}", symbol, type, severity, message);
         return java.util.Optional.of(record);
+    }
+
+    private LocalDateTime alertTime(String timestamp) {
+        LocalDateTime parsed = DateTimeUtil.parseUtcDateTimeFlexible(timestamp);
+        return parsed == null ? DateTimeUtil.nowUtc() : parsed;
     }
 
     /**
@@ -233,7 +242,12 @@ public class EnhancedAlertEngine implements Serializable {
                 && currTrend == RealTimeAnalyzer.TrendDirection.DOWNTREND)
                 || (prevTrend == RealTimeAnalyzer.TrendDirection.DOWNTREND
                 && currTrend == RealTimeAnalyzer.TrendDirection.UPTREND);
-        config.setLastTrend(currTrend);
+        // 横盘/未知是“没有新方向”的状态，不能覆盖上一条有效趋势，
+        // 否则 UP -> SIDEWAYS -> DOWN 会丢失真实反转。
+        if (currTrend == RealTimeAnalyzer.TrendDirection.UPTREND
+                || currTrend == RealTimeAnalyzer.TrendDirection.DOWNTREND) {
+            config.setLastTrend(currTrend);
+        }
         stateStore.putThresholdConfig(symbol, config);
         return reversed && current.getTrendStrength() > 50;
     }
@@ -242,7 +256,7 @@ public class EnhancedAlertEngine implements Serializable {
      * 检测跌破支撑位（价格 < 支撑位 * 0.995）。
      */
     private boolean detectSupportBreak(AnalysisResult analysis) {
-        if (analysis.getSupportLevel() == null
+        if (analysis.getCurrentPrice() == null || analysis.getSupportLevel() == null
                 || analysis.getSupportLevel().compareTo(BigDecimal.ZERO) == 0) {
             return false;
         }
@@ -254,7 +268,7 @@ public class EnhancedAlertEngine implements Serializable {
      * 检测突破压力位（价格 > 压力位 * 1.005）。
      */
     private boolean detectResistanceBreak(AnalysisResult analysis) {
-        if (analysis.getResistanceLevel() == null
+        if (analysis.getCurrentPrice() == null || analysis.getResistanceLevel() == null
                 || analysis.getResistanceLevel().compareTo(BigDecimal.ZERO) == 0) {
             return false;
         }

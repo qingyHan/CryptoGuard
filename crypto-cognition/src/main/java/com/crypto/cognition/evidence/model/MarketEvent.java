@@ -21,6 +21,9 @@ public class MarketEvent {
     /** 事件类型，例如 "ALERT", "SIGNAL", "ANOMALY" 等 */
     String eventType;
 
+    /** 告警严重度；日报统计必须使用数据库事实，不能从消息文本猜测。 */
+    String severity;
+
     /** 标的交易对，例如 "BTC_USDT" */
     String symbol;
 
@@ -32,4 +35,11 @@ public class MarketEvent {
 
     /** JSON 格式的元数据与详情载荷 */
     String payloadJson;
+
+    /**
+     * 触发事件本身的来源等级。告警通常是规则/模型计算产物，不能仅因已写入数据库就视为交易所观测。
+     * 未由调用方声明时保持 UNKNOWN，由证据图和叙事层按未知事实处理。
+     */
+    @Builder.Default
+    DataProvenance provenance = DataProvenance.UNKNOWN;
 }

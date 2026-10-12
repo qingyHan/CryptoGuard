@@ -134,6 +134,8 @@ class VolumeStatisticsAggregateFunctionTest {
     private TradeEvent buildTrade(String symbol, String price, String quantity) {
         return TradeEvent.builder()
                 .symbol(symbol)
+                .sourceExchange("TEST")
+                .sourceSymbol(symbol)
                 .price(new BigDecimal(price))
                 .quantity(new BigDecimal(quantity))
                 .eventTime(BASE_TIME)

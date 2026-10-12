@@ -1,11 +1,15 @@
 package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
+import com.crypto.api.config.GlobalExceptionHandler;
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -15,11 +19,58 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 class ArbitrageControllerTest {
+
+    @Test
+    void unavailableArbitrageSourceMustReturnFailureInsteadOfEmptySuccess() throws Exception {
+        AnalysisService service = mock(AnalysisService.class);
+        when(service.getArbitrageAlerts(null, null, null, 24, 1000))
+                .thenThrow(new ClickHouseQueryException("queryArbitrageAlerts",
+                        new DataAccessResourceFailureException("secret-database-details")));
+        MockMvcBuilders.standaloneSetup(new ArbitrageController(service))
+                .setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(get("/api/arbitrage/opportunities"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(503))
+                .andExpect(jsonPath("$.message").value("数据服务暂不可用，请稍后重试"))
+                .andExpect(jsonPath("$.data").doesNotExist());
+    }
+
+    @Test
+    void missingSpreadsRemainUnknownAndZeroParticipatesInAggregates() {
+        AnalysisService service = mock(AnalysisService.class);
+        ArbitrageController controller = new ArbitrageController(service);
+        when(service.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of(
+                Map.of("symbol", "BTC-USDT", "route", "A -> B", "spread_pct", 0.0d,
+                        "detected_at", LocalDateTime.of(2026, 10, 3, 1, 0)),
+                Map.of("symbol", "BTC-USDT", "route", "A -> B", "spread_pct", 2.0d,
+                        "detected_at", LocalDateTime.of(2026, 10, 3, 2, 0)),
+                Map.of("symbol", "ETH-USDT", "route", "C -> D", "spread_pct", Double.NaN),
+                Map.of("symbol", "SOL-USDT", "route", "E -> F", "spread_pct", false)));
+        Map<String, Object> data = controller.opportunities(null, null, null, 24, 120).getData();
+        Map<?, ?> summary = (Map<?, ?>) data.get("summary");
+        assertEquals(1.0d, summary.get("avg_spread_pct"));
+        assertEquals(2.0d, summary.get("max_spread_pct"));
+        List<?> routes = (List<?>) data.get("topRoutes");
+        assertEquals(1.0d, ((Map<?, ?>) routes.getFirst()).get("avg_spread_pct"));
+        assertNull(((Map<?, ?>) routes.getLast()).get("max_spread_pct"));
+        List<?> symbols = (List<?>) data.get("topSymbols");
+        assertNull(((Map<?, ?>) symbols.getLast()).get("max_spread_pct"));
+
+        when(service.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of());
+        summary = (Map<?, ?>) controller.opportunities(null, null, null, 24, 120).getData().get("summary");
+        assertNull(summary.get("avg_spread_pct"));
+        assertNull(summary.get("max_spread_pct"));
+        assertEquals(0, summary.get("total_alerts"));
+    }
 
     @Test
     void controllerShouldExposeOnlyUnversionedBasePath() {
@@ -54,7 +105,7 @@ class ArbitrageControllerTest {
                         "route", "OKX -> Binance",
                         "low_exchange", "OKX",
                         "high_exchange", "Binance",
-                        "spread_pct", 0.51d,
+                        "spread_pct", 1.51d,
                         "detected_at", LocalDateTime.of(2026, 4, 20, 12, 0, 30),
                         "source_type", "mainline_alert")));
 
@@ -89,6 +140,8 @@ class ArbitrageControllerTest {
         List<?> items = (List<?>) data.get("items");
         Map<?, ?> merged = (Map<?, ?>) items.getFirst();
         assertEquals("merged", merged.get("source_type"));
+        assertEquals("GROSS", merged.get("spread_basis"));
+        assertEquals(0.82d, merged.get("spread_pct"), "不能用更大的净值覆盖毛值快照");
         assertInstanceOf(List.class, merged.get("sources"));
     }
 

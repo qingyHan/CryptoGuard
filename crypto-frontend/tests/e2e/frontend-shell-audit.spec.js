@@ -38,7 +38,7 @@ const installShellApiMocks = async (page) => {
           user: profile
         })
       }
-      if (pathname === '/api/alerts/unread/count') return ok(route, { count: 2 })
+      if (pathname === '/api/alerts/unread/count') return ok(route, 2)
       if (pathname === '/api/user/symbols') {
         return ok(route, { selectedSymbols: ['BTC-USDT', 'ETH-USDT'] })
       }
@@ -56,7 +56,20 @@ const installShellApiMocks = async (page) => {
           }
         ])
       }
-      if (pathname === '/api/market/kline') return ok(route, [])
+      if (pathname === '/api/market/kline') return ok(route, { data: [], count: 0 })
+      if (pathname === '/api/user/preferences/symbols/quote-currencies') {
+        return ok(route, [{ quoteCurrency: 'USDT', symbolCount: 2 }])
+      }
+      if (pathname.startsWith('/api/market/funding-rates/')) {
+        return ok(route, {
+          symbol: decodeURIComponent(pathname.split('/').at(-1)),
+          latest: null,
+          history: [],
+          count: 0,
+          provenance: 'NO_SAMPLE'
+        })
+      }
+      if (pathname === '/api/alerts/notifications/overview') return ok(route, { summary: {} })
       if (pathname === '/api/monitor/overview') {
         return ok(route, {
           kafka: { status: 'healthy', lag: 0, messagesPerSecond: 12.5 },
@@ -91,11 +104,20 @@ const installShellApiMocks = async (page) => {
 const horizontalCenter = (box) => box.x + box.width / 2
 
 test.describe('应用外壳视觉与交互审查', () => {
+  let contractErrors
   test.beforeEach(async ({ page }) => {
+    contractErrors = []
+    page.on('console', (message) => {
+      if (/响应格式无效|无效结构|计价货币列表失败/.test(message.text()))
+        contractErrors.push(message.text())
+    })
     mkdirSync(auditOutputDir, { recursive: true })
     await bootstrapAdminSession(page)
     await installShellApiMocks(page)
     await installBackendFreeBrowserMocks(page)
+  })
+  test.afterEach(() => {
+    expect(contractErrors).toEqual([])
   })
 
   test('桌面侧栏主题、收起对齐与关键反馈均可用', async ({ page }) => {
@@ -123,7 +145,7 @@ test.describe('应用外壳视觉与交互审查', () => {
 
     const asideBox = await aside.boundingBox()
     const menuSectionBox = await page.locator('.menu-section').boundingBox()
-    const menuBox = await page.locator('.el-menu--collapse').boundingBox()
+    const menuBox = await page.getByRole('navigation', { name: '主导航' }).boundingBox()
     const firstMenuItemBox = await page.locator('.menu-item-custom').first().boundingBox()
     const firstMenuItemStyle = await page
       .locator('.menu-item-custom')
@@ -156,10 +178,14 @@ test.describe('应用外壳视觉与交互审查', () => {
       fullPage: true
     })
 
+    await page.getByRole('button', { name: /^账户设置：/ }).click()
+    await page.getByRole('menuitem', { name: '系统与设置', exact: true }).click()
+    await expect(page).toHaveURL(/\/settings$/)
     await page.getByRole('button', { name: /当前主题：浅色/ }).click()
     await page.getByRole('menuitem', { name: /深色/ }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await expect(page.locator('.theme-menu')).toBeHidden()
+    await page.goto('/dashboard')
     const bodyBackgroundDark = await page
       .locator('.main-container')
       .evaluate((node) => getComputedStyle(node).backgroundColor)
@@ -178,7 +204,7 @@ test.describe('应用外壳视觉与交互审查', () => {
     ).toBeLessThanOrEqual(1)
 
     await page.getByRole('button', { name: '展开侧边导航' }).click()
-    await page.getByRole('menuitem', { name: '行情中心' }).click()
+    await page.getByRole('link', { name: '行情中心', exact: true }).click()
     await expect(page).toHaveURL(/\/market$/)
     await expect(page.getByText('行情中心', { exact: true }).first()).toBeVisible()
 
@@ -188,7 +214,8 @@ test.describe('应用外壳视觉与交互审查', () => {
     await alertsButton.click()
     await expect(page).toHaveURL(/\/alerts$/)
 
-    await page.getByRole('button', { name: '退出登录' }).click()
+    await page.getByRole('button', { name: /^账户设置：/ }).click()
+    await page.getByRole('menuitem', { name: '退出登录' }).click()
     const dialog = page.getByRole('dialog', { name: '退出确认' })
     await expect(dialog).toBeVisible()
     // 等待打开动效结束，确保审查截图记录的是完整不透明的最终状态。
@@ -264,12 +291,12 @@ test.describe('应用外壳视觉与交互审查', () => {
     expect(shellGeometry.logoTop).toBeGreaterThanOrEqual(shellGeometry.asideTop)
     expect(shellGeometry.statusBottom).toBeLessThanOrEqual(shellGeometry.asideBottom)
 
-    await page.getByRole('menuitem', { name: '行情中心' }).click()
+    await page.getByRole('link', { name: '行情中心', exact: true }).click()
     await expect(page).toHaveURL(/\/market$/)
-    const localRefreshState = page.locator('.realtime-status-bar .stat-value')
-    await expect(localRefreshState).toHaveText(/实时推送|定时刷新|链路离线|正在重连/)
-    await expect(localRefreshState).not.toHaveText('POLLING')
-    expect(await page.getByText('POLLING', { exact: true }).count()).toBeLessThanOrEqual(1)
+    // 行情页不再维护重复的局部实时工具栏；状态与手动更新入口统一在全局头部。
+    await expect(page.locator('.header-health')).toHaveText(/LIVE|POLLING|RECONNECT|OFFLINE/)
+    await expect(page.getByRole('button', { name: '更新行情' })).toBeVisible()
+    expect(await page.locator('.realtime-status-bar').count()).toBe(0)
     await page.screenshot({
       path: path.join(auditOutputDir, '06-market-low-height-polling.png'),
       fullPage: true

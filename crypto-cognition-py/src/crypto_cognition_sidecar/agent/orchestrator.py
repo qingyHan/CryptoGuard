@@ -27,6 +27,11 @@ from crypto_cognition_sidecar.agent.contracts import (
     ChatRole,
     ChatStep,
 )
+from crypto_cognition_sidecar.agent.evidence import (
+    qualification_reason,
+    qualified_runtime_signal,
+    runtime_evidence_payload,
+)
 from crypto_cognition_sidecar.agent.state_graph import run_agent_graph
 from crypto_cognition_sidecar.agent.tool_registry import ToolRegistry, get_tool_registry
 from crypto_cognition_sidecar.agent.tools.base import Observation, sanitize_tool_error
@@ -110,6 +115,48 @@ class AgentOrchestrator:
         "eventid",
         "事件 id",
     )
+    # 查询中明确点名的数据面必须由对应工具提供证据；否则不能用任意
+    # 一个有数据的工具结果替代（例如用 K 线回答资金费率）。
+    QUERY_EVIDENCE_REQUIREMENTS = (
+        (
+            ("资金费率", "资金费", "funding rate", "funding", "基差", "basis"),
+            frozenset({"query_funding_rate"}),
+        ),
+        (
+            ("盘口", "买卖盘", "深度", "orderbook", "order book", "depth"),
+            frozenset({"query_orderbook_snapshot"}),
+        ),
+        (
+            ("链上", "链上转账", "鲸鱼", "大额转账", "on-chain", "onchain", "whale"),
+            frozenset({"fetch_onchain_near"}),
+        ),
+        (
+            ("模型预测", "预测信号", "预测分数", "model prediction", "prediction"),
+            frozenset({"get_model_prediction"}),
+        ),
+        (
+            ("特征快照", "技术指标", "指标快照", "feature snapshot", "rsi", "macd"),
+            frozenset({"get_feature_snapshot"}),
+        ),
+        (("告警", "预警", "alerts", "alert"), frozenset({"query_alerts"})),
+        (("套利", "价差", "arbitrage", "spread"), frozenset({"query_arbitrage_events"})),
+        (
+            ("数据质量", "质量门禁", "dq", "data quality"),
+            frozenset({"query_dq_suspect_events", "query_ops_runtime"}),
+        ),
+        (
+            ("案例", "相似", "历史事件", "similar", "historical"),
+            frozenset({"recall_similar_cases", "get_event_evidence"}),
+        ),
+    )
+    INTENT_GROUNDING_ACTIONS = (
+        ("query_funding_rate", lambda symbol: {"symbol": symbol}),
+        ("query_orderbook_snapshot", lambda symbol: {"symbol": symbol}),
+        ("query_alerts", lambda symbol: {"symbol": symbol, "limit": 20}),
+        ("query_arbitrage_events", lambda symbol: {"symbol": symbol}),
+        ("query_dq_suspect_events", lambda symbol: {"symbol": symbol}),
+        ("query_ops_runtime", lambda symbol: {}),
+    )
     MARKET_TOOL_NAMES = frozenset(
         {
             "query_kline",
@@ -146,6 +193,19 @@ class AgentOrchestrator:
             "get_event_evidence",
             "get_model_prediction",
             "get_feature_snapshot",
+        }
+    )
+    SYMBOL_BOUND_TOOL_NAMES = frozenset(
+        {
+            "query_kline",
+            "query_alerts",
+            "query_arbitrage_events",
+            "query_funding_rate",
+            "query_orderbook_snapshot",
+            "fetch_onchain_near",
+            "get_feature_snapshot",
+            "get_model_prediction",
+            "query_dq_suspect_events",
         }
     )
 
@@ -248,11 +308,17 @@ class AgentOrchestrator:
     def _tool_schemas_for_query(self, query: str | None) -> list[dict[str, Any]]:
         """只向模型暴露本轮任务需要的工具，硬上限为 8 个。"""
         normalized = (query or "").casefold()
+        required_groups = self._required_evidence_groups(query)
         allowed = (
             self.OPS_TOOL_NAMES
             if any(keyword.casefold() in normalized for keyword in self.DQ_OPS_QUERY_KEYWORDS)
             else self.MARKET_TOOL_NAMES
         )
+        # 查询可以同时包含多个数据面（例如“资金费率和数据质量”）。
+        # 基础工具集之外必须显式加入每个门禁所需的工具，否则模型根本无法
+        # 取得满足最终回答契约的证据。
+        for group in required_groups:
+            allowed = allowed | group
         if any(keyword.casefold() in normalized for keyword in self.HISTORICAL_QUERY_KEYWORDS):
             allowed = (allowed | {"recall_similar_cases", "get_event_evidence"}) - {
                 "fetch_onchain_near",
@@ -266,7 +332,16 @@ class AgentOrchestrator:
             name = function.get("name") if isinstance(function, dict) else None
             if name in allowed:
                 schemas.append(schema)
-        return schemas[:8]
+        if len(schemas) <= 8:
+            return schemas
+
+        # 保证门禁要求的工具在硬上限内优先保留，再补充通用工具。
+        required_names = {name for group in required_groups for name in group}
+        prioritized = [
+            item for item in schemas if item.get("function", {}).get("name") in required_names
+        ]
+        generic = [item for item in schemas if item not in prioritized]
+        return (prioritized + generic)[:8]
 
     def _success_response(
         self,
@@ -277,6 +352,9 @@ class AgentOrchestrator:
         started_at: float,
         correlation_id: str,
         symbol: str,
+        query: str | None = None,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
     ) -> AgentResponse:
         """成功完成（拿到有项目证据支撑的 final_answer）时的统一响应构造。"""
         return AgentResponse(
@@ -284,94 +362,100 @@ class AgentOrchestrator:
             mode="agent",
             answer=answer,
             steps=steps,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
             total_tokens=used_tokens,
             total_latency_ms=max(0, int((time.time() - started_at) * 1000)),
             correlation_id=correlation_id,
             is_template_fallback=False,
-            grounded=True,
-            evidence_count=self._project_evidence_count(steps),
+            grounded=self._has_project_evidence(steps, symbol, query),
+            evidence_count=self._project_evidence_count(steps, symbol, query),
             data_missing_reason=None,
             view_spec=self._synthesize_view_spec(steps, symbol),
         )
 
     @staticmethod
-    def _has_project_evidence(steps: list[ChatStep]) -> bool:
-        return any(AgentOrchestrator._is_successful_project_evidence(step) for step in steps)
+    def _has_project_evidence(
+        steps: list[ChatStep], symbol: str | None = None, query: str | None = None
+    ) -> bool:
+        cls = AgentOrchestrator
+        matching = [
+            step
+            for step in steps
+            if cls._is_successful_project_evidence(step)
+            and cls._evidence_matches_request(step, symbol, query)
+        ]
+        if not matching:
+            return False
+        groups = cls._required_evidence_groups(query)
+        return all(any(step.action_name in group for step in matching) for group in groups)
 
     @staticmethod
-    def _project_evidence_count(steps: list[ChatStep]) -> int:
-        return sum(1 for step in steps if AgentOrchestrator._is_successful_project_evidence(step))
+    def _project_evidence_count(
+        steps: list[ChatStep], symbol: str | None = None, query: str | None = None
+    ) -> int:
+        return sum(
+            1
+            for step in steps
+            if AgentOrchestrator._is_successful_project_evidence(step)
+            and AgentOrchestrator._evidence_matches_request(step, symbol, query)
+        )
+
+    @classmethod
+    def _required_evidence_groups(cls, query: str | None) -> tuple[frozenset[str], ...]:
+        normalized = (query or "").casefold()
+        return tuple(
+            actions
+            for keywords, actions in cls.QUERY_EVIDENCE_REQUIREMENTS
+            if any(keyword.casefold() in normalized for keyword in keywords)
+        )
+
+    @staticmethod
+    def _evidence_matches_request(step: ChatStep, symbol: str | None, query: str | None) -> bool:
+        """确认工具证据仍属于当前请求，避免跨交易对污染接地门禁。"""
+        if not symbol:
+            expected = None
+        else:
+            expected = str(symbol).strip().upper()
+        if step.action_name in AgentOrchestrator.SYMBOL_BOUND_TOOL_NAMES:
+            requested = (
+                step.action_input.get("symbol") if isinstance(step.action_input, dict) else None
+            )
+            if expected is not None and (
+                not isinstance(requested, str) or requested.strip().upper() != expected
+            ):
+                return False
+        return qualification_reason(step.action_name or "", step.observation, expected) is None
 
     @staticmethod
     def _is_successful_project_evidence(step: ChatStep) -> bool:
         return bool(
             step.action_name
             and step.action_name in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS
-            and isinstance(step.observation, dict)
-            and AgentOrchestrator._observation_has_usable_data(step.observation)
+            and qualification_reason(step.action_name, step.observation) is None
         )
 
     @staticmethod
-    def _observation_has_usable_data(observation: dict[str, Any]) -> bool:
-        """拒绝成功但为空的工具结果，避免把元数据误计为项目证据。"""
-        if not observation or "error" in observation or observation.get("available") is False:
-            return False
-
-        count = observation.get("count")
-        if isinstance(count, (int, float)):
-            return count > 0
-
-        collection_keys = (
-            "klines",
-            "alerts",
-            "events",
-            "cases",
-            "bids",
-            "asks",
-            "history",
-            "nodes",
-            "edges",
-        )
-        if any(
-            isinstance(observation.get(key), (list, dict)) and observation[key]
-            for key in collection_keys
-        ):
-            return True
-
-        if isinstance(observation.get("event"), dict) and observation["event"]:
-            return True
-
-        metadata_keys = {
-            "available",
-            "count",
-            "history_count",
-            "symbol",
-            "source",
-            "requested_at",
-            "provenance",
-            "note",
-            "message",
-            "fallback_reason",
-        }
-        for key, value in observation.items():
-            if key in metadata_keys or value is None or isinstance(value, bool):
-                continue
-            if isinstance(value, (int, float)):
-                return True  # 0 也可能是有效的模型分数或资金费率
-            if isinstance(value, str) and value.strip():
-                return True
-            if isinstance(value, (list, dict)) and value:
-                return True
-        return False
-
-    @staticmethod
-    def _data_missing_reason(steps: list[ChatStep], fallback_reason: str) -> str | None:
-        if AgentOrchestrator._project_evidence_count(steps) > 0:
+    def _data_missing_reason(
+        steps: list[ChatStep],
+        fallback_reason: str,
+        symbol: str | None = None,
+        query: str | None = None,
+    ) -> str | None:
+        if AgentOrchestrator._has_project_evidence(steps, symbol, query):
             return None
         project_steps = [
             step for step in steps if step.action_name in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS
         ]
         if project_steps:
+            if any(
+                isinstance(step.observation, dict)
+                and step.observation.get("error")
+                in {"unqualified_kline_evidence", "unqualified_project_evidence"}
+                and step.observation.get("reason") != "unavailable"
+                for step in project_steps
+            ):
+                return "project_evidence_unqualified"
             errors = [
                 str(step.observation.get("error", ""))
                 for step in project_steps
@@ -381,6 +465,12 @@ class AgentOrchestrator:
                 if all(error.startswith("tool_timeout") for error in errors):
                     return "project_evidence_timeout"
                 return "project_evidence_unavailable"
+            if any(
+                qualification_reason(step.action_name or "", step.observation)
+                not in {"empty", "unavailable"}
+                for step in project_steps
+            ):
+                return "project_evidence_unqualified"
             return "project_evidence_empty"
         return fallback_reason or "missing_project_evidence"
 
@@ -398,7 +488,7 @@ class AgentOrchestrator:
                     thought=f"降级前采集项目证据：{action_name}",
                     action_name=action_name,
                     action_input=args,
-                    observation=self._observation_payload(observation),
+                    observation=self._observation_payload(observation, symbol),
                     is_final=False,
                     latency_ms=int((time.perf_counter() - step_start) * 1000),
                 )
@@ -407,13 +497,42 @@ class AgentOrchestrator:
 
     @classmethod
     def _grounding_actions_for(cls, query: str | None) -> tuple[tuple[str, Any], ...]:
-        normalized = (query or "").lower()
-        if any(keyword in normalized for keyword in cls.DQ_OPS_QUERY_KEYWORDS):
-            return cls.DQ_OPS_GROUNDING_ACTIONS
-        return cls.MARKET_GROUNDING_ACTIONS
+        normalized = (query or "").casefold()
+        dq_requested = any(
+            keyword.casefold() in normalized for keyword in cls.DQ_OPS_QUERY_KEYWORDS
+        )
+        required_groups = cls._required_evidence_groups(query)
+        market_requested = any(
+            keyword in normalized for keyword in ("行情", "市场", "market", "风险", "risk")
+        )
+
+        # 先按稳定顺序加入基础集合，再追加每个显式数据面的工具；去重后
+        # 既保留通用行情取证，也不会因多个意图互相覆盖而漏采证据。
+        candidates: list[tuple[str, Any]] = []
+        if dq_requested:
+            candidates.extend(cls.DQ_OPS_GROUNDING_ACTIONS)
+        elif market_requested:
+            candidates.extend(cls.MARKET_GROUNDING_ACTIONS)
+
+        for group in required_groups:
+            for action_name, args_factory in cls.INTENT_GROUNDING_ACTIONS:
+                if action_name in group:
+                    candidates.append((action_name, args_factory))
+                    break
+
+        if not candidates:
+            candidates.extend(cls.MARKET_GROUNDING_ACTIONS)
+
+        unique: list[tuple[str, Any]] = []
+        seen: set[str] = set()
+        for action in candidates:
+            if action[0] not in seen:
+                unique.append(action)
+                seen.add(action[0])
+        return tuple(unique)
 
     @staticmethod
-    def _observation_payload(observation: Observation) -> Any:
+    def _observation_payload(observation: Observation, symbol: str | None = None) -> Any:
         if not observation.success:
             return {
                 "error": sanitize_tool_error(observation.error),
@@ -422,35 +541,47 @@ class AgentOrchestrator:
             }
         payload = observation.result
         if not isinstance(payload, dict):
-            return payload
-        # 工具是事实边界。若 Java 端尚未返回完整 provenance，统一在 Agent
-        # 证据链补齐来源和读取时间；已有值绝不覆盖，避免把合成/未知数据冒充观测。
-        if "provenance" in payload and "source" in payload and "retrievedAt" in payload:
-            return payload
-        result = dict(payload)
-        if "provenance" not in result:
-            missing = result.get("available") is False or "error" in result
-            if observation.tool_name == "search_knowledge":
-                result["provenance"] = "KNOWLEDGE"
-            elif missing:
-                result["provenance"] = "UNKNOWN"
-            else:
-                result["provenance"] = {
-                    "query_kline": "OBSERVED",
-                    "query_alerts": "DERIVED",
-                    "query_arbitrage_events": "DERIVED",
-                    "query_ops_runtime": "OBSERVED",
-                    "query_dq_suspect_events": "DERIVED",
-                    "query_funding_rate": "OBSERVED",
-                    "query_orderbook_snapshot": "OBSERVED",
-                    "fetch_onchain_near": "OBSERVED",
-                    "recall_similar_cases": "DERIVED",
-                    "get_event_evidence": "OBSERVED",
-                    "get_model_prediction": "DERIVED",
-                    "get_feature_snapshot": "DERIVED",
-                }.get(observation.tool_name, "UNKNOWN")
-        result.setdefault("source", f"java-internal:{observation.tool_name}")
+            if observation.tool_name not in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS:
+                return payload
+            return {
+                "error": "unqualified_project_evidence",
+                "reason": "invalid_payload",
+                "provenance": "UNKNOWN",
+                "retrievedAt": datetime.now(UTC).isoformat(),
+            }
+        # 只能记录本次读取时间；来源与派生性质由事实拥有者声明，不能按工具名猜测。
+        result = (
+            runtime_evidence_payload(payload)
+            if observation.tool_name == "query_ops_runtime"
+            else dict(payload)
+        )
+        result.setdefault("provenance", "UNKNOWN")
+        result.setdefault("source", "UNKNOWN")
+        # 来源已经冻结的检索时刻不可被编排器覆盖，否则时间资格随传输延迟漂移。
         result.setdefault("retrievedAt", datetime.now(UTC).isoformat())
+        if observation.tool_name in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS:
+            reason = qualification_reason(observation.tool_name, result, symbol)
+            if reason not in (None, "empty"):
+                # 所有项目事实共用证据门禁；拒绝的数据不可进入模型上下文或历史记录。
+                return {
+                    "error": (
+                        "unqualified_kline_evidence"
+                        if observation.tool_name == "query_kline"
+                        else "unqualified_project_evidence"
+                    ),
+                    "reason": reason,
+                    "available": False,
+                    "status": "UNKNOWN",
+                    "missingReason": (
+                        "invalid_flags"
+                        if observation.tool_name == "query_ops_runtime"
+                        and result.get("missingReason") == "invalid_flags"
+                        else reason
+                    ),
+                    "source": result["source"],
+                    "provenance": result["provenance"],
+                    "retrievedAt": result["retrievedAt"],
+                }
         return result
 
     @staticmethod
@@ -505,9 +636,9 @@ class AgentOrchestrator:
         steps_summary = "; ".join(
             f"{s.action_name or 'n/a'}({AgentOrchestrator._step_status(s)})" for s in steps[-3:]
         )
-        evidence = AgentOrchestrator._summarize_evidence(steps)
+        evidence = AgentOrchestrator._summarize_evidence(steps, symbol)
         if evidence:
-            if not AgentOrchestrator._has_usable_project_data(steps):
+            if not AgentOrchestrator._has_usable_project_data(steps, symbol, query):
                 return (
                     f"LLM 推理当前降级（原因：{reason}），但项目内证据不足，不能给出金融判断。\n\n"
                     f"交易对：{symbol}\n"
@@ -534,11 +665,11 @@ class AgentOrchestrator:
     @staticmethod
     def _facts_only_answer(query: str, symbol: str, steps: list[ChatStep]) -> str:
         """无模型模式只汇总已观测事实，明确禁止推导交易结论。"""
-        evidence = AgentOrchestrator._summarize_evidence(steps)
-        if not evidence:
+        evidence = AgentOrchestrator._summarize_evidence(steps, symbol)
+        if not AgentOrchestrator._has_project_evidence(steps, symbol, query):
             return (
                 f"事实模式未取得可用项目数据。交易对：{symbol}。"
-                f"原始问题：{query}。请检查数据源后重试。"
+                f"证据检查：{evidence or '无'}。原始问题：{query}。请检查数据源后重试。"
             )
         return (
             f"事实模式（未调用 LLM）仅返回项目工具已观测数据。交易对：{symbol}。\n"
@@ -553,23 +684,23 @@ class AgentOrchestrator:
         return "ok" if step.observation else "empty"
 
     @staticmethod
-    def _has_usable_project_data(steps: list[ChatStep]) -> bool:
-        return any(AgentOrchestrator._is_successful_project_evidence(step) for step in steps)
+    def _has_usable_project_data(
+        steps: list[ChatStep], symbol: str | None = None, query: str | None = None
+    ) -> bool:
+        return AgentOrchestrator._has_project_evidence(steps, symbol, query)
 
     @staticmethod
     def _synthesize_view_spec(steps: list[ChatStep], symbol: str) -> dict[str, Any] | None:
         """从项目证据合成前端动态视图规格（DynamicViewRenderer 契约）。
 
-        当前聚焦 KLINE_TREND——query_kline 是系统提示强制的接地工具，几乎必然出现，
-            且渲染器对其数据形状（对象/数组皆可）容错最好。取最后一个成功且非空的
-            query_kline 观测，避免被中途空结果覆盖。无可视化证据时返回 None（前端优雅跳过）。
+        图表与回答共享来源、结构、标的门禁；取最后一份合格 K 线证据。
+        不满足资格时返回 None，不能绕过回答门禁展示不合格数据。
         """
         kline_step: ChatStep | None = None
         for step in steps:
             if step.action_name != "query_kline":
                 continue
-            obs = step.observation
-            if isinstance(obs, dict) and obs.get("klines"):
+            if AgentOrchestrator._evidence_matches_request(step, symbol, None):
                 kline_step = step  # 持续覆盖 → 取最后一个有效的
         if kline_step is None:
             return None
@@ -585,13 +716,23 @@ class AgentOrchestrator:
         }
 
     @staticmethod
-    def _summarize_evidence(steps: list[ChatStep]) -> str:
+    def _summarize_evidence(steps: list[ChatStep], symbol: str | None = None) -> str:
         parts: list[str] = []
         for step in steps:
             if not isinstance(step.observation, dict):
                 continue
             if "error" in step.observation:
                 parts.append(f"{step.action_name} 失败: {step.observation.get('error')}")
+                continue
+            if step.action_name not in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS:
+                continue
+            reason = qualification_reason(step.action_name, step.observation, symbol)
+            if reason is None and not AgentOrchestrator._evidence_matches_request(
+                step, symbol, None
+            ):
+                reason = "request_scope_mismatch"
+            if reason is not None:
+                parts.append(f"{step.action_name} 证据未通过: {reason}")
                 continue
             count = step.observation.get("count")
             if step.action_name == "query_kline":
@@ -616,10 +757,16 @@ class AgentOrchestrator:
                 )
             elif step.action_name == "query_dq_suspect_events":
                 parts.append(f"DQ可疑事件 {count if count is not None else 0} 条")
+            else:
+                parts.append(
+                    f"{step.action_name} 可用事实（{step.observation['provenance']}，来源：{step.observation['source']}）"
+                )
         return "；".join(parts)
 
     @staticmethod
     def _nested_status(value: Any) -> str:
+        if not qualified_runtime_signal(value):
+            return "UNKNOWN"
         if isinstance(value, dict):
             status = value.get("status")
             if status:

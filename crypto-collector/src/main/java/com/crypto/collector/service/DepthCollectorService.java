@@ -15,6 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -45,6 +46,7 @@ public class DepthCollectorService {
     private final DepthEventProcessor depthEventProcessor;
 
     private final List<BinanceDepthWebSocketClient> clients = new CopyOnWriteArrayList<>();
+    private final java.util.Map<BinanceDepthWebSocketClient, List<String>> symbolsByClient = new ConcurrentHashMap<>();
     private ScheduledExecutorService monitor;
 
     /** 便于单测注入伪客户端工厂。 */
@@ -79,6 +81,11 @@ public class DepthCollectorService {
             log.info("Depth collector disabled (crypto.collector.depth.enabled=false)");
             return;
         }
+        if (!isAllowedEndpoint(props.getBinanceWsBaseUrl())) {
+            log.error("Depth collector disabled: Binance regional endpoint is not accepted as the global Binance source: {}",
+                    props.getBinanceWsBaseUrl());
+            return;
+        }
         List<String> sourceSymbols = resolveSourceSymbols();
         if (sourceSymbols.isEmpty()) {
             log.warn("Depth collector enabled but no symbols resolved; nothing to subscribe");
@@ -92,7 +99,7 @@ public class DepthCollectorService {
             return t;
         });
         long interval = Math.max(5000, props.getMonitorIntervalMs());
-        monitor.scheduleWithFixedDelay(() -> reconnectClosed(sourceSymbols), interval, interval, TimeUnit.MILLISECONDS);
+        monitor.scheduleWithFixedDelay(this::reconnectClosed, interval, interval, TimeUnit.MILLISECONDS);
         log.info("Depth collector started: {} symbols, {} connection(s)", sourceSymbols.size(), clients.size());
     }
 
@@ -110,6 +117,7 @@ public class DepthCollectorService {
             }
         }
         clients.clear();
+        symbolsByClient.clear();
     }
 
     // ── internals ──────────────────────────────────────────────────────────────
@@ -143,28 +151,36 @@ public class DepthCollectorService {
             BinanceDepthWebSocketClient client = clientFactory.create(uri, group, handler);
             client.connect(); // 非阻塞；失败由巡检重连
             clients.add(client);
+            symbolsByClient.put(client, List.copyOf(group));
             log.info("Depth connecting group of {} symbols", group.size());
         } catch (Exception e) {
             log.warn("Depth connect failed for group {}: {}", group, e.getMessage());
         }
     }
 
-    private void reconnectClosed(List<String> allSourceSymbols) {
+    private void reconnectClosed() {
         try {
-            boolean anyClosed = clients.stream().anyMatch(c -> !c.isOpen());
-            if (!anyClosed) {
+            List<BinanceDepthWebSocketClient> closedClients = clients.stream()
+                    .filter(c -> !c.isOpen())
+                    .toList();
+            if (closedClients.isEmpty()) {
                 return;
             }
-            log.info("Depth monitor: detected closed connection(s), rebuilding all");
-            for (BinanceDepthWebSocketClient c : clients) {
+            log.info("Depth monitor: detected {} closed connection(s), reconnecting affected groups",
+                    closedClients.size());
+            for (BinanceDepthWebSocketClient c : closedClients) {
+                List<String> group = symbolsByClient.remove(c);
+                clients.remove(c);
                 try {
                     c.close();
                 } catch (Exception closeError) {
-                    log.warn("Depth client close failed during rebuild: {}", closeError.getMessage());
+                    log.debug("Depth client close failed during reconnect: type={}",
+                            closeError.getClass().getSimpleName());
+                }
+                if (group != null && !group.isEmpty()) {
+                    connectGroup(group);
                 }
             }
-            clients.clear();
-            connectAll(allSourceSymbols);
         } catch (Exception e) {
             log.warn("Depth monitor reconnect error: {}", e.getMessage());
         }
@@ -177,10 +193,31 @@ public class DepthCollectorService {
                 .map(s -> s.toLowerCase(Locale.ROOT) + suffix)
                 .collect(Collectors.joining("/"));
         String base = props.getBinanceWsBaseUrl();
+        if (!isAllowedEndpoint(base)) {
+            throw new IllegalArgumentException("unsupported Binance depth endpoint");
+        }
         if (base.endsWith("/")) {
             base = base.substring(0, base.length() - 1);
         }
         return base + "/stream?streams=" + streams;
+    }
+
+    private boolean isAllowedEndpoint(String endpoint) {
+        if (endpoint == null || endpoint.isBlank()) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(endpoint.trim());
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (!("ws".equalsIgnoreCase(scheme) || "wss".equalsIgnoreCase(scheme))
+                    || host == null || host.isBlank()) {
+                return false;
+            }
+            return !host.equalsIgnoreCase("binance.us") && !host.endsWith(".binance.us");
+        } catch (IllegalArgumentException invalidUri) {
+            return false;
+        }
     }
 
     static List<List<String>> partition(List<String> items, int size) {

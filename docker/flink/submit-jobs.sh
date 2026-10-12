@@ -14,16 +14,20 @@ FEATURE_KLINE_TOPIC="${FEATURE_KLINE_TOPIC:-crypto-kline}"
 FEATURE_TIMEFRAMES="${FEATURE_TIMEFRAMES:-1m}"
 FEATURE_LOOKBACK_BARS="${FEATURE_LOOKBACK_BARS:-120}"
 FEATURE_VERSION="${FEATURE_VERSION:-technical-1m}"
-FEATURE_SNAPSHOT_PARALLELISM="${FEATURE_SNAPSHOT_PARALLELISM:-2}"
+# 本地单 worker 共 8 slots：Kline 占 2，其余六个核心作业各占 1。
+FEATURE_SNAPSHOT_PARALLELISM="${FEATURE_SNAPSHOT_PARALLELISM:-1}"
 KLINE_AGGREGATION_PARALLELISM="${KLINE_AGGREGATION_PARALLELISM:-2}"
-DQ_DIAGNOSTIC_PARALLELISM="${DQ_DIAGNOSTIC_PARALLELISM:-2}"
-TRUST_SCORE_PARALLELISM="${TRUST_SCORE_PARALLELISM:-2}"
-CROSS_SOURCE_VALIDATOR_PARALLELISM="${CROSS_SOURCE_VALIDATOR_PARALLELISM:-2}"
+TRADE_INGEST_PARALLELISM="${TRADE_INGEST_PARALLELISM:-1}"
+DWD_ETL_PARALLELISM="${DWD_ETL_PARALLELISM:-1}"
+DQ_DIAGNOSTIC_PARALLELISM="${DQ_DIAGNOSTIC_PARALLELISM:-1}"
+TRUST_SCORE_PARALLELISM="${TRUST_SCORE_PARALLELISM:-1}"
+CROSS_SOURCE_VALIDATOR_PARALLELISM="${CROSS_SOURCE_VALIDATOR_PARALLELISM:-1}"
 CROSS_SOURCE_SIGMA_THRESHOLD="${CROSS_SOURCE_SIGMA_THRESHOLD:-3.0}"
 CROSS_SOURCE_MIN_SOURCES="${CROSS_SOURCE_MIN_SOURCES:-3}"
 CROSS_SOURCE_MIN_RELATIVE_SCALE="${CROSS_SOURCE_MIN_RELATIVE_SCALE:-0.005}"
 CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS="${CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS:-180}"
-DQ_DIAGNOSE_API_URL="${DQ_DIAGNOSE_API_URL:-http://crypto-api:8080/api/cognition/diagnose}"
+DQ_DIAGNOSE_API_URL="${DQ_DIAGNOSE_API_URL:-http://crypto-api:8080/api/internal/dq/diagnose}"
+DQ_DIAGNOSE_API_TOKEN="${DQ_DIAGNOSE_API_TOKEN:-${JAVA_API_INTERNAL_TOKEN:-}}"
 ARBITRAGE_SOURCE_TOPIC="${ARBITRAGE_SOURCE_TOPIC:-${DWD_TRADE_TOPIC}}"
 FLINK_INCLUDE_ARBITRAGE_JOB="$(printf '%s' "${FLINK_INCLUDE_ARBITRAGE_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
 DEPTH_SOURCE_TOPIC="${DEPTH_SOURCE_TOPIC:-crypto-depth}"
@@ -40,6 +44,7 @@ FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB="$(printf '%s' "${FLINK_INCLUDE_DEPTH_LIQUIDIT
 FLINK_INCLUDE_CEP_JOB="$(printf '%s' "${FLINK_INCLUDE_CEP_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
 CEP_RULE_FILE="${CEP_RULE_FILE:-/opt/flink/rules/active-rule.json}"
 CEP_PARALLELISM="${CEP_PARALLELISM:-2}"
+ARBITRAGE_PARALLELISM="${ARBITRAGE_PARALLELISM:-1}"
 CLICKHOUSE_URL="${CLICKHOUSE_URL:-jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC}"
 CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in environment}"
 REDIS_HOST="${REDIS_HOST:-redis}"
@@ -79,6 +84,26 @@ if ! [[ "${FLINK_STARTUP_TIMEOUT_SECONDS}" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 
+validate_parallelism() {
+  local name="$1"
+  local value="$2"
+  if ! [[ "${value}" =~ ^[1-9][0-9]*$ ]]; then
+    printf '[Flink Job Submitter] ERROR: %s must be a positive integer\n' "${name}" >&2
+    exit 2
+  fi
+}
+
+validate_parallelism TRADE_INGEST_PARALLELISM "${TRADE_INGEST_PARALLELISM}"
+validate_parallelism DWD_ETL_PARALLELISM "${DWD_ETL_PARALLELISM}"
+validate_parallelism KLINE_AGGREGATION_PARALLELISM "${KLINE_AGGREGATION_PARALLELISM}"
+validate_parallelism FEATURE_SNAPSHOT_PARALLELISM "${FEATURE_SNAPSHOT_PARALLELISM}"
+validate_parallelism DQ_DIAGNOSTIC_PARALLELISM "${DQ_DIAGNOSTIC_PARALLELISM}"
+validate_parallelism TRUST_SCORE_PARALLELISM "${TRUST_SCORE_PARALLELISM}"
+validate_parallelism CROSS_SOURCE_VALIDATOR_PARALLELISM "${CROSS_SOURCE_VALIDATOR_PARALLELISM}"
+validate_parallelism DEPTH_LIQUIDITY_PARALLELISM "${DEPTH_LIQUIDITY_PARALLELISM}"
+validate_parallelism ARBITRAGE_PARALLELISM "${ARBITRAGE_PARALLELISM}"
+validate_parallelism CEP_PARALLELISM "${CEP_PARALLELISM}"
+
 log() {
   printf '[Flink Job Submitter] %s\n' "$1"
 }
@@ -92,6 +117,23 @@ running_job_count() {
     | grep -o '"state":"RUNNING"' \
     | grep -c . \
     || true
+}
+
+# REST 层的作业状态在资源不足时仍可能是 RUNNING，但其任务会停留在
+# SCHEDULED/DEPLOYING。只有所有任务都已离开这些中间状态，才算真正部署完成。
+fully_running_job_count() {
+  fetch_jobs_json \
+    | sed 's/},{/}\
+{/g' \
+    | awk '
+      /"state":"RUNNING"/ &&
+      /"scheduled":0/ &&
+      /"deploying":0/ &&
+      /"initializing":0/ &&
+      /"created":0/ &&
+      /"reconciling":0/ { count++ }
+      END { print count + 0 }
+    '
 }
 
 active_job_records() {
@@ -272,7 +314,7 @@ submit_all_jobs_once() {
     --trade.source.topic "${RAW_TRADE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
-    --parallelism 1 \
+    --parallelism "${TRADE_INGEST_PARALLELISM}" \
     --state.backend "${FLINK_STATE_BACKEND}" \
     --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
     --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
@@ -294,7 +336,7 @@ submit_all_jobs_once() {
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
-    --parallelism 1 \
+    --parallelism "${DWD_ETL_PARALLELISM}" \
     --state.backend "${FLINK_STATE_BACKEND}" \
     --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
     --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
@@ -311,6 +353,8 @@ submit_all_jobs_once() {
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
     --diagnose.api.url "${DQ_DIAGNOSE_API_URL}" \
+    --diagnose.api.token "${DQ_DIAGNOSE_API_TOKEN}" \
+    --trade.quarantine.topic "${DQ_QUARANTINE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --parallelism "${DQ_DIAGNOSTIC_PARALLELISM}" \
@@ -347,6 +391,7 @@ submit_all_jobs_once() {
     "${FLINK_JAR_PATH}" \
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
+    --trade.source.topic "${DWD_TRADE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
@@ -414,7 +459,7 @@ submit_all_jobs_once() {
       --redis.port "${REDIS_PORT}" \
       --arbitrage.spread.threshold 0.003 \
       --arbitrage.min.duration.ms 5000 \
-      --parallelism 1 \
+      --parallelism "${ARBITRAGE_PARALLELISM}" \
       --state.backend "${FLINK_STATE_BACKEND}" \
       --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
       --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
@@ -474,13 +519,15 @@ main() {
         log "Submit workflow failed; will retry after ${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}s."
       fi
 
-      local running
+      local running fully_running
       running="$(running_job_count)"
       running="${running:-0}"
-      if [[ "${running}" -lt "${FLINK_EXPECTED_RUNNING_JOBS}" ]]; then
-        log "Running jobs below expected after submit: ${running}/${FLINK_EXPECTED_RUNNING_JOBS}; retry scheduled."
+      fully_running="$(fully_running_job_count)"
+      fully_running="${fully_running:-0}"
+      if [[ "${fully_running}" -lt "${FLINK_EXPECTED_RUNNING_JOBS}" ]]; then
+        log "Fully deployed jobs below expected after submit: ${fully_running}/${FLINK_EXPECTED_RUNNING_JOBS} (RUNNING states=${running}); retry scheduled."
       else
-        log "Running jobs healthy: ${running}/${FLINK_EXPECTED_RUNNING_JOBS}."
+        log "Fully deployed jobs healthy: ${fully_running}/${FLINK_EXPECTED_RUNNING_JOBS}."
       fi
       sleep "${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}"
     done

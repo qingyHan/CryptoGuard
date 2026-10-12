@@ -1,19 +1,26 @@
 <template>
-  <PageShell>
+  <PageShell
+    :data-state="quarantineDataState.state"
+    :aria-busy="quarantineDataState.state === DATA_STATES.LOADING"
+  >
     <template #actions>
+      <el-button v-if="permissionDenied" :loading="loading" @click="loadData"
+        >重新检查权限</el-button
+      >
       <CopilotLaunchButton
+        v-else
         :context="{
           kind: 'DATA_QUALITY',
-          symbol: queryForm.symbol || 'BTC-USDT',
+          symbol: appliedQuery.symbol || 'BTC-USDT',
           sourceRoute: '/dq-quarantine',
-          label: `来自质量隔离台 · ${queryForm.symbol || queryForm.exchange || '全局'}`,
+          label: `来自质量隔离台 · ${appliedQuery.symbol || appliedQuery.exchange || '全局'}`,
           initialMessage:
             '请结合项目运行态、DQ 可疑事件、相关预警与数据新鲜度，复核当前质量风险并给出只读处置建议。'
         }"
       />
     </template>
 
-    <template #meta>
+    <template v-if="!permissionDenied" #meta>
       <div class="stats-bar">
         <section class="stats-group" aria-labelledby="dq-control-stats-title">
           <h2 id="dq-control-stats-title" class="stats-group-title">链路与处置闭环</h2>
@@ -98,12 +105,19 @@
               :class="{ warning: toFiniteNumber(suspectSummary.total_events) > 0 }"
             >
               <div class="stat-label">24h 跨源可疑</div>
-              <div class="stat-value">{{ formatCount(suspectSummary.total_events) }}</div>
-              <div class="incident-meta">
+              <div class="stat-value">
+                {{ suspectPermissionDenied ? '—' : formatCount(suspectSummary.total_events) }}
+              </div>
+              <div v-if="suspectDataState.isStale" class="incident-meta">
+                旧快照 · {{ formatTime(suspectUpdatedAt) }}
+              </div>
+              <div v-else class="incident-meta">
                 {{
-                  toFiniteNumber(suspectSummary.total_events) > 0
-                    ? `峰值 ${formatSigma(suspectSummary.max_deviation_sigma)}`
-                    : '暂无交叉证伪告警'
+                  suspectPermissionDenied
+                    ? '无权读取跨源可疑数据'
+                    : toFiniteNumber(suspectSummary.total_events) > 0
+                      ? `峰值 ${formatSigma(suspectSummary.max_deviation_sigma)}`
+                      : '暂无交叉证伪告警'
                 }}
               </div>
             </div>
@@ -136,519 +150,565 @@
       </div>
     </template>
 
-    <div v-if="loadError" class="workspace-load-error" role="alert">
-      <el-alert :title="loadError" type="error" :closable="false" show-icon />
-      <el-button type="primary" plain @click="loadData">重新加载</el-button>
-    </div>
+    <LoadErrorPlaceholder v-if="permissionDenied" :data-state="quarantineDataState" />
+    <template v-else>
+      <div v-if="loadError" class="workspace-load-error" role="alert">
+        <el-alert
+          :title="
+            snapshotUpdatedAt !== null
+              ? `刷新失败，保留上次快照（${formatTime(snapshotUpdatedAt)}）；实时事件不代表汇总已更新。${loadError}`
+              : loadError
+          "
+          :type="snapshotUpdatedAt !== null ? 'warning' : 'error'"
+          :closable="false"
+          show-icon
+        />
+        <el-button type="primary" plain @click="loadData">重新加载</el-button>
+      </div>
 
-    <el-row :gutter="16" class="top-panels">
-      <el-col :xs="24" :lg="24">
-        <el-card class="panel-card">
-          <template #header>
-            <div class="panel-header">
-              <span>Top 隔离原因</span>
-              <span class="panel-hint">点击原因可直接筛选明细</span>
-            </div>
-          </template>
-          <div v-if="topReasons.length === 0" class="empty-state">最近窗口内暂无隔离原因统计</div>
-          <div v-else class="reason-list">
-            <button
-              v-for="reason in topReasons"
-              :key="reason.reason_code"
-              class="reason-chip"
-              type="button"
-              @click="applyReason(reason.reason_code)"
-            >
-              <span class="reason-name">{{ reason.reason_code }}</span>
-              <span class="reason-meta">{{ reason.rejected_count }} 次</span>
-              <span class="reason-meta subtle">{{ reason.affected_symbols }} 对</span>
-            </button>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <el-row :gutter="16" class="top-panels">
-      <el-col :xs="24" :lg="24">
-        <el-card class="panel-card">
-          <template #header>
-            <div class="panel-header">
-              <span>跨源可疑事件</span>
-              <span class="panel-hint"
-                >CrossSourceValidator 交叉证伪（≥{{ suspectFilter.minSigma }}σ
-                偏离）；点击源芯片可过滤</span
-              >
-            </div>
-          </template>
-          <div v-if="suspectLoadFailed" class="empty-state">
-            跨源可疑数据暂不可用（不影响隔离主数据）
-          </div>
-          <template v-else>
-            <div v-if="suspectBySource.length > 0" class="reason-list">
+      <el-row :gutter="16" class="top-panels">
+        <el-col :xs="24" :lg="24">
+          <el-card class="panel-card">
+            <template #header>
+              <div class="panel-header">
+                <span>Top 隔离原因</span>
+                <span class="panel-hint">点击原因可直接筛选明细</span>
+              </div>
+            </template>
+            <div v-if="topReasons.length === 0" class="empty-state">最近窗口内暂无隔离原因统计</div>
+            <div v-else class="reason-list">
               <button
-                v-for="row in suspectBySource"
-                :key="row.suspect_source"
+                v-for="reason in topReasons"
+                :key="reason.reason_code"
                 class="reason-chip"
-                :class="{ active: suspectFilter.source === row.suspect_source }"
                 type="button"
-                @click="applySuspectSource(row.suspect_source)"
+                @click="applyReason(reason.reason_code)"
               >
-                <span class="reason-name">{{ row.suspect_source }}</span>
-                <span class="reason-meta">{{ formatCount(row.event_count) }} 次</span>
-                <span class="reason-meta subtle"
-                  >max {{ formatSigma(row.max_deviation_sigma) }}</span
-                >
+                <span class="reason-name">{{ reason.reason_code }}</span>
+                <span class="reason-meta">{{ reason.rejected_count }} 次</span>
+                <span class="reason-meta subtle">{{ reason.affected_symbols }} 对</span>
               </button>
             </div>
-            <div v-if="suspectItems.length === 0" class="empty-state">
-              最近 24 小时无 ≥{{ suspectFilter.minSigma }}σ 的跨源偏离事件（数据稀疏是常态）
-            </div>
-            <el-table v-else :data="suspectItems" size="small" class="suspect-table">
-              <el-table-column prop="symbol" label="交易对" width="120" />
-              <el-table-column prop="source" label="可疑源" width="110" />
-              <el-table-column label="源中位价" min-width="110">
-                <template #default="{ row }">{{ row.source_median }}</template>
-              </el-table-column>
-              <el-table-column label="共识中位价" min-width="110">
-                <template #default="{ row }">{{ row.consensus_median }}</template>
-              </el-table-column>
-              <el-table-column label="σ 倍数" width="100">
-                <template #default="{ row }">
-                  <span :class="sigmaClass(row.deviation_sigma)">{{
-                    formatSigma(row.deviation_sigma)
-                  }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column label="时间" min-width="150">
-                <template #default="{ row }">{{ formatDateTime(row.event_time) }}</template>
-              </el-table-column>
-            </el-table>
-          </template>
-        </el-card>
-      </el-col>
-    </el-row>
+          </el-card>
+        </el-col>
+      </el-row>
 
-    <el-row :gutter="16" class="top-panels">
-      <el-col :xs="24" :lg="12">
-        <el-card class="panel-card">
-          <template #header>
-            <div class="panel-header">
-              <span>人工接管与回切</span>
-              <span class="panel-hint">把自动处置升级为可人工指定的执行计划</span>
+      <el-row :gutter="16" class="top-panels">
+        <el-col :xs="24" :lg="24">
+          <el-card class="panel-card">
+            <template #header>
+              <div class="panel-header">
+                <span>跨源可疑事件</span>
+                <span class="panel-hint"
+                  >CrossSourceValidator 交叉证伪（≥{{ suspectFilter.minSigma }}σ
+                  偏离）；点击源芯片可过滤</span
+                >
+              </div>
+            </template>
+            <template v-if="suspectPermissionDenied">
+              <LoadErrorPlaceholder :data-state="suspectDataState" />
+              <el-button :loading="suspectLoading" @click="loadSuspect"
+                >重新检查可疑数据权限</el-button
+              >
+            </template>
+            <div
+              v-else-if="suspectLoadFailed && suspectUpdatedAt === null"
+              class="empty-state"
+              :data-state="suspectDataState.state"
+            >
+              跨源可疑数据暂不可用（不影响隔离主数据）
             </div>
-          </template>
-          <div class="control-summary">
-            <div class="summary-row">
-              <span class="summary-label">当前接管</span>
-              <span class="summary-value">{{
-                manualOverride.active ? manualOverride.action : '未接管'
-              }}</span>
+            <template v-else>
+              <el-alert
+                v-if="suspectDataState.isStale"
+                :title="`可疑数据刷新失败，保留上次快照（${formatTime(suspectUpdatedAt)}）`"
+                type="warning"
+                :closable="false"
+                show-icon
+              />
+              <div v-if="suspectBySource.length > 0" class="reason-list">
+                <button
+                  v-for="row in suspectBySource"
+                  :key="row.suspect_source"
+                  class="reason-chip"
+                  :class="{ active: suspectFilter.source === row.suspect_source }"
+                  type="button"
+                  @click="applySuspectSource(row.suspect_source)"
+                >
+                  <span class="reason-name">{{ row.suspect_source }}</span>
+                  <span class="reason-meta">{{ formatCount(row.event_count) }} 次</span>
+                  <span class="reason-meta subtle"
+                    >max {{ formatSigma(row.max_deviation_sigma) }}</span
+                  >
+                </button>
+              </div>
+              <div v-if="suspectItems.length === 0" class="empty-state">
+                最近 24 小时无 ≥{{ suspectFilter.minSigma }}σ 的跨源偏离事件（数据稀疏是常态）
+              </div>
+              <el-table
+                v-else
+                :data="suspectItems"
+                :scrollbar-tabindex="0"
+                size="small"
+                class="suspect-table"
+                :data-state="suspectDataState.state"
+              >
+                <el-table-column prop="symbol" label="交易对" width="120" />
+                <el-table-column prop="source" label="可疑源" width="110" />
+                <el-table-column label="源中位价" min-width="110">
+                  <template #default="{ row }">{{ row.source_median }}</template>
+                </el-table-column>
+                <el-table-column label="共识中位价" min-width="110">
+                  <template #default="{ row }">{{ row.consensus_median }}</template>
+                </el-table-column>
+                <el-table-column label="σ 倍数" width="100">
+                  <template #default="{ row }">
+                    <span :class="sigmaClass(row.deviation_sigma)">{{
+                      formatSigma(row.deviation_sigma)
+                    }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="时间" min-width="150">
+                  <template #default="{ row }">{{ formatDateTime(row.event_time) }}</template>
+                </el-table-column>
+              </el-table>
+            </template>
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-row :gutter="16" class="top-panels">
+        <el-col :xs="24" :lg="12">
+          <el-card class="panel-card">
+            <template #header>
+              <div class="panel-header">
+                <span>人工接管与回切</span>
+                <span class="panel-hint">把自动处置升级为可人工指定的执行计划</span>
+              </div>
+            </template>
+            <div class="control-summary">
+              <div class="summary-row">
+                <span class="summary-label">当前接管</span>
+                <span class="summary-value">{{
+                  manualOverride.active ? manualOverride.action : '未接管'
+                }}</span>
+              </div>
+              <div class="summary-row">
+                <span class="summary-label">接管说明</span>
+                <span class="summary-value small">{{
+                  manualOverride.active ? manualOverride.note || '-' : '未启用人工接管'
+                }}</span>
+              </div>
             </div>
-            <div class="summary-row">
-              <span class="summary-label">接管说明</span>
-              <span class="summary-value small">{{
-                manualOverride.active ? manualOverride.note || '-' : '未启用人工接管'
-              }}</span>
+
+            <div class="control-grid">
+              <el-input v-model="manualForm.operator" placeholder="操作人，例如 ops-li" />
+              <el-input v-model="manualForm.ticketId" placeholder="工单号，可选" />
+              <el-select
+                v-model="manualForm.exchange"
+                aria-label="人工处置交易所"
+                placeholder="交易所"
+                clearable
+              >
+                <el-option label="Binance" value="BINANCE" />
+                <el-option label="OKX" value="OKX" />
+                <el-option label="Bybit" value="BYBIT" />
+              </el-select>
+              <el-input-number
+                v-model="manualForm.holdMinutes"
+                aria-label="人工接管保持分钟数"
+                :min="1"
+                :max="360"
+                controls-position="right"
+              />
+              <el-input
+                v-model="manualForm.suppressedSymbolsInput"
+                placeholder="抑制交易对，逗号分隔，如 BTC-USDT,ETH-USDT"
+              />
+              <el-input
+                v-model="manualForm.note"
+                type="textarea"
+                :rows="3"
+                placeholder="接管原因 / 回切说明"
+              />
+            </div>
+
+            <div class="switch-row">
+              <div class="switch-item">
+                <span>强制降载</span>
+                <el-switch v-model="manualForm.forceLoadShedding" aria-label="强制降载" />
+              </div>
+              <div class="switch-item">
+                <span>整所暂停</span>
+                <el-switch v-model="manualForm.pauseExchange" aria-label="整所暂停" />
+              </div>
+            </div>
+
+            <div class="action-row">
+              <el-button type="warning" :loading="actionLoading" @click="handleApplyManualOverride">
+                人工接管
+              </el-button>
+              <el-button
+                type="danger"
+                plain
+                :loading="actionLoading"
+                :disabled="!manualOverride.active"
+                @click="handleReleaseManualOverride"
+              >
+                释放接管
+              </el-button>
+            </div>
+          </el-card>
+        </el-col>
+
+        <el-col :xs="24" :lg="12">
+          <el-card class="panel-card">
+            <template #header>
+              <div class="panel-header">
+                <span>事件确认与追责</span>
+                <span class="panel-hint">为当前 incident 留下确认人与工单锚点</span>
+              </div>
+            </template>
+            <div class="control-summary">
+              <div class="summary-row">
+                <span class="summary-label">当前确认</span>
+                <span class="summary-value">{{
+                  acknowledgement.active ? acknowledgement.operator || 'ops' : '未确认'
+                }}</span>
+              </div>
+              <div class="summary-row">
+                <span class="summary-label">确认说明</span>
+                <span class="summary-value small">{{
+                  acknowledgement.active ? acknowledgement.note || '-' : '等待人工确认'
+                }}</span>
+              </div>
+            </div>
+
+            <div class="control-grid">
+              <el-input v-model="ackForm.operator" placeholder="确认人，例如 oncall-amy" />
+              <el-input v-model="ackForm.ticketId" placeholder="工单号，可选" />
+              <el-input-number
+                v-model="ackForm.holdMinutes"
+                aria-label="事件确认保持分钟数"
+                :min="1"
+                :max="360"
+                controls-position="right"
+              />
+              <el-input
+                v-model="ackForm.note"
+                type="textarea"
+                :rows="4"
+                placeholder="确认说明 / 排障备注"
+              />
+            </div>
+
+            <div class="action-row">
+              <el-button type="primary" :loading="actionLoading" @click="handleAcknowledgeIncident">
+                确认事件
+              </el-button>
+            </div>
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-card class="panel-card">
+        <template #header>
+          <div class="panel-header">
+            <span>自治闭环校验</span>
+            <span class="panel-hint">核对 API 处置计划是否已被 collector 消化</span>
+          </div>
+        </template>
+        <div class="autonomy-grid">
+          <div class="summary-row">
+            <span class="summary-label">预期动作</span>
+            <span class="summary-value">{{ autonomy.expectedAction || 'NONE' }}</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">目标交易所</span>
+            <span class="summary-value">{{ autonomy.expectedExchange || 'GLOBAL' }}</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">采集角色</span>
+            <span class="summary-value">{{ autonomy.collectorRole || 'UNKNOWN' }}</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">命令观测</span>
+            <span class="summary-value">{{
+              autonomy.collectorCommandObserved ? 'OBSERVED' : 'MISSING'
+            }}</span>
+          </div>
+        </div>
+        <div class="symbol-row">
+          <span class="summary-label">预期抑制</span>
+          <el-tag
+            v-for="symbol in autonomy.expectedSuppressedSymbols || []"
+            :key="symbol"
+            size="small"
+            type="warning"
+          >
+            {{ symbol }}
+          </el-tag>
+          <span v-if="!(autonomy.expectedSuppressedSymbols || []).length" class="empty-state inline"
+            >无</span
+          >
+        </div>
+        <div v-if="(autonomy.reasons || []).length" class="autonomy-reasons">
+          <el-tag v-for="reason in autonomy.reasons" :key="reason" type="danger" size="small">
+            {{ formatReasonText(reason) }}
+          </el-tag>
+        </div>
+      </el-card>
+
+      <el-card class="panel-card">
+        <template #header>
+          <div class="panel-header">
+            <span>最近生命周期变更</span>
+            <span class="panel-hint">区分 open、mitigating、recovering、closed</span>
+          </div>
+        </template>
+        <div v-if="lifecycleHistory.length === 0" class="empty-state">最近暂无生命周期变更</div>
+        <div v-else class="reason-list">
+          <div
+            v-for="(entry, idx) in lifecycleHistory.slice(0, 4)"
+            :key="`${entry.updatedAt || idx}-${entry.lifecycleStatus || 'OPEN'}`"
+            class="audit-card"
+          >
+            <div class="audit-header">
+              <span class="audit-title">{{ entry.lifecycleStatus || 'OPEN' }}</span>
+              <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
+            </div>
+            <div class="audit-main">{{ entry.status || 'UNKNOWN' }}</div>
+            <div class="audit-meta">
+              {{ entry.previousLifecycleStatus || '-' }} → {{ entry.lifecycleStatus || '-' }}
+            </div>
+            <div class="audit-meta">{{ formatReasonText(entry.reason) }}</div>
+          </div>
+        </div>
+      </el-card>
+
+      <el-card class="panel-card">
+        <template #header>
+          <div class="panel-header">
+            <span>最近处置审计</span>
+            <span class="panel-hint">追踪自动处置的激活、更新与恢复</span>
+          </div>
+        </template>
+        <div v-if="remediationHistory.length === 0" class="empty-state">最近暂无处置变更</div>
+        <div v-else class="reason-list">
+          <div
+            v-for="(entry, idx) in remediationHistory.slice(0, 4)"
+            :key="`${entry.updatedAt || idx}-${entry.action || 'NONE'}`"
+            class="audit-card"
+          >
+            <div class="audit-header">
+              <span class="audit-title">{{ entry.changeType || 'UPDATED' }}</span>
+              <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
+            </div>
+            <div class="audit-main">{{ entry.action || 'NONE' }}</div>
+            <div class="audit-meta">
+              {{ entry.exchange || 'GLOBAL' }} / {{ entry.scope || 'NONE' }}
+            </div>
+            <div v-if="entry.triggerType" class="audit-meta">
+              来源：{{ formatAuditTrigger(entry.triggerType) }}
+            </div>
+            <div v-if="hasPreviousPlan(entry)" class="audit-meta">
+              前态：{{ formatRemediationTransition(entry) }}
+            </div>
+            <div v-if="entry.manualOverrideExpired" class="audit-meta">
+              恢复原因：人工接管已过期
+            </div>
+            <div v-if="entry.manualOverrideExpired" class="audit-meta">
+              {{ entry.manualOverrideOperator || 'manual' }} /
+              {{ entry.manualOverrideTicketId || 'no-ticket' }}
+            </div>
+            <div class="audit-meta">
+              {{ entry.pauseExchange ? '整所暂停' : `抑制 ${entry.suppressedSymbolCount || 0} 对` }}
             </div>
           </div>
+        </div>
+      </el-card>
 
-          <div class="control-grid">
-            <el-input v-model="manualForm.operator" placeholder="操作人，例如 ops-li" />
-            <el-input v-model="manualForm.ticketId" placeholder="工单号，可选" />
+      <el-row :gutter="16" class="top-panels">
+        <el-col :xs="24" :lg="12">
+          <el-card class="panel-card">
+            <template #header>
+              <div class="panel-header">
+                <span>人工接管审计</span>
+                <span class="panel-hint">追踪谁接管了哪个交易所，以及何时释放</span>
+              </div>
+            </template>
+            <div v-if="manualOverrideHistory.length === 0" class="empty-state">
+              最近暂无人工接管变更
+            </div>
+            <div v-else class="reason-list">
+              <div
+                v-for="(entry, idx) in manualOverrideHistory.slice(0, 4)"
+                :key="`${entry.updatedAt || idx}-${entry.changeType || 'MANUAL'}`"
+                class="audit-card"
+              >
+                <div class="audit-header">
+                  <span class="audit-title">{{ entry.changeType || 'MANUAL' }}</span>
+                  <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
+                </div>
+                <div class="audit-main">{{ entry.action || 'NONE' }}</div>
+                <div class="audit-meta">
+                  {{ entry.exchange || 'GLOBAL' }} / {{ entry.operator || 'manual' }}
+                </div>
+                <div class="audit-meta">{{ entry.ticketId || 'no-ticket' }}</div>
+                <div v-if="entry.changeType === 'MANUAL_EXPIRED'" class="audit-meta">自然过期</div>
+              </div>
+            </div>
+          </el-card>
+        </el-col>
+
+        <el-col :xs="24" :lg="12">
+          <el-card class="panel-card">
+            <template #header>
+              <div class="panel-header">
+                <span>事件确认审计</span>
+                <span class="panel-hint">保留 incident 的人工确认链路</span>
+              </div>
+            </template>
+            <div v-if="acknowledgementHistory.length === 0" class="empty-state">
+              最近暂无事件确认记录
+            </div>
+            <div v-else class="reason-list">
+              <div
+                v-for="(entry, idx) in acknowledgementHistory.slice(0, 4)"
+                :key="`${entry.updatedAt || idx}-${entry.operator || 'ack'}`"
+                class="audit-card"
+              >
+                <div class="audit-header">
+                  <span class="audit-title">{{ entry.changeType || 'ACKNOWLEDGED' }}</span>
+                  <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
+                </div>
+                <div class="audit-main">{{ entry.operator || 'ops' }}</div>
+                <div class="audit-meta">{{ entry.ticketId || 'no-ticket' }}</div>
+                <div class="audit-meta">
+                  {{ formatReasonText(entry.note || entry.incidentReason) }}
+                </div>
+              </div>
+            </div>
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-card class="table-card">
+        <template #header>
+          <div class="panel-header">
+            <span>DQ 隔离工作台</span>
+            <div class="header-actions">
+              <span class="panel-hint">
+                最近实时事件：{{ liveEventAt ? formatTime(liveEventAt) : '暂无' }}
+              </span>
+              <el-button type="primary" :loading="loading" @click="loadData">刷新</el-button>
+            </div>
+          </div>
+        </template>
+
+        <el-form :inline="true" :model="queryForm" class="filter-form">
+          <el-form-item label="交易对">
+            <SymbolSelector v-model="queryForm.symbol" width="150px" clearable placeholder="全部" />
+          </el-form-item>
+          <el-form-item label="交易所">
             <el-select
-              v-model="manualForm.exchange"
-              aria-label="人工处置交易所"
-              placeholder="交易所"
+              v-model="queryForm.exchange"
+              aria-label="交易所筛选"
               clearable
+              placeholder="全部"
+              style="width: 130px"
             >
-              <el-option label="Binance" value="BINANCE" />
+              <el-option label="Binance" value="Binance" />
               <el-option label="OKX" value="OKX" />
-              <el-option label="Bybit" value="BYBIT" />
+              <el-option label="Bybit" value="Bybit" />
             </el-select>
-            <el-input-number
-              v-model="manualForm.holdMinutes"
-              aria-label="人工接管保持分钟数"
-              :min="1"
-              :max="360"
-              controls-position="right"
-            />
-            <el-input
-              v-model="manualForm.suppressedSymbolsInput"
-              placeholder="抑制交易对，逗号分隔，如 BTC-USDT,ETH-USDT"
-            />
-            <el-input
-              v-model="manualForm.note"
-              type="textarea"
-              :rows="3"
-              placeholder="接管原因 / 回切说明"
-            />
-          </div>
-
-          <div class="switch-row">
-            <div class="switch-item">
-              <span>强制降载</span>
-              <el-switch v-model="manualForm.forceLoadShedding" aria-label="强制降载" />
-            </div>
-            <div class="switch-item">
-              <span>整所暂停</span>
-              <el-switch v-model="manualForm.pauseExchange" aria-label="整所暂停" />
-            </div>
-          </div>
-
-          <div class="action-row">
-            <el-button type="warning" :loading="actionLoading" @click="handleApplyManualOverride">
-              人工接管
-            </el-button>
-            <el-button
-              type="danger"
-              plain
-              :loading="actionLoading"
-              :disabled="!manualOverride.active"
-              @click="handleReleaseManualOverride"
+          </el-form-item>
+          <el-form-item label="原因码">
+            <el-select
+              v-model="queryForm.reasonCode"
+              aria-label="原因码筛选"
+              clearable
+              placeholder="全部"
+              style="width: 180px"
             >
-              释放接管
-            </el-button>
-          </div>
-        </el-card>
-      </el-col>
+              <el-option
+                v-for="reason in topReasons"
+                :key="reason.reason_code"
+                :label="reason.reason_code"
+                :value="reason.reason_code"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" @click="handleQuery">查询</el-button>
+            <el-button @click="resetQuery">重置</el-button>
+          </el-form-item>
+        </el-form>
 
-      <el-col :xs="24" :lg="12">
-        <el-card class="panel-card">
-          <template #header>
-            <div class="panel-header">
-              <span>事件确认与追责</span>
-              <span class="panel-hint">为当前 incident 留下确认人与工单锚点</span>
-            </div>
-          </template>
-          <div class="control-summary">
-            <div class="summary-row">
-              <span class="summary-label">当前确认</span>
-              <span class="summary-value">{{
-                acknowledgement.active ? acknowledgement.operator || 'ops' : '未确认'
-              }}</span>
-            </div>
-            <div class="summary-row">
-              <span class="summary-label">确认说明</span>
-              <span class="summary-value small">{{
-                acknowledgement.active ? acknowledgement.note || '-' : '等待人工确认'
-              }}</span>
-            </div>
-          </div>
-
-          <div class="control-grid">
-            <el-input v-model="ackForm.operator" placeholder="确认人，例如 oncall-amy" />
-            <el-input v-model="ackForm.ticketId" placeholder="工单号，可选" />
-            <el-input-number
-              v-model="ackForm.holdMinutes"
-              aria-label="事件确认保持分钟数"
-              :min="1"
-              :max="360"
-              controls-position="right"
-            />
-            <el-input
-              v-model="ackForm.note"
-              type="textarea"
-              :rows="4"
-              placeholder="确认说明 / 排障备注"
-            />
-          </div>
-
-          <div class="action-row">
-            <el-button type="primary" :loading="actionLoading" @click="handleAcknowledgeIncident">
-              确认事件
-            </el-button>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <el-card class="panel-card">
-      <template #header>
-        <div class="panel-header">
-          <span>自治闭环校验</span>
-          <span class="panel-hint">核对 API 处置计划是否已被 collector 消化</span>
-        </div>
-      </template>
-      <div class="autonomy-grid">
-        <div class="summary-row">
-          <span class="summary-label">预期动作</span>
-          <span class="summary-value">{{ autonomy.expectedAction || 'NONE' }}</span>
-        </div>
-        <div class="summary-row">
-          <span class="summary-label">目标交易所</span>
-          <span class="summary-value">{{ autonomy.expectedExchange || 'GLOBAL' }}</span>
-        </div>
-        <div class="summary-row">
-          <span class="summary-label">采集角色</span>
-          <span class="summary-value">{{ autonomy.collectorRole || 'UNKNOWN' }}</span>
-        </div>
-        <div class="summary-row">
-          <span class="summary-label">命令观测</span>
-          <span class="summary-value">{{
-            autonomy.collectorCommandObserved ? 'OBSERVED' : 'MISSING'
-          }}</span>
-        </div>
-      </div>
-      <div class="symbol-row">
-        <span class="summary-label">预期抑制</span>
-        <el-tag
-          v-for="symbol in autonomy.expectedSuppressedSymbols || []"
-          :key="symbol"
-          size="small"
-          type="warning"
-        >
-          {{ symbol }}
-        </el-tag>
-        <span v-if="!(autonomy.expectedSuppressedSymbols || []).length" class="empty-state inline"
-          >无</span
-        >
-      </div>
-      <div v-if="(autonomy.reasons || []).length" class="autonomy-reasons">
-        <el-tag v-for="reason in autonomy.reasons" :key="reason" type="danger" size="small">
-          {{ formatReasonText(reason) }}
-        </el-tag>
-      </div>
-    </el-card>
-
-    <el-card class="panel-card">
-      <template #header>
-        <div class="panel-header">
-          <span>最近生命周期变更</span>
-          <span class="panel-hint">区分 open、mitigating、recovering、closed</span>
-        </div>
-      </template>
-      <div v-if="lifecycleHistory.length === 0" class="empty-state">最近暂无生命周期变更</div>
-      <div v-else class="reason-list">
-        <div
-          v-for="(entry, idx) in lifecycleHistory.slice(0, 4)"
-          :key="`${entry.updatedAt || idx}-${entry.lifecycleStatus || 'OPEN'}`"
-          class="audit-card"
-        >
-          <div class="audit-header">
-            <span class="audit-title">{{ entry.lifecycleStatus || 'OPEN' }}</span>
-            <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
-          </div>
-          <div class="audit-main">{{ entry.status || 'UNKNOWN' }}</div>
-          <div class="audit-meta">
-            {{ entry.previousLifecycleStatus || '-' }} → {{ entry.lifecycleStatus || '-' }}
-          </div>
-          <div class="audit-meta">{{ formatReasonText(entry.reason) }}</div>
-        </div>
-      </div>
-    </el-card>
-
-    <el-card class="panel-card">
-      <template #header>
-        <div class="panel-header">
-          <span>最近处置审计</span>
-          <span class="panel-hint">追踪自动处置的激活、更新与恢复</span>
-        </div>
-      </template>
-      <div v-if="remediationHistory.length === 0" class="empty-state">最近暂无处置变更</div>
-      <div v-else class="reason-list">
-        <div
-          v-for="(entry, idx) in remediationHistory.slice(0, 4)"
-          :key="`${entry.updatedAt || idx}-${entry.action || 'NONE'}`"
-          class="audit-card"
-        >
-          <div class="audit-header">
-            <span class="audit-title">{{ entry.changeType || 'UPDATED' }}</span>
-            <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
-          </div>
-          <div class="audit-main">{{ entry.action || 'NONE' }}</div>
-          <div class="audit-meta">
-            {{ entry.exchange || 'GLOBAL' }} / {{ entry.scope || 'NONE' }}
-          </div>
-          <div v-if="entry.triggerType" class="audit-meta">
-            来源：{{ formatAuditTrigger(entry.triggerType) }}
-          </div>
-          <div v-if="hasPreviousPlan(entry)" class="audit-meta">
-            前态：{{ formatRemediationTransition(entry) }}
-          </div>
-          <div v-if="entry.manualOverrideExpired" class="audit-meta">恢复原因：人工接管已过期</div>
-          <div v-if="entry.manualOverrideExpired" class="audit-meta">
-            {{ entry.manualOverrideOperator || 'manual' }} /
-            {{ entry.manualOverrideTicketId || 'no-ticket' }}
-          </div>
-          <div class="audit-meta">
-            {{ entry.pauseExchange ? '整所暂停' : `抑制 ${entry.suppressedSymbolCount || 0} 对` }}
-          </div>
-        </div>
-      </div>
-    </el-card>
-
-    <el-row :gutter="16" class="top-panels">
-      <el-col :xs="24" :lg="12">
-        <el-card class="panel-card">
-          <template #header>
-            <div class="panel-header">
-              <span>人工接管审计</span>
-              <span class="panel-hint">追踪谁接管了哪个交易所，以及何时释放</span>
-            </div>
-          </template>
-          <div v-if="manualOverrideHistory.length === 0" class="empty-state">
-            最近暂无人工接管变更
-          </div>
-          <div v-else class="reason-list">
-            <div
-              v-for="(entry, idx) in manualOverrideHistory.slice(0, 4)"
-              :key="`${entry.updatedAt || idx}-${entry.changeType || 'MANUAL'}`"
-              class="audit-card"
-            >
-              <div class="audit-header">
-                <span class="audit-title">{{ entry.changeType || 'MANUAL' }}</span>
-                <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
-              </div>
-              <div class="audit-main">{{ entry.action || 'NONE' }}</div>
-              <div class="audit-meta">
-                {{ entry.exchange || 'GLOBAL' }} / {{ entry.operator || 'manual' }}
-              </div>
-              <div class="audit-meta">{{ entry.ticketId || 'no-ticket' }}</div>
-              <div v-if="entry.changeType === 'MANUAL_EXPIRED'" class="audit-meta">自然过期</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-
-      <el-col :xs="24" :lg="12">
-        <el-card class="panel-card">
-          <template #header>
-            <div class="panel-header">
-              <span>事件确认审计</span>
-              <span class="panel-hint">保留 incident 的人工确认链路</span>
-            </div>
-          </template>
-          <div v-if="acknowledgementHistory.length === 0" class="empty-state">
-            最近暂无事件确认记录
-          </div>
-          <div v-else class="reason-list">
-            <div
-              v-for="(entry, idx) in acknowledgementHistory.slice(0, 4)"
-              :key="`${entry.updatedAt || idx}-${entry.operator || 'ack'}`"
-              class="audit-card"
-            >
-              <div class="audit-header">
-                <span class="audit-title">{{ entry.changeType || 'ACKNOWLEDGED' }}</span>
-                <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
-              </div>
-              <div class="audit-main">{{ entry.operator || 'ops' }}</div>
-              <div class="audit-meta">{{ entry.ticketId || 'no-ticket' }}</div>
-              <div class="audit-meta">
-                {{ formatReasonText(entry.note || entry.incidentReason) }}
-              </div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <el-card class="table-card">
-      <template #header>
-        <div class="panel-header">
-          <span>DQ 隔离工作台</span>
-          <div class="header-actions">
-            <span class="panel-hint">
-              最近实时事件：{{ liveEventAt ? formatTime(liveEventAt) : '暂无' }}
-            </span>
-            <el-button type="primary" :loading="loading" @click="loadData">刷新</el-button>
-          </div>
-        </div>
-      </template>
-
-      <el-form :inline="true" :model="queryForm" class="filter-form">
-        <el-form-item label="交易对">
-          <SymbolSelector v-model="queryForm.symbol" width="150px" clearable placeholder="全部" />
-        </el-form-item>
-        <el-form-item label="交易所">
-          <el-select
-            v-model="queryForm.exchange"
-            aria-label="交易所筛选"
-            clearable
-            placeholder="全部"
-            style="width: 130px"
+        <div v-if="hasFilters" class="active-filters">
+          <span class="filter-label">当前筛选</span>
+          <el-tag v-if="appliedQuery.symbol" closable @close="clearFilter('symbol')">
+            {{ appliedQuery.symbol }}
+          </el-tag>
+          <el-tag
+            v-if="appliedQuery.exchange"
+            type="success"
+            closable
+            @close="clearFilter('exchange')"
           >
-            <el-option label="Binance" value="Binance" />
-            <el-option label="OKX" value="OKX" />
-            <el-option label="Bybit" value="Bybit" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="原因码">
-          <el-select
-            v-model="queryForm.reasonCode"
-            aria-label="原因码筛选"
-            clearable
-            placeholder="全部"
-            style="width: 180px"
+            {{ appliedQuery.exchange }}
+          </el-tag>
+          <el-tag
+            v-if="appliedQuery.reasonCode"
+            type="warning"
+            closable
+            @close="clearFilter('reasonCode')"
           >
-            <el-option
-              v-for="reason in topReasons"
-              :key="reason.reason_code"
-              :label="reason.reason_code"
-              :value="reason.reason_code"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handleQuery">查询</el-button>
-          <el-button @click="resetQuery">重置</el-button>
-        </el-form-item>
-      </el-form>
+            {{ appliedQuery.reasonCode }}
+          </el-tag>
+        </div>
 
-      <div v-if="hasFilters" class="active-filters">
-        <span class="filter-label">当前筛选</span>
-        <el-tag v-if="queryForm.symbol" closable @close="clearFilter('symbol')">
-          {{ queryForm.symbol }}
-        </el-tag>
-        <el-tag v-if="queryForm.exchange" type="success" closable @close="clearFilter('exchange')">
-          {{ queryForm.exchange }}
-        </el-tag>
-        <el-tag
-          v-if="queryForm.reasonCode"
-          type="warning"
-          closable
-          @close="clearFilter('reasonCode')"
+        <el-table
+          :data="items"
+          :scrollbar-tabindex="0"
+          :data-state="quarantineDataState.state"
+          :aria-busy="quarantineDataState.state === 'loading'"
+          v-loading="loading"
+          :empty-text="hasFilters ? '当前筛选条件没有匹配的隔离事件' : '最近窗口内暂无隔离事件'"
+          style="width: 100%"
         >
-          {{ queryForm.reasonCode }}
-        </el-tag>
-      </div>
-
-      <el-table
-        :data="items"
-        v-loading="loading"
-        :empty-text="hasFilters ? '当前筛选条件没有匹配的隔离事件' : '最近窗口内暂无隔离事件'"
-        style="width: 100%"
-      >
-        <el-table-column prop="std_symbol" label="交易对" width="130">
-          <template #default="{ row }">
-            <el-tag>{{ row.std_symbol }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="exchange" label="交易所" width="110" />
-        <el-table-column prop="reason_code" label="原因码" min-width="170" />
-        <el-table-column prop="dq_score" label="DQ 分" width="100" align="right">
-          <template #default="{ row }">
-            <span class="score-value">{{ formatScore(row.dq_score) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="latency_ms" label="延迟" width="100" align="right">
-          <template #default="{ row }">
-            {{ formatLatency(row.latency_ms) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="stage" label="阶段" width="120" />
-        <el-table-column
-          prop="reason_detail"
-          label="原因详情"
-          min-width="220"
-          show-overflow-tooltip
-        />
-        <el-table-column prop="quarantined_at" label="隔离时间" width="180">
-          <template #default="{ row }">
-            {{ formatTime(row.quarantined_at) }}
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+          <el-table-column prop="std_symbol" label="交易对" width="130">
+            <template #default="{ row }">
+              <el-tag>{{ row.std_symbol }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="exchange" label="交易所" width="110" />
+          <el-table-column prop="reason_code" label="原因码" min-width="170" />
+          <el-table-column prop="dq_score" label="DQ 分" width="100" align="right">
+            <template #default="{ row }">
+              <span class="score-value">{{ formatScore(row.dq_score) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="latency_ms" label="延迟" width="100" align="right">
+            <template #default="{ row }">
+              {{ formatLatency(row.latency_ms) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="stage" label="阶段" width="120" />
+          <el-table-column
+            prop="reason_detail"
+            label="原因详情"
+            min-width="220"
+            show-overflow-tooltip
+          />
+          <el-table-column prop="quarantined_at" label="隔离时间" width="180">
+            <template #default="{ row }">
+              {{ formatTime(row.quarantined_at) }}
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </template>
   </PageShell>
 </template>
 
@@ -656,11 +716,13 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { PageShell } from '@/components/layout'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import CopilotLaunchButton from '@/features/copilot/components/CopilotLaunchButton.vue'
 import { formatDateTime } from '@/utils/datetime'
 import { devError } from '@/utils/devLog'
+import { parseDqResponse } from '@/contracts/analysis'
 import {
   acknowledgeDqIncident,
   applyManualDqOverride,
@@ -671,18 +733,85 @@ import {
 import { getConnectionStatus, offWebSocketEvent, onWebSocketEvent } from '@/utils/websocket'
 import { getDqSuspectEvents } from '@/api/monitor'
 import { devWarn } from '@/utils/devLog'
+import { createDataState, DATA_STATES, isPermissionError } from '@/utils/dataState'
 
 const loading = ref(false)
 const loadError = ref('')
+const snapshotUpdatedAt = ref(null)
+const suspectUpdatedAt = ref(null)
 const actionLoading = ref(false)
+const permissionDenied = ref(false)
+let accessEpoch = 0
 const items = ref([])
+const quarantineDataState = computed(() =>
+  createDataState({
+    state: permissionDenied.value
+      ? DATA_STATES.PERMISSION_DENIED
+      : loading.value
+        ? DATA_STATES.LOADING
+        : loadError.value
+          ? snapshotUpdatedAt.value !== null
+            ? DATA_STATES.STALE
+            : DATA_STATES.ERROR
+          : items.value.length
+            ? DATA_STATES.SUCCESS
+            : DATA_STATES.EMPTY,
+    data: permissionDenied.value ? null : items.value,
+    updatedAt: snapshotUpdatedAt.value,
+    isStale:
+      !permissionDenied.value && snapshotUpdatedAt.value !== null && Boolean(loadError.value),
+    errorCode: permissionDenied.value
+      ? 'forbidden'
+      : loadError.value
+        ? 'dq_quarantine_unavailable'
+        : null,
+    retryable: !permissionDenied.value && Boolean(loadError.value)
+  })
+)
 const topReasons = ref([])
 // 跨源可疑事件视图状态（独立容错：加载失败不拖垮隔离主数据）
 const suspectSummary = ref({})
 const suspectBySource = ref([])
 const suspectItems = ref([])
+const suspectLoading = ref(false)
 const suspectLoadFailed = ref(false)
+const suspectPermissionDenied = ref(false)
 const suspectFilter = reactive({ source: '', minSigma: 3 })
+let suspectRequestSequence = 0
+let disposed = false
+let quarantineRequestSequence = 0
+let pendingLiveEvents = []
+let pendingIncident = null
+
+const clearPendingEvents = () => {
+  pendingLiveEvents = []
+  pendingIncident = null
+}
+const suspectDataState = computed(() =>
+  createDataState({
+    state: suspectPermissionDenied.value
+      ? DATA_STATES.PERMISSION_DENIED
+      : suspectLoading.value
+        ? DATA_STATES.LOADING
+        : suspectLoadFailed.value
+          ? suspectUpdatedAt.value !== null
+            ? DATA_STATES.STALE
+            : DATA_STATES.DEGRADED
+          : suspectItems.value.length
+            ? DATA_STATES.SUCCESS
+            : DATA_STATES.EMPTY,
+    data: suspectPermissionDenied.value ? null : suspectItems.value,
+    updatedAt: suspectUpdatedAt.value,
+    isStale:
+      !suspectPermissionDenied.value && suspectUpdatedAt.value !== null && suspectLoadFailed.value,
+    errorCode: suspectPermissionDenied.value
+      ? 'forbidden'
+      : suspectLoadFailed.value
+        ? 'dq_suspect_unavailable'
+        : null,
+    retryable: !suspectPermissionDenied.value && suspectLoadFailed.value
+  })
+)
 /**
  * DQ 状态码 → 中文显示映射。
  * 后端枚举保持英文（与 ClickHouse/接口契约一致），仅在 UI 呈现层翻译，
@@ -801,6 +930,9 @@ const queryForm = reactive({
   exchange: '',
   reasonCode: ''
 })
+const appliedQuery = reactive({ ...queryForm })
+let loadedQueryKey = ''
+let loadedSuspectKey = ''
 
 const manualForm = reactive({
   operator: 'ops-oncall',
@@ -821,7 +953,7 @@ const ackForm = reactive({
 })
 
 const hasFilters = computed(() =>
-  Boolean(queryForm.symbol || queryForm.exchange || queryForm.reasonCode)
+  Boolean(appliedQuery.symbol || appliedQuery.exchange || appliedQuery.reasonCode)
 )
 
 const incidentCardClass = computed(() => ({
@@ -883,37 +1015,60 @@ const ackCardClass = computed(() => ({
 
 const buildParams = () => {
   const params = { limit: 120 }
-  if (queryForm.symbol) {
-    params.symbol = queryForm.symbol
+  if (appliedQuery.symbol) {
+    params.symbol = appliedQuery.symbol
   }
-  if (queryForm.exchange) {
-    params.exchange = queryForm.exchange
+  if (appliedQuery.exchange) {
+    params.exchange = appliedQuery.exchange
   }
-  if (queryForm.reasonCode) {
-    params.reasonCode = queryForm.reasonCode
+  if (appliedQuery.reasonCode) {
+    params.reasonCode = appliedQuery.reasonCode
   }
   return params
 }
 
 // suspect 数据独立加载：与隔离主数据并行，失败只降级本卡片
 const loadSuspect = async () => {
+  if (disposed || permissionDenied.value) return
+  const sequence = ++suspectRequestSequence
+  suspectLoading.value = true
   try {
     const params = { recentHours: 24, limit: 120, minSigma: suspectFilter.minSigma }
-    if (queryForm.symbol) {
-      params.symbol = queryForm.symbol
+    if (appliedQuery.symbol) {
+      params.symbol = appliedQuery.symbol
     }
     if (suspectFilter.source) {
       params.source = suspectFilter.source
     }
-    const res = await getDqSuspectEvents(params)
-    const data = res?.data || {}
+    const queryKey = JSON.stringify(params)
+    if (queryKey !== loadedSuspectKey) {
+      suspectUpdatedAt.value = null
+      suspectSummary.value = {}
+      suspectBySource.value = []
+      suspectItems.value = []
+      loadedSuspectKey = queryKey
+    }
+    const data = await getDqSuspectEvents(params)
+    if (disposed || sequence !== suspectRequestSequence) return
     suspectSummary.value = data.summary || {}
     suspectBySource.value = Array.isArray(data.bySource) ? data.bySource : []
     suspectItems.value = Array.isArray(data.items) ? data.items : []
     suspectLoadFailed.value = false
+    suspectPermissionDenied.value = false
+    suspectUpdatedAt.value = Date.now()
   } catch (error) {
+    if (disposed || sequence !== suspectRequestSequence) return
     suspectLoadFailed.value = true
+    if (isPermissionError(error)) {
+      suspectUpdatedAt.value = null
+      suspectPermissionDenied.value = true
+      suspectSummary.value = {}
+      suspectItems.value = []
+      suspectBySource.value = []
+    }
     devWarn('加载跨源可疑事件失败:', error)
+  } finally {
+    if (sequence === suspectRequestSequence) suspectLoading.value = false
   }
 }
 
@@ -932,18 +1087,86 @@ const sigmaClass = (value) => {
   return sigma >= 3 ? 'sigma-mid' : ''
 }
 
+const readObjectPayload = (payload) => {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {}
+  if (!Object.prototype.hasOwnProperty.call(payload, 'data')) return payload
+  const data = payload.data
+  return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+}
+
+const clearRestrictedData = () => {
+  clearPendingEvents()
+  snapshotUpdatedAt.value = null
+  suspectUpdatedAt.value = null
+  permissionDenied.value = true
+  accessEpoch++
+  suspectRequestSequence++
+  suspectLoading.value = false
+  suspectLoadFailed.value = false
+  for (const target of [
+    items,
+    topReasons,
+    lifecycleHistory,
+    remediationHistory,
+    manualOverrideHistory,
+    acknowledgementHistory,
+    suspectItems,
+    suspectBySource
+  ])
+    target.value = []
+  for (const target of [
+    summary,
+    incident,
+    remediation,
+    manualOverride,
+    acknowledgement,
+    autonomy,
+    suspectSummary
+  ])
+    target.value = {}
+  Object.assign(manualForm, {
+    operator: 'ops-oncall',
+    note: '',
+    ticketId: '',
+    exchange: '',
+    suppressedSymbolsInput: '',
+    forceLoadShedding: true,
+    pauseExchange: false,
+    holdMinutes: 60
+  })
+  Object.assign(ackForm, { operator: 'ops-oncall', note: '', ticketId: '', holdMinutes: 60 })
+  liveEventAt.value = 0
+}
+
 const loadData = async () => {
+  if (disposed) return
+  const params = buildParams()
+  const queryKey = JSON.stringify(params)
+  if (queryKey !== loadedQueryKey) {
+    snapshotUpdatedAt.value = null
+    summary.value = {}
+    topReasons.value = []
+    items.value = []
+    liveEventAt.value = 0
+    loadedQueryKey = queryKey
+  }
+  const sequence = ++quarantineRequestSequence
+  clearPendingEvents()
   loading.value = true
   loadError.value = ''
-  void loadSuspect()
+  if (!suspectPermissionDenied.value) void loadSuspect()
   try {
-    const [res, autonomyRes] = await Promise.all([
-      getDqQuarantine(buildParams()),
-      getDqAutonomyStatus()
-    ])
-    const data = res?.data || {}
+    const results = await Promise.allSettled([getDqQuarantine(params), getDqAutonomyStatus()])
+    if (disposed || sequence !== quarantineRequestSequence) return
+    const failures = results.filter((result) => result.status === 'rejected')
+    const failure = failures.find((result) => isPermissionError(result.reason)) || failures[0]
+    if (failure) throw failure.reason
+    const [res, autonomyRes] = results.map((result) => result.value)
+    const wasDenied = permissionDenied.value
+    permissionDenied.value = false
+    const data = readObjectPayload(res)
     summary.value = data.summary || {}
-    topReasons.value = data.topReasons || []
+    topReasons.value = Array.isArray(data.topReasons) ? data.topReasons : []
     items.value = Array.isArray(data.items) ? data.items : []
     incident.value = {
       ...incident.value,
@@ -971,38 +1194,51 @@ const loadData = async () => {
       : []
     autonomy.value = {
       ...autonomy.value,
-      ...(autonomyRes?.data || {})
+      ...readObjectPayload(autonomyRes)
     }
     fallbackAvailable.value = true
+    snapshotUpdatedAt.value = Date.now()
+    // Arrival-order protection only: REST and socket events have no shared revision.
+    pendingLiveEvents.forEach(mergeLiveItem)
+    if (pendingIncident) applyIncidentEvent(pendingIncident)
+    if (wasDenied && !suspectPermissionDenied.value) void loadSuspect()
   } catch (error) {
+    if (disposed || sequence !== quarantineRequestSequence) return
     fallbackAvailable.value = false
+    if (isPermissionError(error)) clearRestrictedData()
     devError('加载 DQ 隔离工作台失败:', error)
     loadError.value = error?.message || 'DQ 隔离工作台加载失败，请检查服务状态后重试'
     ElMessage.error('加载 DQ 隔离工作台失败')
   } finally {
-    loading.value = false
+    if (sequence === quarantineRequestSequence) {
+      loading.value = false
+      clearPendingEvents()
+    }
   }
 }
 
 const handleQuery = () => {
-  loadData()
+  Object.assign(appliedQuery, queryForm)
+  return loadData()
 }
 
 const resetQuery = () => {
   queryForm.symbol = ''
   queryForm.exchange = ''
   queryForm.reasonCode = ''
-  loadData()
+  return handleQuery()
 }
 
 const clearFilter = (field) => {
+  Object.assign(queryForm, appliedQuery)
   queryForm[field] = ''
-  loadData()
+  return handleQuery()
 }
 
 const applyReason = (reasonCode) => {
+  Object.assign(queryForm, appliedQuery)
   queryForm.reasonCode = reasonCode || ''
-  loadData()
+  return handleQuery()
 }
 
 const parseSuppressedSymbols = (value) => {
@@ -1016,6 +1252,8 @@ const parseSuppressedSymbols = (value) => {
 }
 
 const handleApplyManualOverride = async () => {
+  if (disposed || permissionDenied.value || actionLoading.value) return
+  const epoch = accessEpoch
   actionLoading.value = true
   try {
     const payload = {
@@ -1029,21 +1267,25 @@ const handleApplyManualOverride = async () => {
       holdMs: Number(manualForm.holdMinutes || 60) * 60 * 1000
     }
     const res = await applyManualDqOverride(payload)
+    if (disposed || epoch !== accessEpoch) return
     manualOverride.value = {
       ...manualOverride.value,
-      ...(res?.data || {})
+      ...readObjectPayload(res)
     }
     ElMessage.success('已应用人工接管')
     await loadData()
   } catch (error) {
+    if (disposed || epoch !== accessEpoch) return
     devError('应用人工接管失败:', error)
     ElMessage.error('应用人工接管失败')
   } finally {
-    actionLoading.value = false
+    if (!disposed) actionLoading.value = false
   }
 }
 
 const handleReleaseManualOverride = async () => {
+  if (disposed || permissionDenied.value || actionLoading.value) return
+  const epoch = accessEpoch
   actionLoading.value = true
   try {
     const res = await releaseManualDqOverride({
@@ -1051,21 +1293,25 @@ const handleReleaseManualOverride = async () => {
       note: manualForm.note || 'manual-override-release',
       ticketId: manualForm.ticketId
     })
+    if (disposed || epoch !== accessEpoch) return
     manualOverride.value = {
       ...manualOverride.value,
-      ...(res?.data || {})
+      ...readObjectPayload(res)
     }
     ElMessage.success('已释放人工接管')
     await loadData()
   } catch (error) {
+    if (disposed || epoch !== accessEpoch) return
     devError('释放人工接管失败:', error)
     ElMessage.error('释放人工接管失败')
   } finally {
-    actionLoading.value = false
+    if (!disposed) actionLoading.value = false
   }
 }
 
 const handleAcknowledgeIncident = async () => {
+  if (disposed || permissionDenied.value || actionLoading.value) return
+  const epoch = accessEpoch
   actionLoading.value = true
   try {
     const res = await acknowledgeDqIncident({
@@ -1074,17 +1320,19 @@ const handleAcknowledgeIncident = async () => {
       ticketId: ackForm.ticketId,
       holdMs: Number(ackForm.holdMinutes || 60) * 60 * 1000
     })
+    if (disposed || epoch !== accessEpoch) return
     acknowledgement.value = {
       ...acknowledgement.value,
-      ...(res?.data || {})
+      ...readObjectPayload(res)
     }
     ElMessage.success('已确认当前 incident')
     await loadData()
   } catch (error) {
+    if (disposed || epoch !== accessEpoch) return
     devError('确认 incident 失败:', error)
     ElMessage.error('确认 incident 失败')
   } finally {
-    actionLoading.value = false
+    if (!disposed) actionLoading.value = false
   }
 }
 
@@ -1093,15 +1341,15 @@ const mergeLiveItem = (event) => {
     exchange: event.sourceExchange || event.exchange,
     source_symbol: event.sourceSymbol || event.source_symbol,
     std_symbol: event.stdSymbol || event.std_symbol,
-    event_time: event.eventTime || event.event_time,
-    quarantined_at: event.quarantinedAt || event.quarantined_at,
-    trade_id: event.tradeId || event.trade_id,
+    event_time: event.eventTime ?? event.event_time,
+    quarantined_at: event.quarantinedAt ?? event.quarantined_at,
+    trade_id: event.tradeId ?? event.trade_id,
     side: event.side,
     price: event.price,
     qty: event.quantity ?? event.qty,
-    quote_qty: event.quoteQty || event.quote_qty,
-    latency_ms: event.latencyMs || event.latency_ms,
-    dq_score: event.dqScore || event.dq_score,
+    quote_qty: event.quoteQty ?? event.quote_qty,
+    latency_ms: event.latencyMs ?? event.latency_ms,
+    dq_score: event.dqScore ?? event.dq_score,
     reason_code: event.reasonCode || event.reason_code,
     reason_detail: event.reasonDetail || event.reason_detail,
     stage: event.stage
@@ -1117,6 +1365,7 @@ const mergeLiveItem = (event) => {
 }
 
 const handleDqEvent = (event) => {
+  if (disposed || permissionDenied.value) return
   wsConnected.value = true
   if (!event?.stdSymbol && !event?.std_symbol) {
     return
@@ -1124,19 +1373,38 @@ const handleDqEvent = (event) => {
   const symbol = event.stdSymbol || event.std_symbol
   const exchange = event.sourceExchange || event.exchange
   const reasonCode = event.reasonCode || event.reason_code
-  const symbolMatch = !queryForm.symbol || symbol === queryForm.symbol
-  const exchangeMatch = !queryForm.exchange || exchange === queryForm.exchange
-  const reasonMatch = !queryForm.reasonCode || reasonCode === queryForm.reasonCode
+  const symbolMatch = !appliedQuery.symbol || symbol === appliedQuery.symbol
+  const exchangeMatch = !appliedQuery.exchange || exchange === appliedQuery.exchange
+  const reasonMatch = !appliedQuery.reasonCode || reasonCode === appliedQuery.reasonCode
   if (symbolMatch && exchangeMatch && reasonMatch) {
+    if (loading.value) pendingLiveEvents = [...pendingLiveEvents, event].slice(-120)
     mergeLiveItem(event)
   }
 }
 
 const handleIncidentEvent = (event) => {
+  if (disposed || permissionDenied.value) return
   wsConnected.value = true
   if (!event || !event.status) {
     return
   }
+  try {
+    parseDqResponse(event)
+  } catch (error) {
+    devWarn('忽略无效 DQ incident 事件:', error)
+    return
+  }
+  if (loading.value) {
+    const previous = pendingIncident
+    pendingIncident = { ...previous, ...event }
+    for (const field of ['remediation', 'manualOverride', 'acknowledgement']) {
+      if (event[field]) pendingIncident[field] = { ...previous?.[field], ...event[field] }
+    }
+  }
+  applyIncidentEvent(event)
+}
+
+const applyIncidentEvent = (event) => {
   incident.value = {
     ...incident.value,
     ...event
@@ -1162,10 +1430,12 @@ const handleIncidentEvent = (event) => {
 }
 
 const handleWsConnect = () => {
+  if (disposed) return
   wsConnected.value = true
 }
 
 const handleWsDisconnect = () => {
+  if (disposed) return
   wsConnected.value = false
 }
 
@@ -1236,10 +1506,16 @@ onMounted(() => {
   onWebSocketEvent('disconnect', handleWsDisconnect)
   onWebSocketEvent('dqQuarantine', handleDqEvent)
   onWebSocketEvent('dqIncident', handleIncidentEvent)
-  refreshTimer = window.setInterval(loadData, 60_000)
+  refreshTimer = window.setInterval(() => {
+    if (!permissionDenied.value) void loadData()
+  }, 60_000)
 })
 
 onUnmounted(() => {
+  disposed = true
+  clearPendingEvents()
+  quarantineRequestSequence++
+  suspectRequestSequence++
   offWebSocketEvent('connect', handleWsConnect)
   offWebSocketEvent('disconnect', handleWsDisconnect)
   offWebSocketEvent('dqQuarantine', handleDqEvent)

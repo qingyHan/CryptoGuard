@@ -30,7 +30,12 @@
           <div class="inner-card-header">
             <span class="section-title">模型信号</span>
           </div>
-          <el-table v-if="signalRows.length > 0" :data="signalRows" height="260">
+          <el-table
+            :scrollbar-tabindex="0"
+            v-if="signalRows.length > 0"
+            :data="signalRows"
+            height="260"
+          >
             <el-table-column prop="ts" label="时间" min-width="140">
               <template #default="{ row }">{{ formatTime(row.ts || row.timestamp) }}</template>
             </el-table-column>
@@ -73,7 +78,12 @@
             <div ref="driftChartRef" class="drift-trend-chart" />
           </div>
 
-          <el-table v-if="driftRows.length > 0" :data="driftRows" height="200">
+          <el-table
+            :scrollbar-tabindex="0"
+            v-if="driftRows.length > 0"
+            :data="driftRows"
+            height="200"
+          >
             <el-table-column prop="ts" label="时间" min-width="140">
               <template #default="{ row }">{{ formatTime(row.ts || row.timestamp) }}</template>
             </el-table-column>
@@ -102,7 +112,7 @@
 </template>
 
 <script setup>
-import { computed, watch, ref, onUnmounted } from 'vue'
+import { computed, watch, ref, onMounted, onUnmounted } from 'vue'
 import { formatDateTime } from '@/utils/datetime'
 import { formatNumber } from '@/utils/formatters'
 import { useTheme } from '@/composables/useTheme'
@@ -126,8 +136,8 @@ const props = defineProps({
 })
 const { chartThemeName } = useTheme()
 
-const signalRows = computed(() => (props.signals || []).slice(0, 50))
-const driftRows = computed(() => (props.drifts || []).slice(0, 24))
+const signalRows = computed(() => (Array.isArray(props.signals) ? props.signals : []).slice(0, 50))
+const driftRows = computed(() => (Array.isArray(props.drifts) ? props.drifts : []).slice(0, 24))
 
 // 漂移状态统计
 const driftStatusCounts = computed(() => {
@@ -157,6 +167,9 @@ const getDriftTagType = (status) => {
 // ── Signal Timeline Chart ─────────────────────────────────────────
 const timelineChartRef = ref(null)
 let chartInstance = null
+let timelineRenderTimer = null
+let driftRenderTimer = null
+let themeRenderTimer = null
 
 const readChartColors = () => {
   const styles = getComputedStyle(document.documentElement)
@@ -257,7 +270,8 @@ watch(
   signalRows,
   () => {
     // next tick to ensure DOM is ready
-    setTimeout(renderChart, 100)
+    if (timelineRenderTimer) clearTimeout(timelineRenderTimer)
+    timelineRenderTimer = setTimeout(renderChart, 100)
   },
   { immediate: true, deep: true }
 )
@@ -267,10 +281,6 @@ const onResize = () => {
   chartInstance?.resize()
   driftChartInstance?.resize()
 }
-if (typeof window !== 'undefined') {
-  window.addEventListener('resize', onResize)
-}
-
 // ── Drift Trend Chart ─────────────────────────────────────────────
 const driftChartRef = ref(null)
 let driftChartInstance = null
@@ -351,7 +361,8 @@ const renderDriftChart = () => {
 watch(
   driftRows,
   () => {
-    setTimeout(renderDriftChart, 120)
+    if (driftRenderTimer) clearTimeout(driftRenderTimer)
+    driftRenderTimer = setTimeout(renderDriftChart, 120)
   },
   { immediate: true, deep: true }
 )
@@ -361,16 +372,22 @@ watch(chartThemeName, () => {
   chartInstance = null
   driftChartInstance?.dispose()
   driftChartInstance = null
-  setTimeout(() => {
+  if (themeRenderTimer) clearTimeout(themeRenderTimer)
+  themeRenderTimer = setTimeout(() => {
     renderChart()
     renderDriftChart()
   }, 0)
 })
 
+onMounted(() => {
+  window.addEventListener('resize', onResize)
+})
+
 onUnmounted(() => {
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('resize', onResize)
-  }
+  window.removeEventListener('resize', onResize)
+  if (timelineRenderTimer) clearTimeout(timelineRenderTimer)
+  if (driftRenderTimer) clearTimeout(driftRenderTimer)
+  if (themeRenderTimer) clearTimeout(themeRenderTimer)
   chartInstance?.dispose()
   chartInstance = null
   driftChartInstance?.dispose()

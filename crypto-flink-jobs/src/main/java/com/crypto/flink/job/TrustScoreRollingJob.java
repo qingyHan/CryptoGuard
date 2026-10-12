@@ -4,7 +4,9 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.flink.config.FlinkCheckpointUtils;
-import com.crypto.flink.schema.TradeEventDeserializationSchema;
+import com.crypto.flink.schema.DecodedKafkaRecord;
+import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
+import com.crypto.flink.schema.KafkaDecodedSource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.AggregateFunction;
@@ -28,7 +30,12 @@ import java.io.Serializable;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -44,7 +51,7 @@ import java.util.concurrent.TimeUnit;
  * <h3>容错策略：</h3>
  * <ul>
  *   <li>Redis 不可用时记录 WARN 日志并跳过写入，不阻塞主数据管道</li>
- *   <li>dqScore 为 null 时兜底为 1.0（完全信任）</li>
+ *   <li>dqScore 缺失或窗口内存在未评分事件时不发布信任值（fail-closed），避免恢复满信任</li>
  * </ul>
  *
  */
@@ -53,6 +60,17 @@ public class TrustScoreRollingJob {
 
     /** Redis key TTL：2 小时 */
     private static final int REDIS_TTL_SECONDS = 7200;
+    static final int REDIS_MAX_IN_FLIGHT = 100;
+    private static final String WRITE_IF_NEWER_SCRIPT = """
+            local current = redis.call('GET', KEYS[2])
+            local incoming = tonumber(ARGV[2])
+            if current and tonumber(current) and incoming and tonumber(current) > incoming then
+              return 0
+            end
+            redis.call('SETEX', KEYS[1], ARGV[3], ARGV[1])
+            redis.call('SETEX', KEYS[2], ARGV[3], ARGV[2])
+            return 1
+            """;
 
     public static void main(String[] args) throws Exception {
         // 解析命令行参数
@@ -73,19 +91,20 @@ public class TrustScoreRollingJob {
         FlinkCheckpointUtils.configure(env, params);
 
         // ── 1. 创建 Kafka DWD 交易事件数据源 ──
-        KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
+        KafkaSource<DecodedKafkaRecord<TradeEvent>> source = KafkaSource.<DecodedKafkaRecord<TradeEvent>>builder()
                 .setBootstrapServers(kafkaServers)
                 .setTopics(KafkaTopics.CRYPTO_TRADES_DWD)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
-                .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
+                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(TradeEvent.class, TradeEvent.SCHEMA_ID))
                 .build();
 
-        DataStream<TradeEvent> rawStream = env.fromSource(source, WatermarkStrategy
+        DataStream<TradeEvent> rawStream = KafkaDecodedSource.read(env, source, WatermarkStrategy
                 .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                 .withTimestampAssigner((event, timestamp) ->
-                        event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis())
-                .withIdleness(Duration.ofSeconds(30)), "Kafka DWD Trade Source");
+                        event == null || event.getEventTime() == null ? 0L : event.getEventTime())
+                .withIdleness(Duration.ofSeconds(30)), "Kafka DWD Trade Source",
+                kafkaServers, "trust-score-rolling-job-malformed", TradeEvent.class);
 
         // ── 2. 1 分钟滑动窗口（10 秒步长）滚动聚合信任评分 ──
         DataStream<TrustScoreResult> aggregatedStream = rawStream
@@ -100,7 +119,7 @@ public class TrustScoreRollingJob {
                 aggregatedStream,
                 new RedisTrustWriterAsyncFunction(redisHost, redisPort),
                 10, TimeUnit.SECONDS,
-                100
+                REDIS_MAX_IN_FLIGHT
         ).name("Async Redis Trust Writer");
 
         if (params.getBoolean("debug.print.enabled", false)) {
@@ -131,6 +150,8 @@ public class TrustScoreRollingJob {
         String source;
         double sumDqScore;
         int count;
+        int scoredCount;
+        int missingDqCount;
     }
 
     /**
@@ -146,6 +167,9 @@ public class TrustScoreRollingJob {
         private String source;
         private double avgDqScore;
         private long windowEnd;
+        private boolean available;
+        private int sampleCount;
+        private int missingDqCount;
 
         /**
          * 默认构造函数
@@ -166,6 +190,7 @@ public class TrustScoreRollingJob {
             this.source = source;
             this.avgDqScore = avgDqScore;
             this.windowEnd = windowEnd;
+            this.available = true;
         }
 
         public String getSymbol() {
@@ -200,6 +225,30 @@ public class TrustScoreRollingJob {
             this.windowEnd = windowEnd;
         }
 
+        public boolean isAvailable() {
+            return available;
+        }
+
+        public void setAvailable(boolean available) {
+            this.available = available;
+        }
+
+        public int getSampleCount() {
+            return sampleCount;
+        }
+
+        public void setSampleCount(int sampleCount) {
+            this.sampleCount = sampleCount;
+        }
+
+        public int getMissingDqCount() {
+            return missingDqCount;
+        }
+
+        public void setMissingDqCount(int missingDqCount) {
+            this.missingDqCount = missingDqCount;
+        }
+
         @Override
         public String toString() {
             return "TrustScoreResult{" +
@@ -214,16 +263,13 @@ public class TrustScoreRollingJob {
     /**
      * 信任评分滑动窗口聚合函数。
      * <p>
-     * 将每条 {@link TradeEvent} 的 dqScore 累加到 {@link TrustAccumulator}，
-     * 最终输出窗口内的平均信任评分。dqScore 为 null 时兜底为 1.0（完全信任）。
-     * 当累加器为空（count=0）时同样返回 1.0 作为默认信任值。
+     * 将每条 {@link TradeEvent} 的 dqScore 累加到 {@link TrustAccumulator}。
+     * 缺失 dqScore 的事件只计入缺失计数，不参与平均值；只要窗口含缺失值，结果就标记为不可用，
+     * Redis 写入端会跳过发布。空累加器同样不可用。
      * </p>
      */
     public static class TrustAggregator implements AggregateFunction<TradeEvent, TrustAccumulator, TrustScoreResult> {
         private static final long serialVersionUID = 1L;
-
-        /** dqScore 为 null 时的默认信任分 */
-        private static final double DEFAULT_TRUST_SCORE = 1.0;
 
         @Override
         public TrustAccumulator createAccumulator() {
@@ -236,19 +282,32 @@ public class TrustScoreRollingJob {
                 accum.symbol = value.getSymbol();
                 accum.source = value.getSourceExchange();
             }
-            double score = value.getDqScore() != null ? value.getDqScore().doubleValue() : DEFAULT_TRUST_SCORE;
-            accum.sumDqScore += score;
             accum.count++;
+            if (value.getDqScore() == null
+                    || value.getDqScore().doubleValue() < 0.0d
+                    || value.getDqScore().doubleValue() > 1.0d
+                    || !Double.isFinite(value.getDqScore().doubleValue())) {
+                accum.missingDqCount++;
+                return accum;
+            }
+            accum.sumDqScore += value.getDqScore().doubleValue();
+            accum.scoredCount++;
             return accum;
         }
 
         @Override
         public TrustScoreResult getResult(TrustAccumulator accum) {
-            double avg = accum.count > 0 ? accum.sumDqScore / accum.count : DEFAULT_TRUST_SCORE;
+            boolean available = accum.count > 0
+                    && accum.scoredCount == accum.count
+                    && accum.missingDqCount == 0;
+            double avg = available ? accum.sumDqScore / accum.scoredCount : 0.0d;
             TrustScoreResult result = new TrustScoreResult();
             result.setSymbol(accum.symbol);
             result.setSource(accum.source);
             result.setAvgDqScore(avg);
+            result.setAvailable(available);
+            result.setSampleCount(accum.count);
+            result.setMissingDqCount(accum.missingDqCount);
             return result;
         }
 
@@ -258,6 +317,8 @@ public class TrustScoreRollingJob {
             if (b.symbol == null) return a;
             a.sumDqScore += b.sumDqScore;
             a.count += b.count;
+            a.scoredCount += b.scoredCount;
+            a.missingDqCount += b.missingDqCount;
             return a;
         }
     }
@@ -295,10 +356,12 @@ public class TrustScoreRollingJob {
         private static final int POOL_MIN_IDLE = 5;
         private static final long POOL_MAX_WAIT_MS = 3000L;
         private static final int JEDIS_CONNECT_TIMEOUT_MS = 5000;
+        private static final int IO_THREADS = 4;
 
         private final String redisHost;
         private final int redisPort;
         private transient JedisPool jedisPool;
+        private transient ExecutorService ioExecutor;
 
         /**
          * 构造函数
@@ -321,7 +384,23 @@ public class TrustScoreRollingJob {
             poolConfig.setTestOnBorrow(true);
             poolConfig.setTestWhileIdle(true);
             poolConfig.setMaxWait(Duration.ofMillis(POOL_MAX_WAIT_MS));
-            this.jedisPool = new JedisPool(poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
+            this.jedisPool = com.crypto.flink.sink.RedisPoolFactory.create(
+                    poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
+            ThreadFactory threadFactory = runnable -> {
+                Thread thread = new Thread(runnable, "trust-score-redis-io");
+                thread.setDaemon(true);
+                return thread;
+            };
+            this.ioExecutor = new ThreadPoolExecutor(
+                    IO_THREADS,
+                    IO_THREADS,
+                    0L,
+                    TimeUnit.MILLISECONDS,
+                    // 完成回调释放 Flink 名额时，worker 可能尚未退出；队列必须独立
+                    // 容纳全部 in-flight 请求，不能减去仍被回调占用的线程数。
+                    new ArrayBlockingQueue<>(REDIS_MAX_IN_FLIGHT),
+                    threadFactory,
+                    new ThreadPoolExecutor.AbortPolicy());
             log.info("RedisTrustWriter 连接池已创建: {}:{}", redisHost, redisPort);
         }
 
@@ -331,27 +410,60 @@ public class TrustScoreRollingJob {
                 resultFuture.complete(Collections.emptyList());
                 return;
             }
-
-            CompletableFuture.runAsync(() -> {
-                String redisKey = RedisKeys.buildTrustScoreKey(input.getSource(), input.getSymbol());
-                String value = String.valueOf(input.getAvgDqScore());
-                try (Jedis jedis = jedisPool.getResource()) {
-                    jedis.setex(redisKey, REDIS_TTL_SECONDS, value);
-                    log.debug("信任评分已写入 Redis: key={}, value={}", redisKey, value);
-                } catch (Exception e) {
-                    log.warn("写入 Redis 信任评分失败 (key={}): {}，已跳过写入", redisKey, e.getMessage());
-                }
-            }).whenComplete((ignored, throwable) -> {
-                if (throwable != null) {
-                    log.warn("异步写入 Redis 信任评分异常: {}", throwable.getMessage());
-                }
-                // 无论 Redis 写入成功与否，均放行数据，不阻塞管道
+            if (!input.isAvailable()) {
+                log.warn("窗口包含未评分交易，跳过信任评分发布: symbol={}, source={}, samples={}, missingDq={}",
+                        input.getSymbol(), input.getSource(), input.getSampleCount(), input.getMissingDqCount());
                 resultFuture.complete(Collections.singletonList(input));
-            });
+                return;
+            }
+            ExecutorService executor = ioExecutor;
+            if (executor == null) {
+                resultFuture.complete(Collections.singletonList(input));
+                return;
+            }
+
+            try {
+                CompletableFuture.runAsync(() -> {
+                    String redisKey = RedisKeys.buildTrustScoreKey(input.getSource(), input.getSymbol());
+                    String timeKey = RedisKeys.buildTrustScoreEventTimeKey(input.getSource(), input.getSymbol());
+                    String value = String.valueOf(input.getAvgDqScore());
+                    try (Jedis jedis = jedisPool.getResource()) {
+                        jedis.eval(WRITE_IF_NEWER_SCRIPT,
+                                java.util.List.of(redisKey, timeKey),
+                                java.util.List.of(value, String.valueOf(input.getWindowEnd()),
+                                        String.valueOf(REDIS_TTL_SECONDS)));
+                        log.debug("信任评分已写入 Redis: key={}, value={}", redisKey, value);
+                    } catch (Exception e) {
+                        log.warn("写入 Redis 信任评分失败 (key={}): {}，已跳过写入", redisKey, e.getMessage());
+                    }
+                }, executor).whenComplete((ignored, throwable) -> {
+                    if (throwable != null) {
+                        log.warn("异步写入 Redis 信任评分异常: {}", throwable.getMessage());
+                    }
+                    // 无论 Redis 写入成功与否，均放行数据，不阻塞管道
+                    resultFuture.complete(Collections.singletonList(input));
+                });
+            } catch (RejectedExecutionException rejected) {
+                // Redis 写入是旁路能力，队列耗尽时丢弃旁路写入但必须释放 Flink in-flight 槽位。
+                log.warn("Redis 信任评分写入队列已满，跳过旁路写入: symbol={}, source={}",
+                        input.getSymbol(), input.getSource());
+                resultFuture.complete(Collections.singletonList(input));
+            }
         }
 
         @Override
         public void close() throws Exception {
+            if (ioExecutor != null) {
+                ioExecutor.shutdownNow();
+                try {
+                    if (!ioExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                        log.warn("RedisTrustWriter 线程池未在关闭超时内结束");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                ioExecutor = null;
+            }
             if (jedisPool != null && !jedisPool.isClosed()) {
                 jedisPool.close();
                 log.info("RedisTrustWriter 连接池已关闭");

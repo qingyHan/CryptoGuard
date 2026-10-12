@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CognitionPyClientTest {
 
@@ -306,6 +307,59 @@ class CognitionPyClientTest {
                 registry.timer(
                         "cognition.sidecar.stream.lifecycle",
                         "outcome", "downstream_cancelled").count());
+    }
+
+    @Test
+    void downstreamFailureClosesRealUpstreamHttpConnection() throws Exception {
+        var downstreamFailed = new java.util.concurrent.CountDownLatch(1);
+        var upstreamDisconnected = new java.util.concurrent.CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/stream", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try {
+                exchange.getResponseBody().write(": heartbeat\n\n".getBytes(StandardCharsets.UTF_8));
+                exchange.getResponseBody().flush();
+                if (!downstreamFailed.await(5, TimeUnit.SECONDS)) return;
+                // 在下游失败后继续写入，验证真实HTTP连接关闭而非仅调用内存流close。
+                byte[] heartbeat = new byte[8192];
+                for (int i = 0; i < 1024; i++) {
+                    exchange.getResponseBody().write(heartbeat);
+                    exchange.getResponseBody().flush();
+                }
+            } catch (java.io.IOException expectedDisconnect) {
+                upstreamDisconnected.countDown();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        try {
+            SimpleMeterRegistry registry = new SimpleMeterRegistry();
+            CognitionPyClient client = new CognitionPyClient(new ObjectMapper(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(), true, 1_000, "", registry);
+            InputStream upstream = client.postStream("/stream", Map.of()).body();
+            java.io.OutputStream disconnectedBrowser = new java.io.OutputStream() {
+                @Override
+                public void write(int value) throws java.io.IOException {
+                    downstreamFailed.countDown();
+                    throw new java.io.IOException("browser disconnected");
+                }
+            };
+            assertThrows(java.io.IOException.class,
+                    () -> client.transferStream(upstream, disconnectedBrowser));
+            assertTrue(upstreamDisconnected.await(5, TimeUnit.SECONDS),
+                    "关闭下游后必须关闭真实上游HTTP连接");
+            assertEquals(1L, registry.timer("cognition.sidecar.stream.lifecycle",
+                    "outcome", "downstream_cancelled").count());
+            assertEquals(0L, registry.timer("cognition.sidecar.stream.lifecycle",
+                    "outcome", "completed").count());
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
