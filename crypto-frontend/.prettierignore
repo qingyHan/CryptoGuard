@@ -1,9 +1,0 @@
-# Prettier 忽略列表
-dist
-node_modules
-coverage
-.vite-cache
-**/*.snap
-public
-*.min.*
-playwright-report

@@ -1,3 +1,0 @@
-# Husky 从仓库根目录调用钩子，先进入前端目录以复用本地依赖与配置。
-cd "$(dirname -- "$0")/.."
-npx --no-install lint-staged

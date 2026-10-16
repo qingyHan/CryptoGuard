@@ -118,3 +118,6 @@ crypto-cognition-py/.venv/
 
 # Maven effective-pom temporary files
 **/effective-pom.xml
+
+# Migration backup directory
+.migration-backup/
