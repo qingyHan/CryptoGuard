@@ -1,0 +1,143 @@
+/*
+ * Utilities are generated from shipped code only. Tailwind otherwise scans the whole project, and the
+ * class names quoted in tests and gate fixtures (scripts/, *.test.tsx) would ship as real CSS.
+ */
+@import 'tailwindcss' source(none);
+@source '../../';
+@source '../../../index.html';
+@source not '../../**/*.test.{ts,tsx}';
+@source not '../../testing';
+@import './tokens.css';
+@import '@fontsource-variable/archivo/standard.css';
+
+@theme {
+  /*
+   * Remove Tailwind's default scales so only design tokens can be used for colour, type, radius and
+   * elevation: the stock utilities simply do not generate. Must precede the mappings.
+   */
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --text-shadow-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+}
+
+/* Themes switch by redefining the --cg-* variables (tokens.css); components never branch on theme. */
+
+@theme inline {
+  --color-ink-0: var(--cg-ink-0);
+  --color-ink-1: var(--cg-ink-1);
+  --color-ink-2: var(--cg-ink-2);
+  --color-rule: var(--cg-rule);
+  --color-rule-strong: var(--cg-rule-strong);
+  --color-text-1: var(--cg-text-1);
+  --color-text-2: var(--cg-text-2);
+  --color-text-3: var(--cg-text-3);
+  --color-brand: var(--cg-brand);
+  --color-on-brand: var(--cg-on-brand);
+
+  --color-critical: var(--cg-critical);
+  --color-high: var(--cg-high);
+  --color-warning: var(--cg-warning);
+  --color-info: var(--cg-info);
+  --color-consensus: var(--cg-consensus);
+  --color-drift: var(--cg-drift);
+  --color-quarantine: var(--cg-quarantine);
+  --color-up: var(--cg-up);
+  --color-down: var(--cg-down);
+
+  --color-critical-fg: var(--cg-critical-fg);
+  --color-high-fg: var(--cg-high-fg);
+  --color-warning-fg: var(--cg-warning-fg);
+  --color-info-fg: var(--cg-info-fg);
+  --color-consensus-fg: var(--cg-consensus-fg);
+  --color-drift-fg: var(--cg-drift-fg);
+  --color-quarantine-fg: var(--cg-quarantine-fg);
+  --color-up-fg: var(--cg-up-fg);
+  --color-down-fg: var(--cg-down-fg);
+
+  --color-scrim: var(--cg-scrim);
+
+  /* Elevation exists only for overlays (popover, dialog, command palette); panels are separated by rules. */
+  --shadow-overlay: 0 1px 0 0 var(--cg-rule), 0 12px 32px -8px var(--cg-shadow-colour);
+}
+
+@theme {
+  /* Latin and numerals: Archivo (variable width). CJK: the platform's own UI face — no web font download. */
+  --font-sans:
+    'Archivo Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC',
+    'Source Han Sans SC', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
+
+  --text-2xs: 11px;
+  --text-2xs--line-height: 1.45;
+  --text-xs: 12px;
+  --text-xs--line-height: 1.5;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.45;
+  --text-base: 14px;
+  --text-base--line-height: 1.55;
+  --text-md: 16px;
+  --text-md--line-height: 1.45;
+  --text-lg: 20px;
+  --text-lg--line-height: 1.3;
+  --text-xl: 28px;
+  --text-xl--line-height: 1.2;
+  --text-readout: 40px;
+  --text-readout--line-height: 1.05;
+
+  --radius-cell: 2px;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --radius-overlay: 12px;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@layer base {
+  /* The root font size stays at the user's setting (16px by default) so rem spacing keeps its 4px grid
+     and browser zoom / font-size preferences scale everything; the 14px body size is set on body. */
+  html {
+    background: var(--cg-ink-0);
+    color: var(--cg-text-1);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--cg-brand);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--cg-selection);
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

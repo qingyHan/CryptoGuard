@@ -1,0 +1,7 @@
+{
+  "*.{ts,tsx}": [
+    "oxlint --type-aware --deny-warnings --disable-nested-config --report-unused-disable-directives-severity=error",
+    "prettier --check"
+  ],
+  "*.{css,json,md}": ["prettier --check"]
+}

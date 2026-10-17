@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsbuildinfo/node.json",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "vite.config.ts",
+    "playwright.config.ts",
+    "knip.config.ts",
+    "scripts",
+    "e2e",
+    // Checked against base.css by scripts/checks/token-scales.test.ts; it depends on nothing browser-specific.
+    "src/shared/lib/cn/cn.ts"
+  ]
+}

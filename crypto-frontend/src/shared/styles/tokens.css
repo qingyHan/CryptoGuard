@@ -1,0 +1,126 @@
+/*
+ * CryptoGuard design tokens — 「校准 Calibration」. Generated shape, hand-maintained values.
+ * Every colour comes from design/palette.json (audited for contrast and colour-vision separability by
+ * `npm run check:palette`); `npm run check:tokens` fails when this file drifts from it.
+ * Dark ("夜间仪表") is the default; light ("白昼台面") is selected with data-theme="light".
+ * Direction presets (data-direction) swap the up/down convention or use the colour-vision-safe pair.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* surfaces */
+  --cg-ink-0: #0d1321;
+  --cg-ink-1: #131b2c;
+  --cg-ink-2: #1a2438;
+  --cg-rule: #26324a;
+  --cg-rule-strong: #637080;
+
+  /* text */
+  --cg-text-1: #e6ebf2;
+  --cg-text-2: #a3afc2;
+  --cg-text-3: #808d9f;
+  --cg-brand: #a9bbf8;
+  --cg-on-brand: #0d1321;
+
+  /* semantic — marks (fills, ticks, dots) */
+  --cg-critical: #f44f62;
+  --cg-high: #ff9044;
+  --cg-warning: #fec84b;
+  --cg-info: #9badc1;
+  --cg-consensus: #61dde1;
+  --cg-drift: #fec84b;
+  --cg-quarantine: #c16acf;
+  --cg-up: #61cb7c;
+  --cg-down: #ef675a;
+
+  /* semantic — text and badge foregrounds */
+  --cg-critical-fg: #ff8a95;
+  --cg-high-fg: #ff9044;
+  --cg-warning-fg: #fec84b;
+  --cg-info-fg: #9badc1;
+  --cg-consensus-fg: #61dde1;
+  --cg-drift-fg: #fec84b;
+  --cg-quarantine-fg: #d99be4;
+  --cg-up-fg: #61cb7c;
+  --cg-down-fg: #f68a80;
+
+  --cg-badge-alpha: 16%;
+
+  /* derived — may only mix audited tokens */
+  --cg-selection: color-mix(in srgb, var(--cg-brand) 30%, transparent);
+  --cg-scrim: color-mix(in srgb, var(--cg-ink-0) 72%, transparent);
+  --cg-shadow-colour: color-mix(in srgb, var(--cg-ink-0) 80%, transparent);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* surfaces */
+  --cg-ink-0: #f3f5f9;
+  --cg-ink-1: #ffffff;
+  --cg-ink-2: #eaeef5;
+  --cg-rule: #d6dde8;
+  --cg-rule-strong: #7c899b;
+
+  /* text */
+  --cg-text-1: #121826;
+  --cg-text-2: #455066;
+  --cg-text-3: #606d7d;
+  --cg-brand: #3947ba;
+  --cg-on-brand: #ffffff;
+
+  /* semantic — marks (fills, ticks, dots) */
+  --cg-critical: #bd1f3d;
+  --cg-high: #de6e29;
+  --cg-warning: #e7ac2a;
+  --cg-info: #5a6a80;
+  --cg-consensus: #12a7a7;
+  --cg-drift: #e7ac2a;
+  --cg-quarantine: #892498;
+  --cg-up: #1d7d3e;
+  --cg-down: #ba2b2e;
+
+  /* semantic — text and badge foregrounds */
+  --cg-critical-fg: #b61537;
+  --cg-high-fg: #a24909;
+  --cg-warning-fg: #895f01;
+  --cg-info-fg: #455066;
+  --cg-consensus-fg: #016f6f;
+  --cg-drift-fg: #895f01;
+  --cg-quarantine-fg: #852095;
+  --cg-up-fg: #176f37;
+  --cg-down-fg: #b4292c;
+
+  --cg-badge-alpha: 12%;
+
+  /* derived — may only mix audited tokens */
+  --cg-selection: color-mix(in srgb, var(--cg-brand) 22%, transparent);
+  --cg-scrim: color-mix(in srgb, var(--cg-text-1) 36%, transparent);
+  --cg-shadow-colour: color-mix(in srgb, var(--cg-text-1) 16%, transparent);
+}
+
+:root[data-direction='red-up'] {
+  --cg-up: #ef675a;
+  --cg-down: #61cb7c;
+  --cg-up-fg: #f68a80;
+  --cg-down-fg: #61cb7c;
+}
+:root[data-theme='light'][data-direction='red-up'] {
+  --cg-up: #ba2b2e;
+  --cg-down: #1d7d3e;
+  --cg-up-fg: #b4292c;
+  --cg-down-fg: #176f37;
+}
+:root[data-direction='blue-orange'] {
+  --cg-up: #5db2f7;
+  --cg-down: #fd923e;
+  --cg-up-fg: #5db2f7;
+  --cg-down-fg: #fd923e;
+}
+:root[data-theme='light'][data-direction='blue-orange'] {
+  --cg-up: #1762b6;
+  --cg-down: #be5a0a;
+  --cg-up-fg: #1660b2;
+  --cg-down-fg: #9d4a07;
+}

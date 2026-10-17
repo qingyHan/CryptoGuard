@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>视觉语言</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&amp;family=Noto+Sans+SC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.num{font-variant-numeric:tabular-nums slashed-zero}
+</style>
+</helmet>
+<div style="width: 1200px; height: 1040px; box-sizing: border-box; padding: 48px 56px; background: #0D1321; color: #E6EBF2; font-family: 'Archivo', 'Noto Sans SC', sans-serif; font-size: 14px; line-height: 1.55; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 48px; align-content: start">
+
+  <section style="grid-column: span 2; display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid #26324A; padding-bottom: 20px">
+    <div>
+      <h1 style="margin: 0; font-size: 40px; line-height: 1.05; font-weight: 700; font-stretch: 112%">校准</h1>
+      <p style="margin: 8px 0 0; color: #A3AFC2; max-width: 560px">每个读数都带着它的来源、容差与时效。界面基色保持安静，品牌色只用于交互，语义色只在数据有含义时出现。</p>
+    </div>
+    <svg width="64" height="64" viewBox="0 0 28 28" fill="none" stroke="#A9BBF8" stroke-width="1.2" role="img" aria-label="校准标记"><circle cx="14" cy="14" r="9"></circle><path d="M14 2v5M14 21v5M2 14h5M21 14h5"></path><circle cx="14" cy="14" r="2.5" fill="#A9BBF8" stroke="none"></circle></svg>
+  </section>
+
+  <section>
+    <h2 style="margin: 0 0 14px; font-size: 16px; font-weight: 600">界面基色</h2>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+      <div style="border: 1px solid #26324A; border-radius: 10px; overflow: hidden">
+        <div style="display: flex; height: 64px"><span style="flex: 1; background: #0D1321"></span><span style="flex: 1; background: #131B2C"></span><span style="flex: 1; background: #1A2438"></span><span style="flex: 1; background: #26324A"></span><span style="flex: 1; background: #A9BBF8"></span></div>
+        <div style="padding: 10px 12px; font-size: 12px; color: #A3AFC2">夜间仪表 · 墨 / 面板 / 抬升 / 刻线 / 长春花蓝</div>
+      </div>
+      <div style="border: 1px solid #26324A; border-radius: 10px; overflow: hidden">
+        <div style="display: flex; height: 64px"><span style="flex: 1; background: #F3F5F9"></span><span style="flex: 1; background: #FFFFFF"></span><span style="flex: 1; background: #EAEEF5"></span><span style="flex: 1; background: #D6DDE8"></span><span style="flex: 1; background: #3947BA"></span></div>
+        <div style="padding: 10px 12px; font-size: 12px; color: #A3AFC2">白昼台面 · 同一层级、各自校准对比度</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2 style="margin: 0 0 14px; font-size: 16px; font-weight: 600">语义色</h2>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; font-size: 12px">
+      <div><div style="display: flex; gap: 4px"><span style="flex: 1; height: 28px; border-radius: 2px; background: #61CB7C"></span><span style="flex: 1; height: 28px; border-radius: 2px; background: #F68A80"></span></div><div style="color: #A3AFC2; margin-top: 6px">涨 / 跌（可切换红涨绿跌）</div></div>
+      <div><div style="display: flex; gap: 4px"><span style="flex: 1; height: 28px; border-radius: 2px; background: #F44F62"></span><span style="flex: 1; height: 28px; border-radius: 2px; background: #FF9044"></span><span style="flex: 1; height: 28px; border-radius: 2px; background: #FEC84B"></span><span style="flex: 1; height: 28px; border-radius: 2px; background: #9BADC1"></span></div><div style="color: #A3AFC2; margin-top: 6px">严重 / 高 / 警告 / 提示</div></div>
+      <div><div style="display: flex; gap: 4px"><span style="flex: 1; height: 28px; border-radius: 2px; background: #61DDE1"></span><span style="flex: 1; height: 28px; border-radius: 2px; background: #FEC84B"></span><span style="flex: 1; height: 28px; border-radius: 2px; background: #C16ACF"></span></div><div style="color: #A3AFC2; margin-top: 6px">共识 / 漂移 / 隔离</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 style="margin: 0 0 14px; font-size: 16px; font-weight: 600">字体：一个家族，三种宽度</h2>
+    <div style="display: flex; flex-direction: column; gap: 14px">
+      <div><div class="num" style="font-size: 40px; line-height: 1.05; font-weight: 600; font-stretch: 112%">65,012.40</div><div style="font-size: 12px; color: #A3AFC2">主读数 · Archivo 宽体 112% · 40px</div></div>
+      <div><div style="font-size: 16px; font-weight: 600">融合行情与源一致性</div><div style="font-size: 12px; color: #A3AFC2">面板标题 · 常规宽度 · 16px 中粗</div></div>
+      <div><div class="num" style="font-size: 13px; font-stretch: 82%">Binance 65,007.30 −0.8 bps 0.42 0.98 84 ms</div><div style="font-size: 12px; color: #A3AFC2">表格 · 窄体 82% · 13px，数字等宽对齐</div></div>
+      <div><div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B6C0D2">{"exchange":"BYBIT","price":"65054.0","ts":1792143721204}</div><div style="font-size: 12px; color: #A3AFC2">等宽体只用于原始报文、哈希与编号</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 style="margin: 0 0 14px; font-size: 16px; font-weight: 600">时效印记</h2>
+    <ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px">
+      <li style="display: flex; justify-content: space-between; padding: 10px 14px; border: 1px solid #26324A; border-radius: 6px"><span>新鲜</span><span style="color: #A3AFC2"><span style="display: inline-block; width: 6px; height: 6px; border-radius: 3px; background: #61DDE1; margin-right: 6px; vertical-align: middle"></span>2 秒前 · 3 源</span></li>
+      <li style="display: flex; justify-content: space-between; padding: 10px 14px; border: 1px solid #26324A; border-radius: 6px"><span>陈旧</span><span style="color: #FEC84B"><span style="display: inline-block; width: 6px; height: 6px; border-radius: 3px; background: #FEC84B; margin-right: 6px; vertical-align: middle"></span>2 分钟前 · 保留快照</span></li>
+      <li style="display: flex; justify-content: space-between; padding: 10px 14px; border: 1px solid #26324A; border-radius: 6px"><span>实时断开</span><span style="color: #A3AFC2"><span style="display: inline-block; width: 6px; height: 6px; border-radius: 3px; border: 1px solid #A3AFC2; margin-right: 6px; vertical-align: middle"></span>轮询中 · 每 15 秒</span></li>
+      <li style="display: flex; justify-content: space-between; padding: 10px 14px; border: 1px solid #26324A; border-radius: 6px"><span>未知</span><span style="color: #FF8A95">无法确认数据来源，已暂停计算</span></li>
+    </ul>
+  </section>
+
+  <section style="grid-column: span 2">
+    <h2 style="margin: 0 0 6px; font-size: 16px; font-weight: 600">记忆点：容差带</h2>
+    <p style="margin: 0 0 16px; color: #A3AFC2; max-width: 760px">同一个原语，在四个页面承载四种含义。中心是参考值，虚线是容差，刻线是各数据点；落在容差外的点即被标为隔离。</p>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <figure style="margin: 0; padding: 16px; border: 1px solid #26324A; border-radius: 10px; background: #131B2C">
+        <div style="position: relative; height: 40px">
+          <span style="position: absolute; left: 0; right: 0; top: 20px; height: 1px; background: #26324A"></span>
+          <span style="position: absolute; left: 20%; width: 60%; top: 10px; height: 21px; border-left: 1px dashed #637080; border-right: 1px dashed #637080; background: rgba(97,221,225,0.10)"></span>
+          <span style="position: absolute; left: 50%; top: 4px; width: 2px; height: 33px; background: #E6EBF2"></span>
+          <span style="position: absolute; left: 44%; top: 12px; width: 3px; height: 17px; background: #61DDE1"></span>
+          <span style="position: absolute; left: 55%; top: 12px; width: 3px; height: 17px; background: #61DDE1"></span>
+          <span style="position: absolute; left: 73%; top: 12px; width: 3px; height: 17px; background: #FEC84B"></span>
+        </div>
+        <figcaption style="margin-top: 10px; font-size: 12px"><b style="font-weight: 600">行情</b><span style="color: #A3AFC2"> · 各交易所 vs 融合价</span></figcaption>
+      </figure>
+      <figure style="margin: 0; padding: 16px; border: 1px solid #26324A; border-radius: 10px; background: #131B2C">
+        <div style="position: relative; height: 40px">
+          <span style="position: absolute; left: 0; right: 0; top: 20px; height: 1px; background: #26324A"></span>
+          <span style="position: absolute; left: 25%; width: 50%; top: 10px; height: 21px; border-left: 1px dashed #637080; border-right: 1px dashed #637080; background: rgba(97,221,225,0.10)"></span>
+          <span style="position: absolute; left: 50%; top: 4px; width: 2px; height: 33px; background: #E6EBF2"></span>
+          <span style="position: absolute; left: 47%; top: 12px; width: 3px; height: 17px; background: #61DDE1"></span>
+          <span style="position: absolute; left: 86%; top: 12px; width: 3px; height: 17px; background: #C16ACF"></span>
+          <span style="position: absolute; left: 91%; top: 12px; width: 3px; height: 17px; background: #C16ACF"></span>
+        </div>
+        <figcaption style="margin-top: 10px; font-size: 12px"><b style="font-weight: 600">质量隔离</b><span style="color: #A3AFC2"> · 可疑点 vs 判定边界</span></figcaption>
+      </figure>
+      <figure style="margin: 0; padding: 16px; border: 1px solid #26324A; border-radius: 10px; background: #131B2C">
+        <div style="position: relative; height: 40px">
+          <span style="position: absolute; left: 0; right: 0; top: 20px; height: 1px; background: #26324A"></span>
+          <span style="position: absolute; left: 10%; width: 52%; top: 10px; height: 21px; border-right: 1px dashed #637080; background: rgba(138,151,173,0.08)"></span>
+          <span style="position: absolute; left: 10%; top: 4px; width: 2px; height: 33px; background: #E6EBF2"></span>
+          <span style="position: absolute; left: 30%; top: 12px; width: 3px; height: 17px; background: #A3AFC2"></span>
+          <span style="position: absolute; left: 70%; top: 12px; width: 3px; height: 17px; background: #61CB7C"></span>
+        </div>
+        <figcaption style="margin-top: 10px; font-size: 12px"><b style="font-weight: 600">套利</b><span style="color: #A3AFC2"> · 价差 vs 成本线</span></figcaption>
+      </figure>
+      <figure style="margin: 0; padding: 16px; border: 1px solid #26324A; border-radius: 10px; background: #131B2C">
+        <div style="position: relative; height: 40px">
+          <span style="position: absolute; left: 0; right: 0; top: 20px; height: 1px; background: #26324A"></span>
+          <span style="position: absolute; left: 30%; width: 40%; top: 10px; height: 21px; border-left: 1px dashed #637080; border-right: 1px dashed #637080; background: rgba(97,221,225,0.10)"></span>
+          <span style="position: absolute; left: 50%; top: 4px; width: 2px; height: 33px; background: #E6EBF2"></span>
+          <span style="position: absolute; left: 63%; top: 12px; width: 3px; height: 17px; background: #FEC84B"></span>
+        </div>
+        <figcaption style="margin-top: 10px; font-size: 12px"><b style="font-weight: 600">模型</b><span style="color: #A3AFC2"> · 信号 vs 漂移阈值</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section style="grid-column: span 2; display: flex; gap: 40px; align-items: flex-start">
+    <div>
+      <h2 style="margin: 0 0 12px; font-size: 16px; font-weight: 600">圆角表达层级</h2>
+      <div style="display: flex; gap: 12px; align-items: flex-end">
+        <div style="text-align: center; font-size: 11px; color: #A3AFC2"><span style="display: block; width: 40px; height: 22px; border: 1px solid #637080; border-radius: 2px; margin-bottom: 6px"></span>徽标 2</div>
+        <div style="text-align: center; font-size: 11px; color: #A3AFC2"><span style="display: block; width: 72px; height: 32px; border: 1px solid #637080; border-radius: 6px; margin-bottom: 6px"></span>控件 6</div>
+        <div style="text-align: center; font-size: 11px; color: #A3AFC2"><span style="display: block; width: 104px; height: 56px; border: 1px solid #637080; border-radius: 10px; margin-bottom: 6px"></span>面板 10</div>
+        <div style="text-align: center; font-size: 11px; color: #A3AFC2"><span style="display: block; width: 120px; height: 72px; border: 1px solid #637080; border-radius: 12px; margin-bottom: 6px; background: #1A2438"></span>浮层 12</div>
+      </div>
+    </div>
+    <div>
+      <h2 style="margin: 0 0 12px; font-size: 16px; font-weight: 600">严重度徽标</h2>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px">
+        <span style="padding: 2px 8px; border-radius: 2px; background: rgba(244,79,98,0.14); color: #FF8A95">严重</span>
+        <span style="padding: 2px 8px; border-radius: 2px; background: rgba(255,144,68,0.14); color: #FF9044">高</span>
+        <span style="padding: 2px 8px; border-radius: 2px; background: rgba(254,200,75,0.14); color: #FEC84B">警告</span>
+        <span style="padding: 2px 8px; border-radius: 2px; background: rgba(155,173,193,0.14); color: #9BADC1">提示</span>
+        <span style="padding: 2px 8px; border-radius: 2px; background: rgba(193,106,207,0.14); color: #D99BE4">已隔离</span>
+      </div>
+    </div>
+    <div style="max-width: 300px">
+      <h2 style="margin: 0 0 12px; font-size: 16px; font-weight: 600">动效</h2>
+      <p style="margin: 0; font-size: 13px; color: #A3AFC2">只有一种非用户触发的动效：数值变化时背景以涨跌色淡入淡出 600ms。减少动态效果设置下改为 1 秒静态标记。</p>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":1040}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

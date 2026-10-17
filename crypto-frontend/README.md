@@ -1,77 +1,58 @@
-# Crypto Frontend Module (异常交易可视化看板前端)
+# CryptoGuard 前端
 
-`crypto-frontend` 是平台的可视化交互中枢。基于 Vue 3、Vite、Pinia 和 Element Plus 搭建，集成 ECharts 数据渲染。前端通过鉴权后的 HTTP/WebSocket 连接接收实时行情与告警，并提供回测、数据质量、存储治理及量化分析工作区。
+CryptoGuard 量化风控与智能研判终端的浏览器端。React 19 · TypeScript 7 · Vite 8 · TanStack Router / Query · Tailwind CSS 4。
 
----
+动手前先读 `../docs/frontend-rebuild/`（目标、架构、选型、视觉语言、工程规范、交付计划）与 `../AGENTS.md`。
 
-## 📂 模块结构概览
+## 环境
 
-```text
-crypto-frontend
-├── src/
-│   ├── api/        # 统一封装的 HTTP 请求接口服务
-│   ├── assets/     # 公共样式（CSS）、全局变量及静态资源
-│   ├── components/ # 跨域共享组件（仅真正被 2+ 域复用者）+ layout/（PageShell 等布局件）
-│   ├── features/   # 业务域（Workspace + components/ + composables/，域组件只放本域）
-│   ├── router/     # Vue Router 路由守卫与动态懒加载配置（菜单/页面标题的单源）
-│   ├── stores/     # Pinia 全局状态管理仓
-│   ├── utils/      # 前端高性能工具集（LTTB图表降采样、STOMP长连接、Token拦截器）
-│   └── views/      # 路由对应的页面壳入口（薄壳，仅转发 features/*/Workspace）
+- Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`（`package.json` 的 `engines`，即 jsdom 30 的引擎要求；24.x 须 ≥ 24.15）；npm。
+- 本地后端默认在 `http://127.0.0.1:18080`，开发服务器把 `/api` 与 `/ws` 代理过去；可用环境变量 `CG_API_TARGET` 覆盖。
+
+```bash
+npm ci
+npm run dev          # http://localhost:5173
 ```
 
-### 组件分层契约（2026-08-21 重构确立）
+## 常用命令
 
-1. **`components/` 只放跨域共享组件**（当前：LoadErrorPlaceholder、ProvenanceBadge、RealtimeStatusCard、SymbolSelector）与 `components/layout/`（PageShell/StatBar/ThemeSwitcher/GlobalRealtimeBanner/LinkHealthIndicator）。新增组件前先自问"是否有第二个域会用"，否则不放这里。
-2. **`features/<域>/components/` 只放本域组件**；跨域引用域组件一律禁止，需要共享就下沉到 `components/`。
-3. **侧栏菜单 / 页面标题 / eyebrow / description 以 `router/index.js` 的 route meta 为唯一来源**，任何地方不得再维护第二份（AppLayoutWorkspace 菜单即从路由派生）。
-4. **样式只允许引用 `assets/styles/tokens.css` 的 token**；媒体查询仅允许 640 / 768 / 1024 / 1280 四档断点（SCSS 组件可 `@use '@/assets/styles/breakpoints.scss'`）；动效时长/缓动只用 `--duration-*` / `--ease-*`。
-5. **禁止 emoji 充当图标**（用 `@element-plus/icons-vue`）；禁止硬编码颜色（`tests/unit/design-hygiene.test.js` 有自动化拦截）。
+| 命令                                  | 作用                                                                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run verify:full`                 | 合并前必须通过：`verify` + 端到端测试                                                                                                               |
+| `npm run verify`                      | 静态门禁 + 单元测试（含覆盖率阈值）+ 契约对账 + 构建 + 路由树新鲜度 + 产物安全扫描 + 体积预算                                                       |
+| `npm run verify:static`               | 类型检查、Oxlint（类型感知）、Prettier、模块边界、未使用代码与依赖、红线、配色审计、令牌校验、E2E 断言检查                                          |
+| `npm run test:unit` / `test:coverage` | Vitest（`app` 项目用 jsdom，`scripts` 项目用 node）；未被 MSW 处理的请求会让测试失败                                                                |
+| `npm run test:e2e`                    | Playwright：先构建再用 `vite preview` 运行；首次需 `npx playwright install chromium`，或设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指向已安装的 Chromium |
+| `npm run verify:contracts`            | 列出已声明的基线端点数（x/139）；未登记的新端点、重复声明、无法解析的声明都会失败。`:strict` 在仍有缺失时失败（B6 使用）                            |
+| `npm run build`                       | 构建后把 manifest 移到 `build-report/`（不随站点发布），并为文本资源预压缩 `.gz`（Nginx `gzip_static` 直接下发）                                    |
+| `npm run verify:perf`                 | 按 `perf-budgets.json` 检查用户实际下载的体积：预压缩 `.gz` 与字体文件                                                                              |
+| `npm run check:palette`               | 审计 `design/palette.json`：文字/徽标/控件对比度，正常与三种色觉缺陷下的语义色区分度                                                                |
+| `npm run contracts:extract-baseline`  | 从 Vue 基线提交重新生成 `contracts/baseline-endpoints.json`（机器生成，不手改）                                                                     |
 
----
+## 目录
 
-## 🚀 核心技术实现与性能优化
+```
+src/
+  app/       启动、Provider、路由实例（route-tree.gen.ts 由 TanStack Router 插件生成，勿手改）
+  routes/    文件路由：search 校验、守卫、预取、懒加载页面
+  pages/     页面组合
+  domains/   业务领域：api（端点、DTO 校验、映射）· model（纯函数规则）· realtime · ui
+  shared/    设计系统、图表、基础库、样式令牌
+  testing/   仅测试使用：Vitest 初始化、MSW、真实路由渲染
+scripts/     门禁与构建脚本（node 直接运行 TypeScript，只允许可擦除语法）
+contracts/   基线端点清单（由 Vue 基线 b45fea30 提取）与新增端点登记
+design/      配色唯一来源 palette.json（tokens.css 必须与之一致）
+e2e/         Playwright 用例
+```
 
-### 1. 内存级双 Token 刷新防护机制 (`utils/request.js`)
+模块边界由 `.dependency-cruiser.cjs` 强制；红线规则见 `scripts/checks/red-line-rules.ts`（逐行规则）与 `scripts/checks/ast-red-line-rules.ts`（基于 SWC 语法树与词法作用域：`el['innerHTML']`、`Reflect.set(…)`、`'webdriver' in navigator`、`globalThis.fetch`、同名参数遮蔽、`declare const`、全局对象别名都会命中；注释不算代码。承诺范围见 `docs/frontend-rebuild/09-决策记录.md` M18）。代码里不能关闭检查：`eslint-/oxlint-disable`、`v8/istanbul ignore` 注释与子目录 lint 配置都被拒绝，Oxlint 以 `--disable-nested-config` 运行。
 
-- **防 XSS 劫持**：`accessToken` 仅以内存变量形式在闭包中保存，拒绝写入 `localStorage`，彻底规避 XSS 注入窃取风险。
-- **401 单飞拦截刷新**：当 API 接口返回 401 时，静默发起 `attemptRefreshOnce()` 刷新请求。
-  - **防止并发雪崩**：通过单例 Promise 机制锁定，确保多接口并发时仅有一个刷新请求单飞。
-  - **安全重放**：刷新成功后无缝重放因 401 挂起的接口；若刷新失败，则清除状态并导航至登录页，具备死循环防抖保护。
+## 工具链说明
 
-### 2. 长连接生命周期与按需懒订阅 (`utils/websocket.js`)
-
-- **引用计数共享连接**：采用 `connectRefCount` 计数管理。仅在首个组件挂载订阅时建立物理长连接，在无任何组件订阅时自动释放物理长连接，防止长连接挂载泄露。
-- **延迟按需订阅 (Lazy Subscription)**：各工作区组件采用 `subscribeFeatureTopic` 延迟挂载至具体主题，并在网络闪断断线重连后，依托内置的历史缓存策略实现**全自动断线重连补数与重新订阅**，业务层完全零感知。
-
-### 3. 高频渲染浅层响应优化 (`useMarketWorkspace.js`)
-
-- **浅响应提效**：高频行情流中，行情数据使用 `shallowRef` 保存，仅代理根对象，减少深层代理开销。
-- **优化方案**：改用 `shallowRef(new Map())` 保存实时行情数据，仅代理 Map 根对象。接收到推送后，直接操作 Map 原生属性，并通过 `triggerRef()` 通知视图更新。具体收益应以目标设备上的性能基准为准，不在文档中承诺未经测量的固定百分比。
-
-### 4. 实时告警转义与防 XSS 渲染 (`useAlertPresentation.js`)
-
-- **高危渲染防御**：为配合实时警报的样式高亮标记（如对关键词标红/标黄），部分字段必须通过 `v-html` 渲染。
-- **转义固防**：在向 `v-html` 送入数据前，必须经由 `escapeHtml()` 函数转义所有非法 HTML 标签，清洗完毕后再进行正则高亮标签包裹，杜绝通过推送注入恶意脚本。
-
-### 5. 图表降采样 LTTB 算法优化 (`utils/lttb.js`)
-
-- **LTTB 降采样**：对于历史回测等高密度 K 线图表，在保持趋势形状的前提下减少绘制点数；降采样不是无损变换，精度和耗时应通过基准测试持续验证。
-
----
-
-## 🔧 开发与构建验证
-
-1. **依赖安装（推荐使用 npm ci）**：
-   ```bash
-   npm ci
-   ```
-2. **生产构建命令**：
-   ```bash
-   npm run build
-   ```
-   采用严格的按需引入（Vite 自动打包 CSS 提取），确保生产包打包通过，且没有模块大小警告。
-3. **单元测试指令**：
-   ```bash
-   npm run test:unit
-   ```
-   前端对关键工具（`request` 拦截、`websocket` 状态机、`LTTB` 数据降采样）编写了丰富的单元测试（`.test.js`），运行此命令可快速完成前端断言校验。
+- **TypeScript 7** 尚无稳定的编程 API：dependency-cruiser 因此通过 `@swc/core` 解析源码（运行时会提示缺少兼容的 TypeScript 编译器，属预期）；类型感知 lint 由 Oxlint 自带的 tsgolint（基于 TS 7）完成。
+- **React Compiler** 通过 `@rolldown/plugin-babel` + `reactCompilerPreset` 启用，组件中默认不手写 `useMemo` / `useCallback`。
+- **Git 钩子**：`npm install` 时 `prepare` 脚本把 Husky 安装到仓库根目录，提交时对暂存文件运行 Oxlint 与 Prettier 检查。类型检查与其余门禁不在钩子里，靠提交前手动运行 `verify:full`。
+- **跳过的测试**：`test:coverage`、`test:e2e`（门禁用的两条命令）运行后由 `scripts/checks/check-test-results.ts` 读取运行器写入 `test-reports/` 的 JSON 报告，有用例未运行或被声明为预期失败即失败。`test:unit` 只是开发时的快捷命令，不做这项检查；只跑部分测试请用 `npx vitest run <路径>` 或 `npx playwright test <参数>`（`npm run test:e2e -- <参数>` 的参数会落到最后一条命令上）。
+- **重新生成路由树**：用 `npm run build`（或 `npm run dev`）；本项目没有安装 TanStack 的 CLI，不要用 `npx tsr`（npm 上同名的 `tsr` 是无关的包）。
+- **提交前的顺序**：先 `git add` 暂存，再 `npm run verify:full`。`check:route-tree` 以 Git 中的版本为准比对构建时重新生成的路由树；在非 Git 检出或路由树尚未暂存时，它会直接失败而不是放行。
+- **Windows**：`vite preview` 在 Windows 上默认只监听 `::1`，Playwright 配置已显式 `--host 127.0.0.1`；`prepare` 脚本用当前 Node 执行 Husky 的 `bin.js`，不依赖 `node_modules/.bin` 下的 shell 垫片。

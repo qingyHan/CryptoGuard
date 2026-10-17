@@ -1,0 +1,3 @@
+# Hooks run from the repository root; lint and format only the staged frontend files.
+cd crypto-frontend || exit 1
+npx --no-install lint-staged

@@ -1,0 +1,21 @@
+import type { KnipConfig } from 'knip'
+
+const config: KnipConfig = {
+  // Only real entry points (CLI scripts are found through package.json), so unused exports are reported.
+  entry: ['src/routes/**/*.tsx', 'scripts/**/*.test.ts', 'e2e/**/*.spec.ts'],
+  project: ['src/**/*.{ts,tsx,css}', 'scripts/**/*.ts', 'e2e/**/*.ts'],
+  ignore: ['src/app/route-tree.gen.ts'],
+  compilers: {
+    // Follow CSS @import statements so stylesheet-only dependencies (fonts, Tailwind) count as used.
+    css: (text: string) =>
+      [...text.matchAll(/@import\s+['"]([^'"]+)['"]/g)]
+        .map(([, specifier]) => `import '${specifier ?? ''}';`)
+        .join('\n'),
+  },
+  ignoreDependencies: [
+    // Spawned by scripts/prepare-git-hooks.ts through node_modules/.bin, not imported.
+    'husky',
+  ],
+}
+
+export default config
