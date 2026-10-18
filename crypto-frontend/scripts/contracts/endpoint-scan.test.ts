@@ -87,7 +87,7 @@ describe('scanDeclaredEndpoints', () => {
     ['a lower-case method', "a: endpoint('get', '/alerts'),"],
     ['a path without a leading slash', "a: endpoint('GET', 'alerts'),"],
     ['a method from a variable', "a: endpoint(method, '/alerts'),"],
-    // B0-审查-2 应修-E: concatenation used to count as the baseline prefix.
+    // A concatenation is not the baseline path it starts with.
     ['concatenation', "a: endpoint('GET', '/admin/lifecycle/policies' + '/zz-secret'),"],
     ['spread arguments', 'a: endpoint(...args),'],
   ])('reports %s instead of skipping it', (_label, line) => {
@@ -104,7 +104,6 @@ describe('scanDeclaredEndpoints', () => {
     expect(scan).toEqual({ endpoints: [], unreadable: [] })
   })
 
-  // B0-审查-2 应修-E: each of these escaped the text scan.
   it('never counts a declaration that only appears in a comment', () => {
     const scan = scanDeclaredEndpoints('x/endpoints.ts', "// endpoint('GET', '/alerts')\n/* endpoint('PUT', '/x') */")
     expect(scan).toEqual({ endpoints: [], unreadable: [] })
@@ -128,7 +127,6 @@ describe('scanDeclaredEndpoints', () => {
     ])
   })
 
-  // B0-审查-3 应修-5: every identifier called `endpoint` used to count, so B1's http module would fail G3.
   it('ignores identifiers called endpoint that are not the HTTP module export', () => {
     const source = [
       "import { endpoint as other } from '@/shared/lib/format'",
@@ -149,7 +147,7 @@ describe('scanDeclaredEndpoints', () => {
     })
   })
 
-  // B0-审查-4 应修-5: an exported alias let another file declare endpoints the gate never saw.
+  // Each of these lets another file declare endpoints under a name the scan never sees.
   it('reports exported aliases, re-exports and dynamic imports of the HTTP module', () => {
     const source = [
       "import { endpoint } from '@/shared/lib/http'",
@@ -165,7 +163,6 @@ describe('scanDeclaredEndpoints', () => {
     expect(scan.endpoints.map((e) => `${e.method} ${e.path}`)).toEqual(['GET /alerts'])
   })
 
-  // B0-审查-5 应修-4: these handed out `endpoint` under names the gate never saw.
   it('reports a star re-export of the HTTP module and the namespace used as a value', () => {
     const source = [
       "import * as http from '@/shared/lib/http'",

@@ -32,7 +32,7 @@ const problems = files.flatMap((path) => {
 // any candidate it finds while scanning; if it ever scans tests or gate fixtures again, the forbidden
 // class names they quote (text-warning, [color:crimson], …) would ship as real CSS.
 // Whole candidates, the way Tailwind reads them (class-candidates.ts), so `.text-warning` is not
-// excused by the `text-warning-fg` in some class string (B0-审查-4 建议-1).
+// excused by the `text-warning-fg` in some class string.
 const shippedSources = [...listFiles('src', ['.ts', '.tsx', '.css']), 'index.html'].filter(
   (path) => !/\.test\.tsx?$/.test(path) && !path.startsWith('src/testing/'),
 )

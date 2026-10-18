@@ -1,8 +1,8 @@
 /**
  * Class names as Tailwind sees them, for the check that every utility in the shipped stylesheet comes
- * from shipped code (09 M17). Tailwind reads candidates by splitting source on whitespace and quotes,
+ * from shipped code. Tailwind reads candidates by splitting source on whitespace and quotes,
  * so `data-[state=open]:bg-ink-2`, `[&>svg]:size-4` and `w-[calc(100%-2rem)]` are single candidates
- * (B0-审查-5 应修-6). Comments are not code, and in CSS only `@apply` lists and `@utility` names are
+ * and must not be cut at `=`, `>` or `(`. Comments are not code, and in CSS only `@apply` lists and `@utility` names are
  * classes: words in comments or at-rules (`@theme inline`, "4px grid") must not excuse a leaked class.
  */
 import { group } from '../lib/regex.ts'

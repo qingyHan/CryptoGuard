@@ -1,5 +1,7 @@
 import { AxeBuilder } from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+
+import { test } from './fixtures'
 
 const THEMES = {
   dark: { text: 'rgb(230, 235, 242)', code: 'rgb(26, 36, 56)' },

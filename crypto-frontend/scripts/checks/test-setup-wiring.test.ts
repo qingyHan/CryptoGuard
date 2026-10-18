@@ -1,8 +1,8 @@
 /**
- * The unhandled-request guard only works if the component-test setup calls it after every test.
- * B0-审查-2 建议-1 showed that deleting that call left every test green, so the wiring itself is
- * locked here: the app project must load src/testing/setup.ts, and that file must call the guard
- * inside afterEach.
+ * The test guards only work while they are wired in: deleting the unhandled-request check from the
+ * component-test setup, a setup file from vite.config.ts, or the auto fixture from e2e/fixtures.ts
+ * would leave every test green. The wiring itself is therefore locked here, and the guards are shown
+ * to act on the real runner's objects.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -27,38 +27,77 @@ function calleeName(call: Node): string {
   return identifierName(callee) ?? '?'
 }
 
-describe('component-test setup wiring', () => {
-  const setup = parseSource(readProjectFile('src/testing/setup.ts')).body
+/** The names called inside the callbacks given to calls named `name` in `file`. */
+const calledInside = (file: string, name: string): string[] =>
+  callsIn(
+    callsIn(parseSource(readProjectFile(file)).body)
+      .filter((call) => calleeName(call) === name)
+      .flatMap((call) => callArguments(call)),
+  ).map(calleeName)
 
-  it('runs the unhandled-request guard after every test', () => {
-    const afterEachCallbacks = callsIn(setup)
-      .filter((call) => calleeName(call) === 'afterEach')
-      .flatMap((call) => callArguments(call))
-    expect(callsIn(afterEachCallbacks).map(calleeName)).toContain('unhandledRequests.assertNoneSince')
+describe('test guard wiring', () => {
+  it('runs the unhandled-request guard after every component test', () => {
+    expect(calledInside('src/testing/setup.ts', 'afterEach')).toContain('unhandledRequests.assertNoneSince')
   })
 
   it('makes MSW reject unhandled requests as well', () => {
     expect(readProjectFile('src/testing/setup.ts')).toMatch(/server\.listen\(\{\s*onUnhandledFrame:\s*'error'\s*\}\)/)
   })
 
-  it('loads the expected-failure guard in both projects and the MSW setup in the app (jsdom) project', () => {
+  it('loads the result guards first and the matcher guard last in both projects', () => {
     const config = readProjectFile('vite.config.ts')
+    const guards = "'\\./scripts/lib/vitest-guards\\.ts'"
+    const freeze = "'\\./scripts/lib/vitest-matchers-guard\\.ts'"
     expect(config).toMatch(
-      /setupFiles:\s*\[\s*'\.\/scripts\/lib\/vitest-guards\.ts',\s*'\.\/src\/testing\/setup\.ts'\s*\]/,
+      new RegExp(String.raw`setupFiles:\s*\[\s*${guards},\s*'\./src/testing/setup\.ts',\s*${freeze},?\s*\]`),
     )
-    expect(config.match(/'\.\/scripts\/lib\/vitest-guards\.ts'/g)).toHaveLength(2)
+    expect(config).toMatch(new RegExp(String.raw`setupFiles:\s*\[\s*${guards},\s*${freeze},?\s*\]`))
+    expect(config.match(/setupFiles:/g)).toHaveLength(2)
   })
 
-  // B0-审查-4 应修-2: a test could flip itself into an expected failure at run time.
-  it('freezes each test’s expected-failure flag before it runs', () => {
-    const guard = parseSource(readProjectFile('scripts/lib/vitest-guards.ts')).body
-    const beforeEachCallbacks = callsIn(guard)
-      .filter((call) => calleeName(call) === 'beforeEach')
-      .flatMap((call) => callArguments(call))
-    expect(callsIn(beforeEachCallbacks).map(calleeName)).toContain('Object.defineProperty')
+  // The result guard refuses to rerun a failed test, so retries are not configured anywhere.
+  it('configures no retries', () => {
+    expect(readProjectFile('vite.config.ts')).not.toMatch(/\bretry\s*:/)
+    expect(readProjectFile('package.json')).not.toMatch(/--retry/)
+  })
+
+  it('freezes each test’s expected-failure flag and guards its result before it runs', () => {
+    expect(calledInside('scripts/lib/vitest-guards.ts', 'beforeEach')).toEqual(
+      expect.arrayContaining(['defineProperty', 'guardVitestResult']),
+    )
+  })
+
+  it('checks the matchers and equality testers before and after every test', () => {
+    const file = 'scripts/lib/vitest-matchers-guard.ts'
+    const calls = callsIn(parseSource(readProjectFile(file)).body).map(calleeName)
+    expect(calls).toContain('matcherGuard')
+    expect(calledInside(file, 'beforeEach')).toContain('verify')
+    expect(calledInside(file, 'afterEach')).toContain('verify')
+    expect(calls).toEqual(expect.arrayContaining(['Object.defineProperty', 'Object.freeze', 'createExpect']))
+  })
+
+  it('guards every Playwright test through an auto fixture', () => {
+    const source = readProjectFile('e2e/fixtures.ts')
+    expect(calledInside('e2e/fixtures.ts', 'base.extend')).toContain('guardPlaywrightResult')
+    expect(source).toMatch(/\{\s*auto:\s*true\s*\}/)
   })
 
   it('makes a runtime write to the flag throw', ({ task }) => {
     expect(() => Object.assign(task, { fails: true })).toThrow(/read only property 'fails'/)
+    expect(Object.getOwnPropertyDescriptor(task, 'result')?.configurable).toBe(false)
+    expect(Object.getOwnPropertyDescriptor(task.result ?? {}, 'state')?.configurable).toBe(false)
+    // The matchers are locked, so replacing one throws at once rather than at the next comparison.
+    const matchers: unknown = Object.getPrototypeOf(expect(0))
+    const toBe =
+      typeof matchers === 'object' && matchers !== null ? Object.getOwnPropertyDescriptor(matchers, 'toBe') : undefined
+    expect(toBe).toMatchObject({ writable: false, configurable: false })
+  })
+
+  // The matcher guard compares rather than freezes, because Vitest registers matchers again for every
+  // test's own expect.
+  it.concurrent('lets a concurrent test assert with its own expect', ({ expect: local }) => {
+    local(1 + 1).toBe(2)
+    local([1, 2]).toEqual(local.arrayContaining([2]))
+    expect(local.getState().assertionCalls).toBe(2)
   })
 })

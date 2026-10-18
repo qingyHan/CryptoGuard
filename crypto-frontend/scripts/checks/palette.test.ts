@@ -138,7 +138,7 @@ describe('palette comparison', () => {
     ['a hex literal', 'color-mix(in srgb, var(--cg-brand) 30%, #000000)', SHAPE],
     ['an rgb() literal', 'rgb(0 0 0 / 40%)', SHAPE],
     ['a value with no token', '30%', SHAPE],
-    // B0-审查-2 应修-C: a named colour or a var() fallback passed the old literal blacklist.
+    // Colours that are not hex literals are colours all the same.
     ['a named colour', 'color-mix(in srgb, var(--cg-brand) 30%, crimson)', SHAPE],
     ['a var() fallback', 'var(--cg-nope, crimson)', SHAPE],
     [
@@ -151,7 +151,6 @@ describe('palette comparison', () => {
     expect(comparePalette(css, palette).map((entry) => entry.problem)).toEqual([problem])
   })
 
-  // B0-审查-2 应修-C: tokens.css used to accept any declaration that was not a --cg-* token.
   it('rejects anything but --cg-* tokens and color-scheme, and ignores comments', () => {
     const css = [
       stylesheet({ ':root': ['color-scheme: dark;'] }),
@@ -170,7 +169,6 @@ describe('palette comparison', () => {
     ])
   })
 
-  // B0-审查-3 应修-6: these were silently skipped by the parser or accepted as derived tokens.
   it('rejects vendor-prefixed properties, at-rule statements and unregistered derived tokens', () => {
     const css = [
       stylesheet(),
@@ -210,7 +208,6 @@ describe('theme mappings in base.css', () => {
     expect(problems(base)).toEqual([])
   })
 
-  // B0-审查-2 应修-C: an undeclared variable was mapped onto a utility, and a token was shadowed here.
   it('rejects unknown or literal colours, literal elevation colours and tokens declared outside tokens.css', () => {
     const base = [
       '@theme inline {',

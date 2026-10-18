@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { findViolations, linesOfBlock, withoutComments } from './red-line-rules.ts'
 
-/** The exact, sorted set of rules a line breaks: an extra or a missing rule fails (B0-审查-3 建议-6). */
+/** The exact, sorted set of rules a line breaks: an extra or a missing rule fails. */
 const rulesHit = (path: string, line: string): string[] =>
   [...new Set(findViolations(path, line).map((violation) => violation.rule))].toSorted()
 
@@ -23,7 +23,7 @@ describe('red-line rules: violations', () => {
     [UI, '<path fill="crimson" />', ['no-hard-coded-colour']],
     [BASE, 'color: lab(50% 40 59);', ['no-hard-coded-colour']],
     ['index.html', '<meta name="theme-color" content="#0d1321">', ['no-hard-coded-colour']],
-    // B0-审查-3 应修-7: every named and system colour, in any CSS value.
+    // Every named and system colour, in any CSS value.
     [CSS, '.x { border: 1px solid red; }', ['no-hard-coded-colour']],
     [CSS, '  outline: 2px solid hotpink;', ['no-hard-coded-colour']],
     [CSS, '  background-color: rebeccapurple;', ['no-hard-coded-colour']],
@@ -85,22 +85,22 @@ describe('red-line rules: violations', () => {
     ['src/composables/useX.ts', 'export const x = 1', ['no-vue-era-naming']],
     ['src/pages/a/AlertsWorkspace.tsx', 'export const x = 1', ['no-vue-era-naming']],
     [UI, 'export function AlertsWorkspace() {}', ['no-vue-era-naming']],
-    // B0-审查-2 阻断-A: suppression comments switched the whole Oxlint gate off.
+    // A suppression comment would switch the whole Oxlint gate off.
     [TS, '/* eslint-disable */', ['no-lint-suppression']],
     [TS, '// oxlint-disable-next-line typescript/no-explicit-any', ['no-lint-suppression']],
     [TS, 'const a = 1 // eslint-disable-line', ['no-lint-suppression']],
     ['vite.config.ts', '/* eslint no-console: "off" */', ['no-lint-suppression']],
     ['e2e/a.spec.ts', '/* oxlint-enable */', ['no-lint-suppression']],
-    // B0-审查-2 应修-J: coverage thresholds were bypassed with ignore comments.
+    // Ignore comments would bypass the coverage thresholds.
     [TS, '/* v8 ignore start */', ['no-coverage-suppression']],
     [TS, '/* istanbul ignore file */', ['no-coverage-suppression']],
     ['scripts/checks/x.ts', '/* c8 ignore next */', ['no-coverage-suppression']],
-    // 05 §6.1: own modules are not mocked, in any of Vitest's spellings (B0-审查-3 建议-4).
+    // 05 §6.1: own modules are not mocked, in any of Vitest's spellings.
     [TEST, "vi.mock('@/domains/alerts')", ['no-mocking-own-modules']],
     [TEST, "vi.doMock('./api', () => ({}))", ['no-mocking-own-modules']],
     [TEST, "vi.mock(import('../model'))", ['no-mocking-own-modules']],
     [TEST, "vi.mock('/src/domains/alerts')", ['no-mocking-own-modules']],
-    // B0-审查-2 应修-D: arbitrary values and the v4 variable shorthand bypassed the token scales.
+    // Arbitrary values and the v4 variable shorthand would bypass the token scales.
     [UI, '<p className="rounded-[7px]">', ['no-arbitrary-design-values']],
     [UI, '<p className="rounded-tl-[3px]">', ['no-arbitrary-design-values']],
     [UI, '<p className="text-[15px]">', ['no-arbitrary-design-values']],
@@ -108,13 +108,13 @@ describe('red-line rules: violations', () => {
     [UI, '<p className="leading-[1.9] tracking-[0.2em]">', ['no-arbitrary-design-values']],
     [UI, '<p className="text-(--zz)">', ['no-arbitrary-design-values']],
     [UI, '<p className="bg-(--cg-critical)">', ['no-arbitrary-design-values']],
-    // B0-审查-2 应修-C: audited tokens were overridden outside tokens.css.
+    // Audited tokens are declared in tokens.css only.
     [BASE, "html[data-theme='light'] { --cg-text-1: var(--cg-rule); }", ['tokens-declared-only-in-tokens-css']],
     [UI, '<p className="[--cg-text-1:var(--cg-ink-0)]">', ['tokens-declared-only-in-tokens-css']],
     [UI, "<p style={{ '--cg-text-1': value }} />", ['tokens-declared-only-in-tokens-css']],
     [BASE, '.x { color: inherit !important; }', ['no-important']],
     ['src/shared/styles/tokens.css', '--cg-x: 1 !important;', ['no-important']],
-    // B0-审查-2 应修-H: DTOs and the HTTP client reached pages through the domain index.
+    // DTOs and the HTTP client must not reach pages through the domain index.
     ['src/domains/alpha/index.ts', "export * from './api/types'", ['domain-index-exposes-public-layers']],
     [
       'src/domains/alpha/index.ts',
@@ -132,51 +132,36 @@ describe('red-line rules: violations', () => {
       "export type { AlphaDto } from './types'",
       ['queries-export-only-own-factories'],
     ],
-    // B0-审查-3 建议-1, 2: scripts that escape every JavaScript red line.
+    // Scripts that would escape every JavaScript red line.
     ['index.html', '<script>document.body.innerHTML = location.hash</script>', ['no-inline-script']],
     ['index.html', '<body onload="start()">', ['no-inline-script']],
     ['index.html', '<script src="data:text/javascript,alert(1)"></script>', ['no-inline-script']],
     ['public/logo.svg', '<svg><script>fetch("/x")</script></svg>', ['no-inline-script']],
     ['src/pages/a/evil.js', 'export const a = 1', ['typescript-only']],
     ['public/track.js', 'fetch("/x")', ['typescript-only']],
-    // B0-审查-3 应修-10: thin marks in the faint graphic tier.
+    // Text and lines in the faint graphic tier.
     [UI, '<p className="text-warning">', ['semantic-lines-use-fg']],
     [UI, '<p className="border-l-high ring-consensus">', ['semantic-lines-use-fg']],
     [UI, '<line className="stroke-drift" />', ['semantic-lines-use-fg']],
-    // B0-审查-4 应修-6: dots and hairlines drawn as small filled boxes, and CSS lines.
+    // Dots and hairlines drawn as small filled boxes, and CSS lines.
     [UI, '<span className="size-1.5 rounded-full bg-drift" />', ['semantic-lines-use-fg']],
     [UI, '<div className="h-px w-full bg-warning" />', ['semantic-lines-use-fg']],
     [CSS, '.tick { stroke: var(--cg-drift); stroke-width: 1px; }', ['semantic-lines-use-fg']],
     [BASE, '  -webkit-text-fill-color: var(--cg-warning);', ['semantic-lines-use-fg']],
     [UI, '<p className="[-webkit-text-fill-color:var(--cg-warning)]">', ['no-arbitrary-design-values']],
-    // B0-审查-5 应修-5: opacity modifiers, arbitrary small sizes, stacked variants and shadows.
+    // Opacity modifiers, arbitrary small sizes, stacked variants and shadows.
     [UI, '<div className="h-px w-full bg-warning/60" />', ['semantic-lines-use-fg']],
     [UI, '<div className="h-[1px] w-full bg-drift" />', ['semantic-lines-use-fg']],
     [UI, '<div className="h-0.25 w-full bg-drift" />', ['semantic-lines-use-fg']],
     [UI, '<span className="size-[6px] rounded-full bg-drift" />', ['semantic-lines-use-fg']],
     [UI, '<span className="size-1.5 md:hover:bg-drift" />', ['semantic-lines-use-fg']],
+    [UI, '<i className="h-5 px-1.5 before:size-1.5 before:bg-warning" />', ['semantic-lines-use-fg']],
+    [UI, '<i className="h-1 w-full rounded-full bg-critical/20" />', ['semantic-lines-use-fg']],
     [CSS, '.zz-tick { box-shadow: inset 0 0 0 1px var(--cg-drift); }', ['semantic-lines-use-fg']],
-    // B0-审查-4 应修-2: expected failures declared at run time.
+    // Expected failures declared at run time.
     ['e2e/a.spec.ts', "test('x', async ({ page }, testInfo) => { testInfo.fail() })", ['no-skipped-tests']],
     ['e2e/a.spec.ts', 'test.info().fail()', ['no-skipped-tests']],
-    [TEST, 'Object.assign(task, { fails: true })', ['no-skipped-tests', 'no-test-result-tampering']],
-    // B0-审查-5 应修-1, 建议-2: rewriting the recorded result, or the matcher, turns a failure into a pass.
-    [TEST, "afterEach(({ task }) => { if (task.result) task.result.state = 'pass' })", ['no-test-result-tampering']],
-    [TEST, 'onTestFailed(() => { ctx.task.result!.errors = [] })', ['no-test-result-tampering']],
-    [TEST, "const r = task['result']", ['no-test-result-tampering']],
-    [TEST, 'expect.extend({ toBe: () => ({ pass: true, message: () => "" }) })', ['no-test-result-tampering']],
-    // B0-审查-5 §8 复核-应修-1: the same rewrite through aliases, and Playwright's testInfo.
-    [TEST, "afterEach(({ task: t }) => { t.result!.state = 'pass' })", ['no-test-result-tampering']],
-    [TEST, 'const t = ctx.task', ['no-test-result-tampering']],
-    [TEST, 'const e = expect', ['no-test-result-tampering']],
-    [TEST, "expect['extend']({})", ['no-test-result-tampering']],
-    [
-      'e2e/a.spec.ts',
-      "test.afterEach(async ({}, info) => { info.status = 'passed'; info.errors = [] })",
-      ['no-test-result-tampering'],
-    ],
-    ['e2e/a.spec.ts', "Object.assign(testInfo, { status: 'passed' })", ['no-test-result-tampering']],
-    ['e2e/a.spec.ts', "Reflect.set(testInfo, 'status', 'passed')", ['no-test-result-tampering']],
+    [TEST, 'Object.assign(task, { fails: true })', ['no-skipped-tests']],
   ])('%s: %s → %j', (path, line, rules) => {
     expect(rulesHit(path, line)).toEqual(rules)
   })
@@ -205,7 +190,7 @@ describe('red-line rules: allowed code', () => {
     [UI, '<p className="text-text-2 bg-ink-1 w-[37px]">已隔离</p>'],
     [UI, 'if (isReady && !isOpen) return null'],
     [UI, "const label = isOpen ? '收起' : '展开'"],
-    // B0-审查-4 建议-3: names that are not colours, and areas that may use the graphic tier.
+    // Names that are not colours, and areas that may use the graphic tier.
     [CSS, '.price { animation: highlight 600ms ease-out; }'],
     [CSS, '.a { grid-area: canvas; }'],
     [CSS, ".a::after { content: 'Mark'; }"],
@@ -214,8 +199,12 @@ describe('red-line rules: allowed code', () => {
     [TS, '// never use text-high here'],
     [UI, '<div className="h-2 w-24 rounded-panel bg-warning">'],
     [CSS, '.bar { background: var(--cg-warning); }'],
+    // A dot on another box, drawn in the text colour, beside a badge background.
+    [UI, '<i className="h-5 px-1.5 bg-warning/15 text-warning-fg before:size-1.5 before:bg-current" />'],
+    [UI, '<i className="h-5 bg-warning/15 [&>svg]:size-2 [&>svg]:fill-current" />'],
+    [UI, '<div className="h-1.5 w-full rounded-full bg-info" />'],
     [TEST, "expect(el).not.toHaveClass('text-warning')"],
-    // Comments are prose, not code (B0-审查-3 应修-9).
+    // Comments are prose, not code.
     [TS, '// never call fetch() or touch localStorage here; the mock lives in tests'],
     [TS, 'const a = load() /* see document.cookie notes */'],
     ['index.html', '<script type="module" src="/src/app/main.tsx"></script>'],
@@ -241,7 +230,7 @@ describe('red-line rules: allowed code', () => {
     expect(findViolations(CSS, css).map((v) => v.line)).toEqual([4, 5, 8])
   })
 
-  // B0-审查-4 建议-4: Prettier folds long values over several lines; the declaration is still one value.
+  // Prettier folds long values over several lines; the declaration is still one value.
   it('reads a CSS value that spans lines as one declaration', () => {
     const css = ['.a {', '  box-shadow:', '    0 0 0 1px', '    red;', '}'].join('\n')
     expect(findViolations(CSS, css).map((v) => [v.rule, v.line])).toEqual([['no-hard-coded-colour', 2]])
@@ -255,6 +244,43 @@ describe('red-line rules: allowed code', () => {
       '.b { color: Canvas; }',
     ].join('\n')
     expect(findViolations(CSS, css).map((v) => [v.rule, v.line])).toEqual([['no-hard-coded-colour', 4]])
+  })
+})
+
+const markerLines = (path: string, source: string): number[] =>
+  findViolations(path, source)
+    .filter((violation) => violation.rule === 'no-process-markers')
+    .map((violation) => violation.line)
+
+describe('no-process-markers: comments describe the code, not its history', () => {
+  it('flags review, batch, gate and decision ids in comments of scripts, stylesheets and markup', () => {
+    const script = [
+      '// B0-审查-3 应修-2: the old check missed this',
+      'const a = 1 /* see 建议-5 */',
+      '/**',
+      ' * Decided in M18; lands in B1.',
+      ' */',
+      'export const gate = 3 // G3',
+    ].join('\n')
+    expect(markerLines(TS, script)).toEqual([1, 2, 4, 6])
+    expect(markerLines(CSS, '/* 复核-应修-1 */\n.a { color: var(--cg-text-1); }')).toEqual([1])
+    expect(markerLines('index.html', '<!-- 阻断-A -->\n<div></div>')).toEqual([1])
+    expect(markerLines('index.html', '<style>\n  /* lands in B1 */\n</style>')).toEqual([2])
+    expect(markerLines('public/favicon.svg', '<svg><!-- M18 --></svg>')).toEqual([1])
+    expect(markerLines('scripts/checks/x.test.ts', "  // P1′ follow-up\n  it('x', () => {})")).toEqual([1])
+  })
+
+  it('accepts the same words in code and strings, and references to the norms', () => {
+    const script = [
+      "const label = 'B1 审查-3 M18'",
+      'const pattern = /G3|应修-2/',
+      'const url = `https://example.com/B0`',
+      '// Lines and dots follow 04 §2.3; tests follow 05 §6.1.',
+      '// A 4px bar is a line; `size-2` is a dot.',
+      '// The G7 and B9 model names are not batch or gate numbers.',
+    ].join('\n')
+    expect(markerLines(TS, script)).toEqual([])
+    expect(markerLines(UI, 'export const A = () => <p>B1 // 审查-3</p>')).toEqual([])
   })
 })
 

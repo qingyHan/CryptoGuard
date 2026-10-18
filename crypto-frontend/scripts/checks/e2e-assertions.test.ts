@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { countTests, findFixtureProblems, findImportProblems, findTestsWithoutAssertions } from './e2e-assertions.ts'
+import {
+  countTests,
+  findFixtureProblems,
+  findImportProblems,
+  findTestsWithoutAssertions,
+  unguardedTestProblems,
+} from './e2e-assertions.ts'
 
 describe('end-to-end assertion check', () => {
   it('reports a test that only drives the page, with its title and line', () => {
@@ -42,7 +48,6 @@ describe('end-to-end assertion check', () => {
     expect(findTestsWithoutAssertions(source)).toEqual([{ title: 'named helper only', line: 3 }])
   })
 
-  // B0-审查-2 应修-F: each of these passed the previous, name-only check.
   it('requires a matcher: a bare expect(...) asserts nothing', () => {
     const source = `test('bare', async ({ page }) => { expect(page.getByText('x')) })`
     expect(findTestsWithoutAssertions(source)).toEqual([{ title: 'bare', line: 1 }])
@@ -78,7 +83,7 @@ describe('end-to-end assertion check', () => {
     expect(findTestsWithoutAssertions(source)).toEqual([])
   })
 
-  // B0-审查-3 应修-2: these spellings made tests invisible to the check while Playwright still ran them.
+  // Playwright runs tests written in these spellings; the check cannot follow them, so it reports each one.
   it('reports every spelling of the test API it cannot follow in a spec file', () => {
     const source = [
       "import * as pw from '@playwright/test'",
@@ -91,7 +96,6 @@ describe('end-to-end assertion check', () => {
     expect(findImportProblems(source)).toEqual([
       { line: 1, problem: 'import test/expect by name, not as "pw"' },
       { line: 2, problem: 'do not rename test to it' },
-      // B0-审查-4 应修-3: a fixtures module could hand out a home-made expect.
       { line: 2, problem: "import expect from '@playwright/test' only" },
       { line: 3, problem: 'do not destructure pw' },
       { line: 5, problem: 'expect must be the imported one' },
@@ -114,7 +118,6 @@ describe('end-to-end assertion check', () => {
     )
   })
 
-  // B0-审查-4 应修-3: these forms declared tests that the assertion check could not see.
   it('reports every other use of test', () => {
     const source = [
       "import { test } from './fixtures'",
@@ -138,7 +141,7 @@ describe('end-to-end assertion check', () => {
     ).toEqual([])
   })
 
-  // B0-审查-5 建议-3: two ordinary Playwright APIs that the fail-closed check used to reject.
+  // Ordinary Playwright APIs that a fail-closed check must still accept.
   it('accepts test.setTimeout and assertions through an expect configured from expect', () => {
     const source = [
       "import { expect, test } from '@playwright/test'",
@@ -153,5 +156,30 @@ describe('end-to-end assertion check', () => {
   it('counts tests so files outside the spec pattern can be rejected', () => {
     expect(countTests("import { test } from '@playwright/test'\ntest('a', async () => {})")).toBe(1)
     expect(countTests('export const helper = 1')).toBe(0)
+  })
+})
+
+describe('unguardedTestProblems', () => {
+  it('finds every way of importing Playwright’s own test, and nothing else', () => {
+    const source = [
+      "import { expect, test } from '@playwright/test'",
+      "import * as pw from '@playwright/test'",
+      "import base from '@playwright/test'",
+      "import { test as raw } from '@playwright/test'",
+      "import { type Page, expect as check } from '@playwright/test'",
+      "import { test as guarded } from './fixtures'",
+    ].join('\n')
+    expect(unguardedTestProblems(source)).toEqual([1, 2, 3, 4])
+    const reexports = [
+      "export { test } from '@playwright/test'",
+      "export * from '@playwright/test'",
+      "export { expect } from '@playwright/test'",
+    ].join('\n')
+    expect(unguardedTestProblems(reexports)).toEqual([1, 2])
+    const override =
+      'export const t = test.extend({ resultGuard: [async ({}, use) => { await use(undefined) }, { auto: true }] })'
+    expect(unguardedTestProblems(override)).toEqual([1])
+    expect(unguardedTestProblems("test.use({ 'resultGuard': undefined })")).toEqual([1])
+    expect(unguardedTestProblems('export const A = () => <p />', 'src/testing/a.tsx')).toEqual([])
   })
 })

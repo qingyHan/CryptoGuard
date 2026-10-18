@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { builtClasses, scriptCandidates, styleCandidates } from './class-candidates.ts'
 
 describe('class candidates', () => {
-  // B0-审查-5 应修-6: these ordinary Tailwind classes failed check:dist because the source was cut at = > ( ) ,
   it('keeps variants, arbitrary variants and arbitrary values whole, like Tailwind does', () => {
     const source = '<span className="w-[calc(100%-2rem)] data-[state=open]:bg-ink-2 [&>svg]:size-4" />'
     const candidates = scriptCandidates(source)
@@ -21,7 +20,7 @@ describe('class candidates', () => {
     )
   })
 
-  // B0-审查-5 建议-6: words in comments and at-rules excused leaked classes such as .grid and .inline.
+  // A word such as `grid` in a comment must not excuse a leaked `.grid` utility.
   it('does not take words from comments or at-rules as classes', () => {
     expect(scriptCandidates('// keep the 4px grid\nconst a = "px-2"').has('grid')).toBe(false)
     expect(scriptCandidates('/* inline */ const a = "px-2"').has('inline')).toBe(false)

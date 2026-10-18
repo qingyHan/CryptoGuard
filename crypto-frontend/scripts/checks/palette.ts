@@ -144,7 +144,7 @@ interface Stylesheet {
 
 /**
  * Splits a stylesheet into declarations and everything else, so a strict file (tokens.css) can be
- * checked fail-closed: whatever the parser does not recognise is reported, never skipped (B0-审查-3 应修-6).
+ * checked fail-closed: whatever the parser does not recognise is reported, never skipped.
  * Property names may carry a vendor prefix (`-webkit-text-fill-color`) and any letter case.
  */
 function parseStylesheet(css: string): Stylesheet {
@@ -185,7 +185,7 @@ function parseStylesheet(css: string): Stylesheet {
 /**
  * Tokens that are not audited colours but derive from them. Each is registered with its use; only
  * `fill` tokens may be mapped onto Tailwind colour utilities, so a derived value can never become a
- * text colour without its own contrast audit (B0-审查-3 应修-6).
+ * text colour without its own contrast audit.
  */
 const DERIVED_TOKENS: ReadonlyMap<string, 'selection' | 'fill' | 'elevation'> = new Map([
   ['--cg-selection', 'selection'],

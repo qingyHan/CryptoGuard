@@ -1,4 +1,4 @@
-/** G6: fails when the production build exceeds a transfer-size budget. Run after `npm run build`. */
+/** Fails when the production build exceeds a transfer-size budget. Run after `npm run build`. */
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 

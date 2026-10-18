@@ -1,9 +1,9 @@
 /**
- * G3 contract gate: every endpoint the Vue baseline called must be declared in
+ * Contract gate: every endpoint the Vue baseline called must be declared in
  * src/domains/<domain>/api/endpoints.ts. New endpoints need an entry with a reason in
  * contracts/additional-endpoints.json.
  *   node scripts/contracts/check-endpoints.ts           # report progress; fail on unregistered or duplicate endpoints
- *   node scripts/contracts/check-endpoints.ts --strict  # additionally fail while any baseline endpoint is missing (B6)
+ *   node scripts/contracts/check-endpoints.ts --strict  # additionally fail while any baseline endpoint is missing
  */
 import { z } from 'zod'
 

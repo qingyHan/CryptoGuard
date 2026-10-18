@@ -76,7 +76,7 @@ export function summarise(format: ReportFormat, report: unknown): RunSummary {
         if (test.status !== 'expected' && test.status !== 'unexpected' && test.status !== 'flaky') {
           notRun.push(`${title} (${test.status})`)
         } else if (test.expectedStatus !== 'passed') {
-          // Playwright's expected-failure mode reports a failing assertion as "expected" (B0-审查-4 应修-2).
+          // Playwright's expected-failure mode reports a failing assertion as "expected".
           notRun.push(`${title} (expected to ${test.expectedStatus === 'failed' ? 'fail' : test.expectedStatus})`)
         }
       }

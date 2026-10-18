@@ -88,7 +88,7 @@ export function isHttpModule(specifier: string, file: string): boolean {
  * The names under which a file can call the HTTP module's `endpoint`: a named import, renamed
  * (`import { endpoint as ep }`) or not, local aliases of it (`const ep = endpoint`) and namespace
  * imports (`import * as http from '@/shared/lib/http'` → `http.endpoint`). Only imports from
- * src/shared/lib/http count, so any other identifier called `endpoint` is ordinary code (B0-审查-3 应修-5).
+ * src/shared/lib/http count, so any other identifier called `endpoint` is ordinary code.
  */
 function endpointBindings(body: Node[], file: string): { names: Set<string>; namespaces: Set<string> } {
   const names = new Set<string>()
@@ -149,7 +149,7 @@ export function scanDeclaredEndpoints(source: string, content: string): Declarat
   // Identifiers that are legitimately `endpoint`: import specifiers, alias declarations and callees.
   const accounted = new Set<Node>()
   // An alias is only readable inside the file that makes it: exported, it would let another module
-  // declare endpoints under a name this scan does not know (B0-审查-4 应修-5).
+  // declare endpoints under a name this scan does not know.
   const exportedDeclarators = new Set<Node>()
   for (const statement of body) {
     const declaration = statement['declaration']
@@ -241,7 +241,7 @@ export function scanDeclaredEndpoints(source: string, content: string): Declarat
     if (type === 'KeyValueProperty' && isNode(node['key'])) accounted.add(node['key'])
     const name = identifierName(node)
     // The namespace itself used as a value (destructured, aliased, passed on, exported) hands out
-    // `endpoint` under a name this scan cannot follow (B0-审查-5 应修-4).
+    // `endpoint` under a name this scan cannot follow.
     if (name !== undefined && (names.has(name) || namespaces.has(name))) report(node)
     return true
   })

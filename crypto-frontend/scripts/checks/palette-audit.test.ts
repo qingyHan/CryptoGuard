@@ -37,8 +37,7 @@ describe('palette audit', () => {
     expect(failures(palette)).toContain('light badge warning')
   })
 
-  // B0-审查-2 应修-B: the badge used to be checked over ink-1 only; #AB5109 passed there (4.58)
-  // but drops to 3.98 over the hovered-row surface ink-2.
+  // #AB5109 reaches 4.58 over ink-1 but only 3.98 over the hovered-row surface ink-2.
   it('fails a badge that is readable over the panel but not over the page or a hovered row', () => {
     const palette = variant((p) => {
       p.themes.light.fg.downCvd = '#AB5109'
@@ -46,7 +45,7 @@ describe('palette audit', () => {
     expect(failures(palette)).toEqual(['light badge downCvd'])
   })
 
-  // B0-审查-3 应修-8: the border used to be checked on ink-0 and ink-1 only; #808D9F is 2.90 on ink-2.
+  // #808D9F is visible on ink-0 and ink-1 but only 2.90 on ink-2.
   it('fails a control border that is visible on the page and panel but not on a raised surface', () => {
     const palette = variant((p) => {
       p.themes.light.control.ruleStrong = '#808D9F'

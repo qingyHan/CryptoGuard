@@ -39,6 +39,66 @@ export function parseSource(source: string, path = 'source.ts'): ParsedSource {
   return { body: Array.isArray(body) ? body.filter(isNode) : [], lineOf }
 }
 
+/** Nodes whose text may contain `//` or `/*` without starting a comment. */
+const OPAQUE = new Set(['StringLiteral', 'TemplateElement', 'RegExpLiteral', 'JSXText'])
+
+export interface Comment {
+  /** 1-based line of each line of the comment, with that line's comment text. */
+  line: number
+  text: string
+}
+
+/**
+ * The comments of a script, one entry per line they cover. SWC does not return comments, but every
+ * `//` or `/*` outside a string, template chunk, regular expression or JSX text starts one.
+ */
+export function commentsOf(source: string, path = 'source.ts'): Comment[] {
+  const text = SENTINEL + source
+  const module = parseSync(text, { syntax: 'typescript', tsx: /\.[jt]sx$/.test(path), target: 'es2022' })
+  const bytes = Buffer.from(text)
+  const opaque: [number, number][] = []
+  walk(module.body, (node) => {
+    const span = node['span']
+    if (!OPAQUE.has(nodeType(node) ?? '') || !isNode(span)) return
+    const { start, end } = span
+    if (typeof start === 'number' && typeof end === 'number')
+      opaque.push([start - module.span.start, end - module.span.start])
+  })
+  opaque.sort((a, b) => a[0] - b[0])
+
+  const comments: Comment[] = []
+  const add = (from: number, to: number): void => {
+    const line = bytes.subarray(0, from).toString().split('\n').length - 1
+    bytes
+      .subarray(from, to)
+      .toString()
+      .split('\n')
+      .forEach((part, offset) => comments.push({ line: line + offset, text: part }))
+  }
+  const SLASH = 0x2f
+  const STAR = 0x2a
+  let next = 0
+  for (let index = 0; index < bytes.length; index += 1) {
+    while (next < opaque.length && (opaque[next]?.[1] ?? 0) <= index) next += 1
+    const range = opaque[next]
+    if (range !== undefined && range[0] <= index) {
+      index = range[1] - 1
+      continue
+    }
+    if (bytes[index] !== SLASH) continue
+    if (bytes[index + 1] === SLASH) {
+      const end = bytes.indexOf(0x0a, index)
+      add(index, end === -1 ? bytes.length : end)
+      index = end === -1 ? bytes.length : end
+    } else if (bytes[index + 1] === STAR) {
+      const end = bytes.indexOf('*/', index + 2)
+      add(index, end === -1 ? bytes.length : end + 2)
+      index = end === -1 ? bytes.length : end + 1
+    }
+  }
+  return comments
+}
+
 /** Visits every node depth-first; `visit` returning false skips that node's children. */
 export function walk(value: unknown, visit: (node: Node) => boolean | void): void {
   if (Array.isArray(value)) {

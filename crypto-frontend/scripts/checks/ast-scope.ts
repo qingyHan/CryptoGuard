@@ -1,7 +1,7 @@
 /**
  * Lexical scopes for the syntax-level red lines, so a name counts as local only where its declaration
  * is in reach: a parameter called `document` in one function does not hide the global `document`
- * elsewhere (B0-审查-4 应修-1), and neither does a `const window` inside one block (B0-审查-5 应修-2).
+ * elsewhere, and neither does a `const window` inside one block.
  *
  * Scopes follow the language: `var` belongs to the enclosing function (or module); `let`, `const`,
  * `class` and function declarations belong to the block they are written in — a block statement, a

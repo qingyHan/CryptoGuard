@@ -9,14 +9,14 @@
  *    `document.defaultView.navigator.webdriver`);
  *  - a global object may not be aliased (`const g = globalThis`, `fn(window)`, `const { x } = window`)
  *    or indexed with a computed key (`globalThis[name]`), and a module may not `declare` names — the
- *    two ways a file could otherwise make a global look local (B0-审查-4 应修-1);
+ *    two ways a file could otherwise make a global look local;
  *  - a property that injects HTML is flagged on any object, however it is spelled.
  * Local declarations, keys of ordinary data, class members, type positions, JSX component names,
  * import/export specifiers and comments are not uses, so business words stay legal.
  *
- * What these rules promise (09 M18): common spellings, their known variants and the obvious evasions
- * (shadowing, aliasing, computed keys, re-exports). A name assembled at runtime ('inner' + 'HTML') or
- * a value smuggled through an unrelated API is deliberate evasion, which review catches (05 §10).
+ * What these rules promise (05, opening note): common spellings, their known variants and the obvious
+ * evasions (shadowing, aliasing, computed keys, re-exports). A name assembled at runtime ('inner' +
+ * 'HTML') or a value smuggled through an unrelated API is deliberate evasion, which review catches.
  */
 import { callArguments, identifierName, isNode, nodeType, parseSource, stringValue, type Node } from '../lib/ast.ts'
 import {
@@ -30,7 +30,8 @@ import {
 } from './ast-scope.ts'
 import { namesAColour } from './named-colours.ts'
 import { queriesExportProblems } from './queries-exports.ts'
-import { classTokens, isThinGraphicMark } from './semantic-marks.ts'
+import { CLASS_BUILDERS, classLists, constantsOf } from './class-lists.ts'
+import { drawsThinGraphicMark } from './semantic-marks.ts'
 import type { RedLineRule, Violation } from './red-line-rules.ts'
 
 type Applies = RedLineRule['appliesTo']
@@ -155,6 +156,12 @@ const GLOBAL_OBJECTS = new Set(['window', 'globalThis', 'self', 'document', 'nav
 const GLOBAL_HOPS = new Set([...GLOBAL_OBJECTS, 'defaultView'])
 /** Properties that reach a global object from any element or document. */
 const DOCUMENT_HOPS = new Set(['ownerDocument', 'defaultView'])
+/**
+ * `view` is the window on every UI event (`event.view.navigator`), but also a common business word.
+ * It counts as a window only before a property that names something of the window; these are too
+ * generic to tell a view model from the window.
+ */
+const GENERIC_ON_VIEW = new Set(['name', 'storage', 'history', 'plugins', 'process', 'write', 'writeln', 'eval'])
 /** Inline-style keys (camelCase) that are design decisions rather than runtime geometry. */
 const DESIGN_STYLE_KEYS =
   /^(color|background(Color|Image)?|border(Top|Right|Bottom|Left)?(Color|Radius|Style)?|border(Top|Bottom)(Left|Right)Radius|outline(Color)?|boxShadow|textShadow|fill|stroke|font(Size|Family|Weight|Style)?|lineHeight|letterSpacing|textDecorationColor|caretColor|accentColor|webkitTextFillColor|webkitTextStrokeColor)$/
@@ -197,19 +204,6 @@ const MEMBER_DEFINITIONS = new Set([
   'GetterProperty',
   'SetterProperty',
 ])
-
-/** Functions that assemble class strings; their string arguments are read as one class list. */
-const CLASS_BUILDERS = new Set(['cva', 'cn', 'clsx', 'cx', 'twMerge'])
-
-/** Every string literal and template chunk inside `value`. */
-function stringsIn(value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap(stringsIn)
-  if (!isNode(value)) return []
-  const own = stringValue(value)
-  if (own !== undefined) return [own]
-  if (nodeType(value) === 'TemplateElement' && typeof value['cooked'] === 'string') return [value['cooked']]
-  return Object.entries(value).flatMap(([key, child]) => (key === 'span' ? [] : stringsIn(child)))
-}
 
 function unwrap(node: unknown): unknown {
   let current: unknown = node
@@ -257,6 +251,13 @@ function propertyName(member: Node): string | undefined {
 
 const isComputed = (member: Node): boolean => nodeType(member['property']) === 'Computed'
 
+/** `event.view` or `event?.view`, read off any object. */
+function isEventView(node: unknown): boolean {
+  let value = unwrap(node)
+  if (nodeType(value) === 'OptionalChainingExpression' && isNode(value)) value = unwrap(value['base'])
+  return nodeType(value) === 'MemberExpression' && isNode(value) && propertyName(value) === 'view'
+}
+
 function keyName(property: Node): string | undefined {
   const key = property['key']
   if (nodeType(key) === 'Computed' && isNode(key)) return literalText(key['expression'])
@@ -288,6 +289,9 @@ export function findAstViolations(
     ...applicable.flatMap((rule) => [...(rule.freeGlobals ?? [])]),
   ])
   const { body, lineOf } = parseSource(content, path)
+  const constants = constantsOf(body)
+  /** Whether any class list the expression can produce draws a dot or hairline in a graphic tier. */
+  const marksIn = (node: unknown): boolean => classLists(node, constants).some(drawsThinGraphicMark)
   const lines = content.split('\n')
   const violations: Violation[] = []
   const seen = new Set<string>()
@@ -308,8 +312,9 @@ export function findAstViolations(
     if (nodeType(value) !== 'MemberExpression' || !isNode(value)) return false
     const property = propertyName(value) ?? ''
     // Every element leads back to the document (`el.ownerDocument`), and every document to its window
-    // (`doc.defaultView`), whatever object they are read from (B0-审查-5 建议-1).
+    // (`doc.defaultView`), whatever object they are read from.
     if (DOCUMENT_HOPS.has(property)) return true
+    if (GLOBAL_HOPS.has(property) && isEventView(value['object'])) return true
     return isGlobalObject(value['object'], scope) && GLOBAL_HOPS.has(property)
   }
   /** A value read from the environment: rooted at a global object or a free environment global. */
@@ -408,6 +413,8 @@ export function findAstViolations(
       if (isGlobalObject(value['object'], scope)) {
         onGlobalProperty(name, value)
         if (isComputed(value) && name === undefined) report(STRUCTURAL.globalAlias, value)
+      } else if (isEventView(value['object']) && !GENERIC_ON_VIEW.has(name ?? '')) {
+        onGlobalProperty(name, value)
       }
       if (isImportMetaEnv(value['object']) && TEST_ENV_KEYS.test(name ?? '')) report('no-test-awareness', value)
       if (nodeType(value['object']) === 'MetaProperty' && name === 'vitest') report('no-test-awareness', value)
@@ -448,7 +455,7 @@ export function findAstViolations(
       if (typeof operator === 'string' && COMPARISON.has(operator)) {
         if (fromEnvironment(value['left'], scope)) onProbeText(literalText(value['right']), value)
         if (fromEnvironment(value['right'], scope)) onProbeText(literalText(value['left']), value)
-        // Comparing with a global object (`e.target === document`) reads nothing off it (建议-5).
+        // Comparing with a global object (`e.target === document`) reads nothing off it.
         visit(value['left'], scope, 'compared')
         visit(value['right'], scope, 'compared')
         return
@@ -478,14 +485,7 @@ export function findAstViolations(
       const callee = value['callee']
       const args = callArguments(value)
       if (nodeType(callee) === 'Import' && literalText(args[0]) === undefined) report(STRUCTURAL.dynamicImport, value)
-      // cva('size-1.5 rounded-full', { variants: { tone: { drift: 'bg-drift' } } }) and cn(base, on && 'bg-drift'):
-      // size and colour are written apart, so all the strings of one call are read together (B0-审查-5 应修-5).
-      if (
-        CLASS_BUILDERS.has(identifierName(callee) ?? '') &&
-        isThinGraphicMark(classTokens(stringsIn(args).join(' ')))
-      ) {
-        report(STRUCTURAL.semanticLine, value)
-      }
+      if (CLASS_BUILDERS.has(identifierName(callee) ?? '') && marksIn(value)) report(STRUCTURAL.semanticLine, value)
       if (nodeType(callee) === 'MemberExpression' && isNode(callee)) {
         const method = propertyName(callee)
         const target = identifierName(callee['object'])
@@ -556,6 +556,7 @@ export function findAstViolations(
         report(STRUCTURAL.namedColour, value)
       if (name !== undefined && LINE_ATTRIBUTES.test(name) && GRAPHIC_TIER.test(text ?? ''))
         report(STRUCTURAL.semanticLine, value)
+      if ((name === 'className' || name === 'class') && marksIn(attributeValue)) report(STRUCTURAL.semanticLine, value)
       if (name === 'style') {
         const expression = unwrap(attributeValue)
         if (nodeType(expression) !== 'ObjectExpression' || !isNode(expression)) {

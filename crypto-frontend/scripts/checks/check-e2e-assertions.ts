@@ -1,8 +1,15 @@
 import { listFiles, readProjectFile } from '../lib/files.ts'
-import { countTests, findFixtureProblems, findImportProblems, findTestsWithoutAssertions } from './e2e-assertions.ts'
+import {
+  countTests,
+  findFixtureProblems,
+  findImportProblems,
+  findTestsWithoutAssertions,
+  unguardedTestProblems,
+} from './e2e-assertions.ts'
 
 // playwright.config.ts runs only *.spec.ts (testMatch); a test anywhere else would silently not run.
 const SPEC = /\.spec\.ts$/
+const GUARDED_TEST = 'e2e/fixtures.ts'
 const files = listFiles('e2e', ['.ts'])
 const specs = files.filter((file) => SPEC.test(file))
 const problems = [
@@ -22,6 +29,15 @@ const problems = [
     .filter((file) => !SPEC.test(file))
     .flatMap((file) =>
       findFixtureProblems(readProjectFile(file)).map(({ line, problem }) => `${file}:${line}  ${problem}`),
+    ),
+  // Any module of the project could hand out an unguarded test, so all of them are read.
+  ...['e2e', 'src', 'scripts']
+    .flatMap((directory) => listFiles(directory, ['.ts', '.tsx']))
+    .filter((file) => file !== GUARDED_TEST)
+    .flatMap((file) =>
+      unguardedTestProblems(readProjectFile(file), file).map(
+        (line) => `${file}:${line}  take test from ${GUARDED_TEST} and keep its resultGuard fixture`,
+      ),
     ),
 ]
 if (problems.length > 0) {

@@ -19,6 +19,7 @@ import {
   isNode,
   nodeType,
   parseSource,
+  stringValue,
   walk,
   type Node,
 } from '../lib/ast.ts'
@@ -34,6 +35,8 @@ export interface ImportProblem {
 }
 
 const PLAYWRIGHT = '@playwright/test'
+/** The auto fixture in e2e/fixtures.ts that guards each test's result. */
+const RESULT_GUARD = 'resultGuard'
 const TEST_API = new Set(['test', 'expect'])
 const isTestApiSource = (source: unknown): boolean =>
   typeof source === 'string' && (source === PLAYWRIGHT || source.startsWith('./') || source.startsWith('../'))
@@ -42,7 +45,7 @@ const isTestApiSource = (source: unknown): boolean =>
  * Spec files reach the test API in one spelling only: `import { test, expect } from
  * '@playwright/test'` or from a local fixtures module, without renaming. A namespace import
  * (`pw.test(...)`), a renamed import, destructuring or a home-made `expect` would let tests or
- * assertions go unrecognised (B0-审查-3 应修-2), so each is reported rather than guessed at.
+ * assertions go unrecognised, so each is reported rather than guessed at.
  */
 export function findImportProblems(source: string): ImportProblem[] {
   const { body, lineOf } = parseSource(source)
@@ -69,7 +72,7 @@ export function findImportProblems(source: string): ImportProblem[] {
         if (name === 'test' && local !== undefined) testLocals.add(local)
         if (local !== name)
           problems.push({ line: lineOf(specifier), problem: `do not rename ${name} to ${local ?? '?'}` })
-        // A fixtures module may provide `test`, but `expect` is Playwright's own (B0-审查-4 应修-3).
+        // A fixtures module may provide `test`, but `expect` is Playwright's own: a home-made one could pass anything.
         if (name === 'expect' && from !== PLAYWRIGHT) {
           problems.push({ line: lineOf(specifier), problem: "import expect from '@playwright/test' only" })
         }
@@ -320,6 +323,41 @@ export function findTestsWithoutAssertions(source: string): MissingAssertion[] {
   return calls
     .filter((call) => !reachesAssertion(call, expects))
     .map((call) => ({ title: titleOf(call), line: lineOf(call) }))
+}
+
+/**
+ * Lines that import or re-export Playwright's own `test`, or override the result guard. Only
+ * e2e/fixtures.ts may do either: every other module takes `test` from it, so every test carries the
+ * auto fixture that guards its result, and no extension replaces that fixture.
+ */
+export function unguardedTestProblems(source: string, path = 'source.ts'): number[] {
+  const { body, lineOf } = parseSource(source, path)
+  const lines = body
+    .filter((statement) =>
+      /^(ImportDeclaration|ExportNamedDeclaration|ExportAllDeclaration)$/.test(nodeType(statement) ?? ''),
+    )
+    .filter((statement) => isNode(statement['source']) && statement['source']['value'] === PLAYWRIGHT)
+    .flatMap((statement) => {
+      if (nodeType(statement) === 'ExportAllDeclaration') return [lineOf(statement)]
+      const specifiers = statement['specifiers']
+      return (Array.isArray(specifiers) ? specifiers.filter(isNode) : [])
+        .filter((specifier) => {
+          const type = nodeType(specifier)
+          if (type !== 'ImportSpecifier' && type !== 'ExportSpecifier') return true // namespace, default
+          const name = identifierName(specifier['imported']) ?? identifierName(specifier['orig'])
+          return (name ?? identifierName(specifier['local'])) === 'test'
+        })
+        .map((specifier) => lineOf(specifier))
+    })
+  walk(body, (node) => {
+    const type = nodeType(node)
+    if (type !== 'KeyValueProperty' && type !== 'MethodProperty') return
+    const key = node['key']
+    const name = identifierName(key) ?? stringValue(key) ?? (isNode(key) ? stringValue(key['expression']) : undefined)
+    // SWC gives a key-value property no position of its own; its key has one.
+    if (name === RESULT_GUARD) lines.push(lineOf(isNode(key) ? key : node))
+  })
+  return lines.toSorted((a, b) => a - b)
 }
 
 /** Number of Playwright test() calls in a file; used to keep tests out of files the runner would not match. */

@@ -4,12 +4,14 @@ import { readdirSync } from 'node:fs'
 import { PROJECT_ROOT, listFiles, listFilesWhere, readProjectFile } from '../lib/files.ts'
 import { AST_RED_LINE_RULES, STRUCTURAL_DESCRIPTIONS, findAstViolations } from './ast-red-line-rules.ts'
 import { RED_LINE_RULES, findViolations, type Violation } from './red-line-rules.ts'
+import { TEST_TAMPERING, findTestTamperingViolations } from './test-tampering.ts'
 
 const SCANNED_DIRECTORIES = ['src', 'scripts', 'e2e', 'public']
 const EXTENSIONS = ['.ts', '.tsx', '.css', '.js', '.jsx', '.mjs', '.cjs', '.html', '.svg']
 // Project-root files: index.html and tool configuration.
 const ROOT_FILES = readdirSync(PROJECT_ROOT).filter((name) => EXTENSIONS.some((extension) => name.endsWith(extension)))
-// The rule definitions necessarily contain the patterns they look for.
+// The rule definitions necessarily contain the patterns they look for; only the comment rule, whose
+// pattern they do not contain in a comment, applies to them.
 const SELF = new Set([
   'scripts/checks/red-line-rules.ts',
   'scripts/checks/red-line-rules.test.ts',
@@ -33,8 +35,8 @@ const strayLintConfigs: Violation[] = listFilesWhere('.', (name) => LINT_CONFIG.
     text: 'lint configuration outside the project root',
   }))
 
-// Oxlint and knip skip whatever Git ignores, so an ignore file is another way to switch checks off
-// (B0-审查-3 应修-1). Only the project's own ignore files may exist; Husky manages .husky/_.
+// Oxlint and knip skip whatever Git ignores, so an ignore file is another way to switch checks off.
+// Only the project's own ignore files may exist; Husky manages .husky/_.
 const IGNORE_FILE = /^\.(gitignore|ignore|oxlintignore|eslintignore|prettierignore)$/
 const ALLOWED_IGNORE_FILES = new Set(['.gitignore', '.prettierignore', '.husky/_/.gitignore'])
 const strayIgnoreFiles: Violation[] = listFilesWhere('.', (name) => IGNORE_FILE.test(name))
@@ -42,12 +44,12 @@ const strayIgnoreFiles: Violation[] = listFilesWhere('.', (name) => IGNORE_FILE.
   .map((path) => ({ rule: 'single-lint-config', path, line: 1, text: 'ignore file outside the project root' }))
 
 // Every source file must be visible to Git, and therefore to the linters. This also catches an ignore
-// rule inherited from the repository root (it hid scripts/build/ and .husky/ before they were re-included).
+// rule inherited from the repository root, whose `build/` and `.*/` patterns would hide scripts/build/ and .husky/.
 const SOURCE_ROOTS = ['src', 'scripts', 'e2e', 'public', 'design', 'contracts', '.husky']
 let ignoredSources: Violation[]
 try {
   // Untracked files that are ignored, and tracked files that an ignore rule matches all the same:
-  // Oxlint skips both (B0-审查-4 应修-7).
+  // Oxlint skips both.
   const list = (mode: string): string[] =>
     execFileSync('git', ['ls-files', mode, '--ignored', '--exclude-standard', '--', ...SOURCE_ROOTS], {
       cwd: PROJECT_ROOT,
@@ -67,9 +69,21 @@ for (const violation of [
   ...strayLintConfigs,
   ...strayIgnoreFiles,
   ...ignoredSources,
+  ...[...SELF].flatMap((path) =>
+    findViolations(
+      path,
+      readProjectFile(path),
+      RED_LINE_RULES.filter((rule) => rule.id === 'no-process-markers'),
+    ),
+  ),
   ...files.flatMap((path) => {
     const content = readProjectFile(path)
-    return [...findViolations(path, content), ...(/\.tsx?$/.test(path) ? findAstViolations(path, content) : [])]
+    if (!/\.tsx?$/.test(path)) return findViolations(path, content)
+    return [
+      ...findViolations(path, content),
+      ...findAstViolations(path, content),
+      ...findTestTamperingViolations(path, content),
+    ]
   }),
 ]) {
   unique.set(`${violation.rule}:${violation.path}:${violation.line}`, violation)
@@ -81,6 +95,7 @@ if (violations.length > 0) {
     ...RED_LINE_RULES.map((rule): [string, string] => [rule.id, rule.description]),
     ...AST_RED_LINE_RULES.map((rule): [string, string] => [rule.id, rule.description]),
     ...Object.entries(STRUCTURAL_DESCRIPTIONS),
+    [TEST_TAMPERING.id, TEST_TAMPERING.description],
     [
       'single-lint-config',
       'Only the root .oxlintrc.json and the project ignore files configure the tools; nested ones are rejected.',
@@ -101,8 +116,11 @@ const ruleIds = new Set([
   ...RED_LINE_RULES.map((rule) => rule.id),
   ...AST_RED_LINE_RULES.map((rule) => rule.id),
   ...Object.keys(STRUCTURAL_DESCRIPTIONS),
+  TEST_TAMPERING.id,
   'single-lint-config',
   'sources-visible-to-git',
 ])
 const ruleCount = ruleIds.size
-console.log(`Red-line check passed (${files.length} files, ${ruleCount} rules).`)
+console.log(
+  `Red-line check passed (${files.length} files, ${ruleCount} rules; comments of the ${SELF.size} rule files checked too).`,
+)

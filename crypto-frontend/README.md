@@ -23,7 +23,7 @@ npm run dev          # http://localhost:5173
 | `npm run verify:static`               | 类型检查、Oxlint（类型感知）、Prettier、模块边界、未使用代码与依赖、红线、配色审计、令牌校验、E2E 断言检查                                          |
 | `npm run test:unit` / `test:coverage` | Vitest（`app` 项目用 jsdom，`scripts` 项目用 node）；未被 MSW 处理的请求会让测试失败                                                                |
 | `npm run test:e2e`                    | Playwright：先构建再用 `vite preview` 运行；首次需 `npx playwright install chromium`，或设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指向已安装的 Chromium |
-| `npm run verify:contracts`            | 列出已声明的基线端点数（x/139）；未登记的新端点、重复声明、无法解析的声明都会失败。`:strict` 在仍有缺失时失败（B6 使用）                            |
+| `npm run verify:contracts`            | 列出已声明的基线端点数（x/139）；未登记的新端点、重复声明、无法解析的声明都会失败。`:strict` 在仍有缺失时失败（全部基线端点迁移完成后启用）         |
 | `npm run build`                       | 构建后把 manifest 移到 `build-report/`（不随站点发布），并为文本资源预压缩 `.gz`（Nginx `gzip_static` 直接下发）                                    |
 | `npm run verify:perf`                 | 按 `perf-budgets.json` 检查用户实际下载的体积：预压缩 `.gz` 与字体文件                                                                              |
 | `npm run check:palette`               | 审计 `design/palette.json`：文字/徽标/控件对比度，正常与三种色觉缺陷下的语义色区分度                                                                |
@@ -42,10 +42,10 @@ src/
 scripts/     门禁与构建脚本（node 直接运行 TypeScript，只允许可擦除语法）
 contracts/   基线端点清单（由 Vue 基线 b45fea30 提取）与新增端点登记
 design/      配色唯一来源 palette.json（tokens.css 必须与之一致）
-e2e/         Playwright 用例
+e2e/         Playwright 用例；用例的 test 一律从 e2e/fixtures.ts 导入（其自动 fixture 守卫运行结果）
 ```
 
-模块边界由 `.dependency-cruiser.cjs` 强制；红线规则见 `scripts/checks/red-line-rules.ts`（逐行规则）与 `scripts/checks/ast-red-line-rules.ts`（基于 SWC 语法树与词法作用域：`el['innerHTML']`、`Reflect.set(…)`、`'webdriver' in navigator`、`globalThis.fetch`、同名参数遮蔽、`declare const`、全局对象别名都会命中；注释不算代码。承诺范围见 `docs/frontend-rebuild/09-决策记录.md` M18）。代码里不能关闭检查：`eslint-/oxlint-disable`、`v8/istanbul ignore` 注释与子目录 lint 配置都被拒绝，Oxlint 以 `--disable-nested-config` 运行。
+模块边界由 `.dependency-cruiser.cjs` 强制；红线规则见 `scripts/checks/red-line-rules.ts`（逐行规则）与 `scripts/checks/ast-red-line-rules.ts`（基于 SWC 语法树与词法作用域：`el['innerHTML']`、`Reflect.set(…)`、`'webdriver' in navigator`、`globalThis.fetch`、同名参数遮蔽、`declare const`、全局对象别名都会命中；注释不算代码。承诺范围见 `docs/frontend-rebuild/05-工程规范.md` 开头）。测试改写运行结果由 `scripts/checks/test-tampering.ts` 静态检查，并由 `scripts/lib/result-guards.ts` 在运行时兜底（失败的用例不能再被标为通过；setup 之后改动断言 matcher 或相等性比较器的用例会失败）；注释只写代码的作用与理由，不写审查、批次、门禁或决策编号（`no-process-markers`）。代码里不能关闭检查：`eslint-/oxlint-disable`、`v8/istanbul ignore` 注释与子目录 lint 配置都被拒绝，Oxlint 以 `--disable-nested-config` 运行。
 
 ## 工具链说明
 

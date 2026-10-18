@@ -1,6 +1,7 @@
+import { commentsOf } from '../lib/ast.ts'
 import { group } from '../lib/regex.ts'
 import { NAMED_COLOURS, namesAColour } from './named-colours.ts'
-import { classTokens, isThinGraphicMark } from './semantic-marks.ts'
+import { drawsThinGraphicMark } from './semantic-marks.ts'
 
 /**
  * Mechanical checks for the red lines in docs/frontend-rebuild/05-工程规范.md that the
@@ -70,7 +71,7 @@ export function linesOfBlock(content: string, header: RegExp): Set<number> {
 
 /**
  * base.css may use !important only to switch motion off for users who asked for reduced motion, and
- * only on the motion properties themselves (B0-审查-3 建议-5).
+ * only on the motion properties themselves.
  */
 function reducedMotionDeclarations(path: string, content: string): ReadonlySet<number> {
   if (path !== 'src/shared/styles/base.css') return new Set<number>()
@@ -94,7 +95,7 @@ const NAME_VALUED_PROPERTIES =
 /**
  * Lines of CSS declarations whose value names a colour (`border: 1px solid red`, `color: Highlight`),
  * read per declaration, so a value that Prettier folds over several lines is still one value and a
- * declaration after a selector on the same line is still found (B0-审查-4 建议-3, 4).
+ * declaration after a selector on the same line is still found.
  */
 function cssDeclarationsNamingColours(path: string, content: string): number[] {
   if (!path.endsWith('.css')) return []
@@ -146,7 +147,7 @@ const SEMANTIC = 'critical|high|warning|info|consensus|drift|quarantine|up|down'
 /** A class string that draws a dot or hairline in a semantic graphic tier: `size-1.5 rounded-full bg-drift`. */
 function thinGraphicMark(line: string): boolean {
   for (const literal of line.matchAll(/(["'`])((?:\\.|(?!\1).)*)\1/g)) {
-    if (isThinGraphicMark(classTokens(group(literal, 2)))) return true
+    if (drawsThinGraphicMark(group(literal, 2))) return true
   }
   return false
 }
@@ -157,6 +158,32 @@ function cssLineUsesGraphicTier(line: string): boolean {
     `(?:^|[{;\\s])(color|stroke|border(?:-[a-z]+)*|outline(?:-color)?|-webkit-text-(?:fill|stroke)-color|caret-color|text-decoration-color|column-rule-color|box-shadow|text-shadow|stop-color|flood-color)\\s*:[^;{}]*var\\(--cg-(${SEMANTIC})\\)`,
   )
   return pattern.test(line)
+}
+
+/** Review and fix ids, batch, gate and decision numbers, as listed in 05 §3. */
+const PROCESS_MARKER = /(审查|复核|应修|建议|阻断)-[\dA-Z]|\b[BG][0-6]\b|\bM\d{1,2}\b|\bP[12]′/
+
+/** Lines (1-based) of the file's comments that match `pattern`, in scripts, stylesheets and markup. */
+function commentLinesMatching(path: string, content: string, pattern: RegExp): number[] {
+  if (/\.(tsx?|jsx?|mjs|cjs)$/.test(path)) {
+    let comments: { line: number; text: string }[]
+    try {
+      comments = commentsOf(content, path)
+    } catch {
+      // Only a fragment fails to parse (the type check runs first); read its comments line by line.
+      comments = content.split('\n').map((line, index) => ({
+        line: index + 1,
+        text: [...line.matchAll(/\/\*.*?\*\/|(?:^|\s)\/\/.*$/g)].map((match) => match[0]).join(' '),
+      }))
+    }
+    return comments.flatMap((comment) => (pattern.test(comment.text) ? [comment.line] : []))
+  }
+  // Markup can hold CSS and script comments too, inside <style> and <script>.
+  const delimiters = path.endsWith('.css') ? /\/\*[\s\S]*?\*\//g : /<!--[\s\S]*?-->|\/\*[\s\S]*?\*\//g
+  return [...content.matchAll(delimiters)].flatMap((match) => {
+    const first = content.slice(0, match.index).split('\n').length
+    return match[0].split('\n').flatMap((text, offset) => (pattern.test(text) ? [first + offset] : []))
+  })
 }
 
 export const RED_LINE_RULES: readonly RedLineRule[] = [
@@ -175,7 +202,7 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
         `\\b(color|background|fill|stroke|stop-color|border-color)\\s*[:=]\\s*["'{]?\\s*(${CSS_NAMED_COLOURS})\\b`,
       'i',
     ),
-    // B0-审查-3 应修-7: any CSS value naming a colour, not only after a handful of properties.
+    // Any CSS value naming a colour, whatever the property.
     contentTest: cssDeclarationsNamingColours,
     exemptLines: forcedColoursBlock,
     ignoreComments: true,
@@ -348,43 +375,11 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
         : new Set<number>(),
   },
   {
-    id: 'no-test-result-tampering',
-    description:
-      'Tests do not touch the runner’s record of a test (Vitest’s task, Playwright’s testInfo status/errors) and do not redefine or alias expect: each can turn a failing assertion into a pass. Custom matchers live in src/testing and are reviewed.',
-    appliesTo: isTest,
-    // Vitest: a test has no business with its own `task` object under any name (`({ task: t })`,
-    // `ctx.task`), with onTestFailed, or with expect.extend / an alias of expect. Playwright: writing a
-    // result field, or assigning into objects wholesale, rewrites testInfo (B0-审查-5 §8 复核-应修-1).
-    lineTest: (line, path) =>
-      /\.test\.tsx?$/.test(path)
-        ? /\btask\b|\bonTestFailed\s*\(|\bexpect\s*(\?\.|\.)\s*extend\b|\bexpect\s*\[|=\s*expect\s*(;|,|\)|$)/.test(
-            line,
-          )
-        : /\b(status|expectedStatus|errors?)\s*=(?![=>])|\bObject\.assign\s*\(|\bReflect\.(set|defineProperty)\s*\(|\btestInfo\s*\[/.test(
-            line,
-          ),
-    ignoreComments: true,
-    // The guard's own self-test must read the test's task to prove that writing to it throws.
-    exemptLines: (path, content) =>
-      path === 'scripts/checks/test-setup-wiring.test.ts'
-        ? new Set(
-            content
-              .split('\n')
-              .flatMap((line, index) =>
-                line.includes("it('makes a runtime write to the flag throw', ({ task })") ||
-                line.includes(".toThrow(/read only property 'fails'/)")
-                  ? [index + 1]
-                  : [],
-              ),
-          )
-        : new Set<number>(),
-  },
-  {
     id: 'no-inline-script',
     description:
       'index.html only loads the bundle: an inline script escapes every JavaScript red line. The first-frame theme script (06 §2.1) must be registered here when it is added.',
     appliesTo: (path) => path === 'index.html' || /^public\/.*\.(html|svg)$/.test(path),
-    // Inline <script>, event-handler attributes (onload=…) and data:/javascript: sources (B0-审查-4 建议-5).
+    // Inline <script>, event-handler attributes (onload=…) and data:/javascript: sources.
     pattern:
       /<script\b(?![^>]*\bsrc=)|<script\b[^>]*\bsrc=["']?\s*(data|javascript):|\son[a-z]+\s*=|\bhref=["']?\s*javascript:/i,
   },
@@ -399,14 +394,22 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
     id: 'semantic-lines-use-fg',
     description:
       'Text, lines, outlines and rings in a semantic colour use its -fg tier; the graphic tier is for filled areas, and too faint for thin marks in the light theme (04 §2.3).',
-    appliesTo: isProductionSource, // a test may assert that a class is absent (B0-审查-5 建议-7)
+    appliesTo: isProductionSource, // a test may assert that a class is absent
     pattern: new RegExp(
       `\\b(text|stroke|outline|ring|ring-offset|border(?:-[trblxyse])?|divide|decoration|accent|placeholder)-(${SEMANTIC})\\b(?!-fg)`,
     ),
-    // B0-审查-4 应修-6: a dot or a hairline is usually a small box with a background, and CSS can draw
-    // lines from the graphic tier too.
+    // A dot or a hairline is usually a small box with a background (semantic-marks.ts), and CSS can
+    // draw lines from the graphic tier too.
     lineTest: (line, path) => thinGraphicMark(line) || (path.endsWith('.css') && cssLineUsesGraphicTier(line)),
     ignoreComments: true,
+  },
+  {
+    id: 'no-process-markers',
+    description:
+      'Comments say what the code does and why. Review, batch, gate and decision ids (审查-3, 应修-2, B1, G3, M18) and the history of a fix belong in commit messages, reviews/ and the decision log (05 §3).',
+    appliesTo: (path) =>
+      (isOwnCode(path) || path.startsWith('public/')) && /\.(tsx?|jsx?|mjs|cjs|css|html|svg)$/.test(path),
+    contentTest: (path, content) => commentLinesMatching(path, content, PROCESS_MARKER),
   },
   {
     id: 'no-vue-era-naming',

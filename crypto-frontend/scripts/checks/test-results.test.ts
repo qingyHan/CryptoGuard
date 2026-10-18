@@ -13,7 +13,7 @@ describe('test-run summary', () => {
           name: 'src/a.test.ts',
           assertionResults: [
             { fullName: 'a runs', status: 'passed' },
-            // B0-审查-3 应修-3: `({ skip }) => skip()` ends up here, however it was written.
+            // A skip ends up here however it was written, `({ skip }) => skip()` included.
             { fullName: 'a skips', status: 'skipped' },
             { fullName: 'a later', status: 'todo' },
           ],
@@ -48,7 +48,7 @@ describe('test-run summary', () => {
     })
   })
 
-  // B0-审查-4 应修-2: testInfo.fail() turned a failing assertion into an "expected" result.
+  // testInfo.fail() turns a failing assertion into an "expected" result.
   it('lists Playwright tests that were declared to be expected failures', () => {
     const report = {
       stats: { expected: 1, skipped: 0, unexpected: 0, flaky: 0 },

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { server, unhandledRequests } from './server'
 
 // Exercises the same guard that setup.ts checks after every test. Each test drains it itself;
-// without that call, setup.ts would fail the first test (verified when this file was written).
+// otherwise the afterEach check in setup.ts would fail the test that left the request behind.
 describe('unhandled request guard', () => {
   it('reports a request no handler answered, even when the caller swallowed the network error', async () => {
     const outcome = await fetch('http://localhost/api/unknown?page=2').then(

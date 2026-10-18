@@ -81,6 +81,13 @@
       "rules": {
         "eslint/no-console": "off"
       }
+    },
+    {
+      "files": ["e2e/**/*.ts"],
+      "rules": {
+        "eslint/no-empty-pattern": "off",
+        "react-hooks/rules-of-hooks": "off"
+      }
     }
   ]
 }
