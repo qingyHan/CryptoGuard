@@ -5,7 +5,7 @@ import type { Platform } from '@/shared/lib/platform'
 import type { Renewal } from '@/shared/lib/session'
 
 import type { Credentials } from '../model/profile'
-import { login, refresh, toLoginFailure } from './session-api'
+import { fetchProfile, login, logout, refresh, toLoginFailure } from './session-api'
 
 const sessionKeys = {
   all: ['session'] as const,
@@ -49,9 +49,12 @@ const REJECTED: ReadonlySet<ApiErrorKind> = new Set(['unauthorized', 'forbidden'
 const renewalQuery = (http: HttpClient) =>
   queryOptions({
     queryKey: sessionKeys.renewal(),
-    queryFn: async ({ signal }): Promise<Renewal | null> => {
+    queryFn: async ({ signal, client }): Promise<Renewal | null> => {
       try {
         const renewed = await refresh(http, signal)
+        // The renewal names the user; caching it spares the shell a request to /auth/me. If the session
+        // refuses the renewal (another user), it invalidates and the page reloads with an empty cache.
+        if (renewed.user !== undefined) client.setQueryData(sessionKeys.me(), renewed.user)
         return { token: renewed.accessToken, subject: renewed.user?.userId }
       } catch (error) {
         if (error instanceof ApiError && REJECTED.has(error.kind)) return null
@@ -63,6 +66,36 @@ const renewalQuery = (http: HttpClient) =>
     retry: false,
   })
 
-export const sessionQueries = { renewal: renewalQuery }
+/**
+ * The signed-in user. It changes only with the session, and a session change reloads the page, so
+ * the answer is kept for the life of the page; sign-in and renewal fill it in without a request.
+ */
+const meQuery = (platform: Platform) =>
+  queryOptions({
+    queryKey: sessionKeys.me(),
+    queryFn: ({ signal }) => fetchProfile(clientOf(platform.transport), signal),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  })
 
-export const sessionMutations = { login: loginMutation }
+/**
+ * Signs out at the backend, then in every tab of this browser. Holding the refresh lock keeps any tab
+ * from rotating the cookie while it is being revoked. The local sign-out happens whatever the backend
+ * answers: the user asked to leave, and a token this tab forgets cannot be used from it again.
+ */
+const logoutMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationKey: [...sessionKeys.all, 'logout'],
+    mutationFn: () =>
+      platform.session.exclusive(async () => {
+        try {
+          await logout(clientOf(platform.transport))
+        } finally {
+          platform.session.signOut()
+        }
+      }),
+  })
+
+export const sessionQueries = { renewal: renewalQuery, me: meQuery }
+
+export const sessionMutations = { login: loginMutation, logout: logoutMutation }

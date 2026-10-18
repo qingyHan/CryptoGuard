@@ -122,8 +122,9 @@ module.exports = {
     {
       name: 'routes-only-use-router-context-from-app',
       severity: 'error',
+      comment: 'Routes see the router context type and the workspace shell (through its index), nothing else of app/.',
       from: { path: '^src/routes/' },
-      to: { path: '^src/app/', pathNot: ['^src/app/router-context\\.ts$'] },
+      to: { path: '^src/app/', pathNot: ['^src/app/router-context\\.ts$', `^src/app/shell/${INDEX}`] },
     },
     {
       name: 'production-does-not-import-tests',

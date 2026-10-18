@@ -37,4 +37,8 @@ declare module '@tanstack/react-router' {
   interface Register {
     router: AppRouter
   }
+  interface StaticDataRouteOption {
+    /** The workspace's name, shown in the shell's top bar (the page itself carries the heading). */
+    title?: string
+  }
 }

@@ -1,0 +1,321 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { describe, expect, it, vi } from 'vitest'
+
+import { sample } from '@test/fixtures/samples'
+import { server } from '@test/msw/server'
+import { respondWith } from '@test/msw/samples'
+import { renderRoute } from '@test/render-route'
+
+interface Calls {
+  refresh: number
+  me: number
+  logout: number
+}
+
+/**
+ * Answers the auth endpoints the workspace may call and counts them. `refresh` and `me` choose the
+ * renewal and profile answers; `logout` the sign-out answer.
+ */
+function serveAuth({
+  refresh = 'ok',
+  me = 'ok',
+  logout = 'ok',
+}: {
+  refresh?: 'ok' | 'ok-without-user' | 'rejected'
+  me?: 'ok' | 'failed'
+  logout?: 'ok' | 'failed'
+} = {}): Calls {
+  const calls: Calls = { refresh: 0, me: 0, logout: 0 }
+  server.use(
+    http.post('/api/auth/refresh', () => {
+      calls.refresh += 1
+      if (refresh === 'rejected') return respondWith('auth/refresh.rejected')
+      if (refresh === 'ok') return respondWith('auth/refresh.ok')
+      // The shared renewal sample without its optional user, as the backend may send it.
+      const { headers } = sample('auth/refresh.ok')
+      return HttpResponse.json(
+        {
+          code: 200,
+          message: 'Success',
+          data: { accessToken: 'refreshed-token-for-analyst', tokenType: 'Bearer', expiresIn: 86_400_000 },
+        },
+        { headers },
+      )
+    }),
+    http.get('/api/auth/me', () => {
+      calls.me += 1
+      return respondWith(me === 'ok' ? 'auth/me.ok' : 'auth/me.failed')
+    }),
+    http.post('/api/auth/logout', () => {
+      calls.logout += 1
+      return respondWith(logout === 'ok' ? 'auth/logout.ok' : 'auth/logout.failed')
+    }),
+  )
+  return calls
+}
+
+describe('workspace guard', () => {
+  it('sends a visitor without a session to sign in, remembering the page, and asks for no profile', async () => {
+    const calls = serveAuth({ refresh: 'rejected' })
+    const { router } = await renderRoute({ history: ['/settings?tab=account'] })
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/login')
+    })
+    expect(router.state.location.search).toEqual({ redirect: '/settings?tab=account' })
+    expect(calls).toEqual({ refresh: 1, me: 0, logout: 0 })
+  })
+
+  it('renews a session from the refresh cookie and shows the user the renewal names, without asking /auth/me', async () => {
+    const calls = serveAuth()
+    await renderRoute({ history: ['/settings'] })
+
+    expect(await screen.findByRole('heading', { name: '设置', level: 1 })).toBeInTheDocument()
+    expect(await screen.findByText('值守分析员', { selector: 'p' })).toBeInTheDocument()
+    expect(calls).toEqual({ refresh: 1, me: 0, logout: 0 })
+  })
+
+  it('asks /auth/me for the profile when the renewal does not include it', async () => {
+    const calls = serveAuth({ refresh: 'ok-without-user' })
+    await renderRoute({ history: ['/settings'] })
+
+    const identity = await screen.findByRole('region', { name: '账户' })
+    expect(await within(identity).findByText('值守分析员')).toBeInTheDocument()
+    expect(within(identity).getByText('analyst')).toBeInTheDocument()
+    expect(within(identity).getByText('用户')).toBeInTheDocument()
+    expect(calls.me).toBe(1)
+  })
+
+  it('says the identity is unconfirmed when the profile cannot be read, never a guessed name, and recovers on retry', async () => {
+    const user = userEvent.setup()
+    serveAuth({ refresh: 'ok-without-user', me: 'failed' })
+    await renderRoute({ history: ['/settings'] })
+
+    const identity = await screen.findByRole('region', { name: '账户' })
+    expect(await within(identity).findByText('无法确认身份')).toBeInTheDocument()
+    expect(screen.getAllByText('身份未确认').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Admin')).not.toBeInTheDocument()
+
+    serveAuth({ refresh: 'ok-without-user', me: 'ok' })
+    await user.click(within(identity).getByRole('button', { name: '重试' }))
+    expect(await within(identity).findByText('值守分析员')).toBeInTheDocument()
+  })
+
+  it('opens the default workspace for the bare address', async () => {
+    serveAuth()
+    const { router } = await renderRoute({ history: ['/'] })
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/dashboard')
+    })
+  })
+})
+
+describe('workspace shell', () => {
+  it('names the current workspace in the top bar and marks its link as the current page', async () => {
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+
+    const banner = await screen.findByRole('banner')
+    expect(within(banner).getByText('设置')).toBeInTheDocument()
+    const rail = screen.getAllByRole('navigation', { name: '主导航' })[0]
+    expect(rail).toBeDefined()
+    if (rail === undefined) return
+    expect(within(rail).getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('offers a link that skips to the main content', async () => {
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+
+    const skip = await screen.findByRole('link', { name: '跳到主要内容' })
+    expect(skip).toHaveAttribute('href', '#main-content')
+    expect(screen.getByRole('main')).toHaveAttribute('id', 'main-content')
+  })
+
+  it('pins the rail open with a toggle that reports its state', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+
+    const pin = await screen.findByRole('button', { name: '固定导航' })
+    expect(pin).toHaveAttribute('aria-pressed', 'false')
+    await user.click(pin)
+    expect(pin).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('shows who is signed in in the account menu and opens their settings from it', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    const { router } = await renderRoute({ history: ['/settings'] })
+
+    await user.click(await screen.findByRole('button', { name: '账户：值守分析员' }))
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getByText('analyst · 用户')).toBeInTheDocument()
+
+    await user.click(within(menu).getByRole('menuitem', { name: '账户与设置' }))
+    expect(router.state.location.pathname).toBe('/settings')
+  })
+
+  it('opens the narrow-screen navigation as a dialog and closes it after a choice', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+
+    await user.click(await screen.findByRole('button', { name: '打开导航' }))
+    const drawer = await screen.findByRole('dialog', { name: '导航' })
+    await user.click(within(drawer).getByRole('link', { name: '设置' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '导航' })).not.toBeInTheDocument()
+    })
+  })
+})
+
+describe('command palette', () => {
+  it('opens with Ctrl+K, finds a page by name and goes there with Enter', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    const { router } = await renderRoute({ history: ['/settings?from=palette'] })
+    await screen.findByRole('heading', { name: '设置', level: 1 })
+
+    await user.keyboard('{Control>}k{/Control}')
+    const palette = await screen.findByRole('dialog', { name: '命令面板' })
+    const search = within(palette).getByRole('combobox')
+    await waitFor(() => {
+      expect(search).toHaveFocus()
+    })
+    await user.type(search, '设置')
+    await user.keyboard('{Enter}')
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '命令面板' })).not.toBeInTheDocument()
+    })
+    expect(router.state.location.search).toEqual({})
+  })
+
+  it('matches the English name and pinyin as well as the Chinese name', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+    await screen.findByRole('heading', { name: '设置', level: 1 })
+
+    await user.click(screen.getByRole('button', { name: '搜索页面与操作' }))
+    const palette = await screen.findByRole('dialog', { name: '命令面板' })
+    await user.type(within(palette).getByRole('combobox'), 'shezhi')
+    expect(within(palette).getByRole('option', { name: /设置/ })).toBeInTheDocument()
+    expect(within(palette).queryByRole('option', { name: /退出登录/ })).not.toBeInTheDocument()
+  })
+
+  it('says so when nothing matches', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+    await screen.findByRole('heading', { name: '设置', level: 1 })
+
+    await user.keyboard('{Control>}k{/Control}')
+    const palette = await screen.findByRole('dialog', { name: '命令面板' })
+    await user.type(within(palette).getByRole('combobox'), 'qqqq')
+    expect(await within(palette).findByText('没有匹配的页面或操作')).toBeInTheDocument()
+    expect(within(palette).queryByRole('option')).not.toBeInTheDocument()
+  })
+
+  it('closes with Escape and gives focus back to what opened it', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+    await screen.findByRole('heading', { name: '设置', level: 1 })
+
+    const opener = screen.getByRole('button', { name: '搜索页面与操作' })
+    await user.click(opener)
+    await screen.findByRole('dialog', { name: '命令面板' })
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '命令面板' })).not.toBeInTheDocument()
+    })
+    expect(opener).toHaveFocus()
+  })
+
+  it('starts signing out from the palette with the same confirmation', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+    await screen.findByRole('heading', { name: '设置', level: 1 })
+
+    await user.keyboard('{Control>}k{/Control}')
+    const palette = await screen.findByRole('dialog', { name: '命令面板' })
+    await user.type(within(palette).getByRole('combobox'), '退出')
+    await user.keyboard('{Enter}')
+
+    expect(await screen.findByRole('alertdialog', { name: '退出登录' })).toBeInTheDocument()
+  })
+})
+
+describe('signing out', () => {
+  it('asks first, and cancelling sends nothing', async () => {
+    const user = userEvent.setup()
+    const calls = serveAuth()
+    const { platform } = await renderRoute({ history: ['/settings'] })
+    const ended = vi.fn<(reason: string) => void>()
+    platform.session.onInvalidated(ended)
+
+    await user.click(await screen.findByRole('button', { name: '退出登录' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '退出登录' })
+    expect(within(dialog).getByText('确定要退出登录吗？这台浏览器上其他标签页也会一并退出。')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+    expect(calls.logout).toBe(0)
+    expect(ended).not.toHaveBeenCalled()
+    expect(platform.session.token()).toBeDefined()
+  })
+
+  it('signs out at the backend once and ends the session here as signed-out', async () => {
+    const user = userEvent.setup()
+    const calls = serveAuth()
+    const { platform } = await renderRoute({ history: ['/settings'] })
+    const ended = vi.fn<(reason: string) => void>()
+    platform.session.onInvalidated(ended)
+
+    await user.click(await screen.findByRole('button', { name: '退出登录' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '退出登录' })
+    await user.click(within(dialog).getByRole('button', { name: '退出登录' }))
+
+    await waitFor(() => {
+      expect(ended).toHaveBeenCalledWith('signed-out')
+    })
+    expect(calls.logout).toBe(1)
+    expect(platform.session.token()).toBeUndefined()
+  })
+
+  it('ends the session here even when the backend fails to sign out', async () => {
+    const user = userEvent.setup()
+    serveAuth({ logout: 'failed' })
+    const { platform } = await renderRoute({ history: ['/settings'] })
+    const ended = vi.fn<(reason: string) => void>()
+    platform.session.onInvalidated(ended)
+
+    await user.click(await screen.findByRole('button', { name: '退出登录' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '退出登录' })
+    await user.click(within(dialog).getByRole('button', { name: '退出登录' }))
+
+    await waitFor(() => {
+      expect(ended).toHaveBeenCalledWith('signed-out')
+    })
+    expect(platform.session.token()).toBeUndefined()
+  })
+
+  it('is offered in the account menu too', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+
+    await user.click(await screen.findByRole('button', { name: '账户：值守分析员' }))
+    await user.click(await screen.findByRole('menuitem', { name: '退出登录…' }))
+    expect(await screen.findByRole('alertdialog', { name: '退出登录' })).toBeInTheDocument()
+  })
+})

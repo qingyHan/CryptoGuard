@@ -5,7 +5,7 @@
  */
 import * as z from 'zod/mini'
 
-const userProfileDto = z.object({
+export const userProfileDto = z.object({
   userId: z.number(),
   tenantId: z.optional(z.nullable(z.number())),
   username: z.string(),

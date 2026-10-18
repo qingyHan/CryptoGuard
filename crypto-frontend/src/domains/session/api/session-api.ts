@@ -3,7 +3,7 @@ import { SessionChangedError } from '@/shared/lib/session'
 
 import { LoginFailure, type LoginFailureKind } from '../model/login-failure'
 import { normaliseRole, type Credentials, type UserProfile } from '../model/profile'
-import { authTokenDto, renewedTokenDto, type UserProfileDto } from './dto'
+import { authTokenDto, renewedTokenDto, userProfileDto, type UserProfileDto } from './dto'
 import { sessionEndpoints } from './endpoints'
 
 export interface SignedIn {
@@ -49,6 +49,16 @@ export function refresh(http: HttpClient, signal: AbortSignal): Promise<Renewed>
       }
     },
   })
+}
+
+/** The signed-in user as the backend knows them now (roles are re-read from the database on every request). */
+export function fetchProfile(http: HttpClient, signal: AbortSignal): Promise<UserProfile> {
+  return http.send(sessionEndpoints.me, { signal, parse: (data) => toUserProfile(userProfileDto.parse(data)) })
+}
+
+/** Ends the session at the backend. The response carries no data. */
+export function logout(http: HttpClient): Promise<void> {
+  return http.send(sessionEndpoints.logout, { parse: () => undefined })
 }
 
 /** How each request failure reads on the sign-in page. */

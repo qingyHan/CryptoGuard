@@ -195,3 +195,121 @@ describe('sessionQueries.renewal (behaviours 5 and 8)', () => {
     expect(error).toMatchObject({ kind: 'network' })
   })
 })
+
+describe('sessionQueries.renewal · profile', () => {
+  it('caches the user the renewal names, so the shell needs no /auth/me', async () => {
+    server.use(http.post('/api/auth/refresh', () => respondWith('auth/refresh.ok')))
+    const client = queryClient()
+    const session = createSession({ refresh: async () => null, channel: null, locks: null })
+    const platform = createPlatform(client, { channel: null, locks: null })
+
+    await client.query(sessionQueries.renewal(createHttpClient({ session })))
+
+    expect(client.getQueryData(sessionQueries.me(platform).queryKey)).toEqual({
+      userId: 7,
+      tenantId: 1,
+      username: 'analyst',
+      displayName: '值守分析员',
+      roles: ['ROLE_USER'],
+    })
+  })
+})
+
+describe('sessionQueries.me', () => {
+  it('reads the signed-in user from /auth/me with the access token', async () => {
+    const authorization: (string | null)[] = []
+    server.use(
+      http.post('/api/auth/login', () => respondWith('auth/login.ok')),
+      http.get('/api/auth/me', ({ request }) => {
+        authorization.push(request.headers.get('Authorization'))
+        return respondWith('auth/me.ok')
+      }),
+    )
+    const client = queryClient()
+    const platform = createPlatform(client, { channel: null, locks: null })
+    await signIn(platform, client)
+    client.removeQueries({ queryKey: sessionQueries.me(platform).queryKey })
+
+    const profile = await client.query(sessionQueries.me(platform))
+
+    expect(profile.displayName).toBe('值守分析员')
+    expect(authorization).toEqual(['Bearer access-token-for-analyst'])
+  })
+
+  it('keeps the profile for the life of the page and does not retry a failure on its own', () => {
+    const platform = createPlatform(queryClient(), { channel: null, locks: null })
+    const options = sessionQueries.me(platform)
+
+    expect(options.staleTime).toBe(Number.POSITIVE_INFINITY)
+    expect(options.retry).toBe(false)
+  })
+})
+
+function signOut(platform: ReturnType<typeof createPlatform>, client: QueryClient): Promise<unknown> {
+  return new MutationObserver(client, sessionMutations.logout(platform)).mutate()
+}
+
+describe('sessionMutations.logout', () => {
+  it('signs out at the backend with the token, then here, reporting signed-out', async () => {
+    const authorization: (string | null)[] = []
+    server.use(
+      http.post('/api/auth/login', () => respondWith('auth/login.ok')),
+      http.post('/api/auth/logout', ({ request }) => {
+        authorization.push(request.headers.get('Authorization'))
+        return respondWith('auth/logout.ok')
+      }),
+    )
+    const client = queryClient()
+    const platform = createPlatform(client, { channel: null, locks: null })
+    await signIn(platform, client)
+    const ended = vi.fn<(reason: string) => void>()
+    platform.session.onInvalidated(ended)
+
+    await signOut(platform, client)
+
+    expect(authorization).toEqual(['Bearer access-token-for-analyst'])
+    expect(platform.session.token()).toBeUndefined()
+    expect(ended).toHaveBeenCalledExactlyOnceWith('signed-out')
+  })
+
+  it('still signs out here when the backend fails, and reports the failure', async () => {
+    server.use(
+      http.post('/api/auth/login', () => respondWith('auth/login.ok')),
+      http.post('/api/auth/logout', () => respondWith('auth/logout.failed')),
+    )
+    const client = queryClient()
+    const platform = createPlatform(client, { channel: null, locks: null })
+    await signIn(platform, client)
+    const ended = vi.fn<(reason: string) => void>()
+    platform.session.onInvalidated(ended)
+
+    const error: unknown = await signOut(platform, client).catch((thrown: unknown) => thrown)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(platform.session.token()).toBeUndefined()
+    expect(ended).toHaveBeenCalledExactlyOnceWith('signed-out')
+  })
+
+  it('holds the refresh lock while it runs, so no renewal rotates the cookie being revoked', async () => {
+    const gate = deferred()
+    let received = false
+    server.use(
+      http.post('/api/auth/login', () => respondWith('auth/login.ok')),
+      http.post('/api/auth/logout', async () => {
+        received = true
+        await gate.promise
+        return respondWith('auth/logout.ok')
+      }),
+    )
+    const client = queryClient()
+    const platform = createPlatform(client, { channel: null, locks: null })
+    await signIn(platform, client)
+
+    const pending = signOut(platform, client)
+    await vi.waitFor(() => expect(received).toBe(true))
+    // A renewal attempted meanwhile does not wait for the lock the sign-out holds; it reports no token.
+    await expect(platform.session.refreshOnce()).resolves.toBe(false)
+    gate.resolve()
+    await pending
+  })
+})

@@ -32,8 +32,9 @@ export const budgetsSchema = z.object({
    */
   lazyChunk: kb,
   /**
-   * Route file under src/routes (e.g. "index.tsx", "market/$symbol.tsx") → budget for the first
-   * screen of that route: initial JS plus the route's own chunks and their static imports. Charts and
+   * Route file under src/routes (e.g. "index.tsx", "_workspace/settings.tsx") → budget for the first
+   * screen of that route: initial JS plus the chunks of the route and of the layout routes around it
+   * ("_workspace.tsx"), with their static imports. Charts and
    * other code the route imports dynamically are excluded (02 §8) and held to `lazyChunk` instead.
    */
   routes: z.record(z.string(), kb),
@@ -47,6 +48,12 @@ export interface BudgetResult {
 }
 
 const ROUTE_CHUNK = /^src\/routes\/(.+\.tsx)\?tsr-split=/
+
+/** The layout route files a route renders inside: `a/b/c.tsx` → `a.tsx`, `a/b.tsx`. */
+function layoutsOf(route: string): string[] {
+  const segments = route.replace(/\.tsx$/, '').split('/')
+  return segments.slice(0, -1).map((_, index) => `${segments.slice(0, index + 1).join('/')}.tsx`)
+}
 
 /** A chunk together with everything it imports statically. */
 function closure(manifest: Manifest, roots: Iterable<string>): Set<string> {
@@ -108,7 +115,12 @@ export function evaluateBudgets(
         `perf-budgets.json names route "${route}", but the build has no lazy chunk for src/routes/${route}.`,
       )
     }
-    results.push({ name: `route ${route} (first screen)`, sizeKb: initialJsKb + onDemand(chunks), budgetKb })
+    const layoutChunks = layoutsOf(route).flatMap((layout) => routeChunks.get(layout) ?? [])
+    results.push({
+      name: `route ${route} (first screen)`,
+      sizeKb: initialJsKb + onDemand([...layoutChunks, ...chunks]),
+      budgetKb,
+    })
   }
   return results
 }

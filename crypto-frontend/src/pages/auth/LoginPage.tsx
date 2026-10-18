@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 
 import {
   LoginFailure,
@@ -11,7 +11,10 @@ import {
   type LoginReason,
 } from '@/domains/session'
 import type { Platform } from '@/shared/lib/platform'
-import { Button, PasswordField, TextField } from '@/shared/ui'
+import { BrandMark, Button, PasswordField, TextField } from '@/shared/ui'
+
+// The product panel only shows on wide screens; the form never waits for it.
+const LoginShowcase = lazy(() => import('./LoginShowcase').then((module) => ({ default: module.LoginShowcase })))
 
 export interface LoginPageProps {
   platform: Platform
@@ -75,23 +78,24 @@ export function LoginPage({ platform, redirect, reason }: LoginPageProps): React
   const failure = login.error instanceof LoginFailure ? loginFailureMessage(login.error) : undefined
 
   return (
-    <main className="flex min-h-dvh flex-col items-center px-4 py-12 sm:justify-center">
-      <div className="flex w-full max-w-sm flex-col gap-6">
-        <header className="flex items-center gap-3">
-          <CalibrationMark />
-          <div>
-            <p className="text-md font-semibold text-text-1">CryptoGuard</p>
-            <p className="text-xs text-text-2">多源加密行情的风控与研判终端</p>
-          </div>
-        </header>
+    <div className="lg:grid lg:min-h-dvh lg:grid-cols-[minmax(0,7fr)_minmax(28rem,5fr)]">
+      <Suspense fallback={<div aria-hidden="true" className="hidden border-r border-rule bg-ink-0 lg:block" />}>
+        <LoginShowcase />
+      </Suspense>
 
-        <section
-          aria-labelledby="login-title"
-          className="flex flex-col gap-5 rounded-panel border border-rule bg-ink-1 p-5"
-        >
-          <h1 id="login-title" className="text-lg font-semibold text-text-1">
-            登录
-          </h1>
+      <main className="flex min-h-dvh flex-col items-center bg-ink-1 px-4 py-12 sm:justify-center sm:px-10 lg:min-h-0">
+        <div className="flex w-full max-w-sm flex-col gap-8">
+          <div className="flex items-center gap-3 lg:hidden">
+            <BrandMark />
+            <div>
+              <p className="text-md font-semibold text-text-1">CryptoGuard</p>
+              <p className="text-xs text-text-2">多源加密行情的风控与研判终端</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <h1 className="text-xl font-semibold text-text-1">登录</h1>
+            <p className="text-text-2">使用你的工作账号进入值守终端。</p>
+          </div>
           {notice !== undefined && (
             <output className="rounded-control border border-rule bg-ink-2 px-3 py-2 text-sm text-text-1">
               {notice}
@@ -131,23 +135,12 @@ export function LoginPage({ platform, redirect, reason }: LoginPageProps): React
                 {failure}
               </p>
             )}
-            <Button type="submit" variant="primary" disabled={login.isPending} className="w-full">
+            <Button type="submit" variant="primary" disabled={login.isPending} className="mt-2 w-full">
               {login.isPending ? '正在登录…' : '登录'}
             </Button>
           </form>
-        </section>
-      </div>
-    </main>
-  )
-}
-
-/** The product mark: a reading centred inside its tolerance band. */
-function CalibrationMark(): React.JSX.Element {
-  return (
-    <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true" className="text-brand">
-      <rect x="0.5" y="0.5" width="27" height="27" rx="6" className="stroke-rule-strong" />
-      <circle cx="14" cy="14" r="8" stroke="currentColor" strokeWidth="1.6" />
-      <circle cx="14" cy="14" r="2.4" fill="currentColor" />
-    </svg>
+        </div>
+      </main>
+    </div>
   )
 }

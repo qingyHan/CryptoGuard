@@ -14,3 +14,13 @@ afterAll(() => server.close())
 
 // jsdom does not implement scrolling; the router's scroll restoration calls it on navigation.
 Object.defineProperty(window, 'scrollTo', { value: () => undefined, writable: true })
+
+// jsdom has no layout: it lacks ResizeObserver and scrollIntoView, which the command palette (cmdk)
+// and Base UI's popups call. Observing nothing and scrolling nowhere is what a layout-less page would do.
+class NoLayoutResizeObserver {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+Object.defineProperty(window, 'ResizeObserver', { value: NoLayoutResizeObserver, writable: true })
+Object.defineProperty(Element.prototype, 'scrollIntoView', { value: () => undefined, writable: true })

@@ -17,6 +17,7 @@ export interface Sample {
 const AUTH_CONTROLLER =
   'crypto-api-service AuthController + AuthTokenResponse/AuthUserProfile + ApiResponse (source, not a capture)'
 const EXCEPTION_HANDLER = 'crypto-api-service GlobalExceptionHandler.handleAuthentication (source, not a capture)'
+const SERVER_ERROR = 'crypto-api-service GlobalExceptionHandler.handleException (source, not a capture)'
 
 /** Every response carries one; `ApiResponse.traceId` is never set and absent from the JSON. */
 const traced = (traceId: string): Readonly<Record<string, string>> => ({ 'X-Trace-Id': traceId })
@@ -64,6 +65,31 @@ const SAMPLES = {
     status: 401,
     headers: traced('trace-refresh-401'),
     body: { code: 401, message: '认证失败，请重新登录', timestamp: '2026-10-18T02:05:00Z' },
+  },
+  'auth/me.ok': {
+    source: AUTH_CONTROLLER,
+    status: 200,
+    headers: traced('trace-me-ok'),
+    body: { code: 200, message: 'Success', data: analyst, timestamp: '2026-10-18T02:06:00Z' },
+  },
+  'auth/me.failed': {
+    source: SERVER_ERROR,
+    status: 500,
+    headers: traced('trace-me-500'),
+    body: { code: 500, message: '服务器内部错误，请稍后重试', timestamp: '2026-10-18T02:06:00Z' },
+  },
+  // ApiResponse.success("logout success", null): a null data field is left out of the JSON.
+  'auth/logout.ok': {
+    source: AUTH_CONTROLLER,
+    status: 200,
+    headers: traced('trace-logout-ok'),
+    body: { code: 200, message: 'logout success', timestamp: '2026-10-18T02:10:00Z' },
+  },
+  'auth/logout.failed': {
+    source: SERVER_ERROR,
+    status: 500,
+    headers: traced('trace-logout-500'),
+    body: { code: 500, message: '服务器内部错误，请稍后重试', timestamp: '2026-10-18T02:10:00Z' },
   },
 } satisfies Record<string, Sample>
 

@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest'
+
+import { navigationFor, type NavigationEntry } from '@/app/shell/navigation'
+import { NAVIGATION } from '@/app/shell/navigation'
+
+// The registry's own entries stand in for workspaces: only the grouping and filtering are under test.
+const [settings] = NAVIGATION
+if (settings === undefined) throw new Error('The navigation registry is empty.')
+const entry = (label: string, group: NavigationEntry['group'], roles?: readonly string[]): NavigationEntry => ({
+  ...settings,
+  label,
+  group,
+  ...(roles === undefined ? {} : { roles }),
+})
+
+const entries: NavigationEntry[] = [
+  entry('数据血缘', 'operate'),
+  entry('运行总览', 'observe'),
+  entry('交易对管理', 'operate', ['ROLE_ADMIN']),
+  entry('存储治理', 'operate', ['ROLE_ADMIN', 'ROLE_OPS']),
+  entry('预警管理', 'investigate'),
+  entry('设置', 'footer'),
+]
+
+const labels = (navigation: ReturnType<typeof navigationFor>): unknown => ({
+  groups: navigation.groups.map((group) => [group.label, group.entries.map((item) => item.label)]),
+  footer: navigation.footer.map((item) => item.label),
+})
+
+describe('navigationFor', () => {
+  it('orders the groups as a shift works through them, whatever the order of the entries', () => {
+    expect(labels(navigationFor(entries, ['ROLE_ADMIN']))).toEqual({
+      groups: [
+        ['观察', ['运行总览']],
+        ['调查', ['预警管理']],
+        ['数据与运行', ['数据血缘', '交易对管理', '存储治理']],
+      ],
+      footer: ['设置'],
+    })
+  })
+
+  it('hides what the user’s roles do not allow', () => {
+    expect(labels(navigationFor(entries, ['ROLE_USER']))).toEqual({
+      groups: [
+        ['观察', ['运行总览']],
+        ['调查', ['预警管理']],
+        ['数据与运行', ['数据血缘']],
+      ],
+      footer: ['设置'],
+    })
+    expect(labels(navigationFor(entries, ['ops']))).toMatchObject({
+      groups: [expect.anything(), expect.anything(), ['数据与运行', ['数据血缘', '存储治理']]],
+    })
+  })
+
+  it('drops a group the role filter leaves empty, so no heading stands alone', () => {
+    const adminOnly = [entry('交易对管理', 'operate', ['ROLE_ADMIN']), entry('设置', 'footer')]
+    expect(labels(navigationFor(adminOnly, ['ROLE_USER']))).toEqual({ groups: [], footer: ['设置'] })
+  })
+
+  it('lists only pages that exist: today, the settings page', () => {
+    expect(NAVIGATION.map((item) => [item.to, item.group])).toEqual([['/settings', 'footer']])
+  })
+})

@@ -129,6 +129,51 @@
   font-variant-numeric: tabular-nums slashed-zero;
 }
 
+/*
+ * The sign-in page's tolerance-band illustration (04 §8: a demonstration of how the product reads, not
+ * decoration). Sources drift inside the band; one periodically leaves it and is marked as quarantined.
+ */
+@keyframes instrument-drift {
+  from {
+    transform: translateX(-7px);
+  }
+  to {
+    transform: translateX(7px);
+  }
+}
+
+@keyframes instrument-escape {
+  0%,
+  42% {
+    transform: translateX(0);
+    stroke: var(--cg-consensus-fg);
+  }
+  58%,
+  84% {
+    transform: translateX(104px);
+    stroke: var(--cg-quarantine-fg);
+  }
+  100% {
+    transform: translateX(0);
+    stroke: var(--cg-consensus-fg);
+  }
+}
+
+@keyframes instrument-flag {
+  0%,
+  52% {
+    opacity: 0;
+  }
+  60%,
+  84% {
+    opacity: 1;
+  }
+  92%,
+  100% {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

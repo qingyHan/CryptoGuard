@@ -76,6 +76,32 @@ describe('evaluateBudgets', () => {
     expect(results['route market.tsx (first screen)']).toEqual([150, 160])
   })
 
+  it('counts the layout routes a page renders inside as part of its first screen', () => {
+    const nested: Manifest = {
+      ...manifest,
+      'src/routes/_workspace.tsx?tsr-split=component': {
+        file: 'shell.js',
+        isDynamicEntry: true,
+        imports: ['_vendor', '_table'],
+      },
+      'src/routes/_workspace/settings.tsx?tsr-split=component': {
+        file: 'settings.js',
+        isDynamicEntry: true,
+        imports: ['_table'],
+      },
+    }
+    const nestedSizes: Record<string, number> = { ...sizes, 'shell.js': 25, 'settings.js': 5 }
+    const results = byName(
+      evaluateBudgets(nested, { ...budgets, routes: { '_workspace/settings.tsx': 200 } }, (file) => {
+        const value = nestedSizes[file]
+        if (value === undefined) throw new Error(`unexpected file measured: ${file}`)
+        return value
+      }),
+    )
+    // initial (entry 40 + vendor 60) + shell 25 + settings 5 + table 20, the shared import counted once.
+    expect(results['route _workspace/settings.tsx (first screen)']).toEqual([150, 200])
+  })
+
   it('refuses a route budget that matches no route chunk, instead of silently ignoring it', () => {
     expect(() => evaluateBudgets(manifest, { ...budgets, routes: { 'markets.tsx': 230 } }, size)).toThrow(
       'perf-budgets.json names route "markets.tsx", but the build has no lazy chunk for src/routes/markets.tsx.',

@@ -1,0 +1,167 @@
+import { ListIcon } from '@phosphor-icons/react/dist/csr/List'
+import { MagnifyingGlassIcon } from '@phosphor-icons/react/dist/csr/MagnifyingGlass'
+import { useQuery } from '@tanstack/react-query'
+import { useMatches, useNavigate } from '@tanstack/react-router'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+
+import { SignOutDialog, sessionQueries } from '@/domains/session'
+import type { Platform } from '@/shared/lib/platform'
+import { Dialog, IconButton, Kbd, preloadDialogs } from '@/shared/ui'
+
+import { AccountSummary } from './AccountSummary'
+import { NAVIGATION, navigationFor, type NavigationEntry } from './navigation'
+import { NavigationLinks, NavigationRail } from './NavigationRail'
+
+// The account menu and the command palette are separate chunks: the page renders first, and the
+// overlays (Base UI, cmdk) follow. The account menu loads straight away behind a look-alike summary;
+// the palette loads when first opened, or shortly after the page is up.
+const AccountMenu = lazy(() => import('./AccountMenu').then((module) => ({ default: module.AccountMenu })))
+const loadCommandPalette = () => import('./CommandPalette')
+/** Long enough for the page's own requests to go first. */
+const PRELOAD_DELAY_MS = 1500
+const CommandPalette = lazy(() => loadCommandPalette().then((module) => ({ default: module.CommandPalette })))
+
+export interface WorkspaceShellProps {
+  platform: Platform
+  children: ReactNode
+}
+
+/**
+ * The frame around every signed-in workspace: the navigation rail, the top bar with the command
+ * palette and the account menu, and the page itself in `main`.
+ */
+export function WorkspaceShell({ platform, children }: WorkspaceShellProps): React.JSX.Element {
+  const navigate = useNavigate()
+  const profile = useQuery(sessionQueries.me(platform))
+  const title = useMatches({ select: (matches) => matches.at(-1)?.staticData.title })
+  const [pinned, setPinned] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [paletteRequested, setPaletteRequested] = useState(false)
+  const [signOutOpen, setSignOutOpen] = useState(false)
+
+  const navigation = navigationFor(NAVIGATION, profile.data?.roles ?? [])
+  const reachable = [...navigation.groups.flatMap((group) => group.entries), ...navigation.footer]
+
+  const openPalette = (): void => {
+    setPaletteRequested(true)
+    setPaletteOpen(true)
+  }
+
+  // Ctrl/⌘ K opens the command palette from anywhere in the workspace.
+  useEffect(() => {
+    const toggle = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteRequested(true)
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', toggle)
+    return () => {
+      window.removeEventListener('keydown', toggle)
+    }
+  }, [])
+
+  // Fetch the overlays after the page is up, so the first Ctrl/⌘ K or sign-out opens without a wait.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadCommandPalette()
+      preloadDialogs()
+    }, PRELOAD_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [])
+
+  const openPage = (entry: NavigationEntry): void => {
+    setPaletteOpen(false)
+    void navigate({ to: entry.to })
+  }
+  const askToSignOut = (): void => {
+    setPaletteOpen(false)
+    setSignOutOpen(true)
+  }
+
+  return (
+    <>
+      <a
+        href="#main-content"
+        className="fixed top-2 left-2 z-50 -translate-y-16 rounded-control bg-brand px-3 py-2 text-sm font-medium text-on-brand focus:translate-y-0"
+      >
+        跳到主要内容
+      </a>
+      <div className="flex min-h-dvh">
+        <NavigationRail navigation={navigation} pinned={pinned} onPinnedChange={setPinned} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-rule bg-ink-0 px-3 md:px-5">
+            <IconButton
+              label="打开导航"
+              className="md:hidden"
+              onClick={() => {
+                setDrawerOpen(true)
+              }}
+            >
+              <ListIcon size={20} aria-hidden="true" />
+            </IconButton>
+            {title !== undefined && <p className="truncate text-sm text-text-2">{title}</p>}
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                aria-keyshortcuts="Control+K Meta+K"
+                onClick={openPalette}
+                className="flex h-8 items-center gap-2 rounded-control border border-rule bg-ink-1 pr-1.5 pl-2.5 text-sm text-text-3 transition-colors duration-150 ease-out hover:border-rule-strong hover:text-text-2"
+              >
+                <MagnifyingGlassIcon size={16} aria-hidden="true" />
+                {/* Read by screen readers at every width; shown from lg up. */}
+                <span className="sr-only lg:not-sr-only lg:w-40 lg:text-left">搜索页面与操作</span>
+                <span className="hidden items-center gap-0.5 sm:flex" aria-hidden="true">
+                  <Kbd>Ctrl</Kbd>
+                  <Kbd>K</Kbd>
+                </span>
+              </button>
+              <Suspense fallback={<AccountSummary profile={profile} />}>
+                <AccountMenu
+                  profile={profile}
+                  onOpenSettings={() => {
+                    void navigate({ to: '/settings' })
+                  }}
+                  onSignOut={() => {
+                    setSignOutOpen(true)
+                  }}
+                />
+              </Suspense>
+            </div>
+          </header>
+          <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
+            {children}
+          </main>
+        </div>
+      </div>
+
+      <Dialog open={drawerOpen} onOpenChange={setDrawerOpen} title="导航" hideTitle placement="left" width="rail">
+        <nav aria-label="主导航" className="flex min-h-0 flex-1 flex-col">
+          <NavigationLinks
+            navigation={navigation}
+            inRail={false}
+            onNavigate={() => {
+              setDrawerOpen(false)
+            }}
+          />
+        </nav>
+      </Dialog>
+      {paletteRequested && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteOpen}
+            onOpenChange={setPaletteOpen}
+            entries={reachable}
+            onNavigate={openPage}
+            onSignOut={askToSignOut}
+          />
+        </Suspense>
+      )}
+      <SignOutDialog platform={platform} open={signOutOpen} onOpenChange={setSignOutOpen} />
+    </>
+  )
+}
