@@ -5,6 +5,8 @@ interface Option<T extends string> {
   label: string
   /** A second line under the label: what choosing it means. */
   description?: string
+  /** A picture of the option above its label, such as the theme it selects. Decorative. */
+  icon?: ReactNode
 }
 
 export interface OptionGroupProps<T extends string> {
@@ -38,21 +40,31 @@ export function OptionGroup<T extends string>({
         {options.map((option) => (
           <label
             key={option.value}
-            className="flex cursor-pointer gap-3 rounded-control border border-rule bg-ink-1 p-3 transition-colors duration-150 ease-out hover:border-rule-strong has-checked:border-brand has-checked:bg-ink-2 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-brand"
+            className="flex cursor-pointer flex-col overflow-hidden rounded-panel border border-rule bg-ink-1 transition-colors duration-150 ease-out hover:border-rule-strong has-checked:border-brand has-checked:ring-1 has-checked:ring-brand has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-brand"
           >
-            <input
-              type="radio"
-              name={name}
-              value={option.value}
-              checked={option.value === value}
-              onChange={() => {
-                onChange(option.value)
-              }}
-              className="mt-0.5 size-4 shrink-0 accent-brand focus-visible:outline-none"
-            />
-            <span className="flex flex-col gap-0.5">
-              <span className="text-sm text-text-1">{option.label}</span>
-              {option.description !== undefined && <span className="text-xs text-text-2">{option.description}</span>}
+            {option.icon !== undefined && (
+              <span
+                aria-hidden="true"
+                className="flex h-[72px] items-center justify-center border-b border-rule bg-ink-2 text-text-2"
+              >
+                {option.icon}
+              </span>
+            )}
+            <span className="flex gap-3 p-3">
+              <input
+                type="radio"
+                name={name}
+                value={option.value}
+                checked={option.value === value}
+                onChange={() => {
+                  onChange(option.value)
+                }}
+                className="mt-0.5 size-4 shrink-0 accent-brand focus-visible:outline-none"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-sm text-text-1">{option.label}</span>
+                {option.description !== undefined && <span className="text-xs text-text-2">{option.description}</span>}
+              </span>
             </span>
           </label>
         ))}

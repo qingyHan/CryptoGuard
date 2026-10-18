@@ -39,7 +39,7 @@ const QUARANTINE_X = ESCAPING.x + 104
 export function LoginInstrument(): React.JSX.Element {
   return (
     <figure className="flex flex-col gap-3">
-      <div className="rounded-panel border border-rule bg-ink-1 px-5 pt-4 pb-3">
+      <div className="rounded-panel border border-rule bg-ink-1/80 px-5 pt-4 pb-3 backdrop-blur-sm">
         <div className="flex items-baseline justify-between text-xs">
           <span className="font-medium text-text-1">BTC-USDT · 融合价</span>
           <span className="text-text-3 tabular">容差 ±8 bps</span>
@@ -108,16 +108,31 @@ export function LoginInstrument(): React.JSX.Element {
   )
 }
 
-/** Faint graph-paper rules behind the illustration panel. */
-export function GraphPaper(): React.JSX.Element {
+/**
+ * Behind the panel: graph-paper rules that fade out from where the eye lands (an alpha mask), and a
+ * faint glow of the brand colour under the headline.
+ */
+export function LoginBackdrop(): React.JSX.Element {
   return (
     <svg aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 size-full">
       <defs>
         <pattern id="login-graph-paper" width="32" height="32" patternUnits="userSpaceOnUse">
-          <path d="M32 0H0V32" className="stroke-rule" fill="none" strokeOpacity={0.6} />
+          <path d="M32 0H0V32" className="stroke-rule" fill="none" />
         </pattern>
+        <radialGradient id="login-fade" cx="30%" cy="40%" r="70%">
+          <stop offset="0.3" className="[stop-color:var(--cg-text-1)]" stopOpacity={1} />
+          <stop offset="1" className="[stop-color:var(--cg-text-1)]" stopOpacity={0} />
+        </radialGradient>
+        <mask id="login-paper-mask" className="[mask-type:alpha]">
+          <rect width="100%" height="100%" fill="url(#login-fade)" />
+        </mask>
+        <radialGradient id="login-glow">
+          <stop offset="0" className="[stop-color:var(--cg-brand)]" stopOpacity={0.16} />
+          <stop offset="0.65" className="[stop-color:var(--cg-brand)]" stopOpacity={0} />
+        </radialGradient>
       </defs>
-      <rect width="100%" height="100%" fill="url(#login-graph-paper)" />
+      <rect width="100%" height="100%" fill="url(#login-graph-paper)" mask="url(#login-paper-mask)" />
+      <circle cx="18%" cy="52%" r="340" fill="url(#login-glow)" />
     </svg>
   )
 }

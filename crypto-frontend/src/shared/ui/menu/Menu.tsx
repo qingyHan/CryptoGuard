@@ -2,6 +2,7 @@ import { Menu as BaseMenu } from '@base-ui/react/menu'
 import type { ReactNode } from 'react'
 
 import { OVERLAY_SURFACE, POP_TRANSITION } from '../surface'
+import { MENU_TRIGGER_LOOK } from './trigger-look'
 
 /** A menu of actions opened from a trigger; arrow keys move between items, typing jumps to one. */
 export const Menu = BaseMenu.Root
@@ -10,14 +11,13 @@ export interface MenuTriggerProps {
   children: ReactNode
   /** Accessible name when the trigger's own content does not say what the menu is for. */
   label?: string
+  /** `inline` sits in a toolbar; `card` fills its container, like the account card in the sidebar. */
+  look?: 'inline' | 'card'
 }
 
-export function MenuTrigger({ children, label }: MenuTriggerProps): React.JSX.Element {
+export function MenuTrigger({ children, label, look = 'inline' }: MenuTriggerProps): React.JSX.Element {
   return (
-    <BaseMenu.Trigger
-      aria-label={label}
-      className="inline-flex h-9 items-center gap-2 rounded-control px-2 text-sm text-text-1 transition-colors duration-150 ease-out hover:bg-ink-2 data-popup-open:bg-ink-2"
-    >
+    <BaseMenu.Trigger aria-label={label} className={MENU_TRIGGER_LOOK[look]}>
       {children}
     </BaseMenu.Trigger>
   )

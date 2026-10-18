@@ -76,15 +76,15 @@ test.describe('workspace', () => {
     await expect(page).toHaveURL(/\/settings$/)
   })
 
-  test('the rail unfolds on hover and the current page is marked', async ({ page }) => {
+  test('the sidebar names each page and marks the current one', async ({ page }) => {
     await serveAuth(page)
     await page.goto('/settings')
 
-    const rail = page.getByRole('navigation', { name: '主导航' })
-    await expect(rail).toHaveCSS('width', '56px')
-    await expect(rail.getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
-    await rail.hover()
-    await expect(rail).toHaveCSS('width', '232px')
+    const sidebar = page.getByRole('navigation', { name: '主导航' })
+    // A named list, not an icon rail: the sidebar keeps its full width.
+    expect((await sidebar.boundingBox())?.width).toBeGreaterThan(220)
+    await expect(sidebar.getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByRole('banner')).toContainText('工作台/设置')
   })
 
   test('on a narrow screen the navigation is a drawer that keeps focus and gives it back', async ({ page }) => {

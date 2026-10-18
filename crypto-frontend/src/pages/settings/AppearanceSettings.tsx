@@ -1,3 +1,7 @@
+import { CircleHalfIcon } from '@phosphor-icons/react/dist/csr/CircleHalf'
+import { MoonStarsIcon } from '@phosphor-icons/react/dist/csr/MoonStars'
+import { SunIcon } from '@phosphor-icons/react/dist/csr/Sun'
+
 import { useAppearance, type AppearanceController, type Direction, type ThemePreference } from '@/shared/lib/appearance'
 import { OptionGroup } from '@/shared/ui'
 
@@ -10,11 +14,16 @@ const DIRECTIONS: readonly { value: Direction; label: string; description: strin
 /** Theme and the colour convention for rising and falling prices, applied at once to every open tab. */
 export function AppearanceSettings({ controller }: { controller: AppearanceController }): React.JSX.Element {
   const { appearance, theme, persisted } = useAppearance(controller)
-  const themes: readonly { value: ThemePreference; label: string; description: string }[] = [
-    { value: 'system', label: '跟随系统', description: `当前为${theme === 'dark' ? '深色' : '浅色'}` },
-    { value: 'light', label: '浅色', description: '白昼台面' },
-    { value: 'dark', label: '深色', description: '夜间仪表' },
-  ]
+  const themes = [
+    {
+      value: 'system',
+      label: '跟随系统',
+      description: `当前为${theme === 'dark' ? '深色' : '浅色'}`,
+      icon: <CircleHalfIcon size={28} weight="duotone" />,
+    },
+    { value: 'light', label: '浅色', description: '白昼台面', icon: <SunIcon size={28} weight="duotone" /> },
+    { value: 'dark', label: '深色', description: '夜间仪表', icon: <MoonStarsIcon size={28} weight="duotone" /> },
+  ] satisfies readonly { value: ThemePreference; label: string; description: string; icon: React.JSX.Element }[]
 
   return (
     <div className="flex flex-col gap-6 rounded-panel border border-rule bg-ink-1 p-5">

@@ -135,15 +135,13 @@ describe('workspace shell', () => {
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main-content')
   })
 
-  it('pins the rail open with a toggle that reports its state', async () => {
-    const user = userEvent.setup()
+  it('names the product and keeps the signed-in user in the sidebar', async () => {
     serveAuth()
     await renderRoute({ history: ['/settings'] })
 
-    const pin = await screen.findByRole('button', { name: '固定导航' })
-    expect(pin).toHaveAttribute('aria-pressed', 'false')
-    await user.click(pin)
-    expect(pin).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('link', { name: /CryptoGuard/ })).toHaveAttribute('href', '/')
+    const card = await screen.findByRole('button', { name: '账户：值守分析员' })
+    expect(card).toHaveTextContent('analyst · 用户')
   })
 
   it('shows who is signed in in the account menu and opens their settings from it', async () => {

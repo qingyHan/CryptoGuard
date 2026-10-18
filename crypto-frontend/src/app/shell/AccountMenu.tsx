@@ -22,10 +22,10 @@ export function AccountMenu({ profile, onOpenSettings, onSignOut }: AccountMenuP
   const user = profile.data
   return (
     <Menu>
-      <MenuTrigger>
+      <MenuTrigger look="card">
         <AccountTriggerContent profile={profile} />
       </MenuTrigger>
-      <MenuContent align="end">
+      <MenuContent align="start" side="top">
         <MenuHeader>
           {user === undefined ? (
             <p className="text-sm text-text-2">{profile.isError ? '无法确认当前身份。' : '正在确认身份…'}</p>

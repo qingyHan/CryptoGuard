@@ -11,7 +11,7 @@ import { Dialog, IconButton, Kbd, preloadDialogs } from '@/shared/ui'
 
 import { AccountSummary } from './AccountSummary'
 import { NAVIGATION, navigationFor, type NavigationEntry } from './navigation'
-import { NavigationLinks, NavigationRail } from './NavigationRail'
+import { BrandBlock, NavigationLinks, Sidebar } from './Sidebar'
 
 // The account menu and the command palette are separate chunks: the page renders first, and the
 // overlays (Base UI, cmdk) follow. The account menu loads straight away behind a look-alike summary;
@@ -28,14 +28,13 @@ export interface WorkspaceShellProps {
 }
 
 /**
- * The frame around every signed-in workspace: the navigation rail, the top bar with the command
- * palette and the account menu, and the page itself in `main`.
+ * The frame around every signed-in workspace: the named sidebar with the account card, the top bar
+ * with the breadcrumb and the command palette, and the page itself in `main`.
  */
 export function WorkspaceShell({ platform, children }: WorkspaceShellProps): React.JSX.Element {
   const navigate = useNavigate()
   const profile = useQuery(sessionQueries.me(platform))
   const title = useMatches({ select: (matches) => matches.at(-1)?.staticData.title })
-  const [pinned, setPinned] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteRequested, setPaletteRequested] = useState(false)
@@ -88,6 +87,22 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
     setSignOutOpen(true)
   }
 
+  const account = (
+    <Suspense fallback={<AccountSummary profile={profile} />}>
+      <AccountMenu
+        profile={profile}
+        onOpenSettings={() => {
+          setDrawerOpen(false)
+          void navigate({ to: '/settings' })
+        }}
+        onSignOut={() => {
+          setDrawerOpen(false)
+          setSignOutOpen(true)
+        }}
+      />
+    </Suspense>
+  )
+
   return (
     <>
       <a
@@ -96,10 +111,10 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
       >
         跳到主要内容
       </a>
-      <div className="flex min-h-dvh">
-        <NavigationRail navigation={navigation} pinned={pinned} onPinnedChange={setPinned} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-rule bg-ink-0 px-3 md:px-5">
+      <div className="grid min-h-dvh md:grid-cols-[236px_minmax(0,1fr)]">
+        <Sidebar navigation={navigation} account={account} />
+        <div className="flex min-w-0 flex-col">
+          <header className="sticky top-0 z-20 flex h-15 shrink-0 items-center gap-3.5 border-b border-rule bg-ink-0/90 px-4 backdrop-blur-md md:px-[22px]">
             <IconButton
               label="打开导航"
               className="md:hidden"
@@ -109,34 +124,29 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
             >
               <ListIcon size={20} aria-hidden="true" />
             </IconButton>
-            {title !== undefined && <p className="truncate text-sm text-text-2">{title}</p>}
-            <div className="ml-auto flex items-center gap-2">
-              <button
-                type="button"
-                aria-keyshortcuts="Control+K Meta+K"
-                onClick={openPalette}
-                className="flex h-8 items-center gap-2 rounded-control border border-rule bg-ink-1 pr-1.5 pl-2.5 text-sm text-text-3 transition-colors duration-150 ease-out hover:border-rule-strong hover:text-text-2"
-              >
-                <MagnifyingGlassIcon size={16} aria-hidden="true" />
-                {/* Read by screen readers at every width; shown from lg up. */}
-                <span className="sr-only lg:not-sr-only lg:w-40 lg:text-left">搜索页面与操作</span>
-                <span className="hidden items-center gap-0.5 sm:flex" aria-hidden="true">
-                  <Kbd>Ctrl</Kbd>
-                  <Kbd>K</Kbd>
-                </span>
-              </button>
-              <Suspense fallback={<AccountSummary profile={profile} />}>
-                <AccountMenu
-                  profile={profile}
-                  onOpenSettings={() => {
-                    void navigate({ to: '/settings' })
-                  }}
-                  onSignOut={() => {
-                    setSignOutOpen(true)
-                  }}
-                />
-              </Suspense>
-            </div>
+            <p className="flex min-w-0 items-center gap-2 text-sm whitespace-nowrap text-text-3">
+              工作台
+              {title !== undefined && (
+                <>
+                  <span aria-hidden="true">/</span>
+                  <span className="truncate font-medium text-text-1">{title}</span>
+                </>
+              )}
+            </p>
+            <button
+              type="button"
+              aria-keyshortcuts="Control+K Meta+K"
+              onClick={openPalette}
+              className="ml-auto flex h-[34px] items-center gap-2 rounded-control border border-rule bg-ink-1 pr-2 pl-3 text-sm whitespace-nowrap text-text-3 transition-colors duration-150 ease-out hover:border-rule-strong hover:text-text-2 lg:min-w-60"
+            >
+              <MagnifyingGlassIcon size={16} aria-hidden="true" />
+              {/* Read by screen readers at every width; shown from lg up. */}
+              <span className="sr-only lg:not-sr-only">搜索页面与操作</span>
+              <span className="ml-auto hidden items-center gap-0.5 sm:flex" aria-hidden="true">
+                <Kbd>Ctrl</Kbd>
+                <Kbd>K</Kbd>
+              </span>
+            </button>
           </header>
           <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
             {children}
@@ -145,15 +155,16 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
       </div>
 
       <Dialog open={drawerOpen} onOpenChange={setDrawerOpen} title="导航" hideTitle placement="left" width="rail">
+        <BrandBlock />
         <nav aria-label="主导航" className="flex min-h-0 flex-1 flex-col">
           <NavigationLinks
             navigation={navigation}
-            inRail={false}
             onNavigate={() => {
               setDrawerOpen(false)
             }}
           />
         </nav>
+        <div className="p-2.5">{account}</div>
       </Dialog>
       {paletteRequested && (
         <Suspense fallback={null}>

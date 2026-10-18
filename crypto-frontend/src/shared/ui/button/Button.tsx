@@ -15,6 +15,8 @@ const buttonVariants = cva(
       size: {
         sm: 'h-7 px-2.5 text-xs',
         md: 'h-9 px-4 text-sm',
+        /** The one main action of a form, such as signing in. */
+        lg: 'h-10 px-5 text-base',
       },
     },
     defaultVariants: { variant: 'secondary', size: 'md' },

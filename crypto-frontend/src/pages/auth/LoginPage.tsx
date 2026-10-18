@@ -78,22 +78,22 @@ export function LoginPage({ platform, redirect, reason }: LoginPageProps): React
   const failure = login.error instanceof LoginFailure ? loginFailureMessage(login.error) : undefined
 
   return (
-    <div className="lg:grid lg:min-h-dvh lg:grid-cols-[minmax(0,7fr)_minmax(28rem,5fr)]">
+    <div className="lg:grid lg:min-h-dvh lg:grid-cols-[minmax(0,7fr)_minmax(25rem,5fr)]">
       <Suspense fallback={<div aria-hidden="true" className="hidden border-r border-rule bg-ink-0 lg:block" />}>
         <LoginShowcase />
       </Suspense>
 
       <main className="flex min-h-dvh flex-col items-center bg-ink-1 px-4 py-12 sm:justify-center sm:px-10 lg:min-h-0">
-        <div className="flex w-full max-w-sm flex-col gap-8">
+        <div className="flex w-full max-w-[380px] flex-col gap-[22px]">
           <div className="flex items-center gap-3 lg:hidden">
             <BrandMark />
             <div>
               <p className="text-md font-semibold text-text-1">CryptoGuard</p>
-              <p className="text-xs text-text-2">多源加密行情的风控与研判终端</p>
+              <p className="text-xs text-text-3">多源行情风控终端</p>
             </div>
           </div>
           <div className="flex flex-col gap-1.5">
-            <h1 className="text-xl font-semibold text-text-1">登录</h1>
+            <h1 className="text-xl font-semibold tracking-tight text-text-1">登录</h1>
             <p className="text-text-2">使用你的工作账号进入值守终端。</p>
           </div>
           {notice !== undefined && (
@@ -135,7 +135,7 @@ export function LoginPage({ platform, redirect, reason }: LoginPageProps): React
                 {failure}
               </p>
             )}
-            <Button type="submit" variant="primary" disabled={login.isPending} className="mt-2 w-full">
+            <Button type="submit" variant="primary" size="lg" disabled={login.isPending} className="mt-1 w-full">
               {login.isPending ? '正在登录…' : '登录'}
             </Button>
           </form>
