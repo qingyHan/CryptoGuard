@@ -83,13 +83,13 @@
       }
     },
     {
-      "files": ["src/shared/lib/session/**/*.ts"],
+      "files": ["src/shared/lib/session/**/*.ts", "tests/app/shared/lib/session/**/*.ts"],
       "rules": {
         "unicorn/require-post-message-target-origin": "off"
       }
     },
     {
-      "files": ["e2e/**/*.ts"],
+      "files": ["tests/e2e/**/*.ts"],
       "rules": {
         "eslint/no-empty-pattern": "off",
         "react-hooks/rules-of-hooks": "off"

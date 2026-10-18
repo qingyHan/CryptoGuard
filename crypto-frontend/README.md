@@ -38,11 +38,14 @@ src/
   pages/     页面组合
   domains/   业务领域：api（端点、DTO 校验、映射）· model（纯函数规则）· realtime · ui
   shared/    设计系统、图表、基础库、样式令牌
-  testing/   仅测试使用：Vitest 初始化、MSW、真实路由渲染
 scripts/     门禁与构建脚本（node 直接运行 TypeScript，只允许可擦除语法）
+tests/       全部测试，与生产代码分开（src/ 与 scripts/ 不得引用）
+  app/       Vitest（jsdom）：单元、组件与路由集成测试，目录镜像 src/
+  scripts/   Vitest（node）：门禁脚本的测试，目录镜像 scripts/
+  e2e/       Playwright 用例；test 一律从 tests/e2e/fixtures.ts 导入（其自动 fixture 守卫运行结果）
+  support/   测试支撑（以 @test/ 引用）：Vitest 初始化、MSW、后端样本、真实路由渲染
 contracts/   基线端点清单（由 Vue 基线 b45fea30 提取）与新增端点登记
 design/      配色唯一来源 palette.json（tokens.css 必须与之一致）
-e2e/         Playwright 用例；用例的 test 一律从 e2e/fixtures.ts 导入（其自动 fixture 守卫运行结果）
 ```
 
 模块边界由 `.dependency-cruiser.cjs` 强制；红线规则见 `scripts/checks/red-line-rules.ts`（逐行规则）与 `scripts/checks/ast-red-line-rules.ts`（基于 SWC 语法树与词法作用域：`el['innerHTML']`、`Reflect.set(…)`、`'webdriver' in navigator`、`globalThis.fetch`、同名参数遮蔽、`declare const`、全局对象别名都会命中；注释不算代码。承诺范围见 `docs/frontend-rebuild/05-工程规范.md` 开头）。测试改写运行结果由 `scripts/checks/test-tampering.ts` 静态检查，并由 `scripts/lib/result-guards.ts` 在运行时兜底（失败的用例不能再被标为通过；setup 之后改动断言 matcher 或相等性比较器的用例会失败）；注释只写代码的作用与理由，不写审查、批次、门禁或决策编号（`no-process-markers`）。代码里不能关闭检查：`eslint-/oxlint-disable`、`v8/istanbul ignore` 注释与子目录 lint 配置都被拒绝，Oxlint 以 `--disable-nested-config` 运行。

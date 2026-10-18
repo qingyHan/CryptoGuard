@@ -6,7 +6,7 @@ import { AST_RED_LINE_RULES, STRUCTURAL_DESCRIPTIONS, findAstViolations } from '
 import { RED_LINE_RULES, findViolations, type Violation } from './red-line-rules.ts'
 import { TEST_TAMPERING, findTestTamperingViolations } from './test-tampering.ts'
 
-const SCANNED_DIRECTORIES = ['src', 'scripts', 'e2e', 'public']
+const SCANNED_DIRECTORIES = ['src', 'scripts', 'tests', 'public']
 const EXTENSIONS = ['.ts', '.tsx', '.css', '.js', '.jsx', '.mjs', '.cjs', '.html', '.svg']
 // Project-root files: index.html and tool configuration.
 const ROOT_FILES = readdirSync(PROJECT_ROOT).filter((name) => EXTENSIONS.some((extension) => name.endsWith(extension)))
@@ -14,9 +14,9 @@ const ROOT_FILES = readdirSync(PROJECT_ROOT).filter((name) => EXTENSIONS.some((e
 // pattern they do not contain in a comment, applies to them.
 const SELF = new Set([
   'scripts/checks/red-line-rules.ts',
-  'scripts/checks/red-line-rules.test.ts',
+  'tests/scripts/checks/red-line-rules.test.ts',
   'scripts/checks/ast-red-line-rules.ts',
-  'scripts/checks/ast-red-line-rules.test.ts',
+  'tests/scripts/checks/ast-red-line-rules.test.ts',
 ])
 
 const files = [...ROOT_FILES, ...SCANNED_DIRECTORIES.flatMap((directory) => listFiles(directory, EXTENSIONS))].filter(
@@ -45,7 +45,7 @@ const strayIgnoreFiles: Violation[] = listFilesWhere('.', (name) => IGNORE_FILE.
 
 // Every source file must be visible to Git, and therefore to the linters. This also catches an ignore
 // rule inherited from the repository root, whose `build/` and `.*/` patterns would hide scripts/build/ and .husky/.
-const SOURCE_ROOTS = ['src', 'scripts', 'e2e', 'public', 'design', 'contracts', '.husky']
+const SOURCE_ROOTS = ['src', 'scripts', 'tests', 'public', 'design', 'contracts', '.husky']
 let ignoredSources: Violation[]
 try {
   // Untracked files that are ignored, and tracked files that an ignore rule matches all the same:

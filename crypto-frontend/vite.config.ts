@@ -21,7 +21,10 @@ export default defineConfig({
     tailwindcss(),
   ],
   resolve: {
-    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    alias: {
+      '@test': fileURLToPath(new URL('./tests/support', import.meta.url)),
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
   },
   server: {
     port: 5173,
@@ -48,10 +51,10 @@ export default defineConfig({
         test: {
           name: 'app',
           environment: 'jsdom',
-          include: ['src/**/*.test.{ts,tsx}'],
+          include: ['tests/app/**/*.test.{ts,tsx}', 'tests/support/**/*.test.{ts,tsx}'],
           setupFiles: [
             './scripts/lib/vitest-guards.ts',
-            './src/testing/setup.ts',
+            './tests/support/setup.ts',
             './scripts/lib/vitest-matchers-guard.ts',
           ],
         },
@@ -62,14 +65,14 @@ export default defineConfig({
           name: 'scripts',
           environment: 'node',
           setupFiles: ['./scripts/lib/vitest-guards.ts', './scripts/lib/vitest-matchers-guard.ts'],
-          include: ['scripts/**/*.test.ts'],
+          include: ['tests/scripts/**/*.test.ts'],
         },
       },
     ],
     coverage: {
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}', 'scripts/**/*.ts'],
-      exclude: ['**/*.test.{ts,tsx}', 'src/app/route-tree.gen.ts', 'src/testing/**'],
+      exclude: ['src/app/route-tree.gen.ts'],
       reporter: ['text-summary', 'json-summary'],
       // docs/frontend-rebuild/05-工程规范.md §6.3: business rules are held to the highest bar.
       thresholds: {

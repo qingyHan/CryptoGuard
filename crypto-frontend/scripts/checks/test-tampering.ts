@@ -2,7 +2,7 @@
  * A test that rewrites the runner's record of its own result, or the matcher that judges it, turns a
  * failing assertion into a pass while every gate stays green. This rule follows, through the syntax
  * tree, the two objects that carry that record — Vitest's test context and Playwright's testInfo — and
- * `expect`, wherever a file that imports the runner (or any file under e2e/) uses them.
+ * `expect`, wherever a file that imports the runner (or any file under tests/e2e/) uses them.
  *
  * A context or testInfo binding is a parameter of a test, hook or fixture callback (by its position for
  * that API), the result of `test.info()`, or a parameter typed `TestContext` / `TestInfo`. Such a
@@ -14,9 +14,9 @@
  *  - the context's `task`, `onTestFailed`, `onTestFinished` (and a suite's `tasks`, `file`, `suite`)
  *    are never read, and the same hooks and runner internals are never imported, statically or by
  *    `import()` / `vi.importActual`;
- *  - `expect` is only called or read by name: never aliased or passed on, and outside src/testing no
+ *  - `expect` is only called or read by name: never aliased or passed on, and outside tests/support no
  *    `expect.extend`, `setState`, `addEqualityTesters` or `addSnapshotSerializer`, and no `chai`.
- * Playwright (files under e2e/ or that import `@playwright/test`):
+ * Playwright (files under tests/e2e/ or that import `@playwright/test`):
  *  - nothing is written to testInfo (assignment, update, `delete`, or `Object.assign` / `Reflect.set`
  *    and the other reflective writers with testInfo as the target), and its `errors` / `error` are only
  *    read, compared or asserted on, never aliased or changed in place;
@@ -38,7 +38,7 @@ import type { Violation } from './red-line-rules.ts'
 export const TEST_TAMPERING = {
   id: 'no-test-result-tampering',
   description:
-    'Tests do not touch the runner’s record of a test (Vitest’s task, Playwright’s testInfo) and do not redefine or alias expect: each can turn a failing assertion into a pass. Custom matchers live in src/testing and are reviewed.',
+    'Tests do not touch the runner’s record of a test (Vitest’s task, Playwright’s testInfo) and do not redefine or alias expect: each can turn a failing assertion into a pass. Custom matchers live in tests/support and are reviewed.',
 } as const
 
 const VITEST_ROOTS = new Set(['it', 'test', 'bench', 'beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'aroundEach'])
@@ -90,7 +90,7 @@ const READS_ONLY = new Set(['JSON.stringify', 'String'])
 const isOwnModule = (source: string): boolean => /^(\.{1,2}\/|@\/)/.test(source)
 /** The guard's own self-test must write to the flag it freezes, to prove that the write throws. */
 const SANCTIONED_TEST = {
-  path: 'scripts/checks/test-setup-wiring.test.ts',
+  path: 'tests/scripts/checks/test-setup-wiring.test.ts',
   title: 'makes a runtime write to the flag throw',
 }
 
@@ -142,10 +142,10 @@ export function findTestTamperingViolations(path: string, content: string): Viol
     /^(ImportDeclaration|ExportNamedDeclaration|ExportAllDeclaration)$/.test(nodeType(statement) ?? ''),
   )
   const sources = moduleStatements.map(sourceOf)
-  const vitest = sources.some(isRunnerModule) || (/\.test\.tsx?$/.test(path) && !path.startsWith('e2e/'))
-  const playwright = sources.includes('@playwright/test') || path.startsWith('e2e/')
+  const vitest = sources.some(isRunnerModule) || (/\.test\.tsx?$/.test(path) && !path.startsWith('tests/e2e/'))
+  const playwright = sources.includes('@playwright/test') || path.startsWith('tests/e2e/')
   if (!vitest && !playwright) return []
-  const testSupport = path.startsWith('src/testing/')
+  const testSupport = path.startsWith('tests/support/')
 
   const lines = content.split('\n')
   const exempt = new Set<number>()

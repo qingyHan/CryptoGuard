@@ -15,7 +15,7 @@
     "lint": "oxlint --type-aware --deny-warnings --disable-nested-config --report-unused-disable-directives-severity=error",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check:boundaries": "depcruise src --config .dependency-cruiser.cjs",
+    "check:boundaries": "depcruise src tests --config .dependency-cruiser.cjs",
     "check:unused": "knip --include-entry-exports",
     "check:red-lines": "node scripts/checks/red-lines.ts",
     "check:palette": "node scripts/checks/check-palette.ts",

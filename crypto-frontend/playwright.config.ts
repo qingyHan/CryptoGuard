@@ -5,7 +5,7 @@ const PORT = 4173
 const executablePath = process.env['PLAYWRIGHT_CHROMIUM_EXECUTABLE']
 
 export default defineConfig({
-  testDir: './e2e',
+  testDir: './tests/e2e',
   // Only *.spec.ts runs; check:e2e-assertions fails on tests declared in any other e2e file.
   testMatch: '**/*.spec.ts',
   fullyParallel: true,

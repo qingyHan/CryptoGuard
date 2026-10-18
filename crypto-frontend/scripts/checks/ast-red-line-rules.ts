@@ -1,5 +1,5 @@
 /**
- * Syntax-level red lines for production TypeScript (src/, excluding tests and src/testing).
+ * Syntax-level red lines for production TypeScript (everything under src/; tests live under tests/).
  *
  * The line-based rules in red-line-rules.ts match how code is usually written. These rules match what
  * the code refers to, through SWC's syntax tree and lexical scopes (ast-scope.ts):
@@ -36,12 +36,7 @@ import type { RedLineRule, Violation } from './red-line-rules.ts'
 
 type Applies = RedLineRule['appliesTo']
 
-const isProductionScript: Applies = (path) =>
-  path.startsWith('src/') &&
-  /\.tsx?$/.test(path) &&
-  !path.endsWith('.d.ts') &&
-  !/\.test\.tsx?$/.test(path) &&
-  !path.startsWith('src/testing/')
+const isProductionScript: Applies = (path) => path.startsWith('src/') && /\.tsx?$/.test(path) && !path.endsWith('.d.ts')
 const outside =
   (...prefixes: string[]): Applies =>
   (path) =>

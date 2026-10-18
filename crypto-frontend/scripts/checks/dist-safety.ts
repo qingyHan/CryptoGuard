@@ -33,9 +33,7 @@ const problems = files.flatMap((path) => {
 // class names they quote (text-warning, [color:crimson], …) would ship as real CSS.
 // Whole candidates, the way Tailwind reads them (class-candidates.ts), so `.text-warning` is not
 // excused by the `text-warning-fg` in some class string.
-const shippedSources = [...listFiles('src', ['.ts', '.tsx', '.css']), 'index.html'].filter(
-  (path) => !/\.test\.tsx?$/.test(path) && !path.startsWith('src/testing/'),
-)
+const shippedSources = [...listFiles('src', ['.ts', '.tsx', '.css']), 'index.html']
 const shippedTokens = new Set<string>()
 for (const path of shippedSources) {
   const candidates = (path.endsWith('.css') ? styleCandidates : scriptCandidates)(readProjectFile(path))

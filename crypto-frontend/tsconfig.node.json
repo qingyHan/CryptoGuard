@@ -12,8 +12,9 @@
     "playwright.config.ts",
     "knip.config.ts",
     "scripts",
-    "e2e",
+    "tests/scripts",
+    "tests/e2e",
     // The backend samples are shared by the component tests and the end-to-end tests.
-    "src/testing/fixtures/samples.ts"
+    "tests/support/fixtures/samples.ts"
   ]
 }

@@ -40,16 +40,15 @@ export interface Violation {
   text: string
 }
 
-const isTest = (path: string): boolean => /\.test\.tsx?$/.test(path) || path.startsWith('e2e/')
+const isTest = (path: string): boolean => /\.test\.tsx?$/.test(path) || path.startsWith('tests/e2e/')
 const isSource = (path: string): boolean => path.startsWith('src/')
-const isTestSupport = (path: string): boolean => path.startsWith('src/testing/')
-const isProductionSource = (path: string): boolean => isSource(path) && !isTest(path) && !isTestSupport(path)
+// Tests and their support code live under tests/, so everything under src/ ships.
 const isTokenFile = (path: string): boolean => path === 'src/shared/styles/tokens.css'
-const isShippedToBrowser = (path: string): boolean => isProductionSource(path) || path === 'index.html'
+const isShippedToBrowser = (path: string): boolean => isSource(path) || path === 'index.html'
 const isOwnCode = (path: string): boolean =>
   isSource(path) ||
   path.startsWith('scripts/') ||
-  path.startsWith('e2e/') ||
+  path.startsWith('tests/') ||
   path === 'index.html' ||
   !path.includes('/')
 
@@ -252,13 +251,13 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
   {
     id: 'no-type-escape-hatch',
     description: '`as unknown as`, @ts-ignore, @ts-expect-error and @ts-nocheck escape the type system.',
-    appliesTo: (path) => isProductionSource(path) || path.startsWith('scripts/'),
+    appliesTo: (path) => isSource(path) || path.startsWith('scripts/'),
     pattern: /as unknown as|@ts-(ignore|expect-error|nocheck)/,
   },
   {
     id: 'no-test-awareness',
     description: 'Production code must not detect or adapt to a test or automation environment.',
-    appliesTo: isProductionSource,
+    appliesTo: isSource,
     // Globals, environment flags and probes are matched on the syntax tree (ast-red-line-rules.ts);
     // these are the spellings it does not model.
     pattern: /\.mock\b|__TEST__|import\.meta\.vitest/,
@@ -267,13 +266,13 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
   {
     id: 'env-through-config-module',
     description: 'import.meta.env is read only in src/shared/lib/env, which exposes typed values.',
-    appliesTo: (path) => isProductionSource(path) && !path.startsWith('src/shared/lib/env/'),
+    appliesTo: (path) => isSource(path) && !path.startsWith('src/shared/lib/env/'),
     pattern: /import\.meta\.env/,
   },
   {
     id: 'no-direct-web-storage',
     description: 'Browser storage and cookies are only touched by src/shared/lib/storage.',
-    appliesTo: (path) => isProductionSource(path) && !path.startsWith('src/shared/lib/storage/'),
+    appliesTo: (path) => isSource(path) && !path.startsWith('src/shared/lib/storage/'),
     pattern: /\b(localStorage|sessionStorage|indexedDB|cookieStore)\b|document\.cookie/,
     ignoreComments: true,
   },
@@ -287,9 +286,7 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
     id: 'network-through-transport',
     description: 'Only shared/lib/http and shared/lib/realtime open network connections.',
     appliesTo: (path) =>
-      isProductionSource(path) &&
-      !path.startsWith('src/shared/lib/http/') &&
-      !path.startsWith('src/shared/lib/realtime/'),
+      isSource(path) && !path.startsWith('src/shared/lib/http/') && !path.startsWith('src/shared/lib/realtime/'),
     pattern: /\bfetch\(|XMLHttpRequest|new WebSocket\(|new EventSource\(|navigator\.sendBeacon|['"`]\/api\//,
     ignoreComments: true,
   },
@@ -297,7 +294,7 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
     id: 'endpoints-declared-in-one-place',
     description: 'endpoint(...) declarations live only in src/domains/<domain>/api/endpoints.ts.',
     appliesTo: (path) =>
-      isProductionSource(path) &&
+      isSource(path) &&
       !/^src\/domains\/[^/]+\/api\/endpoints\.ts$/.test(path) &&
       !path.startsWith('src/shared/lib/http/'),
     pattern: /\bendpoint\(/,
@@ -352,7 +349,7 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
     appliesTo: isOwnCode,
     // The fixture of the skipped-test check must spell Vitest's 'todo' status; only those lines are exempt.
     exemptLines: (path, content) =>
-      path === 'scripts/checks/test-results.test.ts'
+      path === 'tests/scripts/checks/test-results.test.ts'
         ? new Set(content.split('\n').flatMap((line, index) => (/'todo'|\(todo\)/.test(line) ? [index + 1] : [])))
         : new Set<number>(),
     pattern: /\b(TODO|FIXME|XXX|HACK)\b|lorem ipsum/i,
@@ -366,7 +363,7 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
     ignoreComments: true,
     // The guard's own self-test must try the forbidden write to prove that it throws.
     exemptLines: (path, content) =>
-      path === 'scripts/checks/test-setup-wiring.test.ts'
+      path === 'tests/scripts/checks/test-setup-wiring.test.ts'
         ? new Set(
             content
               .split('\n')
@@ -394,7 +391,7 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
     id: 'semantic-lines-use-fg',
     description:
       'Text, lines, outlines and rings in a semantic colour use its -fg tier; the graphic tier is for filled areas, and too faint for thin marks in the light theme (04 §2.3).',
-    appliesTo: isProductionSource, // a test may assert that a class is absent
+    appliesTo: isSource, // a test may assert that a class is absent
     pattern: new RegExp(
       `\\b(text|stroke|outline|ring|ring-offset|border(?:-[trblxyse])?|divide|decoration|accent|placeholder)-(${SEMANTIC})\\b(?!-fg)`,
     ),

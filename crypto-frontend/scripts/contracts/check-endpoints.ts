@@ -26,11 +26,7 @@ const additions = readJson(
 const DECLARATION_FILE = /^src\/domains\/[^/]+\/api\/endpoints\.ts$/
 // The HTTP module defines `endpoint` itself and is not a place to declare endpoints.
 const productionModules = listFiles('src', ['.ts', '.tsx']).filter(
-  (path) =>
-    !/\.test\.tsx?$/.test(path) &&
-    !path.startsWith('src/testing/') &&
-    !path.startsWith('src/shared/lib/http/') &&
-    path !== 'src/app/route-tree.gen.ts',
+  (path) => !path.startsWith('src/shared/lib/http/') && path !== 'src/app/route-tree.gen.ts',
 )
 const scans = productionModules.map((path) => scanDeclaredEndpoints(path, readProjectFile(path)))
 const declared = scans.flatMap((scan) => scan.endpoints).filter((endpoint) => DECLARATION_FILE.test(endpoint.source))

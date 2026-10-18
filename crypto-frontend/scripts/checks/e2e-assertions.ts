@@ -35,7 +35,7 @@ export interface ImportProblem {
 }
 
 const PLAYWRIGHT = '@playwright/test'
-/** The auto fixture in e2e/fixtures.ts that guards each test's result. */
+/** The auto fixture in tests/e2e/fixtures.ts that guards each test's result. */
 const RESULT_GUARD = 'resultGuard'
 const TEST_API = new Set(['test', 'expect'])
 const isTestApiSource = (source: unknown): boolean =>
@@ -327,7 +327,7 @@ export function findTestsWithoutAssertions(source: string): MissingAssertion[] {
 
 /**
  * Lines that import or re-export Playwright's own `test`, or override the result guard. Only
- * e2e/fixtures.ts may do either: every other module takes `test` from it, so every test carries the
+ * tests/e2e/fixtures.ts may do either: every other module takes `test` from it, so every test carries the
  * auto fixture that guards its result, and no extension replaces that fixture.
  */
 export function unguardedTestProblems(source: string, path = 'source.ts'): number[] {

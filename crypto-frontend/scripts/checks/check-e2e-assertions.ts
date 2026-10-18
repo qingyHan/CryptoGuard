@@ -9,8 +9,8 @@ import {
 
 // playwright.config.ts runs only *.spec.ts (testMatch); a test anywhere else would silently not run.
 const SPEC = /\.spec\.ts$/
-const GUARDED_TEST = 'e2e/fixtures.ts'
-const files = listFiles('e2e', ['.ts'])
+const GUARDED_TEST = 'tests/e2e/fixtures.ts'
+const files = listFiles('tests/e2e', ['.ts'])
 const specs = files.filter((file) => SPEC.test(file))
 const problems = [
   ...specs.flatMap((file) => {
@@ -31,7 +31,7 @@ const problems = [
       findFixtureProblems(readProjectFile(file)).map(({ line, problem }) => `${file}:${line}  ${problem}`),
     ),
   // Any module of the project could hand out an unguarded test, so all of them are read.
-  ...['e2e', 'src', 'scripts']
+  ...['tests', 'src', 'scripts']
     .flatMap((directory) => listFiles(directory, ['.ts', '.tsx']))
     .filter((file) => file !== GUARDED_TEST)
     .flatMap((file) =>

@@ -11,7 +11,7 @@
  * plugin) and any equality tester added is reported before and after every test.
  *
  * Vitest: installed from scripts/lib/vitest-guards.ts and scripts/lib/vitest-matchers-guard.ts.
- * Playwright: installed by the auto fixture in e2e/fixtures.ts, which every spec imports `test` from.
+ * Playwright: installed by the auto fixture in tests/e2e/fixtures.ts, which every spec imports `test` from.
  */
 
 /** The part of a Vitest test task the guard needs. */

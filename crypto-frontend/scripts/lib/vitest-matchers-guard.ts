@@ -1,6 +1,6 @@
 /**
  * Last setup file of every Vitest project. The matchers that judge a test are fixed once the shared
- * setup (src/testing/setup.ts, which adds jest-dom's matchers) has run: a test file that redefines
+ * setup (tests/support/setup.ts, which adds jest-dom's matchers) has run: a test file that redefines
  * `toBe` (`expect.extend`, chai's `overwriteMethod`, a chai plugin) or adds an equality tester that
  * calls everything equal would turn a failing assertion into a pass. So, once setup has run, the
  * matchers are locked (read-only and not redefinable) and the tester list is frozen, which makes any

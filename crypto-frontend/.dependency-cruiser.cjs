@@ -1,9 +1,8 @@
 /**
  * Module boundaries — docs/frontend-rebuild/02-前端架构设计.md §1.1.
  * Dependencies only point downwards: app → routes → pages → domains → shared.
- * src/testing is test support: it may import anything, and only tests may import it.
+ * Tests live under tests/ and may import anything; nothing under src/ or scripts/ may import them.
  */
-const TEST_FILE = '\\.test\\.tsx?$'
 const INDEX = 'index\\.tsx?$'
 
 /** @type {import('dependency-cruiser').IConfiguration} */
@@ -20,7 +19,7 @@ module.exports = {
       name: 'shared-is-business-agnostic',
       severity: 'error',
       from: { path: '^src/shared/' },
-      to: { path: '^src/(domains|pages|routes|app|testing)/' },
+      to: { path: '^src/(domains|pages|routes|app)/' },
     },
     {
       name: 'domains-do-not-reach-up',
@@ -60,7 +59,7 @@ module.exports = {
       severity: 'error',
       comment:
         'DTO shapes (api/dto*) are imported only by api/ itself. Re-exporting them from index.ts or api/queries.ts is a red-line violation.',
-      from: { path: '^src/', pathNot: ['^src/domains/[^/]+/api/', '^src/testing/', TEST_FILE] },
+      from: { path: '^src/', pathNot: ['^src/domains/[^/]+/api/'] },
       to: { path: '^src/domains/[^/]+/api/dto' },
     },
     {
@@ -68,7 +67,7 @@ module.exports = {
       severity: 'error',
       comment:
         'Outside api/, a domain (index.ts, ui, realtime) may reach only api/queries.ts. DTOs, endpoints and the HTTP client therefore cannot leak through index.ts, whatever the file is called.',
-      from: { path: '^src/domains/([^/]+)/(?!api/)', pathNot: [TEST_FILE] },
+      from: { path: '^src/domains/([^/]+)/(?!api/)' },
       to: { path: '^src/domains/$1/api/', pathNot: ['^src/domains/$1/api/queries\\.ts$'] },
     },
     {
@@ -83,13 +82,7 @@ module.exports = {
       comment: 'Only domain api/ modules (and the session bootstrap in app/platform.ts) talk to the HTTP client.',
       from: {
         path: '^src/',
-        pathNot: [
-          '^src/domains/[^/]+/api/',
-          '^src/shared/lib/http/',
-          '^src/app/platform\\.ts$',
-          '^src/testing/',
-          TEST_FILE,
-        ],
+        pathNot: ['^src/domains/[^/]+/api/', '^src/shared/lib/http/', '^src/app/platform\\.ts$'],
       },
       to: { path: '^src/shared/lib/http/' },
     },
@@ -133,16 +126,17 @@ module.exports = {
       to: { path: '^src/app/', pathNot: ['^src/app/router-context\\.ts$'] },
     },
     {
-      name: 'test-support-stays-in-tests',
+      name: 'production-does-not-import-tests',
       severity: 'error',
-      from: { path: '^src/', pathNot: [TEST_FILE, '^src/testing/'] },
-      to: { path: '^src/testing/' },
+      comment: 'Tests and their support code live under tests/; production code and gate scripts never depend on them.',
+      from: { path: '^(src|scripts)/' },
+      to: { path: '^tests/' },
     },
     {
       name: 'production-code-uses-runtime-dependencies',
       severity: 'error',
       comment: 'Code shipped to the browser may not depend on devDependencies.',
-      from: { path: '^src/', pathNot: [TEST_FILE, '^src/testing/'] },
+      from: { path: '^src/' },
       to: { dependencyTypes: ['npm-dev'], pathNot: ['node_modules/@types/'] },
     },
     {
@@ -154,7 +148,8 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
-    tsConfig: { fileName: 'tsconfig.app.json' },
+    // The test project resolves both aliases (@/ and @test/).
+    tsConfig: { fileName: 'tsconfig.test.json' },
     tsPreCompilationDeps: true,
     parser: 'swc',
     enhancedResolveOptions: {

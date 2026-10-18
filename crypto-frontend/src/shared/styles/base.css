@@ -5,8 +5,6 @@
 @import 'tailwindcss' source(none);
 @source '../../';
 @source '../../../index.html';
-@source not '../../**/*.test.{ts,tsx}';
-@source not '../../testing';
 @import './tokens.css';
 @import '@fontsource-variable/archivo/standard.css';
 
