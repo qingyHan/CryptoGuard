@@ -1,14 +1,15 @@
 /**
- * The workspaces the navigation rail and the command palette offer. One entry per route that exists:
+ * The workspaces the sidebar and the command palette offer. One entry per route that exists:
  * links are type-checked against the route tree, so a workspace appears here when its page ships.
  */
 import type { Icon } from '@phosphor-icons/react'
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
+import { SwatchesIcon } from '@phosphor-icons/react/dist/csr/Swatches'
 import type { LinkProps } from '@tanstack/react-router'
 
 import { hasAnyRole } from '@/domains/session'
 
-/** The four task groups of the rail, in the order a shift works through them (07 §1–4). */
+/** The four task groups of the sidebar, in the order a shift works through them (07 §1–4). */
 type NavigationGroupId = 'observe' | 'investigate' | 'verify' | 'operate'
 
 export interface NavigationEntry {
@@ -17,8 +18,11 @@ export interface NavigationEntry {
   /** Extra words the command palette matches, such as the English name and pinyin. */
   keywords: readonly string[]
   icon: Icon
-  /** `footer` entries sit at the bottom of the rail, apart from the task groups. */
-  group: NavigationGroupId | 'footer'
+  /**
+   * `footer` entries sit at the bottom of the sidebar, apart from the task groups; `palette` entries
+   * are reached only from the command palette (working pages such as the design walkthrough).
+   */
+  group: NavigationGroupId | 'footer' | 'palette'
   /** Roles of which the user needs one; absent means every signed-in user. */
   roles?: readonly string[]
 }
@@ -38,6 +42,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     icon: GearSixIcon,
     group: 'footer',
   },
+  {
+    to: '/design',
+    label: '设计走查',
+    keywords: ['design', 'sheji', '组件', '设计系统'],
+    icon: SwatchesIcon,
+    group: 'palette',
+  },
 ]
 
 interface NavigationGroup {
@@ -49,6 +60,8 @@ interface NavigationGroup {
 export interface Navigation {
   groups: NavigationGroup[]
   footer: NavigationEntry[]
+  /** Reached only from the command palette. */
+  paletteOnly: NavigationEntry[]
 }
 
 /**
@@ -64,5 +77,6 @@ export function navigationFor(entries: readonly NavigationEntry[], roles: readon
       entries: allowed.filter((entry) => entry.group === id),
     })).filter((group) => group.entries.length > 0),
     footer: allowed.filter((entry) => entry.group === 'footer'),
+    paletteOnly: allowed.filter((entry) => entry.group === 'palette'),
   }
 }

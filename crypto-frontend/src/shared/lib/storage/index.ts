@@ -5,6 +5,7 @@ export {
   saveAppearance,
   type AppliedAppearance,
   type Appearance,
+  type Density,
   type Direction,
   type ThemePreference,
 } from './appearance'

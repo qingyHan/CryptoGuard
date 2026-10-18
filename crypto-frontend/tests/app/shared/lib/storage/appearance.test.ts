@@ -21,31 +21,58 @@ describe('applyAppearance', () => {
   it('follows the system theme with the default colour convention when nothing is stored', () => {
     systemPrefers('light')
 
-    expect(applyAppearance()).toEqual({ appearance: { theme: 'system', direction: 'green-up' }, theme: 'light' })
+    expect(applyAppearance()).toEqual({
+      appearance: { theme: 'system', direction: 'green-up', density: 'comfortable' },
+      theme: 'light',
+    })
     expect(root).toHaveAttribute('data-theme', 'light')
     expect(root).not.toHaveAttribute('data-direction')
   })
 
   it('applies the stored theme and convention', () => {
-    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ theme: 'light', direction: 'red-up' }))
+    localStorage.setItem(
+      APPEARANCE_STORAGE_KEY,
+      JSON.stringify({ theme: 'light', direction: 'red-up', density: 'comfortable' }),
+    )
 
-    expect(applyAppearance()).toEqual({ appearance: { theme: 'light', direction: 'red-up' }, theme: 'light' })
+    expect(applyAppearance()).toEqual({
+      appearance: { theme: 'light', direction: 'red-up', density: 'comfortable' },
+      theme: 'light',
+    })
     expect(root).toHaveAttribute('data-theme', 'light')
     expect(root).toHaveAttribute('data-direction', 'red-up')
   })
 
   it('applies an explicit appearance without reading storage, and clears a previous convention', () => {
     root.setAttribute('data-direction', 'blue-orange')
-    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ theme: 'light', direction: 'red-up' }))
+    localStorage.setItem(
+      APPEARANCE_STORAGE_KEY,
+      JSON.stringify({ theme: 'light', direction: 'red-up', density: 'comfortable' }),
+    )
 
-    expect(applyAppearance({ theme: 'dark', direction: 'green-up' }).theme).toBe('dark')
+    expect(applyAppearance({ theme: 'dark', direction: 'green-up', density: 'comfortable' }).theme).toBe('dark')
     expect(root).toHaveAttribute('data-theme', 'dark')
     expect(root).not.toHaveAttribute('data-direction')
   })
 
+  it('marks the page compact when that density is stored, and clears the mark otherwise', () => {
+    localStorage.setItem(
+      APPEARANCE_STORAGE_KEY,
+      JSON.stringify({ theme: 'dark', direction: 'green-up', density: 'compact' }),
+    )
+    expect(applyAppearance().appearance.density).toBe('compact')
+    expect(root).toHaveAttribute('data-density', 'compact')
+
+    applyAppearance({ theme: 'dark', direction: 'green-up', density: 'comfortable' })
+    expect(root).not.toHaveAttribute('data-density')
+  })
+
   it('resolves the system theme when following it', () => {
     systemPrefers('dark')
-    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ theme: 'system', direction: 'blue-orange' }))
+    localStorage.setItem(
+      APPEARANCE_STORAGE_KEY,
+      JSON.stringify({ theme: 'system', direction: 'blue-orange', density: 'comfortable' }),
+    )
 
     expect(applyAppearance().theme).toBe('dark')
     expect(root).toHaveAttribute('data-direction', 'blue-orange')
@@ -59,13 +86,13 @@ describe('applyAppearance', () => {
   ])('falls back to the defaults for %s', (_label, stored) => {
     localStorage.setItem(APPEARANCE_STORAGE_KEY, stored)
 
-    expect(applyAppearance().appearance).toEqual({ theme: 'system', direction: 'green-up' })
+    expect(applyAppearance().appearance).toEqual({ theme: 'system', direction: 'green-up', density: 'comfortable' })
   })
 
   it('takes the theme the previous frontend stored when there is no appearance yet', () => {
     localStorage.setItem('crypto-guard-theme', 'light')
 
-    expect(applyAppearance().appearance).toEqual({ theme: 'light', direction: 'green-up' })
+    expect(applyAppearance().appearance).toEqual({ theme: 'light', direction: 'green-up', density: 'comfortable' })
   })
 
   it('falls back to the defaults when the browser refuses to read storage', () => {
@@ -73,15 +100,15 @@ describe('applyAppearance', () => {
       throw new DOMException('denied', 'SecurityError')
     })
 
-    expect(applyAppearance().appearance).toEqual({ theme: 'system', direction: 'green-up' })
+    expect(applyAppearance().appearance).toEqual({ theme: 'system', direction: 'green-up', density: 'comfortable' })
   })
 })
 
 describe('saveAppearance', () => {
   it('stores the appearance where applyAppearance reads it', () => {
-    expect(saveAppearance({ theme: 'dark', direction: 'red-up' })).toBe(true)
+    expect(saveAppearance({ theme: 'dark', direction: 'red-up', density: 'comfortable' })).toBe(true)
 
-    expect(applyAppearance().appearance).toEqual({ theme: 'dark', direction: 'red-up' })
+    expect(applyAppearance().appearance).toEqual({ theme: 'dark', direction: 'red-up', density: 'comfortable' })
   })
 
   it('reports a browser that refuses to store', () => {
@@ -89,7 +116,7 @@ describe('saveAppearance', () => {
       throw new DOMException('quota', 'QuotaExceededError')
     })
 
-    expect(saveAppearance({ theme: 'light', direction: 'green-up' })).toBe(false)
+    expect(saveAppearance({ theme: 'light', direction: 'green-up', density: 'comfortable' })).toBe(false)
   })
 })
 

@@ -1,6 +1,6 @@
 /**
- * The appearance this browser keeps: the theme and the colour convention for rising and falling
- * prices. Stored in localStorage, so it belongs to the browser rather than the account (07 §0), and
+ * The appearance this browser keeps: the theme, the colour convention for rising and falling prices,
+ * and the density of tables. Stored in localStorage, so it belongs to the browser rather than the account (07 §0), and
  * applied to <html> as the data attributes the design tokens read (tokens.css).
  */
 
@@ -9,9 +9,13 @@ export type ThemePreference = 'system' | 'light' | 'dark'
 /** `green-up` is the default; `red-up` swaps the pair; `blue-orange` stays apart under colour-vision deficiency. */
 export type Direction = 'green-up' | 'red-up' | 'blue-orange'
 
+/** Table rows of 36px (`comfortable`) or 28px (`compact`), 04 §4. */
+export type Density = 'comfortable' | 'compact'
+
 export interface Appearance {
   theme: ThemePreference
   direction: Direction
+  density: Density
 }
 
 export interface AppliedAppearance {
@@ -47,9 +51,11 @@ export function applyAppearance(appearance?: Appearance): AppliedAppearance {
     const record = typeof source === 'object' && source !== null ? source : {}
     const theme = 'theme' in record ? record.theme : undefined
     const direction = 'direction' in record ? record.direction : undefined
+    const density = 'density' in record ? record.density : undefined
     applied = {
       theme: theme === 'light' || theme === 'dark' ? theme : 'system',
       direction: direction === 'red-up' || direction === 'blue-orange' ? direction : 'green-up',
+      density: density === 'compact' ? 'compact' : 'comfortable',
     }
   }
 
@@ -59,6 +65,8 @@ export function applyAppearance(appearance?: Appearance): AppliedAppearance {
   root.setAttribute('data-theme', dark ? 'dark' : 'light')
   if (applied.direction === 'green-up') root.removeAttribute('data-direction')
   else root.setAttribute('data-direction', applied.direction)
+  if (applied.density === 'compact') root.setAttribute('data-density', 'compact')
+  else root.removeAttribute('data-density')
   return { appearance: applied, theme: dark ? 'dark' : 'light' }
 }
 

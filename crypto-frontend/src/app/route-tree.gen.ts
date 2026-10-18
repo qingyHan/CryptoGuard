@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './../routes/__root'
 import { Route as WorkspaceRouteImport } from './../routes/_workspace'
 import { Route as LoginRouteImport } from './../routes/login'
 import { Route as WorkspaceIndexRouteImport } from './../routes/_workspace/index'
+import { Route as WorkspaceDesignRouteImport } from './../routes/_workspace/design'
 import { Route as WorkspaceSettingsRouteImport } from './../routes/_workspace/settings'
 
 const WorkspaceRoute = WorkspaceRouteImport.update({
@@ -28,6 +29,11 @@ const WorkspaceIndexRoute = WorkspaceIndexRouteImport.update({
   path: '/',
   getParentRoute: () => WorkspaceRoute,
 } as any)
+const WorkspaceDesignRoute = WorkspaceDesignRouteImport.update({
+  id: '/design',
+  path: '/design',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
 const WorkspaceSettingsRoute = WorkspaceSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -37,10 +43,12 @@ const WorkspaceSettingsRoute = WorkspaceSettingsRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof WorkspaceIndexRoute
   '/login': typeof LoginRoute
+  '/design': typeof WorkspaceDesignRoute
   '/settings': typeof WorkspaceSettingsRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
+  '/design': typeof WorkspaceDesignRoute
   '/settings': typeof WorkspaceSettingsRoute
   '/': typeof WorkspaceIndexRoute
 }
@@ -48,18 +56,20 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_workspace': typeof WorkspaceRouteWithChildren
   '/login': typeof LoginRoute
+  '/_workspace/design': typeof WorkspaceDesignRoute
   '/_workspace/settings': typeof WorkspaceSettingsRoute
   '/_workspace/': typeof WorkspaceIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/settings'
+  fullPaths: '/' | '/login' | '/design' | '/settings'
   fileRoutesByTo: FileRoutesByTo
-  to: '/login' | '/settings' | '/'
+  to: '/login' | '/design' | '/settings' | '/'
   id:
     | '__root__'
     | '/_workspace'
     | '/login'
+    | '/_workspace/design'
     | '/_workspace/settings'
     | '/_workspace/'
   fileRoutesById: FileRoutesById
@@ -92,6 +102,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceIndexRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/design': {
+      id: '/_workspace/design'
+      path: '/design'
+      fullPath: '/design'
+      preLoaderRoute: typeof WorkspaceDesignRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
     '/_workspace/settings': {
       id: '/_workspace/settings'
       path: '/settings'
@@ -103,11 +120,13 @@ declare module '@tanstack/react-router' {
 }
 
 interface WorkspaceRouteChildren {
+  WorkspaceDesignRoute: typeof WorkspaceDesignRoute
   WorkspaceSettingsRoute: typeof WorkspaceSettingsRoute
   WorkspaceIndexRoute: typeof WorkspaceIndexRoute
 }
 
 const WorkspaceRouteChildren: WorkspaceRouteChildren = {
+  WorkspaceDesignRoute: WorkspaceDesignRoute,
   WorkspaceSettingsRoute: WorkspaceSettingsRoute,
   WorkspaceIndexRoute: WorkspaceIndexRoute,
 }

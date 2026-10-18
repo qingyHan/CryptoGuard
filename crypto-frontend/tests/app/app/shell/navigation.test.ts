@@ -58,7 +58,16 @@ describe('navigationFor', () => {
     expect(labels(navigationFor(adminOnly, ['ROLE_USER']))).toEqual({ groups: [], footer: ['设置'] })
   })
 
-  it('lists only pages that exist: today, the settings page', () => {
-    expect(NAVIGATION.map((item) => [item.to, item.group])).toEqual([['/settings', 'footer']])
+  it('lists only pages that exist: today, the settings page and the design walkthrough', () => {
+    expect(NAVIGATION.map((item) => [item.to, item.group])).toEqual([
+      ['/settings', 'footer'],
+      ['/design', 'palette'],
+    ])
+  })
+
+  it('keeps palette-only pages out of the sidebar', () => {
+    const navigation = navigationFor(NAVIGATION, ['ROLE_USER'])
+    expect(navigation.footer.map((item) => item.label)).toEqual(['设置'])
+    expect(navigation.paletteOnly.map((item) => item.label)).toEqual(['设计走查'])
   })
 })

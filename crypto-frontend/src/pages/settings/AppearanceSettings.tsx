@@ -2,7 +2,13 @@ import { CircleHalfIcon } from '@phosphor-icons/react/dist/csr/CircleHalf'
 import { MoonStarsIcon } from '@phosphor-icons/react/dist/csr/MoonStars'
 import { SunIcon } from '@phosphor-icons/react/dist/csr/Sun'
 
-import { useAppearance, type AppearanceController, type Direction, type ThemePreference } from '@/shared/lib/appearance'
+import {
+  useAppearance,
+  type AppearanceController,
+  type Density,
+  type Direction,
+  type ThemePreference,
+} from '@/shared/lib/appearance'
 import { OptionGroup } from '@/shared/ui'
 
 const DIRECTIONS: readonly { value: Direction; label: string; description: string }[] = [
@@ -11,7 +17,12 @@ const DIRECTIONS: readonly { value: Direction; label: string; description: strin
   { value: 'blue-orange', label: '蓝涨橙跌', description: '色觉差异时更易区分' },
 ]
 
-/** Theme and the colour convention for rising and falling prices, applied at once to every open tab. */
+const DENSITIES: readonly { value: Density; label: string; description: string }[] = [
+  { value: 'comfortable', label: '舒适', description: '表格行高 36 像素' },
+  { value: 'compact', label: '紧凑', description: '表格行高 28 像素，一屏看到更多行' },
+]
+
+/** Theme, colour convention and row density, applied at once to every open tab. */
 export function AppearanceSettings({ controller }: { controller: AppearanceController }): React.JSX.Element {
   const { appearance, theme, persisted } = useAppearance(controller)
   const themes = [
@@ -51,6 +62,15 @@ export function AppearanceSettings({ controller }: { controller: AppearanceContr
             <span className="text-down-fg tabular">▼ −0.86%</span>
           </p>
         }
+      />
+      <OptionGroup
+        legend="密度"
+        name="density"
+        value={appearance.density}
+        options={DENSITIES}
+        onChange={(next) => {
+          controller.set({ ...appearance, density: next })
+        }}
       />
       <div className="flex flex-col gap-1 border-t border-rule pt-4 text-xs text-text-3">
         <p>只影响这台浏览器；已打开的其他标签页会立即同步。</p>

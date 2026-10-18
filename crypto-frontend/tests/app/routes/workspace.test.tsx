@@ -336,6 +336,7 @@ describe('appearance settings', () => {
     expect(JSON.parse(localStorage.getItem('cg.appearance') ?? 'null')).toEqual({
       theme: 'light',
       direction: 'green-up',
+      density: 'comfortable',
     })
   })
 
@@ -382,5 +383,28 @@ describe('appearance settings', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: '命令面板' })).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('design walkthrough', () => {
+  it('is reached from the command palette, not the sidebar, and says its figures are examples', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    const { router } = await renderRoute({ history: ['/settings'] })
+    await screen.findByRole('heading', { name: '设置', level: 1 })
+    const sidebar = screen.getAllByRole('navigation', { name: '主导航' })[0]
+    expect(sidebar).toBeDefined()
+    if (sidebar === undefined) return
+    expect(within(sidebar).queryByRole('link', { name: '设计走查' })).not.toBeInTheDocument()
+
+    await user.keyboard('{Control>}k{/Control}')
+    const palette = await screen.findByRole('dialog', { name: '命令面板' })
+    await user.type(within(palette).getByRole('combobox'), 'sheji')
+    await user.keyboard('{Enter}')
+
+    expect(await screen.findByRole('heading', { name: '设计走查', level: 1 })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/design')
+    expect(screen.getByText('示例数据')).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: '各数据源报价与融合状态' })).toBeInTheDocument()
   })
 })

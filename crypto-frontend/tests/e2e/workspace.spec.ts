@@ -122,3 +122,26 @@ test.describe('workspace', () => {
     })
   }
 })
+
+test.describe('design walkthrough', () => {
+  for (const [theme, density] of [
+    ['dark', 'comfortable'],
+    ['light', 'compact'],
+  ] as const) {
+    test(`meets WCAG 2.1 AA in the ${theme} theme at ${density} density`, async ({ page }) => {
+      await page.addInitScript(
+        (stored) => {
+          localStorage.setItem('cg.appearance', stored)
+        },
+        JSON.stringify({ theme, direction: 'green-up', density }),
+      )
+      await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+      await page.goto('/design')
+      await expect(page.getByRole('heading', { name: '设计走查', level: 1 })).toBeVisible()
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+
+      const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(results.violations).toEqual([])
+    })
+  }
+})

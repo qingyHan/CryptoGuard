@@ -1,2 +1,2 @@
 export { createAppearanceController, useAppearance, type AppearanceController } from './appearance'
-export type { Direction, ThemePreference } from '../storage'
+export type { Density, Direction, ThemePreference } from '../storage'

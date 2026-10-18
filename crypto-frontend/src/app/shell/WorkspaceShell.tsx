@@ -41,7 +41,11 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
   const [signOutOpen, setSignOutOpen] = useState(false)
 
   const navigation = navigationFor(NAVIGATION, profile.data?.roles ?? [])
-  const reachable = [...navigation.groups.flatMap((group) => group.entries), ...navigation.footer]
+  const reachable = [
+    ...navigation.groups.flatMap((group) => group.entries),
+    ...navigation.footer,
+    ...navigation.paletteOnly,
+  ]
 
   const openPalette = (): void => {
     setPaletteRequested(true)

@@ -125,6 +125,9 @@
   }
 }
 
+/* Styles for the compact density preference (data-density="compact" on <html>), e.g. `compact:h-7`. */
+@custom-variant compact (&:where([data-density='compact'] *));
+
 @utility tabular {
   font-variant-numeric: tabular-nums slashed-zero;
 }

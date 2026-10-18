@@ -11,6 +11,7 @@ afterEach(() => {
   localStorage.clear()
   document.documentElement.removeAttribute('data-theme')
   document.documentElement.removeAttribute('data-direction')
+  document.documentElement.removeAttribute('data-density')
   server.resetHandlers()
   unhandledRequests.assertNoneSince()
 })
