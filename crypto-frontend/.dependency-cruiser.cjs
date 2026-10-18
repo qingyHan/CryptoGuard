@@ -80,10 +80,16 @@ module.exports = {
     {
       name: 'only-domain-api-calls-http',
       severity: 'error',
-      comment: 'Only domain api/ modules (and the session bootstrap in app/) talk to the HTTP client.',
+      comment: 'Only domain api/ modules (and the session bootstrap in app/platform.ts) talk to the HTTP client.',
       from: {
         path: '^src/',
-        pathNot: ['^src/domains/[^/]+/api/', '^src/shared/lib/http/', '^src/testing/', TEST_FILE],
+        pathNot: [
+          '^src/domains/[^/]+/api/',
+          '^src/shared/lib/http/',
+          '^src/app/platform\\.ts$',
+          '^src/testing/',
+          TEST_FILE,
+        ],
       },
       to: { path: '^src/shared/lib/http/' },
     },

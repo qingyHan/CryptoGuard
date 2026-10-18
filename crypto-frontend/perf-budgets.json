@@ -4,5 +4,5 @@
   "initial": { "js": 120, "css": 24 },
   "fontFile": 96,
   "lazyChunk": 160,
-  "routes": {}
+  "routes": { "login.tsx": 120 }
 }

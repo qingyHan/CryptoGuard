@@ -1,6 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { createRouter, type RouterHistory } from '@tanstack/react-router'
 
+import type { Platform } from '@/shared/lib/platform'
+
 import { routeTree } from './route-tree.gen'
 
 export interface AppRouterOptions {
@@ -8,10 +10,10 @@ export interface AppRouterOptions {
   history?: RouterHistory
 }
 
-function buildRouter(queryClient: QueryClient, { history }: AppRouterOptions) {
+function buildRouter(queryClient: QueryClient, platform: Platform, { history }: AppRouterOptions) {
   return createRouter({
     routeTree,
-    context: { queryClient },
+    context: { queryClient, platform },
     ...(history === undefined ? {} : { history }),
     defaultPreload: 'intent',
     // Query owns caching: the router always asks loaders again and they read from the query cache.
@@ -23,8 +25,12 @@ function buildRouter(queryClient: QueryClient, { history }: AppRouterOptions) {
 export type AppRouter = ReturnType<typeof buildRouter>
 
 /** The single router factory, shared by the application and by route-level tests. */
-export function createAppRouter(queryClient: QueryClient, options: AppRouterOptions = {}): AppRouter {
-  return buildRouter(queryClient, options)
+export function createAppRouter(
+  queryClient: QueryClient,
+  platform: Platform,
+  options: AppRouterOptions = {},
+): AppRouter {
+  return buildRouter(queryClient, platform, options)
 }
 
 declare module '@tanstack/react-router' {

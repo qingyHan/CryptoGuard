@@ -85,10 +85,12 @@ describe('Button', () => {
     expect(screen.getByRole('button', { name: '操作' })).toHaveClass(...classes)
   })
 
-  it('lets a caller class override a conflicting variant class instead of stacking both', () => {
-    render(<Button className="px-6">宽按钮</Button>)
-    const button = screen.getByRole('button', { name: '宽按钮' })
-    expect(button).toHaveClass('px-6')
-    expect(button).not.toHaveClass('px-4')
+  // A caller adds layout only; the button's own look is not overridden (04 §9).
+  it('adds a caller layout class alongside its own classes', () => {
+    render(<Button className="w-full">整行按钮</Button>)
+    const button = screen.getByRole('button', { name: '整行按钮' })
+    expect(button).toHaveClass('w-full')
+    expect(button).toHaveClass('h-9')
+    expect(button).toHaveClass('px-4')
   })
 })

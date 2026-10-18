@@ -1,0 +1,16 @@
+import type { Session } from '../session'
+
+/**
+ * The HTTP client as everything outside domain api/ modules sees it: a handle to pass on, with nothing
+ * to call. Only shared/lib/http turns it back into a client (`clientOf`), and only domain api/ modules
+ * may import that, so a page holding the platform still cannot send requests of its own.
+ */
+export interface Transport {
+  readonly kind: 'transport'
+}
+
+/** The tab's session and transport, created once by app/platform.ts and handed to the domains. */
+export interface Platform {
+  session: Session
+  transport: Transport
+}

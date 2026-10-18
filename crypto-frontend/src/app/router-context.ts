@@ -1,6 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query'
 
-/** Context available to every route's beforeLoad / loader. */
+import type { Platform } from '@/shared/lib/platform'
+
+/** Context available to every route's beforeLoad / loader and through useRouteContext. */
 export interface RouterContext {
   queryClient: QueryClient
+  platform: Platform
 }

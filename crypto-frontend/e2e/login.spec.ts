@@ -1,0 +1,213 @@
+import { AxeBuilder } from '@axe-core/playwright'
+import type { Page } from '@playwright/test'
+import { expect } from '@playwright/test'
+
+import { test } from './fixtures'
+import { fulfillWith } from './samples'
+
+const REASONS = {
+  'session-changed': '其他标签页的登录状态已变更，本页已清空旧会话，请重新登录。',
+  'signed-out': '你已退出登录。',
+  expired: '登录已过期，请重新登录。',
+} as const
+
+/** Answers the auth endpoints this page may call, and records any renewal it should not make. */
+async function serveAuth(page: Page, login: 'auth/login.ok' | 'auth/login.rejected'): Promise<{ renewals: string[] }> {
+  const renewals: string[] = []
+  await page.route('**/api/auth/refresh', async (route) => {
+    renewals.push(route.request().url())
+    await fulfillWith(route, 'auth/refresh.rejected')
+  })
+  await page.route('**/api/auth/login', (route) => fulfillWith(route, login))
+  return { renewals }
+}
+
+test.describe('login', () => {
+  test('signs in and continues to the requested page', async ({ page }) => {
+    const { renewals } = await serveAuth(page, 'auth/login.ok')
+    await page.goto('/login?redirect=%2Falerts')
+
+    await expect(page.getByRole('heading', { name: '登录', exact: true })).toBeVisible()
+    await page.getByLabel('用户名', { exact: true }).fill('analyst')
+    await page.getByLabel('密码', { exact: true }).fill('s3cret')
+    const request = page.waitForRequest('**/api/auth/login')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+
+    expect((await request).postDataJSON()).toEqual({ username: 'analyst', password: 's3cret' })
+    await expect(page).toHaveURL(/\/alerts$/)
+    expect(renewals).toEqual([])
+  })
+
+  test('reports wrong credentials inside the form and stays on the login page', async ({ page }) => {
+    await serveAuth(page, 'auth/login.rejected')
+    await page.goto('/login?redirect=%2Falerts')
+
+    await page.getByLabel('用户名', { exact: true }).fill('analyst')
+    await page.getByLabel('密码', { exact: true }).fill('wrong')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+
+    await expect(page.getByRole('alert')).toHaveText('用户名或密码不正确')
+    await expect(page).toHaveURL(/\/login(\?|$)/)
+    await expect(page.getByRole('button', { name: '登录', exact: true })).toBeEnabled()
+  })
+
+  test('asks for both fields before sending anything', async ({ page }) => {
+    let attempts = 0
+    await page.route('**/api/auth/login', async (route) => {
+      attempts += 1
+      await fulfillWith(route, 'auth/login.ok')
+    })
+    await page.goto('/login')
+
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+
+    await expect(page.getByText('请输入用户名')).toBeVisible()
+    await expect(page.getByText('请输入密码')).toBeVisible()
+    expect(attempts).toBe(0)
+  })
+
+  for (const [reason, message] of Object.entries(REASONS)) {
+    test(`explains reason ${reason} and keeps the redirect`, async ({ page }) => {
+      await serveAuth(page, 'auth/login.ok')
+      await page.goto(`/login?reason=${reason}&redirect=%2Falerts`)
+
+      await expect(page.getByRole('status')).toHaveText(message)
+
+      await page.getByLabel('用户名', { exact: true }).fill('analyst')
+      await page.getByLabel('密码', { exact: true }).fill('s3cret')
+      await page.getByRole('button', { name: '登录', exact: true }).click()
+      await expect(page).toHaveURL(/\/alerts$/)
+    })
+  }
+
+  test('can be completed with the keyboard alone', async ({ page }) => {
+    await serveAuth(page, 'auth/login.ok')
+    await page.goto('/login?redirect=%2Falerts')
+    const username = page.getByLabel('用户名', { exact: true })
+    const password = page.getByLabel('密码', { exact: true })
+
+    await username.focus()
+    await page.keyboard.type('analyst')
+    await page.keyboard.press('Tab')
+    await expect(password).toBeFocused()
+    await page.keyboard.type('s3cret')
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: '显示密码' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: '登录', exact: true })).toBeFocused()
+    await page.keyboard.press('Enter')
+
+    await expect(page).toHaveURL(/\/alerts$/)
+  })
+
+  test('submits with Enter from the password field', async ({ page }) => {
+    await serveAuth(page, 'auth/login.ok')
+    await page.goto('/login?redirect=%2Falerts')
+
+    await page.getByLabel('用户名', { exact: true }).fill('analyst')
+    await page.getByLabel('密码', { exact: true }).fill('s3cret')
+    await page.getByLabel('密码', { exact: true }).press('Enter')
+
+    await expect(page).toHaveURL(/\/alerts$/)
+  })
+
+  test('shows and hides the password', async ({ page }) => {
+    await page.goto('/login')
+    const password = page.getByLabel('密码', { exact: true })
+    await password.fill('s3cret')
+
+    await expect(password).toHaveAttribute('type', 'password')
+    await expect(page.getByRole('button', { name: '显示密码' })).toHaveAttribute('aria-pressed', 'false')
+
+    await page.getByRole('button', { name: '显示密码' }).click()
+    await expect(password).toHaveAttribute('type', 'text')
+    await expect(password).toHaveValue('s3cret')
+    await expect(page.getByRole('button', { name: '显示密码' })).toHaveAttribute('aria-pressed', 'true')
+
+    await page.getByRole('button', { name: '显示密码' }).click()
+    await expect(password).toHaveAttribute('type', 'password')
+    await expect(page.getByRole('button', { name: '显示密码' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  for (const theme of ['dark', 'light'] as const) {
+    test.describe(`${theme} theme`, () => {
+      test('meets WCAG 2.1 AA', async ({ page }) => {
+        await page.goto('/login?reason=expired&redirect=%2Falerts')
+        await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+        await expect(page.getByRole('status')).toBeVisible()
+
+        const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+        expect(results.violations).toEqual([])
+      })
+
+      test('meets WCAG 2.1 AA while showing errors', async ({ page }) => {
+        await serveAuth(page, 'auth/login.rejected')
+        await page.goto('/login?redirect=%2Falerts')
+        await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+        await page.getByRole('button', { name: '登录', exact: true }).click()
+        await expect(page.getByText('请输入用户名')).toBeVisible()
+        await page.getByLabel('用户名', { exact: true }).fill('analyst')
+        await page.getByLabel('密码', { exact: true }).fill('wrong')
+        await page.getByRole('button', { name: '登录', exact: true }).click()
+        await expect(page.getByRole('alert')).toHaveText('用户名或密码不正确')
+
+        const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+        expect(results.violations).toEqual([])
+      })
+    })
+  }
+})
+
+/** Signs in on `page` from the login page it is on, as a person would. */
+async function signInOn(page: Page): Promise<void> {
+  await page.getByLabel('用户名', { exact: true }).fill('analyst')
+  await page.getByLabel('密码', { exact: true }).fill('s3cret')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+}
+
+test.describe('two tabs', () => {
+  test('a signed-in tab is sent to the login page, keeping where it was, when another tab signs in', async ({
+    context,
+  }) => {
+    const tabA = await context.newPage()
+    const tabB = await context.newPage()
+    await serveAuth(tabA, 'auth/login.ok')
+    await serveAuth(tabB, 'auth/login.ok')
+
+    await tabA.goto('/login?redirect=%2Fdashboard%3Fx%3D1')
+    await signInOn(tabA)
+    await expect(tabA).toHaveURL(/\/dashboard\?x=1$/)
+
+    await tabB.goto('/login?redirect=%2Falerts')
+    await signInOn(tabB)
+    await expect(tabB).toHaveURL(/\/alerts$/)
+
+    await expect(tabA).toHaveURL(/\/login\?reason=session-changed&redirect=%2Fdashboard%3Fx%3D1$/)
+    await expect(tabA.getByRole('status')).toHaveText(REASONS['session-changed'])
+  })
+
+  test('a tab on the login page without a session stays put when another tab signs in', async ({ context }) => {
+    const tabA = await context.newPage()
+    const tabB = await context.newPage()
+    await serveAuth(tabA, 'auth/login.ok')
+    await serveAuth(tabB, 'auth/login.ok')
+    await tabA.goto('/login?redirect=%2Falerts')
+    await expect(tabA.getByRole('heading', { name: '登录', exact: true })).toBeVisible()
+    let reloads = 0
+    tabA.on('load', () => {
+      reloads += 1
+    })
+    await tabA.getByLabel('用户名', { exact: true }).fill('typed-before')
+
+    await tabB.goto('/login?redirect=%2Falerts')
+    await signInOn(tabB)
+    await expect(tabB).toHaveURL(/\/alerts$/)
+    // Give the announcement time to arrive; a reload would happen within it.
+    await tabA.waitForTimeout(1_000)
+
+    expect(reloads).toBe(0)
+    await expect(tabA).toHaveURL(/\/login\?redirect=%2Falerts$/)
+    await expect(tabA.getByLabel('用户名', { exact: true })).toHaveValue('typed-before')
+    await expect(tabA.getByText(REASONS['session-changed'])).toHaveCount(0)
+  })
+})

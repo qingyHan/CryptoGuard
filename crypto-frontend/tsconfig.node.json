@@ -13,7 +13,7 @@
     "knip.config.ts",
     "scripts",
     "e2e",
-    // Checked against base.css by scripts/checks/token-scales.test.ts; it depends on nothing browser-specific.
-    "src/shared/lib/cn/cn.ts"
+    // The backend samples are shared by the component tests and the end-to-end tests.
+    "src/testing/fixtures/samples.ts"
   ]
 }

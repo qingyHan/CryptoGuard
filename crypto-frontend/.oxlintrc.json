@@ -83,6 +83,12 @@
       }
     },
     {
+      "files": ["src/shared/lib/session/**/*.ts"],
+      "rules": {
+        "unicorn/require-post-message-target-origin": "off"
+      }
+    },
+    {
       "files": ["e2e/**/*.ts"],
       "rules": {
         "eslint/no-empty-pattern": "off",
