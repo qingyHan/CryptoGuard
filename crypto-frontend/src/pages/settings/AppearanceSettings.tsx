@@ -1,0 +1,52 @@
+import { useAppearance, type AppearanceController, type Direction, type ThemePreference } from '@/shared/lib/appearance'
+import { OptionGroup } from '@/shared/ui'
+
+const DIRECTIONS: readonly { value: Direction; label: string; description: string }[] = [
+  { value: 'green-up', label: '绿涨红跌', description: '国际通行的约定' },
+  { value: 'red-up', label: '红涨绿跌', description: '国内行情软件的习惯' },
+  { value: 'blue-orange', label: '蓝涨橙跌', description: '色觉差异时更易区分' },
+]
+
+/** Theme and the colour convention for rising and falling prices, applied at once to every open tab. */
+export function AppearanceSettings({ controller }: { controller: AppearanceController }): React.JSX.Element {
+  const { appearance, theme, persisted } = useAppearance(controller)
+  const themes: readonly { value: ThemePreference; label: string; description: string }[] = [
+    { value: 'system', label: '跟随系统', description: `当前为${theme === 'dark' ? '深色' : '浅色'}` },
+    { value: 'light', label: '浅色', description: '白昼台面' },
+    { value: 'dark', label: '深色', description: '夜间仪表' },
+  ]
+
+  return (
+    <div className="flex flex-col gap-6 rounded-panel border border-rule bg-ink-1 p-5">
+      <OptionGroup
+        legend="主题"
+        name="theme"
+        value={appearance.theme}
+        options={themes}
+        onChange={(next) => {
+          controller.set({ ...appearance, theme: next })
+        }}
+      />
+      <OptionGroup
+        legend="涨跌颜色"
+        name="direction"
+        value={appearance.direction}
+        options={DIRECTIONS}
+        onChange={(next) => {
+          controller.set({ ...appearance, direction: next })
+        }}
+        footer={
+          <p className="flex items-center gap-4 text-sm text-text-2">
+            示例
+            <span className="text-up-fg tabular">▲ +1.24%</span>
+            <span className="text-down-fg tabular">▼ −0.86%</span>
+          </p>
+        }
+      />
+      <div className="flex flex-col gap-1 border-t border-rule pt-4 text-xs text-text-3">
+        <p>只影响这台浏览器；已打开的其他标签页会立即同步。</p>
+        {!persisted && <output className="text-warning-fg">浏览器无法保存偏好，当前主题仅在本次会话生效。</output>}
+      </div>
+    </div>
+  )
+}

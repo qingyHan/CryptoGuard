@@ -1,3 +1,4 @@
+import type { AppearanceController } from '../appearance'
 import type { Session } from '../session'
 
 /**
@@ -9,8 +10,10 @@ export interface Transport {
   readonly kind: 'transport'
 }
 
-/** The tab's session and transport, created once by app/platform.ts and handed to the domains. */
+/** The tab's services, created once by app/platform.ts and handed to routes, pages and domains. */
 export interface Platform {
   session: Session
   transport: Transport
+  /** This browser's theme and colour convention. */
+  appearance: AppearanceController
 }

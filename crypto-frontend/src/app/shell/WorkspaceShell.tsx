@@ -5,6 +5,7 @@ import { useMatches, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 
 import { SignOutDialog, sessionQueries } from '@/domains/session'
+import type { ThemePreference } from '@/shared/lib/appearance'
 import type { Platform } from '@/shared/lib/platform'
 import { Dialog, IconButton, Kbd, preloadDialogs } from '@/shared/ui'
 
@@ -77,6 +78,10 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
   const openPage = (entry: NavigationEntry): void => {
     setPaletteOpen(false)
     void navigate({ to: entry.to })
+  }
+  const chooseTheme = (theme: ThemePreference): void => {
+    setPaletteOpen(false)
+    platform.appearance.set({ ...platform.appearance.current().appearance, theme })
   }
   const askToSignOut = (): void => {
     setPaletteOpen(false)
@@ -158,6 +163,7 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
             entries={reachable}
             onNavigate={openPage}
             onSignOut={askToSignOut}
+            onTheme={chooseTheme}
           />
         </Suspense>
       )}

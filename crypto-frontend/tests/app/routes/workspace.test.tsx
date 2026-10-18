@@ -319,3 +319,70 @@ describe('signing out', () => {
     expect(await screen.findByRole('alertdialog', { name: '退出登录' })).toBeInTheDocument()
   })
 })
+
+describe('appearance settings', () => {
+  it('applies a theme at once and keeps it for this browser', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+
+    const appearance = await screen.findByRole('region', { name: '外观' })
+    const themes = within(appearance).getByRole('group', { name: '主题' })
+    expect(within(themes).getByRole('radio', { name: /跟随系统/ })).toBeChecked()
+    expect(within(themes).getByText('当前为深色')).toBeInTheDocument()
+
+    await user.click(within(themes).getByRole('radio', { name: /^浅色/ }))
+
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    expect(within(themes).getByRole('radio', { name: /^浅色/ })).toBeChecked()
+    expect(JSON.parse(localStorage.getItem('cg.appearance') ?? 'null')).toEqual({
+      theme: 'light',
+      direction: 'green-up',
+    })
+  })
+
+  it('switches the colour convention for rising and falling prices', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+
+    const appearance = await screen.findByRole('region', { name: '外观' })
+    const directions = within(appearance).getByRole('group', { name: '涨跌颜色' })
+    await user.click(within(directions).getByRole('radio', { name: /红涨绿跌/ }))
+
+    expect(document.documentElement).toHaveAttribute('data-direction', 'red-up')
+    expect(within(directions).getByText('▲ +1.24%')).toHaveClass('text-up-fg')
+  })
+
+  it('says so when the browser cannot keep the choice', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError')
+    })
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+
+    const appearance = await screen.findByRole('region', { name: '外观' })
+    await user.click(within(appearance).getByRole('radio', { name: /^深色/ }))
+
+    expect(within(appearance).getByRole('status')).toHaveTextContent('浏览器无法保存偏好，当前主题仅在本次会话生效。')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+  })
+
+  it('switches the theme from the command palette', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+    await screen.findByRole('heading', { name: '设置', level: 1 })
+
+    await user.keyboard('{Control>}k{/Control}')
+    const palette = await screen.findByRole('dialog', { name: '命令面板' })
+    await user.type(within(palette).getByRole('combobox'), 'qianse')
+    await user.keyboard('{Enter}')
+
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '命令面板' })).not.toBeInTheDocument()
+    })
+  })
+})

@@ -1,0 +1,914 @@
+<title>CryptoGuard 全站效果图</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a calibrated instrument console — named rail, a pulse strip that is always on, one primary panel per workspace answering its question, supporting panels around it. */
+:root {
+  color-scheme: dark;
+  --ink-0: #0b111d; --ink-1: #111a2a; --ink-2: #172235; --ink-3: #1e2b42;
+  --rule: #233049; --rule-2: #2d3c58; --rule-strong: #637080;
+  --text-1: #e6ebf2; --text-2: #a3afc2; --text-3: #7d8a9d;
+  --brand: #a9bbf8; --brand-2: #8098f0; --on-brand: #0d1321; --brand-soft: rgba(169,187,248,.12);
+  --critical: #f44f62; --critical-fg: #ff8a95; --high: #ff9044; --warning: #fec84b; --info: #9badc1;
+  --consensus: #61dde1; --drift: #fec84b; --quarantine: #c16acf; --quarantine-fg: #d99be4;
+  --up: #61cb7c; --down: #f68a80;
+  --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 18px 40px -18px rgba(0,0,0,.65);
+  --pop: 0 24px 60px -16px rgba(0,0,0,.7), 0 0 0 1px var(--rule-2);
+  --grid-line: rgba(163,175,194,.08);
+  --font-sans: "Archivo", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  --r-cell: 3px; --r-ctl: 7px; --r-panel: 12px; --r-pop: 14px;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --ink-0: #f2f4f8; --ink-1: #ffffff; --ink-2: #eef1f6; --ink-3: #e3e8f0;
+    --rule: #dde3ec; --rule-2: #cfd7e3; --rule-strong: #7c899b;
+    --text-1: #121826; --text-2: #455066; --text-3: #637084;
+    --brand: #3947ba; --brand-2: #2d3aa3; --on-brand: #ffffff; --brand-soft: rgba(57,71,186,.08);
+    --critical: #bd1f3d; --critical-fg: #b61537; --high: #a24909; --warning: #895f01; --info: #455066;
+    --consensus: #016f6f; --drift: #895f01; --quarantine: #892498; --quarantine-fg: #852095;
+    --up: #176f37; --down: #b4292c;
+    --shadow: 0 1px 2px rgba(18,24,38,.04), 0 12px 32px -20px rgba(18,24,38,.25);
+    --pop: 0 24px 60px -18px rgba(18,24,38,.35), 0 0 0 1px var(--rule-2);
+    --grid-line: rgba(69,80,102,.09);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ink-0: #f2f4f8; --ink-1: #ffffff; --ink-2: #eef1f6; --ink-3: #e3e8f0;
+  --rule: #dde3ec; --rule-2: #cfd7e3; --rule-strong: #7c899b;
+  --text-1: #121826; --text-2: #455066; --text-3: #637084;
+  --brand: #3947ba; --brand-2: #2d3aa3; --on-brand: #ffffff; --brand-soft: rgba(57,71,186,.08);
+  --critical: #bd1f3d; --critical-fg: #b61537; --high: #a24909; --warning: #895f01; --info: #455066;
+  --consensus: #016f6f; --drift: #895f01; --quarantine: #892498; --quarantine-fg: #852095;
+  --up: #176f37; --down: #b4292c;
+  --shadow: 0 1px 2px rgba(18,24,38,.04), 0 12px 32px -20px rgba(18,24,38,.25);
+  --pop: 0 24px 60px -18px rgba(18,24,38,.35), 0 0 0 1px var(--rule-2);
+  --grid-line: rgba(69,80,102,.09);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink-0: #0b111d; --ink-1: #111a2a; --ink-2: #172235; --ink-3: #1e2b42;
+  --rule: #233049; --rule-2: #2d3c58; --rule-strong: #637080;
+  --text-1: #e6ebf2; --text-2: #a3afc2; --text-3: #7d8a9d;
+  --brand: #a9bbf8; --brand-2: #8098f0; --on-brand: #0d1321; --brand-soft: rgba(169,187,248,.12);
+  --critical: #f44f62; --critical-fg: #ff8a95; --high: #ff9044; --warning: #fec84b; --info: #9badc1;
+  --consensus: #61dde1; --drift: #fec84b; --quarantine: #c16acf; --quarantine-fg: #d99be4;
+  --up: #61cb7c; --down: #f68a80;
+  --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 18px 40px -18px rgba(0,0,0,.65);
+  --pop: 0 24px 60px -16px rgba(0,0,0,.7), 0 0 0 1px var(--rule-2);
+  --grid-line: rgba(163,175,194,.08);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--ink-0); color: var(--text-1); font-family: var(--font-sans); font-size: 13.5px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums slashed-zero; font-stretch: 92%; }
+.mono { font-family: var(--font-mono); font-size: 12px; }
+.wide { font-stretch: 112%; }
+.dim { color: var(--text-2); } .faint { color: var(--text-3); }
+.up { color: var(--up); } .down { color: var(--down); }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { text-wrap: balance; }
+
+/* ---------- shell ---------- */
+.app { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100%; }
+.app.with-dock { grid-template-columns: 236px minmax(0, 1fr) 400px; }
+.side { position: sticky; top: env(safe-area-inset-top, 0px); height: 100vh; display: flex; flex-direction: column; border-right: 1px solid var(--rule); background: var(--ink-0); padding-left: env(safe-area-inset-left, 0px); }
+.brand { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 18px; border-bottom: 1px solid var(--rule); }
+.brand b { font-size: 15px; font-weight: 650; letter-spacing: .01em; font-stretch: 108%; }
+.brand small { display: block; font-size: 11px; color: var(--text-3); font-weight: 400; letter-spacing: .02em; }
+.nav { flex: 1; overflow-y: auto; padding: 10px 10px 16px; display: flex; flex-direction: column; gap: 14px; }
+.nav-group > span { display: flex; align-items: center; gap: 8px; padding: 0 10px 6px; font-size: 11px; color: var(--text-3); letter-spacing: .08em; }
+.nav-group > span::before { content: ""; width: 10px; height: 1px; background: var(--rule-strong); }
+.nav a { position: relative; display: flex; align-items: center; gap: 11px; height: 34px; padding: 0 10px; border-radius: var(--r-ctl); color: var(--text-2); text-decoration: none; font-size: 13.5px; transition: background .15s, color .15s; }
+.nav a:hover { background: var(--ink-2); color: var(--text-1); }
+.nav a.on { background: var(--ink-2); color: var(--text-1); font-weight: 560; }
+.nav a.on::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand); }
+.nav a svg { width: 18px; height: 18px; flex: none; }
+.nav .count { margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; display: grid; place-items: center; background: var(--ink-3); color: var(--text-2); }
+.nav .count.hot { background: color-mix(in srgb, var(--critical) 18%, transparent); color: var(--critical-fg); }
+.side-foot { border-top: 1px solid var(--rule); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.me { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-ctl); }
+.me:hover { background: var(--ink-2); }
+.avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, var(--ink-3), var(--ink-2)); border: 1px solid var(--rule-2); font-size: 12px; font-weight: 650; flex: none; }
+.me b { display: block; font-size: 13px; font-weight: 560; } .me small { font-size: 11.5px; color: var(--text-3); }
+
+.main { min-width: 0; display: flex; flex-direction: column; }
+.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 22px; border-bottom: 1px solid var(--rule); background: color-mix(in srgb, var(--ink-0) 88%, transparent); backdrop-filter: blur(10px); }
+.crumb { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-3); white-space: nowrap; }
+.crumb b { color: var(--text-1); font-weight: 560; }
+.pulse { display: flex; align-items: stretch; gap: 0; margin-left: 8px; height: 38px; border: 1px solid var(--rule); border-radius: 10px; background: var(--ink-1); overflow: hidden; min-width: 0; }
+.pulse > div { display: flex; align-items: center; gap: 10px; padding: 0 14px; border-right: 1px solid var(--rule); white-space: nowrap; }
+.pulse > div:last-child { border-right: 0; }
+.pulse .lbl { font-size: 11px; color: var(--text-3); letter-spacing: .04em; }
+.pulse .px { font-weight: 600; font-size: 13.5px; }
+.live { width: 8px; height: 8px; border-radius: 50%; background: var(--consensus); box-shadow: 0 0 0 0 color-mix(in srgb, var(--consensus) 60%, transparent); animation: live 2s ease-out infinite; flex: none; }
+@keyframes live { 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.search { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 12px; border: 1px solid var(--rule); border-radius: var(--r-ctl); background: var(--ink-1); color: var(--text-3); min-width: 220px; white-space: nowrap; }
+.search:hover { border-color: var(--rule-2); color: var(--text-2); }
+kbd { font-family: var(--font-sans); font-size: 10.5px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--rule-2); background: var(--ink-2); color: var(--text-2); }
+.icon-btn { width: 34px; height: 34px; display: grid; place-items: center; border-radius: var(--r-ctl); border: 1px solid transparent; background: transparent; color: var(--text-2); position: relative; }
+.icon-btn:hover { background: var(--ink-2); color: var(--text-1); }
+.icon-btn svg { width: 18px; height: 18px; }
+.icon-btn .dot { position: absolute; top: 7px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--critical); border: 2px solid var(--ink-0); }
+
+.view { padding: 24px 28px 64px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; padding-bottom: 4px; }
+.page-head h1 { font-size: 24px; font-weight: 650; letter-spacing: -.005em; font-stretch: 104%; }
+.page-head p { color: var(--text-2); margin-top: 4px; font-size: 14px; }
+.head-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- primitives ---------- */
+.btn { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-radius: var(--r-ctl); border: 1px solid var(--rule-2); background: var(--ink-1); color: var(--text-1); font-size: 13px; font-weight: 520; white-space: nowrap; transition: background .15s, border-color .15s; }
+.btn:hover { background: var(--ink-2); border-color: var(--rule-strong); }
+.btn.primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); font-weight: 600; }
+.btn.primary:hover { background: var(--brand-2); border-color: var(--brand-2); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+.btn.ghost:hover { background: var(--ink-2); color: var(--text-1); }
+.btn.danger { color: var(--critical-fg); border-color: color-mix(in srgb, var(--critical) 45%, var(--rule-2)); }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.btn svg { width: 15px; height: 15px; }
+.seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--ink-2); border: 1px solid var(--rule); }
+.seg button { height: 26px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 12.5px; }
+.seg button.on { background: var(--ink-1); color: var(--text-1); box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 0 0 1px var(--rule-2); font-weight: 560; }
+.select { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 12px; border-radius: var(--r-ctl); border: 1px solid var(--rule-2); background: var(--ink-1); font-size: 13px; }
+.select::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid var(--text-3); border-bottom: 1.5px solid var(--text-3); transform: rotate(45deg) translateY(-2px); margin-left: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: var(--r-cell); font-size: 11.5px; font-weight: 560; white-space: nowrap; background: var(--ink-2); color: var(--text-2); border: 1px solid var(--rule); }
+.chip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.chip.crit { color: var(--critical-fg); background: color-mix(in srgb, var(--critical) 14%, transparent); border-color: color-mix(in srgb, var(--critical) 30%, transparent); }
+.chip.high { color: var(--high); background: color-mix(in srgb, var(--high) 13%, transparent); border-color: color-mix(in srgb, var(--high) 28%, transparent); }
+.chip.warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); border-color: color-mix(in srgb, var(--warning) 26%, transparent); }
+.chip.info { color: var(--info); }
+.chip.ok { color: var(--consensus); background: color-mix(in srgb, var(--consensus) 11%, transparent); border-color: color-mix(in srgb, var(--consensus) 26%, transparent); }
+.chip.quar { color: var(--quarantine-fg); background: color-mix(in srgb, var(--quarantine) 13%, transparent); border-color: color-mix(in srgb, var(--quarantine) 30%, transparent); }
+.chip.brand { color: var(--brand); background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 30%, transparent); }
+.sev { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 560; }
+.sev::before { content: ""; width: 4px; height: 14px; border-radius: 2px; background: currentColor; }
+.sev.crit { color: var(--critical-fg); } .sev.high { color: var(--high); } .sev.warn { color: var(--warning); } .sev.info { color: var(--info); }
+
+/* panel */
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.c3 { grid-column: span 3; } .c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c6 { grid-column: span 6; } .c7 { grid-column: span 7; } .c8 { grid-column: span 8; } .c9 { grid-column: span 9; } .c12 { grid-column: span 12; }
+.panel { background: var(--ink-1); border: 1px solid var(--rule); border-radius: var(--r-panel); box-shadow: var(--shadow); min-width: 0; display: flex; flex-direction: column; }
+.panel.primary { border-color: var(--rule-2); }
+.ph { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--rule); min-height: 52px; }
+.ph h2 { font-size: 14.5px; font-weight: 620; }
+.ph .q { font-size: 12px; color: var(--text-3); margin-left: 2px; }
+.ph .tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.pb { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.pb.flush { padding: 0; }
+.stamp { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.stamp i { width: 6px; height: 6px; border-radius: 50%; background: var(--consensus); }
+.stamp.stale i { background: var(--warning); } .stamp.lost i { background: var(--critical); }
+
+/* stats */
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--ink-1); box-shadow: var(--shadow); overflow: hidden; }
+.kpi { padding: 14px 18px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.kpi:last-child { border-right: 0; }
+.kpi .k { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+.kpi .v { font-size: 26px; font-weight: 600; line-height: 1.1; font-stretch: 108%; }
+.kpi .v small { font-size: 13px; color: var(--text-3); font-weight: 450; margin-left: 4px; }
+.kpi .s { font-size: 12px; color: var(--text-3); display: flex; gap: 10px; align-items: center; }
+.readout { font-size: 40px; font-weight: 620; line-height: 1; letter-spacing: -.01em; font-stretch: 114%; }
+.unit { font-size: 14px; color: var(--text-3); font-weight: 450; margin-left: 6px; font-stretch: 100%; }
+
+/* table */
+.tbl-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-weight: 500; font-size: 12px; color: var(--text-3); padding: 9px 14px; border-bottom: 1px solid var(--rule); white-space: nowrap; background: var(--ink-1); position: sticky; top: 0; }
+td { padding: 0 14px; height: 40px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+tbody tr:hover td { background: var(--ink-2); }
+tbody tr.sel td { background: var(--brand-soft); }
+tbody tr:last-child td { border-bottom: 0; }
+td.r, th.r { text-align: right; }
+.sym { display: inline-flex; align-items: center; gap: 8px; font-weight: 580; }
+.coin { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--on-brand); background: var(--brand); flex: none; }
+.coin.btc { background: #f2a33a; color: #2a1800; } .coin.eth { background: #8b9cf6; color: #11163a; } .coin.sol { background: #4fd1b8; color: #052a24; } .coin.bnb { background: #f0c64a; color: #2b2100; } .coin.xrp { background: #9aa6b8; color: #12161d; } .coin.doge { background: #d8b45b; color: #2a2000; }
+.check { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--rule-strong); display: inline-block; vertical-align: middle; }
+.check.on { background: var(--brand); border-color: var(--brand); position: relative; }
+.check.on::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--on-brand); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.toggle { width: 30px; height: 17px; border-radius: 9px; background: var(--ink-3); border: 1px solid var(--rule-2); position: relative; display: inline-block; vertical-align: middle; }
+.toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--text-3); }
+.toggle.on { background: var(--brand); border-color: var(--brand); }
+.toggle.on::after { left: 15px; background: var(--on-brand); }
+
+/* lists */
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 9px 18px; font-size: 13px; }
+.kv dt { color: var(--text-3); } .kv dd { margin: 0; }
+.rows { display: flex; flex-direction: column; }
+.row { display: flex; align-items: center; gap: 12px; padding: 11px 18px; border-bottom: 1px solid var(--rule); }
+.row:last-child { border-bottom: 0; }
+.bar { height: 6px; border-radius: 3px; background: var(--ink-3); overflow: hidden; }
+.bar > i { display: block; height: 100%; border-radius: 3px; background: var(--brand); }
+.notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--r-ctl); background: var(--ink-2); border: 1px solid var(--rule); font-size: 12.5px; color: var(--text-2); }
+.notice b { color: var(--text-1); font-weight: 600; }
+.notice.warn { border-color: color-mix(in srgb, var(--warning) 35%, var(--rule)); background: color-mix(in srgb, var(--warning) 7%, var(--ink-1)); }
+.notice.crit { border-color: color-mix(in srgb, var(--critical) 40%, var(--rule)); background: color-mix(in srgb, var(--critical) 7%, var(--ink-1)); }
+.notice.brand { border-color: color-mix(in srgb, var(--brand) 40%, var(--rule)); background: var(--brand-soft); }
+.notice svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--rule); padding: 0 18px; }
+.tabs button { background: none; border: 0; padding: 13px 0 11px; color: var(--text-2); font-size: 13.5px; border-bottom: 2px solid transparent; display: inline-flex; gap: 7px; align-items: center; }
+.tabs button.on { color: var(--text-1); border-bottom-color: var(--brand); font-weight: 580; }
+.tabs .count { font-size: 11px; color: var(--text-3); }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font-size: 12.5px; color: var(--text-2); font-weight: 500; }
+.field .hint { font-size: 11.5px; color: var(--text-3); }
+.field .err { font-size: 11.5px; color: var(--critical-fg); }
+.input { height: 34px; padding: 0 12px; border-radius: var(--r-ctl); border: 1px solid var(--rule-strong); background: var(--ink-0); display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.input .sfx { margin-left: auto; color: var(--text-3); font-size: 12px; }
+.input.bad { border-color: var(--critical-fg); }
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 14px; }
+.form .full { grid-column: 1 / -1; }
+svg text { font-family: var(--font-sans); }
+.chart { width: 100%; height: auto; display: block; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-2); flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+
+/* band */
+.band-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) 120px; gap: 16px; align-items: center; }
+
+/* timeline */
+.tl { display: flex; flex-direction: column; gap: 0; }
+.tl-item { display: grid; grid-template-columns: 74px 14px minmax(0, 1fr); gap: 10px; padding-bottom: 14px; position: relative; }
+.tl-item time { font-size: 12px; color: var(--text-3); text-align: right; padding-top: 1px; }
+.tl-item .pt { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--brand); background: var(--ink-1); margin-top: 5px; position: relative; z-index: 1; }
+.tl-item::before { content: ""; position: absolute; left: 88px; top: 14px; bottom: 0; width: 1px; background: var(--rule-2); }
+.tl-item:last-child::before { display: none; }
+
+/* dock */
+.dock { position: sticky; top: env(safe-area-inset-top, 0px); height: 100vh; border-left: 1px solid var(--rule); background: var(--ink-1); display: flex; flex-direction: column; min-width: 0; }
+.dock-h { height: 60px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--rule); }
+.dock-b { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.ctx { display: flex; flex-wrap: wrap; gap: 6px; }
+.msg { padding: 12px 14px; border-radius: 12px; background: var(--ink-2); border: 1px solid var(--rule); font-size: 13px; line-height: 1.65; }
+.msg.me-msg { background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 30%, transparent); align-self: flex-end; max-width: 90%; }
+.cite { display: inline-flex; align-items: center; height: 18px; padding: 0 5px; margin: 0 2px; border-radius: 4px; font-size: 11px; font-family: var(--font-mono); background: var(--ink-3); color: var(--brand); vertical-align: 1px; }
+.composer { border-top: 1px solid var(--rule); padding: 12px 16px 16px; }
+.composer .box { border: 1px solid var(--rule-2); border-radius: 12px; background: var(--ink-0); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+
+/* overlays */
+.scrim { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, var(--ink-0) 70%, transparent); backdrop-filter: blur(3px); display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; }
+.palette { width: min(620px, 100%); border-radius: var(--r-pop); background: var(--ink-1); box-shadow: var(--pop); overflow: hidden; }
+.palette .pi { display: flex; align-items: center; gap: 12px; padding: 0 18px; height: 56px; border-bottom: 1px solid var(--rule); font-size: 15px; }
+.palette .grp { padding: 10px 8px 6px; }
+.palette .grp > span { display: block; padding: 4px 10px 6px; font-size: 11px; color: var(--text-3); letter-spacing: .06em; }
+.palette .it { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 10px; border-radius: 8px; font-size: 13.5px; }
+.palette .it.on { background: var(--ink-2); }
+.palette .it .h { margin-left: auto; font-size: 12px; color: var(--text-3); }
+.palette .foot { display: flex; gap: 18px; padding: 9px 18px; border-top: 1px solid var(--rule); font-size: 12px; color: var(--text-3); }
+
+/* auth */
+.auth { min-height: 100%; display: grid; grid-template-columns: minmax(0, 7fr) minmax(400px, 5fr); }
+.auth-show { position: relative; overflow: hidden; border-right: 1px solid var(--rule); background: var(--ink-0); padding: 40px 56px; display: flex; flex-direction: column; justify-content: space-between; gap: 36px; isolation: isolate; }
+.auth-show::before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px); background-size: 32px 32px; mask-image: radial-gradient(ellipse at 30% 40%, #000 30%, transparent 80%); }
+.auth-show::after { content: ""; position: absolute; z-index: -1; width: 640px; height: 640px; left: -120px; top: 120px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--brand) 16%, transparent), transparent 65%); }
+.auth-form { background: var(--ink-1); display: flex; align-items: center; justify-content: center; padding: 48px max(24px, env(safe-area-inset-right, 0px)) 48px 24px; }
+.auth-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 22px; }
+.hero-line { font-size: 40px; line-height: 1.15; font-weight: 650; letter-spacing: -.01em; max-width: 16ch; }
+.hero-line em { font-style: normal; color: var(--brand); }
+@keyframes drift { from { transform: translateX(-7px); } to { transform: translateX(7px); } }
+@keyframes escape { 0%,42% { transform: translateX(0); stroke: var(--consensus); } 58%,84% { transform: translateX(110px); stroke: var(--quarantine-fg); } 100% { transform: translateX(0); stroke: var(--consensus); } }
+@keyframes flag { 0%,52% { opacity: 0; } 60%,84% { opacity: 1; } 92%,100% { opacity: 0; } }
+.empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 40px 20px; color: var(--text-2); }
+
+/* review switcher */
+.mock { position: fixed; z-index: 80; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 12px; background: var(--ink-1); box-shadow: var(--pop); font-size: 12px; color: var(--text-2); }
+.mock select { height: 30px; border-radius: 8px; border: 1px solid var(--rule-2); background: var(--ink-2); padding: 0 8px; color: var(--text-1); max-width: 200px; }
+.mock .btn { height: 30px; }
+
+@media (max-width: 1680px) { .pulse .hide-lg { display: none; } }
+@media (max-width: 1280px) { .pulse .hide-md { display: none; } .search span.t { display: none; } .search { min-width: 0; } }
+@media (max-width: 1100px) { .c3, .c4, .c5, .c7, .c8, .c9 { grid-column: span 12; } .c6 { grid-column: span 12; } .kpis { grid-template-columns: repeat(2, minmax(0,1fr)); } .kpi:nth-child(2) { border-right: 0; } .kpi:nth-child(-n+2) { border-bottom: 1px solid var(--rule); } .app.with-dock { grid-template-columns: 236px minmax(0,1fr); } .dock { display: none; } }
+@media (max-width: 860px) {
+  .app { grid-template-columns: minmax(0,1fr); }
+  .side { display: none; }
+  .pulse { display: none; }
+  .view { padding: 18px max(16px, env(safe-area-inset-right, 0px)) 80px max(16px, env(safe-area-inset-left, 0px)); }
+  .top { padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); }
+  .auth { grid-template-columns: minmax(0,1fr); } .auth-show { display: none; }
+  .form { grid-template-columns: 1fr; }
+  .band-row { grid-template-columns: 1fr; gap: 6px; }
+}
+@media (max-width: 520px) { .kpis { grid-template-columns: minmax(0,1fr); } .kpi { border-right: 0; border-bottom: 1px solid var(--rule); } .search { display: none; } .mock select { max-width: 130px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+
+<div id="root"></div>
+<div class="mock" role="region" aria-label="效果图导航">
+  <span>效果图 · 示意数据</span>
+  <label class="sr" for="page-pick" hidden>页面</label>
+  <select id="page-pick" aria-label="选择页面"></select>
+  <button class="btn sm" id="theme-btn" type="button">切换主题</button>
+</div>
+
+<script>
+/* ---------------------------------------------------------------- data helpers */
+function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function walk(n, start, vol, seed, drift = 0) { const r = rng(seed); const out = [start]; for (let i = 1; i < n; i++) out.push(out[i - 1] * (1 + drift + (r() - 0.5) * vol)); return out; }
+const fmt = (v, d = 2) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = (v, d = 2) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) + '%';
+const arrow = (v) => v >= 0 ? '▲' : '▼';
+
+/* ---------------------------------------------------------------- icons (Phosphor-style strokes) */
+const I = {
+  pulse: '<path d="M3 12h4l2-6 4 12 2-6h6"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', arb: '<path d="M7 7h11l-3-3M17 17H6l3 3"/>',
+  bell: '<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4"/>', spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>', lens: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+  flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/>', replay: '<path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/>', wallet: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M16 12h2M3 9h18"/>',
+  shield: '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/>', coins: '<circle cx="9" cy="9" r="5"/><path d="M14.5 5.5A5 5 0 1 1 9.5 15"/>', db: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>',
+  graph: '<circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M7 11l10-5M7 13l10 5"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4 12H2M22 12h-2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>', dock: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>', warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>', refresh: '<path d="M20 11a8 8 0 0 0-14-5l-2 2M4 13a8 8 0 0 0 14 5l2-2M4 4v4h4M20 20v-4h-4"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  filter: '<path d="M3 5h18l-7 8v6l-4-2v-4z"/>', down: '<path d="M12 4v12M6 12l6 6 6-6"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', send: '<path d="M4 12 20 4l-6 16-3-7z"/>', lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', play: '<path d="M7 4v16l13-8z"/>', hand: '<path d="M8 13V5a1.5 1.5 0 0 1 3 0v6M11 11V3.5a1.5 1.5 0 0 1 3 0V11M14 11V5a1.5 1.5 0 0 1 3 0v8c0 4-3 8-7 8-3 0-5-2-7-5l-1.5-2.5a1.5 1.5 0 0 1 2.6-1.5L8 15"/>',
+};
+const icon = (name, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name]}</svg>`;
+const mark = (size = 28) => `<svg width="${size}" height="${size}" viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect x=".5" y=".5" width="27" height="27" rx="7" fill="var(--ink-2)" stroke="var(--rule-2)"/><path d="M6.5 14h3M18.5 14h3" stroke="var(--text-3)" stroke-width="1.4" stroke-linecap="round"/><circle cx="14" cy="14" r="7.2" stroke="var(--brand)" stroke-width="1.6"/><circle cx="14" cy="14" r="2.4" fill="var(--brand)"/></svg>`;
+
+/* ---------------------------------------------------------------- chart helpers (all to scale, theme tokens) */
+function spark(vals, { w = 120, h = 32, color = 'var(--brand)', fill = true } = {}) {
+  const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+  const pts = vals.map((v, i) => [i / (vals.length - 1) * (w - 4) + 2, h - 3 - (v - min) / span * (h - 6)]);
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
+  const last = pts[pts.length - 1];
+  const id = 'g' + Math.round(vals[0] * 1000 + vals.length + w) % 100000;
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>${fill ? `<path d="${d}L${last[0]} ${h}L2 ${h}Z" fill="url(#${id})"/>` : ''}<path d="${d}" fill="none" stroke="${color}" stroke-width="1.5"/><circle cx="${last[0]}" cy="${last[1]}" r="2.3" fill="${color}"/></svg>`;
+}
+
+function lineChart({ series, w = 760, h = 260, labels = [], yFmt = (v) => fmt(v, 0), area = 0, marks = [], thresholds = [], bands = [] }) {
+  const pad = { l: 56, r: 16, t: 14, b: 26 };
+  const all = series.flatMap((s) => s.values).concat(thresholds.map((t) => t.value));
+  let min = Math.min(...all), max = Math.max(...all); const sp = (max - min) * 0.08 || 1; min -= sp; max += sp;
+  const n = series[0].values.length;
+  const x = (i) => pad.l + i / (n - 1) * (w - pad.l - pad.r);
+  const y = (v) => pad.t + (1 - (v - min) / (max - min)) * (h - pad.t - pad.b);
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img">`;
+  for (let k = 0; k <= 4; k++) { const v = min + (max - min) * k / 4; s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid-line)"/><text x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end" font-size="10.5" fill="var(--text-3)">${yFmt(v)}</text>`; }
+  labels.forEach((lb, i) => { if (lb) s += `<text x="${x(i)}" y="${h - 7}" text-anchor="middle" font-size="10.5" fill="var(--text-3)">${lb}</text>`; });
+  bands.forEach((b) => { s += `<rect x="${pad.l}" width="${w - pad.l - pad.r}" y="${y(b.to)}" height="${y(b.from) - y(b.to)}" fill="${b.color}" fill-opacity=".07"/>`; });
+  thresholds.forEach((t) => { s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(t.value)}" y2="${y(t.value)}" stroke="${t.color}" stroke-dasharray="4 4"/><text x="${w - pad.r - 4}" y="${y(t.value) - 6}" text-anchor="end" font-size="10.5" fill="${t.color}">${t.label}</text>`; });
+  series.forEach((sr, si) => {
+    const d = sr.values.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('');
+    if (si === area) s += `<defs><linearGradient id="la${si}${w}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sr.color}" stop-opacity=".22"/><stop offset="1" stop-color="${sr.color}" stop-opacity="0"/></linearGradient></defs><path d="${d}L${x(n - 1)} ${h - pad.b}L${x(0)} ${h - pad.b}Z" fill="url(#la${si}${w})"/>`;
+    s += `<path d="${d}" fill="none" stroke="${sr.color}" stroke-width="${sr.width || 1.8}" ${sr.dash ? `stroke-dasharray="${sr.dash}"` : ''}/>`;
+    const lv = sr.values[n - 1]; if (sr.end !== false) s += `<circle cx="${x(n - 1)}" cy="${y(lv)}" r="3.2" fill="${sr.color}" stroke="var(--ink-1)" stroke-width="2"/>`;
+  });
+  marks.forEach((m) => { s += `<line x1="${x(m.i)}" x2="${x(m.i)}" y1="${pad.t}" y2="${h - pad.b}" stroke="${m.color}" stroke-dasharray="2 3"/><rect x="${x(m.i) - 26}" y="${pad.t}" width="52" height="17" rx="4" fill="var(--ink-3)"/><text x="${x(m.i)}" y="${pad.t + 12}" text-anchor="middle" font-size="10.5" fill="${m.color}">${m.label}</text>`; });
+  return s + '</svg>';
+}
+
+function candles({ n = 72, w = 780, h = 330, seed = 7, start = 66800, signals = [] }) {
+  const r = rng(seed); const pad = { l: 8, r: 64, t: 14, b: 70 };
+  const data = []; let p = start;
+  for (let i = 0; i < n; i++) { const o = p; const c = o * (1 + (r() - 0.48) * 0.006); const hi = Math.max(o, c) * (1 + r() * 0.0025); const lo = Math.min(o, c) * (1 - r() * 0.0025); data.push({ o, c, hi, lo, v: 30 + r() * 100 }); p = c; }
+  const min = Math.min(...data.map((d) => d.lo)), max = Math.max(...data.map((d) => d.hi));
+  const ch = h - pad.t - pad.b; const cw = (w - pad.l - pad.r) / n;
+  const y = (v) => pad.t + (1 - (v - min) / (max - min)) * ch;
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="K 线图">`;
+  for (let k = 0; k <= 5; k++) { const v = min + (max - min) * k / 5; s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid-line)"/><text x="${w - pad.r + 8}" y="${y(v) + 4}" font-size="10.5" fill="var(--text-3)">${fmt(v, 0)}</text>`; }
+  const pv = [{ v: min + (max - min) * .82, l: 'R1 经典 Pivot' }, { v: min + (max - min) * .5, l: 'P' }, { v: min + (max - min) * .16, l: 'S1' }];
+  pv.forEach((q) => { s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(q.v)}" y2="${y(q.v)}" stroke="var(--info)" stroke-opacity=".55" stroke-dasharray="6 5"/><text x="${pad.l + 4}" y="${y(q.v) - 5}" font-size="10" fill="var(--text-3)">${q.l}</text>`; });
+  data.forEach((d, i) => {
+    const cx = pad.l + i * cw + cw / 2; const up = d.c >= d.o; const col = up ? 'var(--up)' : 'var(--down)';
+    s += `<line x1="${cx}" x2="${cx}" y1="${y(d.hi)}" y2="${y(d.lo)}" stroke="${col}"/><rect x="${cx - cw * .32}" y="${y(Math.max(d.o, d.c))}" width="${cw * .64}" height="${Math.max(1, Math.abs(y(d.o) - y(d.c)))}" fill="${col}" ${up ? '' : ''}/>`;
+    const vh = d.v / 130 * 36; s += `<rect x="${cx - cw * .32}" y="${h - 22 - vh}" width="${cw * .64}" height="${vh}" fill="${col}" fill-opacity=".35"/>`;
+  });
+  signals.forEach((sg) => { const d = data[sg.i]; const cx = pad.l + sg.i * cw + cw / 2; const buy = sg.t === 'B'; const yy = buy ? y(d.lo) + 14 : y(d.hi) - 14; s += `<g><circle cx="${cx}" cy="${yy}" r="8" fill="${buy ? 'var(--up)' : 'var(--down)'}"/><text x="${cx}" y="${yy + 3.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--ink-0)">${sg.t}</text></g>`; });
+  const last = data[n - 1]; s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(last.c)}" y2="${y(last.c)}" stroke="var(--brand)" stroke-dasharray="2 3"/><rect x="${w - pad.r + 2}" y="${y(last.c) - 9}" width="60" height="18" rx="4" fill="var(--brand)"/><text x="${w - pad.r + 32}" y="${y(last.c) + 4}" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--on-brand)">${fmt(last.c, 1)}</text>`;
+  s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${h - pad.b + 18}" y2="${h - pad.b + 18}" stroke="var(--rule)"/>`;
+  ['10:00', '11:00', '12:00', '13:00', '14:00', '15:00'].forEach((t, i) => { s += `<text x="${pad.l + (i + .5) * (w - pad.l - pad.r) / 6}" y="${h - 4}" text-anchor="middle" font-size="10.5" fill="var(--text-3)">${t}</text>`; });
+  return s + '</svg>';
+}
+
+/* tolerance band: the product's signature primitive */
+function band({ w = 520, h = 74, tol = 8, sources, unit = 'bps', ref = '融合价', compact = false }) {
+  const pad = 22, range = tol * 2.4; const x = (v) => w / 2 + v / range * (w / 2 - pad);
+  // Labels go on up to three rows so neighbours never overlap.
+  const rowOf = new Map(); const lastX = [-1e9, -1e9, -1e9];
+  [...sources].map((src, i) => ({ i, xx: x(Math.max(-range, Math.min(range, src.v))), len: (src.n || '').length * 6.2 + 8 }))
+    .sort((a, b) => a.xx - b.xx).forEach((it) => { let r = 0; while (r < 2 && it.xx - it.len / 2 < lastX[r]) r++; lastX[r] = it.xx + it.len / 2; rowOf.set(it.i, r); });
+  const rows = compact ? 0 : Math.max(0, ...rowOf.values());
+  h += compact ? 0 : rows * 12;
+  const base = compact ? h - 14 : h - 24 - rows * 12;
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="容差带：±${tol} ${unit}">`;
+  s += `<rect x="${x(-tol)}" y="${compact ? 6 : 14}" width="${x(tol) - x(-tol)}" height="${base - (compact ? 6 : 14)}" fill="var(--consensus)" fill-opacity=".08"/>`;
+  [-tol, tol].forEach((t) => { s += `<line x1="${x(t)}" x2="${x(t)}" y1="${compact ? 4 : 10}" y2="${base}" stroke="var(--consensus)" stroke-dasharray="3 3" stroke-opacity=".8"/>`; if (!compact) s += `<text x="${x(t)}" y="9" text-anchor="middle" font-size="10" fill="var(--text-3)">${t > 0 ? '+' : '−'}${tol}</text>`; });
+  for (let v = -Math.floor(range); v <= range; v += 2) s += `<line x1="${x(v)}" x2="${x(v)}" y1="${base}" y2="${base + (v % 4 === 0 ? 5 : 3)}" stroke="var(--rule-strong)" stroke-opacity=".6"/>`;
+  s += `<line x1="${pad / 2}" x2="${w - pad / 2}" y1="${base}" y2="${base}" stroke="var(--rule-strong)"/>`;
+  s += `<line x1="${x(0)}" x2="${x(0)}" y1="${compact ? 2 : 6}" y2="${base + 4}" stroke="var(--brand)" stroke-width="2"/><path d="M${x(0)} ${base - 4}l4 4-4 4-4-4z" fill="var(--brand)"/>`;
+  sources.forEach((src, i) => {
+    const out = Math.abs(src.v) > tol; const xx = x(Math.max(-range, Math.min(range, src.v)));
+    const col = out ? 'var(--quarantine-fg)' : Math.abs(src.v) > tol * .6 ? 'var(--drift)' : 'var(--consensus)';
+    if (out) s += `<rect x="${xx - 4}" y="${(compact ? 8 : 20)}" width="8" height="${base - (compact ? 12 : 26)}" fill="none" stroke="${col}" stroke-width="1.6" rx="1"/>`;
+    else s += `<line x1="${xx}" x2="${xx}" y1="${compact ? 9 : 22}" y2="${base}" stroke="${col}" stroke-width="2.2"/>`;
+    if (!compact && src.n) { const r = rowOf.get(i); s += `${r ? `<line x1="${xx}" x2="${xx}" y1="${base + 6}" y2="${base + 6 + r * 12}" stroke="var(--rule-2)"/>` : ''}<text x="${xx}" y="${base + 17 + r * 12}" text-anchor="middle" font-size="10" fill="${out ? 'var(--quarantine-fg)' : 'var(--text-2)'}">${src.n}</text>`; }
+  });
+  return s + '</svg>';
+}
+
+function ring(value, { size = 92, color = 'var(--consensus)', label = '' } = {}) {
+  const r = size / 2 - 7, c = 2 * Math.PI * r;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${label} ${value}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--ink-3)" stroke-width="7"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${c * value / 100} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="50%" y="52%" text-anchor="middle" font-size="${size / 4.2}" font-weight="650" fill="var(--text-1)" dominant-baseline="middle">${value}</text></svg>`;
+}
+
+function bars(vals, { w = 360, h = 120, color = 'var(--brand)', labels = [], signed = false } = {}) {
+  const pad = { l: 8, r: 8, t: 8, b: labels.length ? 20 : 6 }; const max = Math.max(...vals.map(Math.abs)); const n = vals.length; const bw = (w - pad.l - pad.r) / n;
+  const zero = signed ? pad.t + (h - pad.t - pad.b) / 2 : h - pad.b; const scale = signed ? (h - pad.t - pad.b) / 2 : h - pad.t - pad.b;
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img">`;
+  s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${zero}" y2="${zero}" stroke="var(--rule-2)"/>`;
+  vals.forEach((v, i) => { const bh = Math.abs(v) / max * scale; const col = signed ? (v >= 0 ? 'var(--up)' : 'var(--down)') : color; s += `<rect x="${pad.l + i * bw + bw * .18}" y="${v >= 0 ? zero - bh : zero}" width="${bw * .64}" height="${Math.max(1, bh)}" rx="2" fill="${col}" fill-opacity="${signed ? .85 : .8}"/>`; if (labels[i]) s += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 5}" text-anchor="middle" font-size="10" fill="var(--text-3)">${labels[i]}</text>`; });
+  return s + '</svg>';
+}
+
+const stamp = (t, src, cls = '') => `<span class="stamp ${cls}"><i></i>${t}${src ? ' · ' + src : ''}</span>`;
+const panel = (cls, head, body, flush = false) => `<section class="panel ${cls}">${head}<div class="pb ${flush ? 'flush' : ''}">${body}</div></section>`;
+const head = (title, q = '', tools = '') => `<header class="ph"><h2>${title}</h2>${q ? `<span class="q">${q}</span>` : ''}<div class="tools">${tools}</div></header>`;
+const pageHead = (title, q, tools = '') => `<div class="page-head"><div><h1>${title}</h1><p>${q}</p></div><div class="head-tools">${tools}</div></div>`;
+const seg = (items, on = 0) => `<div class="seg" role="group">${items.map((t, i) => `<button type="button" class="${i === on ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+const coin = (s) => { const b = s.split('-')[0]; return `<span class="sym"><span class="coin ${b.toLowerCase()}">${b[0]}</span>${b}<span class="faint" style="font-weight:400">/${s.split('-')[1] || 'USDT'}</span></span>`; };
+
+/* ---------------------------------------------------------------- navigation */
+const NAV = [
+  { g: '观察', items: [['dashboard', '运行总览', 'pulse'], ['market', '行情中心', 'chart'], ['arbitrage', '套利监控', 'arb']] },
+  { g: '调查', items: [['alerts', '预警管理', 'bell', 12, true], ['copilot', '智能研判', 'spark'], ['analysis', '深度分析', 'lens']] },
+  { g: '验证', items: [['strategies', '策略配置', 'flask'], ['backtest', '策略回测', 'replay'], ['paper', '模拟盘', 'wallet']] },
+  { g: '数据与运行', items: [['dq', '质量隔离台', 'shield', 2, true], ['symbols', '交易对管理', 'coins'], ['storage', '存储治理', 'db'], ['lineage', '数据血缘', 'graph']] },
+];
+const TITLES = { dashboard: '运行总览', market: '行情中心', arbitrage: '套利监控', alerts: '预警管理', copilot: '智能研判', analysis: '深度分析', strategies: '策略配置', backtest: '策略回测', paper: '模拟盘', dq: '质量隔离台', symbols: '交易对管理', storage: '存储治理', lineage: '数据血缘', settings: '设置', forbidden: '无权访问' };
+const EXTRA = [['login', '登录'], ['login-expired', '登录 · 会话已在其他标签页变更'], ['register', '注册'], ['notfound', '404 页面不存在'], ['forbidden', '无权访问（工作台内）'], ['palette', '命令面板（覆盖层）'], ['dock', '证据坞（预警页 + 研判）']];
+
+function shell(page, content, { dock = '' } = {}) {
+  const nav = NAV.map((grp) => `<div class="nav-group"><span>${grp.g}</span>${grp.items.map(([id, t, ic, n, hot]) => `<a href="#${id}" data-go="${id}" class="${page === id ? 'on' : ''}" ${page === id ? 'aria-current="page"' : ''}>${icon(ic)}${t}${n ? `<span class="count ${hot ? 'hot' : ''}">${n}</span>` : ''}</a>`).join('')}</div>`).join('');
+  const btc = walk(40, 66900, .004, 3), eth = walk(40, 3480, .005, 9);
+  return `<div class="app ${dock ? 'with-dock' : ''}">
+  <aside class="side" aria-label="主导航">
+    <div class="brand">${mark()}<div><b>CryptoGuard</b><small>多源行情风控终端</small></div></div>
+    <nav class="nav">${nav}</nav>
+    <div class="side-foot">
+      <div class="nav" style="padding:0"><a href="#settings" data-go="settings" class="${page === 'settings' ? 'on' : ''}">${icon('gear')}设置</a></div>
+      <div class="me"><span class="avatar">值</span><div><b>值守分析员</b><small>analyst · 运维</small></div></div>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <div class="crumb">工作台 <span>/</span> <b>${TITLES[page] || ''}</b></div>
+      <div class="pulse" aria-label="脉搏条">
+        <div><span class="live"></span><span><span class="lbl">链路</span> <b style="font-weight:600">实时</b></span><span class="faint num">延迟 120 ms</span></div>
+        <div><span class="lbl">BTC</span><span class="px num">67,412.5</span><span class="up num">▲ 0.82%</span><span class="hide-md" style="width:84px">${band({ w: 84, h: 26, tol: 8, compact: true, sources: [{ v: -2 }, { v: 1.4 }, { v: 3.2 }, { v: -.6 }, { v: 6.2 }] })}</span></div>
+        <div class="hide-md hide-lg"><span class="lbl">ETH</span><span class="px num">3,486.72</span><span class="down num">▼ 0.41%</span><span style="width:84px">${band({ w: 84, h: 26, tol: 8, compact: true, sources: [{ v: -1 }, { v: 2.1 }, { v: -3.6 }, { v: 11 }, { v: .4 }] })}</span></div>
+        <div><span class="lbl">待处置</span><b class="num">12</b><span class="chip crit">严重 2</span></div>
+      </div>
+      <div class="top-actions">
+        <button class="search" type="button" data-go="palette">${icon('search', 16)}<span class="t">搜索页面、交易对、预警</span><span style="margin-left:auto;display:flex;gap:3px"><kbd>Ctrl</kbd><kbd>K</kbd></span></button>
+        <button class="icon-btn" type="button" aria-label="通知中心">${icon('bell')}<span class="dot"></span></button>
+        <button class="icon-btn" type="button" aria-label="证据坞" data-go="dock">${icon('dock')}</button>
+      </div>
+    </header>
+    <main class="view">${content}</main>
+  </div>${dock}</div>`;
+}
+
+/* ---------------------------------------------------------------- pages */
+const SOURCES = [
+  ['Binance', 67418.2, 0.85, 42, 1.0, 'adopted'], ['OKX', 67409.8, -0.39, 58, 1.0, 'adopted'], ['Bybit', 67420.1, 1.14, 65, .8, 'adopted'],
+  ['Coinbase', 67401.0, -1.70, 110, .8, 'adopted'], ['Kraken', 67455.6, 6.43, 240, .5, 'drift'], ['Bitget', 67486.9, 11.06, 380, 0, 'quarantined'],
+];
+
+function dashboard() {
+  const btcLine = walk(96, 66650, .0035, 21, .00009);
+  const labels = btcLine.map((_, i) => (i % 16 === 0 ? `${String(9 + Math.floor(i / 16)).padStart(2, '0')}:00` : ''));
+  const srcRows = SOURCES.map(([n, p, d, lat, w, st]) => `<tr><td><span class="sym" style="font-weight:520">${n}</span></td><td class="r num">${fmt(p, 1)}</td><td class="r num ${Math.abs(d) > 8 ? '' : ''}" style="color:${Math.abs(d) > 8 ? 'var(--quarantine-fg)' : Math.abs(d) > 4.8 ? 'var(--drift)' : 'var(--text-1)'}">${d > 0 ? '+' : ''}${d.toFixed(2)}</td><td class="r num faint">${lat} ms</td><td class="r num">${w.toFixed(1)}</td><td>${st === 'adopted' ? '<span class="chip ok">采纳</span>' : st === 'drift' ? '<span class="chip warn">漂移 · 降权</span>' : '<span class="chip quar">隔离 · 越界 11 bps</span>'}</td></tr>`).join('');
+  const alerts = [
+    ['crit', 'BTC-USDT', '价格暴跌', '5 分钟跌幅 2.84%，超过阈值 2.5%', '2 分钟前'], ['crit', 'SOL-USDT', '跨源偏离', 'Bitget 偏离融合价 11 bps，已隔离', '6 分钟前'],
+    ['high', 'ETH-USDT', '巨鲸交易', '单笔 1,820 ETH 买入（Binance）', '14 分钟前'], ['high', 'DOGE-USDT', '交易量异常', '成交量为 1 小时均值的 6.2 倍', '22 分钟前'], ['warn', 'BNB-USDT', '资金费率', '资金费率 0.031%，高于 7 日均值', '41 分钟前'],
+  ].map(([s, sym, t, m, ago]) => `<div class="row" style="align-items:flex-start"><span class="sev ${s}" style="padding-top:2px"></span><div style="flex:1;min-width:0"><div style="display:flex;gap:8px;align-items:center">${coin(sym)}<span class="dim" style="font-size:12.5px">${t}</span></div><div class="dim" style="font-size:12.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${m}</div></div><span class="faint" style="font-size:11.5px;white-space:nowrap">${ago}</span></div>`).join('');
+  const pipe = [['采集', '2,184', '条/秒', 'ok', 'Collector × 10 源'], ['Kafka', '312', '积压', 'ok', 'lag · 0.4 s'], ['Flink', '2,160', '条/秒', 'warn', '1 个作业重启中'], ['ClickHouse', '2,151', '行/秒', 'ok', '最近写入 1 s 前'], ['预警', '37', '今日', 'ok', '规则 48 条']];
+  return pageHead('运行总览', '现在系统和行情可信吗？有没有需要我先处理的事？', `${stamp('3 秒前更新', '10 源')}<button class="btn" type="button">${icon('refresh', 15)}刷新本页 <kbd>R</kbd></button>`) + `
+  <div class="grid">
+    <section class="panel primary c8">
+      ${head('融合行情与源一致性', '融合价取各源加权中位数，偏离超出容差的源被隔离', seg(['BTC', 'ETH', 'SOL']))}
+      <div class="pb" style="gap:18px">
+        <div style="display:flex;align-items:flex-end;gap:28px;flex-wrap:wrap">
+          <div><div class="dim" style="font-size:12px;margin-bottom:6px">BTC-USDT · 融合价</div><div class="readout num">67,412.50<span class="unit">USDT</span></div></div>
+          <div style="display:flex;gap:26px;padding-bottom:4px">
+            <div><div class="faint" style="font-size:11.5px">24h</div><div class="up num" style="font-weight:600">▲ +0.82%</div></div>
+            <div><div class="faint" style="font-size:11.5px">采纳源</div><div class="num" style="font-weight:600">4 / 6</div></div>
+            <div><div class="faint" style="font-size:11.5px">最大偏离</div><div class="num" style="font-weight:600;color:var(--quarantine-fg)">11.06 bps</div></div>
+            <div><div class="faint" style="font-size:11.5px">最早源时间</div><div class="num" style="font-weight:600">0.8 s 前</div></div>
+          </div>
+          <div style="margin-left:auto">${stamp('实时推送', '6 源')}</div>
+        </div>
+        ${band({ w: 760, h: 92, tol: 8, sources: SOURCES.map(([n, , d]) => ({ n, v: d })) })}
+        <div class="tbl-wrap" style="margin:0 -18px -16px"><table><thead><tr><th>数据源</th><th class="r">报价</th><th class="r">偏离 bps</th><th class="r">事件延迟</th><th class="r">权重</th><th>融合状态</th></tr></thead><tbody>${srcRows}</tbody></table></div>
+      </div>
+    </section>
+    <section class="panel c4">
+      ${head('先处理的预警', '全库口径', '<button class="btn sm ghost" type="button">全部预警 →</button>')}
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--rule)">
+        ${[['严重', 2, 'crit'], ['高', 7, 'high'], ['中', 18, 'warn'], ['低', 41, 'info']].map(([l, v, c]) => `<div style="padding:12px 0 12px 18px;border-right:1px solid var(--rule)"><div class="sev ${c}" style="font-size:11.5px">${l}</div><div class="num wide" style="font-size:22px;font-weight:620;margin-top:4px">${v}</div></div>`).join('')}
+      </div>
+      <div class="rows">${alerts}</div>
+    </section>
+    <section class="panel c7">
+      ${head('数据管道', '每段同一口径：速率或积压，带新鲜度', stamp('5 秒前'))}
+      <div class="pb">
+        <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px">
+          ${pipe.map(([n, v, u, st, sub], i) => `<div style="position:relative;padding:12px;border-radius:10px;border:1px solid ${st === 'warn' ? 'color-mix(in srgb,var(--warning) 45%,var(--rule))' : 'var(--rule)'};background:var(--ink-2)"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:12px;font-weight:560">${n}</span><span class="stamp ${st === 'warn' ? 'stale' : ''}"><i></i></span></div><div class="num wide" style="font-size:20px;font-weight:620;margin-top:8px">${v}</div><div class="faint" style="font-size:11px">${u}</div><div class="faint" style="font-size:11px;margin-top:8px;border-top:1px dashed var(--rule-2);padding-top:6px">${sub}</div>${i < 4 ? '<span style="position:absolute;right:-8px;top:50%;width:8px;height:1px;background:var(--rule-strong)"></span>' : ''}</div>`).join('')}
+        </div>
+        <div class="notice warn">${icon('warn')}<div><b>Flink 作业 dq-score-job 重启中</b>：自 13:58 起第 2 次重启，质量评分延迟约 40 秒；采集与写入不受影响。</div></div>
+      </div>
+    </section>
+    <section class="panel c5">
+      ${head('数据质量', '最近 1 小时', stamp('12 秒前'))}
+      <div class="pb" style="flex-direction:row;align-items:center;gap:22px;flex-wrap:wrap">
+        ${ring(94, { color: 'var(--consensus)', label: '质量评分' })}
+        <dl class="kv" style="flex:1;min-width:200px;grid-template-columns:max-content 1fr max-content">
+          ${[['覆盖率', '98.6%', 98.6], ['源覆盖率', '9 / 10', 90], ['缺失率', '0.42%', 4], ['异常率', '0.08%', 1]].map(([k, v, b]) => `<dt>${k}</dt><dd><div class="bar"><i style="width:${b}%"></i></div></dd><dd class="num" style="text-align:right">${v}</dd>`).join('')}
+        </dl>
+        <div style="flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap"><span class="chip quar">隔离事件 24h · 3</span><span class="chip warn">降级交易对 · 1</span><span class="chip">处置态 · 观察中</span><span class="chip">人工接管 · 无</span></div>
+      </div>
+    </section>
+    <section class="panel c12">
+      ${head('价格走势', 'BTC-USDT · 融合价', `${seg(['1 分', '5 分', '1 时', '1 日'], 1)}`)}
+      <div class="pb">${lineChart({ series: [{ values: btcLine, color: 'var(--brand)' }], w: 1200, h: 240, labels, yFmt: (v) => fmt(v, 0), marks: [{ i: 62, label: '预警', color: 'var(--critical-fg)' }] })}</div>
+    </section>
+  </div>`;
+}
+
+function market() {
+  const list = [['BTC-USDT', 67412.5, .82, 3], ['ETH-USDT', 3486.72, -.41, 9], ['SOL-USDT', 172.38, 2.64, 13], ['BNB-USDT', 594.1, .21, 17], ['XRP-USDT', .5321, -1.32, 23], ['DOGE-USDT', .1612, 4.9, 29], ['ADA-USDT', .4518, -.66, 31], ['AVAX-USDT', 36.82, 1.08, 37]];
+  const rows = list.map(([s, p, c, seed], i) => `<div class="row" style="padding:10px 14px;${i === 0 ? 'background:var(--brand-soft);box-shadow:inset 3px 0 var(--brand)' : ''}"><div style="flex:1;min-width:0">${coin(s)}<div class="faint num" style="font-size:11px;margin-top:2px">成交额 ${fmt(1.2e9 / (i + 1) / 1e6, 0)}M</div></div>${spark(walk(30, 100, .02, seed, c / 1500), { w: 64, h: 26, color: c >= 0 ? 'var(--up)' : 'var(--down)' })}<div style="text-align:right;min-width:86px"><div class="num" style="font-weight:600">${p < 1 ? p.toFixed(4) : fmt(p, 2)}</div><div class="num ${c >= 0 ? 'up' : 'down'}" style="font-size:12px">${arrow(c)} ${pct(c)}</div></div></div>`).join('');
+  const comp = [['Binance', '在线 · 42 ms', 67418.2, 1.0, 20, .85], ['OKX', '在线 · 58 ms', 67409.8, 1.0, 20, -.39], ['Bybit', '在线 · 65 ms', 67420.1, .8, 16, 1.14], ['Coinbase', '在线 · 110 ms', 67401.0, .8, 16, -1.7], ['Kraken', '在线 · 240 ms', 67455.6, .5, 10, 6.43], ['Bitget', '有报价 · 未采纳', 67486.9, 0, 0, 11.06]];
+  return pageHead('行情中心', '这个交易对此刻的价格可信吗？各源分歧在哪里？', `<span class="select">BTC/USDT</span>${stamp('实时', '6 源')}`) + `
+  <div class="grid">
+    <section class="panel c3" style="align-self:start">${head('自选', '8 个', `<button class="btn sm ghost" type="button">${icon('plus', 14)}添加</button>`)}<div style="padding:10px 14px;border-bottom:1px solid var(--rule)"><div class="input">${icon('search', 15)}<span class="faint">搜索交易对</span></div></div><div class="rows">${rows}</div></section>
+    <div class="c9" style="display:flex;flex-direction:column;gap:16px;min-width:0">
+      <section class="panel primary">
+        ${head('BTC-USDT', '融合价 · 加权中位数', `${seg(['1m', '5m', '15m', '1h', '1d'], 2)}<span class="chip">信号 · 6</span><span class="chip">经典 Pivot</span>`)}
+        <div class="pb">
+          <div style="display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap">
+            <div class="readout num" style="font-size:34px">67,412.50<span class="unit">USDT</span></div>
+            ${[['24h 涨跌', '<span class="up">▲ +0.82%</span>'], ['24h 高', '67,980.0'], ['24h 低', '66,412.3'], ['24h 成交额', '1.21B'], ['资金费率', '0.0100%']].map(([k, v]) => `<div><div class="faint" style="font-size:11.5px">${k}</div><div class="num" style="font-weight:600">${v}</div></div>`).join('')}
+          </div>
+          ${candles({ w: 980, h: 360, signals: [{ i: 14, t: 'B' }, { i: 31, t: 'S' }, { i: 47, t: 'B' }, { i: 63, t: 'S' }] })}
+        </div>
+      </section>
+      <div class="grid">
+        <section class="panel c7">
+          ${head('源对比', '连通 / 有报价 / 被融合采纳 三层分开呈现', stamp('0.8 秒前'))}
+          <div class="pb" style="gap:6px">${band({ w: 620, h: 88, tol: 8, sources: comp.map(([n, , , , , d]) => ({ n, v: d })) })}</div>
+          <div class="tbl-wrap"><table><thead><tr><th>数据源</th><th>连通</th><th class="r">报价</th><th class="r">原始权重</th><th class="r">归一化占比</th><th class="r">偏离 bps</th></tr></thead><tbody>${comp.map(([n, s, p, w, share, d]) => `<tr><td>${n}</td><td class="dim">${s}</td><td class="r num">${fmt(p, 1)}</td><td class="r num">${w.toFixed(1)}</td><td class="r"><span style="display:inline-flex;align-items:center;gap:8px"><span class="bar" style="width:60px"><i style="width:${share * 5}%"></i></span><span class="num">${share}%</span></span></td><td class="r num" style="color:${Math.abs(d) > 8 ? 'var(--quarantine-fg)' : Math.abs(d) > 4.8 ? 'var(--drift)' : 'inherit'}">${d > 0 ? '+' : ''}${d.toFixed(2)}</td></tr>`).join('')}</tbody></table></div>
+          <div style="padding:10px 18px 14px" class="faint">融合价为加权中位数，不随上方勾选变化；Bitget 偏离超过 ±8 bps 容差，被剔除。</div>
+        </section>
+        <section class="panel c5">
+          ${head('资金费率洞察', '已观测小时事实', stamp('4 分钟前'))}
+          <div class="pb">
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">${[['当前费率', '0.0100%'], ['7 日均值', '0.0082%'], ['期现基差', '+4.2 bps']].map(([k, v]) => `<div><div class="faint" style="font-size:11.5px">${k}</div><div class="num wide" style="font-size:18px;font-weight:620">${v}</div></div>`).join('')}</div>
+            ${bars([.8, 1.0, .6, 1.2, .9, 1.1, -.2, .4, 1.0, 1.3, .7, 1.0, .5, .9, 1.1, 1.0, .8, -.1, .6, 1.0, 1.2, .9, 1.0, 1.0], { w: 440, h: 130, signed: true, labels: ['00', '', '', '', '', '', '06', '', '', '', '', '', '12', '', '', '', '', '', '18', '', '', '', '', '23'] })}
+            <div class="faint" style="font-size:12px">单位：基点（0.01%）· 每小时结算 · OKX 永续</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>`;
+}
+
+function arbitrage() {
+  const opps = [['BTC-USDT', 'OKX', 'Binance', 18.6, 9.8, 4.2], ['ETH-USDT', 'Bybit', 'Coinbase', 22.4, 11.2, 7.1], ['SOL-USDT', 'Binance', 'Kraken', 31.0, 14.5, 12.8], ['XRP-USDT', 'OKX', 'Bitget', 12.2, 10.6, 3.0], ['DOGE-USDT', 'Bybit', 'OKX', 9.4, 10.1, 1.6], ['BNB-USDT', 'Binance', 'OKX', 7.2, 9.0, 0.8]];
+  const rows = opps.map(([s, lo, hi, gross, cost, dur]) => { const net = gross - cost; const max = 32; return `<tr><td>${coin(s)}</td><td class="dim">${lo} → ${hi}</td><td style="min-width:240px"><svg width="220" height="18" viewBox="0 0 220 18" aria-label="毛价差 ${gross} 减成本 ${cost} 等于净价差 ${net.toFixed(1)} bps"><rect x="0" y="5" width="${gross / max * 220}" height="8" rx="2" fill="var(--ink-3)"/><rect x="0" y="5" width="${cost / max * 220}" height="8" rx="2" fill="var(--rule-strong)" fill-opacity=".55"/>${net > 0 ? `<rect x="${cost / max * 220}" y="5" width="${net / max * 220}" height="8" rx="2" fill="var(--up)"/>` : ''}<line x1="${cost / max * 220}" x2="${cost / max * 220}" y1="1" y2="17" stroke="var(--text-2)" stroke-width="1.4"/></svg></td><td class="r num">${gross.toFixed(1)}</td><td class="r num faint">−${cost.toFixed(1)}</td><td class="r num ${net > 0 ? 'up' : 'down'}" style="font-weight:620">${net > 0 ? '+' : '−'}${Math.abs(net).toFixed(1)}</td><td class="r num faint">${dur.toFixed(1)} s</td><td>${net > 0 ? '<span class="chip ok">可执行</span>' : '<span class="chip">成本吞没</span>'}</td></tr>`; }).join('');
+  return pageHead('套利监控', '哪些价差在扣除成本后仍然是真机会？', `${seg(['全部', '仅净价差 > 0'], 1)}<span class="chip ok"><i></i>实时订阅 /topic/arbitrage</span>`) + `
+  <div class="kpis">${[['当前机会', '4', '净价差 > 0 · 共 6 对'], ['净价差中位数', '8.8<small>bps</small>', '已扣手续费 + 滑点 + 资金费'], ['成本口径', '真实分解', '2 对使用 0.25% 估算'], ['独立作业', '有近期数据', '主链预警 · 有近期数据']].map(([k, v, s]) => `<div class="kpi"><div class="k">${k}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`).join('')}</div>
+  <section class="panel primary">${head('机会列表', '毛价差 − 成本 = 净价差（bps）', `<span class="legend"><span><i style="background:var(--ink-3);height:8px"></i>毛价差</span><span><i style="background:var(--rule-strong);height:8px"></i>成本</span><span><i style="background:var(--up);height:8px"></i>净价差</span></span>`)}<div class="tbl-wrap"><table><thead><tr><th>交易对</th><th>低价所 → 高价所</th><th>成本瀑布</th><th class="r">毛价差</th><th class="r">成本</th><th class="r">净价差</th><th class="r">持续</th><th>判断</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+  <div class="grid">
+    <section class="panel c7">${head('价差容差带', '以成本线为容差：越过成本线才是机会')}<div class="pb">${band({ w: 640, h: 92, tol: 10, unit: 'bps', sources: [{ n: 'BTC', v: 4.6 }, { n: 'ETH', v: 11.2 }, { n: 'SOL', v: 16.5 }, { n: 'XRP', v: 1.6 }, { n: 'DOGE', v: -.7 }, { n: 'BNB', v: -1.8 }] })}<div class="faint" style="font-size:12px">中心为 0 价差，两侧虚线为平均成本 ±10 bps；空心框表示净价差为正、越过成本线的交易对。</div></div></section>
+    <section class="panel c5">${head('近 24 小时净价差分布')}<div class="pb">${bars([2, 4, 7, 12, 18, 14, 9, 6, 3, 2, 1, 1], { w: 420, h: 140, labels: ['−6', '', '−2', '', '2', '', '6', '', '10', '', '14', '18'] })}<div class="faint" style="font-size:12px">单位 bps · 主链 net_spread_pct 已是净值，不重复扣费</div></div></section>
+  </div>`;
+}
+
+function alerts(withDock) {
+  const list = [
+    ['crit', 'A-20481', 'BTC-USDT', '价格暴跌', '5 分钟跌幅 2.84%，超过阈值 2.5%', 'OPEN', 3, '13:59:12', true],
+    ['crit', 'A-20479', 'SOL-USDT', '跨源偏离', 'Bitget 偏离 11 bps，已隔离', 'OPEN', 1, '13:55:40', false],
+    ['high', 'A-20475', 'ETH-USDT', '巨鲸交易', '单笔 1,820 ETH 买入', 'ACKED', 1, '13:47:02', false],
+    ['high', 'A-20470', 'DOGE-USDT', '交易量异常', '成交量为均值 6.2 倍', 'ACKED', 4, '13:39:18', false],
+    ['warn', 'A-20466', 'BNB-USDT', '资金费率', '0.031%，高于 7 日均值', 'OPEN', 1, '13:20:55', false],
+    ['warn', 'A-20463', 'XRP-USDT', '价格暴涨', '15 分钟涨幅 3.1%', 'RESOLVED', 2, '12:58:07', false],
+    ['info', 'A-20460', 'ADA-USDT', '套利机会', 'OKX → Binance 净价差 6.2 bps', 'RESOLVED', 1, '12:41:33', false],
+    ['info', 'A-20455', 'AVAX-USDT', '价格暴涨', '5 分钟涨幅 1.6%', 'RESOLVED', 1, '12:30:12', false],
+  ];
+  const life = { OPEN: '<span class="chip crit">待处理</span>', ACKED: '<span class="chip warn">已确认</span>', RESOLVED: '<span class="chip">已解除</span>' };
+  const rows = list.map(([s, id, sym, t, m, st, dedup, time, sel]) => `<tr class="${sel ? 'sel' : ''}"><td><span class="check ${sel ? 'on' : ''}"></span></td><td><span class="sev ${s}">${{ crit: '严重', high: '高', warn: '中', info: '低' }[s]}</span></td><td class="mono faint">${id}</td><td>${coin(sym)}</td><td>${t}</td><td class="dim" style="max-width:280px;overflow:hidden;text-overflow:ellipsis">${m}</td><td>${life[st]}</td><td class="r num faint">${dedup > 1 ? '×' + dedup : ''}</td><td class="r num faint">${time}</td></tr>`).join('');
+  const detail = `<section class="panel c4" style="align-self:start">${head('A-20481', '价格暴跌', '<span class="chip crit">严重</span>')}<div class="pb">
+    <div style="display:flex;justify-content:space-between;align-items:flex-end"><div>${coin('BTC-USDT')}<div class="readout num" style="font-size:28px;margin-top:8px">66,201.4</div></div><div class="down num" style="font-weight:620;font-size:16px">▼ −2.84%</div></div>
+    ${spark(walk(40, 68100, .003, 5, -.0007), { w: 340, h: 70, color: 'var(--down)' })}
+    <dl class="kv"><dt>触发阈值</dt><dd class="num">2.50% / 5 分钟</dd><dt>变动前价格</dt><dd class="num">68,135.0</dd><dt>数据来源</dt><dd>融合价 · 4 源</dd><dt>数据质量分</dt><dd class="num">0.962</dd><dt>聚合</dt><dd>同类 3 条，已合并</dd><dt>触发时间</dt><dd class="num">13:59:12 <span class="faint">UTC 05:59:12</span></dd></dl>
+    <div class="notice brand">${icon('spark')}<div><b>自动简报</b>：近 30 天同类 14 次，30 分钟后继续下跌 9 次（64%）。仅供参考，不构成处置建议。</div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button">确认</button><button class="btn" type="button">解除</button><button class="btn" type="button" data-go="dock">${icon('spark', 15)}研判</button><button class="btn ghost" type="button">在 K 线看这一刻</button></div>
+  </div></section>`;
+  const content = pageHead('预警管理', '哪些预警需要我处理，处理到哪一步了？', `<button class="btn" type="button">清理 30 天前记录…</button><button class="btn" type="button">${icon('refresh', 15)}刷新</button>`) + `
+  <div class="kpis">${[['筛选结果', '68', '全库口径'], ['待处理', '23', '严重 2 · 高 7'], ['已确认', '12', '平均确认用时 6 分钟'], ['今日新增', '37', '较昨日 +9']].map(([k, v, s]) => `<div class="kpi"><div class="k">${k}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`).join('')}</div>
+  <div class="grid">
+    <section class="panel ${withDock ? 'c12' : 'c8'}">
+      <div class="tabs"><button class="on" type="button">预警 <span class="count">68</span></button><button type="button">通知规则 <span class="count">5</span></button><button type="button">投递记录</button></div>
+      <div style="display:flex;gap:8px;padding:12px 18px;border-bottom:1px solid var(--rule);flex-wrap:wrap;align-items:center"><span class="select">全部交易对</span><span class="select">严重度：严重、高</span><span class="select">状态：待处理</span><span class="select">最近 24 小时</span><button class="btn ghost sm" type="button">重置</button><div style="margin-left:auto;display:flex;gap:8px"><span class="faint" style="font-size:12px;align-self:center">已选 1 条</span><button class="btn sm" type="button">批量确认</button><button class="btn sm" type="button">标为已读</button></div></div>
+      <div class="notice brand" style="margin:12px 18px 0">${icon('bell')}<div><b>有 3 条新预警</b> · 点击载入，不打断当前查看 <button class="btn sm ghost" type="button" style="margin-left:6px">载入</button></div></div>
+      <div class="tbl-wrap" style="margin-top:8px"><table><thead><tr><th></th><th>严重度</th><th>编号</th><th>交易对</th><th>类型</th><th>信息</th><th>生命周期</th><th class="r">聚合</th><th class="r">时间</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 18px;border-top:1px solid var(--rule)" class="faint"><span>第 1–8 条，共 68 条</span><div class="seg"><button type="button" class="on">1</button><button type="button">2</button><button type="button">3</button><button type="button">…</button><button type="button">9</button></div></div>
+    </section>
+    ${withDock ? '' : detail}
+  </div>`;
+  return content;
+}
+
+function whyDock() {
+  return `<aside class="dock" aria-label="证据坞">
+    <div class="dock-h">${icon('spark')}<b>证据坞</b><span class="chip brand">只读研判</span><button class="icon-btn" type="button" aria-label="关闭证据坞" style="margin-left:auto" data-go="alerts">${icon('x')}</button></div>
+    <div class="dock-b">
+      <div class="ctx"><span class="chip">交易对 BTC-USDT</span><span class="chip">预警 A-20481</span><span class="chip">证据节点 · 6</span></div>
+      <div class="msg me-msg">这次下跌是真实的市场变动，还是某个源的数据问题？</div>
+      <div style="display:flex;flex-direction:column;gap:6px;font-size:12px">
+        ${[['ok', '读取融合价与 6 源报价', '0.4 s'], ['ok', '检索 13:50–14:00 盘口快照', '1.1 s'], ['ok', '比对成交脉冲（Binance、OKX）', '0.8 s'], ['ok', '检索相似案例 · L2 距离', '0.6 s'], ['run', '生成结论', '']].map(([s, t, d]) => `<div style="display:flex;gap:8px;align-items:center"><span class="stamp ${s === 'run' ? 'stale' : ''}"><i></i></span><span class="${s === 'run' ? '' : 'dim'}">${t}</span><span class="faint num" style="margin-left:auto">${d}</span></div>`).join('')}
+      </div>
+      <div class="msg"><b>结论</b>：更可能是真实的市场下跌，而非单一数据源异常。<br><br><b style="color:var(--consensus)">支持</b>　四个采纳源在同一分钟内同步下跌，偏离均在 ±2 bps 内<span class="cite">K:9f2</span>；同时段 Binance 卖单成交额为买单的 3.4 倍<span class="cite">T:41a</span>。<br><b style="color:var(--high)">反证</b>　Bitget 报价偏离 11 bps 已被隔离，未参与融合<span class="cite">Q:7c1</span>。<br><b style="color:var(--info)">相似案例</b>　2026-09-02 13:41，相似度 0.83（1/(1+L2)，不是胜率）<span class="cite">C:203</span>。</div>
+      <div class="panel" style="box-shadow:none"><div class="pb" style="padding:12px 14px;gap:8px"><div style="display:flex;justify-content:space-between;font-size:12px"><span class="dim">证据时间线</span><span class="faint">13:50 – 14:00</span></div>
+        <div class="tl">${[['13:52:10', '盘口卖一挂单增至 42 BTC'], ['13:56:44', '成交脉冲：3 分钟卖出 610 BTC'], ['13:58:30', 'Bitget 偏离越界，进入隔离'], ['13:59:12', '触发价格暴跌预警']].map(([t, m]) => `<div class="tl-item"><time class="num">${t}</time><span class="pt"></span><span style="font-size:12.5px">${m}</span></div>`).join('')}</div>
+      </div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" type="button">有用</button><button class="btn sm" type="button">误导</button><button class="btn sm ghost" type="button">在智能研判中继续 →</button></div>
+    </div>
+    <div class="composer"><div class="box"><span class="faint">继续追问，Enter 发送，Shift + Enter 换行</span><div style="display:flex;justify-content:space-between;align-items:center"><span class="faint" style="font-size:11.5px">上下文预填，不会自动发送</span><button class="btn primary sm" type="button">${icon('send', 14)}发送</button></div></div></div>
+  </aside>`;
+}
+
+function copilot() {
+  const sessions = [['BTC 下跌追因', 'BTC-USDT', '14:02', true], ['ETH 巨鲸买入影响', 'ETH-USDT', '13:48'], ['规则：SOL 偏离 > 10bps', 'SOL-USDT', '昨天'], ['反事实：剔除 9/2 新闻', 'BTC-USDT', '10-16'], ['DOGE 成交异常', 'DOGE-USDT', '10-15']];
+  return pageHead('智能研判', '围绕一个问题汇集证据，给出可以核对的结论。', '<span class="chip brand">只读建议 · 证据约束</span><button class="btn" type="button">' + icon('plus', 15) + '新研判</button>') + `
+  <div class="grid">
+    <section class="panel c3" style="align-self:start">${head('会话', '5')}<div class="rows">${sessions.map(([t, s, d, on]) => `<div class="row" style="${on ? 'background:var(--brand-soft);box-shadow:inset 3px 0 var(--brand)' : ''}"><div style="flex:1;min-width:0"><div style="font-weight:${on ? 600 : 500};font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t}</div><div class="faint" style="font-size:11.5px;margin-top:2px">${s} · ${d}</div></div></div>`).join('')}</div></section>
+    <section class="panel primary c6" style="min-height:640px">
+      ${head('BTC 下跌追因', '<span class="chip">BTC-USDT</span> <span class="chip">预警 A-20481</span>', '<button class="btn sm ghost" type="button">Trace</button>')}
+      <div class="pb" style="flex:1;gap:16px">
+        <div class="msg me-msg">13:59 的 BTC 暴跌是真实市场变动吗？请给出证据并说明反证。</div>
+        <div class="msg"><div class="faint" style="font-size:11.5px;margin-bottom:8px">研判 · 用时 4.1 s · 6 条证据</div>
+          <b>结论：大概率为真实市场下跌（置信度 中高）。</b><br>四个采纳源同步下跌且彼此偏离不超过 2 bps<span class="cite">K:9f2</span>，同时段主动卖出成交显著放大<span class="cite">T:41a</span>，盘口卖压在下跌前 7 分钟开始累积<span class="cite">O:5d8</span>。唯一偏离较大的 Bitget 已被隔离，未影响融合价<span class="cite">Q:7c1</span>。
+          <div style="margin-top:12px;border:1px solid var(--rule);border-radius:10px;overflow:hidden"><div style="display:flex;justify-content:space-between;padding:8px 12px;border-bottom:1px solid var(--rule);font-size:12px"><span>成交大单脉冲</span><span class="faint">13:50–14:00 · Binance</span></div><div style="padding:8px 12px">${bars([.4, .6, .5, -.8, -1.2, -.9, -2.4, -3.1, -1.6, -.7, .3, .5], { w: 520, h: 110, signed: true, labels: ['50', '', '52', '', '54', '', '56', '', '58', '', '00', ''] })}</div></div>
+          <div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap"><button class="btn sm" type="button">有用</button><button class="btn sm" type="button">误导</button><button class="btn sm" type="button">采纳参考</button><button class="btn sm ghost" type="button">忽略</button></div>
+        </div>
+        <div class="msg me-msg">如果剔除 13:56 的那组成交，RSI 会怎样？</div>
+        <div class="msg"><div style="display:flex;gap:8px;align-items:center"><span class="live" style="background:var(--brand)"></span><span class="dim">正在进行反事实回放 · 已收到 2 帧</span><span class="faint num" style="margin-left:auto">2 s</span></div></div>
+      </div>
+      <div class="composer"><div class="box"><span class="faint">输入问题，键入 / 使用 /rule 规则编译、/replay 反事实回放</span><div style="display:flex;justify-content:space-between;align-items:center"><div style="display:flex;gap:6px"><span class="chip">/rule</span><span class="chip">/replay</span></div><button class="btn primary sm" type="button" disabled style="opacity:.6">研判进行中…</button></div></div></div>
+    </section>
+    <section class="panel c3" style="align-self:start">${head('证据清单', '6 条')}<div class="rows">${[['K:9f2', 'K 线快照', 'OBSERVED', '1m · 13:45–14:00'], ['T:41a', '成交脉冲', 'OBSERVED', 'Binance · 412 笔'], ['O:5d8', '盘口深度', 'OBSERVED', '不平衡度 −0.38'], ['Q:7c1', '隔离事件', 'DERIVED', 'Bitget +11 bps'], ['C:203', '相似案例', 'DERIVED', '相似度 0.83'], ['M:118', '模型信号', 'SYNTHETIC', '仅作降级参考']].map(([id, t, p, d]) => `<div class="row" style="align-items:flex-start;gap:10px"><span class="cite" style="margin:0">${id}</span><div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:540">${t}</div><div class="faint" style="font-size:11.5px">${d}</div></div><span class="chip ${p === 'OBSERVED' ? 'ok' : p === 'DERIVED' ? 'info' : 'warn'}" title="${p}">${p === 'OBSERVED' ? '● 观测' : p === 'DERIVED' ? '◇ 推导' : '! 合成'}</span></div>`).join('')}</div></section>
+  </div>`;
+}
+
+function analysis() {
+  const tf = ['1m', '5m', '15m', '1h', '4h', '1d']; const ind = ['趋势', 'RSI', 'MACD', '布林', 'KDJ'];
+  const cell = (v) => `<td style="text-align:center"><span style="display:inline-block;width:46px;height:22px;border-radius:5px;line-height:22px;font-size:11.5px;font-weight:600;background:${v > 0 ? 'color-mix(in srgb,var(--up) ' + (12 + v * 14) + '%,transparent)' : v < 0 ? 'color-mix(in srgb,var(--down) ' + (12 - v * 14) + '%,transparent)' : 'var(--ink-2)'};color:${v > 0 ? 'var(--up)' : v < 0 ? 'var(--down)' : 'var(--text-3)'}">${v > 0 ? '多' : v < 0 ? '空' : '中'}</span></td>`;
+  const r = rng(4); const mtx = ind.map(() => tf.map(() => Math.round((r() - .45) * 2.4)));
+  const corr = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP']; const cv = [[1, .86, .74, .69, .52], [.86, 1, .79, .71, .55], [.74, .79, 1, .62, .48], [.69, .71, .62, 1, .44], [.52, .55, .48, .44, 1]];
+  return pageHead('深度分析', '多周期、模型与风控给出的结论一致吗？', `<span class="select">BTC/USDT</span>${seg(['1h', '4h', '1d'])}${stamp('数据正常')}`) + `
+  <section class="panel primary"><div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr))">${[['多周期共振', '偏多 · 4/6 周期同向', 'up'], ['风控决策', '允许 · 无限制条件', 'ok'], ['模型治理', 'champion v3.2 生效中', 'brand'], ['数据质量', '0.962 · 1 源隔离', 'warn']].map(([k, v, c], i) => `<div style="padding:16px 18px;${i < 3 ? 'border-right:1px solid var(--rule)' : ''}"><div class="faint" style="font-size:11.5px;letter-spacing:.04em">${k}</div><div style="font-size:15px;font-weight:600;margin-top:6px;color:${c === 'up' ? 'var(--up)' : c === 'warn' ? 'var(--warning)' : c === 'brand' ? 'var(--brand)' : 'var(--consensus)'}">${v}</div></div>`).join('')}</div></section>
+  <div class="grid">
+    <section class="panel c7">${head('多周期共振', '每格为该周期下指标给出的方向')}<div class="tbl-wrap"><table><thead><tr><th>指标</th>${tf.map((t) => `<th style="text-align:center">${t}</th>`).join('')}</tr></thead><tbody>${ind.map((n, i) => `<tr><td>${n}</td>${mtx[i].map(cell).join('')}</tr>`).join('')}</tbody></table></div></section>
+    <section class="panel c5">${head('支撑与压力', '经典 Pivot · 4h')}<div class="pb" style="gap:8px">${[['R2', 68920, 62], ['R1', 68140, 84], ['当前', 67412.5, 0], ['S1', 66780, 78], ['S2', 66010, 55]].map(([k, v, s]) => k === '当前' ? `<div style="display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:8px;background:var(--brand-soft)"><b style="width:40px;color:var(--brand)">现价</b><span class="num" style="font-weight:620">${fmt(v, 1)}</span></div>` : `<div style="display:flex;align-items:center;gap:12px;padding:0 10px"><span style="width:40px" class="${k[0] === 'R' ? 'down' : 'up'}">${k}</span><span class="num" style="width:90px">${fmt(v, 1)}</span><div class="bar" style="flex:1"><i style="width:${s}%;background:${k[0] === 'R' ? 'var(--down)' : 'var(--up)'}"></i></div><span class="faint num" style="font-size:12px;width:36px;text-align:right">${s}</span></div>`).join('')}</div></section>
+    ${[['RSI(14)', '58.4', '中性偏强', walk(40, 52, .06, 2)], ['MACD', '+42.1', '金叉 3 根前', walk(40, 10, .3, 6)], ['布林带', '中轨上方', '带宽 2.1%', walk(40, 67000, .003, 8)], ['KDJ', 'J 81.2', '接近超买', walk(40, 60, .07, 12)]].map(([k, v, s, d]) => `<section class="panel c3">${head(k)}<div class="pb" style="gap:6px"><div class="num wide" style="font-size:22px;font-weight:620">${v}</div><div class="faint" style="font-size:12px">${s}</div>${spark(d, { w: 260, h: 54 })}</div></section>`).join('')}
+    <section class="panel c5">${head('币种相关性', '30 日收益率')}<div class="pb"><table style="font-size:12px"><thead><tr><th></th>${corr.map((c) => `<th style="text-align:center">${c}</th>`).join('')}</tr></thead><tbody>${corr.map((c, i) => `<tr><td style="height:34px">${c}</td>${cv[i].map((v) => `<td style="height:34px;padding:2px"><div style="height:30px;border-radius:5px;display:grid;place-items:center;background:color-mix(in srgb,var(--brand) ${Math.round(v * 60)}%,transparent);color:${v > .7 ? 'var(--on-brand)' : 'var(--text-1)'};font-weight:560" class="num">${v.toFixed(2)}</div></td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
+    <section class="panel c7">${head('模型治理', 'champion / challenger', '<button class="btn sm" type="button">影子对比</button>')}<div class="tbl-wrap"><table><thead><tr><th>角色</th><th>模型</th><th class="r">样本</th><th class="r">命中率</th><th class="r">方向收益</th><th>门控</th></tr></thead><tbody>${[['champion', 'trend-gbm v3.2', 1842, 57.4, 12.6, '生效'], ['challenger', 'trend-gbm v3.3', 1842, 58.9, 14.1, '观察 7 天'], ['challenger', 'lstm-mt v1.1', 1210, 54.2, 6.8, '未达标']].map(([r2, m, n, h, ret, g]) => `<tr><td><span class="chip ${r2 === 'champion' ? 'brand' : ''}">${r2}</span></td><td class="mono">${m}</td><td class="r num">${n}</td><td class="r num">${h}%</td><td class="r num up">+${ret} bps</td><td class="dim">${g}</td></tr>`).join('')}</tbody></table></div><div style="padding:10px 18px 14px" class="faint">晋升与回滚需二次确认，并记录服务端操作人。</div></section>
+  </div>`;
+}
+
+function strategies() {
+  const list = [['BTC 急跌监控', '价格变动', 'BTC-USDT', '阈值 2.5% · 窗口 5 分', true, 14, '13:59', 3], ['主流币跨源偏离', '跨源偏离', '全部', '容差 8 bps · 持续 30 s', true, 41, '13:58', 7], ['巨鲸买卖', '巨鲸交易', 'BTC、ETH', '单笔 ≥ 500 万 USDT', true, 6, '13:47', 1], ['资金费率异常', '资金费率', '永续 12 对', '偏离 7 日均值 3σ', false, 0, '—', 0], ['成交量放大', '交易量异常', 'DOGE、SOL', '倍数 5 × · 窗口 60 分', true, 9, '13:39', 2]];
+  return pageHead('策略配置', '哪些规则在监控市场，它们最近触发得对吗？', '<div class="input" style="width:220px">' + icon('search', 15) + '<span class="faint">搜索策略</span></div><span class="select">全部类型</span><button class="btn primary" type="button">' + icon('plus', 15) + '创建策略</button>') + `
+  <div class="grid">
+    <section class="panel c8"><div class="tbl-wrap"><table><thead><tr><th>策略</th><th>类型</th><th>交易对</th><th>参数</th><th>启用</th><th class="r">触发</th><th class="r">最近触发</th><th class="r">关联预警</th><th></th></tr></thead><tbody>${list.map(([n, t, s, p, on, c, last, al], i) => `<tr class="${i === 1 ? 'sel' : ''}"><td style="font-weight:560">${n}</td><td><span class="chip">${t}</span></td><td class="dim">${s}</td><td class="dim">${p}</td><td><span class="toggle ${on ? 'on' : ''}"></span></td><td class="r num">${c}</td><td class="r num faint">${last}</td><td class="r">${al ? `<a href="#alerts" data-go="alerts" style="color:var(--brand)" class="num">${al} 条 →</a>` : '<span class="faint">无</span>'}</td><td class="r"><button class="btn sm ghost" type="button">编辑</button></td></tr>`).join('')}</tbody></table></div></section>
+    <section class="panel c4" style="align-self:start">${head('编辑 · 主流币跨源偏离', '', '<button class="icon-btn" type="button" aria-label="关闭">' + icon('x', 16) + '</button>')}<div class="pb">
+      <div class="form">
+        <div class="field full"><label>名称</label><div class="input">主流币跨源偏离</div></div>
+        <div class="field"><label>类型</label><div class="input">跨源偏离</div></div>
+        <div class="field"><label>交易对</label><div class="input">全部</div></div>
+        <div class="field"><label>容差</label><div class="input num">8<span class="sfx">bps</span></div><span class="hint">范围 2–50，超出视为偏离</span></div>
+        <div class="field"><label>持续时间</label><div class="input bad num">3<span class="sfx">秒</span></div><span class="err">后端校验：持续时间不得小于 10 秒</span></div>
+        <div class="field"><label>最少参与源</label><div class="input num">3<span class="sfx">个</span></div></div>
+        <div class="field"><label>严重度</label><div class="input">高</div></div>
+        <div class="field full"><label>描述</label><div class="input" style="height:58px;align-items:flex-start;padding-top:8px" >任一源相对融合价偏离超出容差并持续，触发隔离与预警。</div></div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" type="button">取消</button><button class="btn primary" type="button">校验并保存</button></div>
+    </div></section>
+  </div>`;
+}
+
+function backtest() {
+  const eq = walk(120, 10000, .012, 31, .0011); const bench = walk(120, 10000, .01, 33, .0004);
+  let peak = 0; const dd = eq.map((v) => { peak = Math.max(peak, v); return (v / peak - 1) * 100; });
+  const labels = eq.map((_, i) => (i % 20 === 0 ? `10-${String(1 + Math.floor(i / 8)).padStart(2, '0')}` : ''));
+  return pageHead('策略回测', '这套参数在历史上表现如何，比上一次好在哪里？', '<button class="btn" type="button">在模拟盘中继续观察</button>') + `
+  <div class="grid">
+    <section class="panel c3" style="align-self:start">${head('参数')}<div class="pb"><div class="form" style="grid-template-columns:1fr">
+      ${[['策略', 'MACD 交叉', ''], ['交易对', 'BTC/USDT', ''], ['时间窗', '10-01 00:00 → 10-15 00:00', '≤ 31 天'], ['数据源 · 引擎', 'K 线 · BAR', ''], ['K 线周期', '15 分钟', ''], ['初始资金', '10,000 USDT', ''], ['手续费率', '0.10 %', '上限 1%'], ['滑点', '5 bps', ''], ['仓位比例', '50 %', '']].map(([l, v, h]) => `<div class="field"><label>${l}</label><div class="input num">${v}</div>${h ? `<span class="hint">${h}</span>` : ''}</div>`).join('')}
+      <div class="field"><label>MACD 参数</label><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px"><div class="input num">12</div><div class="input num">26</div><div class="input num">9</div></div></div>
+    </div><button class="btn primary" type="button" style="justify-content:center">${icon('play', 14)}开始回测</button></div></section>
+    <div class="c9" style="display:flex;flex-direction:column;gap:16px;min-width:0">
+      <section class="panel primary">${head('权益曲线', 'Run 7f3a · MACD 交叉 · BTC-USDT · 15 分', '<span class="legend"><span><i style="background:var(--brand)"></i>本次</span><span><i style="background:var(--text-3)"></i>持有基准</span></span>')}<div class="pb">${lineChart({ series: [{ values: eq, color: 'var(--brand)' }, { values: bench, color: 'var(--text-3)', width: 1.2, dash: '4 4', end: false }], w: 980, h: 250, labels, yFmt: (v) => fmt(v, 0) })}<div style="margin-top:-4px">${lineChart({ series: [{ values: dd, color: 'var(--down)' }], w: 980, h: 90, area: 0, yFmt: (v) => v.toFixed(0) + '%' })}</div></div></section>
+      <div class="grid">
+        ${[['收益', [['总收益率', '+14.82%', 'up'], ['最终资金', '11,482.0', ''], ['年化', '+386%', 'up'], ['交易成本', '61.2', '']]], ['风险', [['最大回撤', '−6.41%', 'down'], ['夏普', '2.31', ''], ['Sortino', '3.12', ''], ['Calmar', '4.88', '']]], ['交易质量', [['交易次数', '38 笔', ''], ['胜率', '57.9%', ''], ['盈利 / 亏损', '22 / 16', ''], ['Profit Factor', '1.74', '']]]].map(([t, items]) => `<section class="panel c4">${head(t)}<div class="pb" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">${items.map(([k, v, c]) => `<div><div class="faint" style="font-size:11.5px">${k}</div><div class="num wide ${c}" style="font-size:19px;font-weight:620">${v}</div></div>`).join('')}</div></section>`).join('')}
+      </div>
+      <section class="panel">${head('运行历史', '勾选 2 条对比', '<button class="btn sm" type="button">对比所选（2）</button>')}<div class="tbl-wrap"><table><thead><tr><th></th><th>Run</th><th>策略</th><th>交易对</th><th class="r">总收益</th><th class="r">最大回撤</th><th class="r">Sharpe</th><th>状态</th><th class="r">创建时间</th></tr></thead><tbody>${[['7f3a', 'MACD', 14.82, -6.41, 2.31, '完成', true], ['6c19', 'MACD', 9.27, -8.02, 1.64, '完成', true], ['5b80', '布林带', -2.14, -11.3, -.21, '完成', false], ['4a2e', 'KDJ', null, null, null, '失败', false]].map(([id, s, r3, d, sh, st, on]) => `<tr><td><span class="check ${on ? 'on' : ''}"></span></td><td class="mono">${id}</td><td>${s}</td><td>BTC-USDT</td><td class="r num ${r3 == null ? 'faint' : r3 >= 0 ? 'up' : 'down'}">${r3 == null ? '—' : pct(r3)}</td><td class="r num ${d == null ? 'faint' : ''}" style="${d == null ? '' : 'color:var(--warning)'}">${d == null ? '—' : d.toFixed(2) + '%'}</td><td class="r num">${sh == null ? '<span class="faint">—</span>' : sh.toFixed(2)}</td><td>${st === '完成' ? '<span class="chip ok">完成</span>' : '<span class="chip crit">失败</span>'}</td><td class="r num faint">10-18 ${['13:40', '11:02', '09:55', '09:31'][['7f3a', '6c19', '5b80', '4a2e'].indexOf(id)]}</td></tr>`).join('')}</tbody></table></div></section>
+    </div>
+  </div>`;
+}
+
+function paper() {
+  const eq = walk(80, 10000, .006, 51, .0006);
+  return pageHead('模拟盘', '这个策略在实时行情里跑得怎么样？', '<button class="btn" type="button">' + icon('plus', 15) + '新建账户</button>') + `
+  <div class="grid">
+    <section class="panel c3" style="align-self:start">${head('账户', '3')}<div class="rows">${[['MACD · BTC', '自动喂价', '+3.82%', true], ['布林 · ETH', '实时手动', '−0.64%'], ['调试 · SOL', '调试手填', '尚无数据']].map(([n, m, r2, on]) => `<div class="row" style="${on ? 'background:var(--brand-soft);box-shadow:inset 3px 0 var(--brand)' : ''}"><div style="flex:1"><div style="font-weight:${on ? 600 : 500}">${n}</div><div class="faint" style="font-size:11.5px">${m}</div></div><span class="num ${r2.startsWith('+') ? 'up' : r2.startsWith('−') ? 'down' : 'faint'}" style="font-size:12.5px">${r2}</span></div>`).join('')}</div></section>
+    <div class="c9" style="display:flex;flex-direction:column;gap:16px;min-width:0">
+      <div class="notice warn">${icon('warn')}<div><b>当前策略仅作标签，自动模式不会产生交易。</b> 模拟盘引擎尚不计算策略信号，自动与实时喂价的信号恒为 HOLD（后端需求已登记）。</div></div>
+      <div class="kpis">${[['账户权益', '10,382.4<small>USDT</small>', '起始 10,000'], ['累计收益', '<span class="up">+3.82%</span>', '运行 6 天'], ['持仓市值', '5,214.0', '1 个持仓'], ['喂价模式', '自动', '每 60 秒推进一根 K 线']].map(([k, v, s]) => `<div class="kpi"><div class="k">${k}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`).join('')}</div>
+      <section class="panel primary">${head('权益', 'MACD · BTC · 账户 #12', seg(['自动', '实时手动', '调试手填']))}<div class="pb">${lineChart({ series: [{ values: eq, color: 'var(--brand)' }], w: 980, h: 220, labels: eq.map((_, i) => (i % 16 === 0 ? `10-${12 + i / 16}` : '')), yFmt: (v) => fmt(v, 0) })}</div></section>
+      <div class="grid">
+        <section class="panel c6">${head('持仓')}<div class="tbl-wrap"><table><thead><tr><th>交易对</th><th class="r">数量</th><th class="r">均价</th><th class="r">现价</th><th class="r">浮动盈亏</th></tr></thead><tbody><tr><td>${coin('BTC-USDT')}</td><td class="r num">0.0774</td><td class="r num">66,180.0</td><td class="r num">67,412.5</td><td class="r num up">+95.39</td></tr></tbody></table></div></section>
+        <section class="panel c6">${head('成交', '最近 5 笔')}<div class="tbl-wrap"><table><thead><tr><th>时间</th><th>方向</th><th class="r">价格</th><th class="r">数量</th></tr></thead><tbody>${[['10-18 13:45', '买入', 66180.0, .0774], ['10-17 22:15', '卖出', 66940.5, .0761], ['10-17 09:30', '买入', 65802.1, .0761], ['10-16 18:00', '卖出', 66455.0, .0748], ['10-16 02:45', '买入', 65120.4, .0748]].map(([t, d, p, q]) => `<tr><td class="num faint">${t}</td><td class="${d === '买入' ? 'up' : 'down'}">${d}</td><td class="r num">${fmt(p, 1)}</td><td class="r num">${q.toFixed(4)}</td></tr>`).join('')}</tbody></table></div></section>
+      </div>
+    </div>
+  </div>`;
+}
+
+function dq() {
+  const stream = [['14:01:22', 'BTC-USDT', 'Bitget', 11.06, 8, 'SOURCE_DEVIATION', '隔离中'], ['13:58:30', 'SOL-USDT', 'Bitget', 13.4, 8, 'SOURCE_DEVIATION', '隔离中'], ['13:52:07', 'ETH-USDT', 'Kraken', 6.9, 8, 'LATE_EVENT', '观察'], ['13:41:55', 'DOGE-USDT', 'OKX', 22.1, 15, 'PRICE_JUMP', '已释放'], ['13:30:12', 'XRP-USDT', 'Bybit', 9.2, 10, 'STALE_QUOTE', '已释放']];
+  return pageHead('质量隔离台', '现在需要我动手吗？', '<button class="btn danger" type="button">' + icon('hand', 15) + '人工接管…</button>') + `
+  <section class="panel primary" style="overflow:hidden">
+    <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr))">
+      ${[['事件等级', '<span class="chip high">P2 · 局部降级</span>'], ['生命周期', '检测 → <b>隔离</b> → 恢复'], ['待确认', '<b class="num" style="color:var(--warning)">1 条</b> · 上限 4 小时'], ['采集器执行', '<span class="chip ok"><i></i>已执行抑制</span>'], ['人工接管', '无 · 上限 6 小时']].map(([k, v], i) => `<div style="padding:16px 18px;${i < 4 ? 'border-right:1px solid var(--rule)' : ''}"><div class="faint" style="font-size:11.5px">${k}</div><div style="margin-top:8px;font-size:13.5px">${v}</div></div>`).join('')}
+    </div>
+    <div style="display:flex;border-top:1px solid var(--rule)">${['检测', '评估', '隔离', '确认', '恢复'].map((s, i) => `<div style="flex:1;height:4px;background:${i < 3 ? 'var(--brand)' : 'var(--ink-3)'};margin-right:2px"></div>`).join('')}</div>
+  </section>
+  <div class="grid">
+    <section class="panel c8">
+      <div class="tabs"><button class="on" type="button">隔离流水 <span class="count">5</span></button><button type="button">跨源可疑事件 <span class="count">2</span></button><button type="button">审计时间线</button></div>
+      <div class="tbl-wrap"><table><thead><tr><th>时间</th><th>交易对</th><th>数据源</th><th>偏离 vs 判定边界</th><th>原因码</th><th>状态</th><th></th></tr></thead><tbody>${stream.map(([t, s, src, v, tol, code, st]) => `<tr class="${t === '14:01:22' ? 'sel' : ''}"><td class="num faint">${t}</td><td>${coin(s)}</td><td>${src}</td><td style="width:200px">${band({ w: 190, h: 26, tol, compact: true, sources: [{ v }] })}</td><td class="mono faint">${code}</td><td>${st === '隔离中' ? '<span class="chip quar">隔离中</span>' : st === '观察' ? '<span class="chip warn">观察</span>' : '<span class="chip">已释放</span>'}</td><td class="r"><button class="btn sm ghost" type="button">证据</button></td></tr>`).join('')}</tbody></table></div>
+    </section>
+    <section class="panel c4" style="align-self:start">${head('人工接管', '向导 · 第 3 步，共 5 步')}<div class="pb">
+      <div style="display:flex;gap:6px">${['交易所', '动作', '影响预览', '原因与工单', '确认'].map((s, i) => `<div style="flex:1"><div style="height:3px;border-radius:2px;background:${i < 3 ? 'var(--brand)' : 'var(--ink-3)'}"></div><div style="font-size:11px;margin-top:6px;color:${i === 2 ? 'var(--text-1)' : 'var(--text-3)'}">${s}</div></div>`).join('')}</div>
+      <div class="notice crit">${icon('warn')}<div><b>整所暂停 Bitget</b>：影响 12 个交易对的采集，融合价将由其余 5 源计算；BTC、ETH、SOL 的采纳源降为 4 个。</div></div>
+      <dl class="kv"><dt>受影响交易对</dt><dd>12</dd><dt>预计持续</dt><dd>最长 6 小时，到期自动释放</dd><dt>当前隔离</dt><dd>2 条事件会随接管合并</dd></dl>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" type="button">上一步</button><button class="btn primary" type="button">下一步：填写原因</button></div>
+    </div></section>
+  </div>`;
+}
+
+function symbols() {
+  return pageHead('交易对管理', '哪些交易对在被采集，还有哪些可以加入？', '<button class="btn" type="button">批量导入…</button><button class="btn primary" type="button">' + icon('plus', 15) + '添加交易对</button>') + `
+  <section class="panel primary"><div class="pb" style="display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:12px;align-items:center">
+    ${[['映射中心候选', '1,284', '可映射到 ≥ 2 个源'], ['已入池', '186', '通过校验，等待启用'], ['已启用采集', '142', '平均 4.6 个活跃源']].map(([k, v, s], i) => `${i ? `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 14h14M15 9l5 5-5 5" fill="none" stroke="var(--rule-strong)" stroke-width="1.6"/></svg>` : ''}<div style="padding:14px 16px;border:1px solid var(--rule);border-radius:10px;background:var(--ink-2)"><div class="faint" style="font-size:12px">${k}</div><div class="num wide" style="font-size:26px;font-weight:620;margin-top:4px">${v}</div><div class="faint" style="font-size:11.5px">${s}</div></div>`).join('')}
+  </div></section>
+  <div class="grid">
+    <section class="panel c8"><div class="tabs"><button class="on" type="button">已启用 <span class="count">142</span></button><button type="button">已入池 <span class="count">186</span></button><button type="button">候选 <span class="count">1,284</span></button></div><div class="tbl-wrap"><table><thead><tr><th>交易对</th><th>活跃来源</th><th class="r">24h 消息</th><th class="r">质量分</th><th>采集</th><th></th></tr></thead><tbody>${[['BTC-USDT', ['Binance', 'OKX', 'Bybit', 'Coinbase', 'Kraken', 'Bitget'], '4.82M', .962], ['ETH-USDT', ['Binance', 'OKX', 'Bybit', 'Coinbase', 'Kraken'], '3.10M', .971], ['SOL-USDT', ['Binance', 'OKX', 'Bybit', 'Kraken'], '1.94M', .944], ['DOGE-USDT', ['Binance', 'OKX', 'Bybit'], '0.88M', .930], ['PEPE-USDT', ['Binance', 'OKX'], '0.41M', .881]].map(([s, src, m, q]) => `<tr><td>${coin(s)}</td><td><span style="display:flex;gap:4px;flex-wrap:wrap">${src.map((x) => `<span class="chip" style="height:20px">${x}</span>`).join('')}</span></td><td class="r num">${m}</td><td class="r num">${q.toFixed(3)}</td><td><span class="toggle on"></span></td><td class="r"><button class="btn sm ghost" type="button">停用…</button></td></tr>`).join('')}</tbody></table></div></section>
+    <section class="panel c4" style="align-self:start">${head('批量导入 · 预校验结果', '')}<div class="pb">
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[['可导入', 18, 'ok'], ['跳过', 4, 'info'], ['无效', 2, 'crit']].map(([k, v, c]) => `<div style="padding:10px 12px;border-radius:8px;background:var(--ink-2)"><div class="sev ${c === 'ok' ? '' : c}" style="${c === 'ok' ? 'color:var(--consensus)' : ''};font-size:11.5px">${k}</div><div class="num wide" style="font-size:20px;font-weight:620">${v}</div></div>`).join('')}</div>
+      <div class="mono" style="padding:10px 12px;border-radius:8px;background:var(--ink-0);border:1px solid var(--rule);line-height:1.8">WIF-USDT　✓ 3 源<br>TIA-USDT　✓ 2 源<br>ABC-USDT　✗ 无可用映射<br>BTC-USDT　– 已启用，跳过</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sm" type="button">复制明细</button><button class="btn sm primary" type="button">确认导入 18 个</button></div>
+    </div></section>
+  </div>`;
+}
+
+function storage() {
+  const used = walk(60, 61, .01, 71, .0045); const labels = used.map((_, i) => (i % 10 === 0 ? `9-${String(19 + Math.floor(i / 2)).slice(-2)}` : ''));
+  const proj = used.map((v, i) => (i < 45 ? null : v));
+  return pageHead('存储治理', '容量还够用多久？哪些数据可以安全清理？', '<button class="btn primary" type="button">清理…</button>') + `
+  <div class="kpis">${[['ClickHouse', '78.4%<small>/ 4 TB</small>', '<span style="color:var(--warning)">预计 23 天后达到 90%</span>'], ['MySQL', '41.2%<small>/ 500 GB</small>', '健康'], ['Redis', '63.0%<small>/ 32 GB</small>', '淘汰策略 allkeys-lru'], ['PostgreSQL', '28.7%<small>/ 1 TB</small>', '健康']].map(([k, v, s]) => `<div class="kpi"><div class="k">${k}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`).join('')}</div>
+  <div class="grid">
+    <section class="panel primary c8">${head('ClickHouse 容量趋势', '60 天 · 不截断', '<span class="chip warn">风险告警 · 已开启</span>')}<div class="pb">${lineChart({ series: [{ values: used, color: 'var(--brand)' }], w: 820, h: 260, labels, yFmt: (v) => v.toFixed(0) + '%', thresholds: [{ value: 90, label: '告警阈值 90%', color: 'var(--warning)' }, { value: 95, label: '写入保护 95%', color: 'var(--critical-fg)' }] })}</div></section>
+    <section class="panel c4">${head('清理', '三步，先演练')}<div class="pb">
+      ${[['1', '选择范围', 'market_ticks · 90 天前 · 全部交易对', true], ['2', '演练预览', '将删除 1.21 亿行，释放约 412 GB', true], ['3', '确认执行', '输入表名以确认，随后轮询作业到终态', false]].map(([n, t, d, done]) => `<div style="display:flex;gap:12px"><span style="width:24px;height:24px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:12px;font-weight:650;background:${done ? 'var(--brand)' : 'var(--ink-3)'};color:${done ? 'var(--on-brand)' : 'var(--text-2)'}">${n}</span><div><div style="font-weight:580">${t}</div><div class="faint" style="font-size:12.5px">${d}</div></div></div>`).join('')}
+      <div class="field"><label>输入 <span class="mono">market_ticks</span> 以确认</label><div class="input mono">market_ti<span style="width:1px;height:16px;background:var(--brand);display:inline-block"></span></div></div>
+      <button class="btn danger" type="button" disabled style="opacity:.55;justify-content:center">删除 1.21 亿行</button>
+    </div></section>
+  </div>`;
+}
+
+function lineage() {
+  const lanes = ['采集', '消息', '计算', '存储', '服务'];
+  const nodes = [[0, 0, 'okx-collector', 'ok'], [0, 1, 'binance-collector', 'ok'], [0, 2, 'bitget-collector', 'bad'], [1, 1, 'kafka · market.ticks', 'ok'], [2, 0, 'fusion-job', 'ok'], [2, 1, 'dq-score-job', 'warn'], [2, 2, 'arbitrage-job', 'ok'], [3, 0, 'ClickHouse', 'ok'], [3, 1, 'Redis', 'ok'], [3, 2, 'MySQL', 'ok'], [4, 1, 'api-service', 'ok']];
+  const W = 1000, H = 330, lx = (l) => 30 + l * 200, ny = (r) => 60 + r * 90;
+  const edges = [[0, 3], [1, 3], [2, 3], [3, 4], [3, 5], [3, 6], [4, 7], [4, 8], [5, 7], [6, 9], [7, 10], [8, 10], [9, 10]];
+  const col = (s) => (s === 'ok' ? 'var(--consensus)' : s === 'warn' ? 'var(--warning)' : 'var(--critical-fg)');
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="数据血缘泳道图">`;
+  lanes.forEach((l, i) => { svg += `<rect x="${lx(i) - 14}" y="8" width="186" height="${H - 16}" rx="10" fill="var(--ink-2)" fill-opacity=".55"/><text x="${lx(i)}" y="30" font-size="11" fill="var(--text-3)" letter-spacing="1">${l}</text>`; });
+  edges.forEach(([a, b]) => { const A = nodes[a], B = nodes[b]; const x1 = lx(A[0]) + 150, y1 = ny(A[1]), x2 = lx(B[0]), y2 = ny(B[1]); const hot = A[3] !== 'ok'; svg += `<path d="M${x1} ${y1} C${x1 + 30} ${y1} ${x2 - 30} ${y2} ${x2} ${y2}" fill="none" stroke="${hot ? col(A[3]) : 'var(--rule-strong)'}" stroke-opacity="${hot ? .9 : .5}" stroke-width="${hot ? 1.8 : 1.2}" ${hot ? 'stroke-dasharray="5 4"' : ''}/>`; });
+  nodes.forEach(([l, r2, n, s]) => { svg += `<g><rect x="${lx(l)}" y="${ny(r2) - 17}" width="150" height="34" rx="8" fill="var(--ink-1)" stroke="${s === 'ok' ? 'var(--rule-2)' : col(s)}" stroke-width="${s === 'ok' ? 1 : 1.6}"/><circle cx="${lx(l) + 14}" cy="${ny(r2)}" r="4" fill="${col(s)}"/><text x="${lx(l) + 26}" y="${ny(r2) + 4}" font-size="11.5" fill="var(--text-1)">${n}</text></g>`; });
+  svg += '</svg>';
+  return pageHead('数据血缘', '哪里出了问题，会影响到哪些下游？', `${seg(['风险优先', '全图'])}${stamp('15 秒前', '/lineage/summary')}`) + `
+  <div class="grid">
+    <section class="panel primary c9">${head('链路泳道', 'elk 分层布局 · 边标注协议', '<span class="legend"><span><i style="background:var(--consensus)"></i>正常</span><span><i style="background:var(--warning)"></i>滞后</span><span><i style="background:var(--critical-fg)"></i>故障</span></span>')}<div class="pb">${svg}</div></section>
+    <section class="panel c3" style="align-self:start">${head('影响面', '风险优先')}<div class="pb">
+      <div class="notice crit">${icon('warn')}<div><b>bitget-collector 故障</b> · 已 4 分钟无消息</div></div>
+      <dl class="kv"><dt>下游</dt><dd>kafka → 3 个作业 → 3 个存储</dd><dt>受影响</dt><dd>12 个交易对的融合输入</dd><dt>最老滞后</dt><dd>dq-score-job · 40 s</dd><dt>汇总口径</dt><dd>后端 /lineage/summary</dd></dl>
+      <div style="display:flex;flex-direction:column;gap:6px">${[['故障', 1, 'crit'], ['滞后', 1, 'warn'], ['正常', 9, 'ok']].map(([k, v, c]) => `<div style="display:flex;align-items:center;gap:8px"><span class="${c === 'ok' ? 'chip ok' : 'chip ' + c}" style="width:52px;justify-content:center">${k}</span><div class="bar" style="flex:1"><i style="width:${v / 11 * 100}%;background:${c === 'ok' ? 'var(--consensus)' : c === 'warn' ? 'var(--warning)' : 'var(--critical)'}"></i></div><span class="num">${v}</span></div>`).join('')}</div>
+    </div></section>
+  </div>`;
+}
+
+function settings() {
+  return pageHead('设置', '你的账户，以及这台浏览器上的偏好。') + `
+  <div style="display:flex;flex-direction:column;gap:0;max-width:1100px">
+  ${[['账户', '当前登录的身份，以及会话如何保持。', `<section class="panel"><div class="pb" style="flex-direction:row;gap:18px;align-items:center;flex-wrap:wrap"><span class="avatar" style="width:56px;height:56px;font-size:20px">值</span><div style="flex:1;min-width:200px"><div style="font-size:18px;font-weight:620">值守分析员</div><div class="faint">analyst · 用户 ID 7 · 租户 1</div><div style="display:flex;gap:6px;margin-top:8px"><span class="chip">用户</span><span class="chip">运维</span></div></div><button class="btn" type="button">退出登录</button></div><div style="border-top:1px solid var(--rule);padding:12px 18px" class="faint">访问令牌只保存在本标签页的内存中；刷新或新开标签页时，通过安全 Cookie 静默续期。</div></section>`],
+    ['外观', '这台浏览器上的主题与涨跌颜色。', `<section class="panel"><div class="pb" style="gap:18px"><div><div style="font-weight:580;margin-bottom:10px">主题</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${[['跟随系统', '当前为深色', 'sys', true], ['浅色', '白昼台面', 'light'], ['深色', '夜间仪表', 'dark']].map(([t, d, k, on]) => `<div style="border:1px solid ${on ? 'var(--brand)' : 'var(--rule)'};border-radius:10px;overflow:hidden;${on ? 'box-shadow:0 0 0 1px var(--brand)' : ''}"><div style="height:74px;display:grid;grid-template-columns:28px 1fr;${k === 'light' ? 'background:#f2f4f8' : k === 'dark' ? 'background:#0b111d' : 'background:linear-gradient(90deg,#0b111d 50%,#f2f4f8 50%)'}"><div style="border-right:1px solid ${k === 'light' ? '#dde3ec' : '#233049'}"></div><div style="padding:10px;display:flex;flex-direction:column;gap:6px"><div style="height:8px;width:60%;border-radius:3px;background:${k === 'light' ? '#cfd7e3' : '#2d3c58'}"></div><div style="height:22px;border-radius:5px;background:${k === 'light' ? '#ffffff' : '#111a2a'};border:1px solid ${k === 'light' ? '#dde3ec' : '#233049'}"></div></div></div><div style="padding:10px 12px;display:flex;gap:8px;align-items:center"><span style="width:14px;height:14px;border-radius:50%;border:${on ? '4px solid var(--brand)' : '1.5px solid var(--rule-strong)'}"></span><div><div style="font-size:13px;font-weight:560">${t}</div><div class="faint" style="font-size:11.5px">${d}</div></div></div></div>`).join('')}</div></div>
+      <div><div style="font-weight:580;margin-bottom:10px">涨跌颜色</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${[['绿涨红跌', '国际通行', '#61cb7c', '#f68a80', true], ['红涨绿跌', '国内行情软件习惯', '#f68a80', '#61cb7c'], ['蓝涨橙跌', '色觉差异友好', '#5db2f7', '#fd923e']].map(([t, d, u, dn, on]) => `<div style="border:1px solid ${on ? 'var(--brand)' : 'var(--rule)'};border-radius:10px;padding:12px;${on ? 'box-shadow:0 0 0 1px var(--brand)' : ''}"><div style="display:flex;gap:8px;align-items:center"><span style="width:14px;height:14px;border-radius:50%;border:${on ? '4px solid var(--brand)' : '1.5px solid var(--rule-strong)'}"></span><b style="font-weight:560">${t}</b></div><div class="faint" style="font-size:11.5px;margin:4px 0 10px 22px">${d}</div><div class="num" style="display:flex;gap:12px;margin-left:22px;font-weight:600"><span style="color:${u}">▲ +1.24%</span><span style="color:${dn}">▼ −0.86%</span></div></div>`).join('')}</div></div>
+      <div class="faint" style="font-size:12px">只影响这台浏览器；已打开的其他标签页会立即同步。</div></div></section>`],
+    ['自选交易对', '行情中心与运行总览使用的交易对，最多 20 个。', `<section class="panel"><div class="pb"><div style="display:flex;gap:6px;flex-wrap:wrap">${['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'BNB-USDT', 'XRP-USDT', 'DOGE-USDT', 'ADA-USDT', 'AVAX-USDT'].map((s) => `<span class="chip" style="height:28px;padding:0 6px 0 10px;gap:8px">${s}<span class="faint">${icon('x', 12)}</span></span>`).join('')}</div><div style="display:flex;gap:8px"><div class="input" style="flex:1">输入交易对，如 WIF 或 WIFUSDT</div><span class="select">USDT</span><button class="btn" type="button">校验并添加</button></div></div></section>`],
+    ['AI 与模型', '只读配置状态，仅管理员可见。', `<section class="panel"><div class="pb"><div style="display:flex;gap:10px;align-items:center"><span class="chip warn">配置齐备，尚未验证连接</span><span class="faint" style="font-size:12px">上次读取 2 分钟前</span><button class="btn sm ghost" type="button" style="margin-left:auto">刷新状态</button></div><dl class="kv"><dt>配置来源</dt><dd>进程启动配置 · 只读</dd><dt>主模型</dt><dd>端点 ✓ · 模型 ✓ · 密钥 ✓</dd><dt>备模型</dt><dd>端点 ✓ · 模型 ✓ · 密钥 ✗</dd><dt>超时 / 重试</dt><dd>30 秒 · 最多 2 次</dd><dt>连接验证</dt><dd>未验证</dd></dl></div></section>`],
+    ['系统控制台', '外部运维入口，管理员与运维可见。', `<section class="panel"><div class="rows">${[['Flink', '必需 Flink 作业检查', '<span class="chip ok">必需作业运行中</span>', '检查于 13:58', true], ['Grafana', '未接入健康探针', '<span class="chip">未确认</span>', '', true], ['Prometheus', '未接入健康探针', '<span class="chip">未确认</span>', '', false]].map(([n, s, st, t, link]) => `<div class="row"><div style="flex:1"><div style="font-weight:560">${n}</div><div class="faint" style="font-size:12px">${s}</div></div>${st}<span class="faint num" style="font-size:12px;width:90px">${t}</span>${link ? '<button class="btn sm" type="button">打开 ↗</button>' : '<span class="faint" style="font-size:12px">未配置链接</span>'}</div>`).join('')}</div></section>`]].map(([t, s, body]) => `<div style="display:grid;grid-template-columns:220px minmax(0,1fr);gap:32px;padding:22px 0;border-top:1px solid var(--rule)" class="set-sec"><div><h2 style="font-size:15px;font-weight:620">${t}</h2><p class="dim" style="font-size:13px;margin-top:4px">${s}</p></div>${body}</div>`).join('')}
+  </div><style>@media (max-width:860px){.set-sec{grid-template-columns:1fr!important;gap:12px!important}}</style>`;
+}
+
+function forbidden() {
+  return `<div class="empty-state" style="padding:12vh 20px">${band({ w: 260, h: 70, tol: 8, sources: [{ n: '', v: 15 }] })}<h1 style="font-size:22px;color:var(--text-1);margin-top:8px">无权访问存储治理</h1><p style="max-width:44ch">这个工作台需要 <b style="color:var(--text-1)">管理员</b> 或 <b style="color:var(--text-1)">运维</b> 角色；你当前的角色是 <b style="color:var(--text-1)">用户</b>。如需访问，请联系管理员调整角色。</p><div style="display:flex;gap:8px;margin-top:8px"><button class="btn primary" type="button" data-go="dashboard">回到运行总览</button><button class="btn" type="button">复制访问申请信息</button></div></div>`;
+}
+
+/* ---------------------------------------------------------------- auth & standalone */
+function authShowcase() {
+  const src = [['Binance', 152, 114, '6.5s'], ['OKX', 198, 128, '8s'], ['Bybit', 272, 114, '9.5s'], ['Coinbase', 318, 128, '7.2s']];
+  return `<aside class="auth-show"><div style="display:flex;align-items:center;gap:12px">${mark(32)}<div><b style="font-size:16px;font-stretch:108%">CryptoGuard</b><div class="faint" style="font-size:12px">多源行情风控终端</div></div></div>
+  <div style="display:flex;flex-direction:column;gap:30px;max-width:620px">
+    <div><div class="hero-line">每个读数，都带着它的<em>可信度</em>。</div><p class="dim" style="font-size:15px;margin-top:14px;max-width:46ch">看清数据从哪里来、偏离多少、是否可信，再决定怎么处置。</p></div>
+    <div class="panel" style="background:color-mix(in srgb,var(--ink-1) 82%,transparent);backdrop-filter:blur(6px)"><div class="pb" style="gap:8px"><div style="display:flex;justify-content:space-between;font-size:12px"><b style="font-weight:600">BTC-USDT · 融合价</b><span class="faint num">容差 ±8 bps</span></div>
+      <svg class="chart" viewBox="0 0 480 140" aria-hidden="true"><rect x="120" y="40" width="240" height="56" fill="var(--consensus)" fill-opacity=".08"/><line x1="120" x2="120" y1="34" y2="96" stroke="var(--consensus)" stroke-dasharray="3 3"/><line x1="360" x2="360" y1="34" y2="96" stroke="var(--consensus)" stroke-dasharray="3 3"/><text x="120" y="28" text-anchor="middle" font-size="10" fill="var(--text-3)">−8</text><text x="360" y="28" text-anchor="middle" font-size="10" fill="var(--text-3)">+8</text><line x1="16" x2="464" y1="96" y2="96" stroke="var(--rule-strong)"/>${Array.from({ length: 29 }, (_, i) => `<line x1="${16 + i * 16}" x2="${16 + i * 16}" y1="${i % 5 === 0 ? 88 : 92}" y2="96" stroke="var(--rule-strong)" stroke-opacity=".6"/>`).join('')}
+      ${src.map(([n, x, ly, d], i) => `<g style="animation:drift ${d} ease-in-out ${-i}s infinite alternate"><line x1="${x}" x2="${x}" y1="56" y2="96" stroke="var(--consensus)" stroke-width="2.2"/><text x="${x}" y="${ly}" text-anchor="middle" font-size="10.5" fill="var(--text-2)">${n}</text></g>`).join('')}
+      <g style="animation:escape 11s ease-in-out infinite" stroke="var(--consensus)" stroke-width="2.2"><line x1="336" x2="336" y1="56" y2="96"/><text x="336" y="114" text-anchor="middle" font-size="10.5" fill="var(--text-2)" stroke="none">Kraken</text></g>
+      <g style="animation:flag 11s ease-in-out infinite;opacity:0"><rect x="441" y="50" width="10" height="10" fill="none" stroke="var(--quarantine-fg)" stroke-width="1.6"/><text x="446" y="42" text-anchor="middle" font-size="10.5" fill="var(--quarantine-fg)">隔离</text></g>
+      <line x1="240" x2="240" y1="32" y2="100" stroke="var(--brand)" stroke-width="2"/><path d="M240 91l5 5-5 5-5-5z" fill="var(--brand)"/></svg>
+      <div class="faint" style="font-size:12px">容差带示意：读数落在容差内即为共识；越界的数据源被隔离，不参与融合。</div></div></div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:20px">${[['多源融合', '十个数据源独立采集，每个融合价附带偏离与时效。'], ['证据研判', '从异常到证据，结论可以逐条核对。'], ['处置留痕', '接管、确认与释放全程记录，可复盘。']].map(([t, d]) => `<div style="border-top:1px solid var(--rule-2);padding-top:12px"><div style="font-weight:600;font-size:13.5px">${t}</div><div class="dim" style="font-size:12.5px;margin-top:4px">${d}</div></div>`).join('')}</div>
+  </div>
+  <div class="faint" style="font-size:12px;display:flex;gap:16px"><span>${icon('lock', 13)} 访问令牌只保存在内存中</span><span>v3.0 · 生产环境</span></div></aside>`;
+}
+function login(reason) {
+  return `<div class="auth">${authShowcase()}<main class="auth-form"><div class="auth-card">
+    <div><h1 style="font-size:26px;font-weight:650">登录</h1><p class="dim" style="margin-top:6px">使用你的工作账号进入值守终端。</p></div>
+    ${reason ? `<div class="notice brand">${icon('info')}<div>其他标签页的登录状态已变更，本页已清空旧会话，请重新登录。登录后回到 <b>/alerts</b>。</div></div>` : ''}
+    <div class="field"><label for="u">用户名</label><div class="input" id="u">analyst</div></div>
+    <div class="field"><label for="p">密码</label><div class="input" id="p">••••••••<span class="sfx">${icon('lens', 15)}</span></div></div>
+    <button class="btn primary" type="button" style="height:40px;justify-content:center;font-size:14px">登录</button>
+    <div style="display:flex;justify-content:space-between;font-size:12.5px"><span class="faint">还没有账号？</span><a href="#register" data-go="register" style="color:var(--brand);text-decoration:none">创建账号 →</a></div>
+  </div></main></div>`;
+}
+function register() {
+  return `<div class="auth">${authShowcase()}<main class="auth-form"><div class="auth-card">
+    <div><h1 style="font-size:26px;font-weight:650">创建账号</h1><p class="dim" style="margin-top:6px">创建后使用新账号登录。</p></div>
+    <div class="field"><label>用户名</label><div class="input">ops-zhang</div><span class="hint">3–20 个字符</span></div>
+    <div class="field"><label>邮箱 <span class="faint">（可选）</span></label><div class="input">zhang@example.com</div></div>
+    <div class="field"><label>密码</label><div class="input">•••••••</div><span class="hint">5–20 个字符</span></div>
+    <div class="field"><label>确认密码</label><div class="input bad">•••••</div><span class="err">两次输入的密码不一致</span></div>
+    <button class="btn primary" type="button" style="height:40px;justify-content:center;font-size:14px">创建账号</button>
+    <a href="#login" data-go="login" style="color:var(--brand);text-decoration:none;font-size:12.5px">← 返回登录</a>
+  </div></main></div>`;
+}
+function notFound() {
+  return `<main style="min-height:100%;display:grid;place-items:center;padding:40px max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px))"><div style="max-width:520px;display:flex;flex-direction:column;gap:18px">${band({ w: 300, h: 80, tol: 8, sources: [{ n: '/alerts/2048', v: 19 }] })}<div class="faint num" style="letter-spacing:.2em">404</div><h1 style="font-size:28px;font-weight:650">这个页面不存在</h1><p class="dim">地址 <span class="mono" style="background:var(--ink-2);padding:2px 6px;border-radius:4px">/alerts/2048</span> 没有对应的页面。检查链接是否完整，或从下面继续。</p><div style="display:flex;gap:8px"><button class="btn primary" type="button" data-go="dashboard">回到运行总览</button><button class="btn" type="button">返回上一页</button></div></div></main>`;
+}
+function palette() {
+  return `<div class="scrim" role="dialog" aria-label="命令面板"><div class="palette">
+    <div class="pi">${icon('search')}<span>设<span style="width:1px;height:18px;background:var(--brand);display:inline-block;vertical-align:middle;margin-left:1px"></span></span><span class="faint" style="margin-left:auto;font-size:12px">Esc 关闭</span></div>
+    <div class="grp"><span>跳转</span><div class="it on">${icon('gear', 17)}设置<span class="h">页面 ↵</span></div><div class="it">${icon('shield', 17)}质量隔离台<span class="h">页面</span></div></div>
+    <div class="grp"><span>交易对</span><div class="it">${coin('SOL-USDT')}<span class="h">在行情中心打开</span></div></div>
+    <div class="grp"><span>预警</span><div class="it"><span class="mono faint">A-20481</span>BTC-USDT 价格暴跌<span class="h">严重 · 2 分钟前</span></div></div>
+    <div class="grp"><span>操作</span><div class="it">${icon('sun', 17)}切换到浅色主题</div><div class="it">${icon('refresh', 17)}刷新本页数据<span class="h">R</span></div></div>
+    <div class="foot"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 执行</span><span><kbd>Esc</kbd> 关闭</span></div>
+  </div></div>`;
+}
+
+/* ---------------------------------------------------------------- router */
+const PAGES = { dashboard, market, arbitrage, alerts: () => alerts(false), copilot, analysis, strategies, backtest, paper, dq, symbols, storage, lineage, settings, forbidden };
+function render(page) {
+  const root = document.getElementById('root');
+  if (page === 'login') root.innerHTML = login(false);
+  else if (page === 'login-expired') root.innerHTML = login(true);
+  else if (page === 'register') root.innerHTML = register();
+  else if (page === 'notfound') root.innerHTML = notFound();
+  else if (page === 'palette') root.innerHTML = shell('settings', settings()) + palette();
+  else if (page === 'dock') root.innerHTML = shell('alerts', alerts(true), { dock: whyDock() });
+  else root.innerHTML = shell(page, (PAGES[page] || dashboard)());
+  document.getElementById('page-pick').value = page;
+  window.scrollTo(0, 0);
+}
+const pick = document.getElementById('page-pick');
+pick.innerHTML = NAV.map((g) => `<optgroup label="${g.g}">${g.items.map(([id, t]) => `<option value="${id}">${t}</option>`).join('')}</optgroup>`).join('') + `<optgroup label="平台"><option value="settings">设置</option>${EXTRA.map(([id, t]) => `<option value="${id}">${t}</option>`).join('')}</optgroup>`;
+pick.addEventListener('change', () => { location.hash = pick.value; });
+document.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) { e.preventDefault(); location.hash = go.dataset.go; } });
+document.getElementById('theme-btn').addEventListener('click', () => {
+  const root = document.documentElement; const cur = root.dataset.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  root.dataset.theme = cur === 'dark' ? 'light' : 'dark';
+});
+const route = () => render(/^[a-z-]+$/.test(location.hash.slice(1)) ? location.hash.slice(1) : 'dashboard');
+window.addEventListener('hashchange', route);
+route();
+</script>

@@ -7,6 +7,10 @@ import { server, unhandledRequests } from './msw/server'
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
 afterEach(() => {
   cleanup()
+  // Appearance is stored per browser and applied to <html>; each test starts from a fresh browser.
+  localStorage.clear()
+  document.documentElement.removeAttribute('data-theme')
+  document.documentElement.removeAttribute('data-direction')
   server.resetHandlers()
   unhandledRequests.assertNoneSince()
 })
@@ -24,3 +28,18 @@ class NoLayoutResizeObserver {
 }
 Object.defineProperty(window, 'ResizeObserver', { value: NoLayoutResizeObserver, writable: true })
 Object.defineProperty(Element.prototype, 'scrollIntoView', { value: () => undefined, writable: true })
+
+// jsdom has no media queries either; the page behaves as on a system set to the dark theme.
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: (query: string): MediaQueryList => {
+    const list: MediaQueryList = Object.assign(new EventTarget(), {
+      matches: query === '(prefers-color-scheme: dark)',
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    })
+    return list
+  },
+})

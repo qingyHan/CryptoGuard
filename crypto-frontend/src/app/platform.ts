@@ -6,6 +6,7 @@ import type { QueryClient } from '@tanstack/react-query'
 
 import { sessionQueries } from '@/domains/session'
 import { createHttpClient, transportOf } from '@/shared/lib/http'
+import { createAppearanceController } from '@/shared/lib/appearance'
 import type { Platform } from '@/shared/lib/platform'
 import { createSession, type InvalidationReason, type Renewal, type SessionOptions } from '@/shared/lib/session'
 
@@ -39,7 +40,7 @@ export function createPlatform(queryClient: QueryClient, options: PlatformOption
     }
   }
 
-  return { session, transport: transportOf(http) }
+  return { session, transport: transportOf(http), appearance: createAppearanceController() }
 }
 
 /**

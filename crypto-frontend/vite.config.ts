@@ -4,9 +4,26 @@ import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
+import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
+import { applyAppearance } from './src/shared/lib/storage/appearance.ts'
+
 const API_TARGET = process.env['CG_API_TARGET'] ?? 'http://127.0.0.1:18080'
+
+/**
+ * Runs the stored appearance before the first frame: the same function the application calls at
+ * runtime, inlined at the end of <head> (after the charset declaration, which must come within the
+ * first 1024 bytes) so the page is painted in the user's theme from the start. index.html
+ * itself holds no script (red line no-inline-script); this is the only one, and it is type-checked
+ * and tested as part of src/shared/lib/storage.
+ */
+function firstFrameAppearance(): Plugin {
+  return {
+    name: 'cryptoguard:first-frame-appearance',
+    transformIndexHtml: () => [{ tag: 'script', children: `(${applyAppearance.toString()})()`, injectTo: 'head' }],
+  }
+}
 
 export default defineConfig({
   plugins: [
@@ -19,6 +36,7 @@ export default defineConfig({
     react(),
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
+    firstFrameAppearance(),
   ],
   resolve: {
     alias: {

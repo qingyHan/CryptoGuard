@@ -7,11 +7,13 @@ import { SignOutDialog, roleLabel, sessionQueries, type UserProfile } from '@/do
 import type { Platform } from '@/shared/lib/platform'
 import { Avatar, Badge, Button, PageHeader } from '@/shared/ui'
 
+import { AppearanceSettings } from './AppearanceSettings'
+
 export interface SettingsPageProps {
   platform: Platform
 }
 
-/** Settings: who is signed in and how the session works; browser preferences join it as sections. */
+/** Settings: who is signed in and how the session works, and this browser's appearance. */
 export function SettingsPage({ platform }: SettingsPageProps): React.JSX.Element {
   const profile = useQuery(sessionQueries.me(platform))
   const [signOutOpen, setSignOutOpen] = useState(false)
@@ -48,6 +50,10 @@ export function SettingsPage({ platform }: SettingsPageProps): React.JSX.Element
             </Button>
           </div>
         </div>
+      </SettingsSection>
+
+      <SettingsSection id="appearance" title="外观" summary="这台浏览器上的主题与涨跌颜色。">
+        <AppearanceSettings controller={platform.appearance} />
       </SettingsSection>
 
       <SignOutDialog platform={platform} open={signOutOpen} onOpenChange={setSignOutOpen} />

@@ -1,9 +1,11 @@
 import { ArrowRightIcon } from '@phosphor-icons/react/dist/csr/ArrowRight'
 import { MagnifyingGlassIcon } from '@phosphor-icons/react/dist/csr/MagnifyingGlass'
+import { CircleHalfIcon } from '@phosphor-icons/react/dist/csr/CircleHalf'
 import { SignOutIcon } from '@phosphor-icons/react/dist/csr/SignOut'
 import { Command } from 'cmdk'
 import type { ReactNode } from 'react'
 
+import type { ThemePreference } from '@/shared/lib/appearance'
 import { Dialog, Kbd } from '@/shared/ui'
 
 import type { NavigationEntry } from './navigation'
@@ -15,7 +17,14 @@ export interface CommandPaletteProps {
   entries: readonly NavigationEntry[]
   onNavigate: (entry: NavigationEntry) => void
   onSignOut: () => void
+  onTheme: (theme: ThemePreference) => void
 }
+
+const THEMES: readonly { theme: ThemePreference; label: string; keywords: readonly string[] }[] = [
+  { theme: 'dark', label: '切换到深色主题', keywords: ['dark', 'theme', 'shense'] },
+  { theme: 'light', label: '切换到浅色主题', keywords: ['light', 'theme', 'qianse'] },
+  { theme: 'system', label: '主题跟随系统', keywords: ['system', 'theme', 'xitong'] },
+]
 
 const GROUP =
   'px-1 pb-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2.5 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:text-2xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-text-3'
@@ -61,6 +70,7 @@ export function CommandPalette({
   entries,
   onNavigate,
   onSignOut,
+  onTheme,
 }: CommandPaletteProps): React.JSX.Element {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="命令面板" hideTitle placement="top" width="md">
@@ -92,6 +102,21 @@ export function CommandPalette({
                 </PaletteItem>
               )
             })}
+          </Command.Group>
+          <Command.Group heading="外观" className={GROUP}>
+            {THEMES.map(({ theme, label, keywords }) => (
+              <PaletteItem
+                key={theme}
+                value={label}
+                keywords={keywords}
+                icon={<CircleHalfIcon size={18} />}
+                onSelect={() => {
+                  onTheme(theme)
+                }}
+              >
+                {label}
+              </PaletteItem>
+            ))}
           </Command.Group>
           <Command.Group heading="账户" className={GROUP}>
             <PaletteItem

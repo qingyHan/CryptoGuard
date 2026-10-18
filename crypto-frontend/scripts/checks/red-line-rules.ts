@@ -374,7 +374,7 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
   {
     id: 'no-inline-script',
     description:
-      'index.html only loads the bundle: an inline script escapes every JavaScript red line. The first-frame theme script (06 §2.1) must be registered here when it is added.',
+      'index.html only loads the bundle: an inline script escapes every JavaScript red line. The first-frame theme script is injected at build time from a type-checked module (vite.config.ts).',
     appliesTo: (path) => path === 'index.html' || /^public\/.*\.(html|svg)$/.test(path),
     // Inline <script>, event-handler attributes (onload=…) and data:/javascript: sources.
     pattern:
