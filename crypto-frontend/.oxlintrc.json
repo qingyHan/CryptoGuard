@@ -65,7 +65,7 @@
     "import/no-unassigned-import": [
       "error",
       {
-        "allow": ["**/*.css", "@testing-library/jest-dom/vitest"]
+        "allow": ["**/*.css", "@testing-library/jest-dom/vitest", "vitest-canvas-mock"]
       }
     ]
   },

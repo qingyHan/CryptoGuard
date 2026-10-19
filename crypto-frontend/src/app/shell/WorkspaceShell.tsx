@@ -1,7 +1,7 @@
 import { ListIcon } from '@phosphor-icons/react/dist/csr/List'
 import { MagnifyingGlassIcon } from '@phosphor-icons/react/dist/csr/MagnifyingGlass'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 
 import { SignOutDialog, sessionQueries } from '@/domains/session'
@@ -11,7 +11,6 @@ import { createRealtimeHub, RealtimeProvider, stompConnections } from '@/shared/
 import { BrandMark, Dialog, IconButton, Kbd, preloadDialogs } from '@/shared/ui'
 
 import { AccountSummary } from './AccountSummary'
-import { GroupMenu } from './GroupMenu'
 import { NAVIGATION, navigationFor, type NavigationEntry } from './navigation'
 import { NavigationLinks } from './NavigationLinks'
 import { PulseStrip } from './PulseStrip'
@@ -48,7 +47,7 @@ function BrandLink(): React.JSX.Element {
 }
 
 /**
- * The frame around every signed-in workspace: the top bar (brand, task-group menus, search, settings
+ * The frame around every signed-in workspace: the top bar (brand, search, settings
  * and the account), the pulse ribbon under it, and the page itself in `main`, using the full width.
  * Narrow screens open the pages from a drawer.
  */
@@ -56,6 +55,13 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
   const navigate = useNavigate()
   const profile = useQuery(sessionQueries.me(platform))
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // Any change of page closes the drawer, whichever link or history step caused it.
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const [drawerPathname, setDrawerPathname] = useState(pathname)
+  if (drawerPathname !== pathname) {
+    setDrawerPathname(pathname)
+    setDrawerOpen(false)
+  }
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteRequested, setPaletteRequested] = useState(false)
   const [signOutOpen, setSignOutOpen] = useState(false)
@@ -75,6 +81,8 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
   // Ctrl/⌘ K opens the command palette from anywhere in the workspace.
   useEffect(() => {
     const toggle = (event: KeyboardEvent): void => {
+      // A key pressed while an input method is composing belongs to the input method.
+      if (event.isComposing) return
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setPaletteRequested(true)
@@ -96,7 +104,7 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
     createRealtimeHub({
       open: platform.openRealtime ?? stompConnections(realtimeUrl()),
       token: () => platform.session.token(),
-      renew: () => platform.session.refreshOnce(),
+      renew: () => platform.session.renew(),
     }),
   )
   useEffect(() => {
@@ -168,13 +176,6 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
                 <ListIcon size={20} aria-hidden="true" />
               </IconButton>
               <BrandLink />
-              {navigation.groups.length > 0 && (
-                <nav aria-label="主导航" className="ml-4 hidden items-center gap-1 lg:flex">
-                  {navigation.groups.map((group) => (
-                    <GroupMenu key={group.id} group={group} />
-                  ))}
-                </nav>
-              )}
               <div className="ml-auto flex items-center gap-1.5">
                 <button
                   type="button"

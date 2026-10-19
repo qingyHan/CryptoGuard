@@ -1,7 +1,7 @@
-import { screen, within } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { SampleName } from '@test/fixtures/samples'
 import { server } from '@test/msw/server'
@@ -188,5 +188,55 @@ describe('settings · 系统控制台', () => {
 
     const section = await screen.findByRole('region', { name: '系统控制台' })
     expect(await within(section).findByRole('alert')).toHaveTextContent('系统目录暂不可用，请稍后刷新。')
+  })
+})
+
+/**
+ * The system colour scheme as a page sees it through matchMedia: `set` changes it and tells every
+ * list the page asked for, as the browser does when the user switches the system theme.
+ */
+function controlSystemTheme(initial: 'dark' | 'light') {
+  let dark = initial === 'dark'
+  const lists: EventTarget[] = []
+  vi.spyOn(window, 'matchMedia').mockImplementation((query: string): MediaQueryList => {
+    const list: MediaQueryList = Object.assign(new EventTarget(), {
+      get matches() {
+        return query === '(prefers-color-scheme: dark)' ? dark : false
+      },
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    })
+    lists.push(list)
+    return list
+  })
+  return {
+    set(scheme: 'dark' | 'light') {
+      dark = scheme === 'dark'
+      for (const list of lists) list.dispatchEvent(new Event('change'))
+    },
+  }
+}
+
+describe('settings · 外观', () => {
+  it('names the theme the system resolves to when following it, and follows a change of the system theme', async () => {
+    const user = userEvent.setup()
+    const system = controlSystemTheme('dark')
+    serve({ renewal: 'auth/refresh.ok' })
+    await renderRoute({ history: ['/settings'] })
+    const themes = within(await screen.findByRole('region', { name: '外观' })).getByRole('group', { name: '主题' })
+
+    await user.click(within(themes).getByRole('radio', { name: /^跟随系统/ }))
+
+    expect(within(themes).getByRole('radio', { name: /^跟随系统/ })).toBeChecked()
+    expect(within(themes).getByText('当前为深色')).toBeInTheDocument()
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+
+    act(() => {
+      system.set('light')
+    })
+    expect(await within(themes).findByText('当前为浅色')).toBeInTheDocument()
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
   })
 })

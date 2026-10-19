@@ -12,8 +12,9 @@ const marketKeys = {
 }
 
 /**
- * The fused price of `symbol`. Realtime pushes write into the same cache entry
- * (realtime/price-stream.ts); `live` says whether they are arriving, which sets how often to ask.
+ * The REST snapshot of the fused price of `symbol`. Realtime pushes are kept apart from it, in the
+ * quote store (realtime/price-stream.ts); `live` says whether they are arriving, which sets how often
+ * to ask.
  */
 const fusedPriceQuery = (platform: Platform, symbol: string, live: boolean) =>
   queryOptions({

@@ -43,16 +43,20 @@ function fakeTransport(): { open: OpenConnection; opened: FakeConnection[]; last
   }
 }
 
-function setup(overrides: { token?: () => string | undefined; renew?: () => Promise<boolean> } = {}) {
+type Outcome = 'renewed' | 'rejected' | 'unavailable'
+
+function setup(
+  overrides: { token?: () => string | undefined; renew?: () => Promise<Outcome>; now?: () => number } = {},
+) {
   const transport = fakeTransport()
   let token: string | undefined = 'token-1'
-  const renew = vi.fn<() => Promise<boolean>>(overrides.renew ?? (async () => false))
+  const renew = vi.fn<() => Promise<Outcome>>(overrides.renew ?? (async () => 'rejected'))
   const hub = createRealtimeHub({
     open: transport.open,
     token: overrides.token ?? (() => token),
     renew,
     random: () => 0,
-    now: () => 1_000,
+    now: overrides.now ?? (() => 1_000),
   })
   return {
     hub,
@@ -165,7 +169,7 @@ describe('realtime hub · authentication', () => {
       token: () => token,
       renew: async () => {
         token = 'renewed'
-        return true
+        return 'renewed'
       },
     })
     hub.start()
@@ -179,8 +183,8 @@ describe('realtime hub · authentication', () => {
     expect(hub.status()).toBe('live')
   })
 
-  it('gives up as unauthorized when the renewed token is refused as well, or no renewal is possible', async () => {
-    const { hub, transport } = setup({ renew: async () => true })
+  it('gives up as unauthorized when the renewed token is refused as well, or the renewal is refused', async () => {
+    const { hub, transport } = setup({ renew: async () => 'renewed' })
     hub.start()
     await vi.waitFor(() => expect(transport.opened).toHaveLength(1))
     transport.last().handlers.onClosed({ kind: 'unauthorized' })
@@ -190,30 +194,81 @@ describe('realtime hub · authentication', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(transport.opened).toHaveLength(2)
 
-    const refused = setup({ renew: async () => false })
+    const refused = setup({ renew: async () => 'rejected' })
     refused.hub.start()
     await vi.waitFor(() => expect(refused.transport.opened).toHaveLength(1))
     refused.transport.last().handlers.onClosed({ kind: 'unauthorized' })
     await vi.waitFor(() => expect(refused.hub.status()).toBe('unauthorized'))
   })
 
-  it('renews before the first connection when the tab holds no token, and stays unauthorized if it cannot', async () => {
+  it('renews before the first connection when the tab holds no token, and stays unauthorized if refused', async () => {
     let token: string | undefined
     const renewing = setup({
       token: () => token,
       renew: async () => {
         token = 'fresh'
-        return true
+        return 'renewed'
       },
     })
     renewing.hub.start()
     await vi.waitFor(() => expect(renewing.transport.opened).toHaveLength(1))
     expect(renewing.transport.last().headers).toEqual({ Authorization: 'Bearer fresh' })
 
-    const failing = setup({ token: () => undefined, renew: async () => false })
+    const failing = setup({ token: () => undefined, renew: async () => 'rejected' })
     failing.hub.start()
     await vi.waitFor(() => expect(failing.hub.status()).toBe('unauthorized'))
     expect(failing.transport.opened).toHaveLength(0)
+  })
+
+  it('keeps retrying when the renewal could not reach the backend, and connects once it can', async () => {
+    let token = 'expired'
+    let reachable = false
+    const { hub, transport, renew } = setup({
+      token: () => token,
+      renew: async () => {
+        if (!reachable) return 'unavailable'
+        token = 'renewed'
+        return 'renewed'
+      },
+    })
+    hub.start()
+    await vi.waitFor(() => expect(transport.opened).toHaveLength(1))
+    transport.last().handlers.onClosed({ kind: 'unauthorized' })
+
+    await vi.waitFor(() => expect(hub.status()).toBe('reconnecting'))
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(transport.opened).toHaveLength(2)
+    expect(transport.last().headers).toEqual({ Authorization: 'Bearer expired' })
+
+    // The network is back: the old token is refused again, and this time the renewal goes through.
+    reachable = true
+    transport.last().handlers.onClosed({ kind: 'unauthorized' })
+    await vi.waitFor(() => expect(transport.opened).toHaveLength(3))
+    expect(transport.last().headers).toEqual({ Authorization: 'Bearer renewed' })
+    transport.last().handlers.onConnected()
+    expect(hub.status()).toBe('live')
+    expect(renew).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps retrying a first connection whose renewal could not reach the backend', async () => {
+    let token: string | undefined
+    let reachable = false
+    const { hub, transport } = setup({
+      token: () => token,
+      renew: async () => {
+        if (!reachable) return 'unavailable'
+        token = 'fresh'
+        return 'renewed'
+      },
+    })
+    hub.start()
+    await vi.waitFor(() => expect(hub.status()).toBe('reconnecting'))
+    expect(transport.opened).toHaveLength(0)
+
+    reachable = true
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(transport.opened).toHaveLength(1)
+    expect(transport.last().headers).toEqual({ Authorization: 'Bearer fresh' })
   })
 })
 
@@ -240,6 +295,33 @@ describe('realtime hub · subscriptions', () => {
     expect(transport.last().unsubscribed).toEqual([])
     stopSecond()
     expect(transport.last().unsubscribed).toEqual(['/topic/price/BTC-USDT'])
+  })
+
+  it('moves the last-message time on at most once a second, so a busy feed does not re-render its readers', async () => {
+    let clock = 1_000
+    const { hub, transport } = setup({ now: () => clock })
+    hub.start()
+    await vi.waitFor(() => expect(transport.opened).toHaveLength(1))
+    transport.last().handlers.onConnected()
+    const onMessage = vi.fn<(message: unknown) => void>()
+    hub.subscribe('/topic/price/BTC-USDT', onMessage)
+    const changes = vi.fn<() => void>()
+    hub.onChange(changes)
+    const push = transport.last().subscriptions.get('/topic/price/BTC-USDT')
+
+    push?.('{"price":1}')
+    clock += 400
+    push?.('{"price":2}')
+    clock += 599
+    push?.('{"price":3}')
+    expect(hub.lastMessageAt()).toBe(1_000)
+    expect(changes).toHaveBeenCalledTimes(1)
+
+    clock += 1
+    push?.('{"price":4}')
+    expect(hub.lastMessageAt()).toBe(2_000)
+    expect(changes).toHaveBeenCalledTimes(2)
+    expect(onMessage).toHaveBeenCalledTimes(4)
   })
 
   it('subscribes what was asked for before the connection came up, and again after every reconnect', async () => {

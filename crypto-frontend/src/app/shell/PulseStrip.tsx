@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
 import { alertQueries } from '@/domains/alerts'
-import { marketQueries, useFusedPriceStream, type FusedQuote } from '@/domains/market'
+import { useFusedQuote, type FusedQuote } from '@/domains/market'
 import { formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import { useRealtimeHub, useRealtimeStatus, type RealtimeStatus } from '@/shared/lib/realtime'
@@ -100,17 +100,16 @@ function WatchedQuote({
   label: string
   live: boolean
 }): React.JSX.Element {
-  useFusedPriceStream(platform, symbol)
-  const quote = useQuery(marketQueries.fusedPrice(platform, symbol, live))
-  if (quote.data === undefined) {
+  const { quote, failed } = useFusedQuote(platform, symbol, live)
+  if (quote === undefined) {
     return (
       <>
         <span className="text-2xs tracking-wide text-text-3">{label}</span>
-        <span className="text-xs text-text-3">{quote.isError ? '价格不可用' : '读取中…'}</span>
+        <span className="text-xs text-text-3">{failed ? '价格不可用' : '读取中…'}</span>
       </>
     )
   }
-  return <QuoteSummary label={label} quote={quote.data} />
+  return <QuoteSummary label={label} quote={quote} />
 }
 
 /**
@@ -133,12 +132,13 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
           <span className="text-xs text-text-3 tabular">{ageOf(lastMessageAt, now)}</span>
         )}
       </Segment>
+      {/* On a narrow screen the unread count comes before the price, which may then be cut short. */}
       {WATCHED.map(({ symbol, label }, index) => (
-        <Segment key={symbol} className={index > 0 ? 'hidden md:flex' : ''}>
+        <Segment key={symbol} className={index > 0 ? 'hidden md:flex' : 'max-md:order-2 max-md:border-r-0'}>
           <WatchedQuote platform={platform} symbol={symbol} label={label} live={live} />
         </Segment>
       ))}
-      <Segment>
+      <Segment className="max-md:order-1 max-md:border-r">
         <span className="text-2xs tracking-wide text-text-3">未读预警</span>
         {unread.data === undefined ? (
           <span className="text-xs text-text-3">{unread.isError ? '未知' : '读取中…'}</span>

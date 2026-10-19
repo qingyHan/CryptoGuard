@@ -31,7 +31,7 @@ export interface ErrorStateProps {
 /** A failed load: what happened, and a retry when trying again can help. */
 export function ErrorState({ title, children, onRetry, retrying = false }: ErrorStateProps): React.JSX.Element {
   return (
-    <div role="alert" className="flex flex-col items-start gap-2 px-[18px] py-4">
+    <div role="alert" className="flex flex-col items-start gap-2 px-5 py-4">
       <p className="font-medium text-text-1">{title}</p>
       {children !== undefined && <div className="text-sm text-text-2">{children}</div>}
       {onRetry !== undefined && (

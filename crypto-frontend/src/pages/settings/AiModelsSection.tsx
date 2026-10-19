@@ -65,12 +65,13 @@ function ProviderCard({ provider }: { provider: ProviderReadiness }): React.JSX.
 function Configuration({ configuration }: { configuration: AiConfiguration }): React.JSX.Element {
   const state = aiStateOf(configuration)
   const { icon: StateIcon, tile } = STATE_LOOK[state]
+  // `unchecked` facts are claims nobody has verified yet; they are shown in the warning colour.
   const facts = [
-    ['配置来源', '进程启动配置 · 只读'],
-    ['连接验证', '未验证'],
-    ['证据能力验证', '未验证'],
-    ['超时', `${String(configuration.timeoutSeconds)} 秒`],
-    ['最多重试', `${String(configuration.maxRetries)} 次`],
+    { term: '配置来源', detail: '进程启动配置 · 只读', unchecked: false },
+    { term: '连接验证', detail: '未验证', unchecked: true },
+    { term: '证据能力验证', detail: '未验证', unchecked: true },
+    { term: '超时', detail: `${String(configuration.timeoutSeconds)} 秒`, unchecked: false },
+    { term: '最多重试', detail: `${String(configuration.maxRetries)} 次`, unchecked: false },
   ] as const
   return (
     <div className="flex flex-col gap-5">
@@ -81,12 +82,10 @@ function Configuration({ configuration }: { configuration: AiConfiguration }): R
         <output className="block text-lg font-bold text-text-1">{AI_STATE_TEXT[state]}</output>
       </div>
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-panel bg-rule sm:grid-cols-5">
-        {facts.map(([term, detail]) => (
-          <div key={term} className="flex flex-col gap-1 bg-ink-1 px-4 py-3">
+        {facts.map(({ term, detail, unchecked }) => (
+          <div key={term} className="flex flex-col gap-1 bg-ink-1 px-4 py-3 last:col-span-2 sm:last:col-span-1">
             <dt className="text-xs text-text-3">{term}</dt>
-            <dd className={`text-sm font-semibold ${detail === '未验证' ? 'text-warning-fg' : 'text-text-1'}`}>
-              {detail}
-            </dd>
+            <dd className={`text-sm font-semibold ${unchecked ? 'text-warning-fg' : 'text-text-1'}`}>{detail}</dd>
           </div>
         ))}
       </dl>

@@ -98,7 +98,7 @@ describe('pulse strip', () => {
     act(() => {
       realtime.deliver('/topic/price/BTC-USDT', push)
     })
-    // TanStack Query tells its observers on the next tick.
+    // Pushed quotes reach the page on the next animation frame.
     expect(await within(strip).findByText('67,500.00')).toBeInTheDocument()
     expect(within(strip).getByText('2 源')).toBeInTheDocument()
 

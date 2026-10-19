@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createSession, SessionChangedError } from '@/shared/lib/session'
+import { sessionMarkerStore } from '@/shared/lib/storage'
 
 type SessionOptions = Parameters<typeof createSession>[0]
 type Session = ReturnType<typeof createSession>
@@ -95,21 +96,27 @@ function openSession(options: Partial<SessionOptions> & { refresh?: Refresh } = 
     refresh: vi.fn<Refresh>(async () => renewed('refreshed-token')),
     channel: null,
     locks: null,
+    marker: null,
+    onResume: null,
     ...options,
   })
   opened.push(session)
   return session
 }
 
-/** A session wired the way production wires it: real BroadcastChannel and navigator.locks. */
+/**
+ * A session wired the way production wires it: real BroadcastChannel and navigator.locks, and the
+ * change marker in browser storage, as the composition root passes it.
+ */
 function openDefaultSession(refresh: Refresh = async () => renewed('refreshed-token')): Session {
-  const session = createSession({ refresh })
+  const session = createSession({ refresh, marker: sessionMarkerStore() })
   opened.push(session)
   return session
 }
 
 afterEach(() => {
   for (const session of opened.splice(0)) session.dispose()
+  localStorage.clear()
 })
 
 describe('session · token and identity in memory (behaviour 7)', () => {
@@ -129,20 +136,22 @@ describe('session · token and identity in memory (behaviour 7)', () => {
     expect(session.revision()).toBe(before + 1)
   })
 
-  it('never reads or writes browser storage', async () => {
+  it('keeps the token and the identity out of browser storage, leaving only an opaque change marker', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem')
-    const getItem = vi.spyOn(Storage.prototype, 'getItem')
     const removeItem = vi.spyOn(Storage.prototype, 'removeItem')
-    const session = openSession()
+    const session = openDefaultSession()
 
     session.signIn('access-1', 7, session.revision())
+    const afterSignIn = localStorage.getItem('cg.session-change')
     await session.refreshOnce()
     session.signOut()
 
-    expect(setItem).not.toHaveBeenCalled()
-    expect(getItem).not.toHaveBeenCalled()
+    // One write per sign-in and per sign-out; renewal writes nothing.
+    expect(setItem.mock.calls.map(([key]) => key)).toEqual(['cg.session-change', 'cg.session-change'])
     expect(removeItem).not.toHaveBeenCalled()
-    expect(localStorage).toHaveLength(0)
+    expect(afterSignIn).toMatch(/^signed-in:[0-9a-f]{32}$/)
+    expect(localStorage.getItem('cg.session-change')).toMatch(/^signed-out:[0-9a-f]{32}$/)
+    expect(localStorage).toHaveLength(1)
     expect(sessionStorage).toHaveLength(0)
     expect(document.cookie).toBe('')
   })
@@ -1116,5 +1125,281 @@ describe('session · exclusive work is not re-entrant (behaviour 11)', () => {
 
     expect(inside).toBe(false)
     expect(refresh).not.toHaveBeenCalled()
+  })
+})
+
+/** One localStorage shared by the tabs of a test. */
+function createSharedMarker() {
+  let value: string | null = null
+  return {
+    store: {
+      read: () => value,
+      write: (next: string) => {
+        value = next
+      },
+    },
+    clear: () => {
+      value = null
+    },
+  }
+}
+
+/** The page lifecycle of one tab: `fire` shows the page again, as the browser would after a freeze. */
+function createResume() {
+  const listeners = new Set<() => void>()
+  return {
+    onResume: (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    fire: () => {
+      for (const listener of listeners) listener()
+    },
+    count: () => listeners.size,
+  }
+}
+
+/** Tab B was frozen: it shares the marker with tab A but no channel, so A's messages never reach it. */
+function frozenPair() {
+  const marker = createSharedMarker()
+  const resume = createResume()
+  const tabA = openSession({ marker: marker.store })
+  const tabB = openSession({ marker: marker.store, onResume: resume.onResume })
+  tabB.signIn('token-b', 7, tabB.revision())
+  const onInvalidated = vi.fn<(reason: string) => void>()
+  tabB.onInvalidated(onInvalidated)
+  return { marker, resume, tabA, tabB, onInvalidated }
+}
+
+describe('session · a page shown again after missing messages (behaviour 19)', () => {
+  it('ends the session as session-changed, once, when another tab signed in meanwhile', () => {
+    const { resume, tabA, tabB, onInvalidated } = frozenPair()
+    const revision = tabB.revision()
+
+    tabA.signIn('token-a', 8, tabA.revision())
+    resume.fire()
+    resume.fire()
+
+    expect(onInvalidated).toHaveBeenCalledTimes(1)
+    expect(onInvalidated).toHaveBeenCalledWith('session-changed')
+    expect(tabB.token()).toBeUndefined()
+    expect(tabB.revision()).toBe(revision + 1)
+    expect(tabA.token()).toBe('token-a')
+  })
+
+  it('ends the session as signed-out when another tab signed out meanwhile', () => {
+    const { resume, tabA, tabB, onInvalidated } = frozenPair()
+
+    tabA.signIn('token-a', 7, tabA.revision())
+    tabA.signOut()
+    resume.fire()
+
+    expect(onInvalidated).toHaveBeenCalledTimes(1)
+    expect(onInvalidated).toHaveBeenCalledWith('signed-out')
+    expect(tabB.token()).toBeUndefined()
+  })
+
+  it('ends the session when the marker was wiped with the rest of storage', () => {
+    const { marker, resume, onInvalidated } = frozenPair()
+
+    marker.clear()
+    resume.fire()
+
+    expect(onInvalidated).toHaveBeenCalledTimes(1)
+    expect(onInvalidated).toHaveBeenCalledWith('session-changed')
+  })
+
+  it('keeps the session when nothing changed while the page was away', () => {
+    const { resume, tabB, onInvalidated } = frozenPair()
+    const revision = tabB.revision()
+
+    resume.fire()
+
+    expect(onInvalidated).not.toHaveBeenCalled()
+    expect(tabB.token()).toBe('token-b')
+    expect(tabB.revision()).toBe(revision)
+  })
+
+  it('does not report a change twice when both the message and the marker reach the tab', async () => {
+    const bus = createBus()
+    const marker = createSharedMarker()
+    const resume = createResume()
+    const tabA = openSession({ channel: bus.open(), marker: marker.store })
+    const tabB = openSession({ channel: bus.open(), marker: marker.store, onResume: resume.onResume })
+    tabB.signIn('token-b', 7, tabB.revision())
+    await settle()
+    const onInvalidated = vi.fn<(reason: string) => void>()
+    tabB.onInvalidated(onInvalidated)
+
+    tabA.signIn('token-a', 7, tabA.revision())
+    await settle()
+    resume.fire()
+
+    expect(onInvalidated).toHaveBeenCalledTimes(1)
+    expect(onInvalidated).toHaveBeenCalledWith('session-changed')
+  })
+
+  it('has nothing to report for a tab without a session, and keeps a sign-in made after it caught up', () => {
+    const marker = createSharedMarker()
+    const resume = createResume()
+    const tabA = openSession({ marker: marker.store })
+    const tabB = openSession({ marker: marker.store, onResume: resume.onResume })
+    const onInvalidated = vi.fn<(reason: string) => void>()
+    tabB.onInvalidated(onInvalidated)
+
+    tabA.signIn('token-a', 7, tabA.revision())
+    resume.fire()
+    tabB.signIn('token-b', 7, tabB.revision())
+    resume.fire()
+
+    expect(onInvalidated).not.toHaveBeenCalled()
+    expect(tabB.token()).toBe('token-b')
+  })
+
+  it('stops listening once disposed', () => {
+    const { resume, tabA, tabB, onInvalidated } = frozenPair()
+
+    tabB.dispose()
+    expect(resume.count()).toBe(0)
+    tabA.signIn('token-a', 8, tabA.revision())
+    resume.fire()
+
+    expect(onInvalidated).not.toHaveBeenCalled()
+  })
+})
+
+/** Another tab's sign-in, as it lands in localStorage while this page is frozen. */
+function anotherTabSignedIn(): void {
+  localStorage.setItem('cg.session-change', `signed-in:${'0'.repeat(32)}`)
+}
+
+function signedInDefault() {
+  const session = openDefaultSession()
+  session.signIn('token-b', 7, session.revision())
+  const onInvalidated = vi.fn<(reason: string) => void>()
+  session.onInvalidated(onInvalidated)
+  return { session, onInvalidated }
+}
+
+describe('session · page lifecycle wiring (behaviour 19)', () => {
+  it('checks when the page comes back from the back/forward cache, not on an ordinary page show', () => {
+    const { onInvalidated } = signedInDefault()
+    anotherTabSignedIn()
+
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }))
+    expect(onInvalidated).not.toHaveBeenCalled()
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    expect(onInvalidated).toHaveBeenCalledWith('session-changed')
+  })
+
+  it('checks when a frozen page resumes', () => {
+    const { onInvalidated } = signedInDefault()
+    anotherTabSignedIn()
+
+    document.dispatchEvent(new Event('resume'))
+
+    expect(onInvalidated).toHaveBeenCalledWith('session-changed')
+  })
+
+  it('checks when the page becomes visible, not when it is hidden', () => {
+    const { onInvalidated } = signedInDefault()
+    anotherTabSignedIn()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get')
+
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(onInvalidated).not.toHaveBeenCalled()
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(onInvalidated).toHaveBeenCalledWith('session-changed')
+    visibility.mockRestore()
+  })
+
+  it('stops listening to the page once disposed', () => {
+    const { session, onInvalidated } = signedInDefault()
+    session.dispose()
+    anotherTabSignedIn()
+
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    document.dispatchEvent(new Event('resume'))
+
+    expect(onInvalidated).not.toHaveBeenCalled()
+  })
+
+  it('still signs in and out when storage refuses to be written', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError')
+    })
+    const session = openDefaultSession()
+
+    session.signIn('token', 7, session.revision())
+    expect(session.token()).toBe('token')
+    session.signOut()
+    expect(session.token()).toBeUndefined()
+    setItem.mockRestore()
+  })
+})
+
+describe('session · why a renewal left no token', () => {
+  it('says renewed when the backend issued a token', async () => {
+    const session = openSession()
+
+    await expect(session.renew()).resolves.toBe('renewed')
+    expect(session.token()).toBe('refreshed-token')
+  })
+
+  it('says rejected when the backend refused the refresh cookie, through the cool-down too', async () => {
+    let clock = 0
+    const refresh = vi.fn<Refresh>(async () => null)
+    const session = openSession({ refresh, now: () => clock })
+
+    await expect(session.renew()).resolves.toBe('rejected')
+    clock += 1_000
+    await expect(session.renew()).resolves.toBe('rejected')
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('says unavailable when the backend could not be reached, through the cool-down too', async () => {
+    let clock = 0
+    const refresh = vi.fn<Refresh>(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    const session = openSession({ refresh, now: () => clock })
+
+    await expect(session.renew()).resolves.toBe('unavailable')
+    clock += 1_000
+    await expect(session.renew()).resolves.toBe('unavailable')
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('says rejected for a renewal issued to another user, which ends the session here', async () => {
+    const session = openSession({ refresh: async () => renewed('other-token', 8) })
+    session.signIn('token', 7, session.revision())
+
+    await expect(session.renew()).resolves.toBe('rejected')
+    expect(session.token()).toBeUndefined()
+  })
+
+  it('says unavailable while a sign-in in this tab holds the refresh cookie', async () => {
+    const session = openSession()
+    const gate = deferred<undefined>()
+    const signingIn = session.exclusive(() => gate.promise)
+    await settle()
+
+    await expect(session.renew()).resolves.toBe('unavailable')
+    gate.resolve(undefined)
+    await signingIn
+  })
+
+  it('shares one renewal between concurrent callers, whichever way they ask', async () => {
+    const refresh = vi.fn<Refresh>(async () => renewed('shared-token'))
+    const session = openSession({ refresh })
+
+    const answers = await Promise.all([session.renew(), session.refreshOnce(), session.renew()])
+
+    expect(answers).toEqual(['renewed', true, 'renewed'])
+    expect(refresh).toHaveBeenCalledTimes(1)
   })
 })

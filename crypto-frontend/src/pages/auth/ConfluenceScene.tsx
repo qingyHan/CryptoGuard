@@ -41,11 +41,14 @@ interface Palette {
   label: string
   faint: string
   page: string
+  /** The canvas font for exchange names: the caption size and the interface face, from the tokens. */
+  font: string
 }
 
 function readPalette(): Palette {
   const style = getComputedStyle(document.documentElement)
   const token = (name: string): string => style.getPropertyValue(`--cg-${name}`).trim()
+  const theme = (name: string): string => style.getPropertyValue(`--${name}`).trim()
   return {
     stream: token('consensus'),
     isolated: token('quarantine-fg'),
@@ -54,6 +57,7 @@ function readPalette(): Palette {
     label: token('text-1'),
     faint: token('rule'),
     page: token('ink-0'),
+    font: `600 ${theme('text-xs')} ${theme('font-sans')}`,
   }
 }
 
@@ -91,11 +95,24 @@ interface Layout {
   bends: Point[]
 }
 
+/** Below this width the ring sits higher and flatter, leaving the caption at the bottom clear. */
+const NARROW = 640
+
+/** Where the fused reading sits and how large it is; it depends on the size of the scene only. */
+function coreOf(width: number, height: number): { centre: Point; core: number } {
+  return {
+    centre: { x: width / 2, y: height * (width < NARROW ? 0.55 : 0.62) },
+    core: Math.max(26, Math.min(width, height) * 0.05),
+  }
+}
+
+/** The radius of the turning scale around the reading; the status sits just below it. */
+const scaleOf = (core: number): number => core * 2.6
+
 function layoutOf(width: number, height: number, turn: number, drifting: boolean): Layout {
-  const centre = { x: width / 2, y: height * 0.62 }
-  const core = Math.max(26, Math.min(width, height) * 0.05)
+  const { centre, core } = coreOf(width, height)
   const radiusX = Math.min(width * 0.4, 640)
-  const radiusY = Math.min(height * 0.25, 230)
+  const radiusY = Math.min(height * (width < NARROW ? 0.2 : 0.25), 230)
   const nodes = SOURCES.map((_, index) => {
     const angle = turn + (index / SOURCES.length) * Math.PI * 2 - Math.PI / 2
     const push = index === DRIFTER && drifting ? 1.16 : 1
@@ -138,7 +155,7 @@ function draw(context: CanvasRenderingContext2D, ticks: Tick[], palette: Palette
     context.stroke()
   }
   context.setLineDash([])
-  const scale = core * 2.6
+  const scale = scaleOf(core)
   for (let mark = 0; mark < 72; mark += 1) {
     const angle = (mark / 72) * Math.PI * 2 + time * 0.1
     const outer = scale + (mark % 6 === 0 ? 10 : 5)
@@ -231,7 +248,7 @@ function draw(context: CanvasRenderingContext2D, ticks: Tick[], palette: Palette
   context.fill()
 
   // Exchanges.
-  context.font = '600 12.5px "Geist Variable", sans-serif'
+  context.font = palette.font
   context.textAlign = 'center'
   nodes.forEach((node, index) => {
     const isolated = index === DRIFTER && drifting
@@ -265,6 +282,132 @@ function draw(context: CanvasRenderingContext2D, ticks: Tick[], palette: Palette
 /** Whether a source is isolated at `seconds` into the illustration. */
 const driftingAt = (seconds: number): boolean => seconds % (CYCLE.inside + CYCLE.outside) >= CYCLE.inside
 
+interface SceneEvents {
+  /** The isolated state changed. */
+  onDrift: (drifting: boolean) => void
+  /** The pointer is over an exchange (its index and position), or over none. */
+  onHover: (tip: { index: number; at: Point } | undefined) => void
+  /** The scene was resized: where the status belongs, just below the turning scale. */
+  onResize: (anchor: Point) => void
+}
+
+interface Scene {
+  /** False under reduced motion: the scene then draws a still frame, and again only when the pointer moves. */
+  animated: boolean
+  /** Draws the frame for `now`, a requestAnimationFrame timestamp. */
+  frame: (now: number) => void
+  dispose: () => void
+}
+
+/** Sets up the scene on a canvas: its size, its pointer handling and its state, which outlives pauses. */
+function createScene(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D, events: SceneEvents): Scene {
+  const animated = !matchMedia('(prefers-reduced-motion: reduce)').matches
+  const ticks = makeTicks()
+  let palette = readPalette()
+  let width = 0
+  let height = 0
+  let turn = 0
+  let drag: { x: number; turn: number } | undefined
+  let pointer: Point | undefined
+  let hovered = -1
+  let nodes: Point[] = []
+  let frames = 0
+  let drifting = false
+  const started = performance.now()
+
+  const frame = (now: number): void => {
+    const seconds = (now - started) / 1000
+    frames += 1
+    // Picks up a theme switch within a second.
+    if (frames % 60 === 0) palette = readPalette()
+    if (drag === undefined && animated) turn += 0.0008
+    const isolated = animated && driftingAt(seconds)
+    if (isolated !== drifting) {
+      drifting = isolated
+      events.onDrift(isolated)
+    }
+    nodes = draw(context, ticks, palette, {
+      width,
+      height,
+      time: seconds,
+      turn,
+      drifting: isolated,
+      hovered,
+      pointer,
+      moving: animated,
+    })
+  }
+  /** Under reduced motion nothing runs a loop, so each change draws its own frame. */
+  const still = (): void => {
+    if (!animated) frame(performance.now())
+  }
+
+  const resize = (): void => {
+    const box = canvas.getBoundingClientRect()
+    const ratio = Math.min(2, Math.max(window.devicePixelRatio, 1))
+    width = box.width
+    height = box.height
+    canvas.width = Math.round(width * ratio)
+    canvas.height = Math.round(height * ratio)
+    context.setTransform(ratio, 0, 0, ratio, 0, 0)
+    const { centre, core } = coreOf(width, height)
+    events.onResize({ x: centre.x, y: centre.y + scaleOf(core) + 18 })
+    still()
+  }
+  resize()
+  const observer = new ResizeObserver(resize)
+  observer.observe(canvas)
+
+  const locate = (event: PointerEvent): Point => {
+    const box = canvas.getBoundingClientRect()
+    return { x: event.clientX - box.left, y: event.clientY - box.top }
+  }
+  const move = (event: PointerEvent): void => {
+    pointer = locate(event)
+    if (drag !== undefined) {
+      turn = drag.turn + (pointer.x - drag.x) / 260
+      still()
+      return
+    }
+    const here = pointer
+    hovered = nodes.findIndex((node) => Math.hypot(node.x - here.x, node.y - here.y) < 26)
+    canvas.style.cursor = hovered >= 0 ? 'pointer' : 'grab'
+    const node = nodes[hovered]
+    events.onHover(node === undefined ? undefined : { index: hovered, at: node })
+    still()
+  }
+  const leave = (): void => {
+    pointer = undefined
+    hovered = -1
+    events.onHover(undefined)
+  }
+  const press = (event: PointerEvent): void => {
+    drag = { x: locate(event).x, turn }
+    canvas.setPointerCapture(event.pointerId)
+    canvas.style.cursor = 'grabbing'
+  }
+  const release = (): void => {
+    drag = undefined
+    canvas.style.cursor = 'grab'
+  }
+  canvas.addEventListener('pointermove', move)
+  canvas.addEventListener('pointerleave', leave)
+  canvas.addEventListener('pointerdown', press)
+  canvas.addEventListener('pointerup', release)
+
+  return {
+    animated,
+    frame,
+    dispose() {
+      observer.disconnect()
+      canvas.removeEventListener('pointermove', move)
+      canvas.removeEventListener('pointerleave', leave)
+      canvas.removeEventListener('pointerdown', press)
+      canvas.removeEventListener('pointerup', release)
+    },
+  }
+}
+
 export interface ConfluenceSceneProps {
   /** Holds the animation still, e.g. while a form is open over it; the last frame stays on screen. */
   paused: boolean
@@ -272,119 +415,37 @@ export interface ConfluenceSceneProps {
 
 export function ConfluenceScene({ paused }: ConfluenceSceneProps): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [scene, setScene] = useState<Scene | undefined>(undefined)
   const [drifting, setDrifting] = useState(false)
   const [tip, setTip] = useState<{ index: number; at: Point } | undefined>(undefined)
-  const pausedRef = useRef(paused)
-  const resumeRef = useRef<() => void>(() => undefined)
+  const [anchor, setAnchor] = useState<Point | undefined>(undefined)
 
   useEffect(() => {
     const canvas = canvasRef.current
     const context = canvas?.getContext('2d') ?? null
     if (canvas === null || context === null) return undefined
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
-    const ticks = makeTicks()
-    let palette = readPalette()
-    let width = 0
-    let height = 0
-    let turn = 0
-    let drag: { x: number; turn: number } | undefined
-    let pointer: Point | undefined
-    let hovered = -1
-    let nodes: Point[] = []
-    let frameId = 0
-    let frames = 0
-    const started = performance.now()
-
-    const resize = (): void => {
-      const box = canvas.getBoundingClientRect()
-      const ratio = Math.min(2, Math.max(window.devicePixelRatio, 1))
-      width = box.width
-      height = box.height
-      canvas.width = Math.round(width * ratio)
-      canvas.height = Math.round(height * ratio)
-      context.setTransform(ratio, 0, 0, ratio, 0, 0)
-    }
-    resize()
-    const observer = new ResizeObserver(resize)
-    observer.observe(canvas)
-
-    const render = (now: number): void => {
-      const seconds = (now - started) / 1000
-      frames += 1
-      // Picks up a theme switch within a second.
-      if (frames % 60 === 0) palette = readPalette()
-      if (drag === undefined && !still) turn += 0.0008
-      const isolated = !still && driftingAt(seconds)
-      setDrifting(isolated)
-      nodes = draw(context, ticks, palette, {
-        width,
-        height,
-        time: seconds,
-        turn,
-        drifting: isolated,
-        hovered,
-        pointer,
-        moving: !still,
-      })
-      if (!still && !pausedRef.current) frameId = requestAnimationFrame(render)
-      else frameId = 0
-    }
-    frameId = requestAnimationFrame(render)
-    resumeRef.current = () => {
-      if (frameId === 0 && !still) frameId = requestAnimationFrame(render)
-    }
-
-    const locate = (event: PointerEvent): Point => {
-      const box = canvas.getBoundingClientRect()
-      return { x: event.clientX - box.left, y: event.clientY - box.top }
-    }
-    const move = (event: PointerEvent): void => {
-      pointer = locate(event)
-      if (drag !== undefined) {
-        turn = drag.turn + (pointer.x - drag.x) / 260
-        return
-      }
-      const here = pointer
-      hovered = nodes.findIndex((node) => Math.hypot(node.x - here.x, node.y - here.y) < 26)
-      canvas.style.cursor = hovered >= 0 ? 'pointer' : 'grab'
-      const node = nodes[hovered]
-      setTip(node === undefined ? undefined : { index: hovered, at: node })
-      if (still) frameId = requestAnimationFrame(render)
-    }
-    const leave = (): void => {
-      pointer = undefined
-      hovered = -1
-      setTip(undefined)
-    }
-    const press = (event: PointerEvent): void => {
-      drag = { x: locate(event).x, turn }
-      canvas.setPointerCapture(event.pointerId)
-      canvas.style.cursor = 'grabbing'
-    }
-    const release = (): void => {
-      drag = undefined
-      canvas.style.cursor = 'grab'
-    }
-    canvas.addEventListener('pointermove', move)
-    canvas.addEventListener('pointerleave', leave)
-    canvas.addEventListener('pointerdown', press)
-    canvas.addEventListener('pointerup', release)
+    const created = createScene(canvas, context, { onDrift: setDrifting, onHover: setTip, onResize: setAnchor })
+    setScene(created)
     return () => {
-      cancelAnimationFrame(frameId)
-      observer.disconnect()
-      canvas.removeEventListener('pointermove', move)
-      canvas.removeEventListener('pointerleave', leave)
-      canvas.removeEventListener('pointerdown', press)
-      canvas.removeEventListener('pointerup', release)
+      created.dispose()
+      setScene(undefined)
     }
   }, [])
 
   // Drawing hundreds of moving ticks every frame is the costliest thing on this page; nobody watches it
-  // while filling in a form.
+  // while filling in a form. Pausing keeps the scene, so it carries on where it stopped.
   useEffect(() => {
-    pausedRef.current = paused
-    if (!paused) resumeRef.current()
-  }, [paused])
+    if (scene === undefined || !scene.animated || paused) return undefined
+    let frameId = 0
+    const loop = (now: number): void => {
+      scene.frame(now)
+      frameId = requestAnimationFrame(loop)
+    }
+    frameId = requestAnimationFrame(loop)
+    return () => {
+      cancelAnimationFrame(frameId)
+    }
+  }, [scene, paused])
 
   const tipSource = tip === undefined ? undefined : SOURCES[tip.index]
   const tipIsolated = tip?.index === DRIFTER && drifting
@@ -392,13 +453,15 @@ export function ConfluenceScene({ paused }: ConfluenceSceneProps): React.JSX.Ele
   return (
     <div aria-hidden="true" className="absolute inset-0">
       <canvas ref={canvasRef} className="absolute inset-0 size-full cursor-grab touch-none" />
-      <div className="pointer-events-none absolute top-[62%] left-1/2 mt-[calc(min(5vw,5vh)*2.6+28px)] -translate-x-1/2">
-        {drifting ? (
-          <Tag tone="quarantine">{SOURCES[DRIFTER]} 已隔离 · 5 / 6 源参与融合</Tag>
-        ) : (
-          <Tag tone="ok">6 / 6 源共识</Tag>
-        )}
-      </div>
+      {anchor !== undefined && (
+        <div className="pointer-events-none absolute -translate-x-1/2" style={{ left: anchor.x, top: anchor.y }}>
+          {drifting ? (
+            <Tag tone="quarantine">{SOURCES[DRIFTER]} 已隔离 · 5 / 6 源参与融合</Tag>
+          ) : (
+            <Tag tone="ok">6 / 6 源共识</Tag>
+          )}
+        </div>
+      )}
       {tip !== undefined && tipSource !== undefined && (
         <div
           className="pointer-events-none absolute z-10 w-52 -translate-x-1/2 -translate-y-[calc(100%+22px)] rounded-overlay bg-ink-1 p-3 text-sm shadow-overlay"

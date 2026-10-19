@@ -9,6 +9,7 @@ export interface LoginSearch {
 }
 
 export const Route = createFileRoute('/login')({
+  staticData: { title: '登录' },
   validateSearch: (search: Record<string, unknown>): LoginSearch => ({
     ...(typeof search['redirect'] === 'string' ? { redirect: search['redirect'] } : {}),
     ...(isLoginReason(search['reason']) ? { reason: search['reason'] } : {}),

@@ -5,7 +5,7 @@ export type Severity = 'critical' | 'high' | 'medium' | 'low'
 const LABEL: Readonly<Record<Severity, string>> = { critical: '严重', high: '高', medium: '中', low: '低' }
 
 const markVariants = cva(
-  'inline-flex items-center gap-[7px] text-sm font-medium whitespace-nowrap before:h-3.5 before:w-1 before:rounded-full before:bg-current',
+  'inline-flex items-center gap-2 text-sm font-medium whitespace-nowrap before:h-3.5 before:w-1 before:rounded-full before:bg-current',
   {
     variants: {
       severity: {

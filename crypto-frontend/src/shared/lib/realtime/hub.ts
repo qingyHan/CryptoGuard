@@ -3,12 +3,14 @@
  *
  * - States: `idle` (not started), `connecting`, `live`, `reconnecting` (retrying after a drop),
  *   `offline` (four retries in a row failed; still retrying every 30 s), `unauthorized` (the backend
- *   refused the token and a renewal did not help; no more retries until the page signs in again).
+ *   refused the token and the renewal was refused too; no more retries until the page signs in again).
+ *   A renewal that could not reach the backend is a network failure: the hub keeps retrying.
  * - Every (re)connection reads the current access token, so a renewed token is used at once.
  * - Subscriptions are counted per destination: the first subscriber subscribes at the broker, the last
  *   one to leave unsubscribes, and every counted destination is subscribed again after a reconnect.
  * - A subscription the backend refuses tears down the whole connection (WebSocketConfig); such a
  *   destination is set aside so the hub does not reconnect into the same refusal forever.
+ * - The time of the last message is reported at most once a second, as the interface reads it in seconds.
  * - Messages are JSON; a handler that throws does not stop the others (its error is rethrown on its
  *   with `reportError`, where the page's error handling sees it).
  */
@@ -39,8 +41,8 @@ export interface RealtimeHubOptions {
   open: OpenConnection
   /** The current access token, read before every connection. */
   token: () => string | undefined
-  /** Renews the access token; resolves whether the tab now holds one. */
-  renew: () => Promise<boolean>
+  /** Renews the access token: `unavailable` when the backend could not be asked, which a retry may get past. */
+  renew: () => Promise<'renewed' | 'rejected' | 'unavailable'>
   random?: () => number
   now?: () => number
 }
@@ -63,6 +65,8 @@ export interface RealtimeHub {
 const OFFLINE_AFTER = 4
 const FIRST_DELAY_MS = 3_000
 const MAX_DELAY_MS = 30_000
+/** The last-message time moves on in steps of this much, so a busy feed does not re-render every reader. */
+const LAST_MESSAGE_STEP_MS = 1_000
 
 interface Entry {
   handlers: Set<(message: unknown) => void>
@@ -100,8 +104,11 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
     } catch {
       return
     }
-    lastMessageAt = now()
-    notify()
+    const at = now()
+    if (lastMessageAt === undefined || at - lastMessageAt >= LAST_MESSAGE_STEP_MS) {
+      lastMessageAt = at
+      notify()
+    }
     for (const handler of entry.handlers) {
       try {
         handler(message)
@@ -150,10 +157,19 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
   }
 
   async function renewThenConnect(current: number): Promise<void> {
-    const renewed = await options.renew()
+    const outcome = await options.renew()
     if (current !== attempt) return
-    if (renewed) await connect()
-    else setStatus('unauthorized')
+    if (outcome === 'renewed') {
+      await connect()
+      return
+    }
+    if (outcome === 'rejected') {
+      setStatus('unauthorized')
+      return
+    }
+    // Not refused, only unanswered: retry later, renewing again if the token is refused again.
+    renewedForThisFailure = false
+    scheduleRetry()
   }
 
   async function connect(): Promise<void> {
@@ -161,9 +177,13 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
     const current = attempt
     let token = options.token()
     if (token === undefined) {
-      const renewed = await options.renew()
+      const outcome = await options.renew()
       if (current !== attempt) return
-      token = renewed ? options.token() : undefined
+      if (outcome === 'unavailable') {
+        scheduleRetry()
+        return
+      }
+      token = outcome === 'renewed' ? options.token() : undefined
       if (token === undefined) {
         setStatus('unauthorized')
         return

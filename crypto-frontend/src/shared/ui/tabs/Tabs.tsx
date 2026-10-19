@@ -24,12 +24,12 @@ export function Tabs<T extends string>({ items, value, onChange }: TabsProps<T>)
         onChange(next)
       }}
     >
-      <BaseTabs.List className="flex gap-[22px] border-b border-rule px-[18px]">
+      <BaseTabs.List className="flex gap-6 border-b border-rule px-5">
         {items.map((item) => (
           <BaseTabs.Tab
             key={item.value}
             value={item.value}
-            className="inline-flex items-center gap-1.5 border-b-2 border-transparent pt-[13px] pb-[11px] text-sm text-text-2 transition-colors duration-150 ease-out hover:text-text-1 data-selected:border-brand data-selected:font-medium data-selected:text-text-1"
+            className="inline-flex items-center gap-1.5 border-b-2 border-transparent py-3 text-sm text-text-2 transition-colors duration-150 ease-out hover:text-text-1 data-selected:border-brand data-selected:font-medium data-selected:text-text-1"
           >
             {item.label}
             {item.count !== undefined && <span className="text-xs text-text-3 tabular">{item.count}</span>}

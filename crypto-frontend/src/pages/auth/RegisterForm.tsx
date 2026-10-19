@@ -60,6 +60,8 @@ export interface RegisterFormProps {
 
 export function RegisterForm({ platform, onRegistered, onSignIn }: RegisterFormProps): React.JSX.Element {
   const create = useMutation(accountMutations.register(platform))
+  // isPending only changes on the next render; a second Enter in the same tick must not send again.
+  const sending = useRef(false)
   const [values, setValues] = useState<Values>({ username: '', email: '', password: '', confirm: '' })
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({})
   const refs = {
@@ -79,7 +81,7 @@ export function RegisterForm({ platform, onRegistered, onSignIn }: RegisterFormP
 
   const submit = (event: { preventDefault: () => void }): void => {
     event.preventDefault()
-    if (create.isPending) return
+    if (sending.current) return
     const found = Object.fromEntries(ORDER.map((field) => [field, problemOf(field, values)]))
     setErrors(found)
     const first = ORDER.find((field) => found[field] !== undefined)
@@ -88,12 +90,16 @@ export function RegisterForm({ platform, onRegistered, onSignIn }: RegisterFormP
       return
     }
     const username = values.username.trim()
+    sending.current = true
     // Callbacks given to mutate run only while this form is mounted, so a late result does nothing.
     create.mutate(
       { username, password: values.password, email: values.email },
       {
         onSuccess: (created) => {
           onRegistered(created)
+        },
+        onSettled: () => {
+          sending.current = false
         },
       },
     )
@@ -119,7 +125,8 @@ export function RegisterForm({ platform, onRegistered, onSignIn }: RegisterFormP
       <TextField label="用户名" autoComplete="username" maxLength={20} {...field('username')} />
       <TextField label="邮箱（可选）" type="email" autoComplete="email" {...field('email')} />
       <div className="flex flex-col gap-2">
-        <PasswordField label="密码" autoComplete="new-password" maxLength={20} {...field('password')} />
+        {/* No maxLength on passwords: a pasted password that is too long must be refused, not cut short. */}
+        <PasswordField label="密码" autoComplete="new-password" {...field('password')} />
         <div className="flex items-center gap-1.5" aria-live="polite">
           {[1, 2, 3, 4].map((step) => (
             <span
@@ -133,7 +140,7 @@ export function RegisterForm({ platform, onRegistered, onSignIn }: RegisterFormP
           </span>
         </div>
       </div>
-      <PasswordField label="确认密码" autoComplete="new-password" maxLength={20} {...field('confirm')} />
+      <PasswordField label="确认密码" autoComplete="new-password" {...field('confirm')} />
       {failure !== undefined && (
         <p role="alert" className="text-sm text-critical-fg">
           {failure}

@@ -52,7 +52,7 @@ export const NAVIGATION: readonly NavigationEntry[] = [
   },
 ]
 
-export interface NavigationGroup {
+interface NavigationGroup {
   id: NavigationGroupId
   label: string
   entries: NavigationEntry[]

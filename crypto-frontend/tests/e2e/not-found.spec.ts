@@ -14,7 +14,7 @@ test.describe('unknown address', () => {
 
     await expect(page.getByRole('heading', { level: 1, name: '这个页面不存在' })).toBeVisible()
     await expect(page.getByText('/no-such-page')).toBeVisible()
-    await expect(page).toHaveTitle('CryptoGuard')
+    await expect(page).toHaveTitle('页面不存在 · CryptoGuard')
   })
 
   test('renders the brand typeface rather than a fallback', async ({ page }) => {

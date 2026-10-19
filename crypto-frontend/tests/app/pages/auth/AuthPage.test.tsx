@@ -9,8 +9,9 @@ import { server } from '@test/msw/server'
 import { respondWith } from '@test/msw/samples'
 import { renderRoute } from '@test/render-route'
 
-// The scene, the dialog and the forms are lazy chunks; load them once up front so the first test does
-// not pay for transforming them inside its own time budget.
+// The scene, the dialog and the forms are lazy chunks; load them once up front, and open the sign-in
+// form once, so the first test does not pay for transforming them and for the first dialog render
+// inside its own time budget.
 beforeAll(async () => {
   await Promise.all([
     import('@/pages/auth/ConfluenceScene'),
@@ -19,6 +20,9 @@ beforeAll(async () => {
     import('@/pages/auth/AboutPanel'),
     import('@/shared/ui/dialog/dialog-impl'),
   ])
+  const { unmount } = await renderRoute({ history: ['/login?redirect=%2Fsettings'] })
+  await screen.findByRole('textbox', { name: '用户名' }, { timeout: 10_000 })
+  unmount()
 }, 30_000)
 
 const ANALYST = {
@@ -599,20 +603,52 @@ describe('AuthPage · a visitor', () => {
     expect(screen.getByRole('button', { name: '登录' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '免费注册' })).toBeInTheDocument()
     expect(screen.getByText(/示意动画/)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(document.title).toBe('登录 · CryptoGuard')
+    })
   })
 
-  it('opens what CryptoGuard is from the top bar, and closes it with Escape', async () => {
+  it('opens what CryptoGuard is with a click, and closes it with a second click or with Escape', async () => {
     const user = userEvent.setup()
     await renderRoute({ history: ['/login'] })
     const about = screen.getByRole('button', { name: '了解 CryptoGuard' })
     expect(about).toHaveAttribute('aria-expanded', 'false')
 
     await user.click(about)
-
     expect(about).toHaveAttribute('aria-expanded', 'true')
-    expect(await screen.findByText('多源融合')).toBeInTheDocument()
+    expect(await screen.findByText('多源融合')).toBeVisible()
+
     await user.keyboard('{Escape}')
     expect(about).toHaveAttribute('aria-expanded', 'false')
+    expect(about).toHaveFocus()
+    expect(screen.getByText('多源融合')).not.toBeVisible()
+
+    await user.unhover(about)
+    await user.keyboard('{Enter}')
+    expect(screen.getByText('多源融合')).toBeVisible()
+    await user.keyboard('{Enter}')
+    expect(about).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('多源融合')).not.toBeVisible()
+  })
+
+  it('opens what CryptoGuard is under a hovering mouse, and Escape hides it until the pointer leaves', async () => {
+    const user = userEvent.setup()
+    await renderRoute({ history: ['/login'] })
+    const about = screen.getByRole('button', { name: '了解 CryptoGuard' })
+
+    await user.hover(about)
+    expect(about).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByText('多源融合')).toBeVisible()
+
+    await user.keyboard('{Escape}')
+    expect(about).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('多源融合')).not.toBeVisible()
+
+    await user.unhover(about)
+    await user.hover(about)
+    expect(screen.getByText('多源融合')).toBeVisible()
+    await user.unhover(about)
+    expect(screen.getByText('多源融合')).not.toBeVisible()
   })
 
   it('opens the sign-up form from the top bar and can switch to signing in and back', async () => {
@@ -634,6 +670,7 @@ describe('AuthPage · sign-up', () => {
     const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
     await renderRoute({ history: ['/register'] })
     await signUpShown()
+    expect(document.title).toBe('注册 · CryptoGuard')
 
     await fillSignUp({ username: 'ab', email: 'not-an-email', password: '123', confirm: '456' })
 
@@ -725,5 +762,99 @@ describe('AuthPage · sign-up', () => {
     router.history.push('/register')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/dashboard'))
+  })
+})
+
+describe('AuthPage · sign-up · lengths, submitting and late results', () => {
+  it('keeps a pasted password whole and refuses it when it is too long, sending nothing', async () => {
+    const user = userEvent.setup()
+    const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+    const form = within(signUp())
+    const long = 'Aa1!'.repeat(6) + 'x'
+
+    await user.type(form.getByRole('textbox', { name: '用户名' }), 'analyst')
+    await user.click(form.getByLabelText('密码'))
+    await user.paste(long)
+    await user.click(form.getByLabelText('确认密码'))
+    await user.paste(long)
+    await user.click(form.getByRole('button', { name: '创建账号' }))
+
+    expect(form.getByLabelText('密码')).toHaveValue(long)
+    expect(form.getByText('密码需为 5–20 个字符')).toBeInTheDocument()
+    await settle()
+    expect(bodies).toEqual([])
+  })
+
+  it('sends one request however often the form is sent while it is creating the account', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    const { bodies } = serveRegister(async () => {
+      await gate.promise
+      return respondWith('auth/me.ok')
+    })
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+
+    await fillSignUp({ username: 'analyst', password: 'secret1', confirm: 'secret1' })
+    const pending = await within(signUp()).findByRole('button', { name: '正在创建…' })
+    expect(pending).toBeDisabled()
+    await user.click(pending)
+    await user.type(within(signUp()).getByLabelText('确认密码'), '{Enter}')
+    await settle()
+    expect(bodies).toHaveLength(1)
+
+    gate.resolve()
+    await formShown()
+    expect(bodies).toHaveLength(1)
+  })
+
+  it('says nothing about the new account once the dialog was closed before it was created', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    let answered = false
+    serveRegister(async () => {
+      await gate.promise
+      answered = true
+      return respondWith('auth/me.ok')
+    })
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+    await fillSignUp({ username: 'analyst', password: 'secret1', confirm: 'secret1' })
+    await within(signUp()).findByRole('button', { name: '正在创建…' })
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    gate.resolve()
+    await vi.waitFor(() => expect(answered).toBe(true))
+    await settle()
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '登录' }))
+    await formShown()
+    expect(within(signIn()).queryByRole('status')).not.toBeInTheDocument()
+    expect(usernameField()).toHaveValue('')
+  })
+
+  it('shows nothing after the page is unmounted while the account was being created', async () => {
+    const gate = deferred()
+    let answered = false
+    serveRegister(async () => {
+      await gate.promise
+      answered = true
+      return HttpResponse.json({ code: 400, message: '用户名已存在' }, { status: 400 })
+    })
+    const { unmount } = await renderRoute({ history: ['/register'] })
+    await signUpShown()
+    await fillSignUp({ username: 'analyst', password: 'secret1', confirm: 'secret1' })
+    await within(signUp()).findByRole('button', { name: '正在创建…' })
+
+    unmount()
+    gate.resolve()
+    await vi.waitFor(() => expect(answered).toBe(true))
+    await settle()
+
+    expect(document.body.textContent).toBe('')
   })
 })

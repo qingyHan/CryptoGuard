@@ -9,3 +9,4 @@ export {
   type Direction,
   type ThemePreference,
 } from './appearance'
+export { sessionMarkerStore } from './session-marker'

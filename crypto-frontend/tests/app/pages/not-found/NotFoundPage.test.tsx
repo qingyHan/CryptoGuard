@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
@@ -10,6 +10,9 @@ describe('NotFoundPage', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: '这个页面不存在' })).toBeInTheDocument()
     expect(screen.getByText('/no-such-page')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(document.title).toBe('页面不存在 · CryptoGuard')
+    })
   })
 
   it('offers no way back when the page was opened directly', async () => {

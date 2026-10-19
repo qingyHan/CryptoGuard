@@ -25,7 +25,7 @@ export function Panel({
   const headingId = useId()
   return (
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col rounded-panel bg-ink-1 shadow-panel">
-      <header className="flex min-h-[52px] flex-wrap items-center gap-x-2.5 gap-y-1 px-[18px] pt-4 pb-2">
+      <header className="flex min-h-13 flex-wrap items-center gap-x-3 gap-y-1 px-5 pt-4 pb-2">
         <h2
           id={headingId}
           className={`leading-snug font-semibold text-text-1 ${primary ? 'text-lg tracking-tight' : 'text-md'}`}
@@ -35,7 +35,7 @@ export function Panel({
         {question !== undefined && <span className="text-xs text-text-3">{question}</span>}
         {tools !== undefined && <div className="ml-auto flex items-center gap-2">{tools}</div>}
       </header>
-      <div className={padding === 'none' ? 'min-w-0' : 'flex min-w-0 flex-col gap-3.5 px-[18px] py-4'}>{children}</div>
+      <div className={padding === 'none' ? 'min-w-0' : 'flex min-w-0 flex-col gap-4 px-5 py-4'}>{children}</div>
     </section>
   )
 }

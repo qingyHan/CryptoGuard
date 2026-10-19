@@ -175,6 +175,51 @@ describe('workspace shell', () => {
   })
 })
 
+describe('workspace shell · page changes', () => {
+  it('closes the narrow-screen navigation whenever the page changes, not only after a choice in it', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    const { router } = await renderRoute({ history: ['/settings'] })
+
+    await user.click(await screen.findByRole('button', { name: '打开导航' }))
+    await screen.findByRole('dialog', { name: '导航' })
+    router.history.push('/design')
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '导航' })).not.toBeInTheDocument()
+    })
+    expect(router.state.location.pathname).toBe('/design')
+  })
+
+  it('names the document after the page it shows', async () => {
+    serveAuth()
+    const { router } = await renderRoute({ history: ['/settings'] })
+
+    await waitFor(() => {
+      expect(document.title).toBe('设置 · CryptoGuard')
+    })
+    router.history.push('/design')
+    await waitFor(() => {
+      expect(document.title).toBe('设计走查 · CryptoGuard')
+    })
+  })
+
+  it('ends a session that another tab changed while this page was in the back/forward cache', async () => {
+    serveAuth()
+    const { platform } = await renderRoute({ history: ['/settings'] })
+    await screen.findByRole('button', { name: '账户：值守分析员' })
+    const ended = vi.fn<(reason: string) => void>()
+    platform.session.onInvalidated(ended)
+
+    localStorage.setItem('cg.session-change', `signed-out:${'0'.repeat(32)}`)
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(ended).toHaveBeenCalledWith('signed-out')
+    expect(platform.session.token()).toBeUndefined()
+  })
+})
+
 describe('command palette', () => {
   it('opens with Ctrl+K, finds a page by name and goes there with Enter', async () => {
     const user = userEvent.setup()

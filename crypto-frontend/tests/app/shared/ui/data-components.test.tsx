@@ -119,7 +119,27 @@ describe('structure', () => {
     const region = screen.getByRole('region', { name: '数据管道' })
     expect(within(region).getByText('每段同一口径')).toBeInTheDocument()
     expect(within(region).getByRole('button', { name: '刷新' })).toBeInTheDocument()
-    expect(within(region).getByRole('heading', { name: '数据管道' })).toHaveClass('text-lg')
+  })
+
+  it('Panel sets itself apart by elevation, not a border, and a primary panel by a larger title', () => {
+    render(
+      <>
+        <Panel title="主问题" primary>
+          <p>内容</p>
+        </Panel>
+        <Panel title="旁证">
+          <p>内容</p>
+        </Panel>
+      </>,
+    )
+    const primary = screen.getByRole('region', { name: '主问题' })
+    const ordinary = screen.getByRole('region', { name: '旁证' })
+    for (const region of [primary, ordinary]) {
+      expect(region).toHaveClass('shadow-panel')
+      expect([...region.classList].filter((name) => name.startsWith('border'))).toEqual([])
+    }
+    expect(within(primary).getByRole('heading', { name: '主问题' })).toHaveClass('text-lg')
+    expect(within(ordinary).getByRole('heading', { name: '旁证' })).not.toHaveClass('text-lg')
   })
 
   it('Panel can run its content to the edges', () => {

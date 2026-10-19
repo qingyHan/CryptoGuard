@@ -12,6 +12,10 @@
  * - Signing in or out is broadcast to the other tabs, which drop their token and, if they had a
  *   session, report the change once; signing out is reported to this tab's own listeners as well.
  *   Messages carry only their type, never a token.
+ * - A page that was frozen or kept in the back/forward cache can miss those messages. Signing in or out
+ *   therefore also leaves an opaque random marker in browser storage (never a token or a user), and a page
+ *   shown again compares the marker with the last one it saw: a change ends its session once, as the
+ *   message would have.
  * - A renewal that comes back for another user (another tab switched accounts and its message has not
  *   arrived yet) is not stored: the session reports `session-changed` instead.
  * - A response that arrives after the identity changed must not bring the old identity back: callers
@@ -20,6 +24,13 @@
  */
 
 export type InvalidationReason = 'session-changed' | 'signed-out'
+
+/**
+ * How a renewal ended: the tab holds a token (`renewed`); the backend refused the refresh cookie, or the
+ * identity has ended here (`rejected`); or the backend could not be asked now: no answer, the cool-down
+ * after one, or a sign-in holding the cookie (`unavailable`), which a later attempt may get past.
+ */
+type RenewalOutcome = 'renewed' | 'rejected' | 'unavailable'
 
 /** A renewed token, and the user it was issued for when the backend says so. */
 export interface Renewal {
@@ -41,6 +52,8 @@ export interface Session {
   signOut(): void
   /** Renews the token once (shared by concurrent callers); resolves whether the tab now holds a token. */
   refreshOnce(): Promise<boolean>
+  /** The same renewal as refreshOnce, saying why there is no token when there is none. */
+  renew(): Promise<RenewalOutcome>
   /** Drops a token the backend refused, unless the session moved on since it was used. */
   discard(token: string, revision: number): void
   /**
@@ -61,6 +74,12 @@ interface BroadcastChannelLike {
   close(): void
 }
 
+/** Where the sign-in/sign-out marker is kept; reads return null when there is none or storage is unavailable. */
+interface MarkerStore {
+  read(): string | null
+  write(value: string): void
+}
+
 interface LockManagerLike {
   request<T>(name: string, callback: () => Promise<T>): Promise<T>
 }
@@ -72,6 +91,13 @@ export interface SessionOptions {
   channel?: BroadcastChannelLike | null
   /** Defaults to `navigator.locks`; null serialises within this tab only. */
   locks?: LockManagerLike | null
+  /** Where to keep the marker (the composition root passes browser storage); absent or null, there is none. */
+  marker?: MarkerStore | null
+  /**
+   * Subscribes to the page being shown again (back/forward cache, unfreezing, becoming visible) and
+   * returns an unsubscribe function. Defaults to pageshow, resume and visibilitychange; null disables it.
+   */
+  onResume?: ((listener: () => void) => () => void) | null
   now?: () => number
   /** Cool-down after a failed renewal, in ms; at least 1000. */
   cooldownMs?: number
@@ -100,6 +126,29 @@ const isMessage = (data: unknown): data is Message =>
 
 function defaultChannel(): BroadcastChannelLike | null {
   return typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL_NAME) : null
+}
+
+function defaultOnResume(listener: () => void): () => void {
+  const onPageShow = (event: PageTransitionEvent): void => {
+    if (event.persisted) listener()
+  }
+  const onVisibility = (): void => {
+    if (document.visibilityState === 'visible') listener()
+  }
+  window.addEventListener('pageshow', onPageShow)
+  document.addEventListener('resume', listener)
+  document.addEventListener('visibilitychange', onVisibility)
+  return () => {
+    window.removeEventListener('pageshow', onPageShow)
+    document.removeEventListener('resume', listener)
+    document.removeEventListener('visibilitychange', onVisibility)
+  }
+}
+
+/** A marker no other tab can have written: the announcement type and 128 random bits. */
+function newMarker(type: Message['type']): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return `${type}:${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
 function defaultLocks(): LockManagerLike | null {
@@ -131,17 +180,24 @@ export function createSession(options: SessionOptions): Session {
   const locks = (options.locks === undefined ? defaultLocks() : options.locks) ?? createQueue()
   const now = options.now ?? Date.now
   const cooldownMs = Math.max(MIN_COOLDOWN_MS, options.cooldownMs ?? DEFAULT_COOLDOWN_MS)
+  const marker = options.marker ?? null
+  const onResume =
+    options.onResume === undefined ? (typeof window === 'undefined' ? null : defaultOnResume) : options.onResume
 
   let accessToken: string | undefined
   let subject: number | undefined
   let revision = 0
   let coolingUntil = 0
-  let inFlight: Promise<boolean> | undefined
+  /** What the renewal that started the cool-down came to. */
+  let cooledAfter: Exclude<RenewalOutcome, 'renewed'> = 'unavailable'
+  let inFlight: Promise<RenewalOutcome> | undefined
   let renewal: AbortController | undefined
   let invalidated = false
   /** Whether this tab is running `exclusive` work, which holds the refresh lock. */
   let holdingLock = false
   const listeners = new Set<(reason: InvalidationReason) => void>()
+  /** The last marker this tab wrote or caught up with. */
+  let seenMarker = marker?.read() ?? null
 
   /** Ends the current identity in this tab: later responses obtained under it are discarded. */
   const forget = (): void => {
@@ -161,53 +217,91 @@ export function createSession(options: SessionOptions): Session {
     for (const listener of listeners) listener(reason)
   }
 
-  const onMessage = (event: { data: unknown }): void => {
-    if (!isMessage(event.data)) return
+  /** Another tab signed in or out: drop this tab's identity. */
+  const follow = (type: Message['type']): void => {
     const hadSession = accessToken !== undefined || subject !== undefined
     forget()
     // A tab that had no session (the sign-in page, say) has nothing to clear or report.
-    if (hadSession) invalidate(event.data.type === 'signed-in' ? 'session-changed' : 'signed-out')
+    if (hadSession) invalidate(type === 'signed-in' ? 'session-changed' : 'signed-out')
+  }
+
+  const onMessage = (event: { data: unknown }): void => {
+    if (!isMessage(event.data)) return
+    // The marker was written with the message, so the resume check has nothing left to catch up on.
+    seenMarker = marker?.read() ?? seenMarker
+    follow(event.data.type)
   }
   channel?.addEventListener('message', onMessage)
+
+  /** Catches up with a sign-in or sign-out whose message this page missed while it was not running. */
+  const onResumed = (): void => {
+    if (marker === null) return
+    const current = marker.read()
+    if (current === seenMarker) return
+    seenMarker = current
+    // A cleared marker means storage was wiped; the session cannot be vouched for either.
+    follow(current?.startsWith('signed-out:') === true ? 'signed-out' : 'signed-in')
+  }
+  const stopResume = onResume?.(onResumed)
 
   // BroadcastChannel.postMessage takes no target origin (that is window.postMessage), so the lint rule
   // asking for one is off for this module in .oxlintrc.json.
   const broadcast = (message: Message): void => {
     channel?.postMessage(message)
+    if (marker === null) return
+    seenMarker = newMarker(message.type)
+    marker.write(seenMarker)
   }
 
-  const renew = async (): Promise<boolean> => {
+  /** After the identity changed under a renewal, what the tab holds now is the answer. */
+  const held = (): RenewalOutcome => (accessToken === undefined ? 'rejected' : 'renewed')
+
+  const coolDown = (outcome: Exclude<RenewalOutcome, 'renewed'>): RenewalOutcome => {
+    accessToken = undefined
+    coolingUntil = now() + cooldownMs
+    cooledAfter = outcome
+    return outcome
+  }
+
+  const runRenewal = async (): Promise<RenewalOutcome> => {
     const startedAt = revision
     const controller = new AbortController()
     renewal = controller
-    const attempt = async (): Promise<boolean> => {
-      if (revision !== startedAt) return accessToken !== undefined
-      if (now() < coolingUntil) return false
+    const attempt = async (): Promise<RenewalOutcome> => {
+      if (revision !== startedAt) return held()
+      if (now() < coolingUntil) return cooledAfter
       try {
         const renewed = await options.refresh(controller.signal)
-        if (revision !== startedAt) return accessToken !== undefined
-        if (renewed === null) {
-          accessToken = undefined
-          coolingUntil = now() + cooldownMs
-          return false
-        }
+        if (revision !== startedAt) return held()
+        if (renewed === null) return coolDown('rejected')
         if (subject !== undefined && renewed.subject !== undefined && renewed.subject !== subject) {
           forget()
           invalidate('session-changed')
-          return false
+          return 'rejected'
         }
         accessToken = renewed.token
         subject = renewed.subject ?? subject
         coolingUntil = 0
-        return true
+        return 'renewed'
       } catch {
-        if (revision !== startedAt) return accessToken !== undefined
-        accessToken = undefined
-        coolingUntil = now() + cooldownMs
-        return false
+        if (revision !== startedAt) return held()
+        return coolDown('unavailable')
       }
     }
     return locks.request(REFRESH_LOCK, attempt)
+  }
+
+  const renewOnce = (): Promise<RenewalOutcome> => {
+    // Waiting for the lock this tab already holds would never end; during a sign-in there is nothing
+    // to renew anyway, since the identity is about to change.
+    if (holdingLock) return Promise.resolve('unavailable')
+    if (inFlight !== undefined) return inFlight
+    if (now() < coolingUntil) return Promise.resolve(cooledAfter)
+    const current = runRenewal().finally(() => {
+      if (inFlight === current) inFlight = undefined
+    })
+    inFlight = current
+    return current
   }
 
   return {
@@ -226,18 +320,10 @@ export function createSession(options: SessionOptions): Session {
       broadcast({ type: 'signed-out' })
       invalidate('signed-out')
     },
-    refreshOnce() {
-      // Waiting for the lock this tab already holds would never end; during a sign-in there is nothing
-      // to renew anyway, since the identity is about to change.
-      if (holdingLock) return Promise.resolve(false)
-      if (inFlight !== undefined) return inFlight
-      if (now() < coolingUntil) return Promise.resolve(false)
-      const current = renew().finally(() => {
-        if (inFlight === current) inFlight = undefined
-      })
-      inFlight = current
-      return current
+    async refreshOnce() {
+      return (await renewOnce()) === 'renewed'
     },
+    renew: renewOnce,
     discard(token, atRevision) {
       if (atRevision === revision && accessToken === token) accessToken = undefined
     },
@@ -261,6 +347,7 @@ export function createSession(options: SessionOptions): Session {
     dispose() {
       channel?.removeEventListener('message', onMessage)
       channel?.close()
+      stopResume?.()
       listeners.clear()
       renewal?.abort()
     },

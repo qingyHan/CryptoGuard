@@ -37,7 +37,7 @@ function hubWithTransport(): {
       }
     },
     token: () => 't',
-    renew: async () => false,
+    renew: async () => 'rejected',
     now: () => 5_000,
   })
   return {

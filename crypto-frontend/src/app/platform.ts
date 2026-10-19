@@ -9,6 +9,7 @@ import { createHttpClient, transportOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 import type { OpenConnection } from '@/shared/lib/realtime'
 import { createSession, type InvalidationReason, type Renewal, type SessionOptions } from '@/shared/lib/session'
+import { sessionMarkerStore } from '@/shared/lib/storage'
 
 export interface PlatformOptions {
   /** Cross-tab coordination; the defaults use the browser's BroadcastChannel and Web Locks. */
@@ -24,6 +25,7 @@ export function createPlatform(queryClient: QueryClient, options: PlatformOption
   const session = createSession({
     ...(options.channel === undefined ? {} : { channel: options.channel }),
     ...(options.locks === undefined ? {} : { locks: options.locks }),
+    marker: sessionMarkerStore(),
     refresh: (signal) => renew(signal),
   })
   const http = createHttpClient({ session })

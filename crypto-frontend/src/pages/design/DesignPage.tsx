@@ -192,7 +192,7 @@ export function DesignPage(): React.JSX.Element {
               </>
             }
           >
-            <div className="flex flex-col gap-4 px-[18px] pt-4">
+            <div className="flex flex-col gap-4 px-5 pt-4">
               <div className="flex flex-wrap items-end gap-7">
                 <div className="flex flex-col gap-1.5">
                   <span className="text-xs text-text-2">BTC-USDT · 融合价</span>
@@ -329,13 +329,13 @@ export function DesignPage(): React.JSX.Element {
                 value: 'stream',
                 label: '隔离流水',
                 count: 5,
-                content: <p className="px-[18px] py-4 text-sm text-text-2">隔离流水的表格在这里。</p>,
+                content: <p className="px-5 py-4 text-sm text-text-2">隔离流水的表格在这里。</p>,
               },
               {
                 value: 'suspicious',
                 label: '跨源可疑事件',
                 count: 2,
-                content: <p className="px-[18px] py-4 text-sm text-text-2">跨源可疑事件在这里。</p>,
+                content: <p className="px-5 py-4 text-sm text-text-2">跨源可疑事件在这里。</p>,
               },
             ]}
           />

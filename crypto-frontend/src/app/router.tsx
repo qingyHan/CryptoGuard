@@ -38,7 +38,7 @@ declare module '@tanstack/react-router' {
     router: AppRouter
   }
   interface StaticDataRouteOption {
-    /** The workspace's name, shown in the shell's top bar (the page itself carries the heading). */
+    /** The page's name for the document title, `<title> · CryptoGuard`; the deepest match that has one wins. */
     title?: string
   }
 }

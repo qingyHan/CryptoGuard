@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useId, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useState } from 'react'
 
 import { loginReasonMessage, safeRedirect, type LoginReason } from '@/domains/session'
 import type { Platform } from '@/shared/lib/platform'
@@ -27,35 +27,64 @@ export interface AuthPageProps {
 // The product introduction loads the first time someone reaches for it.
 const AboutPanel = lazy(() => import('./AboutPanel').then((module) => ({ default: module.AboutPanel })))
 
-/** What CryptoGuard is, opened from the top bar by hovering, focusing or clicking. */
+/**
+ * What CryptoGuard is: opened by clicking (or tapping) the button, and by a mouse hovering over it.
+ * Escape hides it without moving the pointer, until the pointer has left.
+ */
 function About(): React.JSX.Element {
-  const [open, setOpen] = useState(false)
-  const [wanted, setWanted] = useState(false)
+  const [pinned, setPinned] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
   const panelId = useId()
-  const want = (): void => {
-    setWanted(true)
-  }
+  const shown = !dismissed && (pinned || hovered)
+  // Once asked for, the panel stays loaded.
+  const [wanted, setWanted] = useState(false)
+  if (shown && !wanted) setWanted(true)
+
+  // Escape works wherever the focus is, since the panel may be open under the pointer only.
+  useEffect(() => {
+    if (!shown) return undefined
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      setDismissed(true)
+      setPinned(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [shown])
+
   return (
-    <div className="group relative">
+    <div
+      className="relative"
+      onPointerEnter={(event) => {
+        if (event.pointerType === 'mouse') setHovered(true)
+      }}
+      onPointerLeave={() => {
+        setHovered(false)
+        setDismissed(false)
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setPinned(false)
+      }}
+    >
       <Button
         variant="ghost"
-        aria-expanded={open}
+        aria-expanded={shown}
         aria-controls={panelId}
-        onPointerEnter={want}
-        onFocus={want}
         onClick={() => {
-          want()
-          setOpen((current) => !current)
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setOpen(false)
+          // A mouse has usually opened the panel by hovering before it clicks; the click keeps it open.
+          setDismissed(pinned)
+          setPinned(!pinned)
         }}
       >
         了解 CryptoGuard
       </Button>
       <div
         id={panelId}
-        className={`absolute top-full right-0 z-20 w-[22rem] pt-2 ${open ? 'block' : 'hidden group-focus-within:block group-hover:block'}`}
+        hidden={!shown}
+        className="absolute top-full right-0 z-20 w-[22rem] pt-2 max-sm:fixed max-sm:inset-x-4 max-sm:top-16 max-sm:w-auto"
       >
         {wanted && (
           <Suspense fallback={null}>
@@ -94,7 +123,7 @@ export function AuthPage({ platform, mode, redirect, reason }: AuthPageProps): R
       <header className="relative z-10 flex items-center justify-between gap-4 px-4 pt-5 sm:px-8">
         <div className="flex items-center gap-3">
           <BrandMark size="lg" />
-          <div>
+          <div className="hidden sm:block">
             <p className="text-lg leading-tight font-bold tracking-tight text-text-1">
               Crypto<span className="text-brand">Guard</span>
             </p>
@@ -102,9 +131,7 @@ export function AuthPage({ platform, mode, redirect, reason }: AuthPageProps): R
           </div>
         </div>
         <nav aria-label="登录与注册" className="flex items-center gap-1.5">
-          <div className="hidden sm:block">
-            <About />
-          </div>
+          <About />
           <Button
             variant="ghost"
             onClick={() => {
@@ -133,8 +160,11 @@ export function AuthPage({ platform, mode, redirect, reason }: AuthPageProps): R
       </main>
 
       <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 px-4 pb-5 text-xs text-text-3 sm:px-8">
-        <span>示意动画：六个交易所的报价汇入融合价，越过容差的数据源被隔离。拖动可旋转，悬停查看数据源。</span>
-        <span>访问令牌只保存在内存中，刷新凭证为 HttpOnly Cookie</span>
+        <span>
+          示意动画：六个交易所的报价汇入融合价，越过容差的数据源被隔离。
+          <span className="hidden sm:inline">拖动可旋转，悬停查看数据源。</span>
+        </span>
+        <span className="hidden sm:inline">访问令牌只保存在内存中，刷新凭证为 HttpOnly Cookie</span>
       </footer>
 
       <Dialog open={open} onOpenChange={setOpen} title={form === 'login' ? '登录' : '创建账号'} hideTitle width="sm">
