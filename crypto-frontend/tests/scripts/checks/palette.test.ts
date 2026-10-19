@@ -30,9 +30,10 @@ function theme(): ThemePalette {
   return {
     surface: { ink0: next(), ink1: next(), ink2: next(), rule: next() },
     text: { text1: next(), text2: next(), text3: next(), brand: next() },
-    control: { ruleStrong: next(), onBrand: next() },
+    control: { ruleStrong: next(), onBrand: next(), accent: next(), onAccent: next() },
     mark: semantic(),
     fg: semantic(),
+    onMark: semantic(),
     badgeAlpha: 0.16,
   }
 }
@@ -69,6 +70,9 @@ describe('expected token blocks', () => {
     expect(root?.get('--cg-rule')).toBe(dark.surface.rule)
     expect(root?.get('--cg-rule-strong')).toBe(dark.control.ruleStrong)
     expect(root?.get('--cg-on-brand')).toBe(dark.control.onBrand)
+    expect(root?.get('--cg-accent')).toBe(dark.control.accent)
+    expect(root?.get('--cg-on-accent')).toBe(dark.control.onAccent)
+    expect(root?.get('--cg-on-quarantine')).toBe(dark.onMark.quarantine)
     expect(root?.get('--cg-drift-fg')).toBe(dark.fg.drift)
     expect(root?.get('--cg-badge-alpha')).toBe('16%')
   })
@@ -79,6 +83,8 @@ describe('expected token blocks', () => {
       '--cg-down': light.mark.up,
       '--cg-up-fg': light.fg.down,
       '--cg-down-fg': light.fg.up,
+      '--cg-on-up': light.onMark.down,
+      '--cg-on-down': light.onMark.up,
     })
   })
 
@@ -86,6 +92,7 @@ describe('expected token blocks', () => {
     const preset = blocks.get(":root[data-direction='blue-orange']")
     expect(preset?.get('--cg-up')).toBe(dark.mark.upCvd)
     expect(preset?.get('--cg-down-fg')).toBe(dark.fg.downCvd)
+    expect(preset?.get('--cg-on-down')).toBe(dark.onMark.downCvd)
   })
 })
 

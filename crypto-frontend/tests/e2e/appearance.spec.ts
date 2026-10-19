@@ -30,10 +30,10 @@ test.describe('appearance', () => {
     await page.goto('/login', { waitUntil: 'commit' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await expect(page.locator('html')).toHaveAttribute('data-direction', 'red-up')
-    await expect(page.getByRole('heading', { name: '登录' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0)
 
     release()
-    await expect(page.getByRole('heading', { name: '登录', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   })
 

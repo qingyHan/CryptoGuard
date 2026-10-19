@@ -3,93 +3,123 @@
   "themes": {
     "dark": {
       "surface": {
-        "ink0": "#0D1321",
-        "ink1": "#131B2C",
-        "ink2": "#1A2438",
-        "rule": "#26324A"
+        "ink0": "#15171D",
+        "ink1": "#1D2027",
+        "ink2": "#252932",
+        "rule": "#2E333D"
       },
       "text": {
-        "text1": "#E6EBF2",
-        "text2": "#A3AFC2",
-        "text3": "#808D9F",
-        "brand": "#A9BBF8"
+        "text1": "#F8F9FB",
+        "text2": "#C6CAD3",
+        "text3": "#9AA0AE",
+        "brand": "#5A95FF"
       },
       "control": {
-        "ruleStrong": "#637080",
-        "onBrand": "#0D1321"
+        "ruleStrong": "#737A8A",
+        "onBrand": "#0B0F1A",
+        "accent": "#2E6AFF",
+        "onAccent": "#FFFFFF"
       },
       "mark": {
-        "critical": "#F44F62",
-        "high": "#FF9044",
-        "warning": "#FEC84B",
-        "info": "#9BADC1",
-        "consensus": "#61DDE1",
-        "drift": "#FEC84B",
-        "quarantine": "#C16ACF",
-        "up": "#61CB7C",
-        "down": "#EF675A",
-        "upCvd": "#5DB2F7",
-        "downCvd": "#FD923E",
-        "brand": "#A9BBF8"
+        "critical": "#FF2E4D",
+        "high": "#FF9500",
+        "warning": "#FFD60A",
+        "info": "#A4ADBD",
+        "consensus": "#00D4B4",
+        "drift": "#FFD60A",
+        "quarantine": "#B45CFF",
+        "up": "#1FE07A",
+        "down": "#FF3D5A",
+        "upCvd": "#4DA3FF",
+        "downCvd": "#FF9A2E",
+        "brand": "#5A95FF"
       },
       "fg": {
-        "critical": "#FF8A95",
-        "high": "#FF9044",
-        "warning": "#FEC84B",
-        "info": "#9BADC1",
-        "consensus": "#61DDE1",
-        "quarantine": "#D99BE4",
-        "up": "#61CB7C",
-        "down": "#F68A80",
-        "drift": "#FEC84B",
-        "upCvd": "#5DB2F7",
-        "downCvd": "#FD923E"
+        "critical": "#FF7A8C",
+        "high": "#FFA733",
+        "warning": "#FFD84D",
+        "info": "#A4ADBD",
+        "consensus": "#2EE6CB",
+        "quarantine": "#CF9EFF",
+        "up": "#3DE58A",
+        "down": "#FF7A8C",
+        "drift": "#FFD84D",
+        "upCvd": "#6CB4FF",
+        "downCvd": "#FFA552"
       },
-      "badgeAlpha": 0.16
+      "onMark": {
+        "critical": "#1A0005",
+        "high": "#2A1200",
+        "warning": "#2B1D00",
+        "info": "#11151C",
+        "consensus": "#03240F",
+        "drift": "#2B1D00",
+        "quarantine": "#16002E",
+        "up": "#03240F",
+        "down": "#1A0005",
+        "upCvd": "#001A33",
+        "downCvd": "#2A1200"
+      },
+      "badgeAlpha": 0.18
     },
     "light": {
       "surface": {
         "ink0": "#F3F5F9",
         "ink1": "#FFFFFF",
-        "ink2": "#EAEEF5",
-        "rule": "#D6DDE8"
+        "ink2": "#EEF1F6",
+        "rule": "#E1E6EE"
       },
       "text": {
-        "text1": "#121826",
-        "text2": "#455066",
-        "text3": "#606D7D",
-        "brand": "#3947BA"
+        "text1": "#0A1120",
+        "text2": "#3B4250",
+        "text3": "#5D6576",
+        "brand": "#1F5EFF"
       },
       "control": {
-        "ruleStrong": "#7C899B",
-        "onBrand": "#FFFFFF"
+        "ruleStrong": "#7D8594",
+        "onBrand": "#FFFFFF",
+        "accent": "#1F5EFF",
+        "onAccent": "#FFFFFF"
       },
       "mark": {
-        "critical": "#BD1F3D",
-        "high": "#DE6E29",
-        "warning": "#E7AC2A",
-        "info": "#5A6A80",
-        "consensus": "#12A7A7",
-        "drift": "#E7AC2A",
-        "quarantine": "#892498",
-        "up": "#1D7D3E",
-        "down": "#BA2B2E",
-        "upCvd": "#1762B6",
-        "downCvd": "#BE5A0A",
-        "brand": "#3947BA"
+        "critical": "#E8112D",
+        "high": "#FF8F00",
+        "warning": "#FFD60A",
+        "info": "#64748B",
+        "consensus": "#009B46",
+        "drift": "#FFD60A",
+        "quarantine": "#9333EA",
+        "up": "#009B46",
+        "down": "#E8112D",
+        "upCvd": "#1F6FE5",
+        "downCvd": "#DB6400",
+        "brand": "#1F5EFF"
       },
       "fg": {
-        "critical": "#B61537",
-        "high": "#A24909",
-        "warning": "#895F01",
-        "info": "#455066",
-        "consensus": "#016F6F",
-        "quarantine": "#852095",
-        "up": "#176F37",
-        "down": "#B4292C",
-        "drift": "#895F01",
+        "critical": "#B00E28",
+        "high": "#A34100",
+        "warning": "#8A5A00",
+        "info": "#475569",
+        "consensus": "#00722F",
+        "quarantine": "#7E22CE",
+        "up": "#00722F",
+        "down": "#B00E28",
+        "drift": "#8A5A00",
         "upCvd": "#1660B2",
         "downCvd": "#9D4A07"
+      },
+      "onMark": {
+        "critical": "#FFFFFF",
+        "high": "#2A1200",
+        "warning": "#2B1D00",
+        "info": "#FFFFFF",
+        "consensus": "#00200E",
+        "drift": "#2B1D00",
+        "quarantine": "#FFFFFF",
+        "up": "#00200E",
+        "down": "#FFFFFF",
+        "upCvd": "#FFFFFF",
+        "downCvd": "#2A1200"
       },
       "badgeAlpha": 0.12
     }
@@ -112,11 +142,6 @@
       [
         "light",
         "drift",
-        "仅限有可见边界或伴随文字的面积填充（徽标底、色条、柱）；刻线、细线、状态点与文字一律用 -fg 档（红线 semantic-lines-use-fg）"
-      ],
-      [
-        "light",
-        "consensus",
         "仅限有可见边界或伴随文字的面积填充（徽标底、色条、柱）；刻线、细线、状态点与文字一律用 -fg 档（红线 semantic-lines-use-fg）"
       ]
     ],

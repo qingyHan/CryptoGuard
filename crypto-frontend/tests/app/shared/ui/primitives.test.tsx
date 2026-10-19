@@ -63,15 +63,22 @@ describe('labels and marks', () => {
       <>
         <Badge>管理员</Badge>
         <Kbd>Ctrl</Kbd>
-        <PageHeader title="设置" question="你的账户。" actions={<button type="button">刷新</button>} />
+        <PageHeader title="设置" actions={<button type="button">刷新</button>} />
       </>,
     )
 
     expect(screen.getByText('管理员')).toBeInTheDocument()
     expect(screen.getByText('Ctrl').tagName).toBe('KBD')
     expect(screen.getByRole('heading', { name: '设置', level: 1 })).toBeInTheDocument()
-    expect(screen.getByText('你的账户。')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '刷新' })).toBeInTheDocument()
+  })
+
+  it('drops the spokes and ring from the brand mark at the smallest size, keeping the reading', () => {
+    const { container } = render(<BrandMark size="xs" />)
+
+    expect(container.querySelectorAll('line')).toHaveLength(0)
+    expect(container.querySelector('circle')).toBeNull()
+    expect(container.querySelectorAll('path').length).toBeGreaterThan(0)
   })
 
   it('keeps the brand mark decorative', () => {

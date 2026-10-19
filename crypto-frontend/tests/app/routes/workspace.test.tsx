@@ -326,22 +326,22 @@ describe('signing out', () => {
 })
 
 describe('appearance settings', () => {
-  it('applies a theme at once and keeps it for this browser', async () => {
+  it('opens in the light theme, applies another theme at once and keeps it for this browser', async () => {
     const user = userEvent.setup()
     serveAuth()
     await renderRoute({ history: ['/settings'] })
 
     const appearance = await screen.findByRole('region', { name: '外观' })
     const themes = within(appearance).getByRole('group', { name: '主题' })
-    expect(within(themes).getByRole('radio', { name: /跟随系统/ })).toBeChecked()
-    expect(within(themes).getByText('当前为深色')).toBeInTheDocument()
-
-    await user.click(within(themes).getByRole('radio', { name: /^浅色/ }))
-
-    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
     expect(within(themes).getByRole('radio', { name: /^浅色/ })).toBeChecked()
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+
+    await user.click(within(themes).getByRole('radio', { name: /^深色/ }))
+
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    expect(within(themes).getByRole('radio', { name: /^深色/ })).toBeChecked()
     expect(JSON.parse(localStorage.getItem('cg.appearance') ?? 'null')).toEqual({
-      theme: 'light',
+      theme: 'dark',
       direction: 'green-up',
       density: 'comfortable',
     })

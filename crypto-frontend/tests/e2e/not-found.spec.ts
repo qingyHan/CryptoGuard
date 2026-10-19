@@ -4,8 +4,8 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 
 const THEMES = {
-  dark: { text: 'rgb(230, 235, 242)', code: 'rgb(26, 36, 56)' },
-  light: { text: 'rgb(18, 24, 38)', code: 'rgb(234, 238, 245)' },
+  dark: { text: 'rgb(248, 249, 251)', code: 'rgb(37, 41, 50)' },
+  light: { text: 'rgb(10, 17, 32)', code: 'rgb(238, 241, 246)' },
 } as const
 
 test.describe('unknown address', () => {
@@ -25,7 +25,7 @@ test.describe('unknown address', () => {
       await document.fonts.ready
       return [...document.fonts].filter((face) => face.status === 'loaded').map((face) => face.family)
     })
-    expect(loadedFamilies).toContain('Archivo Variable')
+    expect(loadedFamilies).toContain('Geist Variable')
   })
 
   test('keeps the root font size at the browser default so the 4px spacing grid holds', async ({ page }) => {

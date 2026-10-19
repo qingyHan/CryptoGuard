@@ -6,7 +6,7 @@
 @source '../../';
 @source '../../../index.html';
 @import './tokens.css';
-@import '@fontsource-variable/archivo/standard.css';
+@import '@fontsource-variable/geist/wght.css';
 
 @theme {
   /*
@@ -38,6 +38,8 @@
   --color-text-3: var(--cg-text-3);
   --color-brand: var(--cg-brand);
   --color-on-brand: var(--cg-on-brand);
+  --color-accent: var(--cg-accent);
+  --color-on-accent: var(--cg-on-accent);
 
   --color-critical: var(--cg-critical);
   --color-high: var(--cg-high);
@@ -59,16 +61,28 @@
   --color-up-fg: var(--cg-up-fg);
   --color-down-fg: var(--cg-down-fg);
 
+  --color-on-critical: var(--cg-on-critical);
+  --color-on-high: var(--cg-on-high);
+  --color-on-warning: var(--cg-on-warning);
+  --color-on-info: var(--cg-on-info);
+  --color-on-consensus: var(--cg-on-consensus);
+  --color-on-drift: var(--cg-on-drift);
+  --color-on-quarantine: var(--cg-on-quarantine);
+  --color-on-up: var(--cg-on-up);
+  --color-on-down: var(--cg-on-down);
+
   --color-scrim: var(--cg-scrim);
 
-  /* Elevation exists only for overlays (popover, dialog, command palette); panels are separated by rules. */
+  /* Panels are set apart by surface colour and a soft lift, not outlines; overlays float higher. */
+  --shadow-panel: 0 1px 2px 0 var(--cg-shadow-colour), 0 12px 28px -18px var(--cg-shadow-colour);
   --shadow-overlay: 0 1px 0 0 var(--cg-rule), 0 12px 32px -8px var(--cg-shadow-colour);
+  --shadow-lift: 0 10px 24px -10px var(--cg-shadow-colour);
 }
 
 @theme {
-  /* Latin and numerals: Archivo (variable width). CJK: the platform's own UI face — no web font download. */
+  /* Latin and numerals: Geist (variable weight, tabular figures). CJK: the platform's own UI face — no web font download. */
   --font-sans:
-    'Archivo Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC',
+    'Geist Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC',
     'Source Han Sans SC', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
 
@@ -88,6 +102,9 @@
   --text-xl--line-height: 1.2;
   --text-readout: 40px;
   --text-readout--line-height: 1.05;
+  /* The one statement on the sign-in scene: scales with the window between 32 and 56px. */
+  --text-display: clamp(2rem, 4.4vw, 3.5rem);
+  --text-display--line-height: 1.12;
 
   --radius-cell: 2px;
   --radius-control: 6px;
@@ -130,51 +147,6 @@
 
 @utility tabular {
   font-variant-numeric: tabular-nums slashed-zero;
-}
-
-/*
- * The sign-in page's tolerance-band illustration (04 §8: a demonstration of how the product reads, not
- * decoration). Sources drift inside the band; one periodically leaves it and is marked as quarantined.
- */
-@keyframes instrument-drift {
-  from {
-    transform: translateX(-7px);
-  }
-  to {
-    transform: translateX(7px);
-  }
-}
-
-@keyframes instrument-escape {
-  0%,
-  42% {
-    transform: translateX(0);
-    stroke: var(--cg-consensus-fg);
-  }
-  58%,
-  84% {
-    transform: translateX(104px);
-    stroke: var(--cg-quarantine-fg);
-  }
-  100% {
-    transform: translateX(0);
-    stroke: var(--cg-consensus-fg);
-  }
-}
-
-@keyframes instrument-flag {
-  0%,
-  52% {
-    opacity: 0;
-  }
-  60%,
-  84% {
-    opacity: 1;
-  }
-  92%,
-  100% {
-    opacity: 0;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

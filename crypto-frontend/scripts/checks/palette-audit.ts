@@ -75,6 +75,14 @@ export function auditPalette(palette: Palette): AuditLine[] {
     push('on-brand on brand', contrastRatio(theme.control.onBrand, theme.text.brand), rules.minTextContrast)
     // Inputs also sit on ink-2 (dialogs, popovers, the command palette), so all three surfaces count.
     push('control border', worstOn(theme.control.ruleStrong), rules.minControlContrast)
+    // A primary button is a filled control: its label must read on the fill, and the fill must stand
+    // out from every surface the button can sit on.
+    push('on-accent on accent', contrastRatio(theme.control.onAccent, theme.control.accent), rules.minTextContrast)
+    push('accent fill', worstOn(theme.control.accent), rules.minControlContrast)
+    // A solid badge is its label on the mark itself, whatever surface it sits on.
+    for (const [key, colour] of Object.entries(theme.onMark)) {
+      push(`solid badge ${key}`, contrastRatio(colour, colourOf(theme, key)), rules.minTextContrast)
+    }
 
     for (const [setName, set] of Object.entries(rules.separableSets)) {
       for (const [index, a] of set.keys.entries()) {

@@ -1,5 +1,5 @@
 /**
- * A fused price and how each source stands behind it (09 D13). Trust states come from the backend:
+ * A fused price and how each source stands behind it. Trust states come from the backend:
  * - adopted: the source is fused at full trust (`sourceTrust` = 1);
  * - down-weighted: it is fused with reduced trust (`sourceTrust` < 1: rolling quality or the
  *   cross-source deviation penalty, FusionPriceEngine);

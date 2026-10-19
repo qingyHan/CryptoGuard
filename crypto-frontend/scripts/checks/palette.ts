@@ -13,7 +13,8 @@ const SEMANTIC_KEYS = ['critical', 'high', 'warning', 'info', 'consensus', 'drif
 const themePaletteSchema = z.object({
   surface: z.object({ ink0: hex, ink1: hex, ink2: hex, rule: hex }),
   text: z.object({ text1: hex, text2: hex, text3: hex, brand: hex }),
-  control: z.object({ ruleStrong: hex, onBrand: hex }),
+  /** Primary buttons fill with `accent`; `onAccent` is their label. `onBrand` sits on `brand` (skip link, switch thumb). */
+  control: z.object({ ruleStrong: hex, onBrand: hex, accent: hex, onAccent: hex }),
   mark: z.object({
     critical: hex,
     high: hex,
@@ -34,6 +35,20 @@ const themePaletteSchema = z.object({
     drift: hex,
     info: hex,
     consensus: hex,
+    quarantine: hex,
+    up: hex,
+    down: hex,
+    upCvd: hex,
+    downCvd: hex,
+  }),
+  /** The label colour of a solid badge filled with the mark of the same name. */
+  onMark: z.object({
+    critical: hex,
+    high: hex,
+    warning: hex,
+    info: hex,
+    consensus: hex,
+    drift: hex,
     quarantine: hex,
     up: hex,
     down: hex,
@@ -91,8 +106,11 @@ export function expectedBlocks(palette: Palette): Map<string, Map<string, string
       ['text-3', t.text.text3],
       ['brand', t.text.brand],
       ['on-brand', t.control.onBrand],
+      ['accent', t.control.accent],
+      ['on-accent', t.control.onAccent],
       ...SEMANTIC_KEYS.map((key): [string, string] => [key, t.mark[key]]),
       ...SEMANTIC_KEYS.map((key): [string, string] => [`${key}-fg`, t.fg[key]]),
+      ...SEMANTIC_KEYS.map((key): [string, string] => [`on-${key}`, t.onMark[key]]),
     ]
     blocks.set(selectors[theme].base, toVariables([...base, ['badge-alpha', `${Math.round(t.badgeAlpha * 100)}%`]]))
     blocks.set(
@@ -102,6 +120,8 @@ export function expectedBlocks(palette: Palette): Map<string, Map<string, string
         ['down', t.mark.up],
         ['up-fg', t.fg.down],
         ['down-fg', t.fg.up],
+        ['on-up', t.onMark.down],
+        ['on-down', t.onMark.up],
       ]),
     )
     blocks.set(
@@ -111,6 +131,8 @@ export function expectedBlocks(palette: Palette): Map<string, Map<string, string
         ['down', t.mark.downCvd],
         ['up-fg', t.fg.upCvd],
         ['down-fg', t.fg.downCvd],
+        ['on-up', t.onMark.upCvd],
+        ['on-down', t.onMark.downCvd],
       ]),
     )
   }

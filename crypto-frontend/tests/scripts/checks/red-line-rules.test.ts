@@ -171,7 +171,7 @@ describe('red-line rules: allowed code', () => {
   it.each([
     ['src/shared/styles/tokens.css', '--cg-ink-0: #0d1321;'],
     [BASE, '--color-ink-0: var(--cg-ink-0);'],
-    [BASE, "  font-family: 'Archivo Variable', 'PingFang SC', sans-serif;"],
+    [BASE, "  font-family: 'Geist Variable', 'PingFang SC', sans-serif;"],
     [CSS, '.panel:hover { color: var(--cg-text-1); transition: color 120ms ease-out; }'],
     ['src/domains/alpha/index.ts', "export { alphaQueries } from './api/queries'"],
     ['src/domains/alpha/index.ts', "export type { Alpha, AlphaStatus } from './model'"],

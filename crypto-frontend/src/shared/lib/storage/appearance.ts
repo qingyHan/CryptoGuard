@@ -53,7 +53,8 @@ export function applyAppearance(appearance?: Appearance): AppliedAppearance {
     const direction = 'direction' in record ? record.direction : undefined
     const density = 'density' in record ? record.density : undefined
     applied = {
-      theme: theme === 'light' || theme === 'dark' ? theme : 'system',
+      // Without a stored choice the product opens in the light theme; `system` stays selectable.
+      theme: theme === 'dark' || theme === 'system' ? theme : 'light',
       direction: direction === 'red-up' || direction === 'blue-orange' ? direction : 'green-up',
       density: density === 'compact' ? 'compact' : 'comfortable',
     }

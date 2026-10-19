@@ -95,6 +95,10 @@ describe('appearance controller', () => {
 
   it('follows the system theme while set to follow it, and ignores it otherwise', () => {
     const system = controllableSystem('dark')
+    localStorage.setItem(
+      APPEARANCE_STORAGE_KEY,
+      JSON.stringify({ theme: 'system', direction: 'green-up', density: 'comfortable' }),
+    )
     const controller = createAppearanceController()
     const stopWatching = controller.watch()
     expect(controller.current().theme).toBe('dark')
@@ -121,6 +125,10 @@ describe('appearance controller', () => {
 
   it('follows nothing outside watching, and follows again when watched again, as an effect run twice does', () => {
     const system = controllableSystem('dark')
+    localStorage.setItem(
+      APPEARANCE_STORAGE_KEY,
+      JSON.stringify({ theme: 'system', direction: 'green-up', density: 'comfortable' }),
+    )
     const controller = createAppearanceController()
     const listener = vi.fn<() => void>()
     controller.subscribe(listener)

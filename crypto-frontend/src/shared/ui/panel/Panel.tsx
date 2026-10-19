@@ -6,7 +6,7 @@ export interface PanelProps {
   question?: string
   /** Controls and the freshness stamp, at the right of the header. */
   tools?: ReactNode
-  /** The panel that answers the page's main question: a stronger edge (04 §4). */
+  /** The panel that answers the page's main question: a larger title (04 §4). */
   primary?: boolean
   /** `none` for content that runs to the edges, such as a Table. */
   padding?: 'normal' | 'none'
@@ -24,12 +24,12 @@ export function Panel({
 }: PanelProps): React.JSX.Element {
   const headingId = useId()
   return (
-    <section
-      aria-labelledby={headingId}
-      className={`flex min-w-0 flex-col rounded-panel border bg-ink-1 ${primary ? 'border-rule-strong/50' : 'border-rule'}`}
-    >
-      <header className="flex min-h-[52px] flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-rule px-[18px] py-3">
-        <h2 id={headingId} className="text-md leading-snug font-semibold text-text-1">
+    <section aria-labelledby={headingId} className="flex min-w-0 flex-col rounded-panel bg-ink-1 shadow-panel">
+      <header className="flex min-h-[52px] flex-wrap items-center gap-x-2.5 gap-y-1 px-[18px] pt-4 pb-2">
+        <h2
+          id={headingId}
+          className={`leading-snug font-semibold text-text-1 ${primary ? 'text-lg tracking-tight' : 'text-md'}`}
+        >
           {title}
         </h2>
         {question !== undefined && <span className="text-xs text-text-3">{question}</span>}

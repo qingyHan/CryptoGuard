@@ -103,11 +103,7 @@ export function DesignPage(): React.JSX.Element {
 
   return (
     <div className="flex w-full flex-col gap-8 px-4 pt-6 pb-16 md:px-7">
-      <PageHeader
-        title="设计走查"
-        question="设计系统的令牌与组件，在两种主题和两种密度下核对。页面上的数值均为示例。"
-        actions={<Tag tone="brand">示例数据</Tag>}
-      />
+      <PageHeader title="设计走查" actions={<Tag tone="brand">示例数据</Tag>} />
 
       <Section title="色彩">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">

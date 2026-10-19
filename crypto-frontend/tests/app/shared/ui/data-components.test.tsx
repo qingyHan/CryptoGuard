@@ -69,7 +69,7 @@ describe('readings', () => {
         <Tag>中性</Tag>
       </>,
     )
-    expect(screen.getByText('实时订阅')).toHaveClass('text-consensus-fg')
+    expect(screen.getByText('实时订阅')).toHaveClass('bg-consensus', 'text-on-consensus')
     expect(container.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1)
     expect(screen.getByText('中性')).toHaveClass('text-text-2')
   })
@@ -119,7 +119,7 @@ describe('structure', () => {
     const region = screen.getByRole('region', { name: '数据管道' })
     expect(within(region).getByText('每段同一口径')).toBeInTheDocument()
     expect(within(region).getByRole('button', { name: '刷新' })).toBeInTheDocument()
-    expect(region).toHaveClass('border-rule-strong/50')
+    expect(within(region).getByRole('heading', { name: '数据管道' })).toHaveClass('text-lg')
   })
 
   it('Panel can run its content to the edges', () => {

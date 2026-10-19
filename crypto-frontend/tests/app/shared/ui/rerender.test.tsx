@@ -55,15 +55,12 @@ describe('re-rendering', () => {
     expect(screen.getByText('Enter')).toBeInTheDocument()
   })
 
-  it('PageHeader follows a new title, question and actions', () => {
-    const { rerender } = render(<PageHeader title="设置" question="你的账户。" />)
-    rerender(<PageHeader title="设置" question="你的账户。" />)
+  it('PageHeader follows a new title and actions', () => {
+    const { rerender } = render(<PageHeader title="设置" />)
+    rerender(<PageHeader title="设置" />)
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
-    rerender(
-      <PageHeader title="预警管理" question="哪些预警需要我处理？" actions={<button type="button">刷新</button>} />,
-    )
+    rerender(<PageHeader title="预警管理" actions={<button type="button">刷新</button>} />)
     expect(screen.getByRole('heading', { name: '预警管理' })).toBeInTheDocument()
-    expect(screen.getByText('哪些预警需要我处理？')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '刷新' })).toBeInTheDocument()
   })
 })

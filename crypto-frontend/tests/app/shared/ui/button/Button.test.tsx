@@ -73,7 +73,7 @@ describe('Button', () => {
   })
 
   it.each([
-    ['primary', 'md', ['bg-brand', 'text-on-brand', 'h-9']],
+    ['primary', 'md', ['bg-accent', 'text-on-accent', 'h-9']],
     ['secondary', 'sm', ['border-rule-strong', 'bg-ink-1', 'h-7']],
     ['ghost', 'md', ['text-text-2', 'h-9']],
   ] as const)('styles the %s variant at size %s with design tokens only', (variant, size, classes) => {

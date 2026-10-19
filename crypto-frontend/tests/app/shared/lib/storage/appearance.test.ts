@@ -18,11 +18,11 @@ afterEach(() => {
 })
 
 describe('applyAppearance', () => {
-  it('follows the system theme with the default colour convention when nothing is stored', () => {
-    systemPrefers('light')
+  it('opens in the light theme with the default colour convention when nothing is stored, whatever the system prefers', () => {
+    systemPrefers('dark')
 
     expect(applyAppearance()).toEqual({
-      appearance: { theme: 'system', direction: 'green-up', density: 'comfortable' },
+      appearance: { theme: 'light', direction: 'green-up', density: 'comfortable' },
       theme: 'light',
     })
     expect(root).toHaveAttribute('data-theme', 'light')
@@ -86,13 +86,13 @@ describe('applyAppearance', () => {
   ])('falls back to the defaults for %s', (_label, stored) => {
     localStorage.setItem(APPEARANCE_STORAGE_KEY, stored)
 
-    expect(applyAppearance().appearance).toEqual({ theme: 'system', direction: 'green-up', density: 'comfortable' })
+    expect(applyAppearance().appearance).toEqual({ theme: 'light', direction: 'green-up', density: 'comfortable' })
   })
 
   it('takes the theme the previous frontend stored when there is no appearance yet', () => {
-    localStorage.setItem('crypto-guard-theme', 'light')
+    localStorage.setItem('crypto-guard-theme', 'dark')
 
-    expect(applyAppearance().appearance).toEqual({ theme: 'light', direction: 'green-up', density: 'comfortable' })
+    expect(applyAppearance().appearance).toEqual({ theme: 'dark', direction: 'green-up', density: 'comfortable' })
   })
 
   it('falls back to the defaults when the browser refuses to read storage', () => {
@@ -100,7 +100,7 @@ describe('applyAppearance', () => {
       throw new DOMException('denied', 'SecurityError')
     })
 
-    expect(applyAppearance().appearance).toEqual({ theme: 'system', direction: 'green-up', density: 'comfortable' })
+    expect(applyAppearance().appearance).toEqual({ theme: 'light', direction: 'green-up', density: 'comfortable' })
   })
 })
 

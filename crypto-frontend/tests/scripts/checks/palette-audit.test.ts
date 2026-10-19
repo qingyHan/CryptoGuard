@@ -34,7 +34,7 @@ describe('palette audit', () => {
     const palette = variant((p) => {
       p.themes.light.badgeAlpha = 0.6
     })
-    expect(failures(palette)).toContain('light badge warning')
+    expect(failures(palette)).toContain('light badge critical')
   })
 
   // #AB5109 reaches 4.58 over ink-1 but only 3.98 over the hovered-row surface ink-2.
@@ -87,6 +87,21 @@ describe('palette audit', () => {
     ])
   })
 
+  it('fails a solid badge whose label does not read on its own fill', () => {
+    const palette = variant((p) => {
+      p.themes.dark.onMark.warning = p.themes.dark.mark.warning
+    })
+    expect(failures(palette)).toEqual(['dark solid badge warning'])
+  })
+
+  it('fails a primary button whose label or fill does not stand out', () => {
+    const palette = variant((p) => {
+      p.themes.light.control.onAccent = p.themes.light.surface.ink2
+      p.themes.light.control.accent = p.themes.light.surface.ink2
+    })
+    expect(failures(palette)).toEqual(['light on-accent on accent', 'light accent fill'])
+  })
+
   it('fails two severities that collapse under simulated colour-vision deficiency', () => {
     const palette = variant((p) => {
       p.themes.dark.mark.high = '#f45f52'
@@ -98,8 +113,8 @@ describe('palette audit', () => {
     const palette = variant((p) => {
       p.themes.light.mark.drift = p.themes.light.mark.consensus
     })
-    // The drift badge is now tinted with the consensus colour, which it cannot be read over on ink-2.
-    expect(failures(palette)).toEqual(['light badge drift', 'light ΔE trust consensus–drift'])
+    // Drift now also clears 3:1 as the consensus green, so its contrast exception goes stale as well.
+    expect(failures(palette)).toEqual(['light stale exception mark drift', 'light ΔE trust consensus–drift'])
   })
 
   it('reports accepted overlaps with their mitigation note without failing them', () => {

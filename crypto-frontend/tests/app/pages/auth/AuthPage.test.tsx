@@ -1,13 +1,25 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { PlatformOptions } from '@/app/platform'
 import { createSession, type Session } from '@/shared/lib/session'
 import { server } from '@test/msw/server'
 import { respondWith } from '@test/msw/samples'
 import { renderRoute } from '@test/render-route'
+
+// The scene, the dialog and the forms are lazy chunks; load them once up front so the first test does
+// not pay for transforming them inside its own time budget.
+beforeAll(async () => {
+  await Promise.all([
+    import('@/pages/auth/ConfluenceScene'),
+    import('@/pages/auth/LoginForm'),
+    import('@/pages/auth/RegisterForm'),
+    import('@/pages/auth/AboutPanel'),
+    import('@/shared/ui/dialog/dialog-impl'),
+  ])
+}, 30_000)
 
 const ANALYST = {
   userId: 7,
@@ -38,16 +50,26 @@ function serveLogin(respond: () => Response | Promise<Response>): { bodies: unkn
   return { bodies }
 }
 
+/** The sign-in dialog, which opens by itself when the page is given a redirect or a reason. */
+function signIn(): HTMLElement {
+  return screen.getByRole('dialog', { name: '登录' })
+}
+
 function usernameField(): HTMLElement {
-  return screen.getByRole('textbox', { name: '用户名' })
+  return within(signIn()).getByRole('textbox', { name: '用户名' })
 }
 
 function passwordField(): HTMLElement {
-  return screen.getByLabelText('密码')
+  return within(signIn()).getByLabelText('密码')
 }
 
 function submitButton(): HTMLElement {
-  return screen.getByRole('button', { name: '登录' })
+  return within(signIn()).getByRole('button', { name: '登录' })
+}
+
+/** The dialog and its form load on demand; resolves once the form is on screen. */
+async function formShown(): Promise<void> {
+  await screen.findByRole('textbox', { name: '用户名' })
 }
 
 async function fillAndSubmit(username = 'analyst', password = 's3cret'): Promise<void> {
@@ -62,9 +84,10 @@ function settle(ms = 50): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, ms))
 }
 
-describe('LoginPage · form (behaviour 14)', () => {
+describe('AuthPage · sign-in · form (behaviour 14)', () => {
   it('shows the sign-in heading and the two fields with the autocomplete hints password managers need', async () => {
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     expect(screen.getByRole('heading', { name: '登录' })).toBeInTheDocument()
     expect(usernameField()).toHaveAttribute('autocomplete', 'username')
@@ -77,6 +100,7 @@ describe('LoginPage · form (behaviour 14)', () => {
   it('reveals and hides the password with a toggle whose name stays the same and whose state is pressed', async () => {
     const user = userEvent.setup()
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
     await user.type(passwordField(), 's3cret')
 
     const toggle = screen.getByRole('button', { name: '显示密码' })
@@ -97,6 +121,7 @@ describe('LoginPage · form (behaviour 14)', () => {
   it('validates a field when it loses focus', async () => {
     const user = userEvent.setup()
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await user.click(usernameField())
     await user.tab()
@@ -108,6 +133,7 @@ describe('LoginPage · form (behaviour 14)', () => {
   it('treats whitespace as empty', async () => {
     const user = userEvent.setup()
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await user.type(usernameField(), '   ')
     await user.type(passwordField(), '  ')
@@ -121,6 +147,7 @@ describe('LoginPage · form (behaviour 14)', () => {
     const user = userEvent.setup()
     const { bodies } = serveLogin(() => respondWith('auth/login.ok'))
     const { router } = await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await user.click(submitButton())
     await settle()
@@ -135,6 +162,7 @@ describe('LoginPage · form (behaviour 14)', () => {
     const user = userEvent.setup()
     const { bodies } = serveLogin(() => respondWith('auth/login.ok'))
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await user.type(usernameField(), '  ')
     await user.type(passwordField(), 's3cret')
@@ -149,6 +177,7 @@ describe('LoginPage · form (behaviour 14)', () => {
   it('clears a field error as soon as that field is edited, leaving the other one', async () => {
     const user = userEvent.setup()
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
     await user.click(submitButton())
     expect(screen.getByText('请输入用户名')).toBeInTheDocument()
     expect(screen.getByText('请输入密码')).toBeInTheDocument()
@@ -160,7 +189,7 @@ describe('LoginPage · form (behaviour 14)', () => {
   })
 })
 
-describe('LoginPage · submitting (behaviour 15)', () => {
+describe('AuthPage · sign-in · submitting (behaviour 15)', () => {
   it('disables the button and says it is signing in, and a second activation sends nothing more', async () => {
     const user = userEvent.setup()
     const gate = deferred()
@@ -169,6 +198,7 @@ describe('LoginPage · submitting (behaviour 15)', () => {
       return respondWith('auth/login.ok')
     })
     const { router } = await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit()
     const pending = await screen.findByRole('button', { name: '正在登录…' })
@@ -185,10 +215,11 @@ describe('LoginPage · submitting (behaviour 15)', () => {
   })
 })
 
-describe('LoginPage · failures (behaviour 16)', () => {
+describe('AuthPage · sign-in · failures (behaviour 16)', () => {
   it('reports wrong credentials inside the form, once, and stays signed out', async () => {
     serveLogin(() => respondWith('auth/login.rejected'))
     const { router, platform } = await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit('analyst', 'wrong')
 
@@ -203,6 +234,7 @@ describe('LoginPage · failures (behaviour 16)', () => {
   it('asks the user to check the network when the server cannot be reached', async () => {
     serveLogin(() => HttpResponse.error())
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit()
 
@@ -212,6 +244,7 @@ describe('LoginPage · failures (behaviour 16)', () => {
   it('asks the user to wait after too many attempts', async () => {
     serveLogin(() => HttpResponse.json({ code: 429, message: 'Too Many Requests' }, { status: 429 }))
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit()
 
@@ -226,6 +259,7 @@ describe('LoginPage · failures (behaviour 16)', () => {
       ),
     )
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit()
 
@@ -242,6 +276,7 @@ describe('LoginPage · failures (behaviour 16)', () => {
       ),
     )
     const { router, platform } = await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit()
 
@@ -257,6 +292,7 @@ describe('LoginPage · failures (behaviour 16)', () => {
       HttpResponse.json({ code: 4003, message: '账号已被停用，请联系管理员', traceId: 'trace-disabled' }),
     )
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit()
 
@@ -264,10 +300,11 @@ describe('LoginPage · failures (behaviour 16)', () => {
   })
 })
 
-describe('LoginPage · success (behaviour 17)', () => {
+describe('AuthPage · sign-in · success (behaviour 17)', () => {
   it('stores the token in the session and replaces the login entry with the requested page', async () => {
     serveLogin(() => respondWith('auth/login.ok'))
     const { router, platform } = await renderRoute({ history: ['/previous', '/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit()
 
@@ -281,6 +318,7 @@ describe('LoginPage · success (behaviour 17)', () => {
   it('keeps the query of the requested page', async () => {
     serveLogin(() => respondWith('auth/login.ok'))
     const { router } = await renderRoute({ history: ['/login?redirect=%2Falerts%3Fstatus%3Dopen'] })
+    await formShown()
 
     await fillAndSubmit()
 
@@ -291,10 +329,21 @@ describe('LoginPage · success (behaviour 17)', () => {
   it.each([
     ['an address on another site', '/login?redirect=%2F%2Fevil.example.com'],
     ['the login page itself', '/login?redirect=%2Flogin'],
-    ['no redirect at all', '/login'],
   ])('goes to /dashboard when the redirect is %s', async (_label, entry) => {
     serveLogin(() => respondWith('auth/login.ok'))
     const { router } = await renderRoute({ history: [entry] })
+    await formShown()
+
+    await fillAndSubmit()
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/dashboard'))
+  })
+
+  it('goes to /dashboard when there is no redirect at all, signing in from the top bar', async () => {
+    serveLogin(() => respondWith('auth/login.ok'))
+    const { router } = await renderRoute({ history: ['/login'] })
+    await userEvent.setup().click(screen.getByRole('button', { name: '登录' }))
+    await formShown()
 
     await fillAndSubmit()
 
@@ -302,7 +351,7 @@ describe('LoginPage · success (behaviour 17)', () => {
   })
 })
 
-describe('LoginPage · late results (behaviour 18)', () => {
+describe('AuthPage · sign-in · late results (behaviour 18)', () => {
   it('does not navigate when the page was left before the sign-in finished', async () => {
     const gate = deferred()
     let answered = false
@@ -312,6 +361,7 @@ describe('LoginPage · late results (behaviour 18)', () => {
       return respondWith('auth/login.ok')
     })
     const { router } = await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
     await fillAndSubmit()
     await screen.findByRole('button', { name: '正在登录…' })
 
@@ -334,6 +384,7 @@ describe('LoginPage · late results (behaviour 18)', () => {
       return respondWith('auth/login.rejected')
     })
     const { router, unmount } = await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
     await fillAndSubmit()
     await screen.findByRole('button', { name: '正在登录…' })
 
@@ -348,7 +399,7 @@ describe('LoginPage · late results (behaviour 18)', () => {
   })
 })
 
-describe('LoginPage · reason for signing in (behaviour 19)', () => {
+describe('AuthPage · sign-in · reason for signing in (behaviour 19)', () => {
   it.each([
     ['session-changed', '其他标签页的登录状态已变更，本页已清空旧会话，请重新登录。'],
     ['signed-out', '你已退出登录。'],
@@ -356,6 +407,7 @@ describe('LoginPage · reason for signing in (behaviour 19)', () => {
   ])('explains reason %s and still returns to the requested page afterwards', async (reason, message) => {
     serveLogin(() => respondWith('auth/login.ok'))
     const { router } = await renderRoute({ history: [`/login?reason=${reason}&redirect=%2Falerts`] })
+    await formShown()
 
     expect(screen.getByRole('status')).toHaveTextContent(message)
 
@@ -366,6 +418,7 @@ describe('LoginPage · reason for signing in (behaviour 19)', () => {
 
   it('shows no reason when none or an unknown one is given', async () => {
     await renderRoute({ history: ['/login?reason=hacked&redirect=%2Falerts'] })
+    await formShown()
 
     expect(screen.getByRole('heading', { name: '登录' })).toBeInTheDocument()
     expect(screen.queryByText(/其他标签页的登录状态已变更/)).not.toBeInTheDocument()
@@ -375,7 +428,7 @@ describe('LoginPage · reason for signing in (behaviour 19)', () => {
   })
 })
 
-describe('LoginPage · already signed in (behaviour 19)', () => {
+describe('AuthPage · sign-in · already signed in (behaviour 19)', () => {
   it('sends a tab that already holds a token on to /dashboard', async () => {
     const { router, platform } = await renderRoute({ history: ['/elsewhere'] })
     platform.session.signIn('access-token-for-analyst', 7, platform.session.revision())
@@ -395,6 +448,7 @@ describe('LoginPage · already signed in (behaviour 19)', () => {
     )
 
     const { router } = await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
     await settle()
 
     expect(renewals).toBe(0)
@@ -429,10 +483,11 @@ function channelPair(): { tab: ChannelLike; other: ChannelLike } {
   return { tab: end('tab', 'other'), other: end('other', 'tab') }
 }
 
-describe('LoginPage · submitting trims the username (behaviour 14)', () => {
+describe('AuthPage · sign-in · submitting trims the username (behaviour 14)', () => {
   it('sends the username without surrounding spaces and the password as typed', async () => {
     const { bodies } = serveLogin(() => respondWith('auth/login.ok'))
     const { router } = await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit('  analyst  ', ' s3cret ')
 
@@ -441,7 +496,7 @@ describe('LoginPage · submitting trims the username (behaviour 14)', () => {
   })
 })
 
-describe('LoginPage · another tab changes the session mid-login (behaviour 16)', () => {
+describe('AuthPage · sign-in · another tab changes the session mid-login (behaviour 16)', () => {
   it.each([
     ['signs in', (other: Session) => other.signIn('other-token', 9, other.revision())],
     ['signs out', (other: Session) => other.signOut()],
@@ -459,6 +514,7 @@ describe('LoginPage · another tab changes the session mid-login (behaviour 16)'
       history: ['/login?redirect=%2Falerts'],
       platform: { channel: tab, locks: null },
     })
+    await formShown()
 
     await fillAndSubmit()
     await vi.waitFor(() => expect(received).toBe(true))
@@ -473,13 +529,201 @@ describe('LoginPage · another tab changes the session mid-login (behaviour 16)'
   })
 })
 
-describe('LoginPage · failure without a message (behaviour 16)', () => {
+describe('AuthPage · sign-in · failure without a message (behaviour 16)', () => {
   it('falls back to a generic message when the server gives none', async () => {
     serveLogin(() => HttpResponse.json({ code: 4003, message: '' }))
     await renderRoute({ history: ['/login?redirect=%2Falerts'] })
+    await formShown()
 
     await fillAndSubmit()
 
     expect(await screen.findByRole('alert')).toHaveTextContent('登录失败，请稍后再试')
+  })
+})
+
+/** Answers the registration request with `respond`, recording the posted bodies. */
+function serveRegister(respond: () => Response | Promise<Response>): { bodies: unknown[] } {
+  const bodies: unknown[] = []
+  server.use(
+    http.post('/api/auth/register', async ({ request }) => {
+      bodies.push(await request.json())
+      return respond()
+    }),
+  )
+  return { bodies }
+}
+
+function signUp(): HTMLElement {
+  return screen.getByRole('dialog', { name: '创建账号' })
+}
+
+async function signUpShown(): Promise<void> {
+  await within(await screen.findByRole('dialog', { name: '创建账号' })).findByRole('textbox', { name: '用户名' })
+}
+
+interface SignUpValues {
+  username: string
+  email: string
+  password: string
+  confirm: string
+}
+
+const EMPTY: SignUpValues = { username: '', email: '', password: '', confirm: '' }
+
+async function fillSignUp(values: Partial<SignUpValues>): Promise<void> {
+  const user = userEvent.setup()
+  const form = within(signUp())
+  const all = { ...EMPTY, ...values }
+  const fields: [HTMLElement, string][] = [
+    [form.getByRole('textbox', { name: '用户名' }), all.username],
+    [form.getByRole('textbox', { name: '邮箱（可选）' }), all.email],
+    [form.getByLabelText('密码'), all.password],
+    [form.getByLabelText('确认密码'), all.confirm],
+  ]
+  // One field after another, as a person types.
+  await fields
+    .filter(([, value]) => value !== '')
+    .reduce(async (previous, [field, text]) => {
+      await previous
+      await user.type(field, text)
+    }, Promise.resolve())
+  await user.click(form.getByRole('button', { name: '创建账号' }))
+}
+
+describe('AuthPage · a visitor', () => {
+  it('sees the product first, with sign-in and sign-up offered in the top bar and no form open', async () => {
+    await renderRoute({ history: ['/login'] })
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('每个读数，都带着它的可信度。')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '登录' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '免费注册' })).toBeInTheDocument()
+    expect(screen.getByText(/示意动画/)).toBeInTheDocument()
+  })
+
+  it('opens what CryptoGuard is from the top bar, and closes it with Escape', async () => {
+    const user = userEvent.setup()
+    await renderRoute({ history: ['/login'] })
+    const about = screen.getByRole('button', { name: '了解 CryptoGuard' })
+    expect(about).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(about)
+
+    expect(about).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByText('多源融合')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(about).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('opens the sign-up form from the top bar and can switch to signing in and back', async () => {
+    const user = userEvent.setup()
+    await renderRoute({ history: ['/login'] })
+
+    await user.click(screen.getByRole('button', { name: '免费注册' }))
+    await signUpShown()
+    await user.click(within(signUp()).getByRole('button', { name: '返回登录' }))
+    await formShown()
+
+    await user.click(within(signIn()).getByRole('button', { name: '创建账号' }))
+    expect(await screen.findByRole('dialog', { name: '创建账号' })).toBeInTheDocument()
+  })
+})
+
+describe('AuthPage · sign-up', () => {
+  it('opens on /register and checks every field before sending anything', async () => {
+    const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+
+    await fillSignUp({ username: 'ab', email: 'not-an-email', password: '123', confirm: '456' })
+
+    const form = within(signUp())
+    expect(form.getByText('用户名需为 3–20 个字符')).toBeInTheDocument()
+    expect(form.getByText('邮箱格式不正确')).toBeInTheDocument()
+    expect(form.getByText('密码需为 5–20 个字符')).toBeInTheDocument()
+    expect(form.getByText('两次输入的密码不一致')).toBeInTheDocument()
+    expect(form.getByRole('textbox', { name: '用户名' })).toHaveFocus()
+    expect(bodies).toEqual([])
+  })
+
+  it('names what is missing when the form is sent empty', async () => {
+    serveRegister(() => respondWith('auth/me.ok'))
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+
+    await fillSignUp({})
+
+    const form = within(signUp())
+    expect(form.getByText('请输入用户名')).toBeInTheDocument()
+    expect(form.getByText('请输入密码')).toBeInTheDocument()
+    expect(form.getByText('请再次输入密码')).toBeInTheDocument()
+  })
+
+  it('checks a field when it loses focus and clears the error once it is edited', async () => {
+    const user = userEvent.setup()
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+    const username = within(signUp()).getByRole('textbox', { name: '用户名' })
+
+    await user.type(username, 'ab')
+    await user.tab()
+    expect(within(signUp()).getByText('用户名需为 3–20 个字符')).toBeInTheDocument()
+
+    await user.type(username, 'c')
+    expect(within(signUp()).queryByText('用户名需为 3–20 个字符')).not.toBeInTheDocument()
+  })
+
+  it('creates the account without an email, then offers sign-in with the new username filled in', async () => {
+    const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+
+    await fillSignUp({ username: ' analyst ', password: 'Secret#123', confirm: 'Secret#123' })
+
+    await formShown()
+    expect(bodies).toEqual([{ username: 'analyst', password: 'Secret#123', displayName: 'analyst' }])
+    expect(within(signIn()).getByRole('status')).toHaveTextContent('账号 analyst 已创建，请登录。')
+    expect(usernameField()).toHaveValue('analyst')
+  })
+
+  it('sends the email when one is given and shows how varied the password is', async () => {
+    const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+    const user = userEvent.setup()
+    const password = within(signUp()).getByLabelText('密码')
+
+    await user.type(password, 'abcde')
+    expect(within(signUp()).getByText('强度：弱')).toBeInTheDocument()
+    await user.type(password, 'FGHIJ1!')
+    expect(within(signUp()).getByText('强度：强')).toBeInTheDocument()
+    await user.clear(password)
+
+    await fillSignUp({ username: 'ops-zhang', email: 'zhang@example.com', password: 'secret1', confirm: 'secret1' })
+
+    await formShown()
+    expect(bodies).toEqual([
+      { username: 'ops-zhang', password: 'secret1', displayName: 'ops-zhang', email: 'zhang@example.com' },
+    ])
+  })
+
+  it('shows the reason the backend gives when it refuses the account, and stays on the form', async () => {
+    serveRegister(() => HttpResponse.json({ code: 400, message: '用户名已存在' }, { status: 400 }))
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+
+    await fillSignUp({ username: 'analyst', password: 'secret1', confirm: 'secret1' })
+
+    expect(await within(signUp()).findByRole('alert')).toHaveTextContent('用户名已存在')
+    expect(screen.queryByRole('dialog', { name: '登录' })).not.toBeInTheDocument()
+  })
+
+  it('sends a tab that already holds a token on from /register to /dashboard', async () => {
+    const { router, platform } = await renderRoute({ history: ['/elsewhere'] })
+    platform.session.signIn('access-token-for-analyst', 7, platform.session.revision())
+
+    router.history.push('/register')
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/dashboard'))
   })
 })

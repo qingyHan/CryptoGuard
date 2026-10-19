@@ -1,5 +1,5 @@
 import { AxeBuilder } from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
@@ -10,6 +10,9 @@ const REASONS = {
   'signed-out': '你已退出登录。',
   expired: '登录已过期，请重新登录。',
 } as const
+
+/** The sign-in dialog; it opens by itself when the page has a redirect or a reason. */
+const signIn = (page: Page): Locator => page.getByRole('dialog', { name: '登录' })
 
 /** Answers the auth endpoints this page may call, and records any renewal it should not make. */
 async function serveAuth(page: Page, login: 'auth/login.ok' | 'auth/login.rejected'): Promise<{ renewals: string[] }> {
@@ -27,11 +30,11 @@ test.describe('login', () => {
     const { renewals } = await serveAuth(page, 'auth/login.ok')
     await page.goto('/login?redirect=%2Falerts')
 
-    await expect(page.getByRole('heading', { name: '登录', exact: true })).toBeVisible()
-    await page.getByLabel('用户名', { exact: true }).fill('analyst')
-    await page.getByLabel('密码', { exact: true }).fill('s3cret')
+    await expect(signIn(page)).toBeVisible()
+    await signIn(page).getByLabel('用户名', { exact: true }).fill('analyst')
+    await signIn(page).getByLabel('密码', { exact: true }).fill('s3cret')
     const request = page.waitForRequest('**/api/auth/login')
-    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
 
     expect((await request).postDataJSON()).toEqual({ username: 'analyst', password: 's3cret' })
     await expect(page).toHaveURL(/\/alerts$/)
@@ -42,13 +45,13 @@ test.describe('login', () => {
     await serveAuth(page, 'auth/login.rejected')
     await page.goto('/login?redirect=%2Falerts')
 
-    await page.getByLabel('用户名', { exact: true }).fill('analyst')
-    await page.getByLabel('密码', { exact: true }).fill('wrong')
-    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await signIn(page).getByLabel('用户名', { exact: true }).fill('analyst')
+    await signIn(page).getByLabel('密码', { exact: true }).fill('wrong')
+    await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
 
     await expect(page.getByRole('alert')).toHaveText('用户名或密码不正确')
     await expect(page).toHaveURL(/\/login(\?|$)/)
-    await expect(page.getByRole('button', { name: '登录', exact: true })).toBeEnabled()
+    await expect(signIn(page).getByRole('button', { name: '登录', exact: true })).toBeEnabled()
   })
 
   test('asks for both fields before sending anything', async ({ page }) => {
@@ -58,8 +61,9 @@ test.describe('login', () => {
       await fulfillWith(route, 'auth/login.ok')
     })
     await page.goto('/login')
+    await page.getByRole('navigation', { name: '登录与注册' }).getByRole('button', { name: '登录' }).click()
 
-    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
 
     await expect(page.getByText('请输入用户名')).toBeVisible()
     await expect(page.getByText('请输入密码')).toBeVisible()
@@ -73,9 +77,9 @@ test.describe('login', () => {
 
       await expect(page.getByRole('status')).toHaveText(message)
 
-      await page.getByLabel('用户名', { exact: true }).fill('analyst')
-      await page.getByLabel('密码', { exact: true }).fill('s3cret')
-      await page.getByRole('button', { name: '登录', exact: true }).click()
+      await signIn(page).getByLabel('用户名', { exact: true }).fill('analyst')
+      await signIn(page).getByLabel('密码', { exact: true }).fill('s3cret')
+      await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
       await expect(page).toHaveURL(/\/alerts$/)
     })
   }
@@ -83,8 +87,8 @@ test.describe('login', () => {
   test('can be completed with the keyboard alone', async ({ page }) => {
     await serveAuth(page, 'auth/login.ok')
     await page.goto('/login?redirect=%2Falerts')
-    const username = page.getByLabel('用户名', { exact: true })
-    const password = page.getByLabel('密码', { exact: true })
+    const username = signIn(page).getByLabel('用户名', { exact: true })
+    const password = signIn(page).getByLabel('密码', { exact: true })
 
     await username.focus()
     await page.keyboard.type('analyst')
@@ -92,9 +96,9 @@ test.describe('login', () => {
     await expect(password).toBeFocused()
     await page.keyboard.type('s3cret')
     await page.keyboard.press('Tab')
-    await expect(page.getByRole('button', { name: '显示密码' })).toBeFocused()
+    await expect(signIn(page).getByRole('button', { name: '显示密码' })).toBeFocused()
     await page.keyboard.press('Tab')
-    await expect(page.getByRole('button', { name: '登录', exact: true })).toBeFocused()
+    await expect(signIn(page).getByRole('button', { name: '登录', exact: true })).toBeFocused()
     await page.keyboard.press('Enter')
 
     await expect(page).toHaveURL(/\/alerts$/)
@@ -104,29 +108,30 @@ test.describe('login', () => {
     await serveAuth(page, 'auth/login.ok')
     await page.goto('/login?redirect=%2Falerts')
 
-    await page.getByLabel('用户名', { exact: true }).fill('analyst')
-    await page.getByLabel('密码', { exact: true }).fill('s3cret')
-    await page.getByLabel('密码', { exact: true }).press('Enter')
+    await signIn(page).getByLabel('用户名', { exact: true }).fill('analyst')
+    await signIn(page).getByLabel('密码', { exact: true }).fill('s3cret')
+    await signIn(page).getByLabel('密码', { exact: true }).press('Enter')
 
     await expect(page).toHaveURL(/\/alerts$/)
   })
 
   test('shows and hides the password', async ({ page }) => {
     await page.goto('/login')
-    const password = page.getByLabel('密码', { exact: true })
+    await page.getByRole('navigation', { name: '登录与注册' }).getByRole('button', { name: '登录' }).click()
+    const password = signIn(page).getByLabel('密码', { exact: true })
     await password.fill('s3cret')
 
     await expect(password).toHaveAttribute('type', 'password')
-    await expect(page.getByRole('button', { name: '显示密码' })).toHaveAttribute('aria-pressed', 'false')
+    await expect(signIn(page).getByRole('button', { name: '显示密码' })).toHaveAttribute('aria-pressed', 'false')
 
-    await page.getByRole('button', { name: '显示密码' }).click()
+    await signIn(page).getByRole('button', { name: '显示密码' }).click()
     await expect(password).toHaveAttribute('type', 'text')
     await expect(password).toHaveValue('s3cret')
-    await expect(page.getByRole('button', { name: '显示密码' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(signIn(page).getByRole('button', { name: '显示密码' })).toHaveAttribute('aria-pressed', 'true')
 
-    await page.getByRole('button', { name: '显示密码' }).click()
+    await signIn(page).getByRole('button', { name: '显示密码' }).click()
     await expect(password).toHaveAttribute('type', 'password')
-    await expect(page.getByRole('button', { name: '显示密码' })).toHaveAttribute('aria-pressed', 'false')
+    await expect(signIn(page).getByRole('button', { name: '显示密码' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   for (const theme of ['dark', 'light'] as const) {
@@ -144,11 +149,11 @@ test.describe('login', () => {
         await serveAuth(page, 'auth/login.rejected')
         await page.goto('/login?redirect=%2Falerts')
         await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
-        await page.getByRole('button', { name: '登录', exact: true }).click()
+        await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
         await expect(page.getByText('请输入用户名')).toBeVisible()
-        await page.getByLabel('用户名', { exact: true }).fill('analyst')
-        await page.getByLabel('密码', { exact: true }).fill('wrong')
-        await page.getByRole('button', { name: '登录', exact: true }).click()
+        await signIn(page).getByLabel('用户名', { exact: true }).fill('analyst')
+        await signIn(page).getByLabel('密码', { exact: true }).fill('wrong')
+        await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
         await expect(page.getByRole('alert')).toHaveText('用户名或密码不正确')
 
         const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -160,9 +165,9 @@ test.describe('login', () => {
 
 /** Signs in on `page` from the login page it is on, as a person would. */
 async function signInOn(page: Page): Promise<void> {
-  await page.getByLabel('用户名', { exact: true }).fill('analyst')
-  await page.getByLabel('密码', { exact: true }).fill('s3cret')
-  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await signIn(page).getByLabel('用户名', { exact: true }).fill('analyst')
+  await signIn(page).getByLabel('密码', { exact: true }).fill('s3cret')
+  await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
 }
 
 test.describe('two tabs', () => {
@@ -192,12 +197,12 @@ test.describe('two tabs', () => {
     await serveAuth(tabA, 'auth/login.ok')
     await serveAuth(tabB, 'auth/login.ok')
     await tabA.goto('/login?redirect=%2Falerts')
-    await expect(tabA.getByRole('heading', { name: '登录', exact: true })).toBeVisible()
+    await expect(signIn(tabA)).toBeVisible()
     let reloads = 0
     tabA.on('load', () => {
       reloads += 1
     })
-    await tabA.getByLabel('用户名', { exact: true }).fill('typed-before')
+    await signIn(tabA).getByLabel('用户名', { exact: true }).fill('typed-before')
 
     await tabB.goto('/login?redirect=%2Falerts')
     await signInOn(tabB)
@@ -207,7 +212,47 @@ test.describe('two tabs', () => {
 
     expect(reloads).toBe(0)
     await expect(tabA).toHaveURL(/\/login\?redirect=%2Falerts$/)
-    await expect(tabA.getByLabel('用户名', { exact: true })).toHaveValue('typed-before')
+    await expect(signIn(tabA).getByLabel('用户名', { exact: true })).toHaveValue('typed-before')
     await expect(tabA.getByText(REASONS['session-changed'])).toHaveCount(0)
   })
+})
+
+test.describe('sign-up', () => {
+  test('creates an account, then signs in with the username already filled in', async ({ page }) => {
+    await serveAuth(page, 'auth/login.ok')
+    await page.route('**/api/auth/register', (route) => fulfillWith(route, 'auth/me.ok'))
+    await page.goto('/register')
+    const signUp = page.getByRole('dialog', { name: '创建账号' })
+
+    await signUp.getByLabel('用户名', { exact: true }).fill('analyst')
+    await signUp.getByLabel('密码', { exact: true }).fill('s3cret!')
+    await signUp.getByLabel('确认密码', { exact: true }).fill('s3cret!')
+    const request = page.waitForRequest('**/api/auth/register')
+    await signUp.getByRole('button', { name: '创建账号', exact: true }).click()
+
+    expect((await request).postDataJSON()).toEqual({ username: 'analyst', password: 's3cret!', displayName: 'analyst' })
+    await expect(signIn(page).getByRole('status')).toHaveText('账号 analyst 已创建，请登录。')
+    await expect(signIn(page).getByLabel('用户名', { exact: true })).toHaveValue('analyst')
+    await signIn(page).getByLabel('密码', { exact: true }).fill('s3cret!')
+    await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
+    await expect(page).toHaveURL(/\/dashboard$/)
+  })
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`the scene and the sign-up form meet WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
+      await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.rejected'))
+      await page.goto('/login')
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      const scene = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(scene.violations).toEqual([])
+
+      await page.getByRole('button', { name: '免费注册' }).click()
+      const signUp = page.getByRole('dialog', { name: '创建账号' })
+      await signUp.getByRole('button', { name: '创建账号', exact: true }).click()
+      await expect(signUp.getByText('请输入用户名')).toBeVisible()
+      const form = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(form.violations).toEqual([])
+    })
+  }
 })

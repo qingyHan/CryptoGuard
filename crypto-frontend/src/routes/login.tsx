@@ -1,7 +1,7 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { DEFAULT_DESTINATION, isLoginReason, type LoginReason } from '@/domains/session'
-import { LoginPage } from '@/pages/auth'
+import { AuthPage } from '@/pages/auth'
 
 export interface LoginSearch {
   redirect?: string
@@ -24,5 +24,5 @@ export const Route = createFileRoute('/login')({
 function LoginRoute(): React.JSX.Element {
   const { platform } = Route.useRouteContext()
   const { redirect: destination, reason } = Route.useSearch()
-  return <LoginPage platform={platform} redirect={destination} reason={reason} />
+  return <AuthPage platform={platform} mode="login" redirect={destination} reason={reason} />
 }

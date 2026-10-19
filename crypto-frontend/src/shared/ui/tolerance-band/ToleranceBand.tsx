@@ -1,7 +1,7 @@
 /**
  * The tolerance band (04 §5): a reference value at the centre and each reading as a tick at its
  * offset. With a `tolerance`, the allowed range either side is drawn; without one (fused prices,
- * whose trust is not a fixed bps limit, 09 D13) the scale fits the readings and no limit is shown.
+ * whose trust is not a fixed bps limit) the scale fits the readings and no limit is shown.
  * The caller decides each reading's state — consensus, drift, or quarantine (a hollow mark, so the
  * state does not rely on colour); the band only draws it.
  */

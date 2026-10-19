@@ -21,7 +21,7 @@ export function SettingsPage({ platform }: SettingsPageProps): React.JSX.Element
   return (
     <div className="flex w-full max-w-[1100px] flex-col px-4 pt-6 pb-16 md:px-7">
       <div className="pb-6">
-        <PageHeader title="设置" question="你的账户，以及这台浏览器上的偏好。" />
+        <PageHeader title="设置" />
       </div>
 
       <SettingsSection id="account" title="账户" summary="当前登录的身份，以及会话如何保持。">
