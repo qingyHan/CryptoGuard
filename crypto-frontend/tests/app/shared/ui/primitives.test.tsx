@@ -36,6 +36,12 @@ describe('IconButton', () => {
   })
 })
 
+/** The solid colour an avatar for `person` is drawn on. */
+const fillOf = (person: string): string | undefined =>
+  [...(render(<Avatar name={person} />).container.firstElementChild?.classList ?? [])].find((token) =>
+    token.startsWith('bg-'),
+  )
+
 describe('Avatar', () => {
   it('draws the first character of the name and hides itself from assistive technology', () => {
     const { container } = render(<Avatar name=" analyst" />)
@@ -48,6 +54,11 @@ describe('Avatar', () => {
     const { container } = render(<Avatar name="𠀋田" size="lg" />)
 
     expect(container.firstElementChild?.textContent).toBe('𠀋')
+  })
+
+  it('gives one person the same solid colour every time, and different people different colours', () => {
+    expect(fillOf('值守分析员')).toBe(fillOf('值守分析员'))
+    expect(new Set(['analyst', 'ops', 'admin', '值守分析员', 'guest'].map(fillOf)).size).toBeGreaterThan(1)
   })
 
   it('draws nothing for an empty name', () => {

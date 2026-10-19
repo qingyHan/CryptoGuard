@@ -1,5 +1,5 @@
 /**
- * The workspaces the sidebar and the command palette offer. One entry per route that exists:
+ * The workspaces the top bar and the command palette offer. One entry per route that exists:
  * links are type-checked against the route tree, so a workspace appears here when its page ships.
  */
 import type { Icon } from '@phosphor-icons/react'
@@ -9,7 +9,7 @@ import type { LinkProps } from '@tanstack/react-router'
 
 import { hasAnyRole } from '@/domains/session'
 
-/** The four task groups of the sidebar, in the order a shift works through them (07 §1–4). */
+/** The four task groups of the top bar, in the order a shift works through them (07 §1–4). */
 type NavigationGroupId = 'observe' | 'investigate' | 'verify' | 'operate'
 
 export interface NavigationEntry {
@@ -19,8 +19,9 @@ export interface NavigationEntry {
   keywords: readonly string[]
   icon: Icon
   /**
-   * `footer` entries sit at the bottom of the sidebar, apart from the task groups; `palette` entries
-   * are reached only from the command palette (working pages such as the design walkthrough).
+   * `footer` entries are reached from the account area (the settings button), apart from the task
+   * groups; `palette` entries are reached only from the command palette (working pages such as the
+   * design walkthrough).
    */
   group: NavigationGroupId | 'footer' | 'palette'
   /** Roles of which the user needs one; absent means every signed-in user. */
@@ -51,7 +52,7 @@ export const NAVIGATION: readonly NavigationEntry[] = [
   },
 ]
 
-interface NavigationGroup {
+export interface NavigationGroup {
   id: NavigationGroupId
   label: string
   entries: NavigationEntry[]
@@ -65,8 +66,8 @@ export interface Navigation {
 }
 
 /**
- * What a user with `roles` may open, grouped in the rail's order. Groups the role check leaves empty
- * are dropped, so the rail never shows a heading with nothing under it.
+ * What a user with `roles` may open, grouped in the top bar's order. Groups the role check leaves
+ * empty are dropped, so the bar never offers a menu with nothing in it.
  */
 export function navigationFor(entries: readonly NavigationEntry[], roles: readonly string[]): Navigation {
   const allowed = entries.filter((entry) => hasAnyRole(roles, entry.roles))

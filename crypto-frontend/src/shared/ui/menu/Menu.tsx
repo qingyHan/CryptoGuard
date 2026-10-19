@@ -12,7 +12,7 @@ export interface MenuTriggerProps {
   /** Accessible name when the trigger's own content does not say what the menu is for. */
   label?: string
   /** `inline` sits in a toolbar; `card` fills its container, like the account card in the sidebar. */
-  look?: 'inline' | 'card'
+  look?: keyof typeof MENU_TRIGGER_LOOK
 }
 
 export function MenuTrigger({ children, label, look = 'inline' }: MenuTriggerProps): React.JSX.Element {

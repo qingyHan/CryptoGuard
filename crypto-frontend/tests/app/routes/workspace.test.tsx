@@ -121,16 +121,13 @@ describe('workspace guard', () => {
 })
 
 describe('workspace shell', () => {
-  it('names the current workspace in the top bar and marks its link as the current page', async () => {
+  it('marks the settings button in the top bar as the current page while settings is open', async () => {
     serveAuth()
     await renderRoute({ history: ['/settings'] })
 
     const banner = await screen.findByRole('banner')
-    expect(within(banner).getByText('设置')).toBeInTheDocument()
-    const rail = screen.getAllByRole('navigation', { name: '主导航' })[0]
-    expect(rail).toBeDefined()
-    if (rail === undefined) return
-    expect(within(rail).getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
+    expect(within(banner).getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
+    expect(within(banner).getByRole('link', { name: /CryptoGuard/ })).toHaveAttribute('href', '/')
   })
 
   it('offers a link that skips to the main content', async () => {
@@ -409,15 +406,12 @@ describe('appearance settings', () => {
 })
 
 describe('design walkthrough', () => {
-  it('is reached from the command palette, not the sidebar, and says its figures are examples', async () => {
+  it('is reached from the command palette, not the top bar, and says its figures are examples', async () => {
     const user = userEvent.setup()
     serveAuth()
     const { router } = await renderRoute({ history: ['/settings'] })
     await screen.findByRole('heading', { name: '设置', level: 1 })
-    const sidebar = screen.getAllByRole('navigation', { name: '主导航' })[0]
-    expect(sidebar).toBeDefined()
-    if (sidebar === undefined) return
-    expect(within(sidebar).queryByRole('link', { name: '设计走查' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).queryByRole('link', { name: '设计走查' })).not.toBeInTheDocument()
 
     await user.keyboard('{Control>}k{/Control}')
     const palette = await screen.findByRole('dialog', { name: '命令面板' })

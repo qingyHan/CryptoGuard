@@ -77,15 +77,19 @@ test.describe('workspace', () => {
     await expect(page).toHaveURL(/\/settings$/)
   })
 
-  test('the sidebar names each page and marks the current one', async ({ page }) => {
+  test('the top bar spans the page, with the pulse ribbon under it, and marks settings as current', async ({
+    page,
+  }) => {
     await serveAuth(page)
     await page.goto('/settings')
 
-    const sidebar = page.getByRole('navigation', { name: '主导航' })
-    // A named list, not an icon rail: the sidebar keeps its full width.
-    expect((await sidebar.boundingBox())?.width).toBeGreaterThan(220)
-    await expect(sidebar.getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
-    await expect(page.getByRole('banner')).toContainText('工作台/设置')
+    const banner = page.getByRole('banner')
+    const viewport = page.viewportSize()
+    expect((await banner.boundingBox())?.width).toBe(viewport?.width)
+    await expect(banner.getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
+    await expect(banner.getByRole('region', { name: '脉搏条' })).toBeVisible()
+    // No sidebar: the page starts at the left edge under the bar.
+    expect((await page.getByRole('main').boundingBox())?.x).toBe(0)
   })
 
   test('on a narrow screen the navigation is a drawer that keeps focus and gives it back', async ({ page }) => {

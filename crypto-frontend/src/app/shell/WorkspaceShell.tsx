@@ -1,19 +1,20 @@
 import { ListIcon } from '@phosphor-icons/react/dist/csr/List'
 import { MagnifyingGlassIcon } from '@phosphor-icons/react/dist/csr/MagnifyingGlass'
 import { useQuery } from '@tanstack/react-query'
-import { useMatches, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 
 import { SignOutDialog, sessionQueries } from '@/domains/session'
 import { AppearanceProvider, createAppearanceController, type ThemePreference } from '@/shared/lib/appearance'
 import type { Platform } from '@/shared/lib/platform'
 import { createRealtimeHub, RealtimeProvider, stompConnections } from '@/shared/lib/realtime'
-import { Dialog, IconButton, Kbd, preloadDialogs } from '@/shared/ui'
+import { BrandMark, Dialog, IconButton, Kbd, preloadDialogs } from '@/shared/ui'
 
 import { AccountSummary } from './AccountSummary'
+import { GroupMenu } from './GroupMenu'
 import { NAVIGATION, navigationFor, type NavigationEntry } from './navigation'
+import { NavigationLinks } from './NavigationLinks'
 import { PulseStrip } from './PulseStrip'
-import { BrandBlock, NavigationLinks, Sidebar } from './Sidebar'
 
 // The account menu and the command palette are separate chunks: the page renders first, and the
 // overlays (Base UI, cmdk) follow. The account menu loads straight away behind a look-alike summary;
@@ -34,14 +35,26 @@ export interface WorkspaceShellProps {
   children: ReactNode
 }
 
+/** The product's mark and name; leads to the default workspace. */
+function BrandLink(): React.JSX.Element {
+  return (
+    <Link to="/" className="flex shrink-0 items-center gap-2.5 rounded-control pr-2">
+      <BrandMark size="sm" />
+      <span className="text-md font-bold tracking-tight text-text-1">
+        Crypto<span className="text-brand">Guard</span>
+      </span>
+    </Link>
+  )
+}
+
 /**
- * The frame around every signed-in workspace: the named sidebar with the account card, the top bar
- * with the breadcrumb and the command palette, and the page itself in `main`.
+ * The frame around every signed-in workspace: the top bar (brand, task-group menus, search, settings
+ * and the account), the pulse ribbon under it, and the page itself in `main`, using the full width.
+ * Narrow screens open the pages from a drawer.
  */
 export function WorkspaceShell({ platform, children }: WorkspaceShellProps): React.JSX.Element {
   const navigate = useNavigate()
   const profile = useQuery(sessionQueries.me(platform))
-  const title = useMatches({ select: (matches) => matches.at(-1)?.staticData.title })
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteRequested, setPaletteRequested] = useState(false)
@@ -142,52 +155,70 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
         >
           跳到主要内容
         </a>
-        <div className="grid min-h-dvh md:grid-cols-[236px_minmax(0,1fr)]">
-          <Sidebar navigation={navigation} account={account} />
-          <div className="flex min-w-0 flex-col">
-            <header className="sticky top-0 z-20 flex h-15 shrink-0 items-center gap-3.5 border-b border-rule bg-ink-0/90 px-4 backdrop-blur-md md:px-[22px]">
+        <div className="flex min-h-dvh flex-col">
+          <header className="sticky top-0 z-20 bg-ink-1/90 shadow-panel backdrop-blur-md">
+            <div className="mx-auto flex h-14 max-w-[1680px] items-center gap-2 px-4 lg:px-6">
               <IconButton
                 label="打开导航"
-                className="md:hidden"
+                className="lg:hidden"
                 onClick={() => {
                   setDrawerOpen(true)
                 }}
               >
                 <ListIcon size={20} aria-hidden="true" />
               </IconButton>
-              <p className="flex min-w-0 items-center gap-2 text-sm whitespace-nowrap text-text-3">
-                工作台
-                {title !== undefined && (
-                  <>
-                    <span aria-hidden="true">/</span>
-                    <span className="truncate font-medium text-text-1">{title}</span>
-                  </>
-                )}
-              </p>
-              <PulseStrip platform={platform} />
-              <button
-                type="button"
-                aria-keyshortcuts="Control+K Meta+K"
-                onClick={openPalette}
-                className="ml-auto flex h-[34px] items-center gap-2 rounded-control border border-rule bg-ink-1 pr-2 pl-3 text-sm whitespace-nowrap text-text-3 transition-colors duration-150 ease-out hover:border-rule-strong hover:text-text-2 lg:min-w-60"
-              >
-                <MagnifyingGlassIcon size={16} aria-hidden="true" />
-                {/* Read by screen readers at every width; shown from lg up. */}
-                <span className="sr-only lg:not-sr-only">搜索页面与操作</span>
-                <span className="ml-auto hidden items-center gap-0.5 sm:flex" aria-hidden="true">
-                  <Kbd>Ctrl</Kbd>
-                  <Kbd>K</Kbd>
-                </span>
-              </button>
-            </header>
-            <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
-              {children}
-            </main>
-          </div>
+              <BrandLink />
+              {navigation.groups.length > 0 && (
+                <nav aria-label="主导航" className="ml-4 hidden items-center gap-1 lg:flex">
+                  {navigation.groups.map((group) => (
+                    <GroupMenu key={group.id} group={group} />
+                  ))}
+                </nav>
+              )}
+              <div className="ml-auto flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-keyshortcuts="Control+K Meta+K"
+                  onClick={openPalette}
+                  className="flex h-9 items-center gap-2 rounded-control bg-ink-2 pr-2 pl-3 text-sm whitespace-nowrap text-text-3 transition-colors duration-150 ease-out hover:text-text-1 lg:min-w-60"
+                >
+                  <MagnifyingGlassIcon size={16} aria-hidden="true" />
+                  {/* Read by screen readers at every width; shown from lg up. */}
+                  <span className="sr-only lg:not-sr-only">搜索页面与操作</span>
+                  <span className="ml-auto hidden items-center gap-0.5 sm:flex" aria-hidden="true">
+                    <Kbd>Ctrl</Kbd>
+                    <Kbd>K</Kbd>
+                  </span>
+                </button>
+                {navigation.footer.map(({ to, label, icon: Icon }) => (
+                  <Link
+                    key={to}
+                    to={to}
+                    aria-label={label}
+                    title={label}
+                    className="grid size-9 place-items-center rounded-control text-text-2 transition-colors duration-150 ease-out hover:bg-ink-2 hover:text-text-1 aria-[current=page]:bg-brand/10 aria-[current=page]:text-brand"
+                  >
+                    <Icon size={20} aria-hidden="true" />
+                  </Link>
+                ))}
+                <div className="hidden lg:block">{account}</div>
+              </div>
+            </div>
+            <div className="border-t border-rule">
+              <div className="mx-auto max-w-[1680px] px-1 lg:px-3">
+                <PulseStrip platform={platform} />
+              </div>
+            </div>
+          </header>
+          <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
+            <div className="mx-auto w-full max-w-[1680px]">{children}</div>
+          </main>
         </div>
 
         <Dialog open={drawerOpen} onOpenChange={setDrawerOpen} title="导航" hideTitle placement="left" width="rail">
-          <BrandBlock />
+          <div className="flex h-14 shrink-0 items-center border-b border-rule px-4">
+            <BrandLink />
+          </div>
           <nav aria-label="主导航" className="flex min-h-0 flex-1 flex-col">
             <NavigationLinks
               navigation={navigation}
@@ -196,7 +227,7 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
               }}
             />
           </nav>
-          <div className="p-2.5">{account}</div>
+          <div className="border-t border-rule p-3">{account}</div>
         </Dialog>
         {paletteRequested && (
           <Suspense fallback={null}>

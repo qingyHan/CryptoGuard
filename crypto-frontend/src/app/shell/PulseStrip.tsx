@@ -58,7 +58,7 @@ function ageOf(at: number, now: number): string {
 function Segment({ children, className = '' }: { children: React.ReactNode; className?: string }): React.JSX.Element {
   return (
     <div
-      className={`flex items-center gap-2.5 border-r border-rule px-3.5 whitespace-nowrap last:border-r-0 ${className}`}
+      className={`flex items-center gap-2.5 border-r border-rule px-4 whitespace-nowrap last:border-r-0 ${className}`}
     >
       {children}
     </div>
@@ -124,10 +124,7 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
   const live = status === 'live'
 
   return (
-    <section
-      aria-label="脉搏条"
-      className="hidden h-[38px] min-w-0 items-stretch overflow-hidden rounded-panel border border-rule bg-ink-1 lg:flex"
-    >
+    <section aria-label="脉搏条" className="flex h-10 min-w-0 items-stretch overflow-x-auto">
       <Segment>
         <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${LINK_DOT[status]}`} />
         <span className="text-2xs tracking-wide text-text-3">链路</span>
@@ -137,7 +134,7 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
         )}
       </Segment>
       {WATCHED.map(({ symbol, label }, index) => (
-        <Segment key={symbol} className={index > 0 ? 'hidden 2xl:flex' : ''}>
+        <Segment key={symbol} className={index > 0 ? 'hidden md:flex' : ''}>
           <WatchedQuote platform={platform} symbol={symbol} label={label} live={live} />
         </Segment>
       ))}
@@ -146,7 +143,11 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
         {unread.data === undefined ? (
           <span className="text-xs text-text-3">{unread.isError ? '未知' : '读取中…'}</span>
         ) : (
-          <span className="text-sm font-semibold text-text-1 tabular">{String(unread.data)}</span>
+          <span
+            className={`text-sm font-bold tabular ${unread.data > 0 ? 'rounded-control bg-critical px-1.5 text-on-critical' : 'text-text-1'}`}
+          >
+            {String(unread.data)}
+          </span>
         )}
         {unread.isError && (
           <span className="text-xs text-warning-fg" title="未读数获取失败，显示的是上次的结果">
