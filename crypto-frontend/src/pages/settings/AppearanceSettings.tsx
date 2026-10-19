@@ -38,7 +38,7 @@ export function AppearanceSettings(): React.JSX.Element {
   ] satisfies readonly { value: ThemePreference; label: string; description: string; icon: React.JSX.Element }[]
 
   return (
-    <div className="flex flex-col gap-6 rounded-panel border border-rule bg-ink-1 p-5">
+    <div className="flex flex-col gap-6 rounded-panel bg-ink-1 p-5 shadow-panel">
       <OptionGroup
         legend="主题"
         name="theme"

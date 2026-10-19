@@ -88,7 +88,7 @@ export function AuthPage({ platform, mode, redirect, reason }: AuthPageProps): R
   return (
     <div className="relative isolate min-h-dvh overflow-hidden bg-ink-0">
       <Suspense fallback={null}>
-        <ConfluenceScene />
+        <ConfluenceScene paused={open} />
       </Suspense>
 
       <header className="relative z-10 flex items-center justify-between gap-4 px-4 pt-5 sm:px-8">

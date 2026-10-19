@@ -54,6 +54,81 @@ const btcSnapshot = {
   confidence: 0.93,
 }
 
+const AI_CONFIGURATION =
+  'crypto-api-service AiConfigurationController.read (bare object, sanitised) (source, not a capture)'
+const SYSTEM_CONSOLES = 'crypto-api-service SystemConsoleController.read (bare array) (source, not a capture)'
+const ACCESS_DENIED = 'crypto-api-service GlobalExceptionHandler.handleAccessDenied (source, not a capture)'
+
+/** A renewal whose user holds `roles`, for screens that depend on the server's role check. */
+const renewedWithRoles = (roles: string[]) => ({
+  source: AUTH_CONTROLLER,
+  status: 200,
+  headers: traced('trace-refresh-roles'),
+  body: {
+    code: 200,
+    message: 'Success',
+    data: {
+      accessToken: 'refreshed-token-for-analyst',
+      tokenType: 'Bearer',
+      expiresIn: 86_400_000,
+      user: { ...analyst, roles },
+    },
+    timestamp: '2026-10-18T02:05:00Z',
+  },
+})
+
+/** The sidecar's model settings: primary complete, secondary missing its key. */
+const aiConfiguration = (forcedOff: boolean) => ({
+  configurationSource: 'PROCESS_SETTINGS',
+  connectivity: 'NOT_TESTED',
+  evidenceValidation: 'NOT_TESTED',
+  forcedOff,
+  canAttemptLlm: !forcedOff,
+  timeoutSeconds: 30,
+  maxRetries: 2,
+  providers: [
+    { slot: 'primary', hasEndpoint: true, hasModel: true, hasKey: true, configured: true },
+    { slot: 'secondary', hasEndpoint: true, hasModel: true, hasKey: false, configured: false },
+  ],
+})
+
+/** Flink probed and running with a link; Grafana without a link; Prometheus with a rejected one. */
+const consoleDirectory = [
+  {
+    id: 'flink',
+    name: 'Flink Web UI',
+    status: 'RUNNING',
+    checkScope: 'REQUIRED_FLINK_JOBS',
+    checkedAt: 1_760_753_100_000,
+    reason: 'REQUIRED_JOBS_RUNNING',
+    consoleUrl: 'https://flink.example.com/',
+    linkState: 'CONFIGURED',
+    accessRoles: ['ROLE_ADMIN', 'ROLE_OPS'],
+  },
+  {
+    id: 'grafana',
+    name: 'Grafana',
+    status: 'UNKNOWN',
+    checkScope: 'NOT_CHECKED',
+    checkedAt: null,
+    reason: 'NO_PROBE',
+    consoleUrl: null,
+    linkState: 'NOT_CONFIGURED',
+    accessRoles: ['ROLE_ADMIN', 'ROLE_OPS'],
+  },
+  {
+    id: 'prometheus',
+    name: 'Prometheus',
+    status: 'UNKNOWN',
+    checkScope: 'NOT_CHECKED',
+    checkedAt: null,
+    reason: 'NO_PROBE',
+    consoleUrl: null,
+    linkState: 'INVALID_CONFIGURATION',
+    accessRoles: ['ROLE_ADMIN', 'ROLE_OPS'],
+  },
+]
+
 const SERVER_ERROR = 'crypto-api-service GlobalExceptionHandler.handleException (source, not a capture)'
 
 /** Every response carries one; `ApiResponse.traceId` is never set and absent from the JSON. */
@@ -157,6 +232,38 @@ const SAMPLES = {
     status: 200,
     headers: traced('trace-unread'),
     body: { code: 200, message: 'Success', data: 12, timestamp: '2026-10-18T02:05:00Z' },
+  },
+  'auth/refresh.admin': renewedWithRoles(['ROLE_ADMIN']),
+  'auth/refresh.ops': renewedWithRoles(['ROLE_USER', 'ROLE_OPS']),
+  'admin/ai.ready': {
+    source: AI_CONFIGURATION,
+    status: 200,
+    headers: { ...traced('trace-ai'), 'Cache-Control': 'no-store' },
+    body: aiConfiguration(false),
+  },
+  'admin/ai.forced-off': {
+    source: AI_CONFIGURATION,
+    status: 200,
+    headers: { ...traced('trace-ai-off'), 'Cache-Control': 'no-store' },
+    body: aiConfiguration(true),
+  },
+  'admin/ai.sidecar-off': {
+    source: AI_CONFIGURATION,
+    status: 503,
+    headers: { ...traced('trace-ai-503'), 'Cache-Control': 'no-store' },
+    body: { code: 503, reason: 'SIDECAR_DISABLED' },
+  },
+  'admin/consoles.ok': {
+    source: SYSTEM_CONSOLES,
+    status: 200,
+    headers: { ...traced('trace-consoles'), 'Cache-Control': 'no-store' },
+    body: consoleDirectory,
+  },
+  'admin/forbidden': {
+    source: ACCESS_DENIED,
+    status: 403,
+    headers: traced('trace-forbidden'),
+    body: { code: 403, message: '权限不足，拒绝访问', timestamp: '2026-10-18T02:05:00Z' },
   },
 } satisfies Record<string, Sample>
 

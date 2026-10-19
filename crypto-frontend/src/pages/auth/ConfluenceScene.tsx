@@ -265,10 +265,17 @@ function draw(context: CanvasRenderingContext2D, ticks: Tick[], palette: Palette
 /** Whether a source is isolated at `seconds` into the illustration. */
 const driftingAt = (seconds: number): boolean => seconds % (CYCLE.inside + CYCLE.outside) >= CYCLE.inside
 
-export function ConfluenceScene(): React.JSX.Element {
+export interface ConfluenceSceneProps {
+  /** Holds the animation still, e.g. while a form is open over it; the last frame stays on screen. */
+  paused: boolean
+}
+
+export function ConfluenceScene({ paused }: ConfluenceSceneProps): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [drifting, setDrifting] = useState(false)
   const [tip, setTip] = useState<{ index: number; at: Point } | undefined>(undefined)
+  const pausedRef = useRef(paused)
+  const resumeRef = useRef<() => void>(() => undefined)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -319,9 +326,13 @@ export function ConfluenceScene(): React.JSX.Element {
         pointer,
         moving: !still,
       })
-      if (!still) frameId = requestAnimationFrame(render)
+      if (!still && !pausedRef.current) frameId = requestAnimationFrame(render)
+      else frameId = 0
     }
     frameId = requestAnimationFrame(render)
+    resumeRef.current = () => {
+      if (frameId === 0 && !still) frameId = requestAnimationFrame(render)
+    }
 
     const locate = (event: PointerEvent): Point => {
       const box = canvas.getBoundingClientRect()
@@ -367,6 +378,13 @@ export function ConfluenceScene(): React.JSX.Element {
       canvas.removeEventListener('pointerup', release)
     }
   }, [])
+
+  // Drawing hundreds of moving ticks every frame is the costliest thing on this page; nobody watches it
+  // while filling in a form.
+  useEffect(() => {
+    pausedRef.current = paused
+    if (!paused) resumeRef.current()
+  }, [paused])
 
   const tipSource = tip === undefined ? undefined : SOURCES[tip.index]
   const tipIsolated = tip?.index === DRIFTER && drifting

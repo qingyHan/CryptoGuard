@@ -165,3 +165,24 @@ test.describe('pulse strip', () => {
     await expect(strip.getByText('12', { exact: true })).toBeVisible()
   })
 })
+
+test.describe('administrator settings', () => {
+  for (const theme of ['dark', 'light'] as const) {
+    test(`shows the model configuration and the consoles, meeting WCAG 2.1 AA in the ${theme} theme`, async ({
+      page,
+    }) => {
+      await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.admin'))
+      await serveWorkspaceShell(page)
+      await page.route('**/api/admin/settings/ai', (route) => fulfillWith(route, 'admin/ai.ready'))
+      await page.route('**/api/admin/system/consoles', (route) => fulfillWith(route, 'admin/consoles.ok'))
+      await page.goto('/settings')
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+
+      await expect(page.getByRole('region', { name: 'AI 与模型' }).getByText('配置齐备，尚未验证连接')).toBeVisible()
+      await expect(page.getByRole('link', { name: /^打开 Flink Web UI\s?（新标签页）$/ })).toBeVisible()
+
+      const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(results.violations).toEqual([])
+    })
+  }
+})
