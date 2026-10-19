@@ -2,74 +2,86 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400..600&family=Noto+Sans+SC:wght@300..800&display=swap">
 <style>
 /* Layout: a calibrated instrument console — named rail, a pulse strip that is always on, one primary panel per workspace answering its question, supporting panels around it. */
 :root {
   color-scheme: dark;
-  --ink-0: #0b111d; --ink-1: #111a2a; --ink-2: #172235; --ink-3: #1e2b42;
-  --rule: #233049; --rule-2: #2d3c58; --rule-strong: #637080;
-  --text-1: #e6ebf2; --text-2: #a3afc2; --text-3: #7d8a9d;
-  --brand: #a9bbf8; --brand-2: #8098f0; --on-brand: #0d1321; --brand-soft: rgba(169,187,248,.12);
-  --critical: #f44f62; --critical-fg: #ff8a95; --high: #ff9044; --warning: #fec84b; --info: #9badc1;
-  --consensus: #61dde1; --drift: #fec84b; --quarantine: #c16acf; --quarantine-fg: #d99be4;
-  --up: #61cb7c; --down: #f68a80;
-  --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 18px 40px -18px rgba(0,0,0,.65);
-  --pop: 0 24px 60px -16px rgba(0,0,0,.7), 0 0 0 1px var(--rule-2);
-  --grid-line: rgba(163,175,194,.08);
-  --font-sans: "Archivo", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  --ink-0: #15171d; --ink-1: #1d2027; --ink-2: #252932; --ink-3: #2f343f;
+  --rule: #2e333d; --rule-2: #3b414d; --rule-strong: #6c7382;
+  --text-1: #f8f9fb; --text-2: #c6cad3; --text-3: #959baa;
+  --brand: #5a95ff; --brand-2: #3d80ff; --on-brand: #ffffff; --brand-soft: rgba(90,149,255,.15);
+  --accent: #2f6bff; --accent-2: #4a80ff; --on-accent: #ffffff;
+  --critical: #ff2e4d; --critical-fg: #ff5c74; --high: #ff7a00; --warning: #ffc400; --info: #a4adbd;
+  --consensus: #00e5d0; --drift: #ffc400; --quarantine: #b45cff; --quarantine-fg: #cf96ff;
+  --up: #1fe07a; --down: #ff3d5a;
+  /* K 线实体与成交量柱：交易终端惯用的饱和涨跌色（图形档，不用于文字） */
+  --candle-up: #0ecb81; --candle-down: #f6465d;
+  --sheen: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,0) 120px);
+  --shadow: 0 1px 0 rgba(255,255,255,.045) inset, 0 16px 36px -20px rgba(0,0,0,.75);
+  --pop: 0 28px 70px -18px rgba(0,0,0,.75), 0 0 0 1px var(--rule-2);
+  --grid-line: rgba(198,202,211,.07);
+  --font-sans: "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Consolas, monospace;
   --r-cell: 3px; --r-ctl: 7px; --r-panel: 12px; --r-pop: 14px;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
-    --ink-0: #f2f4f8; --ink-1: #ffffff; --ink-2: #eef1f6; --ink-3: #e3e8f0;
-    --rule: #dde3ec; --rule-2: #cfd7e3; --rule-strong: #7c899b;
-    --text-1: #121826; --text-2: #455066; --text-3: #637084;
-    --brand: #3947ba; --brand-2: #2d3aa3; --on-brand: #ffffff; --brand-soft: rgba(57,71,186,.08);
-    --critical: #bd1f3d; --critical-fg: #b61537; --high: #a24909; --warning: #895f01; --info: #455066;
-    --consensus: #016f6f; --drift: #895f01; --quarantine: #892498; --quarantine-fg: #852095;
-    --up: #176f37; --down: #b4292c;
-    --shadow: 0 1px 2px rgba(18,24,38,.04), 0 12px 32px -20px rgba(18,24,38,.25);
-    --pop: 0 24px 60px -18px rgba(18,24,38,.35), 0 0 0 1px var(--rule-2);
-    --grid-line: rgba(69,80,102,.09);
+    --ink-0: #f3f5f9; --ink-1: #ffffff; --ink-2: #f0f3f8; --ink-3: #e3e8f0;
+  --rule: #e2e5eb; --rule-2: #d1d6df; --rule-strong: #7d8594;
+  --text-1: #0b0d12; --text-2: #3b4150; --text-3: #5f6776;
+  --brand: #1f5eff; --brand-2: #1449d6; --on-brand: #ffffff; --brand-soft: rgba(31,94,255,.08);
+  --accent: #1f5eff; --accent-2: #3a72ff; --on-accent: #ffffff;
+  --critical: #f0142f; --critical-fg: #d10f28; --high: #f05a00; --warning: #b86e00; --info: #4b5563;
+  --consensus: #00a294; --drift: #b86e00; --quarantine: #9333ea; --quarantine-fg: #7e1fd1;
+  --up: #00a24a; --down: #e8112d; --candle-up: #00b860; --candle-down: #f0142f;
+  --sheen: linear-gradient(180deg, rgba(255,255,255,0), rgba(255,255,255,0));
+  --shadow: 0 1px 2px rgba(11,13,18,.05), 0 12px 30px -20px rgba(11,13,18,.22);
+  --pop: 0 28px 64px -20px rgba(11,13,18,.32), 0 0 0 1px var(--rule-2);
+  --grid-line: rgba(59,65,80,.07);
   }
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --ink-0: #f2f4f8; --ink-1: #ffffff; --ink-2: #eef1f6; --ink-3: #e3e8f0;
-  --rule: #dde3ec; --rule-2: #cfd7e3; --rule-strong: #7c899b;
-  --text-1: #121826; --text-2: #455066; --text-3: #637084;
-  --brand: #3947ba; --brand-2: #2d3aa3; --on-brand: #ffffff; --brand-soft: rgba(57,71,186,.08);
-  --critical: #bd1f3d; --critical-fg: #b61537; --high: #a24909; --warning: #895f01; --info: #455066;
-  --consensus: #016f6f; --drift: #895f01; --quarantine: #892498; --quarantine-fg: #852095;
-  --up: #176f37; --down: #b4292c;
-  --shadow: 0 1px 2px rgba(18,24,38,.04), 0 12px 32px -20px rgba(18,24,38,.25);
-  --pop: 0 24px 60px -18px rgba(18,24,38,.35), 0 0 0 1px var(--rule-2);
-  --grid-line: rgba(69,80,102,.09);
+  --ink-0: #f3f5f9; --ink-1: #ffffff; --ink-2: #f0f3f8; --ink-3: #e3e8f0;
+  --rule: #e2e5eb; --rule-2: #d1d6df; --rule-strong: #7d8594;
+  --text-1: #0b0d12; --text-2: #3b4150; --text-3: #5f6776;
+  --brand: #1f5eff; --brand-2: #1449d6; --on-brand: #ffffff; --brand-soft: rgba(31,94,255,.08);
+  --accent: #1f5eff; --accent-2: #3a72ff; --on-accent: #ffffff;
+  --critical: #f0142f; --critical-fg: #d10f28; --high: #f05a00; --warning: #b86e00; --info: #4b5563;
+  --consensus: #00a294; --drift: #b86e00; --quarantine: #9333ea; --quarantine-fg: #7e1fd1;
+  --up: #00a24a; --down: #e8112d; --candle-up: #00b860; --candle-down: #f0142f;
+  --sheen: linear-gradient(180deg, rgba(255,255,255,0), rgba(255,255,255,0));
+  --shadow: 0 1px 2px rgba(11,13,18,.05), 0 12px 30px -20px rgba(11,13,18,.22);
+  --pop: 0 28px 64px -20px rgba(11,13,18,.32), 0 0 0 1px var(--rule-2);
+  --grid-line: rgba(59,65,80,.07);
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ink-0: #0b111d; --ink-1: #111a2a; --ink-2: #172235; --ink-3: #1e2b42;
-  --rule: #233049; --rule-2: #2d3c58; --rule-strong: #637080;
-  --text-1: #e6ebf2; --text-2: #a3afc2; --text-3: #7d8a9d;
-  --brand: #a9bbf8; --brand-2: #8098f0; --on-brand: #0d1321; --brand-soft: rgba(169,187,248,.12);
-  --critical: #f44f62; --critical-fg: #ff8a95; --high: #ff9044; --warning: #fec84b; --info: #9badc1;
-  --consensus: #61dde1; --drift: #fec84b; --quarantine: #c16acf; --quarantine-fg: #d99be4;
-  --up: #61cb7c; --down: #f68a80;
-  --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 18px 40px -18px rgba(0,0,0,.65);
-  --pop: 0 24px 60px -16px rgba(0,0,0,.7), 0 0 0 1px var(--rule-2);
-  --grid-line: rgba(163,175,194,.08);
+  --ink-0: #15171d; --ink-1: #1d2027; --ink-2: #252932; --ink-3: #2f343f;
+  --rule: #2e333d; --rule-2: #3b414d; --rule-strong: #6c7382;
+  --text-1: #f8f9fb; --text-2: #c6cad3; --text-3: #959baa;
+  --brand: #5a95ff; --brand-2: #3d80ff; --on-brand: #ffffff; --brand-soft: rgba(90,149,255,.15);
+  --accent: #2f6bff; --accent-2: #4a80ff; --on-accent: #ffffff;
+  --critical: #ff2e4d; --critical-fg: #ff5c74; --high: #ff7a00; --warning: #ffc400; --info: #a4adbd;
+  --consensus: #00e5d0; --drift: #ffc400; --quarantine: #b45cff; --quarantine-fg: #cf96ff;
+  --up: #1fe07a; --down: #ff3d5a;
+  /* K 线实体与成交量柱：交易终端惯用的饱和涨跌色（图形档，不用于文字） */
+  --candle-up: #0ecb81; --candle-down: #f6465d;
+  --sheen: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,0) 120px);
+  --shadow: 0 1px 0 rgba(255,255,255,.045) inset, 0 16px 36px -20px rgba(0,0,0,.75);
+  --pop: 0 28px 70px -18px rgba(0,0,0,.75), 0 0 0 1px var(--rule-2);
+  --grid-line: rgba(198,202,211,.07);
 }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
-body { margin: 0; background: var(--ink-0); color: var(--text-1); font-family: var(--font-sans); font-size: 13.5px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--ink-0); color: var(--text-1); font-family: var(--font-sans); font-size: 13.5px; line-height: 1.55; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.num { font-variant-numeric: tabular-nums slashed-zero; font-stretch: 92%; }
+.num { font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .mono { font-family: var(--font-mono); font-size: 12px; }
 .wide { font-stretch: 112%; }
 .dim { color: var(--text-2); } .faint { color: var(--text-3); }
@@ -81,24 +93,34 @@ h1, h2, h3 { text-wrap: balance; }
 .app { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100%; }
 .app.with-dock { grid-template-columns: 236px minmax(0, 1fr) 400px; }
 .side { position: sticky; top: env(safe-area-inset-top, 0px); height: 100vh; display: flex; flex-direction: column; border-right: 1px solid var(--rule); background: var(--ink-0); padding-left: env(safe-area-inset-left, 0px); }
-.brand { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 18px; border-bottom: 1px solid var(--rule); }
-.brand b { font-size: 15px; font-weight: 650; letter-spacing: .01em; font-stretch: 108%; }
-.brand small { display: block; font-size: 11px; color: var(--text-3); font-weight: 400; letter-spacing: .02em; }
-.nav { flex: 1; overflow-y: auto; padding: 10px 10px 16px; display: flex; flex-direction: column; gap: 14px; }
-.nav-group > span { display: flex; align-items: center; gap: 8px; padding: 0 10px 6px; font-size: 11px; color: var(--text-3); letter-spacing: .08em; }
-.nav-group > span::before { content: ""; width: 10px; height: 1px; background: var(--rule-strong); }
-.nav a { position: relative; display: flex; align-items: center; gap: 11px; height: 34px; padding: 0 10px; border-radius: var(--r-ctl); color: var(--text-2); text-decoration: none; font-size: 13.5px; transition: background .15s, color .15s; }
+.brand { display: flex; align-items: center; gap: 11px; height: 60px; padding: 0 18px; border-bottom: 1px solid var(--rule); }
+.brand b { display: block; font-size: 15px; font-weight: 680; letter-spacing: .005em; font-stretch: 108%; line-height: 1.15; }
+.wm { color: var(--brand); }
+.brand small { display: block; font-size: 11px; color: var(--text-3); font-weight: 450; letter-spacing: .06em; margin-top: 2px; }
+.nav { flex: 1; overflow-y: auto; padding: 14px 12px 16px; display: flex; flex-direction: column; gap: 12px; }
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+/* Groups are separated by a hairline, not a heading: the items speak for themselves; the group name stays for screen readers. */
+.nav-group + .nav-group { border-top: 1px solid var(--rule); padding-top: 12px; }
+.nav a { position: relative; display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 10px; border-radius: 8px; color: var(--text-2); text-decoration: none; font-size: 13.5px; transition: background .15s, color .15s; }
+.nav a svg { width: 20px; height: 20px; flex: none; color: var(--text-3); transition: color .15s; }
 .nav a:hover { background: var(--ink-2); color: var(--text-1); }
-.nav a.on { background: var(--ink-2); color: var(--text-1); font-weight: 560; }
-.nav a.on::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand); }
-.nav a svg { width: 18px; height: 18px; flex: none; }
-.nav .count { margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; display: grid; place-items: center; background: var(--ink-3); color: var(--text-2); }
-.nav .count.hot { background: color-mix(in srgb, var(--critical) 18%, transparent); color: var(--critical-fg); }
-.side-foot { border-top: 1px solid var(--rule); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
-.me { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-ctl); }
-.me:hover { background: var(--ink-2); }
-.avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, var(--ink-3), var(--ink-2)); border: 1px solid var(--rule-2); font-size: 12px; font-weight: 650; flex: none; }
-.me b { display: block; font-size: 13px; font-weight: 560; } .me small { font-size: 11.5px; color: var(--text-3); }
+.nav a:hover svg { color: var(--text-2); }
+.nav a.on { background: var(--brand-soft); color: var(--text-1); font-weight: 600; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 22%, transparent); }
+.nav a.on svg { color: var(--brand); }
+.nav a.on::before { content: ""; position: absolute; left: -12px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand); }
+.nav .count { margin-left: auto; min-width: 22px; height: 19px; padding: 0 6px; border-radius: 10px; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; display: grid; place-items: center; background: var(--ink-3); color: var(--text-2); }
+.nav .count.hot { background: #e8112d; color: #fff; box-shadow: 0 2px 8px -2px rgba(232,17,45,.7); }
+.side-foot { border-top: 1px solid var(--rule); padding: 10px 12px 12px; display: flex; align-items: center; gap: 6px; }
+.side-foot .me { flex: 1; min-width: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.me-id { min-width: 0; display: block; } .me-id b, .me-id small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gear { flex: none; width: 40px; height: 50px; border-radius: 10px; display: grid; place-items: center; color: var(--text-3); border: 1px solid transparent; transition: background .15s, color .15s, border-color .15s; }
+.gear:hover { background: var(--ink-2); color: var(--text-1); }
+.gear.on { color: var(--brand); background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 28%, transparent); }
+.me { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--rule); background: var(--ink-1); }
+.me:hover { border-color: var(--rule-2); background: var(--ink-2); }
+.avatar { position: relative; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: #f2a93b; color: #2a1700; font-size: 13px; font-weight: 750; flex: none; box-shadow: inset 0 -2px 0 rgba(0,0,0,.14), 0 0 0 1px rgba(0,0,0,.08); }
+.avatar::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--up); box-shadow: 0 0 0 2px var(--ink-1); }
+.me b { display: block; font-size: 13px; font-weight: 600; } .me small { font-size: 11.5px; color: var(--text-3); }
 
 .main { min-width: 0; display: flex; flex-direction: column; }
 .top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 22px; border-bottom: 1px solid var(--rule); background: color-mix(in srgb, var(--ink-0) 88%, transparent); backdrop-filter: blur(10px); }
@@ -121,46 +143,52 @@ kbd { font-family: var(--font-sans); font-size: 10.5px; padding: 1px 5px; border
 .icon-btn .dot { position: absolute; top: 7px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--critical); border: 2px solid var(--ink-0); }
 
 .view { padding: 24px 28px 64px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; padding-bottom: 4px; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; padding-bottom: 4px; }
 .page-head h1 { font-size: 24px; font-weight: 650; letter-spacing: -.005em; font-stretch: 104%; }
 .page-head p { color: var(--text-2); margin-top: 4px; font-size: 14px; }
 .head-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* ---------- primitives ---------- */
-.btn { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-radius: var(--r-ctl); border: 1px solid var(--rule-2); background: var(--ink-1); color: var(--text-1); font-size: 13px; font-weight: 520; white-space: nowrap; transition: background .15s, border-color .15s; }
-.btn:hover { background: var(--ink-2); border-color: var(--rule-strong); }
-.btn.primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); font-weight: 600; }
-.btn.primary:hover { background: var(--brand-2); border-color: var(--brand-2); }
-.btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+.btn { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--rule-2); background: var(--ink-2); color: var(--text-1); font-size: 13px; font-weight: 550; white-space: nowrap; box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 1px 2px rgba(0,0,0,.18); transition: background .15s, border-color .15s, box-shadow .15s, transform .1s; }
+.btn:hover { background: var(--ink-3); border-color: var(--rule-strong); }
+.btn:active { transform: translateY(.5px); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; box-shadow: 0 1px 0 rgba(255,255,255,.18) inset, 0 6px 16px -8px color-mix(in srgb, var(--accent) 70%, transparent); }
+.btn.primary:hover { background: var(--accent-2); border-color: var(--accent-2); }
+.btn.ghost { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-2); }
 .btn.ghost:hover { background: var(--ink-2); color: var(--text-1); }
-.btn.danger { color: var(--critical-fg); border-color: color-mix(in srgb, var(--critical) 45%, var(--rule-2)); }
+.btn.danger { color: var(--critical-fg); background: color-mix(in srgb, var(--critical) 8%, var(--ink-2)); border-color: color-mix(in srgb, var(--critical) 40%, var(--rule-2)); }
 .btn.sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
 .btn svg { width: 15px; height: 15px; }
 .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--ink-2); border: 1px solid var(--rule); }
-.seg button { height: 26px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 12.5px; }
+.seg button { white-space: nowrap; height: 26px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 12.5px; }
 .seg button.on { background: var(--ink-1); color: var(--text-1); box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 0 0 1px var(--rule-2); font-weight: 560; }
 .select { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 12px; border-radius: var(--r-ctl); border: 1px solid var(--rule-2); background: var(--ink-1); font-size: 13px; }
 .select::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid var(--text-3); border-bottom: 1.5px solid var(--text-3); transform: rotate(45deg) translateY(-2px); margin-left: 4px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: var(--r-cell); font-size: 11.5px; font-weight: 560; white-space: nowrap; background: var(--ink-2); color: var(--text-2); border: 1px solid var(--rule); }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 5px; font-size: 11.5px; font-weight: 600; white-space: nowrap; background: var(--ink-2); color: var(--text-2); border: 1px solid var(--rule-2); }
 .chip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.chip.crit { color: var(--critical-fg); background: color-mix(in srgb, var(--critical) 14%, transparent); border-color: color-mix(in srgb, var(--critical) 30%, transparent); }
-.chip.high { color: var(--high); background: color-mix(in srgb, var(--high) 13%, transparent); border-color: color-mix(in srgb, var(--high) 28%, transparent); }
-.chip.warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); border-color: color-mix(in srgb, var(--warning) 26%, transparent); }
+.chip.crit { color: #fff; background: #e8112d; border-color: #e8112d; }
+.chip.high { color: #2a1200; background: #ff7a00; border-color: #ff7a00; }
+.chip.warn { color: #2b1d00; background: #ffc400; border-color: #ffc400; }
 .chip.info { color: var(--info); }
-.chip.ok { color: var(--consensus); background: color-mix(in srgb, var(--consensus) 11%, transparent); border-color: color-mix(in srgb, var(--consensus) 26%, transparent); }
-.chip.quar { color: var(--quarantine-fg); background: color-mix(in srgb, var(--quarantine) 13%, transparent); border-color: color-mix(in srgb, var(--quarantine) 30%, transparent); }
-.chip.brand { color: var(--brand); background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 30%, transparent); }
+.chip.ok { color: #032b16; background: #1fd673; border-color: #1fd673; }
+.chip.up { color: #032b16; background: #1fd673; border-color: #1fd673; }
+.chip.quar { color: #fff; background: #9333ea; border-color: #9333ea; }
+.chip.brand { color: #fff; background: var(--accent); border-color: var(--accent); }
+.chip.ok i, .chip.up i { background: #03401f; } .chip.crit i, .chip.quar i, .chip.brand i { background: #fff; }
+.chip.pick { height: 26px; padding: 0 10px; border-radius: 13px; font-weight: 500; color: var(--text-2); background: var(--ink-2); cursor: pointer; }
+.chip.pick b { color: var(--text-1); font-weight: 600; }
+.chip.pick.on { color: var(--brand); background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 45%, transparent); font-weight: 600; }
 .sev { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 560; }
-.sev::before { content: ""; width: 4px; height: 14px; border-radius: 2px; background: currentColor; }
+.sev::before { content: ""; width: 5px; height: 16px; border-radius: 2px; background: currentColor; box-shadow: 0 0 10px -1px currentColor; }
 .sev.crit { color: var(--critical-fg); } .sev.high { color: var(--high); } .sev.warn { color: var(--warning); } .sev.info { color: var(--info); }
 
 /* panel */
 .grid { display: grid; gap: 16px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
 .c3 { grid-column: span 3; } .c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c6 { grid-column: span 6; } .c7 { grid-column: span 7; } .c8 { grid-column: span 8; } .c9 { grid-column: span 9; } .c12 { grid-column: span 12; }
-.panel { background: var(--ink-1); border: 1px solid var(--rule); border-radius: var(--r-panel); box-shadow: var(--shadow); min-width: 0; display: flex; flex-direction: column; }
+.panel { background: var(--sheen), var(--ink-1); border: 1px solid var(--rule); border-radius: var(--r-panel); box-shadow: var(--shadow); min-width: 0; display: flex; flex-direction: column; }
 .panel.primary { border-color: var(--rule-2); }
 .ph { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--rule); min-height: 52px; }
-.ph h2 { font-size: 14.5px; font-weight: 620; }
+.ph h2 { font-size: 14.5px; font-weight: 620; white-space: nowrap; }
 .ph .q { font-size: 12px; color: var(--text-3); margin-left: 2px; }
 .ph .tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .pb { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -170,10 +198,20 @@ kbd { font-family: var(--font-sans); font-size: 10.5px; padding: 1px 5px; border
 .stamp.stale i { background: var(--warning); } .stamp.lost i { background: var(--critical); }
 
 /* stats */
-.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--ink-1); box-shadow: var(--shadow); overflow: hidden; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--sheen), var(--ink-1); box-shadow: var(--shadow); overflow: hidden; }
 .kpi { padding: 14px 18px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .kpi:last-child { border-right: 0; }
 .kpi .k { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+.kpi .ic { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; flex: none; color: var(--tone, var(--brand)); background: color-mix(in srgb, var(--tone, var(--brand)) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone, var(--brand)) 30%, transparent); }
+.kpi .ic svg { width: 15px; height: 15px; }
+.kpis.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.nopair .sym > .faint { display: none; }
+.pfoot { padding: 10px 18px; border-top: 1px solid var(--rule); font-size: 12px; color: var(--text-3); display: flex; gap: 8px; align-items: center; }
+.exch { display: inline-flex; align-items: center; gap: 6px; font-weight: 520; }
+.exch i { width: 7px; height: 7px; border-radius: 2px; background: var(--c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 25%, transparent); }
+.meter { display: inline-flex; align-items: center; gap: 8px; }
+.meter > span { width: 42px; height: 5px; border-radius: 3px; background: var(--ink-3); overflow: hidden; display: inline-block; }
+.meter > span > i { display: block; height: 100%; border-radius: 3px; }
 .kpi .v { font-size: 26px; font-weight: 600; line-height: 1.1; font-stretch: 108%; }
 .kpi .v small { font-size: 13px; color: var(--text-3); font-weight: 450; margin-left: 4px; }
 .kpi .s { font-size: 12px; color: var(--text-3); display: flex; gap: 10px; align-items: center; }
@@ -183,15 +221,17 @@ kbd { font-family: var(--font-sans); font-size: 10.5px; padding: 1px 5px; border
 /* table */
 .tbl-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th { text-align: left; font-weight: 500; font-size: 12px; color: var(--text-3); padding: 9px 14px; border-bottom: 1px solid var(--rule); white-space: nowrap; background: var(--ink-1); position: sticky; top: 0; }
+th { text-align: left; font-weight: 550; font-size: 11.5px; letter-spacing: .02em; color: var(--text-3); padding: 9px 14px; border-bottom: 1px solid var(--rule); white-space: nowrap; background: color-mix(in srgb, var(--ink-2) 60%, var(--ink-1)); position: sticky; top: 0; }
 td { padding: 0 14px; height: 40px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
 tbody tr:hover td { background: var(--ink-2); }
 tbody tr.sel td { background: var(--brand-soft); }
 tbody tr:last-child td { border-bottom: 0; }
 td.r, th.r { text-align: right; }
 .sym { display: inline-flex; align-items: center; gap: 8px; font-weight: 580; }
-.coin { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--on-brand); background: var(--brand); flex: none; }
-.coin.btc { background: #f2a33a; color: #2a1800; } .coin.eth { background: #8b9cf6; color: #11163a; } .coin.sol { background: #4fd1b8; color: #052a24; } .coin.bnb { background: #f0c64a; color: #2b2100; } .coin.xrp { background: #9aa6b8; color: #12161d; } .coin.doge { background: #d8b45b; color: #2a2000; }
+.coin { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 11px; font-weight: 700; color: #fff; background: var(--accent); box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 1px 3px rgba(0,0,0,.3); }
+.coin svg { width: 100%; height: 100%; display: block; }
+/* The watchlist quotes everything in USDT (said in its header), so rows show the base asset only. */
+.row.watch .sym > .faint { display: none; }
 .check { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--rule-strong); display: inline-block; vertical-align: middle; }
 .check.on { background: var(--brand); border-color: var(--brand); position: relative; }
 .check.on::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--on-brand); border-width: 0 2px 2px 0; transform: rotate(45deg); }
@@ -266,18 +306,173 @@ svg text { font-family: var(--font-sans); }
 .palette .foot { display: flex; gap: 18px; padding: 9px 18px; border-top: 1px solid var(--rule); font-size: 12px; color: var(--text-3); }
 
 /* auth */
-.auth { min-height: 100%; display: grid; grid-template-columns: minmax(0, 7fr) minmax(400px, 5fr); }
-.auth-show { position: relative; overflow: hidden; border-right: 1px solid var(--rule); background: var(--ink-0); padding: 40px 56px; display: flex; flex-direction: column; justify-content: space-between; gap: 36px; isolation: isolate; }
-.auth-show::before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px); background-size: 32px 32px; mask-image: radial-gradient(ellipse at 30% 40%, #000 30%, transparent 80%); }
-.auth-show::after { content: ""; position: absolute; z-index: -1; width: 640px; height: 640px; left: -120px; top: 120px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--brand) 16%, transparent), transparent 65%); }
-.auth-form { background: var(--ink-1); display: flex; align-items: center; justify-content: center; padding: 48px max(24px, env(safe-area-inset-right, 0px)) 48px 24px; }
-.auth-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 22px; }
-.hero-line { font-size: 40px; line-height: 1.15; font-weight: 650; letter-spacing: -.01em; max-width: 16ch; }
-.hero-line em { font-style: normal; color: var(--brand); }
+/* auth: immersive confluence scene */
+.sc { position: relative; height: 100vh; min-height: 620px; overflow: hidden; isolation: isolate; background: radial-gradient(900px 600px at 50% 46%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%), var(--ink-0); }
+.sc [hidden] { display: none !important; }
+.sc-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; cursor: grab; touch-action: none; }
+.sc-top { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; padding: 22px max(32px, env(safe-area-inset-right, 0px)) 0 max(32px, env(safe-area-inset-left, 0px)); pointer-events: none; }
+.sc-top > * { pointer-events: auto; }
+.sc-brand { display: flex; align-items: center; gap: 12px; } .sc-brand b { display: block; font-size: 17px; font-weight: 720; letter-spacing: -.01em; } .sc-brand small { display: block; font-size: 11.5px; color: var(--text-3); letter-spacing: .08em; }
+.sc-nav { display: flex; align-items: center; gap: 6px; }
+.sc-link { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border: 0; border-radius: 10px; background: transparent; color: var(--text-2); font-size: 13.5px; font-weight: 550; transition: background .2s, color .2s; }
+.sc-link:hover, .sc-about.open .sc-link { background: color-mix(in srgb, var(--ink-2) 80%, transparent); color: var(--text-1); }
+.sc-about { position: relative; }
+.sc-pop { position: absolute; right: 0; top: calc(100% + 10px); width: 360px; padding: 18px; border-radius: 16px; background: color-mix(in srgb, var(--ink-1) 88%, transparent); backdrop-filter: blur(18px); box-shadow: var(--pop); display: flex; flex-direction: column; gap: 12px; opacity: 0; transform: translateY(-6px) scale(.98); transform-origin: top right; pointer-events: none; transition: opacity .2s, transform .2s; }
+.sc-about:hover .sc-pop, .sc-about.open .sc-pop, .sc-about:focus-within .sc-pop { opacity: 1; transform: none; pointer-events: auto; }
+.sc-pop-h { font-size: 17px; font-weight: 700; } .sc-pop p { font-size: 13px; color: var(--text-2); line-height: 1.7; }
+.sc-pop-row { display: flex; gap: 11px; align-items: flex-start; } .sc-pop-row .ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; color: var(--tone); background: color-mix(in srgb, var(--tone) 16%, transparent); }
+.sc-pop-row b { display: block; font-size: 13px; } .sc-pop-row span { display: block; font-size: 12px; color: var(--text-3); }
+.sc-pop-stats { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--rule); padding-top: 12px; } .sc-pop-stats b { display: block; font-size: 20px; font-weight: 700; } .sc-pop-stats span { font-size: 11.5px; color: var(--text-3); }
+.sc-center { position: absolute; left: 50%; top: 48%; transform: translate(-50%, -50%); z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; text-align: center; }
+.sc-sym { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--ink-1) 75%, transparent); border: 1px solid var(--rule-2); backdrop-filter: blur(8px); pointer-events: auto; }
+.sc-sym button { height: 26px; padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--text-3); font-size: 12px; font-weight: 650; letter-spacing: .04em; }
+.sc-sym button[aria-selected="true"] { background: var(--accent); color: #fff; }
+.sc-price { font-size: clamp(40px, 5.4vw, 72px); font-weight: 760; letter-spacing: -.03em; line-height: 1; padding: 2px 10px; border-radius: 10px; text-shadow: 0 6px 30px color-mix(in srgb, var(--ink-0) 80%, transparent); }
+.sc-price.flash-up { animation: sc-up .9s ease-out; } .sc-price.flash-down { animation: sc-down .9s ease-out; } .sc-price.swap { animation: sc-swap .45s cubic-bezier(.3,.7,.2,1); }
+@keyframes sc-up { 0% { color: var(--up); } 100% { color: var(--text-1); } } @keyframes sc-down { 0% { color: var(--down); } 100% { color: var(--text-1); } }
+@keyframes sc-swap { from { opacity: 0; transform: translateY(10px) scale(.96); } }
+.sc-state { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12.5px; }
+.sc-tip { position: absolute; z-index: 4; transform: translate(-50%, -100%); min-width: 180px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--ink-1) 92%, transparent); backdrop-filter: blur(12px); box-shadow: var(--pop); display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); pointer-events: none; }
+.sc-tip > b { font-size: 13.5px; color: var(--text-1); } .sc-tip > .num { font-size: 18px; font-weight: 700; color: var(--text-1); }
+.sc-hint { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); z-index: 2; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); white-space: nowrap; animation: sc-breathe 3.2s ease-in-out infinite; }
+@keyframes sc-breathe { 50% { opacity: .55; } }
+.sc-tape { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; height: 46px; display: flex; align-items: center; overflow: hidden; border-top: 1px solid var(--rule); background: color-mix(in srgb, var(--ink-1) 70%, transparent); backdrop-filter: blur(10px); mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
+.sc-tape-run { display: flex; gap: 40px; padding-left: 40px; white-space: nowrap; animation: sc-tape 38s linear infinite; }
+.sc-tape:hover .sc-tape-run { animation-play-state: paused; }
+@keyframes sc-tape { to { transform: translateX(-50%); } }
+.sc-tape-item { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; } .sc-tape-item .sym > .faint { display: none; } .sc-tape-item b { font-weight: 650; border-radius: 4px; padding: 0 3px; } .sc-tape-item em { font-style: normal; font-size: 12px; font-weight: 600; }
+.sc-tape-item b.flash-up { animation: lg-up .9s ease-out; } .sc-tape-item b.flash-down { animation: lg-down .9s ease-out; }
+@keyframes lg-up { 0% { color: var(--up); background: color-mix(in srgb, var(--up) 16%, transparent); } 100% { color: var(--text-1); background: transparent; } }
+@keyframes lg-down { 0% { color: var(--down); background: color-mix(in srgb, var(--down) 16%, transparent); } 100% { color: var(--text-1); background: transparent; } }
+.sc-modal { position: absolute; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; }
+.sc-scrim { position: absolute; inset: 0; background: color-mix(in srgb, var(--ink-0) 45%, transparent); backdrop-filter: blur(6px); animation: lg-fade .3s ease both; }
+.sc-dialog { position: relative; animation: sc-pop .45s cubic-bezier(.2,.9,.25,1.05) both; }
+@keyframes sc-pop { from { opacity: 0; transform: translateY(18px) scale(.96); } }
+.sc-x { position: absolute; top: -14px; right: -14px; z-index: 2; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--rule-2); background: var(--ink-2); color: var(--text-2); display: grid; place-items: center; box-shadow: var(--shadow); }
+.sc-x:hover { color: var(--text-1); background: var(--ink-3); }
+.sc[data-open="login"] .sc-center, .sc[data-open="register"] .sc-center { opacity: .25; transition: opacity .3s; }
+@media (max-width: 760px) { .sc-hint { display: none; } .sc-about { display: none; } .sc-top { padding: 16px 16px 0; } .sc-brand small { display: none; } }
+.lg-card { position: relative; width: min(420px, 100%); padding: 22px 28px 26px; border-radius: 20px; background: color-mix(in srgb, var(--ink-1) 78%, transparent); backdrop-filter: blur(20px) saturate(140%); box-shadow: 0 40px 90px -30px rgba(0,0,0,.55), 0 0 0 1px var(--rule-2); animation: lg-rise .7s cubic-bezier(.2,.8,.2,1) both; }
+.lg-card::before { content: ""; position: absolute; inset: -1px; border-radius: 21px; padding: 1px; background: conic-gradient(from var(--lg-a, 0deg), transparent 0 70%, var(--brand) 85%, transparent 97%); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; animation: lg-spin 8s linear infinite; pointer-events: none; opacity: .8; }
+@property --lg-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes lg-spin { to { --lg-a: 360deg; } }
+@keyframes lg-rise { from { opacity: 0; transform: translateY(14px) scale(.985); } }
+.lg-tabs { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 12px; background: var(--ink-2); border: 1px solid var(--rule); margin-bottom: 22px; }
+.lg-tabs button { position: relative; z-index: 1; height: 34px; border: 0; background: none; font-size: 13.5px; font-weight: 600; color: var(--text-3); border-radius: 9px; transition: color .25s; }
+.lg-tabs button[aria-selected="true"] { color: var(--text-1); }
+.lg-pill { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 9px; background: var(--ink-1); box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 0 0 1px var(--rule-2); transition: transform .35s cubic-bezier(.3,.7,.2,1); }
+.lg-card[data-mode="register"] .lg-pill { transform: translateX(100%); }
+.lg-form { display: flex; flex-direction: column; gap: 14px; animation: lg-fade .35s ease both; }
+@keyframes lg-fade { from { opacity: 0; transform: translateY(6px); } }
+.lg-h { font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+.lg-field { position: relative; display: flex; align-items: center; height: 52px; border-radius: 12px; border: 1px solid var(--rule-strong); background: var(--ink-0); transition: border-color .2s, box-shadow .2s; }
+.lg-field > svg { position: absolute; left: 14px; color: var(--text-3); transition: color .2s; }
+.lg-field input { flex: 1; height: 100%; border: 0; background: none; outline: none; padding: 18px 14px 4px 42px; font-size: 14.5px; color: var(--text-1); border-radius: 12px; }
+.lg-field > span { position: absolute; left: 42px; top: 50%; transform: translateY(-50%); font-size: 14px; color: var(--text-3); pointer-events: none; transition: all .18s ease; }
+.lg-field input:focus + span, .lg-field input:not(:placeholder-shown) + span { top: 13px; font-size: 11px; color: var(--brand); transform: none; }
+.lg-field:focus-within { border-color: var(--brand); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 18%, transparent); }
+.lg-field:focus-within > svg { color: var(--brand); }
+.lg-eye { margin-right: 8px; height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--ink-2); color: var(--text-2); font-size: 12px; }
+.lg-eye:hover { color: var(--text-1); }
+.lg-ok { margin-right: 14px; color: var(--up); font-size: 15px; animation: lg-fade .25s ease; }
+.lg-caps { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--warning); margin-top: -6px; }
+.lg-row { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; gap: 10px; flex-wrap: wrap; }
+.lg-check { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); cursor: pointer; }
+.lg-check input { position: absolute; opacity: 0; }
+.lg-check i { width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid var(--rule-strong); display: grid; place-items: center; transition: all .15s; }
+.lg-check input:checked + i { background: var(--accent); border-color: var(--accent); }
+.lg-check input:checked + i::after { content: ""; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+.lg-check input:focus-visible + i { outline: 2px solid var(--brand); outline-offset: 2px; }
+.lg-submit { position: relative; overflow: hidden; height: 48px; border: 0; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 15px; font-weight: 650; color: #fff; background: var(--accent); box-shadow: 0 1px 0 rgba(255,255,255,.2) inset, 0 12px 26px -12px color-mix(in srgb, var(--accent) 80%, transparent); transition: transform .15s, box-shadow .2s, background .2s; }
+.lg-submit::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.28) 50%, transparent 70%); transform: translateX(-100%); }
+.lg-submit:hover { background: var(--accent-2); box-shadow: 0 1px 0 rgba(255,255,255,.25) inset, 0 18px 36px -12px color-mix(in srgb, var(--accent) 95%, transparent); }
+.lg-submit:hover::after { animation: lg-sweep .9s ease; }
+.lg-submit:active { transform: translateY(1px) scale(.995); }
+.lg-submit svg { transition: transform .2s; } .lg-submit:hover svg { transform: translateX(3px); }
+@keyframes lg-sweep { to { transform: translateX(100%); } }
+.lg-submit.busy { pointer-events: none; } .lg-submit.busy svg { display: none; }
+.lg-submit.busy::before { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; animation: lg-rot .7s linear infinite; }
+@keyframes lg-rot { to { transform: rotate(360deg); } }
+.lg-submit.done { background: var(--up); pointer-events: none; } .lg-submit.done svg { display: none; }
+.lg-err { font-size: 12.5px; color: var(--critical-fg); text-align: center; margin-top: -4px; }
+.shake { animation: lg-shake .4s ease; }
+@keyframes lg-shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+.lg-strength { display: grid; grid-template-columns: repeat(4, 1fr) auto; gap: 6px; align-items: center; margin-top: -4px; }
+.lg-strength i { height: 4px; border-radius: 2px; background: var(--ink-3); transition: background .3s; }
+.lg-strength span { font-size: 11.5px; color: var(--text-3); min-width: 72px; text-align: right; }
+.lg-strength[data-score="1"] i:nth-child(-n+1) { background: var(--critical); }
+.lg-strength[data-score="2"] i:nth-child(-n+2) { background: var(--warning); }
+.lg-strength[data-score="3"] i:nth-child(-n+3) { background: var(--consensus); }
+.lg-strength[data-score="4"] i:nth-child(-n+4) { background: var(--up); }
+.lg-cta { display: flex; gap: 14px; align-items: center; justify-content: space-between; margin-top: 6px; padding: 14px; border-radius: 14px; background: var(--brand-soft); border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--rule)); }
+.lg-cta b { display: block; font-size: 13.5px; } .lg-cta span { display: block; font-size: 12px; color: var(--text-2); margin-top: 2px; line-height: 1.5; }
+@media (prefers-reduced-motion: reduce) { .lg-card::before { animation: none; } }
 @keyframes drift { from { transform: translateX(-7px); } to { transform: translateX(7px); } }
 @keyframes escape { 0%,42% { transform: translateX(0); stroke: var(--consensus); } 58%,84% { transform: translateX(110px); stroke: var(--quarantine-fg); } 100% { transform: translateX(0); stroke: var(--consensus); } }
 @keyframes flag { 0%,52% { opacity: 0; } 60%,84% { opacity: 1; } 92%,100% { opacity: 0; } }
 .empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 40px 20px; color: var(--text-2); }
+
+/* deep analysis */
+.verdict { display: grid; grid-template-columns: 300px minmax(0, 1fr) 290px; align-items: stretch; }
+.verdict > div { padding: 18px 22px; }
+.vd-gauge { display: flex; flex-direction: column; align-items: center; justify-content: center; border-right: 1px solid var(--rule); background: radial-gradient(240px 140px at 50% 80%, color-mix(in srgb, var(--up) 10%, transparent), transparent 70%); }
+.vd-score { display: flex; flex-direction: column; align-items: center; margin-top: -6px; gap: 2px; text-align: center; }
+.vd-score > span:first-child { font-size: 34px; font-weight: 760; letter-spacing: -.02em; line-height: 1; }
+.vd-score b { font-size: 14px; } .vd-score .faint { font-size: 11.5px; }
+.vd-h { font-size: 12px; color: var(--text-3); letter-spacing: .06em; margin-bottom: 10px; }
+.vd-fac { display: flex; flex-direction: column; justify-content: center; }
+.fac { display: grid; grid-template-columns: 40px minmax(120px, 1fr) 38px minmax(0, 1.3fr); align-items: center; gap: 12px; height: 34px; border-bottom: 1px dashed var(--rule); }
+.fac:last-child { border-bottom: 0; }
+.fac-k { font-size: 13px; font-weight: 600; }
+.fac-bar { position: relative; height: 10px; border-radius: 5px; background: var(--ink-2); }
+.fac-bar::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--rule-strong); }
+.fac-bar i { position: absolute; top: 0; bottom: 0; border-radius: 5px; }
+.fac b { font-size: 13px; text-align: right; } .fac-d { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vd-side { display: flex; flex-direction: column; justify-content: center; gap: 10px; border-left: 1px solid var(--rule); }
+.vd-tile { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--tone) 8%, var(--ink-2)); border: 1px solid color-mix(in srgb, var(--tone) 24%, var(--rule)); }
+.vd-tile .ic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--tone); background: color-mix(in srgb, var(--tone) 18%, transparent); flex: none; }
+.vd-tile span:not(.ic) { display: block; font-size: 11.5px; color: var(--text-3); } .vd-tile b { font-size: 13px; color: var(--tone); }
+.res { display: grid; grid-template-columns: 56px repeat(6, minmax(0, 1fr)) 52px; align-items: center; row-gap: 4px; }
+.res-h { text-align: center; font-size: 11.5px; color: var(--text-3); padding-bottom: 6px; font-weight: 600; }
+.res-k { font-size: 13px; font-weight: 600; height: 46px; display: flex; align-items: center; }
+.res-c { display: grid; place-items: center; height: 46px; font-size: 12.5px; }
+.res-k, .res-c { border-top: 1px dashed var(--rule); }
+.bub { width: var(--s); height: var(--s); border-radius: 50%; background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 70%, white), var(--c) 60%); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 16%, transparent), 0 4px 12px -4px var(--c); }
+.bub.n { width: 14px; height: 14px; background: none; border: 1.5px dashed var(--rule-strong); box-shadow: none; }
+.res-bar { position: relative; width: 10px; height: 40px; border-radius: 3px; background: var(--ink-2); overflow: hidden; display: block; }
+.res-bar i { position: absolute; left: 0; right: 0; max-height: 50%; border-radius: 2px; }
+.ind .ph .tools .legend { font-size: 11.5px; }
+.heat { display: grid; gap: 4px; align-items: center; }
+.heat-k { font-size: 12px; } .heat-k .sym > .faint { display: none; } .heat-h { text-align: center; font-size: 11.5px; color: var(--text-3); font-weight: 600; }
+.heat-c { height: 40px; border-radius: 7px; display: grid; place-items: center; font-size: 12.5px; font-weight: 650; transition: transform .15s; }
+.heat-c:hover { transform: scale(1.06); box-shadow: 0 0 0 2px var(--brand); }
+.mdls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.mdl { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; background: var(--ink-2); border: 1px solid var(--rule); }
+.mdl.champ { border-color: color-mix(in srgb, var(--brand) 45%, var(--rule)); background: color-mix(in srgb, var(--brand) 7%, var(--ink-2)); }
+/* data pipeline */
+.flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; align-items: stretch; }
+.fnode { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 12px; margin: 0 9px; border-radius: 14px; background: var(--ink-2); border: 1px solid var(--rule-2); }
+.fnode:first-child { margin-left: 0; } .fnode:last-child { margin-right: 0; }
+.fnode .ic { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: var(--tone); background: color-mix(in srgb, var(--tone) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 30%, transparent); }
+.fnode-h { display: flex; align-items: center; gap: 9px; font-size: 12.5px; font-weight: 650; }
+.fnode-h .st { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--up); box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 22%, transparent); }
+.fnode .v { font-size: 22px; font-weight: 720; letter-spacing: -.02em; line-height: 1.1; } .fnode .u { font-size: 11px; color: var(--text-3); }
+.fnode.warn { border-color: color-mix(in srgb, var(--warning) 55%, var(--rule-2)); background: color-mix(in srgb, var(--warning) 7%, var(--ink-2)); }
+.fnode.warn .st { background: var(--warning); animation: live 1.6s ease-out infinite; box-shadow: 0 0 0 0 color-mix(in srgb, var(--warning) 60%, transparent); }
+.fnode > svg { width: 100%; height: 26px; display: block; }
+.fnode .ic { flex: none; width: 26px; height: 26px; border-radius: 8px; }
+.fnode .ic svg { width: 14px; height: 14px; }
+.fnode-h { gap: 7px !important; font-size: 12px !important; }
+.fnode-h .st { position: absolute; top: 10px; right: 10px; width: 7px !important; height: 7px !important; }
+.fnode-h { padding-right: 10px; }
+.fnode-h { white-space: nowrap; overflow: hidden; }
+.fnode::after { content: ""; position: absolute; top: 34px; right: -20px; width: 20px; height: 2px; background: repeating-linear-gradient(90deg, var(--consensus) 0 6px, transparent 6px 11px); background-size: 22px 2px; animation: flowdash .8s linear infinite; opacity: .8; }
+.fnode:last-child::after { display: none; }
+.fnode.warn::after { background-image: repeating-linear-gradient(90deg, var(--warning) 0 6px, transparent 6px 11px); animation-duration: 1.6s; }
+@keyframes flowdash { to { background-position: 22px 0; } }
+.lat { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; }
+.lat i { display: block; height: 100%; }
+@media (max-width: 1100px) { .verdict { grid-template-columns: 1fr; } .vd-gauge, .vd-side { border: 0; } .mdls { grid-template-columns: 1fr; } .flow { grid-template-columns: 1fr 1fr; row-gap: 12px; } .fnode::after { display: none; } }
 
 /* review switcher */
 .mock { position: fixed; z-index: 80; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 12px; background: var(--ink-1); box-shadow: var(--pop); font-size: 12px; color: var(--text-2); }
@@ -293,7 +488,6 @@ svg text { font-family: var(--font-sans); }
   .pulse { display: none; }
   .view { padding: 18px max(16px, env(safe-area-inset-right, 0px)) 80px max(16px, env(safe-area-inset-left, 0px)); }
   .top { padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); }
-  .auth { grid-template-columns: minmax(0,1fr); } .auth-show { display: none; }
   .form { grid-template-columns: 1fr; }
   .band-row { grid-template-columns: 1fr; gap: 6px; }
 }
@@ -317,19 +511,34 @@ const fmt = (v, d = 2) => v.toLocaleString('en-US', { minimumFractionDigits: d, 
 const pct = (v, d = 2) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) + '%';
 const arrow = (v) => v >= 0 ? '▲' : '▼';
 
-/* ---------------------------------------------------------------- icons (Phosphor-style strokes) */
-const I = {
-  pulse: '<path d="M3 12h4l2-6 4 12 2-6h6"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', arb: '<path d="M7 7h11l-3-3M17 17H6l3 3"/>',
-  bell: '<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4"/>', spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>', lens: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
-  flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/>', replay: '<path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/>', wallet: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M16 12h2M3 9h18"/>',
-  shield: '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/>', coins: '<circle cx="9" cy="9" r="5"/><path d="M14.5 5.5A5 5 0 1 1 9.5 15"/>', db: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>',
-  graph: '<circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M7 11l10-5M7 13l10 5"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
-  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4 12H2M22 12h-2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>', dock: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
-  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>', warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>', refresh: '<path d="M20 11a8 8 0 0 0-14-5l-2 2M4 13a8 8 0 0 0 14 5l2-2M4 4v4h4M20 20v-4h-4"/>', plus: '<path d="M12 5v14M5 12h14"/>',
-  filter: '<path d="M3 5h18l-7 8v6l-4-2v-4z"/>', down: '<path d="M12 4v12M6 12l6 6 6-6"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', send: '<path d="M4 12 20 4l-6 16-3-7z"/>', lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', play: '<path d="M7 4v16l13-8z"/>', hand: '<path d="M8 13V5a1.5 1.5 0 0 1 3 0v6M11 11V3.5a1.5 1.5 0 0 1 3 0V11M14 11V5a1.5 1.5 0 0 1 3 0v8c0 4-3 8-7 8-3 0-5-2-7-5l-1.5-2.5a1.5 1.5 0 0 1 2.6-1.5L8 15"/>',
-};
-const icon = (name, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name]}</svg>`;
-const mark = (size = 28) => `<svg width="${size}" height="${size}" viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect x=".5" y=".5" width="27" height="27" rx="7" fill="var(--ink-2)" stroke="var(--rule-2)"/><path d="M6.5 14h3M18.5 14h3" stroke="var(--text-3)" stroke-width="1.4" stroke-linecap="round"/><circle cx="14" cy="14" r="7.2" stroke="var(--brand)" stroke-width="1.6"/><circle cx="14" cy="14" r="2.4" fill="var(--brand)"/></svg>`;
+/* ---------------------------------------------------------------- icons (Phosphor regular / duotone, as the app imports them) */
+const I = {"pulse":["<path d=\"M240,128a8,8,0,0,1-8,8H204.94l-37.78,75.58A8,8,0,0,1,160,216h-.4a8,8,0,0,1-7.08-5.14L95.35,60.76,63.28,131.31A8,8,0,0,1,56,136H24a8,8,0,0,1,0-16H50.85L88.72,36.69a8,8,0,0,1,14.76.46l57.51,151,31.85-63.71A8,8,0,0,1,200,120h32A8,8,0,0,1,240,128Z\"/>","<path d=\"M96,40l33.52,88H56Zm104,88H129.52L160,208Z\" opacity=\"0.2\"/><path d=\"M240,128a8,8,0,0,1-8,8H204.94l-37.78,75.58A8,8,0,0,1,160,216h-.4a8,8,0,0,1-7.08-5.14L95.35,60.76,63.28,131.31A8,8,0,0,1,56,136H24a8,8,0,0,1,0-16H50.85L88.72,36.69a8,8,0,0,1,14.76.46l57.51,151,31.85-63.71A8,8,0,0,1,200,120h32A8,8,0,0,1,240,128Z\"/>"],"chart":["<path d=\"M232,208a8,8,0,0,1-8,8H32a8,8,0,0,1-8-8V48a8,8,0,0,1,16,0V156.69l50.34-50.35a8,8,0,0,1,11.32,0L128,132.69,180.69,80H160a8,8,0,0,1,0-16h40a8,8,0,0,1,8,8v40a8,8,0,0,1-16,0V91.31l-58.34,58.35a8,8,0,0,1-11.32,0L96,123.31l-56,56V200H224A8,8,0,0,1,232,208Z\"/>","<path d=\"M224,64V208H32V48H208A16,16,0,0,1,224,64Z\" opacity=\"0.2\"/><path d=\"M232,208a8,8,0,0,1-8,8H32a8,8,0,0,1-8-8V48a8,8,0,0,1,16,0V156.69l50.34-50.35a8,8,0,0,1,11.32,0L128,132.69,180.69,80H160a8,8,0,0,1,0-16h40a8,8,0,0,1,8,8v40a8,8,0,0,1-16,0V91.31l-58.34,58.35a8,8,0,0,1-11.32,0L96,123.31l-56,56V200H224A8,8,0,0,1,232,208Z\"/>"],"arb":["<path d=\"M213.66,181.66l-32,32a8,8,0,0,1-11.32-11.32L188.69,184H48a8,8,0,0,1,0-16H188.69l-18.35-18.34a8,8,0,0,1,11.32-11.32l32,32A8,8,0,0,1,213.66,181.66Zm-139.32-64a8,8,0,0,0,11.32-11.32L67.31,88H208a8,8,0,0,0,0-16H67.31L85.66,53.66A8,8,0,0,0,74.34,42.34l-32,32a8,8,0,0,0,0,11.32Z\"/>","<path d=\"M208,80v96H48V80Z\" opacity=\"0.2\"/><path d=\"M213.66,181.66l-32,32a8,8,0,0,1-11.32-11.32L188.69,184H48a8,8,0,0,1,0-16H188.69l-18.35-18.34a8,8,0,0,1,11.32-11.32l32,32A8,8,0,0,1,213.66,181.66Zm-139.32-64a8,8,0,0,0,11.32-11.32L67.31,88H208a8,8,0,0,0,0-16H67.31L85.66,53.66A8,8,0,0,0,74.34,42.34l-32,32a8,8,0,0,0,0,11.32Z\"/>"],"bell":["<path d=\"M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z\"/>","<path d=\"M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z\"/>"],"spark":["<path d=\"M197.58,129.06,146,110l-19-51.62a15.92,15.92,0,0,0-29.88,0L78,110l-51.62,19a15.92,15.92,0,0,0,0,29.88L78,178l19,51.62a15.92,15.92,0,0,0,29.88,0L146,178l51.62-19a15.92,15.92,0,0,0,0-29.88ZM137,164.22a8,8,0,0,0-4.74,4.74L112,223.85,91.78,169A8,8,0,0,0,87,164.22L32.15,144,87,123.78A8,8,0,0,0,91.78,119L112,64.15,132.22,119a8,8,0,0,0,4.74,4.74L191.85,144ZM144,40a8,8,0,0,1,8-8h16V16a8,8,0,0,1,16,0V32h16a8,8,0,0,1,0,16H184V64a8,8,0,0,1-16,0V48H152A8,8,0,0,1,144,40ZM248,88a8,8,0,0,1-8,8h-8v8a8,8,0,0,1-16,0V96h-8a8,8,0,0,1,0-16h8V72a8,8,0,0,1,16,0v8h8A8,8,0,0,1,248,88Z\"/>","<path d=\"M197.58,129.06,146,110l-19-51.62a15.92,15.92,0,0,0-29.88,0L78,110l-51.62,19a15.92,15.92,0,0,0,0,29.88L78,178l19,51.62a15.92,15.92,0,0,0,29.88,0L146,178l51.62-19a15.92,15.92,0,0,0,0-29.88ZM137,164.22a8,8,0,0,0-4.74,4.74L112,223.85,91.78,169A8,8,0,0,0,87,164.22L32.15,144,87,123.78A8,8,0,0,0,91.78,119L112,64.15,132.22,119a8,8,0,0,0,4.74,4.74L191.85,144ZM144,40a8,8,0,0,1,8-8h16V16a8,8,0,0,1,16,0V32h16a8,8,0,0,1,0,16H184V64a8,8,0,0,1-16,0V48H152A8,8,0,0,1,144,40ZM248,88a8,8,0,0,1-8,8h-8v8a8,8,0,0,1-16,0V96h-8a8,8,0,0,1,0-16h8V72a8,8,0,0,1,16,0v8h8A8,8,0,0,1,248,88Z\"/>"],"lens":["<path d=\"M224,208H203.94A88.05,88.05,0,0,0,144,64.37V32a16,16,0,0,0-16-16H80A16,16,0,0,0,64,32V136a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V80.46A72,72,0,0,1,181.25,208H32a8,8,0,0,0,0,16H224a8,8,0,0,0,0-16Zm-96-72H80V32h48V136ZM72,184a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Z\"/>","<path d=\"M224,208H203.94A88.05,88.05,0,0,0,144,64.37V32a16,16,0,0,0-16-16H80A16,16,0,0,0,64,32V136a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V80.46A72,72,0,0,1,181.25,208H32a8,8,0,0,0,0,16H224a8,8,0,0,0,0-16Zm-96-72H80V32h48V136ZM72,184a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Z\"/>"],"flask":["<path d=\"M221.69,199.77,160,96.92V40h8a8,8,0,0,0,0-16H88a8,8,0,0,0,0,16h8V96.92L34.31,199.77A16,16,0,0,0,48,224H208a16,16,0,0,0,13.72-24.23ZM110.86,103.25A7.93,7.93,0,0,0,112,99.14V40h32V99.14a7.93,7.93,0,0,0,1.14,4.11L183.36,167c-12,2.37-29.07,1.37-51.75-10.11-15.91-8.05-31.05-12.32-45.22-12.81ZM48,208l28.54-47.58c14.25-1.74,30.31,1.85,47.82,10.72,19,9.61,35,12.88,48,12.88a69.89,69.89,0,0,0,19.55-2.7L208,208Z\"/>","<path d=\"M221.69,199.77,160,96.92V40h8a8,8,0,0,0,0-16H88a8,8,0,0,0,0,16h8V96.92L34.31,199.77A16,16,0,0,0,48,224H208a16,16,0,0,0,13.72-24.23ZM110.86,103.25A7.93,7.93,0,0,0,112,99.14V40h32V99.14a7.93,7.93,0,0,0,1.14,4.11L183.36,167c-12,2.37-29.07,1.37-51.75-10.11-15.91-8.05-31.05-12.32-45.22-12.81ZM48,208l28.54-47.58c14.25-1.73,30.31,1.85,47.82,10.72,19,9.61,35,12.88,48,12.88a69.89,69.89,0,0,0,19.55-2.7L208,208Z\"/>"],"replay":["<path d=\"M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z\"/>","<path d=\"M216,128a88,88,0,1,1-88-88A88,88,0,0,1,216,128Z\" opacity=\"0.2\"/><path d=\"M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z\"/>"],"wallet":["<path d=\"M216,64H56a8,8,0,0,1,0-16H192a8,8,0,0,0,0-16H56A24,24,0,0,0,32,56V184a24,24,0,0,0,24,24H216a16,16,0,0,0,16-16V80A16,16,0,0,0,216,64Zm0,128H56a8,8,0,0,1-8-8V78.63A23.84,23.84,0,0,0,56,80H216Zm-48-60a12,12,0,1,1,12,12A12,12,0,0,1,168,132Z\"/>","<path d=\"M216,64H56a8,8,0,0,1,0-16H192a8,8,0,0,0,0-16H56A24,24,0,0,0,32,56V184a24,24,0,0,0,24,24H216a16,16,0,0,0,16-16V80A16,16,0,0,0,216,64Zm0,128H56a8,8,0,0,1-8-8V78.63A23.84,23.84,0,0,0,56,80H216Zm-48-60a12,12,0,1,1,12,12A12,12,0,0,1,168,132Z\"/>"],"shield":["<path d=\"M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z\"/>","<path d=\"M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z\"/>"],"coins":["<path d=\"M184,89.57V84c0-25.08-37.83-44-88-44S8,58.92,8,84v40c0,20.89,26.25,37.49,64,42.46V172c0,25.08,37.83,44,88,44s88-18.92,88-44V132C248,111.3,222.58,94.68,184,89.57ZM232,132c0,13.22-30.79,28-72,28-3.73,0-7.43-.13-11.08-.37C170.49,151.77,184,139,184,124V105.74C213.87,110.19,232,122.27,232,132ZM72,150.25V126.46A183.74,183.74,0,0,0,96,128a183.74,183.74,0,0,0,24-1.54v23.79A163,163,0,0,1,96,152,163,163,0,0,1,72,150.25Zm96-40.32V124c0,8.39-12.41,17.4-32,22.87V123.5C148.91,120.37,159.84,115.71,168,109.93ZM96,56c41.21,0,72,14.78,72,28s-30.79,28-72,28S24,97.22,24,84,54.79,56,96,56ZM24,124V109.93c8.16,5.78,19.09,10.44,32,13.57v23.37C36.41,141.4,24,132.39,24,124Zm64,48v-4.17c2.63.1,5.29.17,8,.17,3.88,0,7.67-.13,11.39-.35A121.92,121.92,0,0,0,120,171.41v23.46C100.41,189.4,88,180.39,88,172Zm48,26.25V174.4a179.48,179.48,0,0,0,24,1.6,183.74,183.74,0,0,0,24-1.54v23.79a165.45,165.45,0,0,1-48,0Zm64-3.38V171.5c12.91-3.13,23.84-7.79,32-13.57V172C232,180.39,219.59,189.4,200,194.87Z\"/>","<path d=\"M184,89.57V84c0-25.08-37.83-44-88-44S8,58.92,8,84v40c0,20.89,26.25,37.49,64,42.46V172c0,25.08,37.83,44,88,44s88-18.92,88-44V132C248,111.3,222.58,94.68,184,89.57ZM232,132c0,13.22-30.79,28-72,28-3.73,0-7.43-.13-11.08-.37C170.49,151.77,184,139,184,124V105.74C213.87,110.19,232,122.27,232,132ZM72,150.25V126.46A183.74,183.74,0,0,0,96,128a183.74,183.74,0,0,0,24-1.54v23.79A163,163,0,0,1,96,152,163,163,0,0,1,72,150.25Zm96-40.32V124c0,8.39-12.41,17.4-32,22.87V123.5C148.91,120.37,159.84,115.71,168,109.93ZM96,56c41.21,0,72,14.78,72,28s-30.79,28-72,28S24,97.22,24,84,54.79,56,96,56ZM24,124V109.93c8.16,5.78,19.09,10.44,32,13.57v23.37C36.41,141.4,24,132.39,24,124Zm64,48v-4.17c2.63.1,5.29.17,8,.17,3.88,0,7.67-.13,11.39-.35A121.92,121.92,0,0,0,120,171.41v23.46C100.41,189.4,88,180.39,88,172Zm48,26.25V174.4a179.48,179.48,0,0,0,24,1.6,183.74,183.74,0,0,0,24-1.54v23.79a165.45,165.45,0,0,1-48,0Zm64-3.38V171.5c12.91-3.13,23.84-7.79,32-13.57V172C232,180.39,219.59,189.4,200,194.87Z\"/>"],"db":["<path d=\"M128,24C74.17,24,32,48.6,32,80v96c0,31.4,42.17,56,96,56s96-24.6,96-56V80C224,48.6,181.83,24,128,24Zm80,104c0,9.62-7.88,19.43-21.61,26.92C170.93,163.35,150.19,168,128,168s-42.93-4.65-58.39-13.08C55.88,147.43,48,137.62,48,128V111.36c17.06,15,46.23,24.64,80,24.64s62.94-9.68,80-24.64ZM69.61,53.08C85.07,44.65,105.81,40,128,40s42.93,4.65,58.39,13.08C200.12,60.57,208,70.38,208,80s-7.88,19.43-21.61,26.92C170.93,115.35,150.19,120,128,120s-42.93-4.65-58.39-13.08C55.88,99.43,48,89.62,48,80S55.88,60.57,69.61,53.08ZM186.39,202.92C170.93,211.35,150.19,216,128,216s-42.93-4.65-58.39-13.08C55.88,195.43,48,185.62,48,176V159.36c17.06,15,46.23,24.64,80,24.64s62.94-9.68,80-24.64V176C208,185.62,200.12,195.43,186.39,202.92Z\"/>","<path d=\"M128,24C74.17,24,32,48.6,32,80v96c0,31.4,42.17,56,96,56s96-24.6,96-56V80C224,48.6,181.83,24,128,24Zm80,104c0,9.62-7.88,19.43-21.61,26.92C170.93,163.35,150.19,168,128,168s-42.93-4.65-58.39-13.08C55.88,147.43,48,137.62,48,128V111.36c17.06,15,46.23,24.64,80,24.64s62.94-9.68,80-24.64ZM69.61,53.08C85.07,44.65,105.81,40,128,40s42.93,4.65,58.39,13.08C200.12,60.57,208,70.38,208,80s-7.88,19.43-21.61,26.92C170.93,115.35,150.19,120,128,120s-42.93-4.65-58.39-13.08C55.88,99.43,48,89.62,48,80S55.88,60.57,69.61,53.08ZM186.39,202.92C170.93,211.35,150.19,216,128,216s-42.93-4.65-58.39-13.08C55.88,195.43,48,185.62,48,176V159.36c17.06,15,46.23,24.64,80,24.64s62.94-9.68,80-24.64V176C208,185.62,200.12,195.43,186.39,202.92Z\"/>"],"graph":["<path d=\"M160,112h48a16,16,0,0,0,16-16V48a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16V64H128a24,24,0,0,0-24,24v32H72v-8A16,16,0,0,0,56,96H24A16,16,0,0,0,8,112v32a16,16,0,0,0,16,16H56a16,16,0,0,0,16-16v-8h32v32a24,24,0,0,0,24,24h16v16a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V160a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16v16H128a8,8,0,0,1-8-8V88a8,8,0,0,1,8-8h16V96A16,16,0,0,0,160,112ZM56,144H24V112H56v32Zm104,16h48v48H160Zm0-112h48V96H160Z\"/>","<path d=\"M160,112h48a16,16,0,0,0,16-16V48a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16V64H128a24,24,0,0,0-24,24v32H72v-8A16,16,0,0,0,56,96H24A16,16,0,0,0,8,112v32a16,16,0,0,0,16,16H56a16,16,0,0,0,16-16v-8h32v32a24,24,0,0,0,24,24h16v16a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V160a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16v16H128a8,8,0,0,1-8-8V88a8,8,0,0,1,8-8h16V96A16,16,0,0,0,160,112ZM56,144H24V112H56v32Zm104,16h48v48H160Zm0-112h48V96H160Z\"/>"],"gear":["<path d=\"M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm109.94-52.79a8,8,0,0,0-3.89-5.4l-29.83-17-.12-33.62a8,8,0,0,0-2.83-6.08,111.91,111.91,0,0,0-36.72-20.67,8,8,0,0,0-6.46.59L128,41.85,97.88,25a8,8,0,0,0-6.47-.6A112.1,112.1,0,0,0,54.73,45.15a8,8,0,0,0-2.83,6.07l-.15,33.65-29.83,17a8,8,0,0,0-3.89,5.4,106.47,106.47,0,0,0,0,41.56,8,8,0,0,0,3.89,5.4l29.83,17,.12,33.62a8,8,0,0,0,2.83,6.08,111.91,111.91,0,0,0,36.72,20.67,8,8,0,0,0,6.46-.59L128,214.15,158.12,231a7.91,7.91,0,0,0,3.9,1,8.09,8.09,0,0,0,2.57-.42,112.1,112.1,0,0,0,36.68-20.73,8,8,0,0,0,2.83-6.07l.15-33.65,29.83-17a8,8,0,0,0,3.89-5.4A106.47,106.47,0,0,0,237.94,107.21Zm-15,34.91-28.57,16.25a8,8,0,0,0-3,3c-.58,1-1.19,2.06-1.81,3.06a7.94,7.94,0,0,0-1.22,4.21l-.15,32.25a95.89,95.89,0,0,1-25.37,14.3L134,199.13a8,8,0,0,0-3.91-1h-.19c-1.21,0-2.43,0-3.64,0a8.08,8.08,0,0,0-4.1,1l-28.84,16.1A96,96,0,0,1,67.88,201l-.11-32.2a8,8,0,0,0-1.22-4.22c-.62-1-1.23-2-1.8-3.06a8.09,8.09,0,0,0-3-3.06l-28.6-16.29a90.49,90.49,0,0,1,0-28.26L61.67,97.63a8,8,0,0,0,3-3c.58-1,1.19-2.06,1.81-3.06a7.94,7.94,0,0,0,1.22-4.21l.15-32.25a95.89,95.89,0,0,1,25.37-14.3L122,56.87a8,8,0,0,0,4.1,1c1.21,0,2.43,0,3.64,0a8.08,8.08,0,0,0,4.1-1l28.84-16.1A96,96,0,0,1,188.12,55l.11,32.2a8,8,0,0,0,1.22,4.22c.62,1,1.23,2,1.8,3.06a8.09,8.09,0,0,0,3,3.06l28.6,16.29A90.49,90.49,0,0,1,222.9,142.12Z\"/>","<path d=\"M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm109.94-52.79a8,8,0,0,0-3.89-5.4l-29.83-17-.12-33.62a8,8,0,0,0-2.83-6.08,111.91,111.91,0,0,0-36.72-20.67,8,8,0,0,0-6.46.59L128,41.85,97.88,25a8,8,0,0,0-6.47-.6A111.92,111.92,0,0,0,54.73,45.15a8,8,0,0,0-2.83,6.07l-.15,33.65-29.83,17a8,8,0,0,0-3.89,5.4,106.47,106.47,0,0,0,0,41.56,8,8,0,0,0,3.89,5.4l29.83,17,.12,33.63a8,8,0,0,0,2.83,6.08,111.91,111.91,0,0,0,36.72,20.67,8,8,0,0,0,6.46-.59L128,214.15,158.12,231a7.91,7.91,0,0,0,3.9,1,8.09,8.09,0,0,0,2.57-.42,112.1,112.1,0,0,0,36.68-20.73,8,8,0,0,0,2.83-6.07l.15-33.65,29.83-17a8,8,0,0,0,3.89-5.4A106.47,106.47,0,0,0,237.94,107.21Zm-15,34.91-28.57,16.25a8,8,0,0,0-3,3c-.58,1-1.19,2.06-1.81,3.06a7.94,7.94,0,0,0-1.22,4.21l-.15,32.25a95.89,95.89,0,0,1-25.37,14.3L134,199.13a8,8,0,0,0-3.91-1h-.19c-1.21,0-2.43,0-3.64,0a8.1,8.1,0,0,0-4.1,1l-28.84,16.1A96,96,0,0,1,67.88,201l-.11-32.2a8,8,0,0,0-1.22-4.22c-.62-1-1.23-2-1.8-3.06a8.09,8.09,0,0,0-3-3.06l-28.6-16.29a90.49,90.49,0,0,1,0-28.26L61.67,97.63a8,8,0,0,0,3-3c.58-1,1.19-2.06,1.81-3.06a7.94,7.94,0,0,0,1.22-4.21l.15-32.25a95.89,95.89,0,0,1,25.37-14.3L122,56.87a8,8,0,0,0,4.1,1c1.21,0,2.43,0,3.64,0a8,8,0,0,0,4.1-1l28.84-16.1A96,96,0,0,1,188.12,55l.11,32.2a8,8,0,0,0,1.22,4.22c.62,1,1.23,2,1.8,3.06a8.09,8.09,0,0,0,3,3.06l28.6,16.29A90.49,90.49,0,0,1,222.9,142.12Z\"/>"],"search":["<path d=\"M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z\"/>","<path d=\"M192,112a80,80,0,1,1-80-80A80,80,0,0,1,192,112Z\" opacity=\"0.2\"/><path d=\"M229.66,218.34,179.6,168.28a88.21,88.21,0,1,0-11.32,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z\"/>"],"sun":["<path d=\"M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z\"/>","<path d=\"M184,128a56,56,0,1,1-56-56A56,56,0,0,1,184,128Z\" opacity=\"0.2\"/><path d=\"M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z\"/>"],"dock":["<path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z\"/>","<path d=\"M88,48V208H40a8,8,0,0,1-8-8V56a8,8,0,0,1,8-8Z\" opacity=\"0.2\"/><path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z\"/>"],"info":["<path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z\"/>","<path d=\"M224,128a96,96,0,1,1-96-96A96,96,0,0,1,224,128Z\" opacity=\"0.2\"/><path d=\"M144,176a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176Zm88-48A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128ZM124,96a12,12,0,1,0-12-12A12,12,0,0,0,124,96Z\"/>"],"warn":["<path d=\"M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z\"/>","<path d=\"M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z\"/>"],"refresh":["<path d=\"M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z\"/>","<path d=\"M216,128a88,88,0,1,1-88-88A88,88,0,0,1,216,128Z\" opacity=\"0.2\"/><path d=\"M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z\"/>"],"plus":["<path d=\"M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z\"/>","<path d=\"M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z\"/>"],"filter":["<path d=\"M200,136a8,8,0,0,1-8,8H64a8,8,0,0,1,0-16H192A8,8,0,0,1,200,136Zm32-56H24a8,8,0,0,0,0,16H232a8,8,0,0,0,0-16Zm-80,96H104a8,8,0,0,0,0,16h48a8,8,0,0,0,0-16Z\"/>","<path d=\"M200,136a8,8,0,0,1-8,8H64a8,8,0,0,1,0-16H192A8,8,0,0,1,200,136Zm32-56H24a8,8,0,0,0,0,16H232a8,8,0,0,0,0-16Zm-80,96H104a8,8,0,0,0,0,16h48a8,8,0,0,0,0-16Z\"/>"],"down":["<path d=\"M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z\"/>","<path d=\"M200,144l-72,72L56,144Z\" opacity=\"0.2\"/><path d=\"M207.39,140.94A8,8,0,0,0,200,136H136V40a8,8,0,0,0-16,0v96H56a8,8,0,0,0-5.66,13.66l72,72a8,8,0,0,0,11.32,0l72-72A8,8,0,0,0,207.39,140.94ZM128,204.69,75.31,152H180.69Z\"/>"],"x":["<path d=\"M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z\"/>","<path d=\"M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z\"/>"],"send":["<path d=\"M231.87,114l-168-95.89A16,16,0,0,0,40.92,37.34L71.55,128,40.92,218.67A16,16,0,0,0,56,240a16.15,16.15,0,0,0,7.93-2.1l167.92-96.05a16,16,0,0,0,.05-27.89ZM56,224a.56.56,0,0,0,0-.12L85.74,136H144a8,8,0,0,0,0-16H85.74L56.06,32.16A.46.46,0,0,0,56,32l168,95.83Z\"/>","<path d=\"M231.87,114l-168-95.89A16,16,0,0,0,40.92,37.34L71.55,128,40.92,218.67A16,16,0,0,0,56,240a16.15,16.15,0,0,0,7.93-2.1l167.92-96.05a16,16,0,0,0,.05-27.89ZM56,224a.56.56,0,0,0,0-.12L85.74,136H144a8,8,0,0,0,0-16H85.74L56.06,32.16A.46.46,0,0,0,56,32l168,95.83Z\"/>"],"lock":["<path d=\"M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z\"/>","<path d=\"M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z\"/>"],"play":["<path d=\"M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z\"/>","<path d=\"M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z\"/>"],"hand":["<path d=\"M188,88a27.75,27.75,0,0,0-12,2.71V60a28,28,0,0,0-41.36-24.6A28,28,0,0,0,80,44v6.71A27.75,27.75,0,0,0,68,48,28,28,0,0,0,40,76v76a88,88,0,0,0,176,0V116A28,28,0,0,0,188,88Zm12,64a72,72,0,0,1-144,0V76a12,12,0,0,1,24,0v44a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V60a12,12,0,0,1,24,0v68.67A48.08,48.08,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,8-8V116a12,12,0,0,1,24,0Z\"/>","<path d=\"M188,88a27.75,27.75,0,0,0-12,2.71V60a28,28,0,0,0-41.36-24.6A28,28,0,0,0,80,44v6.71A27.75,27.75,0,0,0,68,48,28,28,0,0,0,40,76v76a88,88,0,0,0,176,0V116A28,28,0,0,0,188,88Zm12,64a72,72,0,0,1-144,0V76a12,12,0,0,1,24,0v44a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V60a12,12,0,0,1,24,0v68.67A48.08,48.08,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,8-8V116a12,12,0,0,1,24,0Z\"/>"],"updown":["<path d=\"M181.66,170.34a8,8,0,0,1,0,11.32l-48,48a8,8,0,0,1-11.32,0l-48-48a8,8,0,0,1,11.32-11.32L128,212.69l42.34-42.35A8,8,0,0,1,181.66,170.34Zm-96-84.68L128,43.31l42.34,42.35a8,8,0,0,0,11.32-11.32l-48-48a8,8,0,0,0-11.32,0l-48,48A8,8,0,0,0,85.66,85.66Z\"/>","<path d=\"M80,176h96l-48,48ZM128,32,80,80h96Z\" opacity=\"0.2\"/><path d=\"M176,168H80a8,8,0,0,0-5.66,13.66l48,48a8,8,0,0,0,11.32,0l48-48A8,8,0,0,0,176,168Zm-48,44.69L99.31,184h57.38ZM80,88h96a8,8,0,0,0,5.66-13.66l-48-48a8,8,0,0,0-11.32,0l-48,48A8,8,0,0,0,80,88Zm48-44.69L156.69,72H99.31Z\"/>"]};
+const icon = (name, size = 18, weight = 'regular') => `<svg viewBox="0 0 256 256" width="${size}" height="${size}" fill="currentColor" aria-hidden="true">${I[name][weight === 'duotone' ? 1 : 0]}</svg>`;
+/* Brand mark: a crypto block (isometric hexagon in three lit faces) whose six sources converge on one
+   calibrated reading (ring and diamond). One spoke is dimmed: the source that was isolated. */
+function mark(size = 28) {
+  const c = 32, R = 28.5, rc = 5.2, id = `cg${size}`;
+  const V = [...Array(6)].map((_, i) => { const a = Math.PI / 180 * (60 * i - 90); return [c + R * Math.cos(a), c + R * Math.sin(a)]; });
+  const f = (n) => n.toFixed(2);
+  const toward = ([x, y], [tx, ty], d) => { const L = Math.hypot(tx - x, ty - y); return [x + (tx - x) / L * d, y + (ty - y) / L * d]; };
+  const hex = V.map((v, i) => { const a = toward(v, V[(i + 5) % 6], rc), b = toward(v, V[(i + 1) % 6], rc); return `${i ? 'L' : 'M'}${f(a[0])} ${f(a[1])}Q${f(v[0])} ${f(v[1])} ${f(b[0])} ${f(b[1])}`; }).join('') + 'Z';
+  const face = (a, b, d) => `M${f(V[a][0])} ${f(V[a][1])}L${f(V[b][0])} ${f(V[b][1])}L${c} ${c}L${f(V[d][0])} ${f(V[d][1])}Z`;
+  const small = size <= 22;
+  const spokes = small ? '' : V.map(([x, y], i) => `<line x1="${f(c + (x - c) * .79)}" y1="${f(c + (y - c) * .79)}" x2="${f(c + (x - c) * .44)}" y2="${f(c + (y - c) * .44)}" stroke="#fff" stroke-opacity="${i === 2 ? .3 : .92}" stroke-width="2.7" stroke-linecap="round"/>`).join('');
+  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" aria-hidden="true"><defs>
+<clipPath id="${id}k"><path d="${hex}"/></clipPath>
+<linearGradient id="${id}t" x1="12" y1="4" x2="50" y2="30" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7FAEFF"/><stop offset="1" stop-color="#3D80FF"/></linearGradient>
+<linearGradient id="${id}l" x1="4" y1="30" x2="32" y2="62" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2F6BFF"/><stop offset="1" stop-color="#1C46C9"/></linearGradient>
+<linearGradient id="${id}r" x1="60" y1="30" x2="32" y2="62" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#22E3CF"/><stop offset="1" stop-color="#0B9A9B"/></linearGradient>
+<linearGradient id="${id}s" x1="32" y1="3" x2="32" y2="30" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<radialGradient id="${id}g" cx="32" cy="32" r="14" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".75"/><stop offset=".5" stop-color="#C9F6FF" stop-opacity=".25"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<g clip-path="url(#${id}k)"><path d="${face(0, 1, 5)}" fill="url(#${id}t)"/><path d="M${f(V[5][0])} ${f(V[5][1])}L${f(V[4][0])} ${f(V[4][1])}L${f(V[3][0])} ${f(V[3][1])}L${c} ${c}Z" fill="url(#${id}l)"/><path d="M${f(V[1][0])} ${f(V[1][1])}L${f(V[2][0])} ${f(V[2][1])}L${f(V[3][0])} ${f(V[3][1])}L${c} ${c}Z" fill="url(#${id}r)"/><path d="M${f(V[5][0])} ${f(V[5][1])}L${f(V[0][0])} ${f(V[0][1])}L${f(V[1][0])} ${f(V[1][1])}L${c} ${c}Z" fill="url(#${id}s)"/></g>
+<path d="${hex}" stroke="#fff" stroke-opacity=".3" stroke-width="1"/>
+${spokes}
+<circle cx="32" cy="32" r="14" fill="url(#${id}g)"/>
+${small ? '' : '<circle cx="32" cy="32" r="7.6" stroke="#fff" stroke-width="1.8" stroke-opacity=".95"/>'}
+<path d="M32 ${small ? 25.5 : 27.8}l${small ? 6.5 : 4.2} ${small ? 6.5 : 4.2}-${small ? 6.5 : 4.2} ${small ? 6.5 : 4.2}-${small ? 6.5 : 4.2}-${small ? 6.5 : 4.2}z" fill="#fff"/></svg>`;
+}
 
 /* ---------------------------------------------------------------- chart helpers (all to scale, theme tokens) */
 function spark(vals, { w = 120, h = 32, color = 'var(--brand)', fill = true } = {}) {
@@ -375,11 +584,11 @@ function candles({ n = 72, w = 780, h = 330, seed = 7, start = 66800, signals = 
   const pv = [{ v: min + (max - min) * .82, l: 'R1 经典 Pivot' }, { v: min + (max - min) * .5, l: 'P' }, { v: min + (max - min) * .16, l: 'S1' }];
   pv.forEach((q) => { s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(q.v)}" y2="${y(q.v)}" stroke="var(--info)" stroke-opacity=".55" stroke-dasharray="6 5"/><text x="${pad.l + 4}" y="${y(q.v) - 5}" font-size="10" fill="var(--text-3)">${q.l}</text>`; });
   data.forEach((d, i) => {
-    const cx = pad.l + i * cw + cw / 2; const up = d.c >= d.o; const col = up ? 'var(--up)' : 'var(--down)';
+    const cx = pad.l + i * cw + cw / 2; const up = d.c >= d.o; const col = up ? 'var(--candle-up)' : 'var(--candle-down)';
     s += `<line x1="${cx}" x2="${cx}" y1="${y(d.hi)}" y2="${y(d.lo)}" stroke="${col}"/><rect x="${cx - cw * .32}" y="${y(Math.max(d.o, d.c))}" width="${cw * .64}" height="${Math.max(1, Math.abs(y(d.o) - y(d.c)))}" fill="${col}" ${up ? '' : ''}/>`;
-    const vh = d.v / 130 * 36; s += `<rect x="${cx - cw * .32}" y="${h - 22 - vh}" width="${cw * .64}" height="${vh}" fill="${col}" fill-opacity=".35"/>`;
+    const vh = d.v / 130 * 36; s += `<rect x="${cx - cw * .32}" y="${h - 22 - vh}" width="${cw * .64}" height="${vh}" fill="${col}" fill-opacity=".45"/>`;
   });
-  signals.forEach((sg) => { const d = data[sg.i]; const cx = pad.l + sg.i * cw + cw / 2; const buy = sg.t === 'B'; const yy = buy ? y(d.lo) + 14 : y(d.hi) - 14; s += `<g><circle cx="${cx}" cy="${yy}" r="8" fill="${buy ? 'var(--up)' : 'var(--down)'}"/><text x="${cx}" y="${yy + 3.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--ink-0)">${sg.t}</text></g>`; });
+  signals.forEach((sg) => { const d = data[sg.i]; const cx = pad.l + sg.i * cw + cw / 2; const buy = sg.t === 'B'; const yy = buy ? y(d.lo) + 14 : y(d.hi) - 14; s += `<g><circle cx="${cx}" cy="${yy}" r="8" fill="${buy ? 'var(--candle-up)' : 'var(--candle-down)'}"/><text x="${cx}" y="${yy + 3.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--ink-0)">${sg.t}</text></g>`; });
   const last = data[n - 1]; s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(last.c)}" y2="${y(last.c)}" stroke="var(--brand)" stroke-dasharray="2 3"/><rect x="${w - pad.r + 2}" y="${y(last.c) - 9}" width="60" height="18" rx="4" fill="var(--brand)"/><text x="${w - pad.r + 32}" y="${y(last.c) + 4}" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--on-brand)">${fmt(last.c, 1)}</text>`;
   s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${h - pad.b + 18}" y2="${h - pad.b + 18}" stroke="var(--rule)"/>`;
   ['10:00', '11:00', '12:00', '13:00', '14:00', '15:00'].forEach((t, i) => { s += `<text x="${pad.l + (i + .5) * (w - pad.l - pad.r) / 6}" y="${h - 4}" text-anchor="middle" font-size="10.5" fill="var(--text-3)">${t}</text>`; });
@@ -412,6 +621,47 @@ function band({ w = 520, h = 74, tol = 8, sources, unit = 'bps', ref = '融合�
   return s + '</svg>';
 }
 
+/* fused price with the cross-source envelope: the overview's key chart */
+function fusedChart({ values, w = 1200, h = 360, seed = 31, labels = [], spikeAt = 58, alertAt = 66, cursor = 82 }) {
+  const r = rng(seed); const n = values.length; const pad = { l: 64, r: 18, t: 18, b: 92 };
+  // Source spread in bps: calm, then a widening while one source drifts and is quarantined.
+  const spread = values.map((_, i) => 3 + r() * 2.2 + (Math.abs(i - spikeAt) < 6 ? 30 * (1 - Math.abs(i - spikeAt) / 6) : 0));
+  // To scale: the envelope is the real spread, so a calm market draws a hairline and a split one a wedge.
+  const hi = values.map((v, i) => v * (1 + spread[i] / 2 / 1e4)), lo = values.map((v, i) => v * (1 - spread[i] / 2 / 1e4));
+  const vol = values.map((_, i) => 30 + r() * 60 + (Math.abs(i - alertAt) < 4 ? 90 : 0));
+  let min = Math.min(...lo), max = Math.max(...hi); const sp = (max - min) * .06; min -= sp; max += sp;
+  const ch = h - pad.t - pad.b; const x = (i) => pad.l + i / (n - 1) * (w - pad.l - pad.r); const y = (v) => pad.t + (1 - (v - min) / (max - min)) * ch;
+  const path = (arr) => arr.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('');
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="BTC-USDT 融合价走势与源间离散度">`;
+  s += `<defs><linearGradient id="fz-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--brand)" stop-opacity=".26"/><stop offset="1" stop-color="var(--brand)" stop-opacity="0"/></linearGradient></defs>`;
+  for (let k = 0; k <= 4; k++) { const v = min + (max - min) * k / 4; s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid-line)"/><text x="${pad.l - 10}" y="${y(v) + 4}" text-anchor="end" font-size="10.5" fill="var(--text-3)">${fmt(v, 0)}</text>`; }
+  // Quarantine window.
+  s += `<rect x="${x(spikeAt - 5)}" y="${pad.t}" width="${x(spikeAt + 5) - x(spikeAt - 5)}" height="${ch}" fill="var(--quarantine)" fill-opacity=".08"/><text x="${x(spikeAt - 5) + 6}" y="${pad.t + 13}" font-size="10.5" fill="var(--quarantine-fg)">Bitget 隔离 12:19–12:56</text>`;
+  s += `<path d="${path(values)}L${x(n - 1)} ${pad.t + ch}L${x(0)} ${pad.t + ch}Z" fill="url(#fz-area)"/>`;
+  s += `<path d="${path(hi)}${lo.map((_, i) => 'L' + x(n - 1 - i).toFixed(1) + ' ' + y(lo[n - 1 - i]).toFixed(1)).join('')}Z" fill="var(--consensus)" fill-opacity=".16"/>`;
+  s += `<path d="${path(hi)}" fill="none" stroke="var(--consensus)" stroke-opacity=".55" stroke-width="1"/><path d="${path(lo)}" fill="none" stroke="var(--consensus)" stroke-opacity=".55" stroke-width="1"/>`;
+  s += `<path d="${path(values)}" fill="none" stroke="var(--brand)" stroke-width="2.2"/>`;
+  // Alert marker.
+  s += `<line x1="${x(alertAt)}" x2="${x(alertAt)}" y1="${pad.t}" y2="${pad.t + ch}" stroke="var(--critical-fg)" stroke-dasharray="2 3"/><circle cx="${x(alertAt)}" cy="${y(values[alertAt])}" r="5" fill="var(--critical)" stroke="var(--ink-1)" stroke-width="2"/><rect x="${x(alertAt) + 8}" y="${y(values[alertAt]) + 10}" width="96" height="20" rx="5" fill="var(--ink-3)" stroke="var(--critical)" stroke-opacity=".5"/><text x="${x(alertAt) + 56}" y="${y(values[alertAt]) + 24}" text-anchor="middle" font-size="10.5" fill="var(--critical-fg)">严重 · 价格暴跌</text>`;
+  // Spread strip under the price.
+  const sTop = pad.t + ch + 14, sH = 26, sMax = 36; const sy = (b) => sTop + sH - b / sMax * sH;
+  const spreadPath = spread.map((b, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + sy(b).toFixed(1)).join('');
+  s += `<text x="${pad.l - 10}" y="${sTop + 16}" text-anchor="end" font-size="10" fill="var(--text-3)">离散 bps</text>`;
+  s += `<path d="${spreadPath}L${x(n - 1)} ${sTop + sH}L${x(0)} ${sTop + sH}Z" fill="var(--consensus)" fill-opacity=".22"/><path d="${spreadPath}" fill="none" stroke="var(--consensus)" stroke-width="1.3"/>`;
+  // Volume.
+  const vTop = sTop + sH + 8, vH = 22, bw = (w - pad.l - pad.r) / n;
+  s += `<text x="${pad.l - 10}" y="${vTop + 15}" text-anchor="end" font-size="10" fill="var(--text-3)">成交量</text>`;
+  vol.forEach((v, i) => { const bh = v / 180 * vH; const up = i === 0 || values[i] >= values[i - 1]; s += `<rect x="${x(i) - bw * .32}" y="${vTop + vH - bh}" width="${bw * .64}" height="${bh}" fill="${up ? 'var(--candle-up)' : 'var(--candle-down)'}" fill-opacity=".5"/>`; });
+  labels.forEach((lb, i) => { if (lb) s += `<text x="${x(i)}" y="${h - 4}" text-anchor="middle" font-size="10.5" fill="var(--text-3)">${lb}</text>`; });
+  // Crosshair readout.
+  const cx = x(cursor), cy = y(values[cursor]);
+  s += `<line x1="${cx}" x2="${cx}" y1="${pad.t}" y2="${vTop + vH}" stroke="var(--text-3)" stroke-opacity=".6"/><circle cx="${cx}" cy="${cy}" r="4.5" fill="var(--brand)" stroke="var(--ink-1)" stroke-width="2"/>`;
+  const bx = cx - 188, by = pad.t + 22;
+  s += `<g><rect x="${bx}" y="${by}" width="176" height="92" rx="8" fill="var(--ink-2)" stroke="var(--rule-2)"/>`;
+  [['时间', '14:07', 'var(--text-2)'], ['融合价', fmt(values[cursor], 2), 'var(--text-1)'], ['源区间', `${fmt(lo[cursor], 1)} – ${fmt(hi[cursor], 1)}`, 'var(--text-2)'], ['离散度', `${spread[cursor].toFixed(1)} bps · 采纳 5/6`, 'var(--consensus)']].forEach(([k, v, c], j) => { s += `<text x="${bx + 12}" y="${by + 22 + j * 19}" font-size="11" fill="var(--text-3)">${k}</text><text x="${bx + 164}" y="${by + 22 + j * 19}" text-anchor="end" font-size="11.5" font-weight="${j === 1 ? 650 : 500}" fill="${c}">${v}</text>`; });
+  return s + '</g></svg>';
+}
+
 function ring(value, { size = 92, color = 'var(--consensus)', label = '' } = {}) {
   const r = size / 2 - 7, c = 2 * Math.PI * r;
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${label} ${value}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--ink-3)" stroke-width="7"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${c * value / 100} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="50%" y="52%" text-anchor="middle" font-size="${size / 4.2}" font-weight="650" fill="var(--text-1)" dominant-baseline="middle">${value}</text></svg>`;
@@ -422,16 +672,18 @@ function bars(vals, { w = 360, h = 120, color = 'var(--brand)', labels = [], sig
   const zero = signed ? pad.t + (h - pad.t - pad.b) / 2 : h - pad.b; const scale = signed ? (h - pad.t - pad.b) / 2 : h - pad.t - pad.b;
   let s = `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img">`;
   s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${zero}" y2="${zero}" stroke="var(--rule-2)"/>`;
-  vals.forEach((v, i) => { const bh = Math.abs(v) / max * scale; const col = signed ? (v >= 0 ? 'var(--up)' : 'var(--down)') : color; s += `<rect x="${pad.l + i * bw + bw * .18}" y="${v >= 0 ? zero - bh : zero}" width="${bw * .64}" height="${Math.max(1, bh)}" rx="2" fill="${col}" fill-opacity="${signed ? .85 : .8}"/>`; if (labels[i]) s += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 5}" text-anchor="middle" font-size="10" fill="var(--text-3)">${labels[i]}</text>`; });
+  vals.forEach((v, i) => { const bh = Math.abs(v) / max * scale; const col = signed ? (v >= 0 ? 'var(--candle-up)' : 'var(--candle-down)') : color; s += `<rect x="${pad.l + i * bw + bw * .18}" y="${v >= 0 ? zero - bh : zero}" width="${bw * .64}" height="${Math.max(1, bh)}" rx="2" fill="${col}" fill-opacity="${signed ? .85 : .8}"/>`; if (labels[i]) s += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 5}" text-anchor="middle" font-size="10" fill="var(--text-3)">${labels[i]}</text>`; });
   return s + '</svg>';
 }
 
 const stamp = (t, src, cls = '') => `<span class="stamp ${cls}"><i></i>${t}${src ? ' · ' + src : ''}</span>`;
 const panel = (cls, head, body, flush = false) => `<section class="panel ${cls}">${head}<div class="pb ${flush ? 'flush' : ''}">${body}</div></section>`;
 const head = (title, q = '', tools = '') => `<header class="ph"><h2>${title}</h2>${q ? `<span class="q">${q}</span>` : ''}<div class="tools">${tools}</div></header>`;
-const pageHead = (title, q, tools = '') => `<div class="page-head"><div><h1>${title}</h1><p>${q}</p></div><div class="head-tools">${tools}</div></div>`;
+const pageHead = (title, q, tools = '') => `<div class="page-head"><h1>${title}</h1><div class="head-tools">${tools}</div></div>`;
 const seg = (items, on = 0) => `<div class="seg" role="group">${items.map((t, i) => `<button type="button" class="${i === on ? 'on' : ''}">${t}</button>`).join('')}</div>`;
-const coin = (s) => { const b = s.split('-')[0]; return `<span class="sym"><span class="coin ${b.toLowerCase()}">${b[0]}</span>${b}<span class="faint" style="font-weight:400">/${s.split('-')[1] || 'USDT'}</span></span>`; };
+/* Official coin marks, from the CC0 cryptocurrency-icons set (Solana updated to its current mark). */
+const COIN_LOGO = {"BTC": "<svg viewBox=\"0 0 32 32\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" aria-hidden=\"true\"><g fill=\"none\" fill-rule=\"evenodd\"><circle cx=\"16\" cy=\"16\" r=\"16\" fill=\"#F7931A\"/><path fill=\"#FFF\" fill-rule=\"nonzero\" d=\"M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z\"/></g></svg>", "ETH": "<svg viewBox=\"0 0 32 32\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" aria-hidden=\"true\"><g fill=\"none\" fill-rule=\"evenodd\"><circle cx=\"16\" cy=\"16\" r=\"16\" fill=\"#627EEA\"/><g fill=\"#FFF\" fill-rule=\"nonzero\"><path fill-opacity=\".602\" d=\"M16.498 4v8.87l7.497 3.35z\"/><path d=\"M16.498 4L9 16.22l7.498-3.35z\"/><path fill-opacity=\".602\" d=\"M16.498 21.968v6.027L24 17.616z\"/><path d=\"M16.498 27.995v-6.028L9 17.616z\"/><path fill-opacity=\".2\" d=\"M16.498 20.573l7.497-4.353-7.497-3.348z\"/><path fill-opacity=\".602\" d=\"M9 16.22l7.498 4.353v-7.701z\"/></g></g></svg>", "BNB": "<svg viewBox=\"0 0 32 32\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" aria-hidden=\"true\"><g fill=\"none\"><circle cx=\"16\" cy=\"16\" r=\"16\" fill=\"#F3BA2F\"/><path fill=\"#FFF\" d=\"M12.116 14.404L16 10.52l3.886 3.886 2.26-2.26L16 6l-6.144 6.144 2.26 2.26zM6 16l2.26-2.26L10.52 16l-2.26 2.26L6 16zm6.116 1.596L16 21.48l3.886-3.886 2.26 2.259L16 26l-6.144-6.144-.003-.003 2.263-2.257zM21.48 16l2.26-2.26L26 16l-2.26 2.26L21.48 16zm-3.188-.002h.002V16L16 18.294l-2.291-2.29-.004-.004.004-.003.401-.402.195-.195L16 13.706l2.293 2.293z\"/></g></svg>", "XRP": "<svg viewBox=\"0 0 32 32\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" aria-hidden=\"true\"><g fill=\"none\"><circle cx=\"16\" cy=\"16\" r=\"16\" fill=\"#23292F\"/><path d=\"M23.07 8h2.89l-6.015 5.957a5.621 5.621 0 01-7.89 0L6.035 8H8.93l4.57 4.523a3.556 3.556 0 004.996 0L23.07 8zM8.895 24.563H6l6.055-5.993a5.621 5.621 0 017.89 0L26 24.562h-2.895L18.5 20a3.556 3.556 0 00-4.996 0l-4.61 4.563z\" fill=\"#FFF\"/></g></svg>", "DOGE": "<svg viewBox=\"0 0 32 32\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" aria-hidden=\"true\"><g fill=\"none\" fill-rule=\"evenodd\"><circle cx=\"16\" cy=\"16\" r=\"16\" fill=\"#C3A634\"/><path fill=\"#FFF\" d=\"M13.248 14.61h4.314v2.286h-4.314v4.818h2.721c1.077 0 1.958-.145 2.644-.437.686-.291 1.224-.694 1.615-1.21a4.4 4.4 0 00.796-1.815 11.4 11.4 0 00.21-2.252 11.4 11.4 0 00-.21-2.252 4.396 4.396 0 00-.796-1.815c-.391-.516-.93-.919-1.615-1.21-.686-.292-1.567-.437-2.644-.437h-2.721v4.325zm-2.766 2.286H9v-2.285h1.482V8h6.549c1.21 0 2.257.21 3.142.627.885.419 1.607.99 2.168 1.715.56.724.977 1.572 1.25 2.543.273.971.409 2.01.409 3.115a11.47 11.47 0 01-.41 3.115c-.272.97-.689 1.819-1.25 2.543-.56.725-1.282 1.296-2.167 1.715-.885.418-1.933.627-3.142.627h-6.549v-7.104z\"/></g></svg>", "ADA": "<svg viewBox=\"0 0 32 32\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" aria-hidden=\"true\"><defs><filter x=\"-7.5%\" y=\"-6%\" width=\"115.5%\" height=\"117.2%\" filterUnits=\"objectBoundingBox\" id=\"ada-a\"><feOffset dy=\".5\" in=\"SourceAlpha\" result=\"shadowOffsetOuter1\"/><feGaussianBlur stdDeviation=\".5\" in=\"shadowOffsetOuter1\" result=\"shadowBlurOuter1\"/><feColorMatrix values=\"0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.204257246 0\" in=\"shadowBlurOuter1\"/></filter><path d=\"M15.725 6.06c.479-.247 1.064.324.81.795-.149.384-.71.486-.996.193-.303-.28-.204-.836.186-.989zm-5.155.546c.291-.118.66.144.63.457.03.338-.39.588-.687.427-.393-.15-.348-.778.057-.884zm10.558.893c-.455-.054-.527-.758-.09-.9.34-.162.652.143.702.46-.072.27-.302.518-.612.44zm-9.385 1.265c.487-.303 1.181.148 1.106.705-.025.561-.783.887-1.211.507-.414-.298-.351-.982.105-1.212zm7.43.322c.217-.55 1.097-.568 1.344-.032.245.417-.056.934-.491 1.076-.577.106-1.124-.508-.853-1.044zm-4.069 1.013c-.005-.474.433-.826.89-.859.304.06.634.187.764.488.243.416.027.987-.41 1.178-.2.11-.438.069-.656.056-.333-.16-.614-.477-.588-.863zm-7.666.69c.445-.27 1.045.22.876.696-.092.411-.654.578-.975.316-.343-.246-.289-.837.1-1.013zm16.462-.002c.377-.288 1 .043.954.511.026.427-.513.75-.887.53-.412-.183-.455-.807-.067-1.04zm-6.64.851c.622-.22 1.362.043 1.716.59.468.667.22 1.683-.507 2.066-.752.453-1.851.07-2.13-.758-.315-.74.145-1.666.92-1.898zm-3.653.073c.69-.32 1.619-.052 1.952.642.392.676.089 1.617-.612 1.966-.702.393-1.693.095-2.032-.63-.381-.702-.043-1.655.692-1.978zM9.95 12.94c.053-.437.472-.722.895-.752a.98.98 0 01.87.857c-.03.45-.383.888-.867.886-.533.045-1-.477-.898-.991zm10.802-.656c.547-.313 1.306.142 1.282.76.037.655-.803 1.116-1.347.732-.566-.32-.522-1.22.065-1.492zm-8.63 2.307c.638-.173 1.37.123 1.683.701.343.582.203 1.39-.33 1.818-.685.626-1.946.374-2.31-.48-.419-.783.09-1.833.956-2.04zm6.927-.003c.621-.175 1.351.06 1.685.617.442.637.231 1.588-.426 1.998-.69.477-1.756.227-2.136-.519-.46-.771.003-1.861.877-2.096zm-11.04.726c.552-.205 1.164.394.94.933-.136.49-.839.672-1.202.31-.425-.34-.268-1.095.262-1.243zm14.969.782a.836.836 0 01.788-.874c.378.06.746.36.716.765.035.535-.62.898-1.084.647-.217-.109-.328-.328-.42-.538zM5.294 15.58c.332-.143.743.14.667.503-.018.411-.635.57-.861.226-.2-.239-.08-.606.194-.73zm20.949-.009c.234-.163.61-.046.702.223.157.294-.131.696-.467.647-.472.042-.624-.665-.235-.87zm-12.317 1.973c.874-.223 1.814.494 1.82 1.38.056.895-.87 1.688-1.764 1.482-.692-.11-1.235-.766-1.212-1.453-.002-.658.502-1.27 1.156-1.409zm3.462-.001c.887-.244 1.855.486 1.841 1.392.047.878-.85 1.645-1.726 1.47-.825-.104-1.433-.995-1.203-1.783.116-.524.562-.95 1.088-1.08zm-6.676.545c.614-.103 1.19.57.941 1.144-.182.612-1.086.777-1.486.278-.468-.48-.118-1.356.545-1.422zm10.154.027c.548-.226 1.22.24 1.178.825.022.643-.808 1.087-1.343.711-.607-.337-.496-1.33.165-1.536zm2.838 2.8c-.214-.393.175-.914.62-.841.22-.004.375.167.516.311.029.233.078.511-.119.69-.267.333-.872.238-1.017-.16zm-16.268-.732c.415-.271 1.012.134.918.61-.05.423-.59.664-.945.424-.382-.217-.368-.836.027-1.034zm8.193.883c.543-.235 1.235.23 1.183.818.04.65-.815 1.1-1.346.71-.59-.335-.491-1.321.163-1.528zm-3.794.871c.462-.239 1.082.174 1.04.684.014.418-.4.774-.82.712-.347-.007-.573-.314-.685-.605.006-.317.139-.67.465-.79zm7.686.008c.476-.29 1.152.126 1.107.67.012.57-.752.934-1.195.56-.428-.293-.376-.997.088-1.23zm1.337 3.25c-.212-.314.037-.693.38-.765.277.055.57.26.511.574-.04.427-.674.557-.891.192zm-10.611-.273c.084-.25.288-.497.587-.432.435.03.564.676.183.875-.342.227-.74-.084-.77-.443zm5.12.287c.083-.37.568-.549.888-.353.212.09.274.322.328.52a8.822 8.822 0 00-.08.31c-.131.152-.3.305-.518.3-.405.047-.771-.404-.619-.777z\" id=\"ada-b\"/></defs><g fill=\"none\"><circle cx=\"16\" cy=\"16\" r=\"16\" fill=\"#0D1E30\"/><use fill=\"#000\" filter=\"url(#ada-a)\" xlink:href=\"#ada-b\"/><use fill=\"#FFF\" xlink:href=\"#ada-b\"/></g></svg>", "AVAX": "<svg viewBox=\"0 0 32 32\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" aria-hidden=\"true\"><g fill=\"none\" fill-rule=\"evenodd\"><circle fill=\"#E84142\" fill-rule=\"nonzero\" cx=\"16\" cy=\"16\" r=\"16\"/><path d=\"M11.518 22.75H8.49c-.636 0-.95 0-1.142-.123A.77.77 0 017 22.025c-.012-.226.145-.503.46-1.055l7.472-13.193c.318-.56.48-.84.682-.944a.77.77 0 01.698 0c.203.104.364.384.682.944l1.536 2.686.008.014c.343.6.517.906.593 1.226a2.26 2.26 0 010 1.066c-.076.323-.249.63-.597 1.24l-3.926 6.95-.01.017c-.346.606-.52.913-.764 1.145a2.284 2.284 0 01-.93.54c-.319.089-.675.089-1.387.089zm7.643 0h4.336c.64 0 .962 0 1.154-.126a.768.768 0 00.348-.607c.011-.219-.142-.484-.443-1.005l-.032-.054-2.172-3.722-.025-.042c-.305-.517-.46-.778-.657-.879a.762.762 0 00-.693 0c-.2.104-.36.377-.678.925l-2.165 3.722-.007.013c-.317.548-.476.821-.464 1.046a.777.777 0 00.348.606c.188.123.51.123 1.15.123z\" fill=\"#FFF\"/></g></svg>", "SOL": "<svg viewBox=\"0 0 32 32\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" aria-hidden=\"true\"><g fill=\"none\"><defs><linearGradient id=\"sol-g\" x1=\"7\" y1=\"24\" x2=\"25\" y2=\"8\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#9945FF\"/><stop offset=\".55\" stop-color=\"#5497D5\"/><stop offset=\"1\" stop-color=\"#14F195\"/></linearGradient></defs><circle fill=\"#000\" cx=\"16\" cy=\"16\" r=\"16\"/><path d=\"M9.925 19.687a.59.59 0 01.415-.17h14.366a.29.29 0 01.207.497l-2.838 2.815a.59.59 0 01-.415.171H7.294a.291.291 0 01-.207-.498l2.838-2.815zm0-10.517A.59.59 0 0110.34 9h14.366c.261 0 .392.314.207.498l-2.838 2.815a.59.59 0 01-.415.17H7.294a.291.291 0 01-.207-.497L9.925 9.17zm12.15 5.225a.59.59 0 00-.415-.17H7.294a.291.291 0 00-.207.498l2.838 2.815c.11.109.26.17.415.17h14.366a.291.291 0 00.207-.498l-2.838-2.815z\" fill=\"url(#sol-g)\"/></g></svg>"};
+const coin = (s) => { const b = s.split('-')[0]; return `<span class="sym"><span class="coin">${COIN_LOGO[b] || b[0]}</span>${b}<span class="faint" style="font-weight:400">/${s.split('-')[1] || 'USDT'}</span></span>`; };
 
 /* ---------------------------------------------------------------- navigation */
 const NAV = [
@@ -441,18 +693,18 @@ const NAV = [
   { g: '数据与运行', items: [['dq', '质量隔离台', 'shield', 2, true], ['symbols', '交易对管理', 'coins'], ['storage', '存储治理', 'db'], ['lineage', '数据血缘', 'graph']] },
 ];
 const TITLES = { dashboard: '运行总览', market: '行情中心', arbitrage: '套利监控', alerts: '预警管理', copilot: '智能研判', analysis: '深度分析', strategies: '策略配置', backtest: '策略回测', paper: '模拟盘', dq: '质量隔离台', symbols: '交易对管理', storage: '存储治理', lineage: '数据血缘', settings: '设置', forbidden: '无权访问' };
-const EXTRA = [['login', '登录'], ['login-expired', '登录 · 会话已在其他标签页变更'], ['register', '注册'], ['notfound', '404 页面不存在'], ['forbidden', '无权访问（工作台内）'], ['palette', '命令面板（覆盖层）'], ['dock', '证据坞（预警页 + 研判）']];
+const EXTRA = [['brand', '品牌标识'], ['login', '登录'], ['login-expired', '登录 · 会话已在其他标签页变更'], ['register', '注册'], ['notfound', '404 页面不存在'], ['forbidden', '无权访问（工作台内）'], ['palette', '命令面板（覆盖层）'], ['dock', '证据坞（预警页 + 研判）']];
 
 function shell(page, content, { dock = '' } = {}) {
-  const nav = NAV.map((grp) => `<div class="nav-group"><span>${grp.g}</span>${grp.items.map(([id, t, ic, n, hot]) => `<a href="#${id}" data-go="${id}" class="${page === id ? 'on' : ''}" ${page === id ? 'aria-current="page"' : ''}>${icon(ic)}${t}${n ? `<span class="count ${hot ? 'hot' : ''}">${n}</span>` : ''}</a>`).join('')}</div>`).join('');
+  const nav = NAV.map((grp) => `<div class="nav-group" role="group" aria-label="${grp.g}">${grp.items.map(([id, t, ic, n, hot]) => `<a href="#${id}" data-go="${id}" class="${page === id ? 'on' : ''}" ${page === id ? 'aria-current="page"' : ''}>${icon(ic, 20, page === id ? 'duotone' : 'regular')}<span>${t}</span>${n ? `<span class="count ${hot ? 'hot' : ''}">${n}</span>` : ''}</a>`).join('')}</div>`).join('');
   const btc = walk(40, 66900, .004, 3), eth = walk(40, 3480, .005, 9);
   return `<div class="app ${dock ? 'with-dock' : ''}">
   <aside class="side" aria-label="主导航">
-    <div class="brand">${mark()}<div><b>CryptoGuard</b><small>多源行情风控终端</small></div></div>
+    <div class="brand">${mark(30)}<b>Crypto<span class="wm">Guard</span></b></div>
     <nav class="nav">${nav}</nav>
     <div class="side-foot">
-      <div class="nav" style="padding:0"><a href="#settings" data-go="settings" class="${page === 'settings' ? 'on' : ''}">${icon('gear')}设置</a></div>
-      <div class="me"><span class="avatar">值</span><div><b>值守分析员</b><small>analyst · 运维</small></div></div>
+      <button type="button" class="me" aria-label="账户：值守分析员，打开账户菜单"><span class="avatar">值</span><span class="me-id"><b>值守分析员</b><small>analyst · 运维</small></span></button>
+      <a href="#settings" data-go="settings" class="gear ${page === 'settings' ? 'on' : ''}" aria-label="设置" title="设置" ${page === 'settings' ? 'aria-current="page"' : ''}>${icon('gear', 20, page === 'settings' ? 'duotone' : 'regular')}</a>
     </div>
   </aside>
   <div class="main">
@@ -492,7 +744,7 @@ function dashboard() {
   return pageHead('运行总览', '现在系统和行情可信吗？有没有需要我先处理的事？', `${stamp('3 秒前更新', '10 源')}<button class="btn" type="button">${icon('refresh', 15)}刷新本页 <kbd>R</kbd></button>`) + `
   <div class="grid">
     <section class="panel primary c8">
-      ${head('融合行情与源一致性', '融合价取各源加权中位数，偏离超出容差的源被隔离', seg(['BTC', 'ETH', 'SOL']))}
+      ${head('融合行情与源一致性', '融合价可信吗？', seg(['BTC', 'ETH', 'SOL']))}
       <div class="pb" style="gap:18px">
         <div style="display:flex;align-items:flex-end;gap:28px;flex-wrap:wrap">
           <div><div class="dim" style="font-size:12px;margin-bottom:6px">BTC-USDT · 融合价</div><div class="readout num">67,412.50<span class="unit">USDT</span></div></div>
@@ -502,10 +754,16 @@ function dashboard() {
             <div><div class="faint" style="font-size:11.5px">最大偏离</div><div class="num" style="font-weight:600;color:var(--quarantine-fg)">11.06 bps</div></div>
             <div><div class="faint" style="font-size:11.5px">最早源时间</div><div class="num" style="font-weight:600">0.8 s 前</div></div>
           </div>
-          <div style="margin-left:auto">${stamp('实时推送', '6 源')}</div>
+          <div style="margin-left:auto;display:flex;align-items:center;gap:12px">${stamp('实时推送', '6 源')}${seg(['1 时', '6 时', '24 时', '7 日'], 1)}</div>
         </div>
-        ${band({ w: 760, h: 92, tol: 8, sources: SOURCES.map(([n, , d]) => ({ n, v: d })) })}
-        <div class="tbl-wrap" style="margin:0 -18px -16px"><table><thead><tr><th>数据源</th><th class="r">报价</th><th class="r">偏离 bps</th><th class="r">事件延迟</th><th class="r">权重</th><th>融合状态</th></tr></thead><tbody>${srcRows}</tbody></table></div>
+        <div>
+          ${fusedChart({ values: btcLine, labels, w: 820, h: 340 })}
+          <div class="legend" style="margin-top:6px;padding-left:64px"><span><i style="background:var(--brand)"></i>融合价</span><span><i style="background:var(--consensus);height:8px;opacity:.5"></i>源报价区间（按实际比例）</span><span><i style="background:var(--quarantine)"></i>隔离窗口</span><span><i style="background:var(--critical)"></i>预警</span><span class="faint">区间平均离散 4.1 bps · 峰值 34.8 bps（12:37）</span></div>
+        </div>
+        <div style="border-top:1px solid var(--rule);margin:0 -18px;padding:12px 18px 0">
+          <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:2px"><span style="font-size:12.5px;font-weight:600">此刻各源偏离</span><span class="faint" style="font-size:11.5px">相对融合价，bps · 明细见下方「数据源明细」</span></div>
+          ${band({ w: 820, h: 84, tol: 8, sources: SOURCES.map(([n, , d]) => ({ n, v: d })) })}
+        </div>
       </div>
     </section>
     <section class="panel c4">
@@ -515,16 +773,15 @@ function dashboard() {
       </div>
       <div class="rows">${alerts}</div>
     </section>
-    <section class="panel c7">
+    <section class="panel c8">
       ${head('数据管道', '每段同一口径：速率或积压，带新鲜度', stamp('5 秒前'))}
       <div class="pb">
-        <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px">
-          ${pipe.map(([n, v, u, st, sub], i) => `<div style="position:relative;padding:12px;border-radius:10px;border:1px solid ${st === 'warn' ? 'color-mix(in srgb,var(--warning) 45%,var(--rule))' : 'var(--rule)'};background:var(--ink-2)"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:12px;font-weight:560">${n}</span><span class="stamp ${st === 'warn' ? 'stale' : ''}"><i></i></span></div><div class="num wide" style="font-size:20px;font-weight:620;margin-top:8px">${v}</div><div class="faint" style="font-size:11px">${u}</div><div class="faint" style="font-size:11px;margin-top:8px;border-top:1px dashed var(--rule-2);padding-top:6px">${sub}</div>${i < 4 ? '<span style="position:absolute;right:-8px;top:50%;width:8px;height:1px;background:var(--rule-strong)"></span>' : ''}</div>`).join('')}
-        </div>
+        <div class="flow">${pipe.map(([n, v, u, st, sub], i) => `<div class="fnode ${st === 'warn' ? 'warn' : ''}" style="--tone:${['var(--brand)', 'var(--consensus)', 'var(--warning)', 'var(--up)', 'var(--critical-fg)'][i]}"><div class="fnode-h"><span class="ic">${icon(['pulse', 'arb', 'spark', 'db', 'bell'][i], 16)}</span>${n}<span class="st"></span></div><div><div class="v num">${v}</div><div class="u">${u}</div></div>${spark(walk(24, 100, i === 2 ? .09 : .03, 40 + i, i === 2 ? -.004 : 0), { w: 150, h: 26, color: st === 'warn' ? 'var(--warning)' : 'var(--consensus)' })}<div class="u" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub}</div></div>`).join('')}</div>
+        <div style="display:flex;flex-direction:column;gap:7px"><div style="display:flex;justify-content:space-between;font-size:12px"><span class="dim">端到端延迟 <b class="num" style="color:var(--text-1)">1.24 s</b></span><span class="legend">${[['var(--brand)', '采集 0.18'], ['var(--consensus)', '排队 0.40'], ['var(--warning)', '计算 0.52'], ['var(--up)', '写入 0.14']].map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('')}</span></div><div class="lat">${[[0.18, 'var(--brand)'], [0.4, 'var(--consensus)'], [0.52, 'var(--warning)'], [0.14, 'var(--up)']].map(([v, c]) => `<i style="flex:${v};background:${c}"></i>`).join('')}</div></div>
         <div class="notice warn">${icon('warn')}<div><b>Flink 作业 dq-score-job 重启中</b>：自 13:58 起第 2 次重启，质量评分延迟约 40 秒；采集与写入不受影响。</div></div>
       </div>
     </section>
-    <section class="panel c5">
+    <section class="panel c4">
       ${head('数据质量', '最近 1 小时', stamp('12 秒前'))}
       <div class="pb" style="flex-direction:row;align-items:center;gap:22px;flex-wrap:wrap">
         ${ring(94, { color: 'var(--consensus)', label: '质量评分' })}
@@ -535,19 +792,21 @@ function dashboard() {
       </div>
     </section>
     <section class="panel c12">
-      ${head('价格走势', 'BTC-USDT · 融合价', `${seg(['1 分', '5 分', '1 时', '1 日'], 1)}`)}
-      <div class="pb">${lineChart({ series: [{ values: btcLine, color: 'var(--brand)' }], w: 1200, h: 240, labels, yFmt: (v) => fmt(v, 0), marks: [{ i: 62, label: '预警', color: 'var(--critical-fg)' }] })}</div>
+      ${head('数据源明细', '各源此刻的报价、偏离、延迟、权重与融合状态', stamp('实时推送', '6 源'))}
+      <div class="pb flush">
+        <div class="tbl-wrap" ><table><thead><tr><th>数据源</th><th class="r">报价</th><th class="r">偏离 bps</th><th class="r">事件延迟</th><th class="r">权重</th><th>融合状态</th></tr></thead><tbody>${srcRows}</tbody></table></div>
+      </div>
     </section>
   </div>`;
 }
 
 function market() {
   const list = [['BTC-USDT', 67412.5, .82, 3], ['ETH-USDT', 3486.72, -.41, 9], ['SOL-USDT', 172.38, 2.64, 13], ['BNB-USDT', 594.1, .21, 17], ['XRP-USDT', .5321, -1.32, 23], ['DOGE-USDT', .1612, 4.9, 29], ['ADA-USDT', .4518, -.66, 31], ['AVAX-USDT', 36.82, 1.08, 37]];
-  const rows = list.map(([s, p, c, seed], i) => `<div class="row" style="padding:10px 14px;${i === 0 ? 'background:var(--brand-soft);box-shadow:inset 3px 0 var(--brand)' : ''}"><div style="flex:1;min-width:0">${coin(s)}<div class="faint num" style="font-size:11px;margin-top:2px">成交额 ${fmt(1.2e9 / (i + 1) / 1e6, 0)}M</div></div>${spark(walk(30, 100, .02, seed, c / 1500), { w: 64, h: 26, color: c >= 0 ? 'var(--up)' : 'var(--down)' })}<div style="text-align:right;min-width:86px"><div class="num" style="font-weight:600">${p < 1 ? p.toFixed(4) : fmt(p, 2)}</div><div class="num ${c >= 0 ? 'up' : 'down'}" style="font-size:12px">${arrow(c)} ${pct(c)}</div></div></div>`).join('');
+  const rows = list.map(([s, p, c, seed], i) => `<div class="row watch" style="padding:10px 14px;${i === 0 ? 'background:var(--brand-soft);box-shadow:inset 3px 0 var(--brand)' : ''}"><div style="flex:1;min-width:0">${coin(s)}<div class="faint num" style="font-size:11px;margin-top:2px">成交额 ${fmt(1.2e9 / (i + 1) / 1e6, 0)}M</div></div><span style="flex:none;display:flex">${spark(walk(30, 100, .02, seed, c / 1500), { w: 64, h: 26, color: c >= 0 ? 'var(--up)' : 'var(--down)' })}</span><div style="text-align:right;min-width:86px"><div class="num" style="font-weight:600">${p < 1 ? p.toFixed(4) : fmt(p, 2)}</div><div class="num ${c >= 0 ? 'up' : 'down'}" style="font-size:12px">${arrow(c)} ${pct(c)}</div></div></div>`).join('');
   const comp = [['Binance', '在线 · 42 ms', 67418.2, 1.0, 20, .85], ['OKX', '在线 · 58 ms', 67409.8, 1.0, 20, -.39], ['Bybit', '在线 · 65 ms', 67420.1, .8, 16, 1.14], ['Coinbase', '在线 · 110 ms', 67401.0, .8, 16, -1.7], ['Kraken', '在线 · 240 ms', 67455.6, .5, 10, 6.43], ['Bitget', '有报价 · 未采纳', 67486.9, 0, 0, 11.06]];
   return pageHead('行情中心', '这个交易对此刻的价格可信吗？各源分歧在哪里？', `<span class="select">BTC/USDT</span>${stamp('实时', '6 源')}`) + `
   <div class="grid">
-    <section class="panel c3" style="align-self:start">${head('自选', '8 个', `<button class="btn sm ghost" type="button">${icon('plus', 14)}添加</button>`)}<div style="padding:10px 14px;border-bottom:1px solid var(--rule)"><div class="input">${icon('search', 15)}<span class="faint">搜索交易对</span></div></div><div class="rows">${rows}</div></section>
+    <section class="panel c3" style="align-self:start">${head('自选', '8 个 · USDT 计价', `<button class="btn sm ghost" type="button">${icon('plus', 14)}添加</button>`)}<div style="padding:10px 14px;border-bottom:1px solid var(--rule)"><div class="input">${icon('search', 15)}<span class="faint">搜索交易对</span></div></div><div class="rows">${rows}</div></section>
     <div class="c9" style="display:flex;flex-direction:column;gap:16px;min-width:0">
       <section class="panel primary">
         ${head('BTC-USDT', '融合价 · 加权中位数', `${seg(['1m', '5m', '15m', '1h', '1d'], 2)}<span class="chip">信号 · 6</span><span class="chip">经典 Pivot</span>`)}
@@ -580,16 +839,53 @@ function market() {
 }
 
 function arbitrage() {
-  const opps = [['BTC-USDT', 'OKX', 'Binance', 18.6, 9.8, 4.2], ['ETH-USDT', 'Bybit', 'Coinbase', 22.4, 11.2, 7.1], ['SOL-USDT', 'Binance', 'Kraken', 31.0, 14.5, 12.8], ['XRP-USDT', 'OKX', 'Bitget', 12.2, 10.6, 3.0], ['DOGE-USDT', 'Bybit', 'OKX', 9.4, 10.1, 1.6], ['BNB-USDT', 'Binance', 'OKX', 7.2, 9.0, 0.8]];
-  const rows = opps.map(([s, lo, hi, gross, cost, dur]) => { const net = gross - cost; const max = 32; return `<tr><td>${coin(s)}</td><td class="dim">${lo} → ${hi}</td><td style="min-width:240px"><svg width="220" height="18" viewBox="0 0 220 18" aria-label="毛价差 ${gross} 减成本 ${cost} 等于净价差 ${net.toFixed(1)} bps"><rect x="0" y="5" width="${gross / max * 220}" height="8" rx="2" fill="var(--ink-3)"/><rect x="0" y="5" width="${cost / max * 220}" height="8" rx="2" fill="var(--rule-strong)" fill-opacity=".55"/>${net > 0 ? `<rect x="${cost / max * 220}" y="5" width="${net / max * 220}" height="8" rx="2" fill="var(--up)"/>` : ''}<line x1="${cost / max * 220}" x2="${cost / max * 220}" y1="1" y2="17" stroke="var(--text-2)" stroke-width="1.4"/></svg></td><td class="r num">${gross.toFixed(1)}</td><td class="r num faint">−${cost.toFixed(1)}</td><td class="r num ${net > 0 ? 'up' : 'down'}" style="font-weight:620">${net > 0 ? '+' : '−'}${Math.abs(net).toFixed(1)}</td><td class="r num faint">${dur.toFixed(1)} s</td><td>${net > 0 ? '<span class="chip ok">可执行</span>' : '<span class="chip">成本吞没</span>'}</td></tr>`; }).join('');
-  return pageHead('套利监控', '哪些价差在扣除成本后仍然是真机会？', `${seg(['全部', '仅净价差 > 0'], 1)}<span class="chip ok"><i></i>实时订阅 /topic/arbitrage</span>`) + `
-  <div class="kpis">${[['当前机会', '4', '净价差 > 0 · 共 6 对'], ['净价差中位数', '8.8<small>bps</small>', '已扣手续费 + 滑点 + 资金费'], ['成本口径', '真实分解', '2 对使用 0.25% 估算'], ['独立作业', '有近期数据', '主链预警 · 有近期数据']].map(([k, v, s]) => `<div class="kpi"><div class="k">${k}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`).join('')}</div>
-  <section class="panel primary">${head('机会列表', '毛价差 − 成本 = 净价差（bps）', `<span class="legend"><span><i style="background:var(--ink-3);height:8px"></i>毛价差</span><span><i style="background:var(--rule-strong);height:8px"></i>成本</span><span><i style="background:var(--up);height:8px"></i>净价差</span></span>`)}<div class="tbl-wrap"><table><thead><tr><th>交易对</th><th>低价所 → 高价所</th><th>成本瀑布</th><th class="r">毛价差</th><th class="r">成本</th><th class="r">净价差</th><th class="r">持续</th><th>判断</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+  const EX = { Binance: '#F0B90B', OKX: 'var(--text-1)', Bybit: '#F7A600', Coinbase: '#0052FF', Kraken: '#7B61FF', Bitget: '#00F0FF' };
+  const exch = (n) => `<span class="exch" style="--c:${EX[n]}"><i></i>${n}</span>`;
+  const route = (r) => { const [a, b] = r.split(' → '); return `<span style="display:inline-flex;align-items:center;gap:7px">${exch(a)}<span class="faint">→</span>${exch(b)}</span>`; };
+  const opp = [
+    ['SOL-USDT', 'OKX → Binance', 0.61, 0.19, false, 0.86, '42 秒', 'main', '168.21', '169.24', '16:30:12'],
+    ['DOGE-USDT', 'Bybit → OKX', 0.58, 0.25, true, 0.71, '18 秒', 'indep', '0.1428', '0.1436', '16:28:40'],
+    ['AVAX-USDT', 'Binance → Bybit', 0.47, 0.21, false, 0.79, '1 分 06 秒', 'main', '27.88', '28.01', '16:22:03'],
+    ['XRP-USDT', 'OKX → Bybit', 0.33, 0.21, false, 0.64, '25 秒', 'indep', '0.5809', '0.5828', '16:19:55'],
+    ['BTC-USDT', 'Binance → OKX', 0.28, 0.18, false, 0.92, '12 秒', 'main', '67,262.0', '67,450.3', '16:11:27'],
+    ['ADA-USDT', 'Bybit → Binance', 0.31, 0.25, true, 0.58, '9 秒', 'indep', '0.3679', '0.3690', '16:07:44'],
+  ];
+  // Net (green) then cost (red) on one scale; an estimated cost is hatched.
+  const waterfall = (g, c, est, k) => { const W = 112, sc = W / 0.65, net = g - c; return `<svg width="${W}" height="14" viewBox="0 0 ${W} 14" role="img" aria-label="毛价差 ${g.toFixed(2)}% = 净价差 ${net.toFixed(2)}% + 成本 ${c.toFixed(2)}%${est ? '（估算）' : ''}"><defs><pattern id="hatch${k}" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="color-mix(in srgb, var(--critical) 22%, transparent)"/><line x1="0" y1="0" x2="0" y2="4" stroke="var(--critical-fg)" stroke-width="1.6"/></pattern></defs><rect x="0" y="3" width="${W}" height="8" rx="4" fill="var(--ink-3)"/><rect x="0" y="3" width="${net * sc}" height="8" rx="4" fill="var(--up)"/><rect x="${net * sc - 2}" y="3" width="${c * sc + 2}" height="8" rx="0" fill="${est ? `url(#hatch${k})` : 'var(--critical)'}" fill-opacity="${est ? 1 : .85}"/><rect x="${g * sc - 3}" y="3" width="3" height="8" rx="1.5" fill="${est ? `url(#hatch${k})` : 'var(--critical)'}"/></svg>`; };
+  const rows = opp.map(([sy, r, g, c, est, conf, dur, src, lo, hi, t], k) => { const net = g - c; const strong = net >= 0.15; const confC = conf >= .8 ? 'var(--consensus)' : conf >= .65 ? 'var(--brand)' : 'var(--warning)';
+    return `<tr${k === 0 ? ' class="sel"' : ''}><td>${coin(sy)}</td><td>${src === 'main' ? '<span class="chip ok">主链预警</span>' : '<span class="chip warn">独立作业</span>'}</td><td>${route(r)}</td><td>${waterfall(g, c, est, k)}</td><td class="r num dim">${g.toFixed(2)}%</td><td class="r num dim">${est ? '<span class="chip" style="height:18px;margin-right:6px">估算</span>' : ''}${c.toFixed(2)}%</td><td class="r num" style="font-weight:700;font-size:13.5px;color:${strong ? 'var(--up)' : 'var(--warning)'}">${net.toFixed(2)}%</td><td class="r"><span class="meter"><span><i style="width:${conf * 100}%;background:${confC}"></i></span><b class="num" style="font-weight:600;min-width:30px;text-align:right">${Math.round(conf * 100)}%</b></span></td><td class="r num dim">${dur}</td><td class="r num">${lo} <span class="faint">→</span> ${hi}</td><td class="r num faint">${t.slice(0, 5)}</td></tr>`; }).join('');
+  const rawNet = walk(48, 0.2, 0.25, 9); const lo = Math.min(...rawNet), hi = Math.max(...rawNet);
+  const netLine = rawNet.map((v) => 0.08 + (v - lo) / (hi - lo) * 0.53);
+  const peakAt = netLine.indexOf(Math.max(...netLine));
+  const kpi = (ic, tone, k, v, sub) => `<div class="kpi" style="--tone:${tone}"><div class="k"><span class="ic">${icon(ic, 15)}</span>${k}</div><div class="v num">${v}</div><div class="s">${sub}</div></div>`;
+  return pageHead('套利监控', '哪些价差在扣除成本后仍然是真机会？', `${stamp('实时 · 最近事件 8 秒前')}<button class="btn" type="button">${icon('refresh', 15)}刷新</button><button class="btn primary" type="button">${icon('spark', 15)}研判</button>`) + `
+  <div class="kpis five">
+    ${kpi('arb', 'var(--brand)', '24 小时唯一机会', '128', '较昨日 <span class="up">+14</span>')}
+    ${kpi('chart', 'var(--up)', '平均净价差', '<span class="up">0.21%</span>', '已扣除手续费与滑点')}
+    ${kpi('pulse', 'var(--consensus)', '最大净价差', '0.42%', `${coin('SOL-USDT').replace('class="sym"', 'class="sym" style="font-size:12px"')} · 16:30`)}
+    ${kpi('coins', 'var(--warning)', '活跃交易对', '17', '其中 5 个超过 0.30%')}
+    <div class="kpi" style="--tone:var(--consensus)"><div class="k"><span class="ic">${icon('shield', 15)}</span>来源健康</div><div style="display:flex;flex-direction:column;gap:6px;margin-top:2px"><span class="chip ok"><i></i>主链预警 · 有数据</span><span class="chip ok"><i></i>独立作业 · 有数据</span></div></div>
+  </div>
+  <section class="panel primary">
+    <header class="ph"><h2>机会</h2><span class="q">毛价差 − 成本 = 净价差；斜纹成本表示该来源没有真实成本分解，按 0.25% 估算</span>
+      <div class="tools"><span class="select">全部交易对</span><span class="select">全部交易所</span>${seg(['6 小时', '24 小时', '72 小时', '7 天'], 1)}<span class="input" style="width:118px;height:34px"><span class="num">0.10</span><span class="sfx">% 起</span></span></div></header>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--rule)">
+      <span class="faint" style="font-size:12px;margin-right:4px">活跃路线</span>
+      <span class="chip pick">${route('OKX → Binance')}<span class="faint">·</span>均 <b>0.24%</b> · 峰 <b class="up">0.61%</b></span>
+      <span class="chip pick">${route('Bybit → OKX')}<span class="faint">·</span>均 <b>0.19%</b></span>
+      <span class="chip pick">${route('Binance → Bybit')}<span class="faint">·</span>均 <b>0.17%</b></span>
+      <span class="chip pick on">净价差 ≥ 0.10% <span style="opacity:.7">✕</span></span>
+      <span class="legend" style="margin-left:auto"><span><i style="background:var(--up);height:8px"></i>净价差</span><span><i style="background:var(--critical);height:8px"></i>成本</span><span><i style="background:repeating-linear-gradient(45deg,var(--critical-fg) 0 2px,transparent 2px 4px);height:8px"></i>估算成本</span></span>
+    </div>
+    <div class="tbl-wrap"><table class="nopair"><thead><tr><th>交易对 <span style="font-weight:400">· USDT</span></th><th>来源</th><th>路线</th><th>成本瀑布</th><th class="r">毛价差</th><th class="r">成本</th><th class="r">净价差</th><th class="r">置信度</th><th class="r">持续</th><th class="r">低价 → 高价</th><th class="r">检测</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <footer class="pfoot">${icon('info', 14)}主链来源的 net_spread_pct 已是净值，不再重复扣费；新事件实时插入，汇总统计统一按净价差口径。</footer>
+  </section>
   <div class="grid">
-    <section class="panel c7">${head('价差容差带', '以成本线为容差：越过成本线才是机会')}<div class="pb">${band({ w: 640, h: 92, tol: 10, unit: 'bps', sources: [{ n: 'BTC', v: 4.6 }, { n: 'ETH', v: 11.2 }, { n: 'SOL', v: 16.5 }, { n: 'XRP', v: 1.6 }, { n: 'DOGE', v: -.7 }, { n: 'BNB', v: -1.8 }] })}<div class="faint" style="font-size:12px">中心为 0 价差，两侧虚线为平均成本 ±10 bps；空心框表示净价差为正、越过成本线的交易对。</div></div></section>
-    <section class="panel c5">${head('近 24 小时净价差分布')}<div class="pb">${bars([2, 4, 7, 12, 18, 14, 9, 6, 3, 2, 1, 1], { w: 420, h: 140, labels: ['−6', '', '−2', '', '2', '', '6', '', '10', '', '14', '18'] })}<div class="faint" style="font-size:12px">单位 bps · 主链 net_spread_pct 已是净值，不重复扣费</div></div></section>
+    <section class="panel c7">${head('净价差与成本线', '过去 24 小时 · 红色带为成本区间，越过成本线才有利润', `<span class="legend"><span><i style="background:var(--up)"></i>净价差</span><span><i style="background:var(--critical)"></i>估算成本 0.25%</span></span>`)}<div class="pb">${lineChart({ series: [{ values: netLine, color: 'var(--up)', width: 2 }], w: 760, h: 230, area: 0, labels: netLine.map((_, i) => (i % 12 === 0 ? ['16:30', '22:30', '04:30', '10:30'][i / 12] : i === 47 ? '16:30' : '')), yFmt: (v) => v.toFixed(2) + '%', bands: [{ from: 0.05, to: 0.25, color: 'var(--critical)' }], thresholds: [{ value: 0.25, color: 'var(--critical-fg)', label: '估算成本 0.25%' }], marks: [{ i: peakAt, label: '峰 0.61%', color: 'var(--up)' }] })}</div></section>
+    <section class="panel c5">${head('活跃交易对', '24 小时机会次数与峰值', '<span class="faint" style="font-size:12px">点击筛选</span>')}<div class="tbl-wrap"><table><thead><tr><th>交易对</th><th class="r">次数</th><th class="r">峰值</th><th style="width:42%">占比</th></tr></thead><tbody>${[['SOL-USDT', 31, 0.61, 'var(--brand)'], ['DOGE-USDT', 24, 0.58, 'var(--consensus)'], ['AVAX-USDT', 19, 0.47, 'var(--up)'], ['XRP-USDT', 15, 0.33, 'var(--warning)'], ['ADA-USDT', 11, 0.31, 'var(--high)']].map(([sy, n, pk, c]) => `<tr><td>${coin(sy)}</td><td class="r num" style="font-weight:600">${n}</td><td class="r num up">${pk.toFixed(2)}%</td><td><div class="bar" style="height:7px"><i style="width:${n / 31 * 100}%;background:linear-gradient(90deg, color-mix(in srgb, ${c} 55%, transparent), ${c})"></i></div></td></tr>`).join('')}</tbody></table></div></section>
   </div>`;
 }
+
 
 function alerts(withDock) {
   const list = [
@@ -669,18 +965,119 @@ function copilot() {
 }
 
 function analysis() {
+  const r = rng(11);
+  const ma = (a, n) => a.map((_, i) => { const s = a.slice(Math.max(0, i - n + 1), i + 1); return s.reduce((x, y) => x + y, 0) / s.length; });
+  const sd = (a, n) => a.map((_, i) => { const s = a.slice(Math.max(0, i - n + 1), i + 1); const m = s.reduce((x, y) => x + y, 0) / s.length; return Math.sqrt(s.reduce((x, y) => x + (y - m) ** 2, 0) / s.length); });
+  const N = 60, W = 540, H = 156, P = { l: 8, r: 52, t: 12, b: 20 };
+  const X = (i) => P.l + i / (N - 1) * (W - P.l - P.r);
+  const scale = (lo, hi) => (v) => P.t + (1 - (v - lo) / (hi - lo)) * (H - P.t - P.b);
+  const line = (vals, y) => vals.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+  const axisR = (y, ticks, f = (v) => v) => ticks.map((v) => `<text x="${W - P.r + 8}" y="${y(v) + 3.5}" font-size="10" fill="var(--text-3)">${f(v)}</text>`).join('');
+  const pill = (y, v, col) => `<rect x="${W - P.r + 2}" y="${y - 9}" width="${P.r - 4}" height="18" rx="5" fill="${col}"/><text x="${W - P.r / 2}" y="${y + 4}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff">${v}</text>`;
+  const svg = (label, body) => `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">${body}</svg>`;
+
+  // RSI(14) with overbought / oversold zones.
+  const rsi = walk(N, 50, .07, 3).map((v, i, a) => 26 + (v - Math.min(...a)) / (Math.max(...a) - Math.min(...a)) * 50); rsi[N - 1] = 58.4;
+  const yR = scale(0, 100);
+  const rsiSvg = svg('RSI(14) 走势与超买超卖区', `<rect x="${P.l}" y="${yR(100)}" width="${W - P.l - P.r}" height="${yR(70) - yR(100)}" fill="var(--down)" fill-opacity=".09"/><rect x="${P.l}" y="${yR(30)}" width="${W - P.l - P.r}" height="${yR(0) - yR(30)}" fill="var(--up)" fill-opacity=".09"/>
+    ${[70, 30].map((v) => `<line x1="${P.l}" x2="${W - P.r}" y1="${yR(v)}" y2="${yR(v)}" stroke="${v === 70 ? 'var(--down)' : 'var(--up)'}" stroke-opacity=".6" stroke-dasharray="4 4"/>`).join('')}<line x1="${P.l}" x2="${W - P.r}" y1="${yR(50)}" y2="${yR(50)}" stroke="var(--grid-line)"/>
+    <text x="${P.l + 6}" y="${yR(70) - 5}" font-size="10" fill="var(--down)">超买 70</text><text x="${P.l + 6}" y="${yR(30) + 13}" font-size="10" fill="var(--up)">超卖 30</text>
+    <defs><linearGradient id="rsiA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--brand)" stop-opacity=".3"/><stop offset="1" stop-color="var(--brand)" stop-opacity="0"/></linearGradient></defs>
+    <path d="${line(rsi, yR)}L${X(N - 1)} ${yR(0)}L${X(0)} ${yR(0)}Z" fill="url(#rsiA)"/><path d="${line(rsi, yR)}" fill="none" stroke="var(--brand)" stroke-width="2"/>
+    <circle cx="${X(N - 1)}" cy="${yR(58.4)}" r="4" fill="var(--brand)" stroke="var(--ink-1)" stroke-width="2"/>${axisR(yR, [100, 50, 0])}${pill(yR(58.4), '58.4', 'var(--accent)')}`);
+
+  // MACD: histogram plus DIF / DEA, with the golden cross marked.
+  const dif = Array.from({ length: N }, (_, i) => 34 * Math.sin((i - 44) / 6.5) + (r() - .5) * 5); const dea = ma(dif, 9); const hist = dif.map((v, i) => v - dea[i]);
+  const ext = Math.max(...dif.map(Math.abs), ...dea.map(Math.abs), ...hist.map(Math.abs)) * 1.1; const yM = scale(-ext, ext); const bw = (W - P.l - P.r) / N * .62;
+  let cross = -1; for (let i = N - 30; i < N; i++) if (hist[i - 1] < 0 && hist[i] >= 0) cross = i;
+  const macdSvg = svg('MACD 柱与快慢线', `<line x1="${P.l}" x2="${W - P.r}" y1="${yM(0)}" y2="${yM(0)}" stroke="var(--rule-2)"/>
+    ${hist.map((v, i) => { const grow = i && Math.abs(v) > Math.abs(hist[i - 1]); return `<rect x="${X(i) - bw / 2}" y="${Math.min(yM(0), yM(v))}" width="${bw}" height="${Math.max(1, Math.abs(yM(v) - yM(0)))}" rx="1" fill="${v >= 0 ? 'var(--candle-up)' : 'var(--candle-down)'}" fill-opacity="${grow ? .9 : .45}"/>`; }).join('')}
+    <path d="${line(dif, yM)}" fill="none" stroke="var(--brand)" stroke-width="1.8"/><path d="${line(dea, yM)}" fill="none" stroke="var(--warning)" stroke-width="1.6"/>
+    ${cross > 0 ? `<circle cx="${X(cross)}" cy="${yM(dif[cross])}" r="6" fill="none" stroke="var(--up)" stroke-width="2"/><rect x="${X(cross) - 22}" y="${yM(dif[cross]) - 30}" width="44" height="17" rx="5" fill="var(--up)"/><text x="${X(cross)}" y="${yM(dif[cross]) - 18}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#06140d">金叉</text>` : ''}
+    ${axisR(yM, [Math.round(ext * .8), 0, -Math.round(ext * .8)])}${pill(yM(dif[N - 1]), '+42.1', 'var(--accent)')}`);
+
+  // Bollinger: price inside the 20 / 2σ envelope; touches are marked.
+  const px = walk(N, 66600, .0042, 9, .0002); const mid = ma(px, 20); const dev = sd(px, 20); const up = mid.map((m, i) => m + 2 * Math.max(dev[i], 60)); const lo = mid.map((m, i) => m - 2 * Math.max(dev[i], 60));
+  const yB = scale(Math.min(...lo) * .9995, Math.max(...up) * 1.0005);
+  const bollSvg = svg('布林带与价格', `<path d="${line(up, yB)}${lo.map((v, i) => `L${X(N - 1 - i).toFixed(1)} ${yB(lo[N - 1 - i]).toFixed(1)}`).join('')}Z" fill="var(--brand)" fill-opacity=".12"/>
+    <path d="${line(up, yB)}" fill="none" stroke="var(--brand)" stroke-opacity=".7" stroke-width="1.2"/><path d="${line(lo, yB)}" fill="none" stroke="var(--brand)" stroke-opacity=".7" stroke-width="1.2"/><path d="${line(mid, yB)}" fill="none" stroke="var(--text-3)" stroke-dasharray="4 4"/>
+    <path d="${line(px, yB)}" fill="none" stroke="var(--text-1)" stroke-width="1.8"/>
+    ${px.map((v, i) => (i && px[i - 1] >= up[i - 1] * .9998 && v >= up[i] * .9998 ? '' : v >= up[i] * .9998 ? `<circle cx="${X(i)}" cy="${yB(v)}" r="3.5" fill="var(--down)"/>` : v <= lo[i] * 1.0002 ? `<circle cx="${X(i)}" cy="${yB(v)}" r="3.5" fill="var(--up)"/>` : '')).join('')}
+    ${axisR(yB, [up[N - 1], mid[N - 1], lo[N - 1]], (v) => fmt(v, 0))}${pill(yB(px[N - 1]), fmt(px[N - 1] / 1000, 1) + 'k', 'var(--accent)')}`);
+
+  // KDJ with 80 / 20 thresholds; J is the fast line.
+  const K = Array.from({ length: N }, (_, i) => 50 + 26 * Math.sin((i - 41) / 8) + (r() - .5) * 6); const D = ma(K, 3); const J = K.map((k, i) => 3 * k - 2 * D[i]);
+  const yK = scale(-10, 115);
+  const kdjSvg = svg('KDJ 三线', `<rect x="${P.l}" y="${yK(115)}" width="${W - P.l - P.r}" height="${yK(80) - yK(115)}" fill="var(--down)" fill-opacity=".08"/><rect x="${P.l}" y="${yK(20)}" width="${W - P.l - P.r}" height="${yK(-10) - yK(20)}" fill="var(--up)" fill-opacity=".08"/>
+    ${[80, 20].map((v) => `<line x1="${P.l}" x2="${W - P.r}" y1="${yK(v)}" y2="${yK(v)}" stroke="${v === 80 ? 'var(--down)' : 'var(--up)'}" stroke-opacity=".55" stroke-dasharray="4 4"/>`).join('')}
+    <path d="${line(J, yK)}" fill="none" stroke="var(--quarantine-fg)" stroke-width="1.4" stroke-opacity=".9"/><path d="${line(D, yK)}" fill="none" stroke="var(--warning)" stroke-width="1.6"/><path d="${line(K, yK)}" fill="none" stroke="var(--brand)" stroke-width="2"/>
+    ${axisR(yK, [100, 50, 0])}${pill(yK(Math.min(110, J[N - 1])), 'J ' + Math.min(110, J[N - 1]).toFixed(1), 'var(--quarantine)')}`);
+
+  const legend = (items) => `<span class="legend">${items.map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('')}</span>`;
+  const indCard = (name, sub, value, state, tone, chart, leg) => `<section class="panel c6 ind"><header class="ph"><h2>${name}</h2><span class="q">${sub}</span><div class="tools">${leg}</div></header><div class="pb" style="gap:6px;padding-top:12px"><div style="display:flex;align-items:baseline;gap:12px"><span class="num" style="font-size:26px;font-weight:720;letter-spacing:-.02em">${value}</span><span class="chip ${tone}">${state}</span></div>${chart}</div></section>`;
+
+  // Composite gauge.
+  const score = 38; const gR = 92, gcx = 120, gcy = 112;
+  const arc = (a0, a1, col) => { const p = (a) => [gcx + gR * Math.cos(Math.PI * (1 - a)), gcy - gR * Math.sin(Math.PI * (1 - a))]; const [x0, y0] = p(a0), [x1, y1] = p(a1); return `<path d="M${x0} ${y0}A${gR} ${gR} 0 0 1 ${x1} ${y1}" stroke="${col}" stroke-width="14" fill="none"/>`; };
+  const na = (score + 100) / 200; const nx = gcx + (gR - 24) * Math.cos(Math.PI * (1 - na)), ny = gcy - (gR - 24) * Math.sin(Math.PI * (1 - na));
+  const gauge = `<svg viewBox="0 0 240 132" width="240" height="132" role="img" aria-label="综合方向得分 +38，偏多">${arc(0, .195, 'var(--down)')}${arc(.205, .395, 'color-mix(in srgb, var(--down) 45%, var(--ink-3))')}${arc(.405, .595, 'var(--ink-3)')}${arc(.605, .795, 'color-mix(in srgb, var(--up) 45%, var(--ink-3))')}${arc(.805, 1, 'var(--up)')}
+    ${Array.from({ length: 21 }, (_, i) => { const a = Math.PI * (1 - i / 20); return `<line x1="${gcx + (gR - 12) * Math.cos(a)}" y1="${gcy - (gR - 12) * Math.sin(a)}" x2="${gcx + (gR - (i % 5 ? 16 : 20)) * Math.cos(a)}" y2="${gcy - (gR - (i % 5 ? 16 : 20)) * Math.sin(a)}" stroke="var(--text-3)" stroke-opacity=".6"/>`; }).join('')}
+    <line x1="${gcx}" y1="${gcy}" x2="${nx}" y2="${ny}" stroke="var(--text-1)" stroke-width="3" stroke-linecap="round"/><circle cx="${gcx}" cy="${gcy}" r="7" fill="var(--text-1)"/><circle cx="${gcx}" cy="${gcy}" r="3" fill="var(--ink-1)"/>
+    <text x="${gcx - gR}" y="${gcy + 18}" text-anchor="middle" font-size="10" fill="var(--text-3)">偏空</text><text x="${gcx + gR}" y="${gcy + 18}" text-anchor="middle" font-size="10" fill="var(--text-3)">偏多</text></svg>`;
+  const factors = [['趋势', 52, 'MA 多头排列，4h 站上 EMA50'], ['动量', 31, 'RSI 58、MACD 金叉 3 根前'], ['波动', -8, '布林带收窄 2.1%，方向待选'], ['量能', 22, '放量 1.4 倍于 20 日均量'], ['情绪', 12, '资金费率温和为正']];
+  const factorRows = factors.map(([k, v, d]) => `<div class="fac"><span class="fac-k">${k}</span><div class="fac-bar"><i style="${v >= 0 ? `left:50%;width:${v / 2}%` : `right:50%;width:${-v / 2}%`};background:${v >= 0 ? 'var(--up)' : 'var(--down)'}"></i></div><b class="num ${v >= 0 ? 'up' : 'down'}">${v > 0 ? '+' : ''}${v}</b><span class="fac-d">${d}</span></div>`).join('');
+
+  // Resonance bubbles.
   const tf = ['1m', '5m', '15m', '1h', '4h', '1d']; const ind = ['趋势', 'RSI', 'MACD', '布林', 'KDJ'];
-  const cell = (v) => `<td style="text-align:center"><span style="display:inline-block;width:46px;height:22px;border-radius:5px;line-height:22px;font-size:11.5px;font-weight:600;background:${v > 0 ? 'color-mix(in srgb,var(--up) ' + (12 + v * 14) + '%,transparent)' : v < 0 ? 'color-mix(in srgb,var(--down) ' + (12 - v * 14) + '%,transparent)' : 'var(--ink-2)'};color:${v > 0 ? 'var(--up)' : v < 0 ? 'var(--down)' : 'var(--text-3)'}">${v > 0 ? '多' : v < 0 ? '空' : '中'}</span></td>`;
-  const r = rng(4); const mtx = ind.map(() => tf.map(() => Math.round((r() - .45) * 2.4)));
+  const mtx = ind.map((_, a) => tf.map((__, b) => { const v = Math.max(-1, Math.min(1, (r() - .38) * 2 + (b > 2 ? .25 : 0))); return Math.abs(v) < .18 ? 0 : v; }));
+  const colSum = tf.map((_, b) => mtx.reduce((s, row) => s + row[b], 0) / ind.length);
+  const bub = (v) => v === 0 ? '<span class="bub n" title="中性"></span>' : `<span class="bub" title="${v > 0 ? '多' : '空'} ${Math.round(Math.abs(v) * 100)}%" style="--s:${10 + Math.abs(v) * 16}px;--c:${v > 0 ? 'var(--up)' : 'var(--down)'}"></span>`;
+  const resonance = `<div class="res"><span></span>${tf.map((t) => `<span class="res-h">${t}</span>`).join('')}<span class="res-h">合计</span>
+    ${ind.map((n, a) => `<span class="res-k">${n}</span>${mtx[a].map((v) => `<span class="res-c">${bub(v)}</span>`).join('')}<span class="res-c num ${mtx[a].reduce((x, y) => x + y, 0) >= 0 ? 'up' : 'down'}" style="font-weight:650">${(mtx[a].reduce((x, y) => x + y, 0) / 6 * 100).toFixed(0)}</span>`).join('')}
+    <span class="res-k faint">共振</span>${colSum.map((v) => `<span class="res-c"><span class="res-bar"><i style="height:${Math.abs(v) * 100}%;background:${v >= 0 ? 'var(--up)' : 'var(--down)'};${v >= 0 ? 'bottom:50%' : 'top:50%'}"></i></span></span>`).join('')}<span></span></div>`;
+
+  // Price ladder: support and resistance with the recent path.
+  const LW = 460, LH = 300; const lv = [['R2', 68920, 62], ['R1', 68140, 84], ['P', 67480, 40], ['S1', 66780, 78], ['S2', 66010, 55]]; const now = 67412.5;
+  const yl = (v) => 18 + (1 - (v - 65800) / (69150 - 65800)) * (LH - 36);
+  const path = walk(48, 66300, .0035, 21, .0003); const pmin = Math.min(...path), pmax = Math.max(...path); const pth = path.map((v) => 66300 + (v - pmin) / (pmax - pmin) * (now - 66300 + 520) - (path.indexOf(v) === 47 ? 0 : 0)); pth[47] = now;
+  const ladder = `<svg class="chart" viewBox="0 0 ${LW} ${LH}" role="img" aria-label="支撑与压力价位梯">
+    <rect x="0" y="${yl(68140)}" width="${LW - 120}" height="${yl(67480) - yl(68140)}" fill="var(--down)" fill-opacity=".05"/><rect x="0" y="${yl(67480)}" width="${LW - 120}" height="${yl(66780) - yl(67480)}" fill="var(--up)" fill-opacity=".05"/>
+    <path d="${pth.map((v, i) => `${i ? 'L' : 'M'}${(i / 47 * 300).toFixed(1)} ${yl(v).toFixed(1)}`).join('')}" fill="none" stroke="var(--text-2)" stroke-width="1.6" stroke-opacity=".85"/>
+    ${lv.map(([k, v, s]) => { const col = k[0] === 'R' ? 'var(--down)' : k[0] === 'S' ? 'var(--up)' : 'var(--text-3)'; const d = (v / now - 1) * 100; return `<line x1="0" x2="${LW - 120}" y1="${yl(v)}" y2="${yl(v)}" stroke="${col}" stroke-width="${k === 'P' ? 1 : 1 + s / 40}" stroke-opacity="${k === 'P' ? .7 : .35 + s / 160}" ${k === 'P' ? 'stroke-dasharray="5 5"' : ''}/><rect x="${LW - 114}" y="${yl(v) - 11 - (k === 'P' ? 14 : 0)}" width="30" height="22" rx="6" fill="color-mix(in srgb, ${col} 18%, transparent)"/><text x="${LW - 99}" y="${yl(v) + 4 - (k === 'P' ? 14 : 0)}" text-anchor="middle" font-size="11" font-weight="700" fill="${col}">${k}</text><text x="${LW - 78}" y="${yl(v) - 1 - (k === 'P' ? 14 : 0)}" font-size="11.5" font-weight="650" fill="var(--text-1)">${fmt(v, 0)}</text>${k === 'P' ? '' : `<text x="${LW - 78}" y="${yl(v) + 12}" font-size="10" fill="var(--text-3)">${d > 0 ? '+' : ''}${d.toFixed(2)}% · 强度 ${s}</text>`}`; }).join('')}
+    <line x1="0" x2="${LW - 120}" y1="${yl(now)}" y2="${yl(now)}" stroke="var(--brand)" stroke-width="1.4"/><circle cx="300" cy="${yl(now)}" r="5" fill="var(--brand)" stroke="var(--ink-1)" stroke-width="2"/>
+    <rect x="${LW - 118}" y="${yl(now) - 12}" width="116" height="24" rx="7" fill="var(--accent)"/><text x="${LW - 60}" y="${yl(now) + 4}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fff">现价 ${fmt(now, 1)}</text></svg>`;
+
+  // Correlation: lower triangle, single-hue scale with a legend.
   const corr = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP']; const cv = [[1, .86, .74, .69, .52], [.86, 1, .79, .71, .55], [.74, .79, 1, .62, .48], [.69, .71, .62, 1, .44], [.52, .55, .48, .44, 1]];
-  return pageHead('深度分析', '多周期、模型与风控给出的结论一致吗？', `<span class="select">BTC/USDT</span>${seg(['1h', '4h', '1d'])}${stamp('数据正常')}`) + `
-  <section class="panel primary"><div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr))">${[['多周期共振', '偏多 · 4/6 周期同向', 'up'], ['风控决策', '允许 · 无限制条件', 'ok'], ['模型治理', 'champion v3.2 生效中', 'brand'], ['数据质量', '0.962 · 1 源隔离', 'warn']].map(([k, v, c], i) => `<div style="padding:16px 18px;${i < 3 ? 'border-right:1px solid var(--rule)' : ''}"><div class="faint" style="font-size:11.5px;letter-spacing:.04em">${k}</div><div style="font-size:15px;font-weight:600;margin-top:6px;color:${c === 'up' ? 'var(--up)' : c === 'warn' ? 'var(--warning)' : c === 'brand' ? 'var(--brand)' : 'var(--consensus)'}">${v}</div></div>`).join('')}</div></section>
+  const heat = `<div class="heat" style="grid-template-columns:72px repeat(5, 1fr)">${corr.map((c, i) => `<span class="heat-k">${coin(c + '-USDT').replace('class="sym"', 'class="sym" style="font-size:12px"')}</span>${cv[i].map((v, j) => j > i ? '<span></span>' : `<span class="heat-c num" style="background:color-mix(in srgb, var(--brand) ${Math.round((v - .35) / .65 * 85)}%, var(--ink-2));color:${v > .72 ? '#fff' : 'var(--text-1)'}">${j === i ? '—' : v.toFixed(2)}</span>`).join('')}`).join('')}<span></span>${corr.map((c) => `<span class="heat-h">${c}</span>`).join('')}</div>
+    <div style="display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--text-3)"><span>0.35</span><span style="flex:1;height:6px;border-radius:3px;background:linear-gradient(90deg, var(--ink-2), var(--brand))"></span><span>1.00</span></div>`;
+
+  // Models.
+  const models = [['champion', 'trend-gbm v3.2', 57.4, 12.6, '生效中', 1, 'var(--brand)'], ['challenger', 'trend-gbm v3.3', 58.9, 14.1, '观察 3 / 7 天', 3 / 7, 'var(--consensus)'], ['challenger', 'lstm-mt v1.1', 54.2, 6.8, '未达标', 0, 'var(--text-3)']];
+  const modelCards = models.map(([role, m, hit, ret, gate, prog, col]) => `<div class="mdl${role === 'champion' ? ' champ' : ''}"><div style="display:flex;align-items:center;justify-content:space-between"><span class="chip ${role === 'champion' ? 'brand' : ''}">${role === 'champion' ? '在役' : '挑战者'}</span><span class="faint" style="font-size:11.5px">${gate}</span></div>
+    <div class="mono" style="font-size:13px;font-weight:600;color:var(--text-1)">${m}</div>
+    <div style="display:flex;align-items:center;gap:12px">${ring(hit, { size: 64, color: col, label: '命中率' })}<div style="display:flex;flex-direction:column;gap:3px"><span class="faint" style="font-size:11px">方向收益</span><b class="num up" style="font-size:16px">+${ret} bps</b><span class="faint" style="font-size:11px">样本 1,842</span></div></div>
+    <div class="bar" style="height:5px"><i style="width:${prog * 100}%;background:${col}"></i></div></div>`).join('');
+
+  return pageHead('深度分析', '多周期、模型与风控给出的结论一致吗？', `<span class="select">${coin('BTC-USDT')}</span>${seg(['1h', '4h', '1d'], 1)}${stamp('数据正常', '融合价')}`) + `
+  <section class="panel primary verdict">
+    <div class="vd-gauge">${gauge}<div class="vd-score"><span class="num up">+${score}</span><b>偏多 · 中等置信</b><span class="faint">4 / 6 周期同向 · 5 个因子加权</span></div></div>
+    <div class="vd-fac"><div class="vd-h">因子拆解</div>${factorRows}</div>
+    <div class="vd-side">
+      <div class="vd-tile" style="--tone:var(--consensus)"><span class="ic">${icon('shield', 16)}</span><div><span>风控决策</span><b>允许 · 无限制条件</b></div></div>
+      <div class="vd-tile" style="--tone:var(--brand)"><span class="ic">${icon('spark', 16)}</span><div><span>模型治理</span><b>在役 v3.2 · 挑战者观察中</b></div></div>
+      <div class="vd-tile" style="--tone:var(--warning)"><span class="ic">${icon('warn', 16)}</span><div><span>数据质量</span><b>0.962 · 1 源隔离</b></div></div>
+    </div>
+  </section>
   <div class="grid">
-    <section class="panel c7">${head('多周期共振', '每格为该周期下指标给出的方向')}<div class="tbl-wrap"><table><thead><tr><th>指标</th>${tf.map((t) => `<th style="text-align:center">${t}</th>`).join('')}</tr></thead><tbody>${ind.map((n, i) => `<tr><td>${n}</td>${mtx[i].map(cell).join('')}</tr>`).join('')}</tbody></table></div></section>
-    <section class="panel c5">${head('支撑与压力', '经典 Pivot · 4h')}<div class="pb" style="gap:8px">${[['R2', 68920, 62], ['R1', 68140, 84], ['当前', 67412.5, 0], ['S1', 66780, 78], ['S2', 66010, 55]].map(([k, v, s]) => k === '当前' ? `<div style="display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:8px;background:var(--brand-soft)"><b style="width:40px;color:var(--brand)">现价</b><span class="num" style="font-weight:620">${fmt(v, 1)}</span></div>` : `<div style="display:flex;align-items:center;gap:12px;padding:0 10px"><span style="width:40px" class="${k[0] === 'R' ? 'down' : 'up'}">${k}</span><span class="num" style="width:90px">${fmt(v, 1)}</span><div class="bar" style="flex:1"><i style="width:${s}%;background:${k[0] === 'R' ? 'var(--down)' : 'var(--up)'}"></i></div><span class="faint num" style="font-size:12px;width:36px;text-align:right">${s}</span></div>`).join('')}</div></section>
-    ${[['RSI(14)', '58.4', '中性偏强', walk(40, 52, .06, 2)], ['MACD', '+42.1', '金叉 3 根前', walk(40, 10, .3, 6)], ['布林带', '中轨上方', '带宽 2.1%', walk(40, 67000, .003, 8)], ['KDJ', 'J 81.2', '接近超买', walk(40, 60, .07, 12)]].map(([k, v, s, d]) => `<section class="panel c3">${head(k)}<div class="pb" style="gap:6px"><div class="num wide" style="font-size:22px;font-weight:620">${v}</div><div class="faint" style="font-size:12px">${s}</div>${spark(d, { w: 260, h: 54 })}</div></section>`).join('')}
-    <section class="panel c5">${head('币种相关性', '30 日收益率')}<div class="pb"><table style="font-size:12px"><thead><tr><th></th>${corr.map((c) => `<th style="text-align:center">${c}</th>`).join('')}</tr></thead><tbody>${corr.map((c, i) => `<tr><td style="height:34px">${c}</td>${cv[i].map((v) => `<td style="height:34px;padding:2px"><div style="height:30px;border-radius:5px;display:grid;place-items:center;background:color-mix(in srgb,var(--brand) ${Math.round(v * 60)}%,transparent);color:${v > .7 ? 'var(--on-brand)' : 'var(--text-1)'};font-weight:560" class="num">${v.toFixed(2)}</div></td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
-    <section class="panel c7">${head('模型治理', 'champion / challenger', '<button class="btn sm" type="button">影子对比</button>')}<div class="tbl-wrap"><table><thead><tr><th>角色</th><th>模型</th><th class="r">样本</th><th class="r">命中率</th><th class="r">方向收益</th><th>门控</th></tr></thead><tbody>${[['champion', 'trend-gbm v3.2', 1842, 57.4, 12.6, '生效'], ['challenger', 'trend-gbm v3.3', 1842, 58.9, 14.1, '观察 7 天'], ['challenger', 'lstm-mt v1.1', 1210, 54.2, 6.8, '未达标']].map(([r2, m, n, h, ret, g]) => `<tr><td><span class="chip ${r2 === 'champion' ? 'brand' : ''}">${r2}</span></td><td class="mono">${m}</td><td class="r num">${n}</td><td class="r num">${h}%</td><td class="r num up">+${ret} bps</td><td class="dim">${g}</td></tr>`).join('')}</tbody></table></div><div style="padding:10px 18px 14px" class="faint">晋升与回滚需二次确认，并记录服务端操作人。</div></section>
+    <section class="panel c7">${head('多周期共振', '圆越大方向越强 · 绿多红空 · 空心为中性', `<span class="chip up">长周期同向</span>`)}<div class="pb">${resonance}</div></section>
+    <section class="panel c5">${head('支撑与压力', '经典 Pivot · 4h · 线越粗强度越高')}<div class="pb" style="padding-top:8px">${ladder}</div></section>
+    ${indCard('RSI', '14 · 相对强弱', '58.4', '中性偏强', 'ok', rsiSvg, legend([['var(--brand)', 'RSI']]))}
+    ${indCard('MACD', '12 · 26 · 9', '+42.1', '金叉 3 根前', 'up', macdSvg, legend([['var(--brand)', 'DIF'], ['var(--warning)', 'DEA'], ['var(--candle-up)', '柱']]))}
+    ${indCard('布林带', '20 · 2σ', '中轨上方', '带宽 2.1% · 收窄', 'warn', bollSvg, legend([['var(--text-1)', '价格'], ['var(--brand)', '上下轨'], ['var(--text-3)', '中轨']]))}
+    ${indCard('KDJ', '9 · 3 · 3', 'J ' + Math.min(110, J[N - 1]).toFixed(1), J[N - 1] > 80 ? '超买区' : J[N - 1] > 60 ? '偏强 · 向超买靠近' : '中性', J[N - 1] > 80 ? 'crit' : 'warn', kdjSvg, legend([['var(--brand)', 'K'], ['var(--warning)', 'D'], ['var(--quarantine-fg)', 'J']]))}
+    <section class="panel c5">${head('币种相关性', '30 日收益率 · 颜色越深越同步')}<div class="pb">${heat}</div></section>
+    <section class="panel c7">${head('模型治理', '在役与挑战者的同期表现', '<button class="btn sm" type="button">影子对比</button>')}<div class="pb"><div class="mdls">${modelCards}</div><div class="faint" style="font-size:12px">${icon('lock', 13)} 晋升与回滚需二次确认，并记录服务端操作人。</div></div></section>
   </div>`;
 }
 
@@ -835,42 +1232,227 @@ function forbidden() {
 }
 
 /* ---------------------------------------------------------------- auth & standalone */
-function authShowcase() {
-  const src = [['Binance', 152, 114, '6.5s'], ['OKX', 198, 128, '8s'], ['Bybit', 272, 114, '9.5s'], ['Coinbase', 318, 128, '7.2s']];
-  return `<aside class="auth-show"><div style="display:flex;align-items:center;gap:12px">${mark(32)}<div><b style="font-size:16px;font-stretch:108%">CryptoGuard</b><div class="faint" style="font-size:12px">多源行情风控终端</div></div></div>
-  <div style="display:flex;flex-direction:column;gap:30px;max-width:620px">
-    <div><div class="hero-line">每个读数，都带着它的<em>可信度</em>。</div><p class="dim" style="font-size:15px;margin-top:14px;max-width:46ch">看清数据从哪里来、偏离多少、是否可信，再决定怎么处置。</p></div>
-    <div class="panel" style="background:color-mix(in srgb,var(--ink-1) 82%,transparent);backdrop-filter:blur(6px)"><div class="pb" style="gap:8px"><div style="display:flex;justify-content:space-between;font-size:12px"><b style="font-weight:600">BTC-USDT · 融合价</b><span class="faint num">容差 ±8 bps</span></div>
-      <svg class="chart" viewBox="0 0 480 140" aria-hidden="true"><rect x="120" y="40" width="240" height="56" fill="var(--consensus)" fill-opacity=".08"/><line x1="120" x2="120" y1="34" y2="96" stroke="var(--consensus)" stroke-dasharray="3 3"/><line x1="360" x2="360" y1="34" y2="96" stroke="var(--consensus)" stroke-dasharray="3 3"/><text x="120" y="28" text-anchor="middle" font-size="10" fill="var(--text-3)">−8</text><text x="360" y="28" text-anchor="middle" font-size="10" fill="var(--text-3)">+8</text><line x1="16" x2="464" y1="96" y2="96" stroke="var(--rule-strong)"/>${Array.from({ length: 29 }, (_, i) => `<line x1="${16 + i * 16}" x2="${16 + i * 16}" y1="${i % 5 === 0 ? 88 : 92}" y2="96" stroke="var(--rule-strong)" stroke-opacity=".6"/>`).join('')}
-      ${src.map(([n, x, ly, d], i) => `<g style="animation:drift ${d} ease-in-out ${-i}s infinite alternate"><line x1="${x}" x2="${x}" y1="56" y2="96" stroke="var(--consensus)" stroke-width="2.2"/><text x="${x}" y="${ly}" text-anchor="middle" font-size="10.5" fill="var(--text-2)">${n}</text></g>`).join('')}
-      <g style="animation:escape 11s ease-in-out infinite" stroke="var(--consensus)" stroke-width="2.2"><line x1="336" x2="336" y1="56" y2="96"/><text x="336" y="114" text-anchor="middle" font-size="10.5" fill="var(--text-2)" stroke="none">Kraken</text></g>
-      <g style="animation:flag 11s ease-in-out infinite;opacity:0"><rect x="441" y="50" width="10" height="10" fill="none" stroke="var(--quarantine-fg)" stroke-width="1.6"/><text x="446" y="42" text-anchor="middle" font-size="10.5" fill="var(--quarantine-fg)">隔离</text></g>
-      <line x1="240" x2="240" y1="32" y2="100" stroke="var(--brand)" stroke-width="2"/><path d="M240 91l5 5-5 5-5-5z" fill="var(--brand)"/></svg>
-      <div class="faint" style="font-size:12px">容差带示意：读数落在容差内即为共识；越界的数据源被隔离，不参与融合。</div></div></div>
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:20px">${[['多源融合', '十个数据源独立采集，每个融合价附带偏离与时效。'], ['证据研判', '从异常到证据，结论可以逐条核对。'], ['处置留痕', '接管、确认与释放全程记录，可复盘。']].map(([t, d]) => `<div style="border-top:1px solid var(--rule-2);padding-top:12px"><div style="font-weight:600;font-size:13.5px">${t}</div><div class="dim" style="font-size:12.5px;margin-top:4px">${d}</div></div>`).join('')}</div>
-  </div>
-  <div class="faint" style="font-size:12px;display:flex;gap:16px"><span>${icon('lock', 13)} 访问令牌只保存在内存中</span><span>v3.0 · 生产环境</span></div></aside>`;
+
+/* ---------------------------------------------------------------- brand sheet */
+function brandSheet() {
+  const parts = [['晶块', '等轴测六边形的三个受光面：区块与资产，一块可以拿在手里的「可信数据」。'], ['六条辐线', '六个数据源从各个方向汇入中心；右下那条变暗，是被隔离的源。'], ['校准环与菱形', '中心的环是容差，菱形是融合价，和产品里容差带的融合标记是同一个符号。']];
+  const tile = (bg, fg) => `<div style="flex:1;min-width:260px;border-radius:18px;padding:34px;background:${bg};color:${fg};display:flex;flex-direction:column;gap:26px"><div style="display:flex;align-items:center;gap:16px">${mark(72)}<div><b style="display:block;font-size:34px;font-weight:740;letter-spacing:-.02em;line-height:1">Crypto<span class="wm">Guard</span></b><span style="display:block;font-size:13px;letter-spacing:.2em;opacity:.6;margin-top:8px">多源行情风控终端</span></div></div><div style="display:flex;align-items:flex-end;gap:22px">${[128, 64, 40, 32, 24, 20, 16].map((n) => `<div style="display:flex;flex-direction:column;align-items:center;gap:8px">${mark(n)}<span style="font-size:10.5px;opacity:.5">${n}</span></div>`).join('')}</div></div>`;
+  return `<div style="min-height:100vh;padding:40px 48px;display:flex;flex-direction:column;gap:28px;background:var(--ink-0)">
+    <div><h1 style="font-size:28px;font-weight:720">品牌标识</h1><p class="dim" style="margin-top:6px">一个可信的读数：六个源汇成一个经过校准的价格。</p></div>
+    <div style="display:flex;gap:20px;flex-wrap:wrap" data-theme-fixed>${tile('#06080d', '#f4f7fc')}${tile('#f5f7fb', '#0a1120')}</div>
+    <div style="display:grid;grid-template-columns:minmax(280px,420px) 1fr;gap:28px;align-items:center" class="panel"><div style="padding:24px;display:grid;place-items:center">${mark(260)}</div><div class="pb" style="gap:16px">${parts.map(([t, d], i) => `<div style="display:flex;gap:14px"><span class="chip brand" style="height:24px">${i + 1}</span><div><b style="font-size:15px">${t}</b><p class="dim" style="margin-top:4px;font-size:13.5px;line-height:1.7">${d}</p></div></div>`).join('')}<div class="faint" style="font-size:12.5px;line-height:1.7">20 px 及以下自动换成简化版：去掉辐线和环，只保留晶块和菱形，保证在浏览器标签页图标、导航折叠态里仍然清晰。</div></div></div>
+  </div>`;
 }
-function login(reason) {
-  return `<div class="auth">${authShowcase()}<main class="auth-form"><div class="auth-card">
-    <div><h1 style="font-size:26px;font-weight:650">登录</h1><p class="dim" style="margin-top:6px">使用你的工作账号进入值守终端。</p></div>
-    ${reason ? `<div class="notice brand">${icon('info')}<div>其他标签页的登录状态已变更，本页已清空旧会话，请重新登录。登录后回到 <b>/alerts</b>。</div></div>` : ''}
-    <div class="field"><label for="u">用户名</label><div class="input" id="u">analyst</div></div>
-    <div class="field"><label for="p">密码</label><div class="input" id="p">••••••••<span class="sfx">${icon('lens', 15)}</span></div></div>
-    <button class="btn primary" type="button" style="height:40px;justify-content:center;font-size:14px">登录</button>
-    <div style="display:flex;justify-content:space-between;font-size:12.5px"><span class="faint">还没有账号？</span><a href="#register" data-go="register" style="color:var(--brand);text-decoration:none">创建账号 →</a></div>
-  </div></main></div>`;
+/* ---------------------------------------------------------------- auth: an immersive confluence scene */
+const SCENE_SOURCES = [['Binance', '#F0B90B', 0.9, 42], ['OKX', '#E8ECF2', -0.4, 58], ['Bybit', '#F7A600', 1.6, 65], ['Coinbase', '#2F6BFF', -1.8, 110], ['Kraken', '#8B5CF6', 2.4, 240], ['Bitget', '#14D9C6', -0.9, 380]];
+const SCENE_SYMBOLS = [['BTC-USDT', 67412.5], ['ETH-USDT', 3486.72], ['SOL-USDT', 172.38]];
+
+function authCard(mode, reason) {
+  const login = mode === 'login';
+  return `<div class="lg-card" data-mode="${mode}">
+    <div class="lg-tabs" role="tablist"><span class="lg-pill"></span><button type="button" role="tab" aria-selected="${login}" data-tab="login">登录</button><button type="button" role="tab" aria-selected="${!login}" data-tab="register">注册</button></div>
+    <form class="lg-form" data-form="login" ${login ? '' : 'hidden'} novalidate>
+      <div><h2 class="lg-h">欢迎回来</h2><p class="dim" style="margin-top:4px">使用工作账号进入值守终端。</p></div>
+      ${reason ? `<div class="notice brand">${icon('info')}<div>其他标签页的登录状态已变更，本页已清空旧会话。登录后回到 <b>/alerts</b>。</div></div>` : ''}
+      <label class="lg-field">${icon('search', 16)}<input name="username" autocomplete="username" placeholder=" " required><span>用户名</span></label>
+      <label class="lg-field">${icon('lock', 16)}<input name="password" type="password" autocomplete="current-password" placeholder=" " required><span>密码</span><button type="button" class="lg-eye" data-eye aria-label="显示密码">显示</button></label>
+      <div class="lg-caps" data-caps hidden>${icon('warn', 14)} 大写锁定已开启</div>
+      <div class="lg-row"><label class="lg-check"><input type="checkbox" checked><i></i>在这台设备上保持登录</label><span class="faint" title="重置密码需要管理员操作">忘记密码？联系管理员</span></div>
+      <button class="lg-submit" type="submit"><span data-label>登录</span>${icon('send', 16)}</button>
+      <p class="lg-err" data-err hidden></p>
+      <div class="lg-cta"><div><b>第一次来？</b><span>30 秒创建账号，立即查看十源融合行情与实时预警。</span></div><button type="button" class="btn" data-tab="register">创建账号 →</button></div>
+    </form>
+    <form class="lg-form" data-form="register" ${login ? 'hidden' : ''} novalidate>
+      <div><h2 class="lg-h">创建账号</h2><p class="dim" style="margin-top:4px">注册后用新账号登录，权限由管理员分配。</p></div>
+      <label class="lg-field">${icon('search', 16)}<input name="r-username" autocomplete="username" placeholder=" " maxlength="20"><span>用户名（3–20 个字符）</span><b class="lg-ok" data-ok-user hidden>✓</b></label>
+      <label class="lg-field">${icon('send', 16)}<input name="r-email" type="email" autocomplete="email" placeholder=" "><span>邮箱（可选）</span></label>
+      <label class="lg-field">${icon('lock', 16)}<input name="r-password" type="password" autocomplete="new-password" placeholder=" " maxlength="20"><span>密码（5–20 个字符）</span></label>
+      <div class="lg-strength" data-strength><i></i><i></i><i></i><i></i><span>输入密码查看强度</span></div>
+      <label class="lg-field">${icon('lock', 16)}<input name="r-confirm" type="password" autocomplete="new-password" placeholder=" " maxlength="20"><span>确认密码</span><b class="lg-ok" data-ok-match hidden>✓</b></label>
+      <button class="lg-submit" type="submit"><span data-label>创建账号</span>${icon('send', 16)}</button>
+      <p class="lg-err" data-err hidden></p>
+      <p class="faint" style="font-size:12px;text-align:center">已有账号？<a href="#login" data-tab="login" style="color:var(--brand);text-decoration:none">返回登录</a></p>
+    </form>
+  </div>`;
 }
-function register() {
-  return `<div class="auth">${authShowcase()}<main class="auth-form"><div class="auth-card">
-    <div><h1 style="font-size:26px;font-weight:650">创建账号</h1><p class="dim" style="margin-top:6px">创建后使用新账号登录。</p></div>
-    <div class="field"><label>用户名</label><div class="input">ops-zhang</div><span class="hint">3–20 个字符</span></div>
-    <div class="field"><label>邮箱 <span class="faint">（可选）</span></label><div class="input">zhang@example.com</div></div>
-    <div class="field"><label>密码</label><div class="input">•••••••</div><span class="hint">5–20 个字符</span></div>
-    <div class="field"><label>确认密码</label><div class="input bad">•••••</div><span class="err">两次输入的密码不一致</span></div>
-    <button class="btn primary" type="button" style="height:40px;justify-content:center;font-size:14px">创建账号</button>
-    <a href="#login" data-go="login" style="color:var(--brand);text-decoration:none;font-size:12.5px">← 返回登录</a>
-  </div></main></div>`;
+
+function authPage(mode, reason) {
+  const open = mode === 'register' || reason;
+  const ticker = [['BTC-USDT', 67412.5, 0.82], ['ETH-USDT', 3486.72, -0.41], ['SOL-USDT', 172.38, 2.64], ['BNB-USDT', 594.1, 0.21], ['XRP-USDT', 0.5321, -1.32], ['DOGE-USDT', 0.1612, 4.9], ['ADA-USDT', 0.4518, -0.66], ['AVAX-USDT', 36.82, 1.08]];
+  const tape = ticker.map(([sy, p, c]) => `<span class="sc-tape-item">${coin(sy)}<b class="num">${p < 1 ? p.toFixed(4) : fmt(p, 2)}</b><em class="num ${c >= 0 ? 'up' : 'down'}">${c >= 0 ? '▲' : '▼'} ${Math.abs(c).toFixed(2)}%</em></span>`).join('');
+  return `<div class="sc" data-open="${open ? mode : ''}">
+    <canvas class="sc-canvas" aria-label="六个交易所的实时报价汇入融合价的动态示意" role="img"></canvas>
+    <header class="sc-top">
+      <div class="sc-brand">${mark(34)}<div><b>Crypto<span class="wm">Guard</span></b><small>多源行情风控终端</small></div></div>
+      <nav class="sc-nav">
+        <div class="sc-about"><button type="button" class="sc-link" data-about aria-expanded="false">${icon('info', 16)}了解 CryptoGuard</button>
+          <div class="sc-pop" role="dialog" aria-label="网站介绍">
+            <b class="sc-pop-h">每个读数，都带着它的可信度。</b>
+            <p>十个交易所独立采集、实时融合。谁偏离、偏多少、为什么被隔离，一眼看清，再决定怎么处置。</p>
+            ${[['shield', 'var(--consensus)', '多源融合', '每个价格附带偏离、时效与参与源'], ['spark', 'var(--brand)', '证据研判', '从异常到结论，每一步都能核对'], ['hand', 'var(--warning)', '处置留痕', '接管、确认、释放全程可复盘']].map(([ic, c, t, d]) => `<div class="sc-pop-row" style="--tone:${c}"><span class="ic">${icon(ic, 16)}</span><div><b>${t}</b><span>${d}</span></div></div>`).join('')}
+            <div class="sc-pop-stats"><div><b class="num">10</b><span>数据源</span></div><div><b class="num">11</b><span>实时作业</span></div><div><b class="num">&lt;1 s</b><span>融合延迟</span></div></div>
+          </div></div>
+        <button type="button" class="sc-link" data-open-auth="login">登录</button>
+        <button type="button" class="btn primary" data-open-auth="register" style="height:36px;padding:0 16px">免费注册</button>
+      </nav>
+    </header>
+    <div class="sc-center" aria-live="polite">
+      <div class="sc-sym" role="tablist">${SCENE_SYMBOLS.map(([sy], i) => `<button type="button" role="tab" aria-selected="${i === 0}" data-sym="${i}">${sy.split('-')[0]}</button>`).join('')}</div>
+      <div class="sc-price num" data-sc-price>67,412.50</div>
+      <div class="sc-state"><span class="chip ok" data-sc-state><i></i>6 / 6 源共识</span><span class="faint" data-sc-note>所有数据源都在 ±8 bps 容差内</span></div>
+    </div>
+    <div class="sc-tip" data-tip hidden></div>
+    <div class="sc-hint">${icon('hand', 14)} 移动鼠标搅动数据流 · 悬停交易所查看偏离 · 拖动旋转 · 按 <kbd>L</kbd> 登录</div>
+    <footer class="sc-tape" aria-label="行情跑马灯"><div class="sc-tape-run">${tape}${tape}</div></footer>
+    <div class="sc-modal" data-modal ${open ? '' : 'hidden'}><div class="sc-scrim" data-close></div>
+      <div class="sc-dialog" role="dialog" aria-modal="true" aria-label="登录或注册"><button type="button" class="sc-x" data-close aria-label="关闭">${icon('x', 16)}</button>${authCard(mode === 'register' ? 'register' : 'login', reason)}</div></div>
+  </div>`;
+}
+function login(reason) { return authPage('login', reason); }
+function register() { return authPage('register', false); }
+
+function initAuth(root) {
+  const stage = root.querySelector('.sc'); if (!stage) return () => {};
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const timers = []; let raf = 0; const off = [];
+  const on = (el, ev, fn, opt) => { el.addEventListener(ev, fn, opt); off.push(() => el.removeEventListener(ev, fn, opt)); };
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const canvas = stage.querySelector('.sc-canvas'); const ctx = canvas.getContext('2d');
+  let W = 0, H = 0, dpr = 1;
+  const size = () => { const r = stage.getBoundingClientRect(); dpr = Math.min(2, devicePixelRatio || 1); W = r.width; H = r.height; canvas.width = W * dpr; canvas.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  size(); on(window, 'resize', size);
+
+  // State.
+  const rnd = rng(7); let sym = 0; let price = SCENE_SYMBOLS[0][1]; let outlier = false; let hover = -1; let spin = 0, spinV = 0.0009, drag = null;
+  const mouse = { x: -9999, y: -9999, active: false };
+  const dev = SCENE_SOURCES.map(([, , v]) => v);
+  const stars = Array.from({ length: 140 }, () => ({ x: rnd(), y: rnd(), z: .3 + rnd() * .7 }));
+  const parts = []; SCENE_SOURCES.forEach((_, s) => { for (let k = 0; k < 84; k++) parts.push({ s, u: rnd(), v: .0025 + rnd() * .004, j: (rnd() - .5) * 26, dx: 0, dy: 0 }); });
+  let colors = {}; let fc = 0; let dark = true;
+  const readColors = () => { dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : !matchMedia('(prefers-color-scheme: light)').matches; colors = { brand: css('--brand'), cons: css('--consensus'), quar: css('--quarantine-fg'), text: css('--text-1'), t3: css('--text-3'), rule: css('--rule-2'), bg: css('--ink-0') }; };
+  readColors();
+
+  // OKX's mark is white on dark and ink on light.
+  const scol = (i) => (SCENE_SOURCES[i][0] === 'OKX' ? colors.text : SCENE_SOURCES[i][1]);
+  const center = () => ({ x: W / 2, y: H * 0.48 });
+  const nodePos = (i) => { const c = center(); const a = spin + i / SCENE_SOURCES.length * Math.PI * 2 - Math.PI / 2; const rx = Math.min(W * 0.36, 620), ry = Math.min(H * 0.33, 300); const push = i === 4 && outlier ? 1.18 : 1; return { x: c.x + Math.cos(a) * rx * push, y: c.y + Math.sin(a) * ry * push }; };
+  const bez = (p0, p1, p2, t) => ({ x: (1 - t) * (1 - t) * p0.x + 2 * (1 - t) * t * p1.x + t * t * p2.x, y: (1 - t) * (1 - t) * p0.y + 2 * (1 - t) * t * p1.y + t * t * p2.y });
+
+  const frame = (now) => {
+    const t = now / 1000; if (!drag) spin += spinV; if (fc++ % 60 === 0) readColors();
+    ctx.clearRect(0, 0, W, H);
+    const c = center(); const core = Math.min(W, H) * 0.085;
+    // Stars with parallax.
+    const px = (mouse.active ? (mouse.x - W / 2) / W : 0), py = (mouse.active ? (mouse.y - H / 2) / H : 0);
+    ctx.fillStyle = colors.t3; stars.forEach((st) => { ctx.globalAlpha = .18 + st.z * .3; ctx.fillRect(st.x * W - px * 24 * st.z, st.y * H - py * 24 * st.z, st.z * 1.6, st.z * 1.6); });
+    ctx.globalAlpha = 1;
+    // Calibration rings around the core.
+    for (let r = 0; r < 3; r++) { ctx.beginPath(); ctx.arc(c.x, c.y, core * (1.6 + r * .9), 0, Math.PI * 2); ctx.strokeStyle = colors.rule; ctx.globalAlpha = .55 - r * .15; ctx.lineWidth = 1; ctx.setLineDash(r === 1 ? [3, 6] : []); ctx.stroke(); }
+    ctx.setLineDash([]);
+    const ticks = 72; for (let k = 0; k < ticks; k++) { const a = k / ticks * Math.PI * 2 + t * .12; const r1 = core * 2.5, r2 = r1 + (k % 6 === 0 ? 10 : 5); ctx.beginPath(); ctx.moveTo(c.x + Math.cos(a) * r1, c.y + Math.sin(a) * r1); ctx.lineTo(c.x + Math.cos(a) * r2, c.y + Math.sin(a) * r2); ctx.strokeStyle = colors.cons; ctx.globalAlpha = k % 6 === 0 ? .55 : .22; ctx.stroke(); }
+    ctx.globalAlpha = 1;
+    // Streams.
+    const nodes = SCENE_SOURCES.map((_, i) => nodePos(i));
+    const ctrl = nodes.map((n, i) => { const mx = (n.x + c.x) / 2, my = (n.y + c.y) / 2; const nx = -(c.y - n.y), ny = c.x - n.x; const L = Math.hypot(nx, ny) || 1; const bend = (i % 2 ? 1 : -1) * 70; return { x: mx + nx / L * bend, y: my + ny / L * bend }; });
+    nodes.forEach((n, i) => { const out = i === 4 && outlier; ctx.beginPath(); ctx.moveTo(n.x, n.y); ctx.quadraticCurveTo(ctrl[i].x, ctrl[i].y, c.x, c.y); ctx.strokeStyle = out ? colors.quar : (hover === i ? colors.brand : colors.cons); ctx.globalAlpha = hover === i ? .5 : out ? .3 : .12; ctx.lineWidth = hover === i ? 2 : 1; ctx.setLineDash(out ? [4, 6] : []); ctx.stroke(); });
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    const block = core * 2.5; ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+    parts.forEach((p) => {
+      const out = p.s === 4 && outlier; if (!still) p.u += p.v * (hover === p.s ? 1.8 : 1);
+      if (p.u > 1) { p.u = 0; p.j = (rnd() - .5) * 26; }
+      const pt = bez(nodes[p.s], ctrl[p.s], c, p.u); const dir = bez(nodes[p.s], ctrl[p.s], c, Math.min(1, p.u + .01));
+      const nx = -(dir.y - pt.y), ny = dir.x - pt.x; const L = Math.hypot(nx, ny) || 1; let x = pt.x + nx / L * p.j * (1 - p.u), y = pt.y + ny / L * p.j * (1 - p.u);
+      // The isolated source's ticks stop at the calibration ring and scatter.
+      const dc = Math.hypot(x - c.x, y - c.y); if (out && dc < block) { p.u = 0; return; }
+      if (mouse.active) { const mx = x - mouse.x, my = y - mouse.y, md = Math.hypot(mx, my); if (md < 120) { const f = (120 - md) / 120; p.dx += mx / md * f * 6; p.dy += my / md * f * 6; } }
+      p.dx *= .9; p.dy *= .9; x += p.dx; y += p.dy;
+      // Comet ticks: the source's own colour leaving the exchange, consensus teal once calibrated; they dim over the readout.
+      const fade = Math.min(1, p.u * 6) * Math.min(1, (1 - p.u) * 8) * Math.min(1, Math.max(.12, (dc - core * .9) / (core * 1.6)));
+      const tx = (dir.x - pt.x), ty = (dir.y - pt.y), tl = Math.hypot(tx, ty) || 1, tail = 9 + p.v * 1600;
+      ctx.globalAlpha = fade * (out ? .95 : .85); ctx.strokeStyle = out ? colors.quar : hover === p.s ? colors.brand : p.u < .38 ? scol(p.s) : colors.cons;
+      ctx.lineWidth = out ? 2.4 : 1.9; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x - tx / tl * tail, y - ty / tl * tail); ctx.lineTo(x, y); ctx.stroke();
+    });
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    // Core glow.
+    const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, core * 2.2); g.addColorStop(0, colors.brand); g.addColorStop(1, 'transparent');
+    ctx.globalAlpha = .22 + Math.sin(t * 2) * .05; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, core * 2.2, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    // Nodes.
+    nodes.forEach((n, i) => {
+      const [name] = SCENE_SOURCES[i]; const col = scol(i); const out = i === 4 && outlier; const r = hover === i ? 15 : 12;
+      ctx.beginPath(); ctx.arc(n.x, n.y, r + 6, 0, Math.PI * 2); ctx.fillStyle = out ? colors.quar : col; ctx.globalAlpha = .16; ctx.fill();
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fillStyle = colors.bg; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = out ? colors.quar : col; ctx.setLineDash(out ? [3, 3] : []); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(n.x, n.y, 4, 0, Math.PI * 2); ctx.fillStyle = out ? colors.quar : col; ctx.fill();
+      ctx.font = '600 12.5px Geist, "Noto Sans SC", sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = out ? colors.quar : colors.text; ctx.fillText(name, n.x, n.y + r + 20);
+      ctx.font = '500 11px Geist, sans-serif'; ctx.fillStyle = out ? colors.quar : colors.t3; ctx.fillText(out ? '已隔离 · +11.6 bps' : `${dev[i] >= 0 ? '+' : ''}${dev[i].toFixed(1)} bps`, n.x, n.y + r + 35);
+    });
+    stage._nodes = nodes;
+    if (!still) raf = requestAnimationFrame(frame);
+  };
+  raf = requestAnimationFrame(frame);
+
+  // Pointer: stir, hover a source, drag to rotate.
+  const tip = stage.querySelector('[data-tip]');
+  on(stage, 'pointermove', (e) => {
+    const r = stage.getBoundingClientRect(); mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; mouse.active = true;
+    if (drag) { spin = drag.spin + (mouse.x - drag.x) / 260; return; }
+    const nodes = stage._nodes || []; hover = nodes.findIndex((n) => Math.hypot(n.x - mouse.x, n.y - mouse.y) < 26);
+    canvas.style.cursor = hover >= 0 ? 'pointer' : 'grab';
+    if (hover >= 0) { const [name, , , lat] = SCENE_SOURCES[hover]; const out = hover === 4 && outlier; const q = price * (1 + (out ? 11.6 : dev[hover]) / 1e4); tip.hidden = false; tip.style.left = `${nodes[hover].x}px`; tip.style.top = `${nodes[hover].y - 22}px`; tip.innerHTML = `<b>${name}</b><span class="num">${fmt(q, 2)}</span><span>偏离 <b class="num" style="color:${out ? 'var(--quarantine-fg)' : 'var(--consensus)'}">${out ? '+11.6' : (dev[hover] >= 0 ? '+' : '') + dev[hover].toFixed(1)} bps</b></span><span>延迟 <b class="num">${lat} ms</b></span><span>${out ? '<span class="chip quar">已隔离，不参与融合</span>' : '<span class="chip ok">采纳</span>'}</span>`; } else tip.hidden = true;
+  });
+  on(stage, 'pointerleave', () => { mouse.active = false; hover = -1; tip.hidden = true; });
+  on(canvas, 'pointerdown', (e) => { drag = { x: e.clientX - stage.getBoundingClientRect().left, spin }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; });
+  on(canvas, 'pointerup', () => { drag = null; canvas.style.cursor = 'grab'; });
+
+  // Symbol switch and live price.
+  const priceEl = stage.querySelector('[data-sc-price]');
+  const setSym = (i) => { sym = i; price = SCENE_SYMBOLS[i][1]; stage.querySelectorAll('[data-sym]').forEach((b) => b.setAttribute('aria-selected', String(+b.dataset.sym === i))); priceEl.classList.remove('swap'); void priceEl.offsetWidth; priceEl.classList.add('swap'); priceEl.textContent = fmt(price, 2); };
+  stage.querySelectorAll('[data-sym]').forEach((b) => on(b, 'click', () => setSym(+b.dataset.sym)));
+  const tickers = [...stage.querySelectorAll('.sc-tape-item b')];
+  const every = (ms, fn) => { fn(); if (!still) timers.push(setInterval(fn, ms)); };
+  let step = 0;
+  every(1100, () => {
+    step += 1; outlier = step % 10 >= 6;
+    const next = price * (1 + (rnd() - .48) * .0012); const up = next >= price; price = next; priceEl.textContent = fmt(price, 2); priceEl.classList.remove('flash-up', 'flash-down'); void priceEl.offsetWidth; priceEl.classList.add(up ? 'flash-up' : 'flash-down');
+    dev.forEach((v, i) => { dev[i] = SCENE_SOURCES[i][2] + Math.sin(step * .8 + i * 1.9) * 1.1; });
+    const st = stage.querySelector('[data-sc-state]'), note = stage.querySelector('[data-sc-note]');
+    st.className = `chip ${outlier ? 'quar' : 'ok'}`; st.innerHTML = outlier ? '<i></i>Kraken 已隔离 · 5 / 6 源参与' : '<i></i>6 / 6 源共识';
+    note.textContent = outlier ? 'Kraken 偏离 +11.6 bps，越过容差，它的报价停在校准环外' : '所有数据源都在 ±8 bps 容差内';
+    tickers.forEach((b) => { if (rnd() < .3) { b.classList.remove('flash-up', 'flash-down'); void b.offsetWidth; b.classList.add(rnd() < .5 ? 'flash-up' : 'flash-down'); } });
+  });
+
+  // About popover: opens on hover or click.
+  const about = stage.querySelector('.sc-about'); const aboutBtn = about.querySelector('[data-about]');
+  on(aboutBtn, 'click', () => { const o = about.classList.toggle('open'); aboutBtn.setAttribute('aria-expanded', String(o)); });
+
+  // Auth dialog.
+  const modal = stage.querySelector('[data-modal]'); const card = modal.querySelector('.lg-card');
+  const show = (mode) => { card.dataset.mode = mode; card.querySelectorAll('[data-form]').forEach((f) => { f.hidden = f.dataset.form !== mode; }); card.querySelectorAll('[role=tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === mode))); history.replaceState(null, '', `#${mode}`); setTimeout(() => card.querySelector(`[data-form="${mode}"] input`).focus({ preventScroll: true }), 60); };
+  const openAuth = (mode) => { modal.hidden = false; stage.dataset.open = mode; show(mode); };
+  const closeAuth = () => { modal.hidden = true; stage.dataset.open = ''; };
+  stage.querySelectorAll('[data-open-auth]').forEach((b) => on(b, 'click', () => openAuth(b.dataset.openAuth)));
+  modal.querySelectorAll('[data-close]').forEach((b) => on(b, 'click', closeAuth));
+  on(document, 'keydown', (e) => { if (e.key === 'Escape') { closeAuth(); about.classList.remove('open'); } else if ((e.key === 'l' || e.key === 'L') && modal.hidden && !/input|textarea/i.test(e.target.tagName)) openAuth('login'); });
+  on(card, 'click', (e) => { const b = e.target.closest('[data-tab]'); if (b) { e.preventDefault(); e.stopPropagation(); show(b.dataset.tab); } });
+  on(card.querySelector('[data-eye]'), 'click', (e) => { const input = e.currentTarget.parentElement.querySelector('input'); const s2 = input.type === 'password'; input.type = s2 ? 'text' : 'password'; e.currentTarget.textContent = s2 ? '隐藏' : '显示'; e.currentTarget.setAttribute('aria-label', s2 ? '隐藏密码' : '显示密码'); });
+  on(card, 'keyup', (e) => { const caps = card.querySelector('[data-caps]'); if (caps && e.getModifierState) caps.hidden = !(e.getModifierState('CapsLock') && e.target.type === 'password'); });
+  const reg = card.querySelector('[data-form="register"]');
+  on(reg, 'input', () => {
+    const u = reg.elements['r-username'].value.trim(), p = reg.elements['r-password'].value, c = reg.elements['r-confirm'].value;
+    reg.querySelector('[data-ok-user]').hidden = !(u.length >= 3 && u.length <= 20); reg.querySelector('[data-ok-match]').hidden = !(c && c === p);
+    const score = !p ? 0 : (p.length >= 5) + (p.length >= 10) + (/[A-Z]/.test(p) && /[a-z]/.test(p)) + (/\d/.test(p) && /[^\w]/.test(p));
+    const st = reg.querySelector('[data-strength]'); st.dataset.score = String(score); st.querySelector('span').textContent = ['输入密码查看强度', '弱', '一般', '良好', '强'][score];
+  });
+  card.querySelectorAll('[data-form]').forEach((form) => on(form, 'submit', (e) => {
+    e.preventDefault(); const err = form.querySelector('[data-err]'); const btn = form.querySelector('.lg-submit'); const label = btn.querySelector('[data-label]');
+    const values = [...form.querySelectorAll('input:not([type=checkbox])')]; let msg = '';
+    if (form.dataset.form === 'login') { if (!values[0].value.trim() || !values[1].value) msg = '请输入用户名和密码'; }
+    else { const [u, , p, c] = values.map((v) => v.value); if (u.trim().length < 3) msg = '用户名需要 3–20 个字符'; else if (p.length < 5) msg = '密码需要 5–20 个字符'; else if (p !== c) msg = '两次输入的密码不一致'; }
+    err.hidden = !msg; err.textContent = msg; if (msg) { form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake'); return; }
+    btn.classList.add('busy'); label.textContent = form.dataset.form === 'login' ? '正在验证…' : '正在创建…';
+    timers.push(setTimeout(() => { btn.classList.remove('busy'); btn.classList.add('done'); label.textContent = form.dataset.form === 'login' ? '验证通过，正在进入工作台' : '账号已创建，请登录'; timers.push(setTimeout(() => { if (form.dataset.form === 'login') location.hash = 'dashboard'; else { btn.classList.remove('done'); label.textContent = '创建账号'; show('login'); } }, 1100)); }, 1200));
+  }));
+
+  return () => { cancelAnimationFrame(raf); timers.forEach((id) => { clearInterval(id); clearTimeout(id); }); off.forEach((f) => f()); };
 }
 function notFound() {
   return `<main style="min-height:100%;display:grid;place-items:center;padding:40px max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px))"><div style="max-width:520px;display:flex;flex-direction:column;gap:18px">${band({ w: 300, h: 80, tol: 8, sources: [{ n: '/alerts/2048', v: 19 }] })}<div class="faint num" style="letter-spacing:.2em">404</div><h1 style="font-size:28px;font-weight:650">这个页面不存在</h1><p class="dim">地址 <span class="mono" style="background:var(--ink-2);padding:2px 6px;border-radius:4px">/alerts/2048</span> 没有对应的页面。检查链接是否完整，或从下面继续。</p><div style="display:flex;gap:8px"><button class="btn primary" type="button" data-go="dashboard">回到运行总览</button><button class="btn" type="button">返回上一页</button></div></div></main>`;
@@ -888,15 +1470,19 @@ function palette() {
 
 /* ---------------------------------------------------------------- router */
 const PAGES = { dashboard, market, arbitrage, alerts: () => alerts(false), copilot, analysis, strategies, backtest, paper, dq, symbols, storage, lineage, settings, forbidden };
+let teardown = () => {};
 function render(page) {
+  teardown(); teardown = () => {};
   const root = document.getElementById('root');
   if (page === 'login') root.innerHTML = login(false);
   else if (page === 'login-expired') root.innerHTML = login(true);
   else if (page === 'register') root.innerHTML = register();
   else if (page === 'notfound') root.innerHTML = notFound();
+  else if (page === 'brand') root.innerHTML = brandSheet();
   else if (page === 'palette') root.innerHTML = shell('settings', settings()) + palette();
   else if (page === 'dock') root.innerHTML = shell('alerts', alerts(true), { dock: whyDock() });
   else root.innerHTML = shell(page, (PAGES[page] || dashboard)());
+  if (page === 'login' || page === 'login-expired' || page === 'register') teardown = initAuth(root);
   document.getElementById('page-pick').value = page;
   window.scrollTo(0, 0);
 }
@@ -908,6 +1494,7 @@ document.getElementById('theme-btn').addEventListener('click', () => {
   const root = document.documentElement; const cur = root.dataset.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
   root.dataset.theme = cur === 'dark' ? 'light' : 'dark';
 });
+if (!document.documentElement.dataset.theme) document.documentElement.dataset.theme = 'light';
 const route = () => render(/^[a-z-]+$/.test(location.hash.slice(1)) ? location.hash.slice(1) : 'dashboard');
 window.addEventListener('hashchange', route);
 route();
