@@ -6,14 +6,16 @@ import type { QueryClient } from '@tanstack/react-query'
 
 import { sessionQueries } from '@/domains/session'
 import { createHttpClient, transportOf } from '@/shared/lib/http'
-import { createAppearanceController } from '@/shared/lib/appearance'
 import type { Platform } from '@/shared/lib/platform'
+import type { OpenConnection } from '@/shared/lib/realtime'
 import { createSession, type InvalidationReason, type Renewal, type SessionOptions } from '@/shared/lib/session'
 
 export interface PlatformOptions {
   /** Cross-tab coordination; the defaults use the browser's BroadcastChannel and Web Locks. */
   channel?: SessionOptions['channel']
   locks?: SessionOptions['locks']
+  /** Opens realtime connections; by default the shell uses STOMP over the backend's WebSocket endpoint. */
+  realtime?: OpenConnection
 }
 
 export function createPlatform(queryClient: QueryClient, options: PlatformOptions = {}): Platform {
@@ -40,7 +42,11 @@ export function createPlatform(queryClient: QueryClient, options: PlatformOption
     }
   }
 
-  return { session, transport: transportOf(http), appearance: createAppearanceController() }
+  return {
+    session,
+    transport: transportOf(http),
+    openRealtime: options.realtime,
+  }
 }
 
 /**

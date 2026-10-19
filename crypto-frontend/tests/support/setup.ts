@@ -44,3 +44,11 @@ Object.defineProperty(window, 'matchMedia', {
     return list
   },
 })
+
+// jsdom lacks reportError; in browsers it dispatches the window's error event, as this does.
+Object.defineProperty(window, 'reportError', {
+  writable: true,
+  value: (error: unknown): void => {
+    window.dispatchEvent(new ErrorEvent('error', { error, message: String(error) }))
+  },
+})

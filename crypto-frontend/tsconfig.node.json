@@ -17,6 +17,8 @@
     // The backend samples are shared by the component tests and the end-to-end tests.
     "tests/support/fixtures/samples.ts",
     // Inlined into index.html by vite.config.ts.
-    "src/shared/lib/storage/appearance.ts"
+    "src/shared/lib/storage/appearance.ts",
+    // Read by the realtime topic contract check.
+    "src/shared/lib/realtime/topics.ts"
   ]
 }

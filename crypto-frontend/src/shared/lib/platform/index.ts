@@ -1,4 +1,4 @@
-import type { AppearanceController } from '../appearance'
+import type { OpenConnection } from '../realtime'
 import type { Session } from '../session'
 
 /**
@@ -14,6 +14,9 @@ export interface Transport {
 export interface Platform {
   session: Session
   transport: Transport
-  /** This browser's theme and colour convention. */
-  appearance: AppearanceController
+  /**
+   * How realtime connections are opened, when not the default STOMP transport (tests pass a fake).
+   * The connection itself belongs to the workspace shell, which creates it.
+   */
+  openRealtime?: OpenConnection | undefined
 }

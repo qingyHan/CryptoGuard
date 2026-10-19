@@ -1,4 +1,4 @@
-import type { Route } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 
 import { sample, type SampleName } from '../support/fixtures/samples.ts'
 
@@ -6,4 +6,24 @@ import { sample, type SampleName } from '../support/fixtures/samples.ts'
 export async function fulfillWith(route: Route, name: SampleName): Promise<void> {
   const { status, headers, body } = sample(name)
   await route.fulfill({ status, contentType: 'application/json', headers: { ...headers }, body: JSON.stringify(body) })
+}
+
+/**
+ * Answers what every workspace page asks for besides its own data: the pulse strip's fused prices and
+ * unread count. The realtime link is refused (there is no backend), so the strip shows its polling
+ * state; a test that needs a live link routes the WebSocket itself before calling this.
+ */
+export async function serveWorkspaceShell(target: Pick<Page, 'route' | 'routeWebSocket'>): Promise<void> {
+  await target.routeWebSocket('**/ws/websocket', (socket) => {
+    void socket.close()
+  })
+  await target.route('**/api/market/price?*', (route) =>
+    fulfillWith(
+      route,
+      new URL(route.request().url()).searchParams.get('symbol') === 'ETH-USDT'
+        ? 'market/price.eth'
+        : 'market/price.btc',
+    ),
+  )
+  await target.route('**/api/alerts/unread/count', (route) => fulfillWith(route, 'alerts/unread-count.ok'))
 }

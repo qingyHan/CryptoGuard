@@ -55,7 +55,7 @@ export function SettingsPage({ platform }: SettingsPageProps): React.JSX.Element
       </SettingsSection>
 
       <SettingsSection id="appearance" title="外观" summary="这台浏览器上的主题、涨跌颜色与表格密度。">
-        <AppearanceSettings controller={platform.appearance} />
+        <AppearanceSettings />
       </SettingsSection>
 
       <SignOutDialog platform={platform} open={signOutOpen} onOpenChange={setSignOutOpen} />

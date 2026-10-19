@@ -48,6 +48,13 @@ function serveAuth({
       calls.me += 1
       return respondWith(me === 'ok' ? 'auth/me.ok' : 'auth/me.failed')
     }),
+    // The shell's pulse strip reads the fused BTC and ETH prices and the unread alert count.
+    http.get('/api/market/price', ({ request }) =>
+      respondWith(
+        new URL(request.url).searchParams.get('symbol') === 'ETH-USDT' ? 'market/price.eth' : 'market/price.btc',
+      ),
+    ),
+    http.get('/api/alerts/unread/count', () => respondWith('alerts/unread-count.ok')),
     http.post('/api/auth/logout', () => {
       calls.logout += 1
       return respondWith(logout === 'ok' ? 'auth/logout.ok' : 'auth/logout.failed')
@@ -338,6 +345,21 @@ describe('appearance settings', () => {
       direction: 'green-up',
       density: 'comfortable',
     })
+  })
+
+  it('takes the appearance another tab chose while the workspace is open', async () => {
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+    const themes = within(await screen.findByRole('region', { name: '外观' })).getByRole('group', { name: '主题' })
+
+    localStorage.setItem(
+      'cg.appearance',
+      JSON.stringify({ theme: 'light', direction: 'red-up', density: 'comfortable' }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: 'cg.appearance', storageArea: localStorage }))
+
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    expect(await within(themes).findByRole('radio', { name: /^浅色/ })).toBeChecked()
   })
 
   it('switches the colour convention for rising and falling prices', async () => {

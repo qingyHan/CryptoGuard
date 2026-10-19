@@ -4,7 +4,7 @@ import { SunIcon } from '@phosphor-icons/react/dist/csr/Sun'
 
 import {
   useAppearance,
-  type AppearanceController,
+  useAppearanceController,
   type Density,
   type Direction,
   type ThemePreference,
@@ -23,7 +23,8 @@ const DENSITIES: readonly { value: Density; label: string; description: string }
 ]
 
 /** Theme, colour convention and row density, applied at once to every open tab. */
-export function AppearanceSettings({ controller }: { controller: AppearanceController }): React.JSX.Element {
+export function AppearanceSettings(): React.JSX.Element {
+  const controller = useAppearanceController()
   const { appearance, theme, persisted } = useAppearance(controller)
   const themes = [
     {

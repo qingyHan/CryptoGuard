@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { createContext, use, useSyncExternalStore } from 'react'
 
 import {
   applyAppearance,
@@ -19,7 +19,11 @@ export interface AppearanceController {
   /** Applies the appearance at once, everywhere in this tab, and stores it for the others. */
   set: (appearance: Appearance) => void
   subscribe: (listener: () => void) => () => void
-  dispose: () => void
+  /**
+   * Follows other tabs and the system theme until the returned function is called. It can be called
+   * again after stopping, as an effect that React runs twice in development does.
+   */
+  watch: () => () => void
 }
 
 export function createAppearanceController(): AppearanceController {
@@ -30,17 +34,11 @@ export function createAppearanceController(): AppearanceController {
     for (const listener of listeners) listener()
   }
 
-  // Another tab chose an appearance: take the stored one.
-  const stopWatchingStorage = onAppearanceStored(() => {
-    publish({ ...applyAppearance(), persisted: true })
-  })
   // The system switched between light and dark: matters only while following it.
-  const systemTheme = matchMedia('(prefers-color-scheme: dark)')
   const followSystem = (): void => {
     if (state.appearance.theme === 'system')
       publish({ ...applyAppearance(state.appearance), persisted: state.persisted })
   }
-  systemTheme.addEventListener('change', followSystem)
 
   return {
     current: () => state,
@@ -54,12 +52,33 @@ export function createAppearanceController(): AppearanceController {
         listeners.delete(listener)
       }
     },
-    dispose: () => {
-      stopWatchingStorage()
-      systemTheme.removeEventListener('change', followSystem)
-      listeners.clear()
+    watch: () => {
+      // Another tab chose an appearance: take the stored one.
+      const stopWatchingStorage = onAppearanceStored(() => {
+        publish({ ...applyAppearance(), persisted: true })
+      })
+      const systemTheme = matchMedia('(prefers-color-scheme: dark)')
+      systemTheme.addEventListener('change', followSystem)
+      return () => {
+        stopWatchingStorage()
+        systemTheme.removeEventListener('change', followSystem)
+      }
     },
   }
+}
+
+const AppearanceContext = createContext<AppearanceController | undefined>(undefined)
+
+/**
+ * Makes `value` the appearance controller of everything below it. The workspace shell provides it:
+ * before sign-in nothing changes the appearance, and the first frame is themed by the inline script.
+ */
+export const AppearanceProvider = AppearanceContext
+
+export function useAppearanceController(): AppearanceController {
+  const controller = use(AppearanceContext)
+  if (controller === undefined) throw new Error('useAppearanceController needs an AppearanceProvider above it.')
+  return controller
 }
 
 /** The current appearance, re-rendering when it changes here, in another tab, or in the system. */

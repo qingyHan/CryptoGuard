@@ -1,7 +1,13 @@
 import { act, renderHook } from '@testing-library/react'
+import { createElement, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createAppearanceController, useAppearance } from '@/shared/lib/appearance'
+import {
+  AppearanceProvider,
+  createAppearanceController,
+  useAppearance,
+  useAppearanceController,
+} from '@/shared/lib/appearance'
 import { APPEARANCE_STORAGE_KEY } from '@/shared/lib/storage'
 
 const root = document.documentElement
@@ -41,7 +47,6 @@ describe('appearance controller', () => {
       theme: 'light',
       persisted: true,
     })
-    controller.dispose()
   })
 
   it('applies a choice at once, stores it, and tells its listeners', () => {
@@ -59,7 +64,6 @@ describe('appearance controller', () => {
       density: 'comfortable',
     })
     expect(listener).toHaveBeenCalledOnce()
-    controller.dispose()
   })
 
   it('still applies a choice the browser refuses to store, and says it was not kept', () => {
@@ -72,11 +76,11 @@ describe('appearance controller', () => {
 
     expect(root).toHaveAttribute('data-theme', 'light')
     expect(controller.current().persisted).toBe(false)
-    controller.dispose()
   })
 
   it('takes the appearance another tab stored', () => {
     const controller = createAppearanceController()
+    const stopWatching = controller.watch()
     localStorage.setItem(
       APPEARANCE_STORAGE_KEY,
       JSON.stringify({ theme: 'light', direction: 'red-up', density: 'comfortable' }),
@@ -86,12 +90,13 @@ describe('appearance controller', () => {
 
     expect(controller.current().appearance).toEqual({ theme: 'light', direction: 'red-up', density: 'comfortable' })
     expect(root).toHaveAttribute('data-direction', 'red-up')
-    controller.dispose()
+    stopWatching()
   })
 
   it('follows the system theme while set to follow it, and ignores it otherwise', () => {
     const system = controllableSystem('dark')
     const controller = createAppearanceController()
+    const stopWatching = controller.watch()
     expect(controller.current().theme).toBe('dark')
 
     system.switchTo('light')
@@ -101,22 +106,38 @@ describe('appearance controller', () => {
     controller.set({ theme: 'dark', direction: 'green-up', density: 'comfortable' })
     system.switchTo('light')
     expect(root).toHaveAttribute('data-theme', 'dark')
-    controller.dispose()
+    stopWatching()
   })
 
-  it('stops listening once disposed', () => {
+  it('tells a listener nothing after it unsubscribes', () => {
+    const controller = createAppearanceController()
+    const listener = vi.fn<() => void>()
+    controller.subscribe(listener)()
+
+    controller.set({ theme: 'light', direction: 'green-up', density: 'comfortable' })
+
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it('follows nothing outside watching, and follows again when watched again, as an effect run twice does', () => {
     const system = controllableSystem('dark')
     const controller = createAppearanceController()
     const listener = vi.fn<() => void>()
-    const stop = controller.subscribe(listener)
-    stop()
     controller.subscribe(listener)
-    controller.dispose()
 
     system.switchTo('light')
-    window.dispatchEvent(new StorageEvent('storage', { key: APPEARANCE_STORAGE_KEY, storageArea: localStorage }))
-
     expect(listener).not.toHaveBeenCalled()
+
+    controller.watch()()
+    system.switchTo('dark')
+    window.dispatchEvent(new StorageEvent('storage', { key: APPEARANCE_STORAGE_KEY, storageArea: localStorage }))
+    expect(listener).not.toHaveBeenCalled()
+
+    const stopWatching = controller.watch()
+    system.switchTo('light')
+    expect(listener).toHaveBeenCalledOnce()
+    expect(controller.current().theme).toBe('light')
+    stopWatching()
   })
 })
 
@@ -130,6 +151,21 @@ describe('useAppearance', () => {
     })
 
     expect(result.current.appearance).toEqual({ theme: 'light', direction: 'red-up', density: 'comfortable' })
-    controller.dispose()
+  })
+})
+
+describe('useAppearanceController', () => {
+  it('returns the controller the workspace provides', () => {
+    const controller = createAppearanceController()
+    const wrapper = ({ children }: { children: ReactNode }): ReactNode =>
+      createElement(AppearanceProvider, { value: controller }, children)
+    const { result } = renderHook(() => useAppearanceController(), { wrapper })
+
+    expect(result.current).toBe(controller)
+  })
+
+  it('names the missing provider when used outside one', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect(() => renderHook(() => useAppearanceController())).toThrow(/needs an AppearanceProvider/)
   })
 })

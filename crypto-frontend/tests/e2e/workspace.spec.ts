@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
-import { fulfillWith } from './samples'
+import { fulfillWith, serveWorkspaceShell } from './samples'
 
 /** Answers the auth endpoints; the refresh cookie is valid unless `signedIn` is false. */
 // Chrome separates the visually hidden "账户：" from the visible name with a space.
@@ -14,6 +14,7 @@ async function serveAuth(page: Page, { signedIn = true }: { signedIn?: boolean }
   await page.route('**/api/auth/refresh', (route) =>
     fulfillWith(route, signedIn ? 'auth/refresh.ok' : 'auth/refresh.rejected'),
   )
+  await serveWorkspaceShell(page)
   await page.route('**/api/auth/login', (route) => fulfillWith(route, 'auth/login.ok'))
   await page.route('**/api/auth/me', (route) => fulfillWith(route, 'auth/me.ok'))
   await page.route('**/api/auth/logout', async (route) => {
@@ -136,6 +137,7 @@ test.describe('design walkthrough', () => {
         JSON.stringify({ theme, direction: 'green-up', density }),
       )
       await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+      await serveWorkspaceShell(page)
       await page.goto('/design')
       await expect(page.getByRole('heading', { name: '设计走查', level: 1 })).toBeVisible()
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
@@ -144,4 +146,18 @@ test.describe('design walkthrough', () => {
       expect(results.violations).toEqual([])
     })
   }
+})
+
+test.describe('pulse strip', () => {
+  test('without a realtime link it says it is polling, and still shows prices and unread alerts', async ({ page }) => {
+    await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+    await serveWorkspaceShell(page)
+    await page.goto('/settings')
+
+    const strip = page.getByRole('region', { name: '脉搏条' })
+    await expect(strip.getByRole('status')).toHaveText(/重连中 · 轮询|离线 · 轮询/)
+    await expect(strip.getByText('67,412.50')).toBeVisible()
+    await expect(strip.getByText('5 源 · 剔除 1')).toBeVisible()
+    await expect(strip.getByText('12', { exact: true })).toBeVisible()
+  })
 })

@@ -1,8 +1,14 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { Avatar, Badge, BrandMark, ConfirmDialog, Dialog, IconButton, Kbd, PageHeader } from '@/shared/ui'
+
+// Dialogs load their implementation on first open; load it once up front so the first test does not
+// pay for transforming Base UI inside its own time budget.
+beforeAll(async () => {
+  await import('@/shared/ui/dialog/dialog-impl')
+}, 30_000)
 
 describe('IconButton', () => {
   it('is a button named by its label, whatever icon it shows', async () => {

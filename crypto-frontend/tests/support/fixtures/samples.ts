@@ -17,6 +17,43 @@ export interface Sample {
 const AUTH_CONTROLLER =
   'crypto-api-service AuthController + AuthTokenResponse/AuthUserProfile + ApiResponse (source, not a capture)'
 const EXCEPTION_HANDLER = 'crypto-api-service GlobalExceptionHandler.handleAuthentication (source, not a capture)'
+const MARKET_PRICE =
+  'crypto-api-service MarketRealtimeController.getPrice (source=fused) + collector FusionPriceEngine snapshot (source, not a capture)'
+const ALERT_CONTROLLER = 'crypto-api-service AlertController.getUnreadCount + ApiResponse (source, not a capture)'
+
+/** A rolling-trust snapshot as the collector writes it (FusionPriceEngine.RollingTrust). */
+const rolling = (score: number) => ({
+  status: 'CURRENT',
+  score,
+  windowEnd: 1_760_752_740_000,
+  evaluatedAt: 1_760_752_745_000,
+  maxAgeMs: 300_000,
+  effectiveFactor: score,
+})
+
+/** BTC fused from five sources; Kraken down-weighted; Bitget excluded (combined trust ≤ 0.2, no price). */
+const btcSnapshot = {
+  source: 'fused',
+  symbol: 'BTC-USDT',
+  price: 67412.5,
+  quoteOrigin: 'LIVE',
+  changePercent: 0.82,
+  timestamp: '2026-10-18T02:05:00Z',
+  sourcePrices: { binance: 67418.2, okx: 67409.8, bybit: 67420.1, coinbase: 67401.0, kraken: 67455.6 },
+  sourceWeights: { binance: 0.35, okx: 0.3, bybit: 0.2, coinbase: 0.1, kraken: 0.05 },
+  sourceTrust: { binance: 1, okx: 1, bybit: 1, coinbase: 1, kraken: 0.62 },
+  sourceRollingTrust: {
+    binance: rolling(1),
+    okx: rolling(1),
+    bybit: rolling(1),
+    coinbase: rolling(1),
+    kraken: rolling(0.62),
+    bitget: rolling(0.15),
+  },
+  sourceEventTimes: { binance: 1_760_753_099_200, okx: 1_760_753_099_100, bybit: 1_760_753_098_900 },
+  confidence: 0.93,
+}
+
 const SERVER_ERROR = 'crypto-api-service GlobalExceptionHandler.handleException (source, not a capture)'
 
 /** Every response carries one; `ApiResponse.traceId` is never set and absent from the JSON. */
@@ -90,6 +127,36 @@ const SAMPLES = {
     status: 500,
     headers: traced('trace-logout-500'),
     body: { code: 500, message: '服务器内部错误，请稍后重试', timestamp: '2026-10-18T02:10:00Z' },
+  },
+  'market/price.btc': {
+    source: MARKET_PRICE,
+    status: 200,
+    headers: traced('trace-price-btc'),
+    body: { code: 200, message: 'Success', data: btcSnapshot, timestamp: '2026-10-18T02:05:00Z' },
+  },
+  'market/price.eth': {
+    source: MARKET_PRICE,
+    status: 200,
+    headers: traced('trace-price-eth'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        ...btcSnapshot,
+        symbol: 'ETH-USDT',
+        price: 3486.72,
+        sourcePrices: { binance: 3486.9, okx: 3486.4, bybit: 3487.1 },
+        sourceTrust: { binance: 1, okx: 1, bybit: 1 },
+        sourceRollingTrust: { binance: rolling(1), okx: rolling(1), bybit: rolling(1) },
+      },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'alerts/unread-count.ok': {
+    source: ALERT_CONTROLLER,
+    status: 200,
+    headers: traced('trace-unread'),
+    body: { code: 200, message: 'Success', data: 12, timestamp: '2026-10-18T02:05:00Z' },
   },
 } satisfies Record<string, Sample>
 

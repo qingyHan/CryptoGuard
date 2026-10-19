@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
-import { fulfillWith } from './samples'
+import { fulfillWith, serveWorkspaceShell } from './samples'
 
 const LIGHT = JSON.stringify({ theme: 'light', direction: 'red-up' })
 
@@ -39,6 +39,7 @@ test.describe('appearance', () => {
 
   test('choosing a theme in one tab changes every open tab', async ({ context }) => {
     await context.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+    await serveWorkspaceShell(context)
     const first = await context.newPage()
     const second = await context.newPage()
     await first.goto('/settings')

@@ -1,0 +1,6 @@
+/**
+ * How often market data is asked for (05 §5.3). Pushes keep a quote current while the realtime link
+ * is live, so the request only guards against a missed push; without the link it is the only source.
+ */
+export const FUSED_PRICE_REFRESH_LIVE_MS = 30_000
+export const FUSED_PRICE_REFRESH_FALLBACK_MS = 5_000
