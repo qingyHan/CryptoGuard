@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
 
 import { alertQueries } from '@/domains/alerts'
 import { useFusedQuote, type FusedQuote } from '@/domains/market'
-import { formatNumber } from '@/shared/lib/format'
+import { useNow } from '@/shared/lib/clock'
+import { formatAge, formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import { useRealtimeHub, useRealtimeStatus, type RealtimeStatus } from '@/shared/lib/realtime'
 import { ToleranceBand } from '@/shared/ui'
@@ -30,29 +30,6 @@ const LINK_DOT: Readonly<Record<RealtimeStatus, string>> = {
   reconnecting: 'bg-warning-fg',
   offline: 'bg-critical-fg',
   unauthorized: 'bg-critical-fg',
-}
-
-/** The current time, moving on every second, for "3 秒前" readings. */
-function useNow(): number {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(Date.now())
-    }, 1_000)
-    return () => {
-      clearInterval(timer)
-    }
-  }, [])
-  return now
-}
-
-/** "刚刚", "12 秒前", "3 分钟前", "2 小时前". */
-function ageOf(at: number, now: number): string {
-  const seconds = Math.max(0, Math.round((now - at) / 1_000))
-  if (seconds < 2) return '刚刚'
-  if (seconds < 60) return `${String(seconds)} 秒前`
-  if (seconds < 3_600) return `${String(Math.floor(seconds / 60))} 分钟前`
-  return `${String(Math.floor(seconds / 3_600))} 小时前`
 }
 
 function Segment({ children, className = '' }: { children: React.ReactNode; className?: string }): React.JSX.Element {
@@ -129,7 +106,7 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
         <span className="text-2xs tracking-wide text-text-3">链路</span>
         <output className="text-sm font-medium text-text-1">{LINK_WORD[status]}</output>
         {lastMessageAt !== undefined && (
-          <span className="text-xs text-text-3 tabular">{ageOf(lastMessageAt, now)}</span>
+          <span className="text-xs text-text-3 tabular">{formatAge(lastMessageAt, now)}</span>
         )}
       </Segment>
       {/* On a narrow screen the unread count comes before the price, which may then be cut short. */}

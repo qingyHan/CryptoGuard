@@ -11,6 +11,7 @@ import { createRealtimeHub, RealtimeProvider, stompConnections } from '@/shared/
 import { BrandMark, Dialog, IconButton, Kbd, preloadDialogs } from '@/shared/ui'
 
 import { AccountSummary } from './AccountSummary'
+import { GroupMenu } from './GroupMenu'
 import { NAVIGATION, navigationFor, type NavigationEntry } from './navigation'
 import { NavigationLinks } from './NavigationLinks'
 import { PulseStrip } from './PulseStrip'
@@ -47,7 +48,7 @@ function BrandLink(): React.JSX.Element {
 }
 
 /**
- * The frame around every signed-in workspace: the top bar (brand, search, settings
+ * The frame around every signed-in workspace: the top bar (brand, task-group menus, search, settings
  * and the account), the pulse ribbon under it, and the page itself in `main`, using the full width.
  * Narrow screens open the pages from a drawer.
  */
@@ -176,6 +177,13 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
                 <ListIcon size={20} aria-hidden="true" />
               </IconButton>
               <BrandLink />
+              {navigation.groups.length > 0 && (
+                <nav aria-label="主导航" className="ml-4 hidden items-center gap-1 lg:flex">
+                  {navigation.groups.map((group) => (
+                    <GroupMenu key={group.id} group={group} />
+                  ))}
+                </nav>
+              )}
               <div className="ml-auto flex items-center gap-1.5">
                 <button
                   type="button"

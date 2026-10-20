@@ -48,3 +48,26 @@ export async function serveMarketBackdrop(target: Pick<Page, 'route'>): Promise<
     ),
   )
 }
+
+/** Answers the dashboard's monitoring and alert reads with the shared samples, with `overrides` first. */
+export async function serveDashboard(
+  target: Pick<Page, 'route'>,
+  overrides: Partial<Record<string, SampleName>> = {},
+): Promise<void> {
+  const answers: Record<string, SampleName> = {
+    '**/api/monitor/overview': 'monitor/overview.ok',
+    '**/api/monitor/sources': 'monitor/sources.degraded',
+    '**/api/monitor/dq': 'monitor/dq.ok',
+    '**/api/monitor/dq/incident': 'monitor/incident.watch',
+    '**/api/monitor/dq/remediation': 'monitor/remediation.none',
+    '**/api/monitor/dq/trend?*': 'monitor/dq-trend.ok',
+    '**/api/monitor/sources/trend?*': 'monitor/sources-trend.ok',
+    '**/api/alerts/statistics': 'alerts/statistics.ok',
+    '**/api/alerts?*': 'alerts/latest.ok',
+    '**/api/market/kline?*': 'market/kline.btc',
+    ...overrides,
+  }
+  await Promise.all(
+    Object.entries(answers).map(([url, name]) => target.route(url, (route) => fulfillWith(route, name))),
+  )
+}

@@ -83,6 +83,14 @@ async function fillAndSubmit(username = 'analyst', password = 's3cret'): Promise
   await user.click(submitButton())
 }
 
+/** Answers what the workspace shell reads once a page inside it opens: the profile and the unread count. */
+function serveWorkspaceShell(): void {
+  server.use(
+    http.get('/api/auth/me', () => respondWith('auth/me.ok')),
+    http.get('/api/alerts/unread/count', () => respondWith('alerts/unread-count.ok')),
+  )
+}
+
 /** Lets late network responses and the work they trigger run to completion. */
 function settle(ms = 50): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -345,6 +353,7 @@ describe('AuthPage · sign-in · success (behaviour 17)', () => {
 
   it('goes to /dashboard when there is no redirect at all, signing in from the top bar', async () => {
     serveLogin(() => respondWith('auth/login.ok'))
+    serveWorkspaceShell()
     const { router } = await renderRoute({ history: ['/login'] })
     await userEvent.setup().click(screen.getByRole('button', { name: '登录' }))
     await formShown()
@@ -434,6 +443,7 @@ describe('AuthPage · sign-in · reason for signing in (behaviour 19)', () => {
 
 describe('AuthPage · sign-in · already signed in (behaviour 19)', () => {
   it('sends a tab that already holds a token on to /dashboard', async () => {
+    serveWorkspaceShell()
     const { router, platform } = await renderRoute({ history: ['/elsewhere'] })
     platform.session.signIn('access-token-for-analyst', 7, platform.session.revision())
 
@@ -760,6 +770,7 @@ describe('AuthPage · sign-up', () => {
   })
 
   it('sends a tab that already holds a token on from /register to /dashboard', async () => {
+    serveWorkspaceShell()
     const { router, platform } = await renderRoute({ history: ['/elsewhere'] })
     platform.session.signIn('access-token-for-analyst', 7, platform.session.revision())
 

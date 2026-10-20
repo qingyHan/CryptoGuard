@@ -37,5 +37,9 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: false,
     timeout: 120_000,
+    // The preview server proxies /api and /ws like the dev server. Tests answer what they need from
+    // samples; anything else must fail at once rather than reach a backend that happens to run on this
+    // machine, whose slow or 401 answers made results depend on it. Nothing listens on port 9.
+    env: { CG_API_TARGET: 'http://127.0.0.1:9' },
   },
 })

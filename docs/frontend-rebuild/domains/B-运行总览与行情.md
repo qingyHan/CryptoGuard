@@ -140,24 +140,24 @@
 - WS 订阅同步：`!wsConnected && !getConnectionStatus()` → 全部取消并清零订阅数；否则对尚未订阅的 BTC/ETH 订阅（订阅返回假值则不计）。卸载时全部 `unsubscribe`。
 
 ### 7. 测试揭示的必须行为
-- **B-D7-01** 全局健康：五服务全 healthy 才 success；`sources`/`clickhouse` 任一 warning/error → warning；unknown → info；文案不含"正常"（`views/Dashboard.test.js`）。
-- **B-D7-02** 每个 Dashboard 读取都传 `{errorFeedback:'inline'}`；单源失败→降级条幅（不泄漏上游错误细节），恢复后条幅消失，状态 degraded→success（同上）。
-- **B-D7-03** overview 失败不阻断 dq/health/release-gate 独立读取；403 标"DQ 指标（无权访问）"（同上）。
-- **B-D7-04** 趋势：空数组响应=确认为空，清空本地趋势；失败请求保留旧趋势并告警；403 清空并标无权访问（同上）。
-- **B-D7-05** 卸载后：初始请求无论成功或失败都不得写 store/创建定时器/订阅；迟到的 WS 回调不得更新；迟到 403 不得擦除新页面写入的价格（同上）。
-- **B-D7-06** 趋势去重：在途中重复触发不重复请求（90s 内趋势各仅 1 次）；共享在途的 K 线结果仍被接受（同上）。
-- **B-D7-07** 报价：真实 0 保留；列表缺 ETH → `empty` 且清 store；失败保留旧价并标 stale，耗时置 null；null/空串 change/volume 解析为 null；401/403 清价并忽略推送；仅成功读取恢复；迟到 HTTP 不覆盖新推送且不重置耗时；推送缺 change 时 change 为 null（同上）。
-- **B-D7-08** 未读数：`{data:-1}`、`{data:false}`、`{data:1.5}`、`{code:403,data:5}` 均保持原计数（同上）。
-- **B-D7-09** 节奏：WS 就绪时 10s 内无 market/kline 重拉，30s 内 market 共 3 次(含初始与15s×2)/kline 2 次，60s 预警共 2 次(初始+60s，数据流刷新不再重复拉预警列表)；WS 不可用时 3s 内再拉一次（同上）。
-- **B-D7-10** 推送价应用到核心卡片；Flink 多作业取 RUNNING（4,321 示例）；发布门禁三种缺口(证据不可用/不可读/缺 dqQuarantine)事件态均为 UNKNOWN 且来源"发布门禁"（同上）。
-- **B-D7-11** 部分来源降级≠整页失败；10 源全失败才整页 error 且 retryable（同上）。〔审校修正〕
-- **B-D7-12** 资产卡：仅 stale/缺时间/error 才显示状态行；change=0 显示`+0.00%`；清空后无`$`与涨跌色（`components/DashboardAssetMetricCard.test.js`）。
-- **B-D7-13** 概览条：显示行情源/ClickHouse 状态点，未知状态文案为"待确认"而非"异常"；预警卡点击发 `open-alerts`；展示"严重:2/高:3"、总处理、耗时（`DashboardOverviewStrip.test.js`）。
-- **B-D7-14** 价格图卡：周期按钮发 `interval-change`；选择器更新/变更/加载事件分别转发（`DashboardPriceChartCard.test.js`）。
-- **B-D7-15** 预警卡：有数据时有活动指示；“查看全部”发 `open-alerts`（`DashboardLatestAlertsCard.test.js`）。
-- **B-D7-16** DQ 面板：UNKNOWN→warning 标签；原因串翻译；不泄漏 `releaseGateDqQuarantine`；默认显示"自动托管"；非数组趋势不崩溃（`DataQualityPanel.test.js`）。
-- **B-D7-17** AnimatedNumber：首次不动画；更新 250ms 缓出；减少动态时直更；卸载取消（`AnimatedNumber.test.js`）。
-- **B-D7-18** E2E（`tests/e2e/dashboard.spec.js`）：T01 直达不跳登录；T05 BTC 卡 65,000.00→(change 0)`+0.00%`→空列表"暂无数据"/无`$`→恢复 `+2.50%`；T07 无 WS 时 market/kline 持续 fallback 轮询；T08 overview 约 10s 刷新；T09 WS 在线时停止 fallback 轮询并消费推送(66,666.66, +4.56%)；T10 暗色模式 WCAG A/AA；降级警告在暗色下可读且保留其余内容（标题"DQ 趋势"相关警告）。**注意**：T07 标题写"10 秒"，实际代码 fallback 为 3s，仅断言"11 秒内有新增"，标题已过时。
+- **B-D7-01** 全局健康：五服务全 healthy 才 success；`sources`/`clickhouse` 任一 warning/error → warning；unknown → info；文案不含"正常"（`views/Dashboard.test.js`）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`、`tests/app/pages/dashboard/verdict.test.ts`
+- **B-D7-02** 每个 Dashboard 读取都传 `{errorFeedback:'inline'}`；单源失败→降级条幅（不泄漏上游错误细节），恢复后条幅消失，状态 degraded→success（同上）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-03** overview 失败不阻断 dq/health/release-gate 独立读取；403 标"DQ 指标（无权访问）"（同上）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-04** 趋势：空数组响应=确认为空，清空本地趋势；失败请求保留旧趋势并告警；403 清空并标无权访问（同上）。 ✅ `tests/app/domains/monitor/monitor.test.ts`、`tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-05** 卸载后：初始请求无论成功或失败都不得写 store/创建定时器/订阅；迟到的 WS 回调不得更新；迟到 403 不得擦除新页面写入的价格（同上）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-06** 趋势去重：在途中重复触发不重复请求（90s 内趋势各仅 1 次）；共享在途的 K 线结果仍被接受（同上）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-07** 报价：真实 0 保留；列表缺 ETH → `empty` 且清 store；失败保留旧价并标 stale，耗时置 null；null/空串 change/volume 解析为 null；401/403 清价并忽略推送；仅成功读取恢复；迟到 HTTP 不覆盖新推送且不重置耗时；推送缺 change 时 change 为 null（同上）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-08** 未读数：`{data:-1}`、`{data:false}`、`{data:1.5}`、`{code:403,data:5}` 均保持原计数（同上）。 ✅ `tests/app/domains/alerts/alerts.test.ts`、`tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-09** 节奏：WS 就绪时 10s 内无 market/kline 重拉，30s 内 market 共 3 次(含初始与15s×2)/kline 2 次，60s 预警共 2 次(初始+60s，数据流刷新不再重复拉预警列表)；WS 不可用时 3s 内再拉一次（同上）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-10** 推送价应用到核心卡片；Flink 多作业取 RUNNING（4,321 示例）；发布门禁三种缺口(证据不可用/不可读/缺 dqQuarantine)事件态均为 UNKNOWN 且来源"发布门禁"（同上）。 ✅ `tests/app/domains/monitor/monitor.test.ts`、`tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-11** 部分来源降级≠整页失败；10 源全失败才整页 error 且 retryable（同上）。〔审校修正〕 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-12** 资产卡：仅 stale/缺时间/error 才显示状态行；change=0 显示`+0.00%`；清空后无`$`与涨跌色（`components/DashboardAssetMetricCard.test.js`）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-13** 概览条：显示行情源/ClickHouse 状态点，未知状态文案为"待确认"而非"异常"；预警卡点击发 `open-alerts`；展示"严重:2/高:3"、总处理、耗时（`DashboardOverviewStrip.test.js`）。 ✅ `tests/app/domains/alerts/alerts.test.ts`、`tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-14** 价格图卡：周期按钮发 `interval-change`；选择器更新/变更/加载事件分别转发（`DashboardPriceChartCard.test.js`）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-15** 预警卡：有数据时有活动指示；“查看全部”发 `open-alerts`（`DashboardLatestAlertsCard.test.js`）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-16** DQ 面板：UNKNOWN→warning 标签；原因串翻译；不泄漏 `releaseGateDqQuarantine`；默认显示"自动托管"；非数组趋势不崩溃（`DataQualityPanel.test.js`）。 ✅ `tests/app/domains/monitor/monitor.test.ts`、`tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-17** AnimatedNumber：首次不动画；更新 250ms 缓出；减少动态时直更；卸载取消（`AnimatedNumber.test.js`）。 ✅ `tests/app/pages/dashboard/dashboard-page.test.tsx`
+- **B-D7-18** E2E（`tests/e2e/dashboard.spec.js`）：T01 直达不跳登录；T05 BTC 卡 65,000.00→(change 0)`+0.00%`→空列表"暂无数据"/无`$`→恢复 `+2.50%`；T07 无 WS 时 market/kline 持续 fallback 轮询；T08 overview 约 10s 刷新；T09 WS 在线时停止 fallback 轮询并消费推送(66,666.66, +4.56%)；T10 暗色模式 WCAG A/AA；降级警告在暗色下可读且保留其余内容（标题"DQ 趋势"相关警告）。**注意**：T07 标题写"10 秒"，实际代码 fallback 为 3s，仅断言"11 秒内有新增"，标题已过时。 ✅ `tests/e2e/dashboard.spec.ts`
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **服务状态双写口径冲突**：Dashboard 把 kafka/flink 非 RUNNING（含 STARTING/缺失）一律记 `warning`；全局布局把 `UNKNOWN|STARTING` 记 `unknown`。两处各自轮询（10s vs 布局间隔）互相覆盖，状态点会闪烁。`clickhouse`、`sources` 只有布局写，Dashboard 页面无法独立保证（`useDashboardWorkspace.js:593-653` vs `features/layout/AppLayoutWorkspace.vue:299-345`）。

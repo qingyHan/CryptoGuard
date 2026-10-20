@@ -3,6 +3,7 @@
  * links are type-checked against the route tree, so a workspace appears here when its page ships.
  */
 import type { Icon } from '@phosphor-icons/react'
+import { GaugeIcon } from '@phosphor-icons/react/dist/csr/Gauge'
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
 import { SwatchesIcon } from '@phosphor-icons/react/dist/csr/Swatches'
 import type { LinkProps } from '@tanstack/react-router'
@@ -37,6 +38,13 @@ const GROUP_ORDER: readonly { id: NavigationGroupId; label: string }[] = [
 
 export const NAVIGATION: readonly NavigationEntry[] = [
   {
+    to: '/dashboard',
+    label: '运行总览',
+    keywords: ['dashboard', 'overview', 'yunxing', 'zonglan', '总览', '健康'],
+    icon: GaugeIcon,
+    group: 'observe',
+  },
+  {
     to: '/settings',
     label: '设置',
     keywords: ['settings', 'shezhi', '账户', 'zhanghu'],
@@ -52,7 +60,7 @@ export const NAVIGATION: readonly NavigationEntry[] = [
   },
 ]
 
-interface NavigationGroup {
+export interface NavigationGroup {
   id: NavigationGroupId
   label: string
   entries: NavigationEntry[]

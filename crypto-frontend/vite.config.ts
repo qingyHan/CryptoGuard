@@ -55,6 +55,23 @@ export default defineConfig({
     target: 'es2023',
     sourcemap: false,
     manifest: true,
+    // The libraries every first screen loads ship as one file. Left to itself, the bundler moves the part
+    // of TanStack Query that the entry shares with the pages' query hooks into a file of its own once
+    // three pages read data, and each extra first-screen file costs its own compression overhead. One
+    // file also keeps its name across releases that change only application code.
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor',
+              tags: ['$initial'],
+              test: /node_modules/,
+            },
+          ],
+        },
+      },
+    },
   },
   test: {
     // check-test-results.ts reads this report and fails on any test that did not run.

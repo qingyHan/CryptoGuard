@@ -3,13 +3,15 @@ import { queryOptions } from '@tanstack/react-query'
 import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
+import type { CandleInterval } from '../model/candle'
 import { fetchCandles, fetchFusedQuote } from './market-api'
 import { CANDLES_REFRESH_MS, FUSED_PRICE_REFRESH_FALLBACK_MS, FUSED_PRICE_REFRESH_LIVE_MS } from './refresh-policy'
 
 const marketKeys = {
   all: ['market'] as const,
   fusedPrice: (symbol: string) => [...marketKeys.all, 'fused-price', symbol] as const,
-  candles: (symbol: string, limit: number) => [...marketKeys.all, 'candles', symbol, '1m', limit] as const,
+  candles: (symbol: string, limit: number, interval: CandleInterval) =>
+    [...marketKeys.all, 'candles', symbol, interval, limit] as const,
 }
 
 /**
@@ -25,11 +27,11 @@ const fusedPriceQuery = (platform: Platform, symbol: string, live: boolean) =>
     retry: false,
   })
 
-/** The last `limit` one-minute candles of `symbol`; a new candle closes every minute. */
-const candlesQuery = (platform: Platform, symbol: string, limit: number) =>
+/** The last `limit` candles of `symbol`; the forming candle is read again every 30 seconds. */
+const candlesQuery = (platform: Platform, symbol: string, limit: number, interval: CandleInterval = '1m') =>
   queryOptions({
-    queryKey: marketKeys.candles(symbol, limit),
-    queryFn: ({ signal }) => fetchCandles(clientOf(platform.transport), symbol, limit, signal),
+    queryKey: marketKeys.candles(symbol, limit, interval),
+    queryFn: ({ signal }) => fetchCandles(clientOf(platform.transport), symbol, limit, interval, signal),
     refetchInterval: CANDLES_REFRESH_MS,
     retry: false,
   })

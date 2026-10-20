@@ -8,7 +8,7 @@
  */
 import type { Transport } from '../platform'
 import type { Session } from '../session'
-import { ApiError, kindOfStatus, type ApiErrorKind } from './api-error'
+import { ApiError, kindOfStatus, type ApiErrorKind } from '@/shared/lib/errors'
 import { endpointName, type Endpoint } from './endpoint'
 
 type QueryValue = string | number | boolean | undefined

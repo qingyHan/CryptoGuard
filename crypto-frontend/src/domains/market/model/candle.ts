@@ -1,5 +1,8 @@
 import { decimalOf } from './quote'
 
+/** The candle widths the backend serves. */
+export type CandleInterval = '1m' | '5m' | '15m' | '1h' | '1d'
+
 /** One candle of fused prices (backend MarketDataDTO.KlineData). */
 export interface Candle {
   /** When the candle opened (epoch ms). */

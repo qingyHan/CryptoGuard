@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { marketQueries, type FusedQuote } from '@/domains/market'
+import { COINS, exchangeOf, exchangeOrder, marketQueries, type FusedQuote } from '@/domains/market'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 
-import { COINS, exchangeOf, exchangeOrder } from './market-marks'
 import { usePolledQuery } from './use-polled-query'
 import {
   CANDLE_WINDOW,

@@ -1,6 +1,6 @@
 import type { HttpClient } from '@/shared/lib/http'
 
-import { candlesFrom, type Candle } from '../model/candle'
+import { candlesFrom, type Candle, type CandleInterval } from '../model/candle'
 import { fusedQuoteFrom, type FusedQuote } from '../model/quote'
 import { candleRowsOf, fusedSnapshotOf } from './dto'
 import { marketEndpoints } from './endpoints'
@@ -18,10 +18,16 @@ export function fetchFusedQuote(http: HttpClient, symbol: string, signal: AbortS
   })
 }
 
-/** The last `limit` one-minute candles of fused prices for `symbol`, oldest first. */
-export function fetchCandles(http: HttpClient, symbol: string, limit: number, signal: AbortSignal): Promise<Candle[]> {
+/** The last `limit` candles of fused prices for `symbol`, oldest first. */
+export function fetchCandles(
+  http: HttpClient,
+  symbol: string,
+  limit: number,
+  interval: CandleInterval,
+  signal: AbortSignal,
+): Promise<Candle[]> {
   return http.send(marketEndpoints.candles, {
-    query: { symbol, interval: '1m', source: 'fused', limit: String(limit) },
+    query: { symbol, interval, source: 'fused', limit: String(limit) },
     signal,
     parse: (data) => candlesFrom(candleRowsOf(data)),
   })

@@ -1,1 +1,1 @@
-export { directionOf, formatNumber, formatSigned } from './format'
+export { directionOf, formatAge, formatDuration, formatNumber, formatPercent, formatSigned } from './format'

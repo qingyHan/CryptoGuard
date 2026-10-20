@@ -1,0 +1,283 @@
+/**
+ * A Lightweight Charts instance driven imperatively: series are matched by id, data is replaced only
+ * when it changed shape and otherwise extended point by point, and the theme comes from the design
+ * tokens and can be applied again without rebuilding the chart.
+ */
+import {
+  AreaSeries,
+  CandlestickSeries,
+  ColorType,
+  createChart,
+  CrosshairMode,
+  LineSeries,
+  type AutoscaleInfo,
+  type IChartApi,
+  type ISeriesApi,
+  type SeriesType,
+  type Time,
+  type UTCTimestamp,
+} from 'lightweight-charts'
+
+/** The colours a series can take, by design token. */
+export type ChartTone = 'brand' | 'up' | 'down' | 'consensus' | 'warning' | 'critical'
+
+interface ValuePoint {
+  /** Epoch ms. */
+  at: number
+  value: number
+}
+
+interface CandlePoint {
+  at: number
+  open: number
+  high: number
+  low: number
+  close: number
+}
+
+export type ChartSeries =
+  | { id: string; kind: 'line' | 'area'; tone: ChartTone; points: readonly ValuePoint[] }
+  | { id: string; kind: 'candles'; points: readonly CandlePoint[] }
+
+export interface ChartOptions {
+  /** Formats values on the axis and in the crosshair label. */
+  valueFormat: (value: number) => string
+  /** A fixed value range, such as 0–1 for shares; otherwise the axis fits the data. */
+  range: { min: number; max: number } | undefined
+}
+
+const isWholeSecond = (value: number): value is UTCTimestamp => Number.isSafeInteger(value) && value >= 0
+
+/** Epoch ms as the chart's UTC seconds. */
+function secondsOf(at: number): UTCTimestamp {
+  const seconds = Math.floor(at / 1000)
+  if (!isWholeSecond(seconds)) throw new RangeError(`Not a chart time: ${String(at)}`)
+  return seconds
+}
+
+/** Chart time back to epoch ms; business days and strings do not occur, since only seconds go in. */
+const msOf = (time: Time): number => (typeof time === 'number' ? time * 1000 : Number.NaN)
+
+/**
+ * Points in time order with one point per second, the last one written winning: the chart refuses
+ * data that is not strictly ascending.
+ */
+function bySecond<T extends { at: number }>(points: readonly T[]): T[] {
+  const kept = new Map<number, T>()
+  for (const point of points.toSorted((a, b) => a.at - b.at)) kept.set(secondsOf(point.at), point)
+  return [...kept.values()]
+}
+
+interface Palette {
+  surface: string
+  text: string
+  rule: string
+  fontFamily: string
+  tones: Readonly<Record<ChartTone, string>>
+}
+
+function readPalette(surface: string): Palette {
+  const style = getComputedStyle(document.documentElement)
+  const token = (name: string): string => style.getPropertyValue(`--cg-${name}`).trim()
+  return {
+    surface: token(surface),
+    text: token('text-3'),
+    rule: token('rule'),
+    fontFamily: style.getPropertyValue('--font-sans').trim(),
+    tones: {
+      brand: token('brand'),
+      up: token('up'),
+      down: token('down'),
+      consensus: token('consensus'),
+      warning: token('warning'),
+      critical: token('critical'),
+    },
+  }
+}
+
+/** A token colour made translucent, when it is a plain hex colour; any other value is used as it is. */
+const translucent = (colour: string, alpha: string): string =>
+  /^#[\da-f]{6}$/i.test(colour) ? `${colour}${alpha}` : colour
+
+const TIME = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+const DAY = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' })
+const FULL = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
+interface Entry {
+  kind: ChartSeries['kind']
+  api: ISeriesApi<SeriesType>
+  /** The first and last time and the length last given, to tell an extension from a new series. */
+  first: number | undefined
+  last: number | undefined
+  length: number
+}
+
+export interface ChartModel {
+  setSeries: (series: readonly ChartSeries[]) => void
+  setOptions: (options: ChartOptions) => void
+  /** Reads the design tokens again, after a theme or colour-convention change. */
+  applyTheme: () => void
+  dispose: () => void
+}
+
+export function createChartModel(container: HTMLElement, surface: string, initial: ChartOptions): ChartModel {
+  let palette = readPalette(surface)
+  let options = initial
+  const chart: IChartApi = createChart(container, {
+    autoSize: true,
+    handleScale: false,
+    handleScroll: false,
+    crosshair: { mode: CrosshairMode.Magnet },
+    timeScale: {
+      borderVisible: false,
+      timeVisible: true,
+      secondsVisible: false,
+      tickMarkFormatter: (time: Time, type: number) => {
+        // Year, month and day marks (types 0–2) show the date; time marks show hours and minutes.
+        const at = msOf(time)
+        return type <= 2 ? DAY.format(at) : TIME.format(at)
+      },
+    },
+    rightPriceScale: { borderVisible: false },
+    localization: { timeFormatter: (time: Time) => FULL.format(msOf(time)) },
+  })
+  const entries = new Map<string, Entry>()
+  let specs: readonly ChartSeries[] = []
+
+  const toneOf = (spec: ChartSeries): string =>
+    spec.kind === 'candles' ? palette.tones.brand : palette.tones[spec.tone]
+
+  const styleChart = (): void => {
+    chart.applyOptions({
+      layout: {
+        background: { type: ColorType.Solid, color: palette.surface },
+        textColor: palette.text,
+        fontFamily: palette.fontFamily,
+        fontSize: 11,
+        // Attribution is given once per page, as text (the logo would cover small charts).
+        attributionLogo: false,
+      },
+      grid: { vertLines: { visible: false }, horzLines: { color: palette.rule } },
+      localization: { priceFormatter: options.valueFormat },
+    })
+  }
+
+  const styleSeries = (spec: ChartSeries, api: ISeriesApi<SeriesType>): void => {
+    const { range } = options
+    // A fixed range replaces the chart's own fit; without one, the chart fits the data.
+    const autoscaleInfoProvider = (fit: () => AutoscaleInfo | null): AutoscaleInfo | null =>
+      range === undefined ? fit() : { priceRange: { minValue: range.min, maxValue: range.max } }
+    if (spec.kind === 'candles') {
+      const { up, down } = palette.tones
+      api.applyOptions({
+        upColor: up,
+        downColor: down,
+        wickUpColor: up,
+        wickDownColor: down,
+        borderVisible: false,
+        priceLineVisible: false,
+        autoscaleInfoProvider,
+      })
+      return
+    }
+    const colour = toneOf(spec)
+    api.applyOptions(
+      spec.kind === 'area'
+        ? {
+            lineColor: colour,
+            topColor: translucent(colour, '59'),
+            bottomColor: translucent(colour, '00'),
+            lineWidth: 2,
+            priceLineVisible: false,
+            autoscaleInfoProvider,
+          }
+        : { color: colour, lineWidth: 2, priceLineVisible: false, autoscaleInfoProvider },
+    )
+  }
+
+  const create = (spec: ChartSeries): ISeriesApi<SeriesType> => {
+    if (spec.kind === 'candles') return chart.addSeries(CandlestickSeries)
+    if (spec.kind === 'area') return chart.addSeries(AreaSeries)
+    return chart.addSeries(LineSeries)
+  }
+
+  const write = (spec: ChartSeries, entry: Entry): void => {
+    const points =
+      spec.kind === 'candles'
+        ? bySecond(spec.points).map((point) => ({
+            time: secondsOf(point.at),
+            open: point.open,
+            high: point.high,
+            low: point.low,
+            close: point.close,
+          }))
+        : bySecond(spec.points).map((point) => ({ time: secondsOf(point.at), value: point.value }))
+    const first = points[0]?.time
+    const last = points.at(-1)
+    // The same series grown by at most one point (or its last point revised) is extended in place;
+    // anything else replaces the data.
+    const grows =
+      entry.length > 0 &&
+      first === entry.first &&
+      last !== undefined &&
+      entry.last !== undefined &&
+      last.time >= entry.last &&
+      (points.length === entry.length || points.length === entry.length + 1)
+    if (grows) entry.api.update(last)
+    else entry.api.setData(points)
+    entry.first = first
+    entry.last = last?.time
+    entry.length = points.length
+  }
+
+  styleChart()
+
+  return {
+    setSeries(next) {
+      specs = next
+      const wanted = new Set(next.map((spec) => spec.id))
+      for (const [id, entry] of entries) {
+        if (!wanted.has(id)) {
+          chart.removeSeries(entry.api)
+          entries.delete(id)
+        }
+      }
+      for (const spec of next) {
+        let entry = entries.get(spec.id)
+        if (entry?.kind !== spec.kind) {
+          if (entry !== undefined) chart.removeSeries(entry.api)
+          entry = { kind: spec.kind, api: create(spec), first: undefined, last: undefined, length: 0 }
+          entries.set(spec.id, entry)
+          styleSeries(spec, entry.api)
+        }
+        write(spec, entry)
+      }
+    },
+    setOptions(next) {
+      options = next
+      styleChart()
+      for (const spec of specs) {
+        const entry = entries.get(spec.id)
+        if (entry !== undefined) styleSeries(spec, entry.api)
+      }
+    },
+    applyTheme() {
+      palette = readPalette(surface)
+      styleChart()
+      for (const spec of specs) {
+        const entry = entries.get(spec.id)
+        if (entry !== undefined) styleSeries(spec, entry.api)
+      }
+    },
+    dispose() {
+      chart.remove()
+      entries.clear()
+    },
+  }
+}

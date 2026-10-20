@@ -1,0 +1,38 @@
+import { AxeBuilder } from '@axe-core/playwright'
+import { expect } from '@playwright/test'
+
+import { test } from './fixtures'
+import { fulfillWith, serveDashboard, serveWorkspaceShell } from './samples'
+
+test.describe('dashboard [B-D7-18]', () => {
+  test('opens straight from the address, answering first and showing the live reading', async ({ page }) => {
+    await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+    await serveWorkspaceShell(page)
+    await serveDashboard(page)
+    await page.goto('/dashboard')
+
+    await expect(page).toHaveURL(/\/dashboard$/)
+    await expect(page.getByRole('heading', { name: '有问题需要立即处理', level: 2 })).toBeVisible()
+    const bitcoin = page.getByRole('article', { name: 'BTC 融合行情' })
+    await expect(bitcoin.getByText('67,412.50')).toBeVisible()
+    await expect(page.getByRole('region', { name: '数据管道' }).getByText('作业 7 / 7')).toBeVisible()
+    await expect(page.getByRole('figure', { name: 'BTC 价格走势' })).toBeVisible()
+  })
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`stays readable with a source down, meeting WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
+      await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+      await serveWorkspaceShell(page)
+      await serveDashboard(page, { '**/api/monitor/dq/trend?*': 'monitor/unavailable' })
+      await page.goto('/dashboard')
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+
+      await expect(page.getByText(/质量趋势。其余数据照常显示/)).toBeVisible()
+      await expect(page.getByRole('region', { name: '数据质量' }).getByText('质量分趋势暂不可用')).toBeVisible()
+      await expect(page.getByRole('region', { name: '先处理' }).getByText('巨鲸交易', { exact: true })).toBeVisible()
+
+      const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(results.violations).toEqual([])
+    })
+  }
+})

@@ -121,6 +121,29 @@ describe('workspace guard', () => {
 })
 
 describe('workspace shell', () => {
+  it('offers the task groups that have pages in the top bar, marking the current one in words', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    const { router } = await renderRoute({ history: ['/settings'] })
+    const banner = await screen.findByRole('banner')
+    const groups = within(banner).getByRole('navigation', { name: '主导航' })
+    const observe = within(groups).getByRole('button', { name: '观察' })
+
+    await user.click(observe)
+    await user.click(within(groups).getByRole('link', { name: '运行总览' }))
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/dashboard')
+    })
+    expect(within(groups).getByRole('button', { name: '观察（当前所在）' })).toHaveAttribute('aria-expanded', 'false')
+    expect(
+      within(groups)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['观察（当前所在）'])
+    expect(await screen.findByRole('heading', { name: '运行总览', level: 1 })).toBeInTheDocument()
+  })
+
   it('marks the settings button in the top bar as the current page while settings is open', async () => {
     serveAuth()
     await renderRoute({ history: ['/settings'] })

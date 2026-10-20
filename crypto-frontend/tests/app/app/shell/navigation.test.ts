@@ -58,8 +58,9 @@ describe('navigationFor', () => {
     expect(labels(navigationFor(adminOnly, ['ROLE_USER']))).toEqual({ groups: [], footer: ['设置'] })
   })
 
-  it('lists only pages that exist: today, the settings page and the design walkthrough', () => {
+  it('lists only pages that exist: the dashboard, the settings page and the design walkthrough', () => {
     expect(NAVIGATION.map((item) => [item.to, item.group])).toEqual([
+      ['/dashboard', 'observe'],
       ['/settings', 'footer'],
       ['/design', 'palette'],
     ])

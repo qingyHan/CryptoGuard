@@ -62,3 +62,7 @@ export function kindOfStatus(status: number): ApiErrorKind {
   if (status >= 500 && status <= 599) return 'server'
   return 'business'
 }
+
+/** Whether a read failed because the account may not read it, as opposed to it being unavailable now. */
+export const isAccessDenied = (error: unknown): boolean =>
+  error instanceof ApiError && (error.kind === 'unauthorized' || error.kind === 'forbidden')

@@ -117,6 +117,8 @@
   --animate-coin-in: coin-in 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   /* The coin at rest: a slow float, so the instrument reads as live. */
   --animate-coin-float: coin-float 6s ease-in-out infinite;
+  /* Data moving along a pipeline connector; the page sets the duration from the real rate. */
+  --animate-pipeline-flow: pipeline-flow 1s linear infinite;
   /* A reading flash (04 §8): the coloured layer under a changed number fades out. */
   --animate-reading-flash: reading-flash 600ms ease-out both;
 
@@ -138,6 +140,15 @@
     }
     50% {
       transform: translateY(4px);
+    }
+  }
+
+  @keyframes pipeline-flow {
+    from {
+      stroke-dashoffset: 16;
+    }
+    to {
+      stroke-dashoffset: 0;
     }
   }
 
