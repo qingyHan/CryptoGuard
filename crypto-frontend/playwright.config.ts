@@ -4,6 +4,12 @@ const PORT = 4173
 // Lets environments with a preinstalled Chromium (CI images, sandboxes) skip `playwright install`.
 const executablePath = process.env['PLAYWRIGHT_CHROMIUM_EXECUTABLE']
 
+const browser = {
+  ...devices['Desktop Chrome'],
+  viewport: { width: 1440, height: 900 },
+  ...(executablePath === undefined ? {} : { launchOptions: { executablePath } }),
+}
+
 export default defineConfig({
   testDir: './tests/e2e',
   // Only *.spec.ts runs; check:e2e-assertions fails on tests declared in any other e2e file.
@@ -29,11 +35,15 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: {
-        ...devices['Desktop Chrome'],
-        viewport: { width: 1440, height: 900 },
-        ...(executablePath === undefined ? {} : { launchOptions: { executablePath } }),
-      },
+      testIgnore: '**/tick-stress.spec.ts',
+      use: browser,
+    },
+    {
+      // The load test measures main-thread long tasks, so it runs alone, after everything else.
+      name: 'tick-stress',
+      testMatch: '**/tick-stress.spec.ts',
+      dependencies: ['chromium'],
+      use: browser,
     },
   ],
   webServer: {
