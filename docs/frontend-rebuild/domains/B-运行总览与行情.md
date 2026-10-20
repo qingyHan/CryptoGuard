@@ -140,24 +140,24 @@
 - WS 订阅同步：`!wsConnected && !getConnectionStatus()` → 全部取消并清零订阅数；否则对尚未订阅的 BTC/ETH 订阅（订阅返回假值则不计）。卸载时全部 `unsubscribe`。
 
 ### 7. 测试揭示的必须行为
-- 全局健康：五服务全 healthy 才 success；`sources`/`clickhouse` 任一 warning/error → warning；unknown → info；文案不含"正常"（`views/Dashboard.test.js`）。
-- 每个 Dashboard 读取都传 `{errorFeedback:'inline'}`；单源失败→降级条幅（不泄漏上游错误细节），恢复后条幅消失，状态 degraded→success（同上）。
-- overview 失败不阻断 dq/health/release-gate 独立读取；403 标"DQ 指标（无权访问）"（同上）。
-- 趋势：空数组响应=确认为空，清空本地趋势；失败请求保留旧趋势并告警；403 清空并标无权访问（同上）。
-- 卸载后：初始请求无论成功或失败都不得写 store/创建定时器/订阅；迟到的 WS 回调不得更新；迟到 403 不得擦除新页面写入的价格（同上）。
-- 趋势去重：在途中重复触发不重复请求（90s 内趋势各仅 1 次）；共享在途的 K 线结果仍被接受（同上）。
-- 报价：真实 0 保留；列表缺 ETH → `empty` 且清 store；失败保留旧价并标 stale，耗时置 null；null/空串 change/volume 解析为 null；401/403 清价并忽略推送；仅成功读取恢复；迟到 HTTP 不覆盖新推送且不重置耗时；推送缺 change 时 change 为 null（同上）。
-- 未读数：`{data:-1}`、`{data:false}`、`{data:1.5}`、`{code:403,data:5}` 均保持原计数（同上）。
-- 节奏：WS 就绪时 10s 内无 market/kline 重拉，30s 内 market 共 3 次(含初始与15s×2)/kline 2 次，60s 预警共 2 次(初始+60s，数据流刷新不再重复拉预警列表)；WS 不可用时 3s 内再拉一次（同上）。
-- 推送价应用到核心卡片；Flink 多作业取 RUNNING（4,321 示例）；发布门禁三种缺口(证据不可用/不可读/缺 dqQuarantine)事件态均为 UNKNOWN 且来源"发布门禁"（同上）。
-- 部分来源降级≠整页失败；10 源全失败才整页 error 且 retryable（同上）。〔审校修正〕
-- 资产卡：仅 stale/缺时间/error 才显示状态行；change=0 显示`+0.00%`；清空后无`$`与涨跌色（`components/DashboardAssetMetricCard.test.js`）。
-- 概览条：显示行情源/ClickHouse 状态点，未知状态文案为"待确认"而非"异常"；预警卡点击发 `open-alerts`；展示"严重:2/高:3"、总处理、耗时（`DashboardOverviewStrip.test.js`）。
-- 价格图卡：周期按钮发 `interval-change`；选择器更新/变更/加载事件分别转发（`DashboardPriceChartCard.test.js`）。
-- 预警卡：有数据时有活动指示；“查看全部”发 `open-alerts`（`DashboardLatestAlertsCard.test.js`）。
-- DQ 面板：UNKNOWN→warning 标签；原因串翻译；不泄漏 `releaseGateDqQuarantine`；默认显示"自动托管"；非数组趋势不崩溃（`DataQualityPanel.test.js`）。
-- AnimatedNumber：首次不动画；更新 250ms 缓出；减少动态时直更；卸载取消（`AnimatedNumber.test.js`）。
-- E2E（`tests/e2e/dashboard.spec.js`）：T01 直达不跳登录；T05 BTC 卡 65,000.00→(change 0)`+0.00%`→空列表"暂无数据"/无`$`→恢复 `+2.50%`；T07 无 WS 时 market/kline 持续 fallback 轮询；T08 overview 约 10s 刷新；T09 WS 在线时停止 fallback 轮询并消费推送(66,666.66, +4.56%)；T10 暗色模式 WCAG A/AA；降级警告在暗色下可读且保留其余内容（标题"DQ 趋势"相关警告）。**注意**：T07 标题写"10 秒"，实际代码 fallback 为 3s，仅断言"11 秒内有新增"，标题已过时。
+- **B-D7-01** 全局健康：五服务全 healthy 才 success；`sources`/`clickhouse` 任一 warning/error → warning；unknown → info；文案不含"正常"（`views/Dashboard.test.js`）。
+- **B-D7-02** 每个 Dashboard 读取都传 `{errorFeedback:'inline'}`；单源失败→降级条幅（不泄漏上游错误细节），恢复后条幅消失，状态 degraded→success（同上）。
+- **B-D7-03** overview 失败不阻断 dq/health/release-gate 独立读取；403 标"DQ 指标（无权访问）"（同上）。
+- **B-D7-04** 趋势：空数组响应=确认为空，清空本地趋势；失败请求保留旧趋势并告警；403 清空并标无权访问（同上）。
+- **B-D7-05** 卸载后：初始请求无论成功或失败都不得写 store/创建定时器/订阅；迟到的 WS 回调不得更新；迟到 403 不得擦除新页面写入的价格（同上）。
+- **B-D7-06** 趋势去重：在途中重复触发不重复请求（90s 内趋势各仅 1 次）；共享在途的 K 线结果仍被接受（同上）。
+- **B-D7-07** 报价：真实 0 保留；列表缺 ETH → `empty` 且清 store；失败保留旧价并标 stale，耗时置 null；null/空串 change/volume 解析为 null；401/403 清价并忽略推送；仅成功读取恢复；迟到 HTTP 不覆盖新推送且不重置耗时；推送缺 change 时 change 为 null（同上）。
+- **B-D7-08** 未读数：`{data:-1}`、`{data:false}`、`{data:1.5}`、`{code:403,data:5}` 均保持原计数（同上）。
+- **B-D7-09** 节奏：WS 就绪时 10s 内无 market/kline 重拉，30s 内 market 共 3 次(含初始与15s×2)/kline 2 次，60s 预警共 2 次(初始+60s，数据流刷新不再重复拉预警列表)；WS 不可用时 3s 内再拉一次（同上）。
+- **B-D7-10** 推送价应用到核心卡片；Flink 多作业取 RUNNING（4,321 示例）；发布门禁三种缺口(证据不可用/不可读/缺 dqQuarantine)事件态均为 UNKNOWN 且来源"发布门禁"（同上）。
+- **B-D7-11** 部分来源降级≠整页失败；10 源全失败才整页 error 且 retryable（同上）。〔审校修正〕
+- **B-D7-12** 资产卡：仅 stale/缺时间/error 才显示状态行；change=0 显示`+0.00%`；清空后无`$`与涨跌色（`components/DashboardAssetMetricCard.test.js`）。
+- **B-D7-13** 概览条：显示行情源/ClickHouse 状态点，未知状态文案为"待确认"而非"异常"；预警卡点击发 `open-alerts`；展示"严重:2/高:3"、总处理、耗时（`DashboardOverviewStrip.test.js`）。
+- **B-D7-14** 价格图卡：周期按钮发 `interval-change`；选择器更新/变更/加载事件分别转发（`DashboardPriceChartCard.test.js`）。
+- **B-D7-15** 预警卡：有数据时有活动指示；“查看全部”发 `open-alerts`（`DashboardLatestAlertsCard.test.js`）。
+- **B-D7-16** DQ 面板：UNKNOWN→warning 标签；原因串翻译；不泄漏 `releaseGateDqQuarantine`；默认显示"自动托管"；非数组趋势不崩溃（`DataQualityPanel.test.js`）。
+- **B-D7-17** AnimatedNumber：首次不动画；更新 250ms 缓出；减少动态时直更；卸载取消（`AnimatedNumber.test.js`）。
+- **B-D7-18** E2E（`tests/e2e/dashboard.spec.js`）：T01 直达不跳登录；T05 BTC 卡 65,000.00→(change 0)`+0.00%`→空列表"暂无数据"/无`$`→恢复 `+2.50%`；T07 无 WS 时 market/kline 持续 fallback 轮询；T08 overview 约 10s 刷新；T09 WS 在线时停止 fallback 轮询并消费推送(66,666.66, +4.56%)；T10 暗色模式 WCAG A/AA；降级警告在暗色下可读且保留其余内容（标题"DQ 趋势"相关警告）。**注意**：T07 标题写"10 秒"，实际代码 fallback 为 3s，仅断言"11 秒内有新增"，标题已过时。
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **服务状态双写口径冲突**：Dashboard 把 kafka/flink 非 RUNNING（含 STARTING/缺失）一律记 `warning`；全局布局把 `UNKNOWN|STARTING` 记 `unknown`。两处各自轮询（10s vs 布局间隔）互相覆盖，状态点会闪烁。`clickhouse`、`sources` 只有布局写，Dashboard 页面无法独立保证（`useDashboardWorkspace.js:593-653` vs `features/layout/AppLayoutWorkspace.vue:299-345`）。
@@ -362,24 +362,24 @@
 - 全局：顶栏"更新行情"通过 `provide/inject('pageRefresh')` 与本页联动。
 
 ### 7. 测试揭示的必须行为
-- 对比：同查询刷新保留旧快照并标 stale，换交易对/来源立即清空旧行并 loading，旧响应不得覆盖新结果（`views/Market.test.js`）；来源健康同理，旧响应不得覆盖；慢速同查询刷新合并为一次健康请求；价格请求失败显示可重试错误而非空表，恢复后显示指标；失败状态下不显示覆盖文案（`MarketSectionComponents.test.js`）。
-- 来源健康失败：status=UNKNOWN、连通清空、错误提示可见、恢复后消失；卸载后迟到响应不改状态。健康轮询发现来源断开时**保留用户观察范围**，仅更新连通信息。
-- 连通性独立于价格：未知/离线/在线·0 个/在线·数量未知/整体 UNKNOWN 时全部回到"状态未知"；`connected` 非布尔视为未知。
-- 价差由同一份价格快照派生（示例 10 与 10%），不再调用 `getMarketSpread`；信任元数据与缺失值在刷新间保持（不显示成 0）。
-- 融合价标签随 `quoteOrigin` 变化，历史兜底不得称"融合"；缺失融合指标显示"-"且覆盖率不出现"0.0%"。
-- 滚动信任：`CURRENT` 边界时刻与真实 0 分保留；自相矛盾的 CURRENT（score 缺失/布尔/evaluatedAt 早于 windowEnd/maxAge 为 0/effectiveFactor≠score）一律降为 UNKNOWN；非 CURRENT 状态删除分数但保留原因与因子 1；未知状态携带默认因子也不算有效评分（`contracts/marketRollingTrust.test.js`）。
-- 顶栏刷新同时拉取行情、对比、健康，卸载后撤销入口。
-- K 线：新查询时清空旧蜡烛并忽略卸载后到达的完成；历史窗口调用 `getKlineData`（ETH-USDT、`1h`、UTC 窗口 `2026-09-16T08:00` ~ `2026-09-20T12:00`）、定位成功/空窗口提示、返回最新后清除 `at` 等并保留 `symbol` 且恢复调用 `getMarketKline`；蜡烛与成交量使用同一涨跌色语义；窗口为 target 所在 K 线前后各 50 根，`limit=101`，取"包含目标的 K 线"，非法目标（null/''/false/-1/Infinity/'invalid'）返回 null（`klineFocus.test.js`）。
-- 叠加层：BUY 锚 low、SELL 锚 high 且颜色取主题；窗口外信号丢弃；兼容时间字段别名且 HOLD 不计数；价位请求窗口随周期（1m→2、1h→120）；markLine 5 条且颜色/顺序固定；关闭信号不丢数据，再开恢复；开关状态跨实例持久（sessionStorage）；空快照清空 overlay；换交易对后旧响应忽略；API 失败不抛错并清空；scope 销毁后迟到响应不转发（`useKlineOverlays.test.js`）。
-- K 线图：价格/成交量格式化（`40,150.0`、`0.123457`、`1.25 M`）、tooltip 含"开: $100.00"与"成交量: 1.50 K 个"、蜡烛取主题色且 2 个 X 轴（`klineChartOption.test.js`）；信号开关在无信号时仍可交互（`MarketSectionComponents.test.js`、e2e）。
-- 资金费率卡：缺失指标与结算时间不伪装成 0/当前时间，真实 0 保留（`0.000%`，`— / —`）；图表保留 null 断点、丢弃无时间记录、保留 0；观测态展示 `0.0100%`、`10.95%` 与"不构成收益承诺"；无样本态显示"暂无已观测资金费率样本"且无图；history 形状非法不崩溃；错误态可重试发出 `refresh`（`MarketFundingInsightCard.test.js`）。
-- 行情卡：显示计价币单位与成交额，不虚构趋势图，`change24h` 为 null 显示 `--` 且为 flat；"查看K线图"发出 `view-detail`（`MarketSectionComponents.test.js`）。
-- 统计条仅 3 项，不含总成交量；平盘/未知涨跌不计入上涨或下跌（`Market.test.js`、`MarketSectionComponents.test.js`）。
-- 列表状态：过滤无结果=empty；失败刷新=degraded 且可重试保留数据，恢复后 success；401/403=permission-denied、data=null、不可重试；非法响应体=error（不当成成功空表）。
-- 节奏：WS 在线时 10s 内不再请求，15s 时 `getMarketList` 共 2 次、订阅保持 2 个且不退订；WS 离线 3s 一次；`getMarketKline` 初始只调用一次（不随轮询）；静默刷新不拆订阅。
-- 保存偏好：调用 `PUT ['ETH-USDT']`，退订 BTC，不新增订阅；被 401/403 拒绝时弹窗仍开、当前交易对不变、`saving` 复位、无成功提示、订阅不动。
-- 代次门闩：旧请求在新请求开始后/卸载后均不再是 current（`useMarketWorkspace.test.js`）。
-- e2e（`tests/e2e/market-kline.spec.js`）：页面含"实时行情"；暗色主题下卡片/汇总/指标使用语义表面色而非白底；列表显示 BTC-USDT/ETH-USDT；点击交易对触发 K 线请求（200）；信号开关可用且默认勾选可取消；涨跌样式 `+1.50%`/up、`-0.80%`/down；WS 不可用时持续轮询列表；顶栏提供"更新行情"，页面无"暂停"控件；WS 在线时不再 fallback 轮询并消费推送（40,150.00→41,000.00，+2.75%）；浏览器控制台不得出现"响应格式无效/无效结构/计价货币列表失败"。**e2e 标题写"10 秒"，实际 fallback 为 3 秒。**
+- **B-M7-01** 对比：同查询刷新保留旧快照并标 stale，换交易对/来源立即清空旧行并 loading，旧响应不得覆盖新结果（`views/Market.test.js`）；来源健康同理，旧响应不得覆盖；慢速同查询刷新合并为一次健康请求；价格请求失败显示可重试错误而非空表，恢复后显示指标；失败状态下不显示覆盖文案（`MarketSectionComponents.test.js`）。
+- **B-M7-02** 来源健康失败：status=UNKNOWN、连通清空、错误提示可见、恢复后消失；卸载后迟到响应不改状态。健康轮询发现来源断开时**保留用户观察范围**，仅更新连通信息。
+- **B-M7-03** 连通性独立于价格：未知/离线/在线·0 个/在线·数量未知/整体 UNKNOWN 时全部回到"状态未知"；`connected` 非布尔视为未知。
+- **B-M7-04** 价差由同一份价格快照派生（示例 10 与 10%），不再调用 `getMarketSpread`；信任元数据与缺失值在刷新间保持（不显示成 0）。
+- **B-M7-05** 融合价标签随 `quoteOrigin` 变化，历史兜底不得称"融合"；缺失融合指标显示"-"且覆盖率不出现"0.0%"。
+- **B-M7-06** 滚动信任：`CURRENT` 边界时刻与真实 0 分保留；自相矛盾的 CURRENT（score 缺失/布尔/evaluatedAt 早于 windowEnd/maxAge 为 0/effectiveFactor≠score）一律降为 UNKNOWN；非 CURRENT 状态删除分数但保留原因与因子 1；未知状态携带默认因子也不算有效评分（`contracts/marketRollingTrust.test.js`）。
+- **B-M7-07** 顶栏刷新同时拉取行情、对比、健康，卸载后撤销入口。
+- **B-M7-08** K 线：新查询时清空旧蜡烛并忽略卸载后到达的完成；历史窗口调用 `getKlineData`（ETH-USDT、`1h`、UTC 窗口 `2026-09-16T08:00` ~ `2026-09-20T12:00`）、定位成功/空窗口提示、返回最新后清除 `at` 等并保留 `symbol` 且恢复调用 `getMarketKline`；蜡烛与成交量使用同一涨跌色语义；窗口为 target 所在 K 线前后各 50 根，`limit=101`，取"包含目标的 K 线"，非法目标（null/''/false/-1/Infinity/'invalid'）返回 null（`klineFocus.test.js`）。
+- **B-M7-09** 叠加层：BUY 锚 low、SELL 锚 high 且颜色取主题；窗口外信号丢弃；兼容时间字段别名且 HOLD 不计数；价位请求窗口随周期（1m→2、1h→120）；markLine 5 条且颜色/顺序固定；关闭信号不丢数据，再开恢复；开关状态跨实例持久（sessionStorage）；空快照清空 overlay；换交易对后旧响应忽略；API 失败不抛错并清空；scope 销毁后迟到响应不转发（`useKlineOverlays.test.js`）。
+- **B-M7-10** K 线图：价格/成交量格式化（`40,150.0`、`0.123457`、`1.25 M`）、tooltip 含"开: $100.00"与"成交量: 1.50 K 个"、蜡烛取主题色且 2 个 X 轴（`klineChartOption.test.js`）；信号开关在无信号时仍可交互（`MarketSectionComponents.test.js`、e2e）。
+- **B-M7-11** 资金费率卡：缺失指标与结算时间不伪装成 0/当前时间，真实 0 保留（`0.000%`，`— / —`）；图表保留 null 断点、丢弃无时间记录、保留 0；观测态展示 `0.0100%`、`10.95%` 与"不构成收益承诺"；无样本态显示"暂无已观测资金费率样本"且无图；history 形状非法不崩溃；错误态可重试发出 `refresh`（`MarketFundingInsightCard.test.js`）。
+- **B-M7-12** 行情卡：显示计价币单位与成交额，不虚构趋势图，`change24h` 为 null 显示 `--` 且为 flat；"查看K线图"发出 `view-detail`（`MarketSectionComponents.test.js`）。
+- **B-M7-13** 统计条仅 3 项，不含总成交量；平盘/未知涨跌不计入上涨或下跌（`Market.test.js`、`MarketSectionComponents.test.js`）。
+- **B-M7-14** 列表状态：过滤无结果=empty；失败刷新=degraded 且可重试保留数据，恢复后 success；401/403=permission-denied、data=null、不可重试；非法响应体=error（不当成成功空表）。
+- **B-M7-15** 节奏：WS 在线时 10s 内不再请求，15s 时 `getMarketList` 共 2 次、订阅保持 2 个且不退订；WS 离线 3s 一次；`getMarketKline` 初始只调用一次（不随轮询）；静默刷新不拆订阅。
+- **B-M7-16** 保存偏好：调用 `PUT ['ETH-USDT']`，退订 BTC，不新增订阅；被 401/403 拒绝时弹窗仍开、当前交易对不变、`saving` 复位、无成功提示、订阅不动。
+- **B-M7-17** 代次门闩：旧请求在新请求开始后/卸载后均不再是 current（`useMarketWorkspace.test.js`）。
+- **B-M7-18** e2e（`tests/e2e/market-kline.spec.js`）：页面含"实时行情"；暗色主题下卡片/汇总/指标使用语义表面色而非白底；列表显示 BTC-USDT/ETH-USDT；点击交易对触发 K 线请求（200）；信号开关可用且默认勾选可取消；涨跌样式 `+1.50%`/up、`-0.80%`/down；WS 不可用时持续轮询列表；顶栏提供"更新行情"，页面无"暂停"控件；WS 在线时不再 fallback 轮询并消费推送（40,150.00→41,000.00，+2.75%）；浏览器控制台不得出现"响应格式无效/无效结构/计价货币列表失败"。**e2e 标题写"10 秒"，实际 fallback 为 3 秒。**
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **fallback 轮询会让行情卡网格每 3 秒闪成骨架屏**：定时器在 `fallback` 模式下调用 `refreshData({silent:false})` → `loading=true` → `marketDataState=LOADING` → `LoadErrorPlaceholder` 以 `dataState` 优先显示骨架（`useMarketWorkspace.js:333-336,90-97,558-562`；`components/LoadErrorPlaceholder.vue:91-93`）。静默模式(15s)无此问题。新实现必须"后台刷新不遮挡已有数据"。
