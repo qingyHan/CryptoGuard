@@ -1,0 +1,366 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+import { marketQueries, type FusedQuote } from '@/domains/market'
+import { formatNumber, formatSigned } from '@/shared/lib/format'
+import type { Platform } from '@/shared/lib/platform'
+
+import { COINS, exchangeOf, exchangeOrder } from './market-marks'
+import { usePolledQuery } from './use-polled-query'
+import {
+  createMarketCanvas,
+  sceneLayout,
+  type MarketCanvas,
+  type SceneLayout,
+  type StreamSource,
+} from './market-scene-canvas'
+
+/** How many one-minute candles make the landscape: the last two hours. */
+const CANDLES = 120
+/** How long each coin is shown before the next one, until someone picks one. */
+const CYCLE_MS = 9_000
+
+interface ExchangeReading extends StreamSource {
+  price: number | undefined
+  trust: number | undefined
+}
+
+/** Every exchange in the snapshot, priced or isolated, in the collector's order. */
+function exchangesOf(quote: FusedQuote | undefined): ExchangeReading[] {
+  if (quote === undefined) return []
+  const priced: ExchangeReading[] = quote.sources.map((source) => ({
+    name: source.name,
+    state: source.state,
+    offsetBps: source.offsetBps,
+    price: source.price,
+    trust: source.trust,
+  }))
+  const isolated: ExchangeReading[] = quote.excluded.map((name) => ({
+    name,
+    state: 'isolated',
+    offsetBps: undefined,
+    price: undefined,
+    trust: undefined,
+  }))
+  return [...priced, ...isolated].toSorted((a, b) =>
+    exchangeOrder(a.name) === exchangeOrder(b.name)
+      ? a.name.localeCompare(b.name)
+      : exchangeOrder(a.name) - exchangeOrder(b.name),
+  )
+}
+
+const STATE_TEXT: Readonly<Record<StreamSource['state'], string>> = {
+  adopted: '采纳',
+  'down-weighted': '降权',
+  isolated: '已隔离',
+}
+
+const STATE_TONE: Readonly<Record<StreamSource['state'], string>> = {
+  adopted: 'text-consensus-fg',
+  'down-weighted': 'text-warning-fg',
+  isolated: 'text-critical-fg',
+}
+
+/** Price digits by size: BTC to two places, smaller prices to more. */
+const digitsFor = (price: number): number => (price >= 1000 ? 2 : price >= 1 ? 3 : 5)
+
+function ExchangeCard({
+  reading,
+  layout,
+  index,
+  onFocus,
+}: {
+  reading: ExchangeReading
+  layout: SceneLayout
+  index: number
+  onFocus: (name: string | undefined) => void
+}): React.JSX.Element {
+  const { label, mark } = exchangeOf(reading.name)
+  const centre = layout.cards[index]?.centre ?? layout.core
+  const deviation = reading.offsetBps === undefined ? '无报价' : `${formatSigned(reading.offsetBps, 1)} bp`
+  const state =
+    reading.state === 'down-weighted' && reading.trust !== undefined
+      ? `${STATE_TEXT[reading.state]} ${formatNumber(reading.trust, 2)}`
+      : STATE_TEXT[reading.state]
+  return (
+    <li
+      className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center rounded-panel bg-ink-1/90 shadow-panel backdrop-blur-sm transition-transform duration-150 ease-out hover:scale-[1.03] ${layout.narrow ? 'gap-2 px-2.5' : 'gap-3 px-3'}`}
+      style={{ left: centre.x, top: centre.y, width: layout.card.width, height: layout.card.height }}
+      onPointerEnter={() => {
+        onFocus(reading.name)
+      }}
+      onPointerLeave={() => {
+        onFocus(undefined)
+      }}
+    >
+      {mark === undefined ? (
+        <span
+          aria-hidden="true"
+          className={`grid shrink-0 place-items-center rounded-control bg-ink-2 font-bold ${layout.narrow ? 'size-6' : 'size-8'}`}
+        >
+          {label.charAt(0)}
+        </span>
+      ) : (
+        <img src={mark} alt="" className={`shrink-0 rounded-control ${layout.narrow ? 'size-6' : 'size-8'}`} />
+      )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* A narrow card shows the name and the deviation; its state and price stay for screen readers. */}
+        <p className="flex items-center justify-between gap-2 text-sm font-semibold text-text-1">
+          <span className="truncate">{label}</span>
+          <span className={layout.narrow ? 'sr-only' : `text-xs font-medium ${STATE_TONE[reading.state]}`}>
+            {state}
+          </span>
+        </p>
+        <p className={layout.narrow ? 'sr-only' : 'text-sm text-text-2 tabular'}>
+          {reading.price === undefined ? '—' : formatNumber(reading.price, digitsFor(reading.price))}
+        </p>
+        <p className={`text-xs tabular ${layout.narrow ? STATE_TONE[reading.state] : 'text-text-3'}`}>{deviation}</p>
+      </div>
+    </li>
+  )
+}
+
+/** The fused price as it last changed, and which way, so a change can flash once. */
+interface Shown {
+  symbol: string
+  price: number
+  direction: 'up' | 'down' | undefined
+  /** Counts changes, so each one restarts the flash. */
+  change: number
+}
+
+function Reading({
+  coin,
+  quote,
+  failed,
+  layout,
+}: {
+  coin: (typeof COINS)[number]
+  quote: FusedQuote | undefined
+  failed: boolean
+  layout: SceneLayout
+}): React.JSX.Element {
+  const [shown, setShown] = useState<Shown | undefined>(undefined)
+  if (quote !== undefined && (shown?.symbol !== coin.symbol || shown.price !== quote.price)) {
+    const same = shown?.symbol === coin.symbol
+    setShown({
+      symbol: coin.symbol,
+      price: quote.price,
+      direction: same && shown !== undefined ? (quote.price > shown.price ? 'up' : 'down') : undefined,
+      change: (shown?.change ?? 0) + 1,
+    })
+  }
+  const exchanges = exchangesOf(quote)
+  const fused = exchanges.filter((reading) => reading.state !== 'isolated').length
+  const isolated = exchanges.length - fused
+  const change = quote?.change24h
+  return (
+    <section
+      aria-label="融合价"
+      className={`absolute flex flex-col gap-1 ${layout.narrow ? '-translate-x-1/2 items-center text-center' : '-translate-y-1/2'}`}
+      style={{ left: layout.reading.x, top: layout.reading.y }}
+    >
+      <p className="text-sm text-text-2">
+        <span className="font-semibold text-text-1">{coin.name}</span> {coin.base} / USDT
+      </p>
+      {quote === undefined ? (
+        <p className="py-2 text-lg font-semibold text-text-2">{failed ? '行情暂不可用' : '正在读取行情…'}</p>
+      ) : (
+        <p className="relative text-display font-bold tracking-tight text-text-1 tabular">
+          {shown?.direction !== undefined && (
+            <span
+              key={shown.change}
+              aria-hidden="true"
+              className={`absolute -inset-x-2 inset-y-0 animate-reading-flash rounded-control ${shown.direction === 'up' ? 'bg-up/15' : 'bg-down/15'}`}
+            />
+          )}
+          <span className="relative">{formatNumber(quote.price, digitsFor(quote.price))}</span>
+        </p>
+      )}
+      {quote !== undefined && (
+        <p className={`flex flex-wrap items-baseline gap-x-3 text-sm ${layout.narrow ? 'justify-center' : ''}`}>
+          {change !== undefined && (
+            <span className={`font-semibold tabular ${change >= 0 ? 'text-up-fg' : 'text-down-fg'}`}>
+              {formatSigned(change, 2)}% <span className="font-normal text-text-3">24 小时</span>
+            </span>
+          )}
+          <span className="text-text-2">
+            {fused} 个交易所参与融合{isolated > 0 ? `，${String(isolated)} 个已隔离` : ''}
+          </span>
+        </p>
+      )}
+      {failed && quote === undefined && <p className="text-xs text-text-3">每 5 秒自动重试</p>}
+    </section>
+  )
+}
+
+/** One coin on the rail, with its own live quote. */
+function CoinButton({
+  platform,
+  coin,
+  selected,
+  onPick,
+}: {
+  platform: Platform
+  coin: (typeof COINS)[number]
+  selected: boolean
+  onPick: () => void
+}): React.JSX.Element {
+  const quote = usePolledQuery(marketQueries.fusedPrice(platform, coin.symbol, false)).data
+  const change = quote?.change24h
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onPick}
+      className="flex items-center gap-2 rounded-control px-3 py-2 text-left transition-colors duration-150 ease-out hover:bg-ink-2 aria-pressed:bg-ink-2"
+    >
+      <img src={coin.mark} alt="" className="size-5" />
+      <span className="text-sm font-semibold text-text-1">{coin.base}</span>
+      {quote !== undefined && (
+        <span className="hidden text-xs text-text-2 tabular sm:inline">
+          {formatNumber(quote.price, digitsFor(quote.price))}
+        </span>
+      )}
+      {change !== undefined && (
+        <span
+          className={`hidden text-xs font-semibold tabular md:inline ${change >= 0 ? 'text-up-fg' : 'text-down-fg'}`}
+        >
+          {formatSigned(change, 2)}%
+        </span>
+      )}
+    </button>
+  )
+}
+
+export interface MarketSceneProps {
+  platform: Platform
+  /** Holds the animation and the coin rotation still, e.g. while a form is open over the scene. */
+  paused: boolean
+}
+
+/**
+ * The sign-in page's backdrop: the live fused price of the coins the product follows, calibrated
+ * from the exchanges the collector reads. Everything shown is real (the public market endpoints);
+ * when the backend cannot be reached, the scene says so instead of inventing a price.
+ */
+export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.Element {
+  const containerRef = useRef<HTMLElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  const [canvas, setCanvas] = useState<MarketCanvas | undefined>(undefined)
+  const [selected, setSelected] = useState(0)
+  const [picked, setPicked] = useState(false)
+  const [focus, setFocus] = useState<string | undefined>(undefined)
+
+  const coin = COINS[selected] ?? COINS[0]
+  // Each rail button reads its own coin's quote; this one shares the cache entry of the selected coin.
+  const current = usePolledQuery(marketQueries.fusedPrice(platform, coin.symbol, false))
+  const candles = usePolledQuery(marketQueries.candles(platform, coin.symbol, CANDLES))
+  const exchanges = useMemo(() => exchangesOf(current.data), [current.data])
+  const layout = useMemo(() => sceneLayout(size.width, size.height, exchanges.length), [size, exchanges.length])
+
+  useEffect(() => {
+    const element = containerRef.current
+    if (element === null) return undefined
+    const measure = (): void => {
+      const box = element.getBoundingClientRect()
+      setSize((previous) =>
+        previous.width === box.width && previous.height === box.height
+          ? previous
+          : { width: box.width, height: box.height },
+      )
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => {
+      observer.disconnect()
+    }
+  }, [])
+
+  useEffect(() => {
+    const element = canvasRef.current
+    const context = element?.getContext('2d') ?? null
+    if (element === null || context === null) return undefined
+    setCanvas(createMarketCanvas(element, context))
+    return () => {
+      setCanvas(undefined)
+    }
+  }, [])
+
+  useEffect(() => {
+    canvas?.setLayout(layout)
+  }, [canvas, layout])
+  useEffect(() => {
+    canvas?.setSources(exchanges)
+  }, [canvas, exchanges])
+  useEffect(() => {
+    canvas?.setCandles(coin.symbol, candles.data ?? [])
+  }, [canvas, coin.symbol, candles.data])
+  useEffect(() => {
+    canvas?.setFocus(focus)
+  }, [canvas, focus])
+
+  // Hundreds of particles every frame are the costliest thing on this page; nobody watches them while
+  // filling in a form. Pausing keeps the scene, so it carries on where it stopped.
+  useEffect(() => {
+    if (canvas === undefined || !canvas.animated || paused) return undefined
+    let frameId = 0
+    const loop = (now: number): void => {
+      canvas.frame(now)
+      frameId = requestAnimationFrame(loop)
+    }
+    frameId = requestAnimationFrame(loop)
+    return () => {
+      cancelAnimationFrame(frameId)
+    }
+  }, [canvas, paused])
+
+  // The coins take turns until someone picks one.
+  useEffect(() => {
+    if (paused || picked) return undefined
+    const timer = setInterval(() => {
+      setSelected((index) => (index + 1) % COINS.length)
+    }, CYCLE_MS)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [paused, picked])
+
+  const coinSize = layout.ring * 1.15
+  return (
+    <section ref={containerRef} aria-label="实时行情" className="absolute inset-0">
+      <canvas ref={canvasRef} aria-hidden="true" className="absolute inset-0 size-full" />
+      <ul aria-label="交易所" className="contents">
+        {exchanges.map((reading, index) => (
+          <ExchangeCard key={reading.name} reading={reading} layout={layout} index={index} onFocus={setFocus} />
+        ))}
+      </ul>
+      <img
+        key={coin.symbol}
+        src={coin.mark}
+        alt=""
+        className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 animate-coin-in"
+        style={{ left: layout.core.x, top: layout.core.y, width: coinSize, height: coinSize }}
+      />
+      <Reading coin={coin} quote={current.data} failed={current.failed} layout={layout} />
+      <fieldset
+        aria-label="选择币种"
+        className="absolute bottom-6 left-1/2 flex -translate-x-1/2 gap-1 rounded-overlay bg-ink-1/90 p-1 shadow-panel backdrop-blur-sm"
+      >
+        {COINS.map((each, index) => (
+          <CoinButton
+            key={each.symbol}
+            platform={platform}
+            coin={each}
+            selected={index === selected}
+            onPick={() => {
+              setSelected(index)
+              setPicked(true)
+            }}
+          />
+        ))}
+      </fieldset>
+    </section>
+  )
+}

@@ -1,7 +1,8 @@
 import type { HttpClient } from '@/shared/lib/http'
 
+import { candlesFrom, type Candle } from '../model/candle'
 import { fusedQuoteFrom, type FusedQuote } from '../model/quote'
-import { fusedSnapshotOf } from './dto'
+import { candleRowsOf, fusedSnapshotOf } from './dto'
 import { marketEndpoints } from './endpoints'
 
 /** The fused price of `symbol` across all sources (no `sources` filter, so every source is shown). */
@@ -14,5 +15,14 @@ export function fetchFusedQuote(http: HttpClient, symbol: string, signal: AbortS
       if (quote === undefined) throw new TypeError('The fused snapshot has no usable price.')
       return quote
     },
+  })
+}
+
+/** The last `limit` one-minute candles of fused prices for `symbol`, oldest first. */
+export function fetchCandles(http: HttpClient, symbol: string, limit: number, signal: AbortSignal): Promise<Candle[]> {
+  return http.send(marketEndpoints.candles, {
+    query: { symbol, interval: '1m', source: 'fused', limit: String(limit) },
+    signal,
+    parse: (data) => candlesFrom(candleRowsOf(data)),
   })
 }

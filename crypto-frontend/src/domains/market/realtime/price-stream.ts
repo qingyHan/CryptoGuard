@@ -22,6 +22,7 @@ function quoteFromPush(message: unknown): FusedQuote | undefined {
     symbol,
     price: field('fusedPrice') ?? field('price'),
     timestamp: field('timestamp'),
+    changePercent: field('changePercent'),
     sourcePrices: field('sourcePrices'),
     sourceTrust: field('sourceTrust'),
     sourceRollingTrust: field('sourceRollingTrust'),

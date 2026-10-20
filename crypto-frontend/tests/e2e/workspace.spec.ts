@@ -161,7 +161,7 @@ test.describe('pulse strip', () => {
     const strip = page.getByRole('region', { name: '脉搏条' })
     await expect(strip.getByRole('status')).toHaveText(/重连中 · 轮询|离线 · 轮询/)
     await expect(strip.getByText('67,412.50')).toBeVisible()
-    await expect(strip.getByText('5 源 · 剔除 1')).toBeVisible()
+    await expect(strip.getByText('2 源 · 剔除 1')).toBeVisible()
     await expect(strip.getByText('12', { exact: true })).toBeVisible()
   })
 })

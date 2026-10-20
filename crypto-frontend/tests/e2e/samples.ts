@@ -27,3 +27,24 @@ export async function serveWorkspaceShell(target: Pick<Page, 'route' | 'routeWeb
   )
   await target.route('**/api/alerts/unread/count', (route) => fulfillWith(route, 'alerts/unread-count.ok'))
 }
+
+/**
+ * Answers the public market data the sign-in scene reads: BTC and ETH have prices and BTC has candles;
+ * the other symbols are unknown to the backend.
+ */
+export async function serveMarketBackdrop(target: Pick<Page, 'route'>): Promise<void> {
+  await target.route('**/api/market/price?*', (route) => {
+    const symbol = new URL(route.request().url()).searchParams.get('symbol')
+    const name =
+      symbol === 'BTC-USDT' ? 'market/price.btc' : symbol === 'ETH-USDT' ? 'market/price.eth' : 'market/price.not-found'
+    return fulfillWith(route, name)
+  })
+  await target.route('**/api/market/kline?*', (route) =>
+    fulfillWith(
+      route,
+      new URL(route.request().url()).searchParams.get('symbol') === 'BTC-USDT'
+        ? 'market/kline.btc'
+        : 'market/kline.empty',
+    ),
+  )
+}

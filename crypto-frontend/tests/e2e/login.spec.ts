@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
-import { fulfillWith } from './samples'
+import { fulfillWith, serveMarketBackdrop } from './samples'
 
 const REASONS = {
   'session-changed': '其他标签页的登录状态已变更，本页已清空旧会话，请重新登录。',
@@ -239,11 +239,14 @@ test.describe('sign-up', () => {
   })
 
   for (const theme of ['dark', 'light'] as const) {
-    test(`the scene and the sign-up form meet WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
+    test(`the live market scene and the sign-up form meet WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
       await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.rejected'))
+      await serveMarketBackdrop(page)
       await page.goto('/login')
       await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
-      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      const market = page.getByRole('region', { name: '实时行情' })
+      await expect(market.getByRole('region', { name: '融合价' }).getByText('67,412.50')).toBeVisible()
+      await expect(market.getByRole('list', { name: '交易所' }).getByRole('listitem')).toHaveCount(3)
       const scene = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
       expect(scene.violations).toEqual([])
 

@@ -14,7 +14,7 @@ import { renderRoute } from '@test/render-route'
 // inside its own time budget.
 beforeAll(async () => {
   await Promise.all([
-    import('@/pages/auth/ConfluenceScene'),
+    import('@/pages/auth/MarketScene'),
     import('@/pages/auth/LoginForm'),
     import('@/pages/auth/RegisterForm'),
     import('@/pages/auth/AboutPanel'),
@@ -595,14 +595,18 @@ async function fillSignUp(values: Partial<SignUpValues>): Promise<void> {
 }
 
 describe('AuthPage · a visitor', () => {
-  it('sees the product first, with sign-in and sign-up offered in the top bar and no form open', async () => {
+  it('sees the live market first, with sign-in and sign-up offered in the top bar and no form open', async () => {
     await renderRoute({ history: ['/login'] })
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('每个读数，都带着它的可信度。')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('CryptoGuard')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '登录' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '免费注册' })).toBeInTheDocument()
-    expect(screen.getByText(/示意动画/)).toBeInTheDocument()
+    const market = await screen.findByRole('region', { name: '实时行情' })
+    expect(
+      await within(within(market).getByRole('region', { name: '融合价' })).findByText('67,412.50'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/示意/)).not.toBeInTheDocument()
     await waitFor(() => {
       expect(document.title).toBe('登录 · CryptoGuard')
     })

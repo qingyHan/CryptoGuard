@@ -55,11 +55,8 @@ interface ExampleSource {
 
 const SOURCES: readonly ExampleSource[] = [
   { name: 'Binance', price: 67418.2, offset: 0.85, latencyMs: 42, weight: 1, state: 'consensus' },
-  { name: 'OKX', price: 67409.8, offset: -0.39, latencyMs: 58, weight: 1, state: 'consensus' },
-  { name: 'Bybit', price: 67420.1, offset: 1.14, latencyMs: 65, weight: 0.8, state: 'consensus' },
-  { name: 'Coinbase', price: 67401.0, offset: -1.7, latencyMs: 110, weight: 0.8, state: 'consensus' },
-  { name: 'Kraken', price: 67455.6, offset: 6.43, latencyMs: 240, weight: 0.5, state: 'drift' },
-  { name: 'Bitget', price: 67486.9, offset: 11.06, latencyMs: 380, weight: 0, state: 'quarantine' },
+  { name: 'OKX', price: 67455.6, offset: 6.43, latencyMs: 240, weight: 0.5, state: 'drift' },
+  { name: 'Bybit', price: 67486.9, offset: 11.06, latencyMs: 380, weight: 0, state: 'quarantine' },
 ]
 
 const STATE_TAG = {
@@ -176,7 +173,7 @@ export function DesignPage(): React.JSX.Element {
             padding="none"
             tools={
               <>
-                <FreshnessStamp freshness="fresh" age="实时推送" source="6 源" />
+                <FreshnessStamp freshness="fresh" age="实时推送" source="3 源" />
                 <SegmentedControl
                   label="K 线周期"
                   name="design-period"
@@ -215,7 +212,7 @@ export function DesignPage(): React.JSX.Element {
               caption="各数据源报价与融合状态"
               rows={SOURCES}
               rowKey={(source) => source.name}
-              selectedKey="Kraken"
+              selectedKey="OKX"
               columns={[
                 { key: 'name', header: '数据源', render: (source) => source.name },
                 {
@@ -277,8 +274,8 @@ export function DesignPage(): React.JSX.Element {
           <Notice tone="warning" icon={<WarningIcon size={16} />} title="Flink 作业重启中">
             质量评分延迟约 40 秒；采集与写入不受影响。
           </Notice>
-          <Notice tone="critical" icon={<WarningIcon size={16} />} title="整所暂停 Bitget">
-            影响 12 个交易对的采集，融合价将由其余 5 源计算。
+          <Notice tone="critical" icon={<WarningIcon size={16} />} title="整所暂停 Bybit">
+            影响 4 个交易对的采集，融合价将由其余 2 源计算。
           </Notice>
         </div>
       </Section>

@@ -22,9 +22,18 @@ export function fusedSnapshotOf(data: unknown): FusedSnapshot {
     symbol: data.symbol,
     price: field('price'),
     timestamp: field('timestamp'),
+    changePercent: field('changePercent'),
     sourcePrices: field('sourcePrices'),
     sourceTrust: field('sourceTrust'),
     sourceRollingTrust: field('sourceRollingTrust'),
     sourceEventTimes: field('sourceEventTimes'),
   }
+}
+
+/** The rows of a candle response (MarketRealtimeController.getKline): `data.data`, a list. */
+export function candleRowsOf(data: unknown): unknown[] {
+  if (typeof data !== 'object' || data === null || !('data' in data) || !Array.isArray(data.data)) {
+    throw new TypeError('The candle response has no list of candles.')
+  }
+  return data.data
 }

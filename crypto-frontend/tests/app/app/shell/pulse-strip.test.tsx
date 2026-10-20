@@ -70,8 +70,8 @@ describe('pulse strip', () => {
     const { strip, served } = await renderWorkspace()
 
     expect(await within(strip).findByText('67,412.50')).toBeInTheDocument()
-    expect(within(strip).getByText('5 源 · 剔除 1')).toBeInTheDocument()
-    expect(within(strip).getByText('BTC 各源相对融合价的偏离：4 个采纳，1 个降权，1 个剔除')).toBeInTheDocument()
+    expect(within(strip).getByText('2 源 · 剔除 1')).toBeInTheDocument()
+    expect(within(strip).getByText('BTC 各源相对融合价的偏离：1 个采纳，1 个降权，1 个剔除')).toBeInTheDocument()
     expect(within(strip).queryByText('+8')).not.toBeInTheDocument()
     expect(served.priceRequests).toContain('?symbol=BTC-USDT&source=fused')
   })

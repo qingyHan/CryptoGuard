@@ -9,8 +9,8 @@ import { BrandMark, Button, Dialog } from '@/shared/ui'
 const LoginForm = lazy(() => import('./LoginForm').then((module) => ({ default: module.LoginForm })))
 const RegisterForm = lazy(() => import('./RegisterForm').then((module) => ({ default: module.RegisterForm })))
 
-// The scene is an illustration; the page, its heading and the forms never wait for it.
-const ConfluenceScene = lazy(() => import('./ConfluenceScene').then((module) => ({ default: module.ConfluenceScene })))
+// The live market scene is the page's backdrop; the top bar and the forms never wait for it.
+const MarketScene = lazy(() => import('./MarketScene').then((module) => ({ default: module.MarketScene })))
 
 type AuthMode = 'login' | 'register'
 
@@ -97,7 +97,7 @@ function About(): React.JSX.Element {
 }
 
 /**
- * Sign-in and sign-up: a full-screen illustration of how the product reads a price, with the forms in
+ * Sign-in and sign-up: the live fused prices of the coins the product follows, full screen, with the forms in
  * a dialog. Someone sent here to sign in (a redirect or a reason) gets the sign-in form at once, and
  * /register opens the sign-up form; a visitor sees the scene first and opens a form from the top bar.
  */
@@ -116,21 +116,23 @@ export function AuthPage({ platform, mode, redirect, reason }: AuthPageProps): R
 
   return (
     <div className="relative isolate min-h-dvh overflow-hidden bg-ink-0">
-      <Suspense fallback={null}>
-        <ConfluenceScene paused={open} />
-      </Suspense>
+      <main className="absolute inset-0">
+        <Suspense fallback={null}>
+          <MarketScene platform={platform} paused={open} />
+        </Suspense>
+      </main>
 
-      <header className="relative z-10 flex items-center justify-between gap-4 px-4 pt-5 sm:px-8">
+      <header className="pointer-events-none relative z-10 flex items-center justify-between gap-4 px-4 pt-5 sm:px-8">
         <div className="flex items-center gap-3">
           <BrandMark size="lg" />
-          <div className="hidden sm:block">
-            <p className="text-lg leading-tight font-bold tracking-tight text-text-1">
+          <div className="sr-only sm:not-sr-only">
+            <h1 className="text-lg leading-tight font-bold tracking-tight text-text-1">
               Crypto<span className="text-brand">Guard</span>
-            </p>
+            </h1>
             <p className="text-xs tracking-wider text-text-3">多源行情风控终端</p>
           </div>
         </div>
-        <nav aria-label="登录与注册" className="flex items-center gap-1.5">
+        <nav aria-label="登录与注册" className="pointer-events-auto flex items-center gap-1.5">
           <About />
           <Button
             variant="ghost"
@@ -150,22 +152,6 @@ export function AuthPage({ platform, mode, redirect, reason }: AuthPageProps): R
           </Button>
         </nav>
       </header>
-
-      <main className="pointer-events-none relative z-0 flex flex-col items-center px-4 pt-[9vh] text-center">
-        <h1 className="text-display font-bold tracking-tight text-text-1">
-          每个读数，
-          <br />
-          都带着它的<span className="text-brand">可信度</span>。
-        </h1>
-      </main>
-
-      <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 px-4 pb-5 text-xs text-text-3 sm:px-8">
-        <span>
-          示意动画：六个交易所的报价汇入融合价，越过容差的数据源被隔离。
-          <span className="hidden sm:inline">拖动可旋转，悬停查看数据源。</span>
-        </span>
-        <span className="hidden sm:inline">访问令牌只保存在内存中，刷新凭证为 HttpOnly Cookie</span>
-      </footer>
 
       <Dialog open={open} onOpenChange={setOpen} title={form === 'login' ? '登录' : '创建账号'} hideTitle width="sm">
         <div className="flex flex-col gap-6 px-7 pt-7 pb-7">

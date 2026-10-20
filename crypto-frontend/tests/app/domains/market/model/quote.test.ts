@@ -70,6 +70,13 @@ describe('fusedQuoteFrom', () => {
     ])
   })
 
+  it('reads the 24-hour change in percent, and leaves it unknown when unreadable', () => {
+    expect(fusedQuoteFrom({ ...snapshot, changePercent: -1.25 })?.change24h).toBe(-1.25)
+    expect(fusedQuoteFrom({ ...snapshot, changePercent: '0.82' })?.change24h).toBe(0.82)
+    expect(fusedQuoteFrom({ ...snapshot, changePercent: 'n/a' })?.change24h).toBeUndefined()
+    expect(fusedQuoteFrom(snapshot)?.change24h).toBeUndefined()
+  })
+
   it('has no quote without a usable fused price', () => {
     expect(fusedQuoteFrom({ ...snapshot, price: 0 })).toBeUndefined()
     expect(fusedQuoteFrom({ ...snapshot, price: 'unknown' })).toBeUndefined()
@@ -90,6 +97,7 @@ const at = (time: number | undefined): FusedQuote => ({
   symbol: 'BTC-USDT',
   price: 1,
   at: time,
+  change24h: undefined,
   sources: [],
   excluded: [],
 })

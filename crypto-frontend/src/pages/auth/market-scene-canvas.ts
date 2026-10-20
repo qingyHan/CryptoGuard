@@ -1,0 +1,453 @@
+/**
+ * The drawing behind the sign-in page's market scene: a dot grid lit around the instrument, the
+ * selected coin's real one-minute candles as a faint landscape, one stream per exchange flowing into
+ * the instrument, and the calibration ring with each exchange's deviation marked on it. The DOM draws
+ * everything that carries text; this module and the component share one layout (`sceneLayout`).
+ */
+import type { Candle } from '@/domains/market'
+
+interface Point {
+  x: number
+  y: number
+}
+
+/** How an exchange stands behind the fused price; `isolated` has no price and does not reach it. */
+type StreamState = 'adopted' | 'down-weighted' | 'isolated'
+
+export interface StreamSource {
+  name: string
+  state: StreamState
+  /** Offset from the fused price in basis points; undefined when the exchange has no price. */
+  offsetBps: number | undefined
+}
+
+export interface SceneLayout {
+  width: number
+  height: number
+  narrow: boolean
+  /** The instrument's centre and the radius of its calibration ring. */
+  core: Point
+  ring: number
+  /** Where each exchange card sits (its centre) and where its stream leaves it, in source order. */
+  cards: { centre: Point; exit: Point }[]
+  /** Card size, so the DOM and the streams agree. */
+  card: { width: number; height: number }
+  /** Where the reading sits: left-aligned beside the ring when wide, centred below it when narrow. */
+  reading: Point
+  /** The band the candles are drawn in. */
+  chart: { top: number; bottom: number }
+}
+
+/** Below this width the exchanges sit in a row above the instrument. */
+const NARROW = 960
+
+export function sceneLayout(width: number, height: number, sources: number): SceneLayout {
+  const narrow = width < NARROW
+  if (narrow) {
+    const ring = 56
+    const gap = 8
+    const cardWidth = Math.min(168, (width - 32 - gap * Math.max(sources - 1, 0)) / Math.max(sources, 1))
+    const card = { width: cardWidth, height: 60 }
+    const rowY = 92 + card.height / 2
+    const core = { x: width / 2, y: Math.max(rowY + 150, height * 0.42) }
+    const span = sources * card.width + Math.max(sources - 1, 0) * gap
+    const cards = Array.from({ length: sources }, (_, index) => {
+      const x = (width - span) / 2 + index * (card.width + gap) + card.width / 2
+      return { centre: { x, y: rowY }, exit: { x, y: rowY + card.height / 2 } }
+    })
+    return {
+      width,
+      height,
+      narrow,
+      core,
+      ring,
+      cards,
+      card,
+      reading: { x: width / 2, y: core.y + ring + 28 },
+      chart: { top: height * 0.5, bottom: height * 0.86 },
+    }
+  }
+  const ring = 84
+  const card = { width: 216, height: 76 }
+  const core = { x: width * 0.56, y: height * 0.5 }
+  const spacing = Math.min(118, (height * 0.56) / Math.max(sources, 1))
+  const left = Math.max(32, width * 0.1)
+  const cards = Array.from({ length: sources }, (_, index) => {
+    const y = core.y + (index - (sources - 1) / 2) * spacing
+    return { centre: { x: left + card.width / 2, y }, exit: { x: left + card.width, y } }
+  })
+  return {
+    width,
+    height,
+    narrow,
+    core,
+    ring,
+    cards,
+    card,
+    reading: { x: core.x + ring + 44, y: core.y },
+    chart: { top: height * 0.2, bottom: height * 0.9 },
+  }
+}
+
+interface Palette {
+  page: string
+  dot: string
+  rule: string
+  brand: string
+  up: string
+  down: string
+  adopted: string
+  downWeighted: string
+  isolated: string
+}
+
+function readPalette(): Palette {
+  const style = getComputedStyle(document.documentElement)
+  const token = (name: string): string => style.getPropertyValue(`--cg-${name}`).trim()
+  return {
+    page: token('ink-0'),
+    dot: token('text-3'),
+    rule: token('rule-strong'),
+    brand: token('brand'),
+    up: token('up'),
+    down: token('down'),
+    adopted: token('consensus'),
+    downWeighted: token('warning'),
+    isolated: token('critical'),
+  }
+}
+
+/** Where a stream runs: from the card's exit to the edge of the ring, as a cubic curve. */
+function streamCurve(layout: SceneLayout, index: number): [Point, Point, Point, Point] {
+  const exit = layout.cards[index]?.exit ?? layout.core
+  const { core, ring, narrow } = layout
+  if (narrow) {
+    const end = { x: core.x + (exit.x - core.x) * 0.25, y: core.y - ring }
+    return [exit, { x: exit.x, y: exit.y + 60 }, { x: end.x, y: end.y - 70 }, end]
+  }
+  const angle = Math.atan2(exit.y - core.y, exit.x - core.x)
+  const end = { x: core.x + Math.cos(angle) * ring, y: core.y + Math.sin(angle) * ring }
+  const reach = (end.x - exit.x) * 0.45
+  return [exit, { x: exit.x + reach, y: exit.y }, { x: end.x - reach, y: end.y }, end]
+}
+
+function pointOn([a, b, c, d]: [Point, Point, Point, Point], t: number): Point {
+  const u = 1 - t
+  return {
+    x: u * u * u * a.x + 3 * u * u * t * b.x + 3 * u * t * t * c.x + t * t * t * d.x,
+    y: u * u * u * a.y + 3 * u * u * t * b.y + 3 * u * t * t * c.y + t * t * t * d.y,
+  }
+}
+
+/** How far along its stream an isolated exchange's particles get before the gate stops them. */
+const GATE = 0.58
+const PARTICLES = 22
+
+interface Particle {
+  at: number
+  speed: number
+}
+
+function seeded(seed: number): () => number {
+  let state = seed
+  return () => {
+    state = (state * 1_664_525 + 1_013_904_223) % 4_294_967_296
+    return state / 4_294_967_296
+  }
+}
+
+const colourOf = (palette: Palette, state: StreamState): string =>
+  state === 'adopted' ? palette.adopted : state === 'down-weighted' ? palette.downWeighted : palette.isolated
+
+/** How far the ring's marks reach either side of the top, for an offset at the scale's end. */
+const MARK_SWEEP = (70 / 180) * Math.PI
+/** The deviation, in basis points, at the end of the ring's scale. */
+const MARK_SCALE_BPS = 10
+
+export interface MarketCanvas {
+  /** False under reduced motion: frames are then drawn only when something changes. */
+  animated: boolean
+  setLayout: (layout: SceneLayout) => void
+  setSources: (sources: readonly StreamSource[]) => void
+  /** The candles of the selected symbol; another symbol's series is revealed from the left. */
+  setCandles: (symbol: string, candles: readonly Candle[]) => void
+  /** The exchange whose card the pointer is on, if any. */
+  setFocus: (name: string | undefined) => void
+  /** Draws the frame for `now` (a requestAnimationFrame timestamp). */
+  frame: (now: number) => void
+}
+
+export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D): MarketCanvas {
+  const animated = !matchMedia('(prefers-reduced-motion: reduce)').matches
+  const random = seeded(29)
+  let palette = readPalette()
+  let layout: SceneLayout | undefined
+  let sources: readonly StreamSource[] = []
+  let particles: Particle[][] = []
+  let candles: readonly Candle[] = []
+  let candleSymbol = ''
+  let revealFrom = 0
+  let focus: string | undefined
+  let frames = 0
+  let last = 0
+  let grid: HTMLCanvasElement | undefined
+
+  const resetParticles = (): void => {
+    particles = sources.map(() =>
+      Array.from({ length: PARTICLES }, () => ({ at: random(), speed: 0.0026 + random() * 0.0024 })),
+    )
+  }
+
+  /** The dot grid only changes with the layout or the theme, so it is drawn once into its own canvas. */
+  const drawGrid = (): void => {
+    if (layout === undefined) return
+    const ratio = Math.min(2, Math.max(window.devicePixelRatio, 1))
+    const target = grid ?? document.createElement('canvas')
+    target.width = Math.round(layout.width * ratio)
+    target.height = Math.round(layout.height * ratio)
+    const g = target.getContext('2d')
+    if (g === null) return
+    g.setTransform(ratio, 0, 0, ratio, 0, 0)
+    g.clearRect(0, 0, layout.width, layout.height)
+    g.fillStyle = palette.dot
+    const spread = Math.min(layout.width, layout.height) * 0.42
+    const step = 26
+    for (let y = step / 2; y < layout.height; y += step) {
+      for (let x = step / 2; x < layout.width; x += step) {
+        const distance = Math.hypot(x - layout.core.x, y - layout.core.y)
+        g.globalAlpha = 0.07 + 0.38 * Math.exp(-(distance * distance) / (2 * spread * spread))
+        g.beginPath()
+        g.arc(x, y, 1, 0, Math.PI * 2)
+        g.fill()
+      }
+    }
+    grid = target
+  }
+
+  const drawCandles = (now: number): void => {
+    if (layout === undefined || candles.length < 2) return
+    const { width, chart } = layout
+    const lows = candles.map((candle) => candle.low)
+    const highs = candles.map((candle) => candle.high)
+    const low = Math.min(...lows)
+    const high = Math.max(...highs)
+    const span = Math.max(high - low, high * 1e-6)
+    const y = (price: number): number => chart.bottom - ((price - low) / span) * (chart.bottom - chart.top)
+    const slot = width / candles.length
+    // The candles fade out around the instrument and its reading, so the price reads clean over them.
+    const quiet = {
+      x: layout.narrow ? layout.core.x : layout.core.x + layout.ring * 1.8,
+      y: layout.narrow ? layout.reading.y : layout.core.y,
+      rx: layout.narrow ? width * 0.62 : width * 0.3,
+      ry: layout.ring * (layout.narrow ? 2.6 : 2.4),
+    }
+    const presence = (at: Point): number => {
+      const d = ((at.x - quiet.x) / quiet.rx) ** 2 + ((at.y - quiet.y) / quiet.ry) ** 2
+      return 0.15 + 0.85 * (1 - Math.exp(-d * 1.6))
+    }
+    // A new series sweeps in from the left over 900 ms; under reduced motion it is there at once.
+    const reveal = animated ? Math.min(1, (now - revealFrom) / 900) : 1
+    const shown = Math.ceil(candles.length * (1 - (1 - reveal) ** 3))
+    for (let index = 0; index < shown; index += 1) {
+      const candle = candles[index]
+      if (candle === undefined) continue
+      const x = slot * index + slot / 2
+      const rising = candle.close >= candle.open
+      const middle = y((candle.open + candle.close) / 2)
+      context.globalAlpha = (index === candles.length - 1 ? 0.55 : 0.18) * presence({ x, y: middle })
+      context.strokeStyle = rising ? palette.up : palette.down
+      context.fillStyle = context.strokeStyle
+      context.lineWidth = 1
+      context.beginPath()
+      context.moveTo(x, y(candle.high))
+      context.lineTo(x, y(candle.low))
+      context.stroke()
+      const top = y(Math.max(candle.open, candle.close))
+      const body = Math.max(1, y(Math.min(candle.open, candle.close)) - top)
+      context.fillRect(x - slot * 0.32, top, slot * 0.64, body)
+    }
+  }
+
+  /** How busy trading is now against the series: the last candle's trades over the median, 0.6–1.8. */
+  const activity = (): number => {
+    const counts = candles.flatMap((candle) => (candle.trades === undefined ? [] : [candle.trades]))
+    const latest = counts.at(-1)
+    if (latest === undefined || counts.length < 3) return 1
+    const median = counts.toSorted((a, b) => a - b)[Math.floor(counts.length / 2)] ?? latest
+    return Math.min(1.8, Math.max(0.6, median > 0 ? latest / median : 1))
+  }
+
+  const drawStreams = (step: number): void => {
+    if (layout === undefined) return
+    const pace = activity()
+    context.lineCap = 'round'
+    sources.forEach((source, index) => {
+      const curve = streamCurve(layout ?? sceneLayout(0, 0, 0), index)
+      const colour = colourOf(palette, source.state)
+      const focused = focus === source.name
+      const dimmed = focus !== undefined && !focused
+      // The bed of the stream; an isolated exchange's bed stops at the gate.
+      context.globalAlpha = dimmed ? 0.08 : 0.22
+      context.strokeStyle = colour
+      context.lineWidth = focused ? 2 : 1
+      context.setLineDash(source.state === 'isolated' ? [3, 5] : [])
+      context.beginPath()
+      const end = source.state === 'isolated' ? GATE : 1
+      for (let t = 0; t <= end + 1e-9; t += 0.02) {
+        const point = pointOn(curve, Math.min(t, end))
+        if (t === 0) context.moveTo(point.x, point.y)
+        else context.lineTo(point.x, point.y)
+      }
+      context.stroke()
+      context.setLineDash([])
+      if (source.state === 'isolated') {
+        // The gate: a short bar across the stream where the engine stops the exchange.
+        const gate = pointOn(curve, GATE)
+        const ahead = pointOn(curve, GATE + 0.01)
+        const angle = Math.atan2(ahead.y - gate.y, ahead.x - gate.x) + Math.PI / 2
+        context.globalAlpha = dimmed ? 0.3 : 0.9
+        context.lineWidth = 2.5
+        context.beginPath()
+        context.moveTo(gate.x - Math.cos(angle) * 9, gate.y - Math.sin(angle) * 9)
+        context.lineTo(gate.x + Math.cos(angle) * 9, gate.y + Math.sin(angle) * 9)
+        context.stroke()
+      }
+      for (const particle of particles[index] ?? []) {
+        particle.at += particle.speed * pace * step
+        if (particle.at > end) particle.at -= end
+        const head = pointOn(curve, particle.at)
+        const tail = pointOn(curve, Math.max(0, particle.at - 0.035))
+        const fade =
+          Math.min(1, particle.at * 8) * (source.state === 'isolated' ? Math.min(1, (end - particle.at) * 6) : 1)
+        context.globalAlpha = (dimmed ? 0.25 : focused ? 1 : 0.8) * fade
+        context.lineWidth = focused ? 2.6 : 2
+        context.beginPath()
+        context.moveTo(tail.x, tail.y)
+        context.lineTo(head.x, head.y)
+        context.stroke()
+      }
+    })
+  }
+
+  const drawRing = (now: number): void => {
+    if (layout === undefined) return
+    const { core, ring } = layout
+    context.lineWidth = 1
+    context.strokeStyle = palette.rule
+    for (const [radius, alpha] of [
+      [ring, 0.9],
+      [ring * 1.32, 0.45],
+    ] as const) {
+      context.globalAlpha = alpha
+      context.beginPath()
+      context.arc(core.x, core.y, radius, 0, Math.PI * 2)
+      context.stroke()
+    }
+    // The scale between the circles turns slowly while the scene runs.
+    const turn = animated ? now / 24_000 : 0
+    for (let mark = 0; mark < 90; mark += 1) {
+      const angle = (mark / 90) * Math.PI * 2 + turn
+      const major = mark % 15 === 0
+      const inner = ring * 1.06
+      const outer = ring * (major ? 1.22 : 1.13)
+      context.globalAlpha = major ? 0.7 : 0.3
+      context.beginPath()
+      context.moveTo(core.x + Math.cos(angle) * inner, core.y + Math.sin(angle) * inner)
+      context.lineTo(core.x + Math.cos(angle) * outer, core.y + Math.sin(angle) * outer)
+      context.stroke()
+    }
+    // The fused price is the zero at the top; each priced exchange sits at its deviation.
+    const top = -Math.PI / 2
+    const zeroAt = { x: core.x, y: core.y - ring * 1.32 }
+    context.globalAlpha = 1
+    context.fillStyle = palette.brand
+    context.beginPath()
+    context.moveTo(zeroAt.x, zeroAt.y + 6)
+    context.lineTo(zeroAt.x - 5, zeroAt.y - 3)
+    context.lineTo(zeroAt.x + 5, zeroAt.y - 3)
+    context.closePath()
+    context.fill()
+    for (const source of sources) {
+      if (source.offsetBps === undefined) continue
+      const share = Math.max(-1, Math.min(1, source.offsetBps / MARK_SCALE_BPS))
+      const angle = top + share * MARK_SWEEP
+      const radius = ring * 1.32
+      context.globalAlpha = focus === undefined || focus === source.name ? 1 : 0.35
+      context.fillStyle = colourOf(palette, source.state)
+      context.beginPath()
+      context.arc(core.x + Math.cos(angle) * radius, core.y + Math.sin(angle) * radius, 4, 0, Math.PI * 2)
+      context.fill()
+    }
+  }
+
+  /** Light behind the coin: the brand colour fading into the page, drawn under everything else. */
+  const drawHalo = (): void => {
+    if (layout === undefined || palette.brand === '' || palette.page === '') return
+    const { core, ring } = layout
+    const halo = context.createRadialGradient(core.x, core.y, ring * 0.3, core.x, core.y, ring * 2.6)
+    halo.addColorStop(0, palette.brand)
+    halo.addColorStop(1, palette.page)
+    context.globalAlpha = 0.18
+    context.fillStyle = halo
+    context.beginPath()
+    context.arc(core.x, core.y, ring * 2.6, 0, Math.PI * 2)
+    context.fill()
+  }
+
+  const frame = (now: number): void => {
+    frames += 1
+    // Picks up a theme switch within about a second.
+    if (frames % 60 === 0) {
+      const next = readPalette()
+      if (next.dot !== palette.dot) {
+        palette = next
+        drawGrid()
+      } else palette = next
+    }
+    const step = last === 0 ? 1 : Math.min(3, (now - last) / 16.7)
+    last = now
+    if (layout === undefined) return
+    context.clearRect(0, 0, layout.width, layout.height)
+    drawHalo()
+    context.globalAlpha = 1
+    if (grid !== undefined) context.drawImage(grid, 0, 0, layout.width, layout.height)
+    drawCandles(now)
+    drawStreams(animated ? step : 0)
+    drawRing(now)
+    context.globalAlpha = 1
+  }
+
+  const still = (): void => {
+    if (!animated) frame(performance.now())
+  }
+
+  return {
+    animated,
+    setLayout(next) {
+      layout = next
+      const ratio = Math.min(2, Math.max(window.devicePixelRatio, 1))
+      canvas.width = Math.round(next.width * ratio)
+      canvas.height = Math.round(next.height * ratio)
+      context.setTransform(ratio, 0, 0, ratio, 0, 0)
+      drawGrid()
+      still()
+    },
+    setSources(next) {
+      const changed = next.map((source) => source.name).join() !== sources.map((source) => source.name).join()
+      sources = next
+      if (changed) resetParticles()
+      still()
+    },
+    setCandles(symbol, next) {
+      if (symbol !== candleSymbol) revealFrom = performance.now()
+      candleSymbol = symbol
+      candles = next
+      still()
+    },
+    setFocus(name) {
+      focus = name
+      still()
+    },
+    frame,
+  }
+}

@@ -31,7 +31,10 @@ const rolling = (score: number) => ({
   effectiveFactor: score,
 })
 
-/** BTC fused from five sources; Kraken down-weighted; Bitget excluded (combined trust ≤ 0.2, no price). */
+/**
+ * BTC from the three exchanges the collector reads (Binance, OKX, Bybit): Binance adopted, OKX
+ * down-weighted, Bybit excluded (combined trust ≤ 0.2, so no price).
+ */
 const btcSnapshot = {
   source: 'fused',
   symbol: 'BTC-USDT',
@@ -39,19 +42,37 @@ const btcSnapshot = {
   quoteOrigin: 'LIVE',
   changePercent: 0.82,
   timestamp: '2026-10-18T02:05:00Z',
-  sourcePrices: { binance: 67418.2, okx: 67409.8, bybit: 67420.1, coinbase: 67401.0, kraken: 67455.6 },
-  sourceWeights: { binance: 0.35, okx: 0.3, bybit: 0.2, coinbase: 0.1, kraken: 0.05 },
-  sourceTrust: { binance: 1, okx: 1, bybit: 1, coinbase: 1, kraken: 0.62 },
-  sourceRollingTrust: {
-    binance: rolling(1),
-    okx: rolling(1),
-    bybit: rolling(1),
-    coinbase: rolling(1),
-    kraken: rolling(0.62),
-    bitget: rolling(0.15),
-  },
-  sourceEventTimes: { binance: 1_760_753_099_200, okx: 1_760_753_099_100, bybit: 1_760_753_098_900 },
+  sourcePrices: { binance: 67418.2, okx: 67409.8 },
+  sourceWeights: { binance: 0.62, okx: 0.38 },
+  sourceTrust: { binance: 1, okx: 0.62 },
+  sourceRollingTrust: { binance: rolling(1), okx: rolling(0.62), bybit: rolling(0.15) },
+  sourceEventTimes: { binance: 1_760_753_099_200, okx: 1_760_753_099_100 },
   confidence: 0.93,
+}
+
+const MARKET_KLINE =
+  'crypto-api-service MarketRealtimeController.getKline + MarketDataDTO.KlineData (source, not a capture)'
+
+/**
+ * Sixty one-minute BTC candles ending at 02:05, as the backend lists them (fields as strings, the open
+ * time as an ISO instant). The path is a fixed walk, so every run sees the same chart.
+ */
+function btcCandles(): Record<string, unknown>[] {
+  const end = Date.parse('2026-10-18T02:05:00Z')
+  return Array.from({ length: 60 }, (_, index) => {
+    const open = 67_300 + Math.round(Math.sin(index / 6) * 90 + index * 2)
+    const close = 67_300 + Math.round(Math.sin((index + 1) / 6) * 90 + (index + 1) * 2)
+    return {
+      openTime: new Date(end - (59 - index) * 60_000).toISOString(),
+      open: String(open),
+      high: String(Math.max(open, close) + 12),
+      low: String(Math.min(open, close) - 9),
+      close: String(close),
+      volume: '18.4',
+      quoteVolume: '1240000',
+      trades: 300 + (index % 7) * 40,
+    }
+  })
 }
 
 const AI_CONFIGURATION =
@@ -226,6 +247,35 @@ const SAMPLES = {
       },
       timestamp: '2026-10-18T02:05:00Z',
     },
+  },
+  'market/kline.btc': {
+    source: MARKET_KLINE,
+    status: 200,
+    headers: traced('trace-kline-btc'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: { symbol: 'BTC-USDT', interval: '1m', source: 'fused', count: 60, data: btcCandles() },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'market/kline.empty': {
+    source: MARKET_KLINE,
+    status: 200,
+    headers: traced('trace-kline-empty'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: { symbol: 'SOL-USDT', interval: '1m', source: 'fused', count: 0, data: [] },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'market/price.not-found': {
+    source:
+      'crypto-api-service MarketRealtimeController.getPrice + GlobalExceptionHandler.handleBusiness (BizCode.SYMBOL_NOT_FOUND) (source, not a capture)',
+    status: 404,
+    headers: traced('trace-price-missing'),
+    body: { code: 30001, message: 'price not found for symbol: SOL-USDT', timestamp: '2026-10-18T02:05:00Z' },
   },
   'alerts/unread-count.ok': {
     source: ALERT_CONTROLLER,

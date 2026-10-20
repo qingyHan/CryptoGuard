@@ -27,6 +27,8 @@ export interface FusedQuote {
   price: number
   /** When the fused snapshot was made (epoch ms), when known. */
   at: number | undefined
+  /** The change over the last 24 hours, in percent, when the backend says. */
+  change24h: number | undefined
   /** In name order. */
   sources: SourceReading[]
   /** Sources the engine excluded from this snapshot, by name. */
@@ -38,6 +40,7 @@ export interface FusedSnapshot {
   symbol: string
   price: unknown
   timestamp?: unknown
+  changePercent?: unknown
   sourcePrices?: unknown
   sourceTrust?: unknown
   sourceRollingTrust?: unknown
@@ -93,6 +96,7 @@ export function fusedQuoteFrom(snapshot: FusedSnapshot): FusedQuote | undefined 
     symbol: snapshot.symbol,
     price,
     at: instantOf(snapshot.timestamp),
+    change24h: decimalOf(snapshot.changePercent),
     sources: sources.toSorted((a, b) => a.name.localeCompare(b.name)),
     excluded: entriesOf(snapshot.sourceRollingTrust)
       .map(([name]) => name)
