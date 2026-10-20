@@ -6,6 +6,8 @@
 import type { AlertStatistics } from '@/domains/alerts'
 import {
   INCIDENT_STATE_TEXT,
+  SOURCES_TONE,
+  type HealthTone,
   type PipelineOverview,
   type QualityIncident,
   type QualitySnapshot,
@@ -13,7 +15,7 @@ import {
 } from '@/domains/monitor'
 import { formatNumber, formatPercent } from '@/shared/lib/format'
 
-export type CriterionTone = 'ok' | 'warning' | 'critical' | 'unknown'
+export type CriterionTone = HealthTone
 
 export interface Criterion {
   id: 'pipeline' | 'quality' | 'sources' | 'alerts'
@@ -75,13 +77,14 @@ function sourcesCriterion(sources: SourcesHealth | undefined): Criterion {
     sources.connections.length === 0
       ? '连接未知'
       : `${String(online)} / ${String(sources.connections.length)} 个交易所在线`
+  const tone = SOURCES_TONE[sources.status]
   if (sources.status === 'degraded') {
     const state =
       sources.degradedSymbols === undefined ? '覆盖不足' : `${String(sources.degradedSymbols)} 个交易对覆盖不足`
-    return { ...base, tone: 'warning', state, figure }
+    return { ...base, tone, state, figure }
   }
-  if (sources.status === 'healthy') return { ...base, tone: 'ok', state: '覆盖充足', figure }
-  return { ...base, tone: 'unknown', state: sources.status === 'starting' ? '正在启动' : '证据不可用', figure }
+  if (sources.status === 'healthy') return { ...base, tone, state: '覆盖充足', figure }
+  return { ...base, tone, state: sources.status === 'starting' ? '正在启动' : '证据不可用', figure }
 }
 
 function alertsCriterion(statistics: AlertStatistics | undefined): Criterion {

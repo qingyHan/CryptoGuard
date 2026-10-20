@@ -6,11 +6,18 @@ import { QueueIcon } from '@phosphor-icons/react/dist/csr/Queue'
 
 import type { AlertStatistics } from '@/domains/alerts'
 import { exchangeOf } from '@/domains/market'
-import { missingJobs, type PipelineOverview, type SourcesHealth } from '@/domains/monitor'
+import {
+  collectorToneOf,
+  missingJobs,
+  STAGE_TEXT,
+  STAGE_TONE,
+  type PipelineOverview,
+  type SourcesHealth,
+} from '@/domains/monitor'
 import { useNow } from '@/shared/lib/clock'
 import { formatAge, formatNumber } from '@/shared/lib/format'
 
-import { STAGE_TEXT, STAGE_TONE, TONE_CLASS } from './tone'
+import { TONE_CLASS } from './tone'
 import type { CriterionTone } from './verdict'
 
 interface Station {
@@ -119,14 +126,7 @@ export function PipelineSection({
     at === undefined ? `${what}时间未知` : `${what} ${formatAge(at, now)}`
 
   const online = sources?.connections.filter((connection) => connection.connected === true) ?? []
-  const collectTone: CriterionTone =
-    sources === undefined || sources.connections.length === 0
-      ? 'unknown'
-      : online.length === sources.connections.length && online.every((connection) => connection.stale !== true)
-        ? 'ok'
-        : online.length === 0
-          ? 'critical'
-          : 'warning'
+  const collectTone = collectorToneOf(sources)
   const { kafka, flink, clickhouse } = pipeline ?? {}
   const missing = flink === undefined ? [] : missingJobs(flink)
   const unknownStage = pipelineFailed ? '暂不可用' : '状态未知'

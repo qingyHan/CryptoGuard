@@ -9,8 +9,9 @@ export async function fulfillWith(route: Route, name: SampleName): Promise<void>
 }
 
 /**
- * Answers what every workspace page asks for besides its own data: the pulse strip's fused prices and
- * unread count. The realtime link is refused (there is no backend), so the strip shows its polling
+ * Answers what every workspace page asks for besides its own data: the pulse strip's fused prices,
+ * unread count and the monitoring reads its status summary comes from (the pipeline runs, the sources
+ * are short for some symbols). The realtime link is refused (there is no backend), so the strip shows its polling
  * state; a test that needs a live link routes the WebSocket itself before calling this.
  */
 export async function serveWorkspaceShell(target: Pick<Page, 'route' | 'routeWebSocket'>): Promise<void> {
@@ -26,6 +27,8 @@ export async function serveWorkspaceShell(target: Pick<Page, 'route' | 'routeWeb
     ),
   )
   await target.route('**/api/alerts/unread/count', (route) => fulfillWith(route, 'alerts/unread-count.ok'))
+  await target.route('**/api/monitor/overview', (route) => fulfillWith(route, 'monitor/overview.ok'))
+  await target.route('**/api/monitor/sources', (route) => fulfillWith(route, 'monitor/sources.degraded'))
 }
 
 /**

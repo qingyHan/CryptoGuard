@@ -1,4 +1,6 @@
+import { CaretDownIcon } from '@phosphor-icons/react/dist/csr/CaretDown'
 import { useQuery } from '@tanstack/react-query'
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 
 import { alertQueries } from '@/domains/alerts'
 import { useFusedQuote, type FusedQuote } from '@/domains/market'
@@ -7,6 +9,11 @@ import { formatAge, formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import { useRealtimeHub, useRealtimeStatus, type RealtimeStatus } from '@/shared/lib/realtime'
 import { ToleranceBand } from '@/shared/ui'
+
+import { useSystemHealth, type SystemHealth } from './use-system-health'
+
+// The panel's markup loads the first time someone opens it; the readings behind it are already here.
+const StatusCenter = lazy(() => import('./StatusCenter').then((module) => ({ default: module.StatusCenter })))
 
 /** The symbols the strip watches (07 §0): the two that move the whole market. */
 const WATCHED = [
@@ -89,49 +96,136 @@ function WatchedQuote({
   return <QuoteSummary label={label} quote={quote} />
 }
 
+const SUMMARY_TEXT: Readonly<Record<SystemHealth['summary']['tone'], string>> = {
+  ok: 'text-consensus-fg',
+  warning: 'text-warning-fg',
+  critical: 'text-critical-fg',
+  unknown: 'text-text-3',
+}
+
+/** The services in a few words: how many need a look, else how many cannot be told, else that all are fine. */
+function summaryWords({ troubled, unknown }: SystemHealth['summary']): string {
+  if (troubled > 0) return `${String(troubled)} 项异常`
+  if (unknown > 0) return `${String(unknown)} 项未知`
+  return '服务正常'
+}
+
 /**
  * The always-on reading at the top of every workspace (04 §7): whether the realtime link is up, the
  * fused BTC and ETH prices with how their sources stand, and how many alerts nobody has read.
  */
 export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Element {
-  const { status, lastMessageAt } = useRealtimeStatus(useRealtimeHub())
+  const realtime = useRealtimeStatus(useRealtimeHub())
+  const { status, lastMessageAt } = realtime
   const now = useNow()
   const unread = useQuery(alertQueries.unreadCount(platform))
+  const health = useSystemHealth(platform, realtime)
   const live = status === 'live'
 
+  const [open, setOpen] = useState(false)
+  // Once opened, the panel stays loaded.
+  const [wanted, setWanted] = useState(false)
+  if (open && !wanted) setWanted(true)
+  const panelId = useId()
+  const box = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open) return undefined
+    const closeOutside = (event: PointerEvent): void => {
+      if (event.target instanceof Node && box.current?.contains(event.target) !== true) setOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      button.current?.focus()
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [open])
+
+  const words = summaryWords(health.summary)
+
   return (
-    <section aria-label="脉搏条" className="flex h-10 min-w-0 items-stretch overflow-x-auto">
-      <Segment>
-        <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${LINK_DOT[status]}`} />
-        <span className="text-2xs tracking-wide text-text-3">链路</span>
-        <output className="text-sm font-medium text-text-1">{LINK_WORD[status]}</output>
-        {lastMessageAt !== undefined && (
-          <span className="text-xs text-text-3 tabular">{formatAge(lastMessageAt, now)}</span>
-        )}
-      </Segment>
-      {/* On a narrow screen the unread count comes before the price, which may then be cut short. */}
-      {WATCHED.map(({ symbol, label }, index) => (
-        <Segment key={symbol} className={index > 0 ? 'hidden md:flex' : 'max-md:order-2 max-md:border-r-0'}>
-          <WatchedQuote platform={platform} symbol={symbol} label={label} live={live} />
-        </Segment>
-      ))}
-      <Segment className="max-md:order-1 max-md:border-r">
-        <span className="text-2xs tracking-wide text-text-3">未读预警</span>
-        {unread.data === undefined ? (
-          <span className="text-xs text-text-3">{unread.isError ? '未知' : '读取中…'}</span>
-        ) : (
-          <span
-            className={`text-sm font-bold tabular ${unread.data > 0 ? 'rounded-control bg-critical px-1.5 text-on-critical' : 'text-text-1'}`}
+    <div
+      ref={box}
+      className="relative"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+    >
+      <section aria-label="脉搏条" className="flex h-10 min-w-0 items-stretch overflow-x-auto">
+        <Segment>
+          <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${LINK_DOT[status]}`} />
+          <span className="text-2xs tracking-wide text-text-3">链路</span>
+          <output className="text-sm font-medium text-text-1">{LINK_WORD[status]}</output>
+          {lastMessageAt !== undefined && (
+            <span className="text-xs text-text-3 tabular">{formatAge(lastMessageAt, now)}</span>
+          )}
+          <button
+            ref={button}
+            type="button"
+            aria-expanded={open}
+            aria-controls={panelId}
+            aria-label={`系统状态：${words}`}
+            onClick={() => {
+              setOpen((value) => !value)
+            }}
+            className={`flex h-7 items-center gap-1 rounded-control px-2 text-xs font-semibold transition-colors duration-150 ease-out hover:bg-ink-2 ${SUMMARY_TEXT[health.summary.tone]}`}
           >
-            {String(unread.data)}
-          </span>
+            {words}
+            <CaretDownIcon
+              size={10}
+              aria-hidden="true"
+              className={`transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+            />
+          </button>
+        </Segment>
+        {/* On a narrow screen the unread count comes before the price, which may then be cut short. */}
+        {WATCHED.map(({ symbol, label }, index) => (
+          <Segment key={symbol} className={index > 0 ? 'hidden md:flex' : 'max-md:order-2 max-md:border-r-0'}>
+            <WatchedQuote platform={platform} symbol={symbol} label={label} live={live} />
+          </Segment>
+        ))}
+        <Segment className="max-md:order-1 max-md:border-r">
+          <span className="text-2xs tracking-wide text-text-3">未读预警</span>
+          {unread.data === undefined ? (
+            <span className="text-xs text-text-3">{unread.isError ? '未知' : '读取中…'}</span>
+          ) : (
+            <span
+              className={`text-sm font-bold tabular ${unread.data > 0 ? 'rounded-control bg-critical px-1.5 text-on-critical' : 'text-text-1'}`}
+            >
+              {String(unread.data)}
+            </span>
+          )}
+          {unread.isError && (
+            <span className="text-xs text-warning-fg" title="未读数获取失败，显示的是上次的结果">
+              未确认
+            </span>
+          )}
+        </Segment>
+      </section>
+      <div
+        id={panelId}
+        hidden={!open}
+        className="absolute top-full left-4 z-30 mt-1 max-h-[calc(100dvh-8rem)] w-[min(26rem,calc(100vw-2rem))] overflow-y-auto rounded-overlay bg-ink-1 shadow-overlay"
+      >
+        {wanted && (
+          <Suspense fallback={<p className="px-4 py-3 text-sm text-text-3">正在打开…</p>}>
+            <StatusCenter
+              rows={health.rows}
+              now={now}
+              onNavigate={() => {
+                setOpen(false)
+              }}
+            />
+          </Suspense>
         )}
-        {unread.isError && (
-          <span className="text-xs text-warning-fg" title="未读数获取失败，显示的是上次的结果">
-            未确认
-          </span>
-        )}
-      </Segment>
-    </section>
+      </div>
+    </div>
   )
 }

@@ -3,8 +3,8 @@ import { http } from 'msw'
 import { respondWith } from './samples'
 
 /**
- * The monitoring and alert reads of the dashboard, answered by default so a test that only lands on
- * it (the bare address, a sign-in that goes on to /dashboard) need not list them. A test about the
+ * The monitoring and alert reads of the dashboard (the shell's status summary reads the first two on
+ * every workspace page), answered by default so a test that only lands on a page need not list them. A test about the
  * dashboard registers its own answers with `server.use(...)`, which take precedence.
  */
 export const dashboardBackdrop = [

@@ -164,6 +164,30 @@ test.describe('pulse strip', () => {
     await expect(strip.getByText('2 源 · 剔除 1')).toBeVisible()
     await expect(strip.getByText('12', { exact: true })).toBeVisible()
   })
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`opens the status center from its summary, meeting WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
+      await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+      await serveWorkspaceShell(page)
+      await page.goto('/settings')
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+
+      const strip = page.getByRole('region', { name: '脉搏条' })
+      const summary = strip.getByRole('button', { name: /^系统状态：/ })
+      await expect(summary).toHaveAccessibleName('系统状态：1 项异常')
+      await summary.click()
+
+      const center = page.getByRole('region', { name: '系统状态' })
+      await expect(center.getByRole('listitem')).toHaveCount(7)
+      await expect(center.getByRole('listitem').filter({ hasText: '行情源覆盖' })).toContainText('9 个交易对的来源不足')
+      const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(results.violations).toEqual([])
+
+      await page.keyboard.press('Escape')
+      await expect(center).toBeHidden()
+      await expect(summary).toBeFocused()
+    })
+  }
 })
 
 test.describe('administrator settings', () => {

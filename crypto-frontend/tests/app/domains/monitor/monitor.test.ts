@@ -8,7 +8,7 @@ import {
   sourcesHealthOf,
   trendOf,
 } from '@/domains/monitor/api/dto'
-import { explainReason, missingJobs } from '@/domains/monitor'
+import { explainReason, missingJobs, serviceReadings, summarize, type SourcesHealth } from '@/domains/monitor'
 import { stageHealthOf } from '@/domains/monitor/model/pipeline'
 import { incidentStateOf, lifecycleOf } from '@/domains/monitor/model/quality'
 import { sourcesStatusOf } from '@/domains/monitor/model/sources'
@@ -234,5 +234,92 @@ describe('quality incident states [B-D7-16]', () => {
     [undefined, 'unknown'],
   ] as const)('reads the lifecycle %s as %s', (status, lifecycle) => {
     expect(lifecycleOf(status)).toBe(lifecycle)
+  })
+})
+
+/** Names a source the way people know it, so the readings can be checked without the market domain. */
+const upper = (source: string): string => source.toUpperCase()
+
+describe('service readings, the one health mapping the dashboard and the status center share', () => {
+  it('reads every service as fine when the pipeline runs and every exchange is up', () => {
+    const readings = serviceReadings(
+      pipelineOverviewOf(dataOf('monitor/overview.ok')),
+      sourcesHealthOf(dataOf('monitor/sources.healthy')),
+      upper,
+    )
+    expect(readings.map(({ id, tone, state }) => [id, tone, state])).toEqual([
+      ['collector', 'ok', '3 / 3 个交易所在线'],
+      ['kafka', 'ok', '运行中'],
+      ['flink', 'ok', '运行中'],
+      ['clickhouse', 'ok', '运行中'],
+      ['coverage', 'ok', '覆盖充足'],
+    ])
+    expect(readings.find((reading) => reading.id === 'kafka')?.figure).toBe('229 条/秒 · 0 条积压')
+    expect(readings.find((reading) => reading.id === 'flink')?.figure).toBe('作业 7 / 7')
+    expect(readings.every((reading) => reading.reason === undefined)).toBe(true)
+    expect(summarize(readings.map((reading) => reading.tone))).toEqual({ tone: 'ok', troubled: 0, unknown: 0 })
+  })
+
+  it('names what is wrong: jobs not running, an exchange with a late heartbeat, symbols short of sources', () => {
+    const readings = serviceReadings(
+      pipelineOverviewOf(dataOf('monitor/overview.flink-short')),
+      sourcesHealthOf(dataOf('monitor/sources.degraded')),
+      upper,
+    )
+    const byId = new Map(readings.map((reading) => [reading.id, reading]))
+    expect(byId.get('flink')?.reason).toMatch(/^未运行：/)
+    expect(byId.get('flink')?.figure).toBe('作业 5 / 7')
+    expect(byId.get('collector')).toMatchObject({ tone: 'ok', state: '3 / 3 个交易所在线', reason: undefined })
+    expect(byId.get('coverage')).toMatchObject({
+      tone: 'warning',
+      state: '覆盖不足',
+      figure: '覆盖率 30.8%',
+      reason: '9 个交易对的来源不足',
+    })
+  })
+
+  it('tells an offline exchange from one whose heartbeat is late, and calls the collector broken when none is up', () => {
+    const sources = sourcesHealthOf(dataOf('monitor/sources.healthy'))
+    const [binance, bybit, okx] = sources.connections
+    if (binance === undefined || bybit === undefined || okx === undefined) throw new Error('three exchanges expected')
+    const partly: SourcesHealth = {
+      ...sources,
+      connections: [binance, { ...bybit, stale: true }, { ...okx, connected: false }],
+    }
+    expect(serviceReadings(undefined, partly, upper)[0]).toMatchObject({
+      tone: 'warning',
+      state: '1 / 3 个交易所在线',
+      reason: 'OKX 离线 · BYBIT 心跳延迟',
+    })
+    const none: SourcesHealth = {
+      ...sources,
+      connections: sources.connections.map(({ name, stale, lastSeenAgeMs, activeSymbols }) => ({
+        name,
+        connected: false,
+        stale,
+        lastSeenAgeMs,
+        activeSymbols,
+      })),
+    }
+    expect(serviceReadings(undefined, none, upper)[0]?.tone).toBe('critical')
+  })
+
+  it('reads a service it has nothing on as unknown, never as fine', () => {
+    const readings = serviceReadings(undefined, undefined, upper)
+    expect(readings.map((reading) => [reading.tone, reading.state])).toEqual([
+      ['unknown', '状态未知'],
+      ['unknown', '状态未知'],
+      ['unknown', '状态未知'],
+      ['unknown', '状态未知'],
+      ['unknown', '状态未知'],
+    ])
+    const unavailable: SourcesHealth = { ...sourcesHealthOf(dataOf('monitor/sources.healthy')), status: 'unknown' }
+    expect(serviceReadings(undefined, unavailable, upper)[4]).toMatchObject({ tone: 'unknown', state: '证据不可用' })
+  })
+
+  it('sums the services up by the worst of them: broken, then needing a look, then unknown', () => {
+    expect(summarize(['ok', 'warning', 'unknown', 'critical'])).toEqual({ tone: 'critical', troubled: 2, unknown: 1 })
+    expect(summarize(['ok', 'unknown', 'warning'])).toEqual({ tone: 'warning', troubled: 1, unknown: 1 })
+    expect(summarize(['ok', 'unknown'])).toEqual({ tone: 'unknown', troubled: 0, unknown: 1 })
   })
 })

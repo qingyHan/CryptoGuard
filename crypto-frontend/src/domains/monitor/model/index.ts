@@ -1,4 +1,4 @@
-export { missingJobs, type PipelineOverview, type StageHealth } from './pipeline'
+export { missingJobs, type PipelineOverview } from './pipeline'
 export {
   explainReason,
   INCIDENT_STATE_TEXT,
@@ -9,3 +9,14 @@ export {
   type TrendPoint,
 } from './quality'
 export { type SourcesHealth } from './sources'
+export {
+  collectorToneOf,
+  serviceReadings,
+  SOURCES_TONE,
+  STAGE_TEXT,
+  STAGE_TONE,
+  summarize,
+  type HealthSummary,
+  type HealthTone,
+  type ServiceReading,
+} from './services'
