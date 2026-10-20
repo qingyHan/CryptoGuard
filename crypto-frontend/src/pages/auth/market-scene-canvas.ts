@@ -150,7 +150,28 @@ const PARTICLES = 22
 interface Particle {
   at: number
   speed: number
+  /** How far the pointer has pushed the particle off its stream; it drifts back. */
+  pushX: number
+  pushY: number
 }
+
+/** One dot of the grid, and how bright it is at rest (brighter near the instrument). */
+interface Dot {
+  x: number
+  y: number
+  rest: number
+}
+
+/** A ripple that a new fused price sends out from the instrument, in the direction's colour. */
+interface Ripple {
+  start: number
+  direction: 'up' | 'down'
+}
+
+/** How far the pointer lights and pushes the grid and the streams. */
+const POINTER_REACH = 150
+/** How long a price ripple takes to cross the screen. */
+const RIPPLE_MS = 1_800
 
 function seeded(seed: number): () => number {
   let state = seed
@@ -177,6 +198,13 @@ export interface MarketCanvas {
   setCandles: (symbol: string, candles: readonly Candle[]) => void
   /** The exchange whose card the pointer is on, if any. */
   setFocus: (name: string | undefined) => void
+  /** Where the pointer is over the scene, if it is. */
+  setPointer: (point: Point | undefined) => void
+  /**
+   * The selected coin's fused price. A change of price for the same coin sends a ripple across the
+   * grid from the instrument, green when it rose and red when it fell.
+   */
+  setPrice: (symbol: string, price: number) => void
   /** Draws the frame for `now` (a requestAnimationFrame timestamp). */
   frame: (now: number) => void
 }
@@ -194,38 +222,101 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
   let focus: string | undefined
   let frames = 0
   let last = 0
-  let grid: HTMLCanvasElement | undefined
+  let dots: Dot[] = []
+  /** The pointer as the user moves it, and as drawn: the drawn one follows with a little lag. */
+  let pointerTarget: Point | undefined
+  let pointer: Point | undefined
+  let ripples: Ripple[] = []
+  let priced: { symbol: string; price: number } | undefined
 
   const resetParticles = (): void => {
     particles = sources.map(() =>
-      Array.from({ length: PARTICLES }, () => ({ at: random(), speed: 0.0026 + random() * 0.0024 })),
+      Array.from({ length: PARTICLES }, () => ({
+        at: random(),
+        speed: 0.0026 + random() * 0.0024,
+        pushX: 0,
+        pushY: 0,
+      })),
     )
   }
 
-  /** The dot grid only changes with the layout or the theme, so it is drawn once into its own canvas. */
-  const drawGrid = (): void => {
+  /** Lays the grid out for the layout: a dot every 26 px, brighter near the instrument. */
+  const layDots = (): void => {
     if (layout === undefined) return
-    const ratio = Math.min(2, Math.max(window.devicePixelRatio, 1))
-    const target = grid ?? document.createElement('canvas')
-    target.width = Math.round(layout.width * ratio)
-    target.height = Math.round(layout.height * ratio)
-    const g = target.getContext('2d')
-    if (g === null) return
-    g.setTransform(ratio, 0, 0, ratio, 0, 0)
-    g.clearRect(0, 0, layout.width, layout.height)
-    g.fillStyle = palette.dot
-    const spread = Math.min(layout.width, layout.height) * 0.42
+    const { width, height, core } = layout
+    const spread = Math.min(width, height) * 0.42
     const step = 26
-    for (let y = step / 2; y < layout.height; y += step) {
-      for (let x = step / 2; x < layout.width; x += step) {
-        const distance = Math.hypot(x - layout.core.x, y - layout.core.y)
-        g.globalAlpha = 0.07 + 0.38 * Math.exp(-(distance * distance) / (2 * spread * spread))
-        g.beginPath()
-        g.arc(x, y, 1, 0, Math.PI * 2)
-        g.fill()
+    const next: Dot[] = []
+    for (let y = step / 2; y < height; y += step) {
+      for (let x = step / 2; x < width; x += step) {
+        const distance = Math.hypot(x - core.x, y - core.y)
+        next.push({ x, y, rest: 0.07 + 0.38 * Math.exp(-(distance * distance) / (2 * spread * spread)) })
       }
     }
-    grid = target
+    dots = next
+  }
+
+  /**
+   * The grid as it is now: each dot at rest, lit and pushed aside near the pointer, and lit in the
+   * direction's colour where a price ripple is passing.
+   */
+  const drawGrid = (now: number): void => {
+    if (layout === undefined) return
+    const { core } = layout
+    ripples = ripples.filter((ripple) => now - ripple.start < RIPPLE_MS)
+    const reach = Math.hypot(layout.width, layout.height)
+    const fronts = ripples.map((ripple) => {
+      const progress = (now - ripple.start) / RIPPLE_MS
+      return { radius: progress * reach, strength: 1 - progress, direction: ripple.direction }
+    })
+    for (const dot of dots) {
+      let { x, y } = dot
+      let alpha = dot.rest
+      let size = 2
+      if (pointer !== undefined) {
+        const dx = x - pointer.x
+        const dy = y - pointer.y
+        const distance = Math.hypot(dx, dy)
+        if (distance < POINTER_REACH) {
+          const near = 1 - distance / POINTER_REACH
+          alpha += near * near * 0.6
+          size += near * 1.6
+          // Dots lean away from the pointer, as if it pressed into the grid.
+          const lean = (near * 7) / Math.max(distance, 1)
+          x += dx * lean
+          y += dy * lean
+        }
+      }
+      let tint: 'up' | 'down' | undefined
+      for (const front of fronts) {
+        const band = Math.abs(Math.hypot(dot.x - core.x, dot.y - core.y) - front.radius)
+        if (band < 46) {
+          const lit = (1 - band / 46) * front.strength
+          alpha += lit * 0.7
+          size += lit * 1.4
+          tint = front.direction
+        }
+      }
+      context.globalAlpha = Math.min(1, alpha)
+      context.fillStyle = tint === undefined ? palette.dot : tint === 'up' ? palette.up : palette.down
+      context.fillRect(x - size / 2, y - size / 2, size, size)
+    }
+  }
+
+  /** A ring leaving the coin with each ripple, so the instrument itself shows the tick. */
+  const drawPing = (now: number): void => {
+    if (layout === undefined) return
+    const { core, ring } = layout
+    for (const ripple of ripples) {
+      const progress = Math.min(1, (now - ripple.start) / 900)
+      if (progress >= 1) continue
+      context.globalAlpha = (1 - progress) * 0.8
+      context.strokeStyle = ripple.direction === 'up' ? palette.up : palette.down
+      context.lineWidth = 2
+      context.beginPath()
+      context.arc(core.x, core.y, ring * (1 + progress * 0.9), 0, Math.PI * 2)
+      context.stroke()
+    }
   }
 
   const drawCandles = (now: number): void => {
@@ -323,8 +414,23 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
       for (const particle of particles[index] ?? []) {
         particle.at += particle.speed * pace * step
         if (particle.at > end) particle.at -= end
-        const head = pointOn(curve, particle.at)
-        const tail = pointOn(curve, Math.max(0, particle.at - 0.035))
+        const onStream = pointOn(curve, particle.at)
+        // The pointer parts the stream; particles drift back once it has passed.
+        if (pointer !== undefined && step > 0) {
+          const dx = onStream.x + particle.pushX - pointer.x
+          const dy = onStream.y + particle.pushY - pointer.y
+          const distance = Math.hypot(dx, dy)
+          if (distance < POINTER_REACH * 0.8 && distance > 0) {
+            const force = ((POINTER_REACH * 0.8 - distance) / (POINTER_REACH * 0.8)) * 2.4 * step
+            particle.pushX += (dx / distance) * force
+            particle.pushY += (dy / distance) * force
+          }
+        }
+        particle.pushX *= 0.92
+        particle.pushY *= 0.92
+        const behind = pointOn(curve, Math.max(0, particle.at - 0.035))
+        const head = { x: onStream.x + particle.pushX, y: onStream.y + particle.pushY }
+        const tail = { x: behind.x + particle.pushX, y: behind.y + particle.pushY }
         const fade =
           Math.min(1, particle.at * 8) * (source.state === 'isolated' ? Math.min(1, (end - particle.at) * 6) : 1)
         context.globalAlpha = (dimmed ? 0.25 : focused ? 1 : 0.8) * fade
@@ -405,23 +511,27 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
   const frame = (now: number): void => {
     frames += 1
     // Picks up a theme switch within about a second.
-    if (frames % 60 === 0) {
-      const next = readPalette()
-      if (next.dot !== palette.dot) {
-        palette = next
-        drawGrid()
-      } else palette = next
-    }
+    if (frames % 60 === 0) palette = readPalette()
     const step = last === 0 ? 1 : Math.min(3, (now - last) / 16.7)
     last = now
+    if (pointerTarget === undefined) pointer = undefined
+    else if (pointer === undefined || !animated) pointer = pointerTarget
+    else {
+      // The drawn pointer eases towards the real one, so the grid swells rather than jumps.
+      const ease = Math.min(1, 0.22 * step)
+      pointer = {
+        x: pointer.x + (pointerTarget.x - pointer.x) * ease,
+        y: pointer.y + (pointerTarget.y - pointer.y) * ease,
+      }
+    }
     if (layout === undefined) return
     context.clearRect(0, 0, layout.width, layout.height)
     drawHalo()
-    context.globalAlpha = 1
-    if (grid !== undefined) context.drawImage(grid, 0, 0, layout.width, layout.height)
+    drawGrid(now)
     drawCandles(now)
     drawStreams(animated ? step : 0)
     drawRing(now)
+    drawPing(now)
     context.globalAlpha = 1
   }
 
@@ -437,7 +547,7 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
       canvas.width = Math.round(next.width * ratio)
       canvas.height = Math.round(next.height * ratio)
       context.setTransform(ratio, 0, 0, ratio, 0, 0)
-      drawGrid()
+      layDots()
       still()
     },
     setSources(next) {
@@ -455,6 +565,17 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
     setFocus(name) {
       focus = name
       still()
+    },
+    setPointer(point) {
+      pointerTarget = point
+      still()
+    },
+    setPrice(symbol, price) {
+      // Under reduced motion there is no ripple: a still frame cannot show one passing.
+      if (animated && priced?.symbol === symbol && priced.price !== price) {
+        ripples = [...ripples.slice(-2), { start: performance.now(), direction: price > priced.price ? 'up' : 'down' }]
+      }
+      priced = { symbol, price }
     },
     frame,
   }

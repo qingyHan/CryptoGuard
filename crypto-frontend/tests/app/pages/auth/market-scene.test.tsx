@@ -1,6 +1,6 @@
 import 'vitest-canvas-mock'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -229,5 +229,47 @@ describe('MarketScene · candles', () => {
     const lefts = last.map(([x]) => x)
     expect(Math.max(...lefts)).toBeCloseTo(1200 - slot / 2 - slot * 0.32)
     expect(Math.min(...lefts)).toBeCloseTo(1200 - slot / 2 - 59 * slot - slot * 0.32)
+  })
+})
+
+describe('MarketScene · pointer', () => {
+  it('tilts the coin towards the pointer and levels it again once the pointer leaves', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ width: 1200, height: 800 }),
+    )
+    renderScene()
+    const market = await marketShown()
+
+    // Up and to the right of the coin (the instrument sits at 56 % across, half way down).
+    fireEvent.pointerMove(market, { clientX: 1100, clientY: 100 })
+    const tiltX = Number.parseFloat(market.style.getPropertyValue('--tilt-x'))
+    const tiltY = Number.parseFloat(market.style.getPropertyValue('--tilt-y'))
+    expect(tiltX).toBeGreaterThan(0)
+    expect(tiltY).toBeGreaterThan(0)
+    expect(Math.max(tiltX, tiltY)).toBeLessThanOrEqual(18)
+
+    fireEvent.pointerLeave(market)
+    expect(market.style.getPropertyValue('--tilt-x')).toBe('0deg')
+    expect(market.style.getPropertyValue('--tilt-y')).toBe('0deg')
+  })
+
+  it('holds the rotation while the pointer rests on the coin rail, and resumes it when it leaves', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    renderScene()
+    const market = await marketShown()
+    const rail = within(market).getByRole('group', { name: '选择币种' })
+
+    fireEvent.pointerEnter(rail)
+    act(() => {
+      vi.advanceTimersByTime(27_000)
+    })
+    expect(within(rail).getByRole('button', { name: /^BTC/ })).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.pointerLeave(rail)
+    act(() => {
+      vi.advanceTimersByTime(9_000)
+    })
+    expect(within(rail).getByRole('button', { name: /^ETH/ })).toHaveAttribute('aria-pressed', 'true')
+    vi.useRealTimers()
   })
 })
