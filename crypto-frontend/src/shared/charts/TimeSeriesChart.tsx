@@ -15,6 +15,8 @@ export interface TimeSeriesChartProps {
   valueFormat: (value: number) => string
   /** A fixed value range, such as 0–1 for shares. */
   range?: { min: number; max: number }
+  /** Whether the reader can drag and zoom the time axis. */
+  interactive?: boolean
 }
 
 /**
@@ -32,12 +34,13 @@ export function TimeSeriesChart({
   surface = 'ink-1',
   valueFormat,
   range,
+  interactive = false,
 }: TimeSeriesChartProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null)
   const [model, setModel] = useState<ChartModel | undefined>(undefined)
   const [engineFailed, setEngineFailed] = useState(false)
   // The chart is created once per surface; later options and data are applied by the effects below.
-  const currentOptions = useEffectEvent(() => ({ valueFormat, range }))
+  const currentOptions = useEffectEvent(() => ({ valueFormat, range, interactive }))
 
   useEffect(() => {
     const container = containerRef.current
@@ -74,8 +77,8 @@ export function TimeSeriesChart({
   }, [surface])
 
   useEffect(() => {
-    model?.setOptions({ valueFormat, range })
-  }, [model, valueFormat, range])
+    model?.setOptions({ valueFormat, range, interactive })
+  }, [model, valueFormat, range, interactive])
 
   useEffect(() => {
     model?.setSeries(series)

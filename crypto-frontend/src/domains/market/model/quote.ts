@@ -7,6 +7,8 @@
  *   listed in `sourceRollingTrust` but has no price in `sourcePrices`, so it has no offset either.
  */
 
+import type { SnapshotDetail } from './snapshot-detail'
+
 type TrustState = 'adopted' | 'down-weighted'
 
 interface SourceReading {
@@ -33,6 +35,8 @@ export interface FusedQuote {
   sources: SourceReading[]
   /** Sources the engine excluded from this snapshot, by name. */
   excluded: string[]
+  /** Weights, trust and the price's origin; only REST snapshots carry them. */
+  detail?: SnapshotDetail
 }
 
 /** The fields of a fused snapshot as both the REST endpoint and the price topic send them. */
@@ -45,6 +49,11 @@ export interface FusedSnapshot {
   sourceTrust?: unknown
   sourceRollingTrust?: unknown
   sourceEventTimes?: unknown
+  quoteOrigin?: unknown
+  confidence?: unknown
+  connectedSourceCount?: unknown
+  selectedSourceCount?: unknown
+  sourceWeights?: unknown
 }
 
 /**

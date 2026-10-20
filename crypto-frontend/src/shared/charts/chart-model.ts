@@ -9,6 +9,7 @@ import {
   ColorType,
   createChart,
   CrosshairMode,
+  HistogramSeries,
   LineSeries,
   type AutoscaleInfo,
   type IChartApi,
@@ -35,15 +36,24 @@ interface CandlePoint {
   close: number
 }
 
+interface VolumePoint extends ValuePoint {
+  /** The candle closed at or above its open: drawn in the rising colour. */
+  rising: boolean
+}
+
 export type ChartSeries =
   | { id: string; kind: 'line' | 'area'; tone: ChartTone; points: readonly ValuePoint[] }
   | { id: string; kind: 'candles'; points: readonly CandlePoint[] }
+  /** Bars along the bottom fifth of the chart, on a scale of their own. */
+  | { id: string; kind: 'volume'; points: readonly VolumePoint[] }
 
 export interface ChartOptions {
   /** Formats values on the axis and in the crosshair label. */
   valueFormat: (value: number) => string
   /** A fixed value range, such as 0–1 for shares; otherwise the axis fits the data. */
   range: { min: number; max: number } | undefined
+  /** Whether the reader can drag and zoom the time axis. */
+  interactive?: boolean
 }
 
 const isWholeSecond = (value: number): value is UTCTimestamp => Number.isSafeInteger(value) && value >= 0
@@ -151,7 +161,7 @@ export function createChartModel(container: HTMLElement, surface: string, initia
   let specs: readonly ChartSeries[] = []
 
   const toneOf = (spec: ChartSeries): string =>
-    spec.kind === 'candles' ? palette.tones.brand : palette.tones[spec.tone]
+    spec.kind === 'candles' || spec.kind === 'volume' ? palette.tones.brand : palette.tones[spec.tone]
 
   const styleChart = (): void => {
     chart.applyOptions({
@@ -165,6 +175,8 @@ export function createChartModel(container: HTMLElement, surface: string, initia
       },
       grid: { vertLines: { visible: false }, horzLines: { color: palette.rule } },
       localization: { priceFormatter: options.valueFormat },
+      handleScale: options.interactive === true,
+      handleScroll: options.interactive === true,
     })
   }
 
@@ -173,6 +185,11 @@ export function createChartModel(container: HTMLElement, surface: string, initia
     // A fixed range replaces the chart's own fit; without one, the chart fits the data.
     const autoscaleInfoProvider = (fit: () => AutoscaleInfo | null): AutoscaleInfo | null =>
       range === undefined ? fit() : { priceRange: { minValue: range.min, maxValue: range.max } }
+    if (spec.kind === 'volume') {
+      api.applyOptions({ priceScaleId: 'volume', priceLineVisible: false, lastValueVisible: false })
+      chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } })
+      return
+    }
     if (spec.kind === 'candles') {
       const { up, down } = palette.tones
       api.applyOptions({
@@ -203,6 +220,7 @@ export function createChartModel(container: HTMLElement, surface: string, initia
 
   const create = (spec: ChartSeries): ISeriesApi<SeriesType> => {
     if (spec.kind === 'candles') return chart.addSeries(CandlestickSeries)
+    if (spec.kind === 'volume') return chart.addSeries(HistogramSeries)
     if (spec.kind === 'area') return chart.addSeries(AreaSeries)
     return chart.addSeries(LineSeries)
   }
@@ -217,7 +235,13 @@ export function createChartModel(container: HTMLElement, surface: string, initia
             low: point.low,
             close: point.close,
           }))
-        : bySecond(spec.points).map((point) => ({ time: secondsOf(point.at), value: point.value }))
+        : spec.kind === 'volume'
+          ? bySecond(spec.points).map((point) => ({
+              time: secondsOf(point.at),
+              value: point.value,
+              color: translucent(point.rising ? palette.tones.up : palette.tones.down, '80'),
+            }))
+          : bySecond(spec.points).map((point) => ({ time: secondsOf(point.at), value: point.value }))
     const first = points[0]?.time
     const last = points.at(-1)
     // The same series grown by at most one point (or its last point revised) is extended in place;
@@ -272,7 +296,13 @@ export function createChartModel(container: HTMLElement, surface: string, initia
       styleChart()
       for (const spec of specs) {
         const entry = entries.get(spec.id)
-        if (entry !== undefined) styleSeries(spec, entry.api)
+        if (entry === undefined) continue
+        styleSeries(spec, entry.api)
+        // Volume bars carry their colour in the data, so they are written again in the new colours.
+        if (spec.kind === 'volume') {
+          entry.length = 0
+          write(spec, entry)
+        }
       }
     },
     dispose() {

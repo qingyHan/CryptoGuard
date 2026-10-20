@@ -1,2 +1,7 @@
 export { type Candle, type CandleInterval } from './candle'
+export { comparisonOf, type SourceComparison, type SourceComparisonRow } from './comparison'
 export { decimalOf, fusedQuoteFrom, isNewer, type FusedQuote } from './quote'
+export { type QuoteOrigin, type RollingTrust } from './snapshot-detail'
+export { normalizeSymbol, partsOf } from './symbol'
+export { movesOf, withPush, type Ticker } from './ticker'
+export { type Watchlist } from './watchlist'

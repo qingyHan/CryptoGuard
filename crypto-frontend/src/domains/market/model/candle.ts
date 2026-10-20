@@ -1,7 +1,7 @@
 import { decimalOf } from './quote'
 
 /** The candle widths the backend serves. */
-export type CandleInterval = '1m' | '5m' | '15m' | '1h' | '1d'
+export type CandleInterval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d'
 
 /** One candle of fused prices (backend MarketDataDTO.KlineData). */
 export interface Candle {
@@ -13,6 +13,8 @@ export interface Candle {
   close: number
   /** How many trades the candle took in, when the backend says. */
   trades: number | undefined
+  /** Traded in the base currency, when the backend says. */
+  volume: number | undefined
 }
 
 function fieldOf(row: object, name: string): unknown {
@@ -37,7 +39,16 @@ function candleOf(row: unknown): Candle | undefined {
   // A candle whose range does not hold its open and close is not one.
   if (low <= 0 || high < low || open < low || open > high || close < low || close > high) return undefined
   const trades = decimalOf(fieldOf(row, 'trades'))
-  return { openTime, open, high, low, close, trades: trades !== undefined && trades >= 0 ? trades : undefined }
+  const volume = decimalOf(fieldOf(row, 'volume'))
+  return {
+    openTime,
+    open,
+    high,
+    low,
+    close,
+    trades: trades !== undefined && trades >= 0 ? trades : undefined,
+    volume: volume !== undefined && volume >= 0 ? volume : undefined,
+  }
 }
 
 /**

@@ -27,6 +27,11 @@ export function fusedSnapshotOf(data: unknown): FusedSnapshot {
     sourceTrust: field('sourceTrust'),
     sourceRollingTrust: field('sourceRollingTrust'),
     sourceEventTimes: field('sourceEventTimes'),
+    quoteOrigin: field('quoteOrigin'),
+    confidence: field('confidence'),
+    connectedSourceCount: field('connectedSourceCount'),
+    selectedSourceCount: field('selectedSourceCount'),
+    sourceWeights: field('sourceWeights'),
   }
 }
 
@@ -36,4 +41,29 @@ export function candleRowsOf(data: unknown): unknown[] {
     throw new TypeError('The candle response has no list of candles.')
   }
   return data.data
+}
+
+/** The rows of the market list (MarketRealtimeController.getMarketList): a list, or the answer is not one. */
+export function tickerRowsOf(data: unknown): unknown[] {
+  if (!Array.isArray(data)) throw new TypeError('The market list is not a list.')
+  return data
+}
+
+/** The pairs a user follows (UserSymbolController.getSymbols). */
+export function watchlistOf(data: unknown): {
+  selected: unknown[]
+  available: unknown[]
+  maxSelectable: unknown
+} {
+  if (
+    typeof data !== 'object' ||
+    data === null ||
+    !('selectedSymbols' in data) ||
+    !Array.isArray(data.selectedSymbols)
+  ) {
+    throw new TypeError('The watchlist has no list of selected pairs.')
+  }
+  const available = 'availableSymbols' in data && Array.isArray(data.availableSymbols) ? data.availableSymbols : []
+  const maxSelectable = 'maxSelectable' in data ? data.maxSelectable : undefined
+  return { selected: data.selectedSymbols, available, maxSelectable }
 }

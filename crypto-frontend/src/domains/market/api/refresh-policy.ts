@@ -7,3 +7,6 @@ export const FUSED_PRICE_REFRESH_FALLBACK_MS = 5_000
 
 /** One-minute candles: asking twice a minute keeps the forming candle at most 30 seconds behind. */
 export const CANDLES_REFRESH_MS = 30_000
+
+/** The market list while pushes keep the prices current; without them it uses the fallback above. */
+export const TICKERS_REFRESH_LIVE_MS = 15_000

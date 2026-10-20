@@ -93,6 +93,25 @@ export interface LiveQuote {
   quote: FusedQuote | undefined
   /** No quote could be read at all. */
   failed: boolean
+  /** The latest REST read failed while a quote is shown: its snapshot detail is from before. */
+  stale: boolean
+}
+
+/**
+ * The newest quote pushed on `/topic/price/{symbol}` while mounted, without reading the REST snapshot:
+ * for lists that already have a price per pair and only want it kept current.
+ */
+export function usePushedQuote(symbol: string): FusedQuote | undefined {
+  const hub = useRealtimeHub()
+  const store = storeOf(hub)
+  useRealtimeTopic(hub, topics.price(symbol), (message) => {
+    const quote = quoteFromPush(message)
+    if (quote?.symbol === symbol) store.offer(quote)
+  })
+  return useSyncExternalStore(
+    (listener) => store.subscribe(symbol, listener),
+    () => store.get(symbol),
+  )
 }
 
 /**
@@ -100,22 +119,23 @@ export interface LiveQuote {
  * by any newer push on `/topic/price/{symbol}` while mounted. A push older than what is shown is ignored.
  */
 export function useFusedQuote(platform: Platform, symbol: string, live: boolean): LiveQuote {
-  const hub = useRealtimeHub()
-  const store = storeOf(hub)
-  useRealtimeTopic(hub, topics.price(symbol), (message) => {
-    const quote = quoteFromPush(message)
-    if (quote?.symbol === symbol) store.offer(quote)
-  })
-  const pushed = useSyncExternalStore(
-    (listener) => store.subscribe(symbol, listener),
-    () => store.get(symbol),
-  )
+  const pushed = usePushedQuote(symbol)
   const snapshot = useQuery(marketQueries.fusedPrice(platform, symbol, live))
   const newest = pushed !== undefined && isNewer(pushed, snapshot.data) ? pushed : snapshot.data
-  // Pushes often leave out the 24-hour change; the snapshot's figure stands until a push brings one.
+  // Pushes often leave out the 24-hour change and never carry the snapshot's detail; the snapshot's
+  // figures stand until a push brings its own.
+  const detail = snapshot.data?.detail
   const quote =
-    newest !== undefined && newest.change24h === undefined && snapshot.data?.change24h !== undefined
-      ? { ...newest, change24h: snapshot.data.change24h }
-      : newest
-  return { quote, failed: quote === undefined && snapshot.isError }
+    newest === undefined || newest === snapshot.data
+      ? newest
+      : {
+          ...newest,
+          change24h: newest.change24h ?? snapshot.data?.change24h,
+          ...(detail === undefined ? {} : { detail }),
+        }
+  return {
+    quote,
+    failed: quote === undefined && snapshot.isError,
+    stale: quote !== undefined && snapshot.isError,
+  }
 }

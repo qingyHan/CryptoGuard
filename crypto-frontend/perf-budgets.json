@@ -4,5 +4,10 @@
   "initial": { "js": 120, "css": 24 },
   "fontFile": 96,
   "lazyChunk": 160,
-  "routes": { "login.tsx": 120, "_workspace/settings.tsx": 220, "_workspace/dashboard.tsx": 220 }
+  "routes": {
+    "login.tsx": 120,
+    "_workspace/settings.tsx": 220,
+    "_workspace/dashboard.tsx": 220,
+    "_workspace/market.tsx": 220
+  }
 }

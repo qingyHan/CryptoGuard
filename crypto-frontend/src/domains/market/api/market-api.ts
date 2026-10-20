@@ -1,8 +1,11 @@
 import type { HttpClient } from '@/shared/lib/http'
 
 import { candlesFrom, type Candle, type CandleInterval } from '../model/candle'
+import { detailOf } from '../model/comparison'
 import { fusedQuoteFrom, type FusedQuote } from '../model/quote'
-import { candleRowsOf, fusedSnapshotOf } from './dto'
+import { tickersFrom, type Ticker } from '../model/ticker'
+import { watchlistFrom, type Watchlist } from '../model/watchlist'
+import { candleRowsOf, fusedSnapshotOf, tickerRowsOf, watchlistOf } from './dto'
 import { marketEndpoints } from './endpoints'
 
 /** The fused price of `symbol` across all sources (no `sources` filter, so every source is shown). */
@@ -11,9 +14,10 @@ export function fetchFusedQuote(http: HttpClient, symbol: string, signal: AbortS
     query: { symbol, source: 'fused' },
     signal,
     parse: (data) => {
-      const quote = fusedQuoteFrom(fusedSnapshotOf(data))
+      const snapshot = fusedSnapshotOf(data)
+      const quote = fusedQuoteFrom(snapshot)
       if (quote === undefined) throw new TypeError('The fused snapshot has no usable price.')
-      return quote
+      return { ...quote, detail: detailOf(snapshot) }
     },
   })
 }
@@ -31,4 +35,14 @@ export function fetchCandles(
     signal,
     parse: (data) => candlesFrom(candleRowsOf(data)),
   })
+}
+
+/** Every tracked pair's latest price and 24-hour figures. */
+export function fetchTickers(http: HttpClient, signal: AbortSignal): Promise<Ticker[]> {
+  return http.send(marketEndpoints.tickers, { signal, parse: (data) => tickersFrom(tickerRowsOf(data)) })
+}
+
+/** The pairs the signed-in user follows. */
+export function fetchWatchlist(http: HttpClient, signal: AbortSignal): Promise<Watchlist> {
+  return http.send(marketEndpoints.watchlist, { signal, parse: (data) => watchlistFrom(watchlistOf(data)) })
 }

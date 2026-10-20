@@ -39,16 +39,59 @@ const btcSnapshot = {
   source: 'fused',
   symbol: 'BTC-USDT',
   price: 67412.5,
-  quoteOrigin: 'LIVE',
+  quoteOrigin: 'FUSED_SNAPSHOT',
   changePercent: 0.82,
   timestamp: '2026-10-18T02:05:00Z',
   sourcePrices: { binance: 67418.2, okx: 67409.8 },
   sourceWeights: { binance: 0.62, okx: 0.38 },
-  sourceTrust: { binance: 1, okx: 0.62 },
+  sourceTrust: { binance: 1, okx: 0.62, bybit: 0.15 },
   sourceRollingTrust: { binance: rolling(1), okx: rolling(0.62), bybit: rolling(0.15) },
   sourceEventTimes: { binance: 1_760_753_099_200, okx: 1_760_753_099_100 },
   confidence: 0.93,
+  selectedSourceCount: 3,
+  connectedSourceCount: 2,
+  sourceCoverage: 0.6667,
+  missingSources: ['bybit'],
 }
+
+const MARKET_LIST =
+  'crypto-api-service MarketRealtimeController.getMarketList (capture 2026-10-20, values set for tests)'
+const USER_SYMBOLS = 'crypto-api-service UserSymbolController.getSymbols (capture 2026-10-20)'
+
+/** Four tracked pairs: BTC up, ETH down, BNB unchanged, SOL without a 24-hour change. */
+const marketList = [
+  {
+    symbol: 'BTC-USDT',
+    price: 67412.5,
+    change24h: 0.82,
+    high24h: 67890.1,
+    low24h: 66120.4,
+    volume24h: 5036.718,
+    quoteVolume24h: 410676441.69,
+    timestamp: '2026-10-18T02:05:00Z',
+  },
+  {
+    symbol: 'ETH-USDT',
+    price: 3486.72,
+    change24h: -1.2,
+    high24h: 3540.2,
+    low24h: 3460.05,
+    volume24h: 57764.02,
+    quoteVolume24h: 137953774.05,
+    timestamp: '2026-10-18T02:05:00Z',
+  },
+  {
+    symbol: 'BNB-USDT',
+    price: 612.4,
+    change24h: 0,
+    high24h: 615,
+    low24h: 608.3,
+    volume24h: 1200.5,
+    quoteVolume24h: 735000.2,
+    timestamp: '2026-10-18T02:05:00Z',
+  },
+  { symbol: 'SOL-USDT', price: 172.35, timestamp: '2026-10-18T02:05:00Z' },
+]
 
 const MARKET_KLINE =
   'crypto-api-service MarketRealtimeController.getKline + MarketDataDTO.KlineData (source, not a capture)'
@@ -340,6 +383,39 @@ const SAMPLES = {
       timestamp: '2026-10-18T02:05:00Z',
     },
   },
+  'market/list.ok': {
+    source: MARKET_LIST,
+    status: 200,
+    headers: traced('trace-list'),
+    body: { code: 200, message: 'Success', data: marketList, timestamp: '2026-10-18T02:05:00Z' },
+  },
+  'market/list.invalid': {
+    source: MARKET_LIST,
+    status: 200,
+    headers: traced('trace-list-invalid'),
+    body: { code: 200, message: 'Success', data: { records: marketList }, timestamp: '2026-10-18T02:05:00Z' },
+  },
+  'user/symbols.ok': {
+    source: USER_SYMBOLS,
+    status: 200,
+    headers: traced('trace-symbols'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        selectedSymbols: ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'],
+        availableSymbols: [
+          { symbol: 'BTC-USDT', displayName: '比特币/USDT', baseCurrency: 'BTC', quoteCurrency: 'USDT' },
+          { symbol: 'ETH-USDT', displayName: '以太坊/USDT', baseCurrency: 'ETH', quoteCurrency: 'USDT' },
+          { symbol: 'BNB-USDT', displayName: '币安币/USDT', baseCurrency: 'BNB', quoteCurrency: 'USDT' },
+          { symbol: 'SOL-USDT', displayName: 'Solana/USDT', baseCurrency: 'SOL', quoteCurrency: 'USDT' },
+        ],
+        maxSelectable: 20,
+        updatedAt: 1_760_753_100_000,
+      },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
   'market/price.not-found': {
     source:
       'crypto-api-service MarketRealtimeController.getPrice + GlobalExceptionHandler.handleBusiness (BizCode.SYMBOL_NOT_FOUND) (source, not a capture)',
@@ -438,6 +514,48 @@ const SAMPLES = {
         activeSymbols: 4,
         selectedSourceConnectivity: connectivity(false),
         updatedAt: 1_760_753_100_000,
+      },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'monitor/sources.mixed': {
+    source: MONITOR_CAPTURE,
+    status: 200,
+    headers: traced('trace-sources-mixed'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        status: 'DEGRADED',
+        available: true,
+        globalCoverage: 0.5,
+        minHealthyCoverage: 0.666,
+        healthySymbols: 2,
+        degradedSymbols: 2,
+        activeSymbols: 4,
+        selectedSourceConnectivity: {
+          binance: { connected: true, activeSymbols: 4, lastSeenAgeMs: 100, stale: false },
+          okx: { connected: false, activeSymbols: 0, lastSeenAgeMs: 240_000, stale: true },
+          bybit: { connected: 'yes', activeSymbols: 4, lastSeenAgeMs: 300, stale: true },
+        },
+        updatedAt: 1_760_753_100_000,
+      },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'monitor/sources.unavailable': {
+    source: MONITOR_CAPTURE,
+    status: 200,
+    headers: traced('trace-sources-unavailable'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        status: 'UNKNOWN',
+        statusReason: 'source-health-snapshot-stale',
+        available: false,
+        selectedSourceConnectivity: connectivity(false),
+        updatedAt: 1_760_752_800_000,
       },
       timestamp: '2026-10-18T02:05:00Z',
     },

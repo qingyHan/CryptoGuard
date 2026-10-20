@@ -1,1 +1,1 @@
-export { useFusedQuote, type LiveQuote } from './price-stream'
+export { useFusedQuote, usePushedQuote, type LiveQuote } from './price-stream'

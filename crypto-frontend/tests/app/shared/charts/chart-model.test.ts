@@ -38,11 +38,13 @@ vi.mock('lightweight-charts', () => {
     Line: recorded.series('line'),
     Area: recorded.series('area'),
     Candlestick: recorded.series('candles'),
+    Histogram: recorded.series('volume'),
   }
   return {
     LineSeries: 'Line',
     AreaSeries: 'Area',
     CandlestickSeries: 'Candlestick',
+    HistogramSeries: 'Histogram',
     ColorType: { Solid: 'solid' },
     CrosshairMode: { Magnet: 1 },
     createChart: (_container: HTMLElement, options: unknown) => {
@@ -51,6 +53,7 @@ vi.mock('lightweight-charts', () => {
       return {
         addSeries: (definition: keyof typeof kinds) => kinds[definition](),
         removeSeries: () => undefined,
+        priceScale: () => ({ applyOptions: () => undefined }),
         applyOptions: (next: unknown) => {
           chart.options.push(next)
         },
@@ -172,5 +175,41 @@ describe('chart model', () => {
     model.setOptions(options)
     const fitted = recorded.charts[0]?.series[0]?.options.at(-1)?.autoscaleInfoProvider
     expect(fitted?.(() => 'fit')).toBe('fit')
+  })
+
+  it('draws volume bars in the rising or falling colour, and writes them again after a theme change', () => {
+    const style = document.documentElement.style
+    style.setProperty('--cg-up', '#11aa44')
+    style.setProperty('--cg-down', '#dd3344')
+    const model = createChartModel(document.createElement('div'), 'ink-1', options)
+    model.setSeries([
+      {
+        id: 'volume',
+        kind: 'volume',
+        points: [
+          { at: minute(0), value: 12, rising: true },
+          { at: minute(1), value: 7, rising: false },
+        ],
+      },
+    ])
+    const series = recorded.charts[0]?.series[0]
+    expect(series?.kind).toBe('volume')
+    expect(series?.data).toEqual([
+      { time: minute(0) / 1000, value: 12, color: '#11aa4480' },
+      { time: minute(1) / 1000, value: 7, color: '#dd334480' },
+    ])
+
+    style.setProperty('--cg-up', '#2266ff')
+    model.applyTheme()
+    expect(series?.data[0]).toEqual({ time: minute(0) / 1000, value: 12, color: '#2266ff80' })
+    style.removeProperty('--cg-up')
+    style.removeProperty('--cg-down')
+  })
+
+  it('lets the reader drag and zoom only when asked to', () => {
+    const model = createChartModel(document.createElement('div'), 'ink-1', options)
+    expect(recorded.charts[0]?.options.at(-1)).toMatchObject({ handleScale: false, handleScroll: false })
+    model.setOptions({ ...options, interactive: true })
+    expect(recorded.charts[0]?.options.at(-1)).toMatchObject({ handleScale: true, handleScroll: true })
   })
 })

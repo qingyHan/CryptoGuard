@@ -362,24 +362,24 @@
 - 全局：顶栏"更新行情"通过 `provide/inject('pageRefresh')` 与本页联动。
 
 ### 7. 测试揭示的必须行为
-- **B-M7-01** 对比：同查询刷新保留旧快照并标 stale，换交易对/来源立即清空旧行并 loading，旧响应不得覆盖新结果（`views/Market.test.js`）；来源健康同理，旧响应不得覆盖；慢速同查询刷新合并为一次健康请求；价格请求失败显示可重试错误而非空表，恢复后显示指标；失败状态下不显示覆盖文案（`MarketSectionComponents.test.js`）。
-- **B-M7-02** 来源健康失败：status=UNKNOWN、连通清空、错误提示可见、恢复后消失；卸载后迟到响应不改状态。健康轮询发现来源断开时**保留用户观察范围**，仅更新连通信息。
-- **B-M7-03** 连通性独立于价格：未知/离线/在线·0 个/在线·数量未知/整体 UNKNOWN 时全部回到"状态未知"；`connected` 非布尔视为未知。
-- **B-M7-04** 价差由同一份价格快照派生（示例 10 与 10%），不再调用 `getMarketSpread`；信任元数据与缺失值在刷新间保持（不显示成 0）。
-- **B-M7-05** 融合价标签随 `quoteOrigin` 变化，历史兜底不得称"融合"；缺失融合指标显示"-"且覆盖率不出现"0.0%"。
-- **B-M7-06** 滚动信任：`CURRENT` 边界时刻与真实 0 分保留；自相矛盾的 CURRENT（score 缺失/布尔/evaluatedAt 早于 windowEnd/maxAge 为 0/effectiveFactor≠score）一律降为 UNKNOWN；非 CURRENT 状态删除分数但保留原因与因子 1；未知状态携带默认因子也不算有效评分（`contracts/marketRollingTrust.test.js`）。
-- **B-M7-07** 顶栏刷新同时拉取行情、对比、健康，卸载后撤销入口。
+- **B-M7-01** 对比：同查询刷新保留旧快照并标 stale，换交易对/来源立即清空旧行并 loading，旧响应不得覆盖新结果（`views/Market.test.js`）；来源健康同理，旧响应不得覆盖；慢速同查询刷新合并为一次健康请求；价格请求失败显示可重试错误而非空表，恢复后显示指标；失败状态下不显示覆盖文案（`MarketSectionComponents.test.js`）。 ✅ 
+- **B-M7-02** 来源健康失败：status=UNKNOWN、连通清空、错误提示可见、恢复后消失；卸载后迟到响应不改状态。健康轮询发现来源断开时**保留用户观察范围**，仅更新连通信息。 ✅ 
+- **B-M7-03** 连通性独立于价格：未知/离线/在线·0 个/在线·数量未知/整体 UNKNOWN 时全部回到"状态未知"；`connected` 非布尔视为未知。 ✅ 
+- **B-M7-04** 价差由同一份价格快照派生（示例 10 与 10%），不再调用 `getMarketSpread`；信任元数据与缺失值在刷新间保持（不显示成 0）。 ✅ 
+- **B-M7-05** 融合价标签随 `quoteOrigin` 变化，历史兜底不得称"融合"；缺失融合指标显示"-"且覆盖率不出现"0.0%"。 ✅ 
+- **B-M7-06** 滚动信任：`CURRENT` 边界时刻与真实 0 分保留；自相矛盾的 CURRENT（score 缺失/布尔/evaluatedAt 早于 windowEnd/maxAge 为 0/effectiveFactor≠score）一律降为 UNKNOWN；非 CURRENT 状态删除分数但保留原因与因子 1；未知状态携带默认因子也不算有效评分（`contracts/marketRollingTrust.test.js`）。 ✅ 
+- **B-M7-07** 顶栏刷新同时拉取行情、对比、健康，卸载后撤销入口。 ✅ 
 - **B-M7-08** K 线：新查询时清空旧蜡烛并忽略卸载后到达的完成；历史窗口调用 `getKlineData`（ETH-USDT、`1h`、UTC 窗口 `2026-09-16T08:00` ~ `2026-09-20T12:00`）、定位成功/空窗口提示、返回最新后清除 `at` 等并保留 `symbol` 且恢复调用 `getMarketKline`；蜡烛与成交量使用同一涨跌色语义；窗口为 target 所在 K 线前后各 50 根，`limit=101`，取"包含目标的 K 线"，非法目标（null/''/false/-1/Infinity/'invalid'）返回 null（`klineFocus.test.js`）。
 - **B-M7-09** 叠加层：BUY 锚 low、SELL 锚 high 且颜色取主题；窗口外信号丢弃；兼容时间字段别名且 HOLD 不计数；价位请求窗口随周期（1m→2、1h→120）；markLine 5 条且颜色/顺序固定；关闭信号不丢数据，再开恢复；开关状态跨实例持久（sessionStorage）；空快照清空 overlay；换交易对后旧响应忽略；API 失败不抛错并清空；scope 销毁后迟到响应不转发（`useKlineOverlays.test.js`）。
 - **B-M7-10** K 线图：价格/成交量格式化（`40,150.0`、`0.123457`、`1.25 M`）、tooltip 含"开: $100.00"与"成交量: 1.50 K 个"、蜡烛取主题色且 2 个 X 轴（`klineChartOption.test.js`）；信号开关在无信号时仍可交互（`MarketSectionComponents.test.js`、e2e）。
 - **B-M7-11** 资金费率卡：缺失指标与结算时间不伪装成 0/当前时间，真实 0 保留（`0.000%`，`— / —`）；图表保留 null 断点、丢弃无时间记录、保留 0；观测态展示 `0.0100%`、`10.95%` 与"不构成收益承诺"；无样本态显示"暂无已观测资金费率样本"且无图；history 形状非法不崩溃；错误态可重试发出 `refresh`（`MarketFundingInsightCard.test.js`）。
-- **B-M7-12** 行情卡：显示计价币单位与成交额，不虚构趋势图，`change24h` 为 null 显示 `--` 且为 flat；"查看K线图"发出 `view-detail`（`MarketSectionComponents.test.js`）。
-- **B-M7-13** 统计条仅 3 项，不含总成交量；平盘/未知涨跌不计入上涨或下跌（`Market.test.js`、`MarketSectionComponents.test.js`）。
-- **B-M7-14** 列表状态：过滤无结果=empty；失败刷新=degraded 且可重试保留数据，恢复后 success；401/403=permission-denied、data=null、不可重试；非法响应体=error（不当成成功空表）。
-- **B-M7-15** 节奏：WS 在线时 10s 内不再请求，15s 时 `getMarketList` 共 2 次、订阅保持 2 个且不退订；WS 离线 3s 一次；`getMarketKline` 初始只调用一次（不随轮询）；静默刷新不拆订阅。
+- **B-M7-12** 行情卡：显示计价币单位与成交额，不虚构趋势图，`change24h` 为 null 显示 `--` 且为 flat；"查看K线图"发出 `view-detail`（`MarketSectionComponents.test.js`）。 ✅ 
+- **B-M7-13** 统计条仅 3 项，不含总成交量；平盘/未知涨跌不计入上涨或下跌（`Market.test.js`、`MarketSectionComponents.test.js`）。 ✅ 
+- **B-M7-14** 列表状态：过滤无结果=empty；失败刷新=degraded 且可重试保留数据，恢复后 success；401/403=permission-denied、data=null、不可重试；非法响应体=error（不当成成功空表）。 ✅ 
+- **B-M7-15** 节奏：WS 在线时 10s 内不再请求，15s 时 `getMarketList` 共 2 次、订阅保持 2 个且不退订；WS 离线 3s 一次；`getMarketKline` 初始只调用一次（不随轮询）；静默刷新不拆订阅。 ✅ 
 - **B-M7-16** 保存偏好：调用 `PUT ['ETH-USDT']`，退订 BTC，不新增订阅；被 401/403 拒绝时弹窗仍开、当前交易对不变、`saving` 复位、无成功提示、订阅不动。
-- **B-M7-17** 代次门闩：旧请求在新请求开始后/卸载后均不再是 current（`useMarketWorkspace.test.js`）。
-- **B-M7-18** e2e（`tests/e2e/market-kline.spec.js`）：页面含"实时行情"；暗色主题下卡片/汇总/指标使用语义表面色而非白底；列表显示 BTC-USDT/ETH-USDT；点击交易对触发 K 线请求（200）；信号开关可用且默认勾选可取消；涨跌样式 `+1.50%`/up、`-0.80%`/down；WS 不可用时持续轮询列表；顶栏提供"更新行情"，页面无"暂停"控件；WS 在线时不再 fallback 轮询并消费推送（40,150.00→41,000.00，+2.75%）；浏览器控制台不得出现"响应格式无效/无效结构/计价货币列表失败"。**e2e 标题写"10 秒"，实际 fallback 为 3 秒。**
+- **B-M7-17** 代次门闩：旧请求在新请求开始后/卸载后均不再是 current（`useMarketWorkspace.test.js`）。 ✅ 
+- **B-M7-18** e2e（`tests/e2e/market-kline.spec.js`）：页面含"实时行情"；暗色主题下卡片/汇总/指标使用语义表面色而非白底；列表显示 BTC-USDT/ETH-USDT；点击交易对触发 K 线请求（200）；信号开关可用且默认勾选可取消；涨跌样式 `+1.50%`/up、`-0.80%`/down；WS 不可用时持续轮询列表；顶栏提供"更新行情"，页面无"暂停"控件；WS 在线时不再 fallback 轮询并消费推送（40,150.00→41,000.00，+2.75%）；浏览器控制台不得出现"响应格式无效/无效结构/计价货币列表失败"。**e2e 标题写"10 秒"，实际 fallback 为 3 秒。** ✅ 
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **fallback 轮询会让行情卡网格每 3 秒闪成骨架屏**：定时器在 `fallback` 模式下调用 `refreshData({silent:false})` → `loading=true` → `marketDataState=LOADING` → `LoadErrorPlaceholder` 以 `dataState` 优先显示骨架（`useMarketWorkspace.js:333-336,90-97,558-562`；`components/LoadErrorPlaceholder.vue:91-93`）。静默模式(15s)无此问题。新实现必须"后台刷新不遮挡已有数据"。

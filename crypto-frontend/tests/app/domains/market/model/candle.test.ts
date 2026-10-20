@@ -16,9 +16,25 @@ const row = (minute: number, overrides: Record<string, unknown> = {}) => ({
 
 describe('candlesFrom', () => {
   it('reads the backend rows into candles, oldest first', () => {
-    expect(candlesFrom([row(2), row(1, { close: '96', trades: undefined })])).toEqual([
-      { openTime: Date.parse('2026-10-18T02:01:00Z'), open: 100, high: 110, low: 95, close: 96, trades: undefined },
-      { openTime: Date.parse('2026-10-18T02:02:00Z'), open: 100, high: 110, low: 95, close: 105, trades: 42 },
+    expect(candlesFrom([row(2), row(1, { close: '96', trades: undefined, volume: 12.5 })])).toEqual([
+      {
+        openTime: Date.parse('2026-10-18T02:01:00Z'),
+        open: 100,
+        high: 110,
+        low: 95,
+        close: 96,
+        trades: undefined,
+        volume: 12.5,
+      },
+      {
+        openTime: Date.parse('2026-10-18T02:02:00Z'),
+        open: 100,
+        high: 110,
+        low: 95,
+        close: 105,
+        trades: 42,
+        volume: 12.5,
+      },
     ])
   })
 
