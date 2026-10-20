@@ -1,6 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { marketQueries, useFusedQuote, type LiveQuote, type Ticker, type Watchlist } from '@/domains/market'
+import {
+  marketQueries,
+  useFusedQuote,
+  type FundingHistory,
+  type LiveQuote,
+  type Ticker,
+  type Watchlist,
+} from '@/domains/market'
 import { monitorQueries, type SourcesHealth } from '@/domains/monitor'
 import { isAccessDenied } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
@@ -39,11 +46,22 @@ export interface PairReads {
   quote: LiveQuote
   /** The exchanges' connections, read for the whole shell (status center, dashboard). */
   sources: View<SourcesHealth>
+  funding: View<FundingHistory>
+  /** Reads the funding facts again. */
+  retryFunding: () => void
 }
 
 /** What the page reads about the pair `symbol` besides its chart, each read on its own. */
 export function usePairReads(platform: Platform, symbol: string, live: boolean): PairReads {
   const quote = useFusedQuote(platform, symbol, live)
   const sources = useQuery(monitorQueries.sources(platform))
-  return { quote, sources: viewOf(sources) }
+  const funding = useQuery(marketQueries.funding(platform, symbol))
+  return {
+    quote,
+    sources: viewOf(sources),
+    funding: viewOf(funding),
+    retryFunding: () => {
+      void funding.refetch()
+    },
+  }
 }

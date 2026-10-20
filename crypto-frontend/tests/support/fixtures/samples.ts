@@ -68,6 +68,28 @@ const signalRow = (ts: string, signal: string, score: number) => ({
   gate_status: 'BASELINE_LOCKED',
 })
 
+const FUNDING_SOURCE =
+  'crypto-api-service FundingRateController + FundingRateSnapshot (NO_SAMPLE captured 2026-10-20; OBSERVED from source)'
+
+/** One hourly funding fact as FundingRateSnapshot serializes it (LocalDateTime as UTC text without a zone). */
+const fundingFact = (bucketTime: string | null, fundingRate: number, basisRate: number | null) => ({
+  exchange: 'binance',
+  stdSymbol: 'BTC-USDT',
+  exchangeSymbol: 'BTCUSDT',
+  bucketTime,
+  observedAt: bucketTime,
+  fundingIntervalHours: 8,
+  fundingRate,
+  annualizedRate: fundingRate * 1095,
+  markPrice: 67420.5,
+  indexPrice: 67412.4,
+  basis: 8.1,
+  basisRate,
+  nextFundingTime: '2026-10-18T08:00:00',
+  source: 'premiumIndex',
+  processedAt: bucketTime,
+})
+
 const MARKET_LIST =
   'crypto-api-service MarketRealtimeController.getMarketList (capture 2026-10-20, values set for tests)'
 const USER_SYMBOLS = 'crypto-api-service UserSymbolController.getSymbols (capture 2026-10-20)'
@@ -448,6 +470,50 @@ const SAMPLES = {
         distanceToResistance: 0.13,
         distanceToSupport: 0.17,
       },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'market/funding.observed': {
+    source: FUNDING_SOURCE,
+    status: 200,
+    headers: traced('trace-funding'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        symbol: 'BTC-USDT',
+        latest: fundingFact('2026-10-18T02:00:00', 0.0001, 0.00012),
+        history: [
+          fundingFact('2026-10-18T02:00:00', 0.0001, 0.00012),
+          fundingFact('2026-10-18T01:00:00', 0, null),
+          fundingFact('2026-10-18T00:00:00', -0.00005, 0.0002),
+          fundingFact(null, 0.0003, 0.0001),
+        ],
+        count: 4,
+        provenance: 'OBSERVED',
+      },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'market/funding.none': {
+    source: FUNDING_SOURCE,
+    status: 200,
+    headers: traced('trace-funding-none'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: { symbol: 'BTC-USDT', history: [], count: 0, provenance: 'NO_SAMPLE' },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'market/funding.inconsistent': {
+    source: FUNDING_SOURCE,
+    status: 200,
+    headers: traced('trace-funding-bad'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: { symbol: 'BTC-USDT', history: [{}], count: 2, provenance: 'OBSERVED', latest: {} },
       timestamp: '2026-10-18T02:05:00Z',
     },
   },

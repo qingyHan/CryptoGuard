@@ -2,11 +2,13 @@ import type { HttpClient } from '@/shared/lib/http'
 
 import { candlesFrom, type Candle, type CandleInterval, type FocusWindow } from '../model/candle'
 import { detailOf } from '../model/comparison'
+import { fundingHistoryFrom, type FundingHistory } from '../model/funding'
 import { fusedQuoteFrom, type FusedQuote } from '../model/quote'
 import { tickersFrom, type Ticker } from '../model/ticker'
 import { watchlistFrom, type Watchlist } from '../model/watchlist'
 import { candleRowsOf, fusedSnapshotOf, tickerRowsOf, watchlistOf } from './dto'
 import { marketEndpoints } from './endpoints'
+import { FUNDING_HOURS } from './refresh-policy'
 
 /** The fused price of `symbol` across all sources (no `sources` filter, so every source is shown). */
 export function fetchFusedQuote(http: HttpClient, symbol: string, signal: AbortSignal): Promise<FusedQuote> {
@@ -65,5 +67,15 @@ export function fetchCandleWindow(
     },
     signal,
     parse: (data) => candlesFrom(candleRowsOf(data)),
+  })
+}
+
+/** The hourly funding and basis facts of `symbol` over the last thirty days. */
+export function fetchFunding(http: HttpClient, symbol: string, signal: AbortSignal): Promise<FundingHistory> {
+  return http.send(marketEndpoints.funding, {
+    params: { symbol },
+    query: { hours: String(FUNDING_HOURS), limit: String(FUNDING_HOURS) },
+    signal,
+    parse: fundingHistoryFrom,
   })
 }

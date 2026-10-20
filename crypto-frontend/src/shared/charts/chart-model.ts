@@ -32,6 +32,12 @@ interface ValuePoint {
   value: number
 }
 
+/** A line point whose value may be missing: the line breaks there instead of dropping to zero. */
+interface GapPoint {
+  at: number
+  value: number | undefined
+}
+
 interface CandlePoint {
   at: number
   open: number
@@ -66,7 +72,7 @@ export interface ChartPriceLine {
 }
 
 export type ChartSeries =
-  | { id: string; kind: 'line' | 'area'; tone: ChartTone; points: readonly ValuePoint[] }
+  | { id: string; kind: 'line' | 'area'; tone: ChartTone; points: readonly GapPoint[] }
   | {
       id: string
       kind: 'candles'
@@ -282,7 +288,11 @@ export function createChartModel(container: HTMLElement, surface: string, initia
               value: point.value,
               color: translucent(point.rising ? palette.tones.up : palette.tones.down, '80'),
             }))
-          : bySecond(spec.points).map((point) => ({ time: secondsOf(point.at), value: point.value }))
+          : bySecond(spec.points).map((point) =>
+              point.value === undefined
+                ? { time: secondsOf(point.at) }
+                : { time: secondsOf(point.at), value: point.value },
+            )
     const first = points[0]?.time
     const last = points.at(-1)
     // The same series grown by at most one point (or its last point revised) is extended in place;

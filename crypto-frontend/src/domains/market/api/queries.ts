@@ -4,9 +4,17 @@ import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
 import type { CandleInterval, FocusWindow } from '../model/candle'
-import { fetchCandleWindow, fetchCandles, fetchFusedQuote, fetchTickers, fetchWatchlist } from './market-api'
+import {
+  fetchCandleWindow,
+  fetchCandles,
+  fetchFunding,
+  fetchFusedQuote,
+  fetchTickers,
+  fetchWatchlist,
+} from './market-api'
 import {
   CANDLES_REFRESH_MS,
+  FUNDING_REFRESH_MS,
   FUSED_PRICE_REFRESH_FALLBACK_MS,
   FUSED_PRICE_REFRESH_LIVE_MS,
   TICKERS_REFRESH_LIVE_MS,
@@ -19,6 +27,7 @@ const marketKeys = {
     [...marketKeys.all, 'candles', symbol, interval, limit] as const,
   candleWindow: (symbol: string, interval: CandleInterval, at: number) =>
     [...marketKeys.all, 'candle-window', symbol, interval, at] as const,
+  funding: (symbol: string) => [...marketKeys.all, 'funding', symbol] as const,
   tickers: () => [...marketKeys.all, 'tickers'] as const,
   watchlist: () => [...marketKeys.all, 'watchlist'] as const,
 }
@@ -65,6 +74,15 @@ const candleWindowQuery = (
     retry: false,
   })
 
+/** The pair's hourly funding and basis facts. */
+const fundingQuery = (platform: Platform, symbol: string) =>
+  queryOptions({
+    queryKey: marketKeys.funding(symbol),
+    queryFn: ({ signal }) => fetchFunding(clientOf(platform.transport), symbol, signal),
+    refetchInterval: FUNDING_REFRESH_MS,
+    retry: false,
+  })
+
 /** Every tracked pair's 24-hour market; pushes keep the prices current in between while `live`. */
 const tickersQuery = (platform: Platform, live: boolean) =>
   queryOptions({
@@ -87,6 +105,7 @@ export const marketQueries = {
   fusedPrice: fusedPriceQuery,
   candles: candlesQuery,
   candleWindow: candleWindowQuery,
+  funding: fundingQuery,
   tickers: tickersQuery,
   watchlist: watchlistQuery,
 }

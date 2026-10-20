@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { tickerRowsOf, watchlistOf } from '@/domains/market/api/dto'
 import { comparisonOf, detailOf, rollingTrustOf } from '@/domains/market/model/comparison'
+import { fundingHistoryFrom } from '@/domains/market/model/funding'
 import { fusedQuoteFrom, type FusedQuote, type FusedSnapshot } from '@/domains/market/model/quote'
 import { normalizeSymbol } from '@/domains/market/model/symbol'
 import { movesOf, tickersFrom, withPush } from '@/domains/market/model/ticker'
@@ -230,5 +231,51 @@ describe('the watchlist', () => {
 
   it('takes an answer without a list of followed pairs as a failure', () => {
     expect(() => watchlistOf({ availableSymbols: [] })).toThrow(TypeError)
+  })
+})
+
+describe('funding and basis facts [B-M7-11]', () => {
+  it('reads the latest fact and the hourly history oldest first, dropping facts without an hour', () => {
+    const funding = fundingHistoryFrom(dataOf('market/funding.observed'))
+    expect(funding.provenance).toBe('observed')
+    expect(funding.count).toBe(4)
+    expect(funding.latest).toMatchObject({
+      bucketAt: Date.parse('2026-10-18T02:00:00Z'),
+      intervalHours: 8,
+      rate: 0.0001,
+      basisRate: 0.00012,
+      nextFundingAt: Date.parse('2026-10-18T08:00:00Z'),
+      exchange: 'binance',
+      source: 'premiumIndex',
+    })
+    expect(funding.latest?.annualized).toBeCloseTo(0.1095)
+    expect(funding.history.map((fact) => [fact.bucketAt, fact.rate, fact.basisRate])).toEqual([
+      [Date.parse('2026-10-18T00:00:00Z'), -0.00005, 0.0002],
+      [Date.parse('2026-10-18T01:00:00Z'), 0, undefined],
+      [Date.parse('2026-10-18T02:00:00Z'), 0.0001, 0.00012],
+    ])
+  })
+
+  it('reads a pair without samples as having none', () => {
+    expect(fundingHistoryFrom(dataOf('market/funding.none'))).toEqual({
+      provenance: 'none',
+      latest: undefined,
+      history: [],
+      count: 0,
+    })
+  })
+
+  it.each([
+    ['a count that does not match its facts', dataOf('market/funding.inconsistent')],
+    ['no symbol', { history: [], count: 0, provenance: 'NO_SAMPLE' }],
+    ['a history that is not a list', { symbol: 'BTC-USDT', history: {}, count: 0, provenance: 'NO_SAMPLE' }],
+    [
+      'no samples but a latest fact',
+      { symbol: 'BTC-USDT', history: [], count: 0, provenance: 'NO_SAMPLE', latest: {} },
+    ],
+    ['observed facts without a latest one', { symbol: 'BTC-USDT', history: [{}], count: 1, provenance: 'OBSERVED' }],
+    ['a provenance it does not know', { symbol: 'BTC-USDT', history: [], count: 0, provenance: 'GUESSED' }],
+  ])('takes an answer with %s as a failure, not as a state', (_, data) => {
+    expect(() => fundingHistoryFrom(data)).toThrow(TypeError)
   })
 })

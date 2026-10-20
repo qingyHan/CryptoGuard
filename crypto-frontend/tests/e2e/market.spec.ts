@@ -54,6 +54,7 @@ test.describe('market', () => {
 
       await expect(page.getByRole('table', { name: 'BTC 各来源对比' })).toBeVisible()
       await expect(page.getByRole('figure', { name: /K 线/ })).toBeVisible()
+      await expect(page.getByRole('figure', { name: 'BTC 资金费率与基差率走势' })).toBeVisible()
       const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
       expect(results.violations).toEqual([])
     })

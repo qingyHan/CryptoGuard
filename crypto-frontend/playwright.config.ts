@@ -9,6 +9,10 @@ export default defineConfig({
   // Only *.spec.ts runs; check:e2e-assertions fails on tests declared in any other e2e file.
   testMatch: '**/*.spec.ts',
   fullyParallel: true,
+  // One preview server (a single Node process) serves every browser. Past four browsers at once it
+  // becomes the bottleneck on a busy machine and pages miss their timeouts at random; the timeouts stay
+  // as they are and the parallelism is capped instead.
+  workers: 4,
   forbidOnly: true,
   retries: 0,
   // check-test-results.ts reads the JSON report and fails on any test that did not run.

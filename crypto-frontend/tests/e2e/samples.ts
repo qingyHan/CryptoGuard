@@ -77,7 +77,7 @@ export async function serveDashboard(
 
 /**
  * Answers the market page's own reads: the list, the watchlist, the candles of any pair (live or around
- * a moment), the model's signals and the pivot levels.
+ * a moment), the model's signals, the pivot levels and the funding facts.
  */
 export async function serveMarket(target: Pick<Page, 'route'>): Promise<{ lists: number }> {
   const calls = { lists: 0 }
@@ -90,5 +90,6 @@ export async function serveMarket(target: Pick<Page, 'route'>): Promise<{ lists:
   await target.route('**/api/market/kline/*', (route) => fulfillWith(route, 'market/kline.btc'))
   await target.route('**/api/analysis/model/signals?*', (route) => fulfillWith(route, 'analysis/signals.1m'))
   await target.route('**/api/analysis/levels/*', (route) => fulfillWith(route, 'analysis/levels.ok'))
+  await target.route('**/api/market/funding-rates/*', (route) => fulfillWith(route, 'market/funding.observed'))
   return calls
 }

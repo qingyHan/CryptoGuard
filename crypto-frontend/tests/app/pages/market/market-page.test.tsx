@@ -31,6 +31,7 @@ interface Answers {
   signals: Answer
   levels: Answer
   window: Answer
+  funding: Answer
 }
 
 const HEALTHY: Answers = {
@@ -42,6 +43,7 @@ const HEALTHY: Answers = {
   signals: 'analysis/signals.1m',
   levels: 'analysis/levels.ok',
   window: 'market/kline.btc',
+  funding: 'market/funding.observed',
 }
 
 /** A response that the backend failed. */
@@ -76,6 +78,7 @@ function serveMarket(overrides: Partial<Record<keyof Answers, Answer | Answer[]>
     signals: [] as string[],
     levels: [] as string[],
     window: [] as string[],
+    funding: [] as string[],
     kline: [] as string[],
   }
   const given = (key: keyof Answers): Answer | Answer[] => overrides[key] ?? HEALTHY[key]
@@ -101,6 +104,13 @@ function serveMarket(overrides: Partial<Record<keyof Answers, Answer | Answer[]>
       const hours = new URL(request.url).searchParams.get('hours') ?? ''
       calls.levels.push(`${String(params['symbol'])} ${hours}`)
       return answer(pick(given('levels'), calls.levels.length - 1))
+    }),
+    http.get('/api/market/funding-rates/:symbol', ({ request, params }) => {
+      const url = new URL(request.url)
+      calls.funding.push(
+        [params['symbol'], url.searchParams.get('hours'), url.searchParams.get('limit')].map(String).join(' '),
+      )
+      return answer(pick(given('funding'), calls.funding.length - 1))
     }),
     http.get('/api/market/kline/:symbol', ({ request, params }) => {
       const url = new URL(request.url)
@@ -568,5 +578,89 @@ describe('market · a moment in the past [B-M7-08]', () => {
       expect(calls.kline).toEqual(['BTC-USDT 1m'])
     })
     expect(calls.window).toEqual([])
+  })
+})
+
+const fundingPanel = (): HTMLElement => screen.getByRole('region', { name: '资金费率与期现基差' })
+
+/** The value under a figure's label. */
+function figureOf(panel: HTMLElement, label: string): Element | null {
+  return within(panel).getByText(label).nextElementSibling
+}
+
+describe('market · funding and basis [B-M7-11]', () => {
+  it('shows the latest funding, its simple annualization and the basis, and says what they are not', async () => {
+    const calls = serveMarket()
+    await renderMarket()
+
+    const panel = fundingPanel()
+    expect(await within(panel).findByText('已观测小时事实')).toBeInTheDocument()
+    expect(figureOf(panel, '当前费率')).toHaveTextContent('+0.0100%')
+    expect(within(panel).getByText('每 8 小时')).toBeInTheDocument()
+    expect(figureOf(panel, '年化折算')).toHaveTextContent('+10.95%')
+    expect(within(panel).getByText('简单年化，不代表收益')).toBeInTheDocument()
+    expect(figureOf(panel, '期现基差')).toHaveTextContent('+0.012%')
+    expect(within(panel).getByText('binance · premiumIndex')).toBeInTheDocument()
+    expect(
+      within(panel).getByText(/共 4 个样本；资金费率、基差和年化仅用于风险研判，不构成收益承诺/),
+    ).toBeInTheDocument()
+    expect(await within(panel).findByRole('figure', { name: 'BTC 资金费率与基差率走势' })).toBeInTheDocument()
+    expect(calls.funding).toEqual(['BTC-USDT 720 720'])
+  })
+
+  it('keeps a real zero as zero and shows what it does not know as a dash', async () => {
+    serveMarket({
+      funding: () =>
+        HttpResponse.json({
+          code: 200,
+          message: 'Success',
+          data: {
+            symbol: 'BTC-USDT',
+            latest: { bucketTime: '2026-10-18T02:00:00', fundingRate: 0, fundingIntervalHours: 8 },
+            history: [{ bucketTime: '2026-10-18T02:00:00', fundingRate: 0 }],
+            count: 1,
+            provenance: 'OBSERVED',
+          },
+        }),
+    })
+    await renderMarket()
+
+    const panel = fundingPanel()
+    await within(panel).findByText('已观测小时事实')
+    expect(figureOf(panel, '当前费率')).toHaveTextContent('0.0000%')
+    expect(figureOf(panel, '年化折算')).toHaveTextContent('—')
+    expect(figureOf(panel, '期现基差')).toHaveTextContent('—')
+    expect(figureOf(panel, '下次结算')).toHaveTextContent('—')
+    expect(within(panel).getByText('标记价 / 指数价 — / —')).toBeInTheDocument()
+    expect(within(panel).queryByRole('figure')).not.toBeInTheDocument()
+  })
+
+  it('says when the pair has no observed samples, without a chart', async () => {
+    serveMarket({ funding: 'market/funding.none' })
+    await renderMarket()
+    const panel = fundingPanel()
+    expect(await within(panel).findByText(/暂无已观测资金费率样本/)).toBeInTheDocument()
+    expect(within(panel).getByText('暂无样本')).toBeInTheDocument()
+    expect(within(panel).queryByRole('figure')).not.toBeInTheDocument()
+  })
+
+  it('takes an answer that contradicts itself as a failure, and reads again on retry', async () => {
+    serveMarket({ funding: ['market/funding.inconsistent', 'market/funding.observed'] })
+    await renderMarket()
+    const panel = fundingPanel()
+    expect(await within(panel).findByText('资金费率数据加载失败，可以稍后重试。')).toBeInTheDocument()
+
+    await userEvent.click(within(panel).getByRole('button', { name: '重试' }))
+    expect(await within(panel).findByText('已观测小时事实')).toBeInTheDocument()
+  })
+
+  it('reads the funding of the chosen pair', async () => {
+    const calls = serveMarket()
+    await renderMarket()
+    await within(fundingPanel()).findByText('已观测小时事实')
+    await userEvent.click(within(watchlist()).getByRole('button', { name: /ETH/ }))
+    await waitFor(() => {
+      expect(calls.funding).toEqual(['BTC-USDT 720 720', 'ETH-USDT 720 720'])
+    })
   })
 })

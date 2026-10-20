@@ -4,6 +4,7 @@ import { comparisonOf, normalizeSymbol, type CandleInterval } from '@/domains/ma
 import type { Platform } from '@/shared/lib/platform'
 import { Notice, PageHeader } from '@/shared/ui'
 
+import { FundingSection } from './FundingSection'
 import { PriceChart } from './PriceChart'
 import { QuoteHeader } from './QuoteHeader'
 import { SourceComparison } from './SourceComparison'
@@ -92,6 +93,7 @@ export function MarketPage({
             snapshotFailed={reads.quote.failed || reads.quote.stale}
             sources={reads.sources}
           />
+          <FundingSection symbol={current} funding={reads.funding} onRetry={reads.retryFunding} />
         </div>
       </div>
     </div>
