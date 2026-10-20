@@ -60,8 +60,8 @@ const STATE_TONE: Readonly<Record<StreamSource['state'], string>> = {
   isolated: 'text-critical-fg',
 }
 
-/** Price digits by size: BTC to two places, smaller prices to more. */
-const digitsFor = (price: number): number => (price >= 1000 ? 2 : price >= 1 ? 3 : 5)
+/** Price digits: USDT markets quote to the cent; only a coin worth less than a dollar needs more. */
+const digitsFor = (price: number): number => (price >= 1 ? 2 : 5)
 
 function ExchangeCard({
   reading,
