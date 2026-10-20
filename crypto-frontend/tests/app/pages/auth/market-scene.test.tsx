@@ -208,3 +208,26 @@ describe('MarketScene · animation', () => {
     expect(requested.size).toBe(0)
   })
 })
+
+describe('MarketScene · candles', () => {
+  it('lays the candles on a two-hour axis, the newest at the right edge, however few there are', async () => {
+    preferReducedMotion()
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ width: 1200, height: 800 }),
+    )
+    const bodies = vi.spyOn(CanvasRenderingContext2D.prototype, 'fillRect')
+    renderScene()
+    await marketShown()
+
+    // The sample holds sixty consecutive minutes: they fill the right half of the 120-minute axis.
+    await vi.waitFor(() => {
+      expect(bodies.mock.calls.length).toBeGreaterThanOrEqual(60)
+    })
+    const last = bodies.mock.calls.slice(-60)
+    const slot = 1200 / 120
+    for (const [, , width] of last) expect(width).toBeCloseTo(slot * 0.64)
+    const lefts = last.map(([x]) => x)
+    expect(Math.max(...lefts)).toBeCloseTo(1200 - slot / 2 - slot * 0.32)
+    expect(Math.min(...lefts)).toBeCloseTo(1200 - slot / 2 - 59 * slot - slot * 0.32)
+  })
+})

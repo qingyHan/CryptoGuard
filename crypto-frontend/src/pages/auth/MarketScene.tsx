@@ -7,6 +7,7 @@ import type { Platform } from '@/shared/lib/platform'
 import { COINS, exchangeOf, exchangeOrder } from './market-marks'
 import { usePolledQuery } from './use-polled-query'
 import {
+  CANDLE_WINDOW,
   createMarketCanvas,
   sceneLayout,
   type MarketCanvas,
@@ -14,8 +15,6 @@ import {
   type StreamSource,
 } from './market-scene-canvas'
 
-/** How many one-minute candles make the landscape: the last two hours. */
-const CANDLES = 120
 /** How long each coin is shown before the next one, until someone picks one. */
 const CYCLE_MS = 9_000
 
@@ -59,6 +58,10 @@ const STATE_TONE: Readonly<Record<StreamSource['state'], string>> = {
   'down-weighted': 'text-warning-fg',
   isolated: 'text-critical-fg',
 }
+
+/** A change's colour: up or down, and no colour when there is no change at the precision shown. */
+const toneOf = (change: number): string =>
+  formatSigned(change, 2) === formatSigned(0, 2) ? 'text-text-2' : change > 0 ? 'text-up-fg' : 'text-down-fg'
 
 /** Price digits: USDT markets quote to the cent; only a coin worth less than a dollar needs more. */
 const digitsFor = (price: number): number => (price >= 1 ? 2 : 5)
@@ -179,7 +182,7 @@ function Reading({
       {quote !== undefined && (
         <p className={`flex flex-wrap items-baseline gap-x-3 text-sm ${layout.narrow ? 'justify-center' : ''}`}>
           {change !== undefined && (
-            <span className={`font-semibold tabular ${change >= 0 ? 'text-up-fg' : 'text-down-fg'}`}>
+            <span className={`font-semibold tabular ${toneOf(change)}`}>
               {formatSigned(change, 2)}% <span className="font-normal text-text-3">24 小时</span>
             </span>
           )}
@@ -222,9 +225,7 @@ function CoinButton({
         </span>
       )}
       {change !== undefined && (
-        <span
-          className={`hidden text-xs font-semibold tabular md:inline ${change >= 0 ? 'text-up-fg' : 'text-down-fg'}`}
-        >
+        <span className={`hidden text-xs font-semibold tabular md:inline ${toneOf(change)}`}>
           {formatSigned(change, 2)}%
         </span>
       )}
@@ -255,7 +256,7 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
   const coin = COINS[selected] ?? COINS[0]
   // Each rail button reads its own coin's quote; this one shares the cache entry of the selected coin.
   const current = usePolledQuery(marketQueries.fusedPrice(platform, coin.symbol, false))
-  const candles = usePolledQuery(marketQueries.candles(platform, coin.symbol, CANDLES))
+  const candles = usePolledQuery(marketQueries.candles(platform, coin.symbol, CANDLE_WINDOW))
   const exchanges = useMemo(() => exchangesOf(current.data), [current.data])
   const layout = useMemo(() => sceneLayout(size.width, size.height, exchanges.length), [size, exchanges.length])
 

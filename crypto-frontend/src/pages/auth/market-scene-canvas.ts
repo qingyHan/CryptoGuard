@@ -38,6 +38,10 @@ export interface SceneLayout {
   chart: { top: number; bottom: number }
 }
 
+/** The candles span the last two hours, one minute apart, whether or not the backend has them all. */
+export const CANDLE_WINDOW = 120
+const MINUTE = 60_000
+
 /** Below this width the exchanges sit in a row above the instrument. */
 const NARROW = 960
 
@@ -225,7 +229,8 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
   }
 
   const drawCandles = (now: number): void => {
-    if (layout === undefined || candles.length < 2) return
+    const latest = candles.at(-1)
+    if (layout === undefined || latest === undefined) return
     const { width, chart } = layout
     const lows = candles.map((candle) => candle.low)
     const highs = candles.map((candle) => candle.high)
@@ -233,7 +238,9 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
     const high = Math.max(...highs)
     const span = Math.max(high - low, high * 1e-6)
     const y = (price: number): number => chart.bottom - ((price - low) / span) * (chart.bottom - chart.top)
-    const slot = width / candles.length
+    // A fixed time axis: the newest candle at the right edge, each earlier one a slot further left by
+    // its open time, so a short history stays narrow and a missing minute stays a gap.
+    const slot = width / CANDLE_WINDOW
     // The candles fade out around the instrument and its reading, so the price reads clean over them.
     const quiet = {
       x: layout.narrow ? layout.core.x : layout.core.x + layout.ring * 1.8,
@@ -251,7 +258,8 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
     for (let index = 0; index < shown; index += 1) {
       const candle = candles[index]
       if (candle === undefined) continue
-      const x = slot * index + slot / 2
+      const x = width - slot / 2 - ((latest.openTime - candle.openTime) / MINUTE) * slot
+      if (x < 0) continue
       const rising = candle.close >= candle.open
       const middle = y((candle.open + candle.close) / 2)
       context.globalAlpha = (index === candles.length - 1 ? 0.55 : 0.18) * presence({ x, y: middle })
