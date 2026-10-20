@@ -28,6 +28,9 @@ interface Answers {
   btc: Answer
   eth: Answer
   sources: Answer
+  signals: Answer
+  levels: Answer
+  window: Answer
 }
 
 const HEALTHY: Answers = {
@@ -36,6 +39,9 @@ const HEALTHY: Answers = {
   btc: 'market/price.btc',
   eth: 'market/price.eth',
   sources: 'monitor/sources.healthy',
+  signals: 'analysis/signals.1m',
+  levels: 'analysis/levels.ok',
+  window: 'market/kline.btc',
 }
 
 /** A response that the backend failed. */
@@ -61,7 +67,17 @@ const answer = (chosen: Answer): Response | Promise<Response> =>
 
 /** Serves the market page, counting each read; `overrides` answer in place of the healthy samples. */
 function serveMarket(overrides: Partial<Record<keyof Answers, Answer | Answer[]>> = {}) {
-  const calls = { list: 0, watchlist: 0, btc: 0, eth: 0, sources: 0, kline: [] as string[] }
+  const calls = {
+    list: 0,
+    watchlist: 0,
+    btc: 0,
+    eth: 0,
+    sources: 0,
+    signals: [] as string[],
+    levels: [] as string[],
+    window: [] as string[],
+    kline: [] as string[],
+  }
   const given = (key: keyof Answers): Answer | Answer[] => overrides[key] ?? HEALTHY[key]
   server.use(
     http.post('/api/auth/refresh', () => respondWith('auth/refresh.ok')),
@@ -75,6 +91,31 @@ function serveMarket(overrides: Partial<Record<keyof Answers, Answer | Answer[]>
       if (symbol === 'ETH-USDT') return answer(pick(given('eth'), calls.eth++))
       if (symbol === 'BTC-USDT') return answer(pick(given('btc'), calls.btc++))
       return respondWith('market/price.not-found')
+    }),
+    http.get('/api/analysis/model/signals', ({ request }) => {
+      const url = new URL(request.url)
+      calls.signals.push(`${url.searchParams.get('symbol') ?? ''} ${url.searchParams.get('timeframe') ?? ''}`)
+      return answer(pick(given('signals'), calls.signals.length - 1))
+    }),
+    http.get('/api/analysis/levels/:symbol', ({ request, params }) => {
+      const hours = new URL(request.url).searchParams.get('hours') ?? ''
+      calls.levels.push(`${String(params['symbol'])} ${hours}`)
+      return answer(pick(given('levels'), calls.levels.length - 1))
+    }),
+    http.get('/api/market/kline/:symbol', ({ request, params }) => {
+      const url = new URL(request.url)
+      calls.window.push(
+        [
+          params['symbol'],
+          url.searchParams.get('interval'),
+          url.searchParams.get('startTime'),
+          url.searchParams.get('endTime'),
+          url.searchParams.get('limit'),
+        ]
+          .map(String)
+          .join(' '),
+      )
+      return answer(pick(given('window'), calls.window.length - 1))
     }),
     http.get('/api/market/kline', ({ request }) => {
       const url = new URL(request.url)
@@ -379,5 +420,153 @@ describe('market · reading and refreshing', () => {
 
     expect(document.body.textContent).toBe('')
     expect(calls.list).toBe(1)
+  })
+})
+
+const chartPanel = (): HTMLElement => screen.getByRole('region', { name: 'K 线' })
+const momentStatus = (): HTMLElement => within(chartPanel()).getByRole('status')
+
+describe('market · signals and levels on the chart [B-M7-09] [B-M7-10]', () => {
+  it('marks each buy and sell on the candle that holds it, leaving out those outside the chart', async () => {
+    const calls = serveMarket()
+    await renderMarket('/market?interval=1m')
+
+    const panel = chartPanel()
+    expect(await within(panel).findByRole('switch', { name: '信号 (2)' })).toBeChecked()
+    expect(within(panel).getByText('最近信号：卖出')).toBeInTheDocument()
+    expect(await within(panel).findByRole('figure', { name: 'BTC 1 分钟 K 线' })).toHaveTextContent('标出 2 个模型信号')
+    expect(calls.signals).toEqual(['BTC-USDT 1m'])
+    expect(within(panel).queryByText(/信号时间框架为/)).not.toBeInTheDocument()
+  })
+
+  it('says when the backend answers with signals of another timeframe, instead of mismatching them quietly', async () => {
+    serveMarket()
+    await renderMarket('/market?interval=1h')
+    expect(
+      await within(chartPanel()).findByText(/信号时间框架为 1 分钟：后端不提供 1 小时 周期的信号/),
+    ).toBeInTheDocument()
+  })
+
+  it('hides the signals when turned off, keeps what was read, and remembers the choice for the session', async () => {
+    const calls = serveMarket()
+    const { unmount } = await renderMarket('/market?interval=1m')
+    const toggle = await within(chartPanel()).findByRole('switch', { name: '信号 (2)' })
+    await within(chartPanel()).findByText('最近信号：卖出')
+
+    await userEvent.click(toggle)
+    expect(toggle).not.toBeChecked()
+    expect(within(chartPanel()).queryByText('最近信号：卖出')).not.toBeInTheDocument()
+    expect(within(chartPanel()).getByRole('figure')).not.toHaveTextContent('模型信号')
+    expect(calls.signals).toHaveLength(1)
+
+    unmount()
+    await renderMarket('/market?interval=1m')
+    expect(await within(chartPanel()).findByRole('switch', { name: /^信号/ })).not.toBeChecked()
+    await userEvent.click(within(chartPanel()).getByRole('switch', { name: /^信号/ }))
+    expect(await within(chartPanel()).findByText('最近信号：卖出')).toBeInTheDocument()
+  })
+
+  it('asks for the pivot levels over hours that match the interval, and says what they are', async () => {
+    const calls = serveMarket()
+    await renderMarket('/market?interval=1m')
+    expect(
+      await within(chartPanel()).findByText(/经典 Pivot（PP、R1\/R2、S1\/S2），基于最近 2 小时/),
+    ).toBeInTheDocument()
+    expect(within(chartPanel()).getByRole('switch', { name: '支撑/压力' })).toBeEnabled()
+
+    await userEvent.click(screen.getByRole('radio', { name: '1 小时' }))
+    await waitFor(() => {
+      expect(calls.levels).toEqual(['BTC-USDT 2', 'BTC-USDT 120'])
+    })
+  })
+
+  it('cannot turn on levels it has none of, and keeps the chart when signals and levels fail', async () => {
+    serveMarket({
+      levels: () => HttpResponse.json({ code: 200, message: 'Success', data: { symbol: 'BTC-USDT', pivotPoint: 0 } }),
+      signals: failing,
+    })
+    await renderMarket('/market?interval=1m')
+    await waitFor(() => {
+      expect(within(chartPanel()).getByRole('switch', { name: '支撑/压力' })).toBeDisabled()
+    })
+    expect(await within(chartPanel()).findByText('模型信号读取失败，稍后会自动重试。')).toBeInTheDocument()
+    expect(within(chartPanel()).getByRole('switch', { name: '信号 (0)' })).toBeInTheDocument()
+    expect(await within(chartPanel()).findByRole('figure', { name: 'BTC 1 分钟 K 线' })).toBeInTheDocument()
+  })
+})
+
+describe('market · a moment in the past [B-M7-08]', () => {
+  const inSample = Date.parse('2026-10-18T02:03:20Z')
+
+  it('reads the window around the moment, finds the candle that holds it, and leaves the overlays off', async () => {
+    const calls = serveMarket()
+    await renderMarket(`/market?symbol=BTC-USDT&interval=1m&at=${String(inSample)}`)
+
+    await waitFor(() => {
+      expect(momentStatus()).toHaveTextContent(/^历史窗口 · 已定位/)
+    })
+    expect(calls.window).toEqual(['BTC-USDT 1m 2026-10-18T01:13:00.000Z 2026-10-18T02:53:00.000Z 101'])
+    expect(calls.kline).toEqual([])
+    expect(calls.signals).toEqual([])
+    expect(calls.levels).toEqual([])
+    expect(within(chartPanel()).getByRole('switch', { name: /^信号/ })).toBeDisabled()
+    expect(within(chartPanel()).getByRole('switch', { name: '支撑/压力' })).toBeDisabled()
+  })
+
+  it('asks for the UTC window of fifty candles either side, and says when no candle holds the moment', async () => {
+    const calls = serveMarket()
+    const at = Date.parse('2026-09-18T10:20:00Z')
+    await renderMarket(`/market?symbol=ETH-USDT&interval=1h&at=${String(at)}`)
+
+    await waitFor(() => {
+      expect(momentStatus()).toHaveTextContent(/无对应 K 线$/)
+    })
+    expect(calls.window).toEqual(['ETH-USDT 1h 2026-09-16T08:00:00.000Z 2026-09-20T12:00:00.000Z 101'])
+  })
+
+  it('says an empty window is empty, and a failed one failed, with a retry', async () => {
+    const calls = serveMarket({ window: ['market/kline.empty', failing, 'market/kline.btc'] })
+    const { unmount } = await renderMarket(`/market?interval=1m&at=${String(inSample)}`)
+    await waitFor(() => {
+      expect(momentStatus()).toHaveTextContent(/^历史窗口暂无数据/)
+    })
+    unmount()
+
+    await renderMarket(`/market?interval=1m&at=${String(inSample + 60_000)}`)
+    await waitFor(() => {
+      expect(momentStatus()).toHaveTextContent('历史窗口加载失败，请重试或返回最新行情')
+    })
+    await userEvent.click(within(chartPanel()).getByRole('button', { name: '重试' }))
+    await waitFor(() => {
+      expect(momentStatus()).toHaveTextContent(/^历史窗口 · 已定位/)
+    })
+    expect(calls.window).toHaveLength(3)
+  })
+
+  it('goes back to the live chart, dropping the moment and what pointed to it but keeping the pair', async () => {
+    const calls = serveMarket()
+    const { router } = await renderMarket(
+      `/market?symbol=ETH-USDT&interval=1m&at=${String(inSample)}&alertId=A-1&evidenceNodeId=N-1&evidenceNodeType=price`,
+    )
+    await waitFor(() => {
+      expect(momentStatus()).toBeInTheDocument()
+    })
+
+    await userEvent.click(within(chartPanel()).getByRole('button', { name: '返回最新行情' }))
+
+    expect(router.state.location.search).toEqual({ symbol: 'ETH-USDT', interval: '1m' })
+    await waitFor(() => {
+      expect(calls.kline).toEqual(['ETH-USDT 1m'])
+    })
+    expect(within(chartPanel()).queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it.each(['abc', '-1', '1.5', '0'])('opens the live chart for a moment it cannot read (%s)', async (at) => {
+    const calls = serveMarket()
+    await renderMarket(`/market?interval=1m&at=${at}`)
+    await waitFor(() => {
+      expect(calls.kline).toEqual(['BTC-USDT 1m'])
+    })
+    expect(calls.window).toEqual([])
   })
 })

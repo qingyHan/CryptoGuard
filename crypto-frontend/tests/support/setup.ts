@@ -7,8 +7,10 @@ import { server, unhandledRequests } from './msw/server'
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
 afterEach(() => {
   cleanup()
-  // Appearance is stored per browser and applied to <html>; each test starts from a fresh browser.
+  // Appearance is stored per browser and applied to <html>, chart overlays per tab; each test starts
+  // from a fresh browser.
   localStorage.clear()
+  sessionStorage.clear()
   document.documentElement.removeAttribute('data-theme')
   document.documentElement.removeAttribute('data-direction')
   document.documentElement.removeAttribute('data-density')

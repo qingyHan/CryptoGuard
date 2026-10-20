@@ -10,6 +10,8 @@ export const marketEndpoints = {
   fusedPrice: endpoint('GET', '/market/price', { auth: false }),
   /** Candles of fused prices for one symbol. */
   candles: endpoint('GET', '/market/kline', { auth: false }),
+  /** Candles of one pair between two moments (MarketDataController.getKlineData). */
+  candleWindow: endpoint('GET', '/market/kline/{symbol}', { auth: false }),
   /** Every tracked pair's latest price and 24-hour figures. */
   tickers: endpoint('GET', '/market/list', { auth: false }),
   /** The pairs the user follows, in their order, and the pairs they may pick from. */

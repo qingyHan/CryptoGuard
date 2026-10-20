@@ -7,6 +7,7 @@ import { Notice, PageHeader } from '@/shared/ui'
 import { PriceChart } from './PriceChart'
 import { QuoteHeader } from './QuoteHeader'
 import { SourceComparison } from './SourceComparison'
+import { momentOf } from './use-chart'
 import { useMarketLists, usePairReads } from './use-market'
 import { WatchList } from './WatchList'
 
@@ -18,8 +19,12 @@ export interface MarketPageProps {
   /** The pair asked for in the address, as written there; the first followed pair when absent or unreadable. */
   symbol: string | undefined
   interval: CandleInterval
+  /** A moment to open the chart at, as written in the address. */
+  at: number | string | undefined
   onSymbol: (symbol: string) => void
   onInterval: (interval: CandleInterval) => void
+  /** Leaves the moment for the live chart. */
+  onLatest: () => void
 }
 
 /**
@@ -27,14 +32,22 @@ export interface MarketPageProps {
  * sources disagree. Choosing a pair in the list changes everything on the page; there is no second
  * pair selector. Each part is read on its own and keeps what it had when a refresh fails.
  */
-export function MarketPage({ platform, symbol, interval, onSymbol, onInterval }: MarketPageProps): React.JSX.Element {
+export function MarketPage({
+  platform,
+  symbol,
+  interval,
+  at,
+  onSymbol,
+  onInterval,
+  onLatest,
+}: MarketPageProps): React.JSX.Element {
   const lists = useMarketLists(platform)
   const tracked = lists.tickers.data?.map((ticker) => ticker.symbol) ?? []
   // Without a watchlist, every tracked pair is listed, so the page still has something to choose from.
   const symbols = lists.watchlist.data?.selected ?? tracked
   const asked = symbol === undefined ? undefined : normalizeSymbol(symbol)
   const current = asked ?? symbols[0] ?? FALLBACK_SYMBOL
-  const reads = usePairReads(platform, current, interval, lists.live)
+  const reads = usePairReads(platform, current, lists.live)
   const quote = reads.quote.quote?.symbol === current ? reads.quote.quote : undefined
   const ticker = lists.tickers.data?.find((each) => each.symbol === current)
   const comparison = quote === undefined ? undefined : comparisonOf(quote, quote.detail)
@@ -65,10 +78,12 @@ export function MarketPage({ platform, symbol, interval, onSymbol, onInterval }:
             comparison={comparison}
           />
           <PriceChart
+            platform={platform}
             symbol={current}
             interval={interval}
+            at={momentOf(at)}
             onInterval={onInterval}
-            candles={reads.candles}
+            onLatest={onLatest}
             quote={quote}
           />
           <SourceComparison

@@ -12,13 +12,24 @@ const recorded = vi.hoisted(() => {
     data: unknown[]
     updates: unknown[]
     options: SeriesOptions[]
+    markers: unknown[][]
+    lines: { options: unknown; removed: boolean }[]
   }
   const charts: { options: unknown[]; removed: boolean; series: SeriesRecord[] }[] = []
   /** A series definition: adding it to the latest chart records a new series there. */
   const series = (kind: string) => () => {
-    const entry: SeriesRecord = { kind, data: [], updates: [], options: [] }
+    const entry: SeriesRecord = { kind, data: [], updates: [], options: [], markers: [], lines: [] }
     charts.at(-1)?.series.push(entry)
     return {
+      record: entry,
+      createPriceLine: (options: unknown) => {
+        const line = { options, removed: false }
+        entry.lines.push(line)
+        return line
+      },
+      removePriceLine: (line: { removed: boolean }) => {
+        line.removed = true
+      },
       setData: (data: unknown[]) => {
         entry.data = data
       },
@@ -45,6 +56,15 @@ vi.mock('lightweight-charts', () => {
     AreaSeries: 'Area',
     CandlestickSeries: 'Candlestick',
     HistogramSeries: 'Histogram',
+    LineStyle: { Dashed: 2 },
+    createSeriesMarkers: (series: { record: { markers: unknown[][] } }, markers: unknown[]) => {
+      series.record.markers.push(markers)
+      return {
+        setMarkers: (next: unknown[]) => {
+          series.record.markers.push(next)
+        },
+      }
+    },
     ColorType: { Solid: 'solid' },
     CrosshairMode: { Magnet: 1 },
     createChart: (_container: HTMLElement, options: unknown) => {
@@ -206,10 +226,59 @@ describe('chart model', () => {
     style.removeProperty('--cg-down')
   })
 
+  it('creates the chart without the attribution link, which must not sit in a hidden container', () => {
+    createChartModel(document.createElement('div'), 'ink-1', options)
+    expect(recorded.charts[0]?.options[0]).toMatchObject({ layout: { attributionLogo: false } })
+  })
+
   it('lets the reader drag and zoom only when asked to', () => {
     const model = createChartModel(document.createElement('div'), 'ink-1', options)
     expect(recorded.charts[0]?.options.at(-1)).toMatchObject({ handleScale: false, handleScroll: false })
     model.setOptions({ ...options, interactive: true })
     expect(recorded.charts[0]?.options.at(-1)).toMatchObject({ handleScale: true, handleScroll: true })
+  })
+
+  it('marks candles and draws price lines in the token colours, redrawing them only when they change', () => {
+    const style = document.documentElement.style
+    style.setProperty('--cg-up', '#11aa44')
+    style.setProperty('--cg-down', '#dd3344')
+    style.setProperty('--cg-brand', '#3366ff')
+    const model = createChartModel(document.createElement('div'), 'ink-1', options)
+    const candles = [0, 1, 2].map((index) => ({ at: minute(index), open: 10, high: 12, low: 9, close: 11 }))
+    const spec = {
+      id: 'candles',
+      kind: 'candles' as const,
+      points: candles,
+      markers: [
+        { at: minute(2), position: 'above' as const, shape: 'arrow-down' as const, tone: 'down' as const, text: '卖' },
+        { at: minute(0), position: 'below' as const, shape: 'arrow-up' as const, tone: 'up' as const },
+      ],
+      lines: [{ price: 11.5, tone: 'brand' as const, title: 'PP', width: 2 as const }],
+    }
+    model.setSeries([spec])
+    const series = recorded.charts[0]?.series[0]
+    expect(series?.markers).toEqual([
+      [
+        { time: minute(0) / 1000, position: 'belowBar', shape: 'arrowUp', color: '#11aa44', text: '' },
+        { time: minute(2) / 1000, position: 'aboveBar', shape: 'arrowDown', color: '#dd3344', text: '卖' },
+      ],
+    ])
+    expect(series?.lines.map((line) => line.options)).toEqual([
+      { price: 11.5, color: '#3366ff', lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: 'PP' },
+    ])
+
+    model.setSeries([{ ...spec, points: candles }])
+    expect(series?.markers).toHaveLength(1)
+    expect(series?.lines).toHaveLength(1)
+
+    model.setSeries([{ ...spec, markers: [], lines: [] }])
+    expect(series?.markers.at(-1)).toEqual([])
+    expect(series?.lines[0]?.removed).toBe(true)
+
+    style.setProperty('--cg-brand', '#aa22ff')
+    model.setSeries([spec])
+    model.applyTheme()
+    expect(series?.lines.at(-1)?.options).toMatchObject({ color: '#aa22ff' })
+    for (const name of ['--cg-up', '--cg-down', '--cg-brand']) style.removeProperty(name)
   })
 })

@@ -1,10 +1,10 @@
-import { queryOptions } from '@tanstack/react-query'
+import { queryOptions, skipToken } from '@tanstack/react-query'
 
 import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
-import type { CandleInterval } from '../model/candle'
-import { fetchCandles, fetchFusedQuote, fetchTickers, fetchWatchlist } from './market-api'
+import type { CandleInterval, FocusWindow } from '../model/candle'
+import { fetchCandleWindow, fetchCandles, fetchFusedQuote, fetchTickers, fetchWatchlist } from './market-api'
 import {
   CANDLES_REFRESH_MS,
   FUSED_PRICE_REFRESH_FALLBACK_MS,
@@ -17,6 +17,8 @@ const marketKeys = {
   fusedPrice: (symbol: string) => [...marketKeys.all, 'fused-price', symbol] as const,
   candles: (symbol: string, limit: number, interval: CandleInterval) =>
     [...marketKeys.all, 'candles', symbol, interval, limit] as const,
+  candleWindow: (symbol: string, interval: CandleInterval, at: number) =>
+    [...marketKeys.all, 'candle-window', symbol, interval, at] as const,
   tickers: () => [...marketKeys.all, 'tickers'] as const,
   watchlist: () => [...marketKeys.all, 'watchlist'] as const,
 }
@@ -43,6 +45,26 @@ const candlesQuery = (platform: Platform, symbol: string, limit: number, interva
     retry: false,
   })
 
+/**
+ * The candles around a moment in the past; they do not change, so they are read once. Without a window
+ * nothing is read, so the page can ask for live or past candles from one place.
+ */
+const candleWindowQuery = (
+  platform: Platform,
+  symbol: string,
+  interval: CandleInterval,
+  window: FocusWindow | undefined,
+) =>
+  queryOptions({
+    queryKey: marketKeys.candleWindow(symbol, interval, window?.at ?? 0),
+    queryFn:
+      window === undefined
+        ? skipToken
+        : ({ signal }) => fetchCandleWindow(clientOf(platform.transport), symbol, interval, window, signal),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  })
+
 /** Every tracked pair's 24-hour market; pushes keep the prices current in between while `live`. */
 const tickersQuery = (platform: Platform, live: boolean) =>
   queryOptions({
@@ -64,6 +86,7 @@ const watchlistQuery = (platform: Platform) =>
 export const marketQueries = {
   fusedPrice: fusedPriceQuery,
   candles: candlesQuery,
+  candleWindow: candleWindowQuery,
   tickers: tickersQuery,
   watchlist: watchlistQuery,
 }

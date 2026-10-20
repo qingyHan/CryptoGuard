@@ -27,6 +27,23 @@ test.describe('market', () => {
     await expect.poll(() => calls.lists, { timeout: 12_000 }).toBeGreaterThan(before)
   })
 
+  test('opens at a moment someone pointed to, then goes back to the live chart [B-M7-08]', async ({ page }) => {
+    await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+    await serveWorkspaceShell(page)
+    await serveMarket(page)
+    const at = Date.parse('2026-10-18T02:03:20Z')
+    await page.goto(`/market?symbol=BTC-USDT&interval=1m&at=${String(at)}&alertId=A-1`)
+
+    const chart = page.getByRole('region', { name: 'K 线' })
+    await expect(chart.getByRole('status')).toHaveText(/^历史窗口 · 已定位/)
+    await expect(chart.getByRole('switch', { name: /^信号/ })).toBeDisabled()
+
+    await chart.getByRole('button', { name: '返回最新行情' }).click()
+    await expect(page).toHaveURL(/\/market\?symbol=BTC-USDT&interval=1m$/)
+    await expect(chart.getByRole('status')).toHaveCount(0)
+    await expect(chart.getByRole('switch', { name: '信号 (2)' })).toBeChecked()
+  })
+
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
       await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))

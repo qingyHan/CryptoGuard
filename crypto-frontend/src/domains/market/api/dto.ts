@@ -35,7 +35,10 @@ export function fusedSnapshotOf(data: unknown): FusedSnapshot {
   }
 }
 
-/** The rows of a candle response (MarketRealtimeController.getKline): `data.data`, a list. */
+/**
+ * The rows of a candle response: `data.data`, a list. Both candle endpoints answer this way
+ * (MarketRealtimeController.getKline, MarketDataController.getKlineData).
+ */
 export function candleRowsOf(data: unknown): unknown[] {
   if (typeof data !== 'object' || data === null || !('data' in data) || !Array.isArray(data.data)) {
     throw new TypeError('The candle response has no list of candles.')

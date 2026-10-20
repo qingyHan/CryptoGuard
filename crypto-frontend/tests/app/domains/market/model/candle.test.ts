@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { candlesFrom } from '@/domains/market/model/candle'
+import { candleContaining, candlesFrom, focusWindowOf } from '@/domains/market/model/candle'
 
 const row = (minute: number, overrides: Record<string, unknown> = {}) => ({
   openTime: `2026-10-18T02:${String(minute).padStart(2, '0')}:00Z`,
@@ -60,5 +60,30 @@ describe('candlesFrom', () => {
     ])
     expect(candles.map((candle) => new Date(candle.openTime).getUTCMinutes())).toEqual([1, 7])
     expect(candles[1]?.trades).toBeUndefined()
+  })
+})
+
+describe('a window around a moment [B-M7-08]', () => {
+  it('centres on the candle that holds the moment, with fifty either side, as UTC instants', () => {
+    const at = Date.parse('2026-09-18T10:20:00Z')
+    const window = focusWindowOf(at, '1h')
+    expect(window).toEqual({
+      at,
+      center: Date.parse('2026-09-18T10:00:00Z'),
+      start: Date.parse('2026-09-16T08:00:00Z'),
+      end: Date.parse('2026-09-20T12:00:00Z'),
+      limit: 101,
+    })
+  })
+
+  it.each([0, -1, Number.POSITIVE_INFINITY, Number.NaN, 1.5])('has no window for %s', (at) => {
+    expect(focusWindowOf(at, '1h')).toBeUndefined()
+  })
+
+  it('finds the candle that holds a moment, not the nearest one', () => {
+    const candles = candlesFrom([row(1), row(2), row(3)])
+    const late = Date.parse('2026-10-18T02:01:50Z')
+    expect(candleContaining(candles, late, '1m')?.openTime).toBe(Date.parse('2026-10-18T02:01:00Z'))
+    expect(candleContaining(candles, Date.parse('2026-10-18T02:04:00Z'), '1m')).toBeUndefined()
   })
 })

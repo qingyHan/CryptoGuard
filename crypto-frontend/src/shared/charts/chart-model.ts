@@ -8,12 +8,16 @@ import {
   CandlestickSeries,
   ColorType,
   createChart,
+  createSeriesMarkers,
   CrosshairMode,
   HistogramSeries,
   LineSeries,
+  LineStyle,
   type AutoscaleInfo,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type SeriesType,
   type Time,
   type UTCTimestamp,
@@ -41,9 +45,35 @@ interface VolumePoint extends ValuePoint {
   rising: boolean
 }
 
+/** A mark on one candle: a signal, or the moment a reader was sent to look at. */
+export interface ChartMarker {
+  /** The candle's open time (epoch ms). */
+  at: number
+  position: 'above' | 'below' | 'on'
+  shape: 'arrow-up' | 'arrow-down' | 'circle'
+  tone: ChartTone
+  /** A short label drawn next to the mark. */
+  text?: string
+}
+
+/** A horizontal price line across the chart, labelled on the price axis. */
+export interface ChartPriceLine {
+  price: number
+  tone: ChartTone
+  title: string
+  /** Wider for the levels that matter more. */
+  width: 1 | 2
+}
+
 export type ChartSeries =
   | { id: string; kind: 'line' | 'area'; tone: ChartTone; points: readonly ValuePoint[] }
-  | { id: string; kind: 'candles'; points: readonly CandlePoint[] }
+  | {
+      id: string
+      kind: 'candles'
+      points: readonly CandlePoint[]
+      markers?: readonly ChartMarker[]
+      lines?: readonly ChartPriceLine[]
+    }
   /** Bars along the bottom fifth of the chart, on a scale of their own. */
   | { id: string; kind: 'volume'; points: readonly VolumePoint[] }
 
@@ -119,9 +149,17 @@ const FULL = new Intl.DateTimeFormat('zh-CN', {
   hour12: false,
 })
 
+const POSITION = { above: 'aboveBar', below: 'belowBar', on: 'inBar' } as const
+const SHAPE = { 'arrow-up': 'arrowUp', 'arrow-down': 'arrowDown', circle: 'circle' } as const
+
 interface Entry {
   kind: ChartSeries['kind']
   api: ISeriesApi<SeriesType>
+  /** The markers plugin, created the first time the series has markers. */
+  markers: ISeriesMarkersPluginApi<Time> | undefined
+  priceLines: IPriceLine[]
+  /** The markers and lines last drawn, to leave them alone when they did not change. */
+  decorations: string
   /** The first and last time and the length last given, to tell an extension from a new series. */
   first: number | undefined
   last: number | undefined
@@ -141,6 +179,9 @@ export function createChartModel(container: HTMLElement, surface: string, initia
   let options = initial
   const chart: IChartApi = createChart(container, {
     autoSize: true,
+    // Off from the start: the logo is a link, and the chart sits in a container hidden from assistive
+    // technology, where a focusable element must never appear even for a moment.
+    layout: { attributionLogo: false },
     handleScale: false,
     handleScroll: false,
     crosshair: { mode: CrosshairMode.Magnet },
@@ -260,6 +301,38 @@ export function createChartModel(container: HTMLElement, surface: string, initia
     entry.length = points.length
   }
 
+  /** Draws a candle series' markers and price lines in the current colours, when they changed or `force`. */
+  const decorate = (spec: ChartSeries, entry: Entry, force: boolean): void => {
+    if (spec.kind !== 'candles') return
+    const markers = spec.markers ?? []
+    const lines = spec.lines ?? []
+    const key = JSON.stringify([markers, lines])
+    if (!force && key === entry.decorations) return
+    entry.decorations = key
+    const drawn = markers
+      .toSorted((a, b) => a.at - b.at)
+      .map((marker) => ({
+        time: secondsOf(marker.at),
+        position: POSITION[marker.position],
+        shape: SHAPE[marker.shape],
+        color: palette.tones[marker.tone],
+        text: marker.text ?? '',
+      }))
+    if (entry.markers === undefined) entry.markers = createSeriesMarkers(entry.api, drawn)
+    else entry.markers.setMarkers(drawn)
+    for (const line of entry.priceLines) entry.api.removePriceLine(line)
+    entry.priceLines = lines.map((line) =>
+      entry.api.createPriceLine({
+        price: line.price,
+        color: palette.tones[line.tone],
+        lineWidth: line.width,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: line.title,
+      }),
+    )
+  }
+
   styleChart()
 
   return {
@@ -276,11 +349,21 @@ export function createChartModel(container: HTMLElement, surface: string, initia
         let entry = entries.get(spec.id)
         if (entry?.kind !== spec.kind) {
           if (entry !== undefined) chart.removeSeries(entry.api)
-          entry = { kind: spec.kind, api: create(spec), first: undefined, last: undefined, length: 0 }
+          entry = {
+            kind: spec.kind,
+            api: create(spec),
+            markers: undefined,
+            priceLines: [],
+            decorations: '',
+            first: undefined,
+            last: undefined,
+            length: 0,
+          }
           entries.set(spec.id, entry)
           styleSeries(spec, entry.api)
         }
         write(spec, entry)
+        decorate(spec, entry, false)
       }
     },
     setOptions(next) {
@@ -303,6 +386,7 @@ export function createChartModel(container: HTMLElement, surface: string, initia
           entry.length = 0
           write(spec, entry)
         }
+        decorate(spec, entry, true)
       }
     },
     dispose() {

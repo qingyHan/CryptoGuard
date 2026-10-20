@@ -1,2 +1,2 @@
 export { TimeSeriesChart } from './TimeSeriesChart'
-export { type ChartSeries, type ChartTone } from './chart-model'
+export { type ChartMarker, type ChartPriceLine, type ChartSeries, type ChartTone } from './chart-model'

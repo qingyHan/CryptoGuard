@@ -54,6 +54,20 @@ const btcSnapshot = {
   missingSources: ['bybit'],
 }
 
+const ANALYSIS_CAPTURE =
+  'crypto-api-service AnalysisAdvancedController / AnalysisController (capture 2026-10-20, values set for tests)'
+
+/** A model signal row as the backend lists it (ClickHouse model_signals). */
+const signalRow = (ts: string, signal: string, score: number) => ({
+  std_symbol: 'BTC-USDT',
+  timeframe: '1m',
+  ts,
+  model_name: 'rule-baseline',
+  signal,
+  score,
+  gate_status: 'BASELINE_LOCKED',
+})
+
 const MARKET_LIST =
   'crypto-api-service MarketRealtimeController.getMarketList (capture 2026-10-20, values set for tests)'
 const USER_SYMBOLS = 'crypto-api-service UserSymbolController.getSymbols (capture 2026-10-20)'
@@ -380,6 +394,60 @@ const SAMPLES = {
       code: 200,
       message: 'Success',
       data: { symbol: 'SOL-USDT', interval: '1m', source: 'fused', count: 0, data: [] },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'analysis/signals.1m': {
+    source: ANALYSIS_CAPTURE,
+    status: 200,
+    headers: traced('trace-signals'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        symbol: 'BTC-USDT',
+        timeframe: '1m',
+        requestedModel: '',
+        effectiveModel: 'rule-baseline',
+        items: [
+          signalRow('2026-10-18T02:03:30', 'SELL', 0.71),
+          signalRow('2026-10-18T02:00:10', 'BUY', 0.64),
+          signalRow('2026-10-18T01:58:00', 'HOLD', 0.49),
+          signalRow('2026-10-18T00:30:00', 'BUY', 0.6),
+        ],
+      },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'analysis/signals.none': {
+    source: ANALYSIS_CAPTURE,
+    status: 200,
+    headers: traced('trace-signals-none'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: { symbol: 'BTC-USDT', timeframe: '1h', effectiveModel: 'rule-baseline', items: [] },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'analysis/levels.ok': {
+    source: ANALYSIS_CAPTURE,
+    status: 200,
+    headers: traced('trace-levels'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        symbol: 'BTC-USDT',
+        pivotPoint: 67400,
+        resistance: 67500,
+        resistance2: 67600,
+        support: 67300,
+        support2: 67200,
+        currentPrice: 67412.5,
+        distanceToResistance: 0.13,
+        distanceToSupport: 0.17,
+      },
       timestamp: '2026-10-18T02:05:00Z',
     },
   },

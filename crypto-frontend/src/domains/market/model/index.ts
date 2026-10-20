@@ -1,4 +1,11 @@
-export { type Candle, type CandleInterval } from './candle'
+export {
+  candleContaining,
+  focusWindowOf,
+  INTERVAL_MS,
+  type Candle,
+  type CandleInterval,
+  type FocusWindow,
+} from './candle'
 export { comparisonOf, type SourceComparison, type SourceComparisonRow } from './comparison'
 export { decimalOf, fusedQuoteFrom, isNewer, type FusedQuote } from './quote'
 export { type QuoteOrigin, type RollingTrust } from './snapshot-detail'

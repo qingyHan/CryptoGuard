@@ -1,6 +1,6 @@
 import type { HttpClient } from '@/shared/lib/http'
 
-import { candlesFrom, type Candle, type CandleInterval } from '../model/candle'
+import { candlesFrom, type Candle, type CandleInterval, type FocusWindow } from '../model/candle'
 import { detailOf } from '../model/comparison'
 import { fusedQuoteFrom, type FusedQuote } from '../model/quote'
 import { tickersFrom, type Ticker } from '../model/ticker'
@@ -45,4 +45,25 @@ export function fetchTickers(http: HttpClient, signal: AbortSignal): Promise<Tic
 /** The pairs the signed-in user follows. */
 export function fetchWatchlist(http: HttpClient, signal: AbortSignal): Promise<Watchlist> {
   return http.send(marketEndpoints.watchlist, { signal, parse: (data) => watchlistFrom(watchlistOf(data)) })
+}
+
+/** The candles of `symbol` in a window around a moment, oldest first. */
+export function fetchCandleWindow(
+  http: HttpClient,
+  symbol: string,
+  interval: CandleInterval,
+  window: FocusWindow,
+  signal: AbortSignal,
+): Promise<Candle[]> {
+  return http.send(marketEndpoints.candleWindow, {
+    params: { symbol },
+    query: {
+      interval,
+      startTime: new Date(window.start).toISOString(),
+      endTime: new Date(window.end).toISOString(),
+      limit: String(window.limit),
+    },
+    signal,
+    parse: (data) => candlesFrom(candleRowsOf(data)),
+  })
 }
