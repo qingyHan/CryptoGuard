@@ -1,4 +1,5 @@
 import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
+import { useState } from 'react'
 
 import { comparisonOf, normalizeSymbol, type CandleInterval } from '@/domains/market'
 import type { Platform } from '@/shared/lib/platform'
@@ -11,6 +12,7 @@ import { SourceComparison } from './SourceComparison'
 import { momentOf } from './use-chart'
 import { useMarketLists, usePairReads } from './use-market'
 import { WatchList } from './WatchList'
+import { WatchlistDialog } from './WatchlistDialog'
 
 /** The pair a page without one opens on, when the user follows nothing the backend tracks. */
 const FALLBACK_SYMBOL = 'BTC-USDT'
@@ -43,6 +45,9 @@ export function MarketPage({
   onLatest,
 }: MarketPageProps): React.JSX.Element {
   const lists = useMarketLists(platform)
+  const [editing, setEditing] = useState(false)
+  // Each opening of the editor starts from what is saved.
+  const [opening, setOpening] = useState(0)
   const tracked = lists.tickers.data?.map((ticker) => ticker.symbol) ?? []
   // Without a watchlist, every tracked pair is listed, so the page still has something to choose from.
   const symbols = lists.watchlist.data?.selected ?? tracked
@@ -62,6 +67,22 @@ export function MarketPage({
           {tracked.length > 0 ? '下面列出后端正在采集的全部交易对。' : ''}
         </Notice>
       )}
+      {lists.watchlist.data !== undefined && (
+        <WatchlistDialog
+          key={opening}
+          platform={platform}
+          open={editing}
+          watchlist={lists.watchlist.data}
+          onClose={() => {
+            setEditing(false)
+          }}
+          onSaved={(saved) => {
+            // A pair no longer followed stops being the page's pair.
+            const [first] = saved
+            if (!saved.includes(current) && first !== undefined) onSymbol(first)
+          }}
+        />
+      )}
       <div className="grid items-start gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <WatchList
           symbols={symbols}
@@ -69,6 +90,14 @@ export function MarketPage({
           current={current}
           listFailed={lists.tickers.failed}
           onSelect={onSymbol}
+          onEdit={
+            lists.watchlist.data === undefined
+              ? undefined
+              : () => {
+                  setOpening((count) => count + 1)
+                  setEditing(true)
+                }
+          }
         />
         <div className="flex min-w-0 flex-col gap-6">
           <QuoteHeader

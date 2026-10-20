@@ -79,13 +79,25 @@ export async function serveDashboard(
  * Answers the market page's own reads: the list, the watchlist, the candles of any pair (live or around
  * a moment), the model's signals, the pivot levels and the funding facts.
  */
-export async function serveMarket(target: Pick<Page, 'route'>): Promise<{ lists: number }> {
-  const calls = { lists: 0 }
+export async function serveMarket(target: Pick<Page, 'route'>): Promise<{ lists: number; saves: unknown[] }> {
+  const calls = { lists: 0, saves: [] as unknown[] }
   await target.route('**/api/market/list', async (route) => {
     calls.lists += 1
     await fulfillWith(route, 'market/list.ok')
   })
-  await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
+  await target.route('**/api/user/symbols', async (route) => {
+    if (route.request().method() !== 'PUT') {
+      await fulfillWith(route, 'user/symbols.ok')
+      return
+    }
+    const body: unknown = route.request().postDataJSON()
+    calls.saves.push(body)
+    const symbols = typeof body === 'object' && body !== null && 'symbols' in body ? body.symbols : []
+    await route.fulfill({ json: { code: 200, message: 'Success', data: { selectedSymbols: symbols } } })
+  })
+  await target.route('**/api/user/preferences/symbols/quote-currencies', (route) =>
+    fulfillWith(route, 'user/quote-currencies.ok'),
+  )
   await target.route('**/api/market/kline?*', (route) => fulfillWith(route, 'market/kline.btc'))
   await target.route('**/api/market/kline/*', (route) => fulfillWith(route, 'market/kline.btc'))
   await target.route('**/api/analysis/model/signals?*', (route) => fulfillWith(route, 'analysis/signals.1m'))

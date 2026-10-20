@@ -1,16 +1,19 @@
-import { queryOptions, skipToken } from '@tanstack/react-query'
+import { mutationOptions, queryOptions, skipToken } from '@tanstack/react-query'
 
 import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
 import type { CandleInterval, FocusWindow } from '../model/candle'
 import {
+  addCustomPair,
   fetchCandleWindow,
   fetchCandles,
   fetchFunding,
   fetchFusedQuote,
+  fetchQuoteCurrencies,
   fetchTickers,
   fetchWatchlist,
+  saveWatchlist,
 } from './market-api'
 import {
   CANDLES_REFRESH_MS,
@@ -30,6 +33,7 @@ const marketKeys = {
   funding: (symbol: string) => [...marketKeys.all, 'funding', symbol] as const,
   tickers: () => [...marketKeys.all, 'tickers'] as const,
   watchlist: () => [...marketKeys.all, 'watchlist'] as const,
+  quoteCurrencies: () => [...marketKeys.all, 'quote-currencies'] as const,
 }
 
 /**
@@ -101,6 +105,32 @@ const watchlistQuery = (platform: Platform) =>
     retry: false,
   })
 
+/** The quote currencies a typed pair may be quoted in; they change rarely, so they are read once. */
+const quoteCurrenciesQuery = (platform: Platform) =>
+  queryOptions({
+    queryKey: marketKeys.quoteCurrencies(),
+    queryFn: ({ signal }) => fetchQuoteCurrencies(clientOf(platform.transport), signal),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  })
+
+/** Replaces the followed pairs; the caller puts the answer in the watchlist it shows. */
+const saveWatchlistMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationKey: [...marketKeys.watchlist(), 'save'],
+    mutationFn: (symbols: readonly string[]) => saveWatchlist(clientOf(platform.transport), symbols),
+  })
+
+/** Checks and follows a typed pair. The backend keeps it followed until a save says otherwise. */
+const addCustomPairMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationKey: [...marketKeys.watchlist(), 'add-custom'],
+    mutationFn: ({ symbol, quote }: { symbol: string; quote: string | undefined }) =>
+      addCustomPair(clientOf(platform.transport), symbol, quote),
+  })
+
+export const marketMutations = { saveWatchlist: saveWatchlistMutation, addCustomPair: addCustomPairMutation }
+
 export const marketQueries = {
   fusedPrice: fusedPriceQuery,
   candles: candlesQuery,
@@ -108,4 +138,5 @@ export const marketQueries = {
   funding: fundingQuery,
   tickers: tickersQuery,
   watchlist: watchlistQuery,
+  quoteCurrencies: quoteCurrenciesQuery,
 }

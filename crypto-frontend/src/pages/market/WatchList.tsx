@@ -1,5 +1,6 @@
 import { COINS, movesOf, partsOf, usePushedQuote, withPush, type Ticker } from '@/domains/market'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
+import { Button } from '@/shared/ui'
 
 import { changeTone, digitsFor } from './figures'
 
@@ -76,13 +77,22 @@ export interface WatchListProps {
   /** The list could not be read this time; prices shown are from an earlier read or pushes. */
   listFailed: boolean
   onSelect: (symbol: string) => void
+  /** Opens the watchlist editor; absent when the watchlist could not be read. */
+  onEdit?: (() => void) | undefined
 }
 
 /**
  * The followed pairs, in the user's order. Choosing one makes it the page's pair. On a narrow screen the
  * list runs across the top of the page instead of down its side.
  */
-export function WatchList({ symbols, tickers, current, listFailed, onSelect }: WatchListProps): React.JSX.Element {
+export function WatchList({
+  symbols,
+  tickers,
+  current,
+  listFailed,
+  onSelect,
+  onEdit,
+}: WatchListProps): React.JSX.Element {
   const bySymbol = new Map((tickers ?? []).map((ticker) => [ticker.symbol, ticker]))
   const followed = symbols.flatMap((symbol) => {
     const ticker = bySymbol.get(symbol)
@@ -102,6 +112,11 @@ export function WatchList({ symbols, tickers, current, listFailed, onSelect }: W
           上涨 <span className="text-up-fg">{up}</span> · 下跌 <span className="text-down-fg">{down}</span>
         </p>
       </div>
+      {onEdit !== undefined && (
+        <Button variant="ghost" size="sm" className="self-start" onClick={onEdit}>
+          管理自选
+        </Button>
+      )}
       <ul className="flex gap-1 overflow-x-auto max-lg:pb-1 lg:flex-col [&>li]:max-lg:min-w-52">
         {symbols.map((symbol) => (
           <Row

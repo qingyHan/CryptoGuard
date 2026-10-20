@@ -70,3 +70,32 @@ export function watchlistOf(data: unknown): {
   const maxSelectable = 'maxSelectable' in data ? data.maxSelectable : undefined
   return { selected: data.selectedSymbols, available, maxSelectable }
 }
+
+/** The followed pairs a save or a custom add answers with. */
+export function selectedSymbolsOf(data: unknown): unknown[] {
+  if (
+    typeof data !== 'object' ||
+    data === null ||
+    !('selectedSymbols' in data) ||
+    !Array.isArray(data.selectedSymbols)
+  ) {
+    throw new TypeError('The answer has no list of followed pairs.')
+  }
+  return data.selectedSymbols
+}
+
+/** The pair a custom add settled on, as the backend normalized it. */
+export function addedSymbolOf(data: unknown): unknown {
+  return typeof data === 'object' && data !== null && 'addedSymbol' in data ? data.addedSymbol : undefined
+}
+
+/** The quote currencies, each `{ quoteCurrency }`; any entry without one makes the list unusable. */
+export function quoteCurrenciesOf(data: unknown): string[] {
+  if (!Array.isArray(data)) throw new TypeError('The quote currencies are not a list.')
+  return data.map((entry: unknown) => {
+    const value =
+      typeof entry === 'object' && entry !== null && 'quoteCurrency' in entry ? entry.quoteCurrency : undefined
+    if (typeof value !== 'string' || value.trim() === '') throw new TypeError('A quote currency has no name.')
+    return value.trim().toUpperCase()
+  })
+}

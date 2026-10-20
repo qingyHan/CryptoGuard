@@ -5,8 +5,17 @@ import { detailOf } from '../model/comparison'
 import { fundingHistoryFrom, type FundingHistory } from '../model/funding'
 import { fusedQuoteFrom, type FusedQuote } from '../model/quote'
 import { tickersFrom, type Ticker } from '../model/ticker'
+import { normalizeSymbol } from '../model/symbol'
 import { watchlistFrom, type Watchlist } from '../model/watchlist'
-import { candleRowsOf, fusedSnapshotOf, tickerRowsOf, watchlistOf } from './dto'
+import {
+  addedSymbolOf,
+  candleRowsOf,
+  fusedSnapshotOf,
+  quoteCurrenciesOf,
+  selectedSymbolsOf,
+  tickerRowsOf,
+  watchlistOf,
+} from './dto'
 import { marketEndpoints } from './endpoints'
 import { FUNDING_HOURS } from './refresh-policy'
 
@@ -78,4 +87,44 @@ export function fetchFunding(http: HttpClient, symbol: string, signal: AbortSign
     signal,
     parse: fundingHistoryFrom,
   })
+}
+
+/** Followed pairs as the backend lists them, normalized, each once. */
+const followedOf = (data: unknown): string[] => [
+  ...new Set(
+    selectedSymbolsOf(data).flatMap((value) => {
+      const symbol = typeof value === 'string' ? normalizeSymbol(value) : undefined
+      return symbol === undefined ? [] : [symbol]
+    }),
+  ),
+]
+
+/** Replaces the followed pairs with `symbols`, in that order; answers with what the backend now holds. */
+export function saveWatchlist(http: HttpClient, symbols: readonly string[]): Promise<string[]> {
+  return http.send(marketEndpoints.saveWatchlist, { body: { symbols }, parse: followedOf })
+}
+
+export interface CustomPair {
+  /** The pair as the backend settled on it. */
+  symbol: string
+  /** What the backend now holds as followed, the new pair included. */
+  followed: string[]
+}
+
+/** Checks and follows a pair someone typed, quoted in `quote` when they chose one. */
+export function addCustomPair(http: HttpClient, symbol: string, quote: string | undefined): Promise<CustomPair> {
+  return http.send(marketEndpoints.addCustomPair, {
+    body: quote === undefined ? { symbol } : { symbol, quoteCurrency: quote },
+    parse: (data) => {
+      const raw = addedSymbolOf(data)
+      const added = typeof raw === 'string' ? normalizeSymbol(raw) : undefined
+      if (added === undefined) throw new TypeError('The custom pair answer names no pair.')
+      return { symbol: added, followed: followedOf(data) }
+    },
+  })
+}
+
+/** The quote currencies a typed pair may be quoted in. */
+export function fetchQuoteCurrencies(http: HttpClient, signal: AbortSignal): Promise<string[]> {
+  return http.send(marketEndpoints.quoteCurrencies, { signal, parse: quoteCurrenciesOf })
 }

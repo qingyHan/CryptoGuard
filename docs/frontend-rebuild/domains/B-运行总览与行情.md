@@ -377,7 +377,7 @@
 - **B-M7-13** 统计条仅 3 项，不含总成交量；平盘/未知涨跌不计入上涨或下跌（`Market.test.js`、`MarketSectionComponents.test.js`）。 ✅ `tests/app/domains/market/model/workbench.test.ts`、`tests/app/pages/market/market-page.test.tsx`
 - **B-M7-14** 列表状态：过滤无结果=empty；失败刷新=degraded 且可重试保留数据，恢复后 success；401/403=permission-denied、data=null、不可重试；非法响应体=error（不当成成功空表）。 ✅ `tests/app/domains/market/model/workbench.test.ts`、`tests/app/pages/market/market-page.test.tsx`
 - **B-M7-15** 节奏：WS 在线时 10s 内不再请求，15s 时 `getMarketList` 共 2 次、订阅保持 2 个且不退订；WS 离线 3s 一次；`getMarketKline` 初始只调用一次（不随轮询）；静默刷新不拆订阅。 ✅ `tests/app/domains/market/model/workbench.test.ts`、`tests/app/pages/market/market-page.test.tsx`
-- **B-M7-16** 保存偏好：调用 `PUT ['ETH-USDT']`，退订 BTC，不新增订阅；被 401/403 拒绝时弹窗仍开、当前交易对不变、`saving` 复位、无成功提示、订阅不动。
+- **B-M7-16** 保存偏好：调用 `PUT ['ETH-USDT']`，退订 BTC，不新增订阅；被 401/403 拒绝时弹窗仍开、当前交易对不变、`saving` 复位、无成功提示、订阅不动。 ✅ `tests/app/pages/market/market-page.test.tsx`、`tests/e2e/market.spec.ts`
 - **B-M7-17** 代次门闩：旧请求在新请求开始后/卸载后均不再是 current（`useMarketWorkspace.test.js`）。 ✅ `tests/app/pages/market/market-page.test.tsx`
 - **B-M7-18** e2e（`tests/e2e/market-kline.spec.js`）：页面含"实时行情"；暗色主题下卡片/汇总/指标使用语义表面色而非白底；列表显示 BTC-USDT/ETH-USDT；点击交易对触发 K 线请求（200）；信号开关可用且默认勾选可取消；涨跌样式 `+1.50%`/up、`-0.80%`/down；WS 不可用时持续轮询列表；顶栏提供"更新行情"，页面无"暂停"控件；WS 在线时不再 fallback 轮询并消费推送（40,150.00→41,000.00，+2.75%）；浏览器控制台不得出现"响应格式无效/无效结构/计价货币列表失败"。**e2e 标题写"10 秒"，实际 fallback 为 3 秒。** ✅ `tests/e2e/market.spec.ts`
 

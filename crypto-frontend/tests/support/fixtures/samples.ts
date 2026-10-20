@@ -517,6 +517,27 @@ const SAMPLES = {
       timestamp: '2026-10-18T02:05:00Z',
     },
   },
+  'user/quote-currencies.ok': {
+    source: USER_SYMBOLS,
+    status: 200,
+    headers: traced('trace-quotes'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: [
+        { quoteCurrency: 'BTC', symbolCount: 3, exchangeCount: 3 },
+        { quoteCurrency: 'USDC', symbolCount: 4, exchangeCount: 3 },
+        { quoteCurrency: 'USDT', symbolCount: 4, exchangeCount: 3 },
+      ],
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'user/symbols.invalid-pair': {
+    source: USER_SYMBOLS,
+    status: 400,
+    headers: traced('trace-symbols-400'),
+    body: { code: 400, message: '包含无效交易对: XYZ-USDT', timestamp: '2026-10-18T02:05:00Z' },
+  },
   'market/list.ok': {
     source: MARKET_LIST,
     status: 200,

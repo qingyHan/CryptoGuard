@@ -18,4 +18,13 @@ export const marketEndpoints = {
   tickers: endpoint('GET', '/market/list', { auth: false }),
   /** The pairs the user follows, in their order, and the pairs they may pick from. */
   watchlist: endpoint('GET', '/user/symbols'),
+  /** Replaces the followed pairs with the given list, in its order. */
+  saveWatchlist: endpoint('PUT', '/user/symbols'),
+  /**
+   * Checks a pair someone typed, adds it to the collector's pool when an exchange lists it, and follows
+   * it at once (UserPreferenceController.addCustomSymbol).
+   */
+  addCustomPair: endpoint('POST', '/user/preferences/symbols/custom'),
+  /** The quote currencies the collector can follow. */
+  quoteCurrencies: endpoint('GET', '/user/preferences/symbols/quote-currencies'),
 }

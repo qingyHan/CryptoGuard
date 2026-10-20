@@ -32,6 +32,8 @@ interface Answers {
   levels: Answer
   window: Answer
   funding: Answer
+  save: Answer
+  custom: Answer
 }
 
 const HEALTHY: Answers = {
@@ -44,6 +46,8 @@ const HEALTHY: Answers = {
   levels: 'analysis/levels.ok',
   window: 'market/kline.btc',
   funding: 'market/funding.observed',
+  save: () => HttpResponse.json({ code: 200, message: 'Success', data: { selectedSymbols: [] } }),
+  custom: () => HttpResponse.json({ code: 500 }, { status: 500 }),
 }
 
 /** A response that the backend failed. */
@@ -79,6 +83,8 @@ function serveMarket(overrides: Partial<Record<keyof Answers, Answer | Answer[]>
     levels: [] as string[],
     window: [] as string[],
     funding: [] as string[],
+    saves: [] as unknown[],
+    customs: [] as unknown[],
     kline: [] as string[],
   }
   const given = (key: keyof Answers): Answer | Answer[] => overrides[key] ?? HEALTHY[key]
@@ -87,7 +93,19 @@ function serveMarket(overrides: Partial<Record<keyof Answers, Answer | Answer[]>
     http.get('/api/alerts/unread/count', () => respondWith('alerts/unread-count.ok')),
     http.get('/api/monitor/overview', () => respondWith('monitor/overview.ok')),
     http.get('/api/market/list', () => answer(pick(given('list'), calls.list++))),
-    http.get('/api/user/symbols', () => answer(pick(given('watchlist'), calls.watchlist++))),
+    http.get('/api/user/symbols', () => {
+      calls.watchlist += 1
+      // After a save the backend holds the saved list.
+      const saved = calls.saves.at(-1)
+      if (overrides.watchlist === undefined && typeof saved === 'object' && saved !== null && 'symbols' in saved) {
+        return HttpResponse.json({
+          code: 200,
+          message: 'Success',
+          data: { selectedSymbols: saved.symbols, availableSymbols: [], maxSelectable: 20 },
+        })
+      }
+      return answer(pick(given('watchlist'), calls.watchlist - 1))
+    }),
     http.get('/api/monitor/sources', () => answer(pick(given('sources'), calls.sources++))),
     http.get('/api/market/price', ({ request }) => {
       const symbol = new URL(request.url).searchParams.get('symbol')
@@ -104,6 +122,19 @@ function serveMarket(overrides: Partial<Record<keyof Answers, Answer | Answer[]>
       const hours = new URL(request.url).searchParams.get('hours') ?? ''
       calls.levels.push(`${String(params['symbol'])} ${hours}`)
       return answer(pick(given('levels'), calls.levels.length - 1))
+    }),
+    http.get('/api/user/preferences/symbols/quote-currencies', () => respondWith('user/quote-currencies.ok')),
+    http.put('/api/user/symbols', async ({ request }) => {
+      const body: unknown = await request.json()
+      calls.saves.push(body)
+      const chosen = pick(given('save'), calls.saves.length - 1)
+      if (typeof chosen !== 'function' || overrides.save !== undefined) return answer(chosen)
+      const symbols = typeof body === 'object' && body !== null && 'symbols' in body ? body.symbols : []
+      return HttpResponse.json({ code: 200, message: 'Success', data: { selectedSymbols: symbols } })
+    }),
+    http.post('/api/user/preferences/symbols/custom', async ({ request }) => {
+      calls.customs.push(await request.json())
+      return answer(pick(given('custom'), calls.customs.length - 1))
     }),
     http.get('/api/market/funding-rates/:symbol', ({ request, params }) => {
       const url = new URL(request.url)
@@ -161,7 +192,7 @@ describe('market · the followed pairs', () => {
 
     const list = watchlist()
     await within(list).findByText('67,412.50 USDT')
-    const buttons = within(list).getAllByRole('button')
+    const buttons = within(list).getAllByRole('button', { name: /USDT/ })
     expect(buttons.map((button) => button.textContent)).toEqual([
       expect.stringContaining('BTC'),
       expect.stringContaining('ETH'),
@@ -214,7 +245,7 @@ describe('market · the followed pairs', () => {
 
     expect(await screen.findByText('自选暂不可用')).toBeInTheDocument()
     expect(screen.getByText(/下面列出后端正在采集的全部交易对/)).toBeInTheDocument()
-    expect(await within(watchlist()).findAllByRole('button')).toHaveLength(4)
+    expect(await within(watchlist()).findAllByRole('button', { name: /USDT/ })).toHaveLength(4)
   })
 })
 
@@ -662,5 +693,161 @@ describe('market · funding and basis [B-M7-11]', () => {
     await waitFor(() => {
       expect(calls.funding).toEqual(['BTC-USDT 720 720', 'ETH-USDT 720 720'])
     })
+  })
+})
+
+/** A successful custom add of `symbol`, as the backend answers it. */
+const customAdded = (symbol: string) => (): Response =>
+  HttpResponse.json({
+    code: 200,
+    message: 'Success',
+    data: {
+      addedSymbol: symbol,
+      selectedSymbols: ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT', symbol],
+      maxSelectable: 20,
+      alreadySelected: false,
+    },
+  })
+
+async function openEditor(): Promise<HTMLElement> {
+  await userEvent.click(await within(watchlist()).findByRole('button', { name: '管理自选' }))
+  return screen.findByRole('dialog', { name: '管理自选' })
+}
+
+const listed = (dialog: HTMLElement): string[] =>
+  within(within(dialog).getByRole('region', { name: /^已选/ }))
+    .getAllByRole('listitem')
+    .map((item) => item.querySelector('span')?.textContent ?? '')
+
+describe('market · editing the watchlist [B-M7-16]', () => {
+  it('saves the chosen pairs in their order, then follows them; the page moves off a pair no longer followed', async () => {
+    const calls = serveMarket()
+    const { router } = await renderMarket()
+    const dialog = await openEditor()
+    expect(listed(dialog)).toEqual(['BTC/USDT', 'ETH/USDT', 'BNB/USDT', 'SOL/USDT'])
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '移除 BTC/USDT' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '移除 BNB/USDT' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '上移 SOL/USDT' }))
+    expect(listed(dialog)).toEqual(['SOL/USDT', 'ETH/USDT'])
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    expect(calls.saves).toEqual([{ symbols: ['SOL-USDT', 'ETH-USDT'] }])
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '管理自选' })).not.toBeInTheDocument()
+    })
+    expect(
+      within(watchlist())
+        .getAllByRole('button', { name: /USDT/ })
+        .map((button) => button.textContent),
+    ).toEqual([expect.stringContaining('SOL'), expect.stringContaining('ETH')])
+    expect(router.state.location.search).toMatchObject({ symbol: 'SOL-USDT' })
+  })
+
+  it('keeps the dialog, the pair and the list when the save is refused, and says why', async () => {
+    const calls = serveMarket({ save: 'admin/forbidden' })
+    const { router } = await renderMarket('/market?symbol=BTC-USDT')
+    const dialog = await openEditor()
+    await userEvent.click(within(dialog).getByRole('button', { name: '移除 BTC/USDT' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    expect(await within(dialog).findByText('没有保存：无权访问')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '保存' })).toBeEnabled()
+    expect(calls.saves).toHaveLength(1)
+    expect(router.state.location.search).toMatchObject({ symbol: 'BTC-USDT' })
+    // The page behind the open dialog is hidden from assistive technology, so it is looked up as hidden.
+    const behind = screen.getByRole('navigation', { name: /^自选/, hidden: true })
+    expect(within(behind).getAllByRole('button', { name: /USDT/, hidden: true })).toHaveLength(4)
+  })
+
+  it('shows the backend’s reason when it refuses a pair', async () => {
+    serveMarket({ save: 'user/symbols.invalid-pair' })
+    await renderMarket()
+    const dialog = await openEditor()
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    expect(await within(dialog).findByText('没有保存：包含无效交易对: XYZ-USDT')).toBeInTheDocument()
+  })
+
+  it('checks a pair typed by code in the chosen quote currency, and undoes it on cancel', async () => {
+    const calls = serveMarket({ custom: customAdded('PEPE-USDC') })
+    await renderMarket()
+    const dialog = await openEditor()
+
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'USDC' }))
+    await userEvent.type(within(dialog).getByRole('textbox', { name: '交易对代码' }), 'pepeusdc')
+    await userEvent.click(within(dialog).getByRole('button', { name: '校验并加入' }))
+
+    expect(await within(dialog).findByText('已校验并加入 PEPE/USDC，保存后生效。')).toBeInTheDocument()
+    expect(calls.customs).toEqual([{ symbol: 'pepeusdc', quoteCurrency: 'USDC' }])
+    expect(listed(dialog)).toContain('PEPE/USDC')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(calls.saves).toEqual([{ symbols: ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'] }])
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '管理自选' })).not.toBeInTheDocument()
+    })
+  })
+
+  it('closes without writing anything when nothing was added by code', async () => {
+    const calls = serveMarket()
+    await renderMarket()
+    const dialog = await openEditor()
+    await userEvent.click(within(dialog).getByRole('button', { name: '移除 ETH/USDT' }))
+    await userEvent.keyboard('{Escape}')
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '管理自选' })).not.toBeInTheDocument()
+    })
+    expect(calls.saves).toEqual([])
+    expect(within(watchlist()).getAllByRole('button', { name: /USDT/ })).toHaveLength(4)
+  })
+
+  it('stays open when the undo fails, saying what could not be undone', async () => {
+    serveMarket({ custom: customAdded('PEPE-USDT'), save: failing })
+    await renderMarket()
+    const dialog = await openEditor()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: '交易对代码' }), 'PEPEUSDT')
+    await userEvent.click(within(dialog).getByRole('button', { name: '校验并加入' }))
+    await within(dialog).findByText('已校验并加入 PEPE/USDT，保存后生效。')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(await within(dialog).findByText(/没能撤销刚加入的 PEPE\/USDT：服务内部错误/)).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: '管理自选' })).toBeInTheDocument()
+  })
+
+  it('says why a typed pair was refused, and asks for one when nothing was typed', async () => {
+    serveMarket({ custom: 'user/symbols.invalid-pair' })
+    await renderMarket()
+    const dialog = await openEditor()
+    await userEvent.click(within(dialog).getByRole('button', { name: '校验并加入' }))
+    expect(within(dialog).getByText('请输入交易对代码，例如 BTCUSDT。')).toBeInTheDocument()
+
+    await userEvent.type(within(dialog).getByRole('textbox', { name: '交易对代码' }), 'XYZUSDT')
+    await userEvent.click(within(dialog).getByRole('button', { name: '校验并加入' }))
+    expect(await within(dialog).findByText('没有加入：包含无效交易对: XYZ-USDT')).toBeInTheDocument()
+  })
+
+  it('stops adding at the limit the backend sets', async () => {
+    serveMarket({
+      watchlist: () =>
+        HttpResponse.json({
+          code: 200,
+          message: 'Success',
+          data: {
+            selectedSymbols: ['BTC-USDT', 'ETH-USDT'],
+            availableSymbols: [{ symbol: 'SOL-USDT' }],
+            maxSelectable: 2,
+          },
+        }),
+    })
+    await renderMarket()
+    const dialog = await openEditor()
+    expect(within(dialog).getByRole('button', { name: '加入 SOL/USDT' })).toBeDisabled()
+    expect(within(dialog).getByRole('textbox', { name: '交易对代码' })).toBeDisabled()
+    expect(within(dialog).getByText('已达上限，先移除一个再添加。')).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '移除 ETH/USDT' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '加入 SOL/USDT' }))
+    expect(listed(dialog)).toEqual(['BTC/USDT', 'SOL/USDT'])
   })
 })

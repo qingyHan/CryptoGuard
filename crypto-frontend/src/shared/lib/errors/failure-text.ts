@@ -16,3 +16,12 @@ const FAILURE_TEXT: Readonly<Record<ApiErrorKind, string>> = {
 /** Why a read failed, in a few words fit for a status line; never the backend's own message. */
 export const failureText = (error: unknown): string =>
   error instanceof ApiError ? FAILURE_TEXT[error.kind] : '读取失败'
+
+/**
+ * What to tell someone whose request was refused: the backend's own words for a business rule it
+ * enforced (an invalid pair, a limit reached), which it writes for people; otherwise why it failed.
+ */
+export const refusalText = (error: unknown): string =>
+  error instanceof ApiError && error.kind === 'business' && error.serverMessage !== undefined
+    ? error.serverMessage
+    : failureText(error)

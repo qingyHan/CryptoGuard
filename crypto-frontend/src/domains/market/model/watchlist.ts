@@ -4,7 +4,7 @@
  */
 import { normalizeSymbol, partsOf } from './symbol'
 
-interface WatchablePair {
+export interface WatchablePair {
   symbol: string
   /** As the backend names it, e.g. `比特币/USDT`; the symbol when it gives none. */
   name: string

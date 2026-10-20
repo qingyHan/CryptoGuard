@@ -44,6 +44,24 @@ test.describe('market', () => {
     await expect(chart.getByRole('switch', { name: '信号 (2)' })).toBeChecked()
   })
 
+  test('edits the watchlist in a dialog that meets WCAG 2.1 AA, saving the new order [B-M7-16]', async ({ page }) => {
+    await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+    await serveWorkspaceShell(page)
+    const calls = await serveMarket(page)
+    await page.goto('/market')
+
+    await page.getByRole('navigation', { name: /^自选/ }).getByRole('button', { name: '管理自选' }).click()
+    const dialog = page.getByRole('dialog', { name: '管理自选' })
+    await expect(dialog.getByRole('radio', { name: 'USDC' })).toBeVisible()
+    const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    expect(results.violations).toEqual([])
+
+    await dialog.getByRole('button', { name: '上移 ETH/USDT' }).click()
+    await dialog.getByRole('button', { name: '保存' }).click()
+    await expect(dialog).toBeHidden()
+    expect(calls.saves).toEqual([{ symbols: ['ETH-USDT', 'BTC-USDT', 'BNB-USDT', 'SOL-USDT'] }])
+  })
+
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
       await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
