@@ -25,6 +25,14 @@ export const analysisEndpoints = {
   outcomes: endpoint('GET', '/analysis/model/outcomes'),
   /** The champion / challenger governance of the models. */
   governance: endpoint('GET', '/analysis/model/governance'),
+  /** The models' outcome scorecards and the gate's recommendation. */
+  scorecard: endpoint('GET', '/analysis/model/scorecard'),
+  /** Marks a candidate artifact approved (ADMIN, OPS). */
+  approveArtifact: endpoint('POST', '/analysis/model/registry/approve'),
+  /** Makes an approved artifact the one in force (ADMIN, OPS). */
+  promoteArtifact: endpoint('POST', '/analysis/model/registry/promote'),
+  /** Puts a retired artifact back in force (ADMIN, OPS). */
+  rollbackArtifact: endpoint('POST', '/analysis/model/registry/rollback'),
   /** Where a backtest run's profit came from. */
   attribution: endpoint('GET', '/analysis/attribution/{runId}'),
   /** Decision-quality KPIs. */

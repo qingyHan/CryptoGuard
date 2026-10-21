@@ -4,7 +4,10 @@ import type { ReactNode } from 'react'
 import { isAccessDenied } from '@/shared/lib/errors'
 import { useNow } from '@/shared/lib/clock'
 import { formatAge } from '@/shared/lib/format'
-import { Button, ErrorState, FreshnessStamp, Panel } from '@/shared/ui'
+import { Button } from '../button'
+import { FreshnessStamp } from '../freshness'
+import { Panel } from '../panel'
+import { ErrorState } from '../state'
 
 export interface ReadPanelProps<T> {
   id: string

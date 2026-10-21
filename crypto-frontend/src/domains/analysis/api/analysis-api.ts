@@ -21,6 +21,16 @@ import {
   type Outcomes,
   type SignalTimeline,
 } from '../model/models'
+import {
+  governanceFrom,
+  scorecardFrom,
+  transitionResultFrom,
+  type Governance,
+  type RegistryAction,
+  type Scorecard,
+  type TransitionBody,
+  type TransitionResult,
+} from '../model/governance'
 import { decisionQualityFrom, minutesOfTimeframe, type DecisionQuality } from '../model/quality'
 import { reportFrom, type Report } from '../model/report'
 import { riskDecisionFrom, type RiskDecision } from '../model/risk'
@@ -35,6 +45,7 @@ import {
   GOVERNANCE_HOURS,
   KPI_LOOKBACK_HOURS,
   OUTCOME_LIMIT,
+  SCORECARD_LIMIT,
   SIGNAL_LIMIT,
 } from './refresh-policy'
 
@@ -148,6 +159,49 @@ export function fetchGovernanceDecision(
     signal,
     parse: governanceDecisionFrom,
   })
+}
+
+/** The whole governance view of `symbol` over the last `hours`. */
+export function fetchGovernance(
+  http: HttpClient,
+  symbol: string,
+  hours: number,
+  signal: AbortSignal,
+): Promise<Governance> {
+  return http.send(analysisEndpoints.governance, {
+    query: asQuery({ symbol, recentHours: hours }),
+    signal,
+    parse: governanceFrom,
+  })
+}
+
+/** The scorecards of the model in force and of every model compared, over the last `hours`. */
+export function fetchScorecard(
+  http: HttpClient,
+  symbol: string,
+  hours: number,
+  signal: AbortSignal,
+): Promise<Scorecard> {
+  return http.send(analysisEndpoints.scorecard, {
+    query: asQuery({ symbol, recentHours: hours, limit: SCORECARD_LIMIT }),
+    signal,
+    parse: scorecardFrom,
+  })
+}
+
+const TRANSITION_ENDPOINT = {
+  approve: analysisEndpoints.approveArtifact,
+  promote: analysisEndpoints.promoteArtifact,
+  rollback: analysisEndpoints.rollbackArtifact,
+} as const
+
+/** A registry transition; the body goes as it is, the server records its own operator. */
+export function transitionArtifact(
+  http: HttpClient,
+  action: RegistryAction,
+  body: TransitionBody,
+): Promise<TransitionResult> {
+  return http.send(TRANSITION_ENDPOINT[action], { body, parse: transitionResultFrom })
 }
 
 export function fetchAttribution(http: HttpClient, runId: string, signal: AbortSignal): Promise<Attribution> {

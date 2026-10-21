@@ -232,7 +232,7 @@
 - **D-A7-13** 链上流向面板渲染“链上交易所流向”、`+$1.25M`、信号 `EXCHANGE_INFLOW`、“巨鲸转账”、等级 `STRONG`、标签覆盖 `83.0%`、评分 `87.65`（前提是载荷带有 `labelCoverage/evidenceScore`，见 B1）（`OnChainExchangeFlowPanel.test.js`）。 有意变更 → 09 M60：链上流向保留 `labelCoverage` 与 `evidenceScore`；证据等级显示中文（STRONG→强、INSUFFICIENT_EVIDENCE→证据不足），净流向写明“净流入交易所，潜在卖压”。
 - **D-A7-14** 风控决策面板渲染“预交易门禁”及“通过”、“组合敞口 50.00%”、`VaR 95` 与 `$66.00`、配置版本 `risk-v2`、账户适配器 `TEST_EXCHANGE`（`RiskDecisionPanel.test.js`）。
 - **D-A7-15** 市场上下文：对比状态文案“`BTC-USDT：暂无行情`/`ETH-USDT：无访问权限`”（`AnalysisMarketContextSection.test.js`）。
-- **D-A7-16** 市场上下文：加载中图表节点 `aria-busy=true` 且 DOM 节点引用不变（同上）。
+- **D-A7-16** 市场上下文：加载中图表节点 `aria-busy=true` 且 DOM 节点引用不变（同上）。 有意变更 → 09 M60：图表节点在各交易对读取期间保持不变；读取中写在状态行（“ETH-USDT：正在读取”），不再用 `aria-busy`。
 - **D-A7-17** 市场上下文：清空选择后状态文案恰为“请选择需要对比的币种。”（`role="status"`）（同上）。
 - **D-A7-18** 后验面板：Registry 显示 `Registry PASS`、“1 个模型条目 / 1 条审计”、版本 `stat-v1.physical-v2`、审计 `BOOTSTRAPPED`（`ModelOutcomePanel.test.js` 用例①）。
 - **D-A7-19** 后验面板：治理决策 `ROLLBACK_TO_CHAMPION`、样本数 24、证据覆盖 `83.33%`、“观测结果”、provenance 原文、最大不利波动 `13.00`（同上）。 有意变更 → 09 M60：后验摘要以“键 值”列出；治理决策以中文显示（ROLLBACK_TO_CHAMPION→回滚到冠军模型），评估窗口取明细行的 `horizon_minutes`。
@@ -251,7 +251,7 @@
 - **D-A7-32** E2E：所有未知 `/api/**` 返回 `{}` 与 `{items: []}` 时，页面在全空载荷下不抛错且管道方块可见（同上）。 有意变更 → 09 M60：全空载荷下各面板照常显示（门禁未报告、多周期“未读取”、信号为空），不抛错；管道方块已移除。
 - **D-A7-33** 模型分析响应（信号、漂移、后验）：标准信封解包后保留治理字段（`gate`、`recommendation`）；空 `items` 合法；`null`、数组、`{}`、`{data:null}`、`items` 非数组、条目非对象均拒绝（“模型分析响应格式无效”）；信封 `code` 为 204/401/403 时拒绝（“模型分析请求未成功”）（`contracts/analysis.test.js`）。〔覆盖自检补充；与 D-A7-28 的“裸数组保留”冲突：后者只在 workbench 测试中绕过了 API 层校验〕
 - **D-A7-34** 首次进入请求全部数据：综合报告、模型信号各一次；相关性 `(['BTC-USDT','ETH-USDT'], 24)`；链上流向 `('BTC-USDT', {recentHours:72, limit:24})`；治理 `('BTC-USDT', 72)`；KPI `{symbol, decisionQualityOutcomeHorizonMinutes:1, decisionQualityLookbackHours:72, decisionQualityWindowAnchor:'DECISION_TRIGGER_TS_MS', paperTradingInterval:'1m'}`；对比 K 线每个币种一次（`views/Analysis.test.js`）。〔覆盖自检补充〕 有意变更 → 09 M60：首屏只读综合报告、共振、风控、模型信号、治理与外壳同源的数据质量；漂移与后验在接近视口时读取，相关性、链上流向与对比在展开“市场上下文”时读取，KPI 只对 ADMIN/OPS 且展开时读取；各读取的参数不变。
-- **D-A7-35** 刷新节奏：60 秒只重读综合报告与模型信号；180 秒重读质量报告、管道、链上流向、相关性与对比 K 线；300 秒重读漂移、后验、评分卡、治理与 KPI（同上）。〔覆盖自检补充〕
+- **D-A7-35** 刷新节奏：60 秒只重读综合报告与模型信号；180 秒重读质量报告、管道、链上流向、相关性与对比 K 线；300 秒重读漂移、后验、评分卡、治理与 KPI（同上）。〔覆盖自检补充〕 有意变更 → 09 M60：刷新节奏按读取：综合报告、共振、风控、信号 60 秒；相关性、链上流向 180 秒；漂移、后验、治理、评分卡与 KPI 300 秒；对比 K 线 120 秒；回测归因不刷新。未展开或未接近视口的读取不发生。
 
 ### 8. Vue 实现中的缺陷与坏味道（不应带入新实现）
 - **B1 链上证据被丢弃**：`applyOnChainExchangeFlow` 只转存 `summary/items/...`，丢弃后端返回的 `labelCoverage` 与 `evidenceScore`（`useAnalysisWorkbench.js:548-558` vs 后端 `AnalysisAdvancedController.java:623-646`），导致页面上“标签覆盖”恒为 0.0%、“证据评分”恒为 `-`、等级恒为 `NO_EVIDENCE`；面板单测直接喂入 props 因此未暴露此问题。

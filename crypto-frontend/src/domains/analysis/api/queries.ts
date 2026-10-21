@@ -1,8 +1,9 @@
-import { queryOptions } from '@tanstack/react-query'
+import { mutationOptions, queryOptions } from '@tanstack/react-query'
 
 import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
+import type { RegistryAction, TransitionBody } from '../model/governance'
 import {
   fetchAttribution,
   fetchConfluence,
@@ -10,13 +11,16 @@ import {
   fetchDecisionQuality,
   fetchDrift,
   fetchExchangeFlow,
+  fetchGovernance,
   fetchGovernanceDecision,
   fetchModelSignals,
   fetchOutcomes,
   fetchPivotLevels,
   fetchReport,
   fetchRiskDecision,
+  fetchScorecard,
   fetchSignalTimeline,
+  transitionArtifact,
 } from './analysis-api'
 import { ANALYSIS_REFRESH_MS, CONTEXT_REFRESH_MS, MODEL_REFRESH_MS } from './refresh-policy'
 
@@ -122,6 +126,23 @@ const governanceQuery = (platform: Platform, symbol: string) =>
     retry: false,
   })
 
+/** The whole governance view, for the model governance page. */
+const governanceFullQuery = (platform: Platform, symbol: string, hours: number) =>
+  queryOptions({
+    queryKey: analysisKeys.of('governance-full', symbol, String(hours)),
+    queryFn: ({ signal }) => fetchGovernance(clientOf(platform.transport), symbol, hours, signal),
+    refetchInterval: MODEL_REFRESH_MS,
+    retry: false,
+  })
+
+const scorecardQuery = (platform: Platform, symbol: string, hours: number) =>
+  queryOptions({
+    queryKey: analysisKeys.of('scorecard', symbol, String(hours)),
+    queryFn: ({ signal }) => fetchScorecard(clientOf(platform.transport), symbol, hours, signal),
+    refetchInterval: MODEL_REFRESH_MS,
+    retry: false,
+  })
+
 /** ADMIN and OPS only: the page asks for it only for them. */
 const decisionQualityQuery = (platform: Platform, symbol: string, timeframe: string) =>
   queryOptions({
@@ -140,6 +161,26 @@ const attributionQuery = (platform: Platform, runId: string) =>
     retry: false,
   })
 
+/**
+ * A registry transition, never retried (it changes what is in force). Afterwards every governance
+ * read is stale: the decision, the full view and the scorecards are read again.
+ */
+const transitionMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationFn: ({ action, body }: { action: RegistryAction; body: TransitionBody }) =>
+      transitionArtifact(clientOf(platform.transport), action, body),
+    retry: false,
+    onSuccess: async (_result, _input, _context, { client }) => {
+      await Promise.all(
+        ['governance', 'governance-full', 'scorecard'].map((name) =>
+          client.invalidateQueries({ queryKey: analysisKeys.of(name) }),
+        ),
+      )
+    },
+  })
+
+export const analysisMutations = { transition: transitionMutation }
+
 export const analysisQueries = {
   signals: signalsQuery,
   levels: levelsQuery,
@@ -152,6 +193,8 @@ export const analysisQueries = {
   drift: driftQuery,
   outcomes: outcomesQuery,
   governance: governanceQuery,
+  governanceFull: governanceFullQuery,
+  scorecard: scorecardQuery,
   decisionQuality: decisionQualityQuery,
   attribution: attributionQuery,
 }

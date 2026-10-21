@@ -36,4 +36,19 @@ export {
   type Correlation,
   type ExchangeFlow,
 } from './context'
+export {
+  ACTION_CONSEQUENCE,
+  GATE_STATUS_TEXT,
+  GATE_TONE,
+  GOVERNANCE_WINDOWS,
+  RECOMMENDATION_TEXT,
+  REGISTRY_ACTION_TEXT,
+  registryActionOf,
+  type Governance,
+  type RegistryAction,
+  type RegistryEntry,
+  type Scorecard,
+  type ScoreRow,
+  type TransitionResult,
+} from './governance'
 export { READINESS_TEXT, type DecisionQuality, type KpiFigure, type SourceQuality } from './quality'

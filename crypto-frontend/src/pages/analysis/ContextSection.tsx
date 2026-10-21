@@ -12,10 +12,9 @@ import { marketQueries } from '@/domains/market'
 import { TimeSeriesChart, type ChartSeries, type ChartTone } from '@/shared/charts'
 import { isAccessDenied } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
-import { KeyValueList, Tag } from '@/shared/ui'
+import { KeyValueList, ReadPanel, Tag } from '@/shared/ui'
 
 import { countText, numberText, shareText, timeText, UNKNOWN, usdText } from './format'
-import { ReadPanel } from './ReadPanel'
 
 /** How many pairs the price comparison draws at most, each in a colour of its own. */
 export const MAX_COMPARE = 4

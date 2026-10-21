@@ -6,6 +6,7 @@ import type { Icon } from '@phosphor-icons/react'
 import { BellIcon } from '@phosphor-icons/react/dist/csr/Bell'
 import { BrainIcon } from '@phosphor-icons/react/dist/csr/Brain'
 import { ChartLineUpIcon } from '@phosphor-icons/react/dist/csr/ChartLineUp'
+import { CubeIcon } from '@phosphor-icons/react/dist/csr/Cube'
 import { GaugeIcon } from '@phosphor-icons/react/dist/csr/Gauge'
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
 import { SparkleIcon } from '@phosphor-icons/react/dist/csr/Sparkle'
@@ -74,6 +75,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     label: '深度分析',
     keywords: ['analysis', 'fenxi', '分析', '风控', '共振', '模型', 'risk'],
     icon: BrainIcon,
+    group: 'investigate',
+  },
+  {
+    to: '/models',
+    label: '模型治理',
+    keywords: ['models', 'moxing', '模型', '治理', 'champion', 'registry', '晋升', '回滚'],
+    icon: CubeIcon,
     group: 'investigate',
   },
   {

@@ -14,6 +14,9 @@ export const SIGNAL_LIMIT = 120
 export const DRIFT_LIMIT = 48
 export const OUTCOME_LIMIT = 120
 
+/** How many scorecard rows of each kind are asked for. */
+export const SCORECARD_LIMIT = 12
+
 /** The window of the on-chain flow, the governance view and the KPIs, in hours. */
 export const FLOW_HOURS = 72
 export const FLOW_WINDOWS = 24

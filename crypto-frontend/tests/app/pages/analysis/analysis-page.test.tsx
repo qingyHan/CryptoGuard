@@ -344,3 +344,87 @@ describe('deep analysis', () => {
     expect(await screen.findByText('未找到回测 run-x')).toBeInTheDocument()
   })
 })
+
+/** Candle reads of the comparison that the test answers when it chooses; others answer at once. */
+function holdCandles(held: readonly string[]): { release: (symbol: string) => void } {
+  const waiting = new Map<string, () => void>()
+  server.use(
+    http.get('/api/market/kline', async ({ request }): Promise<Response> => {
+      const symbol = new URL(request.url).searchParams.get('symbol') ?? ''
+      if (!held.includes(symbol)) return respondWith('market/kline.btc')
+      return await new Promise<Response>((resolve) => {
+        waiting.set(symbol, () => {
+          resolve(respondWith('market/kline.btc'))
+        })
+      })
+    }),
+  )
+  return {
+    release: (symbol) => {
+      waiting.get(symbol)?.()
+    },
+  }
+}
+
+describe('deep analysis · the price comparison', () => {
+  it('keeps the same chart while pairs load, and a cleared selection stays cleared when a late read lands [D-A7-16→M60] [D-A7-26]', async () => {
+    const user = userEvent.setup()
+    serveAnalysis()
+    const candles = holdCandles(['ETH-USDT', 'SOL-USDT'])
+    await renderAnalysis('/analysis?compare=ETH-USDT,SOL-USDT')
+    await user.click(screen.getByText('市场上下文'))
+    const comparison = await screen.findByRole('region', { name: '多币种走势对比' })
+    const chart = await within(comparison).findByRole('figure', { name: '多币种走势对比' })
+    expect(within(comparison).getByText('ETH-USDT：正在读取；SOL-USDT：正在读取')).toBeInTheDocument()
+
+    act(() => {
+      candles.release('ETH-USDT')
+    })
+    expect(await within(comparison).findByText('SOL-USDT：正在读取')).toBeInTheDocument()
+    expect(within(comparison).getByRole('figure', { name: '多币种走势对比' })).toBe(chart)
+
+    await user.click(screen.getByRole('checkbox', { name: 'ETH-USDT' }))
+    await user.click(screen.getByRole('checkbox', { name: 'SOL-USDT' }))
+    act(() => {
+      candles.release('SOL-USDT')
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(within(comparison).getByText('请选择需要对比的币种。')).toBeInTheDocument()
+    expect(within(comparison).queryByRole('figure')).not.toBeInTheDocument()
+  })
+
+  it('a newer choice of pairs is not overwritten by an older read that lands late [D-A7-29]', async () => {
+    const user = userEvent.setup()
+    serveAnalysis()
+    const candles = holdCandles(['ETH-USDT'])
+    const { router } = await renderAnalysis('/analysis?compare=ETH-USDT')
+    await user.click(screen.getByText('市场上下文'))
+    const comparison = await screen.findByRole('region', { name: '多币种走势对比' })
+    await within(comparison).findByText('ETH-USDT：正在读取')
+
+    await user.click(screen.getByRole('checkbox', { name: 'ETH-USDT' }))
+    await user.click(screen.getByRole('checkbox', { name: 'SOL-USDT' }))
+    act(() => {
+      candles.release('ETH-USDT')
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(router.state.location.search).toMatchObject({ compare: 'SOL-USDT' })
+    const legend = within(comparison)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+    expect(legend).toEqual(['SOL-USDT'])
+  })
+
+  it('leaves no read polling once the page is left [D-A7-30]', async () => {
+    serveAnalysis()
+    const { router, queryClient } = await renderAnalysis()
+    await within(panel('实时风控决策')).findByRole('region', { name: '预交易门禁' })
+    await act(async () => {
+      await router.navigate({ to: '/settings' })
+    })
+    await screen.findByRole('heading', { name: '设置', level: 1 })
+    const reads = queryClient.getQueryCache().findAll({ queryKey: ['analysis'] })
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.every((read) => read.getObserversCount() === 0)).toBe(true)
+  })
+})

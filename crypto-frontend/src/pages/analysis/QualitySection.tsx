@@ -8,9 +8,9 @@ import {
   type SourceQuality,
 } from '@/domains/analysis'
 import type { Platform } from '@/shared/lib/platform'
+import { ReadPanel } from '@/shared/ui'
 
 import { bpsText, countText, numberText, percentText, shareText, timeText, UNKNOWN } from './format'
-import { ReadPanel } from './ReadPanel'
 
 interface Cell {
   label: string

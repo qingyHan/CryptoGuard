@@ -19,6 +19,7 @@ import { Route as WorkspaceCopilotRouteImport } from './../routes/_workspace/cop
 import { Route as WorkspaceDashboardRouteImport } from './../routes/_workspace/dashboard'
 import { Route as WorkspaceDesignRouteImport } from './../routes/_workspace/design'
 import { Route as WorkspaceMarketRouteImport } from './../routes/_workspace/market'
+import { Route as WorkspaceModelsRouteImport } from './../routes/_workspace/models'
 import { Route as WorkspaceSettingsRouteImport } from './../routes/_workspace/settings'
 
 const WorkspaceRoute = WorkspaceRouteImport.update({
@@ -70,6 +71,11 @@ const WorkspaceMarketRoute = WorkspaceMarketRouteImport.update({
   path: '/market',
   getParentRoute: () => WorkspaceRoute,
 } as any)
+const WorkspaceModelsRoute = WorkspaceModelsRouteImport.update({
+  id: '/models',
+  path: '/models',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
 const WorkspaceSettingsRoute = WorkspaceSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -86,6 +92,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof WorkspaceDashboardRoute
   '/design': typeof WorkspaceDesignRoute
   '/market': typeof WorkspaceMarketRoute
+  '/models': typeof WorkspaceModelsRoute
   '/settings': typeof WorkspaceSettingsRoute
 }
 export interface FileRoutesByTo {
@@ -97,6 +104,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof WorkspaceDashboardRoute
   '/design': typeof WorkspaceDesignRoute
   '/market': typeof WorkspaceMarketRoute
+  '/models': typeof WorkspaceModelsRoute
   '/settings': typeof WorkspaceSettingsRoute
   '/': typeof WorkspaceIndexRoute
 }
@@ -111,6 +119,7 @@ export interface FileRoutesById {
   '/_workspace/dashboard': typeof WorkspaceDashboardRoute
   '/_workspace/design': typeof WorkspaceDesignRoute
   '/_workspace/market': typeof WorkspaceMarketRoute
+  '/_workspace/models': typeof WorkspaceModelsRoute
   '/_workspace/settings': typeof WorkspaceSettingsRoute
   '/_workspace/': typeof WorkspaceIndexRoute
 }
@@ -126,6 +135,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/design'
     | '/market'
+    | '/models'
     | '/settings'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -137,6 +147,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/design'
     | '/market'
+    | '/models'
     | '/settings'
     | '/'
   id:
@@ -150,6 +161,7 @@ export interface FileRouteTypes {
     | '/_workspace/dashboard'
     | '/_workspace/design'
     | '/_workspace/market'
+    | '/_workspace/models'
     | '/_workspace/settings'
     | '/_workspace/'
   fileRoutesById: FileRoutesById
@@ -232,6 +244,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceMarketRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/models': {
+      id: '/_workspace/models'
+      path: '/models'
+      fullPath: '/models'
+      preLoaderRoute: typeof WorkspaceModelsRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
     '/_workspace/settings': {
       id: '/_workspace/settings'
       path: '/settings'
@@ -249,6 +268,7 @@ interface WorkspaceRouteChildren {
   WorkspaceDashboardRoute: typeof WorkspaceDashboardRoute
   WorkspaceDesignRoute: typeof WorkspaceDesignRoute
   WorkspaceMarketRoute: typeof WorkspaceMarketRoute
+  WorkspaceModelsRoute: typeof WorkspaceModelsRoute
   WorkspaceSettingsRoute: typeof WorkspaceSettingsRoute
   WorkspaceIndexRoute: typeof WorkspaceIndexRoute
 }
@@ -260,6 +280,7 @@ const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceDashboardRoute: WorkspaceDashboardRoute,
   WorkspaceDesignRoute: WorkspaceDesignRoute,
   WorkspaceMarketRoute: WorkspaceMarketRoute,
+  WorkspaceModelsRoute: WorkspaceModelsRoute,
   WorkspaceSettingsRoute: WorkspaceSettingsRoute,
   WorkspaceIndexRoute: WorkspaceIndexRoute,
 }

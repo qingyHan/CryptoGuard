@@ -12,12 +12,11 @@ import { monitorQueries, type HealthTone } from '@/domains/monitor'
 import { hasAnyRole, sessionQueries } from '@/domains/session'
 import { useSeen } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
-import { PageHeader, Panel, SegmentedControl } from '@/shared/ui'
+import { PageHeader, Panel, ReadPanel, SegmentedControl } from '@/shared/ui'
 
 import { conclusionOf, type Criterion } from './conclusion'
 import { ConfluenceView } from './ConfluencePanel'
 import { DriftView, GovernanceView, OutcomesView, SignalTimelineView } from './ModelPanel'
-import { ReadPanel } from './ReadPanel'
 import { RiskDecisionView } from './RiskPanel'
 import { TechnicalView } from './TechnicalPanel'
 
