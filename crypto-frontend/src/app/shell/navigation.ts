@@ -7,6 +7,7 @@ import { BellIcon } from '@phosphor-icons/react/dist/csr/Bell'
 import { ChartLineUpIcon } from '@phosphor-icons/react/dist/csr/ChartLineUp'
 import { GaugeIcon } from '@phosphor-icons/react/dist/csr/Gauge'
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
+import { SparkleIcon } from '@phosphor-icons/react/dist/csr/Sparkle'
 import { SwatchesIcon } from '@phosphor-icons/react/dist/csr/Swatches'
 import type { LinkProps } from '@tanstack/react-router'
 
@@ -58,6 +59,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     label: '预警管理',
     keywords: ['alerts', 'yujing', '预警', '告警', 'gaojing', '通知路由'],
     icon: BellIcon,
+    group: 'investigate',
+  },
+  {
+    to: '/copilot',
+    label: '智能研判',
+    keywords: ['copilot', 'yanpan', '研判', '会话', '对话', 'rule', 'replay', '反事实'],
+    icon: SparkleIcon,
     group: 'investigate',
   },
   {

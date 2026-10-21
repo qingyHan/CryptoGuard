@@ -75,6 +75,17 @@ test.describe('alerts', () => {
     })
   }
 
+  test('shows the Why report on a phone without anything running off its side [C-C7-85→M58]', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await serve(page)
+    await page.goto('/alerts?alert=15&view=why')
+
+    const report = page.getByRole('article', { name: '预警 alert-1792491908099-27847aba 的追因报告' })
+    await expect(report.getByRole('region', { name: '证据' })).toBeVisible()
+    expect(await report.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  })
+
   test('fits a phone without scrolling sideways, listing the alerts as cards', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await serve(page)

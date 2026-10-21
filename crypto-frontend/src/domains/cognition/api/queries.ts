@@ -6,11 +6,22 @@ import type { Platform } from '@/shared/lib/platform'
 import type { FeedbackBody, KpiEvent } from '../model/audit'
 import type { ChatTurn } from '../model/turn'
 import { askAgent } from './chat-api'
+import {
+  compileRule,
+  deleteSession,
+  fetchSessionMessages,
+  fetchSessions,
+  replayWithout,
+  tryRule,
+  type ReplayRequest,
+} from './session-api'
 import { fetchWhyReport, recordKpiEvent, submitFeedback } from './why-api'
 
 const cognitionKeys = {
   all: ['cognition'] as const,
   why: (recordId: number) => [...cognitionKeys.all, 'why', recordId] as const,
+  sessions: () => [...cognitionKeys.all, 'sessions'] as const,
+  messages: (sessionId: string) => [...cognitionKeys.all, 'messages', sessionId] as const,
 }
 
 /**
@@ -50,6 +61,75 @@ const kpiEventMutation = (platform: Platform) =>
     retry: false,
   })
 
-export const cognitionQueries = { why: whyQuery }
+/**
+ * The reader's saved conversations. The server changes the list as turns end, so it is read again after
+ * each turn, stop and deletion (see `cognitionQueries.sessionsKey`), not on a timer.
+ */
+const sessionsQuery = (platform: Platform) =>
+  queryOptions({
+    queryKey: cognitionKeys.sessions(),
+    queryFn: ({ signal }) => fetchSessions(clientOf(platform.transport), signal),
+    staleTime: 30_000,
+  })
 
-export const cognitionMutations = { ask: askMutation, feedback: feedbackMutation, kpiEvent: kpiEventMutation }
+/** A saved conversation's messages: read each time it is opened, since a turn may have added to it. */
+const messagesQuery = (platform: Platform, sessionId: string) =>
+  queryOptions({
+    queryKey: cognitionKeys.messages(sessionId),
+    queryFn: ({ signal }) => fetchSessionMessages(clientOf(platform.transport), sessionId, signal),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
+
+/** Deletes a saved conversation; resolves whether the server confirmed it. */
+const deleteSessionMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationFn: (sessionId: string) => deleteSession(clientOf(platform.transport), sessionId),
+    retry: false,
+  })
+
+interface RuleCompilation {
+  symbol: string
+  rule: string
+  signal: AbortSignal
+}
+
+const compileRuleMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationFn: ({ symbol, rule, signal }: RuleCompilation) =>
+      compileRule(clientOf(platform.transport), symbol, rule, signal),
+    retry: false,
+  })
+
+const tryRuleMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationFn: ({ compiled, signal }: { compiled: string; signal: AbortSignal }) =>
+      tryRule(clientOf(platform.transport), compiled, signal),
+    retry: false,
+  })
+
+const replayMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationFn: ({ request, signal }: { request: ReplayRequest; signal: AbortSignal }) =>
+      replayWithout(clientOf(platform.transport), request, signal),
+    retry: false,
+  })
+
+export const cognitionQueries = {
+  why: whyQuery,
+  sessions: sessionsQuery,
+  /** The key of the saved conversations, to read them again. */
+  sessionsKey: cognitionKeys.sessions,
+  messages: messagesQuery,
+}
+
+export const cognitionMutations = {
+  ask: askMutation,
+  feedback: feedbackMutation,
+  kpiEvent: kpiEventMutation,
+  deleteSession: deleteSessionMutation,
+  compileRule: compileRuleMutation,
+  tryRule: tryRuleMutation,
+  replay: replayMutation,
+}

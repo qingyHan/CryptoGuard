@@ -50,7 +50,7 @@ describe('stream frames', () => {
     expect(eventOf(': heartbeat')).toBeUndefined()
   })
 
-  it('refuses a frame without data, an unknown event and a sequence of 0 [C-C7-64]', () => {
+  it('refuses a frame without data, an unknown event and a sequence of 0 [C-C7-64] [C-C7-80]', () => {
     expect(reasonOf(() => eventOf('event: delta'))).toBe('invalid_frame')
     expect(reasonOf(() => eventOf(frameOf('surprise', 1, {})))).toBe('unsupported_event')
     expect(reasonOf(() => eventOf(frameOf('delta', 0, { text: '' })))).toBe('invalid_envelope')

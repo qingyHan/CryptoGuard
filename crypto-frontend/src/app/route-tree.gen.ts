@@ -14,6 +14,7 @@ import { Route as LoginRouteImport } from './../routes/login'
 import { Route as RegisterRouteImport } from './../routes/register'
 import { Route as WorkspaceIndexRouteImport } from './../routes/_workspace/index'
 import { Route as WorkspaceAlertsRouteImport } from './../routes/_workspace/alerts'
+import { Route as WorkspaceCopilotRouteImport } from './../routes/_workspace/copilot'
 import { Route as WorkspaceDashboardRouteImport } from './../routes/_workspace/dashboard'
 import { Route as WorkspaceDesignRouteImport } from './../routes/_workspace/design'
 import { Route as WorkspaceMarketRouteImport } from './../routes/_workspace/market'
@@ -43,6 +44,11 @@ const WorkspaceAlertsRoute = WorkspaceAlertsRouteImport.update({
   path: '/alerts',
   getParentRoute: () => WorkspaceRoute,
 } as any)
+const WorkspaceCopilotRoute = WorkspaceCopilotRouteImport.update({
+  id: '/copilot',
+  path: '/copilot',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
 const WorkspaceDashboardRoute = WorkspaceDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -69,6 +75,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/alerts': typeof WorkspaceAlertsRoute
+  '/copilot': typeof WorkspaceCopilotRoute
   '/dashboard': typeof WorkspaceDashboardRoute
   '/design': typeof WorkspaceDesignRoute
   '/market': typeof WorkspaceMarketRoute
@@ -78,6 +85,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/alerts': typeof WorkspaceAlertsRoute
+  '/copilot': typeof WorkspaceCopilotRoute
   '/dashboard': typeof WorkspaceDashboardRoute
   '/design': typeof WorkspaceDesignRoute
   '/market': typeof WorkspaceMarketRoute
@@ -90,6 +98,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/_workspace/alerts': typeof WorkspaceAlertsRoute
+  '/_workspace/copilot': typeof WorkspaceCopilotRoute
   '/_workspace/dashboard': typeof WorkspaceDashboardRoute
   '/_workspace/design': typeof WorkspaceDesignRoute
   '/_workspace/market': typeof WorkspaceMarketRoute
@@ -103,6 +112,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/alerts'
+    | '/copilot'
     | '/dashboard'
     | '/design'
     | '/market'
@@ -112,6 +122,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/alerts'
+    | '/copilot'
     | '/dashboard'
     | '/design'
     | '/market'
@@ -123,6 +134,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/_workspace/alerts'
+    | '/_workspace/copilot'
     | '/_workspace/dashboard'
     | '/_workspace/design'
     | '/_workspace/market'
@@ -173,6 +185,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceAlertsRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/copilot': {
+      id: '/_workspace/copilot'
+      path: '/copilot'
+      fullPath: '/copilot'
+      preLoaderRoute: typeof WorkspaceCopilotRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
     '/_workspace/dashboard': {
       id: '/_workspace/dashboard'
       path: '/dashboard'
@@ -206,6 +225,7 @@ declare module '@tanstack/react-router' {
 
 interface WorkspaceRouteChildren {
   WorkspaceAlertsRoute: typeof WorkspaceAlertsRoute
+  WorkspaceCopilotRoute: typeof WorkspaceCopilotRoute
   WorkspaceDashboardRoute: typeof WorkspaceDashboardRoute
   WorkspaceDesignRoute: typeof WorkspaceDesignRoute
   WorkspaceMarketRoute: typeof WorkspaceMarketRoute
@@ -215,6 +235,7 @@ interface WorkspaceRouteChildren {
 
 const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceAlertsRoute: WorkspaceAlertsRoute,
+  WorkspaceCopilotRoute: WorkspaceCopilotRoute,
   WorkspaceDashboardRoute: WorkspaceDashboardRoute,
   WorkspaceDesignRoute: WorkspaceDesignRoute,
   WorkspaceMarketRoute: WorkspaceMarketRoute,

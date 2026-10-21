@@ -104,7 +104,7 @@ function card(id: string): HTMLElement {
 const report = (): Promise<HTMLElement> => screen.findByRole('article', { name: /的追因报告$/ })
 
 describe('Why report · reading', () => {
-  it('opens from the row by record id, in the dock under 追因', async () => {
+  it('opens from the row by record id, in the dock under 追因 [C-C7-83→M58]', async () => {
     const user = userEvent.setup()
     const calls = serveWhy()
     const { router } = await renderWhy('/alerts')
@@ -365,7 +365,7 @@ describe('Why report · going on', () => {
     expect(within(card('orderbook-SOL-15')).getByRole('button', { name: /^在 K 线看 SOL-USDT/ })).toBeInTheDocument()
   })
 
-  it('takes the evidence on to the investigation as an ALERT subject, its question in the composer [C-A7-16→M58] [C-W7-17]', async () => {
+  it('takes the evidence on to the investigation as an ALERT subject, its question in the composer [C-A7-16→M58] [C-W7-17] [C-C7-84→M58]', async () => {
     const user = userEvent.setup()
     serveWhy()
     await renderWhy()

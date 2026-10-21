@@ -38,7 +38,7 @@ const node = (nodeType: string, payload: unknown, extra: Partial<EvidenceNode> =
 const sidecar = () => whyReportOf(dataOf('cognition/why.sidecar'))
 
 describe('the Why report', () => {
-  it('reads the backend’s snake_case names and the JSON text of each payload', () => {
+  it('reads the backend’s snake_case names and the JSON text of each payload [C-C7-71]', () => {
     const report = sidecar()
     expect(report.drivers).toEqual([
       { claim: '现货买盘在 3 分钟内集中成交', evidenceIds: ['kline-SOL-USDT-15', 'trades-SOL-15'], confidence: 0.72 },

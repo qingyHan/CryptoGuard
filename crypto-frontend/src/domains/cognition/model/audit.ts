@@ -13,12 +13,18 @@ export const VERDICT_TEXT: Readonly<Record<Verdict, string>> = { ACCEPT: '接纳
 /** At most this many characters of rationale travel with a verdict. */
 export const RATIONALE_LIMIT = 200
 
-type KpiEventType = 'alert_view' | 'alert_view_duration' | 'evidence_drilldown' | 'alert_action'
+type KpiEventType =
+  | 'alert_view'
+  | 'alert_view_duration'
+  | 'evidence_drilldown'
+  | 'alert_action'
+  | 'agent_chat_response'
+  | 'agent_chat_feedback'
 
 export interface KpiEvent {
   eventType: KpiEventType
-  /** The alert's business id. */
-  alertId: string
+  /** The alert's business id, when the event is about one. */
+  alertId: string | undefined
   symbol: string | undefined
   latencyMs: number | undefined
   clientTs: number

@@ -80,8 +80,8 @@ describe('evidence dock', () => {
     const dock = await screen.findByRole('dialog', { name: '证据坞' })
     const composer = await within(dock).findByRole('textbox', { name: '研判问题' })
     expect(composer).toHaveValue('请结合项目运行态、数据新鲜度、质量门禁和当前行情，给出只读风险研判。')
-    expect(within(dock).getByText('来自运行总览')).toBeInTheDocument()
-    expect(within(dock).getByText('BTC-USDT')).toBeInTheDocument()
+    expect(within(dock).getByText('来自运行总览').closest('p')).toHaveTextContent('来自运行总览BTC-USDT')
+    expect(within(dock).getByRole('combobox', { name: '交易对' })).toHaveValue('BTC-USDT')
     expect(bodies).toHaveLength(0)
   })
 
@@ -249,11 +249,12 @@ describe('evidence dock', () => {
     ).toBeInTheDocument()
   })
 
-  it('sits beside the page on wide screens, resizes from the keyboard within its range, and remembers the width', async () => {
+  it('starts closed, sits beside the page on wide screens, resizes from the keyboard within its range, and remembers the width [C-C7-06→M59] [C-C7-07→M59]', async () => {
     const user = userEvent.setup()
     serveCapturedTurn()
     screenWidth(1440)
     await renderDashboard()
+    expect(screen.queryByRole('complementary', { name: '证据坞' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '打开证据坞' }))
 
@@ -271,5 +272,35 @@ describe('evidence dock', () => {
     await user.click(within(dock).getByRole('button', { name: '收起证据坞' }))
     expect(screen.queryByRole('complementary', { name: '证据坞' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开证据坞' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('takes focus into the narrow dock and gives it back on closing [C-C7-09→M59]', async () => {
+    const user = userEvent.setup()
+    serveCapturedTurn()
+    await renderDashboard()
+    const launch = screen.getByRole('button', { name: '研判' })
+
+    await user.click(launch)
+    const dock = await screen.findByRole('dialog', { name: '证据坞' })
+    await within(dock).findByRole('textbox', { name: '研判问题' })
+    expect(dock).toContainElement(document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    await user.click(within(dock).getByRole('button', { name: '收起证据坞' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '证据坞' })).not.toBeInTheDocument()
+    })
+    expect(launch).toHaveFocus()
+  })
+
+  it('beside the page, opening the dock leaves focus with the page [C-C7-09→M59]', async () => {
+    const user = userEvent.setup()
+    serveCapturedTurn()
+    screenWidth(1440)
+    await renderDashboard()
+    const launch = screen.getByRole('button', { name: '研判' })
+
+    await user.click(launch)
+    const dock = await screen.findByRole('complementary', { name: '证据坞' })
+    await within(dock).findByRole('textbox', { name: '研判问题' })
+    expect(launch).toHaveFocus()
   })
 })

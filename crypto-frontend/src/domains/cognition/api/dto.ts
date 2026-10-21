@@ -4,6 +4,8 @@
  * type fails the read rather than being guessed at. Unknown fields are ignored.
  */
 import type { AgentReply, AgentStep, AnswerView } from '../model/reply'
+import type { ChatSession, Replay, RuleTrial, StoredMessage } from '../model/session'
+import { replayFrom, utcMomentOf } from '../model/views'
 import {
   caseOutcomeOf,
   caseSimilarityOf,
@@ -219,3 +221,82 @@ export function whyReportOf(data: unknown): WhyReport {
     correlationId: named('correlation_id', 'correlationId'),
   }
 }
+
+function sessionOf(row: unknown): ChatSession {
+  if (!isRecord(row)) throw new TypeError('A saved conversation is not an object.')
+  const sessionId = row['sessionId']
+  if (typeof sessionId !== 'string' || sessionId.trim() === '') throw new TypeError('A saved conversation has no id.')
+  const title = text(row, 'title')
+  const symbol = text(row, 'symbol')
+  return {
+    sessionId,
+    title: title?.trim() === '' ? undefined : title,
+    symbol: symbol?.trim() === '' ? undefined : symbol,
+    messageCount: present(row, 'messageCount', isCount, 'a count'),
+    updatedAt: utcMomentOf(row['updatedAt']) ?? utcMomentOf(row['createdAt']),
+  }
+}
+
+/** GET /cognition/chat/sessions: a list; no data is no conversations. */
+export function chatSessionsOf(data: unknown): ChatSession[] {
+  if (data === null || data === undefined) return []
+  if (!Array.isArray(data)) throw new TypeError('The saved conversations are not a list.')
+  return data.map(sessionOf)
+}
+
+function storedMessageOf(row: unknown): StoredMessage {
+  if (!isRecord(row)) throw new TypeError('A saved message is not an object.')
+  const role = text(row, 'role')
+  if (role === 'assistant' || role === 'agent') return { role: 'agent', reply: agentReplyOf(row) }
+  const content = text(row, 'content')
+  if (content === undefined) throw new TypeError('A saved message has no text.')
+  const message = { messageId: text(row, 'messageId'), text: content, at: instantOf(text(row, 'createdAt')) }
+  return role === 'user' ? { role: 'user', ...message } : { role: 'system', ...message }
+}
+
+/** GET /cognition/chat/sessions/{id}/messages: oldest first, as the server keeps them. */
+export function storedMessagesOf(data: unknown): StoredMessage[] {
+  if (!Array.isArray(data)) throw new TypeError('The saved messages are not a list.')
+  return data.map(storedMessageOf)
+}
+
+/** DELETE /cognition/chat/sessions/{id}: whether the server says it deleted that conversation. */
+export function deletionOf(data: unknown): { deleted: boolean; sessionId: string } {
+  if (!isRecord(data) || typeof data['deleted'] !== 'boolean' || typeof data['sessionId'] !== 'string') {
+    throw new TypeError('The deletion answer is not { deleted, sessionId }.')
+  }
+  return { deleted: data['deleted'], sessionId: data['sessionId'] }
+}
+
+/** POST /cognition/cep/compile: the compiled rule, JSON text. */
+export function compiledRuleOf(data: unknown): string {
+  if (typeof data !== 'string' || data.trim() === '') throw new TypeError('The compiled rule is not text.')
+  return data
+}
+
+const numberOf = (fields: Fields, key: string): number | undefined => present(fields, key, isFinite, 'a number')
+
+/** POST /cognition/cep/dryrun. Its status and the moments it fired at are required. */
+export function ruleTrialOf(data: unknown): RuleTrial {
+  if (!isRecord(data) || typeof data['status'] !== 'string') throw new TypeError('The rule trial has no status.')
+  const matched = data['matchedTimes']
+  if (!Array.isArray(matched) || !matched.every(isString)) throw new TypeError('The rule trial has no list of moments.')
+  const limitations = data['limitations']
+  return {
+    status: data['status'],
+    engine: text(data, 'engine'),
+    sampleBars: present(data, 'sampleBars', isCount, 'a count'),
+    observedDays: numberOf(data, 'observedDays'),
+    totalTriggers: present(data, 'totalTriggers', isCount, 'a count'),
+    perDay: numberOf(data, 'triggerFrequencyPerDay'),
+    matchedAt: matched.flatMap((moment) => {
+      const at = utcMomentOf(moment)
+      return at === undefined ? [] : [at]
+    }),
+    diagnostics: text(data, 'diagnostics'),
+    limitations: Array.isArray(limitations) ? limitations.filter(isString) : [],
+  }
+}
+
+/** POST /cognition/sandbox/replay (see `replayFrom`). */
+export const replayOf = (data: unknown): Replay => replayFrom(data)

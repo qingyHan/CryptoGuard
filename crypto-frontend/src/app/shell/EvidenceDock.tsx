@@ -31,9 +31,19 @@ export interface EvidenceDockProps {
   onTab: (tab: DockTab) => void
   /** Where the page's topic renders, while the dock shows it. */
   onSlot: (slot: HTMLElement | null) => void
+  /** The conversation is on screen as the page itself (the investigation page): the dock keeps only the page's topic. */
+  conversationElsewhere: boolean
+  /** Opens the conversation on the investigation page. */
+  onOpenPage: () => void
 }
 
-function DockBody({ conversation }: { conversation: Conversation | undefined }): React.JSX.Element {
+function DockBody({
+  conversation,
+  onOpenPage,
+}: {
+  conversation: Conversation | undefined
+  onOpenPage: () => void
+}): React.JSX.Element {
   const loading = <p className="text-sm text-text-3">正在加载研判…</p>
   return (
     <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
@@ -41,7 +51,7 @@ function DockBody({ conversation }: { conversation: Conversation | undefined }):
         loading
       ) : (
         <Suspense fallback={loading}>
-          <ConversationPanel conversation={conversation} />
+          <ConversationPanel conversation={conversation} onOpenPage={onOpenPage} />
         </Suspense>
       )}
     </div>
@@ -98,13 +108,15 @@ interface HeaderProps {
   pageLabel: string | undefined
   tab: DockTab
   onTab: (tab: DockTab) => void
+  /** Only the page's topic is offered (see `conversationElsewhere`). */
+  pageOnly: boolean
 }
 
-function Header({ onClose, pageLabel, tab, onTab }: HeaderProps): ReactNode {
+function Header({ onClose, pageLabel, tab, onTab, pageOnly }: HeaderProps): ReactNode {
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-rule px-4">
-      {pageLabel === undefined ? (
-        <h2 className="text-md font-semibold text-text-1">研判</h2>
+      {pageLabel === undefined || pageOnly ? (
+        <h2 className="text-md font-semibold text-text-1">{pageLabel ?? '研判'}</h2>
       ) : (
         // Two views of the dock, switched like a segmented control; the shell carries no tab library.
         <fieldset aria-label="证据坞内容" className="m-0 flex gap-5 border-0 p-0">
@@ -147,16 +159,26 @@ export function EvidenceDock({
   tab,
   onTab,
   onSlot,
+  conversationElsewhere,
+  onOpenPage,
 }: EvidenceDockProps): React.JSX.Element | null {
   const close = (): void => {
     onOpenChange(false)
   }
-  const showingPage = pageLabel !== undefined && tab === 'page'
-  const header = <Header onClose={close} pageLabel={pageLabel} tab={showingPage ? 'page' : 'copilot'} onTab={onTab} />
+  const showingPage = pageLabel !== undefined && (tab === 'page' || conversationElsewhere)
+  const header = (
+    <Header
+      onClose={close}
+      pageLabel={pageLabel}
+      tab={showingPage ? 'page' : 'copilot'}
+      onTab={onTab}
+      pageOnly={conversationElsewhere}
+    />
+  )
   const body = showingPage ? (
     <div ref={onSlot} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4" />
   ) : (
-    <DockBody conversation={conversation} />
+    <DockBody conversation={conversation} onOpenPage={onOpenPage} />
   )
   if (!wide) {
     return (

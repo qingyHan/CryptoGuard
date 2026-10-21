@@ -327,47 +327,47 @@
 - **C-C7-01** 上下文：kind 闭集与大小写归一（`copilotContext.test.js`）。
 - **C-C7-02** 上下文：symbol 归一、alertId 字符串化、timestamp 解析、evidenceNodeIds 去重，结果冻结（同上）。
 - **C-C7-03** 上下文：URL 投影不含 initialMessage（同上）。
-- **C-C7-04** 上下文：富上下文只消费一次，第二次返回 fallback（同上）。
-- **C-C7-05** 启动按钮：store 中保留 label 与 initialMessage，路由 query 只含稳定标识且不含提示词（`CopilotLaunchButton.test.js`）。
-- **C-C7-06** 工作台：停靠时初始最小化且对话区隐藏（`CopilotWorkspace.test.js`）。
-- **C-C7-07** 工作台：宽度 400–480 并写入样式变量（同上）。
-- **C-C7-08** 工作台：停靠、全屏、最小化切换保持同一 ChatPanel 实例（同上）。
-- **C-C7-09** 工作台：焦点在助手内时窄化 → 焦点到“全屏展开”，全屏 → 焦点到对话区；焦点在业务页时不抢焦点（同上）。
+- **C-C7-04** 上下文：富上下文只消费一次，第二次返回 fallback（同上）。 有意变更 → 09 M59：没有一次性富上下文仓库：页面经 `CopilotLaunchContext` 直接把主题交给会话；`/copilot` 地址里的主题交出一次后即从地址移除，刷新或返回不会再交一次。
+- **C-C7-05** 启动按钮：store 中保留 label 与 initialMessage，路由 query 只含稳定标识且不含提示词（`CopilotLaunchButton.test.js`）。 有意变更 → 09 M59：启动不改地址：主题与问题直接交给工作区的会话并打开证据坞，地址里既无提示词也无主题。
+- **C-C7-06** 工作台：停靠时初始最小化且对话区隐藏（`CopilotWorkspace.test.js`）。 有意变更 → 09 M59：没有停靠/最小化工作台：证据坞初始关闭，由「研判」或顶栏按钮打开。
+- **C-C7-07** 工作台：宽度 400–480 并写入样式变量（同上）。 有意变更 → 09 M59：证据坞宽度 360–560 px（默认 440），方向键/Home/End 调整，作为偏好保存在本浏览器。
+- **C-C7-08** 工作台：停靠、全屏、最小化切换保持同一 ChatPanel 实例（同上）。 有意变更 → 09 M59：整个工作区只有一个会话控制器：证据坞与 `/copilot` 页显示同一个会话，在坞中开始的研判在研判页继续可见。
+- **C-C7-09** 工作台：焦点在助手内时窄化 → 焦点到“全屏展开”，全屏 → 焦点到对话区；焦点在业务页时不抢焦点（同上）。 有意变更 → 09 M59：宽屏证据坞在页面旁打开且不移动焦点；窄屏证据坞是模态对话框，焦点进入、关闭后回到触发按钮。
 - **C-C7-10** 工作台：同路由新上下文在研判进行中只排队（按钮禁用），空闲确认后才替换对话并清空 store（同上）。
 - **C-C7-11** 工作台：挂载时消费已准备的 ALERT 上下文（同上）。
-- **C-C7-12** 工作台：显示“只读建议 / 证据约束”（同上）。
-- **C-C7-13** 工作台：data-state 跟随 ChatPanel（同上）。
+- **C-C7-12** 工作台：显示“只读建议 / 证据约束”（同上）。 有意变更 → 09 M59：欢迎面板写明「只读判断；每个结论都附可核对的证据」，不再用治理徽标。
+- **C-C7-13** 工作台：data-state 跟随 ChatPanel（同上）。 有意变更 → 09 M59：没有 data-state 属性：会话列表的读取中（骨架）、失败与空态各自以可见文本呈现。
 - **C-C7-14** ChatPanel：在途请求跨工作台模式与路由切换存活，仅卸载时中止（`ChatPanel.test.js`）。
 - **C-C7-15** ChatPanel：上下文预填在历史返回前完成、不执行任何 API、用户修改不被覆盖（同上）。
 - **C-C7-16** ChatPanel：草稿恢复不触发调查（同上）。
 - **C-C7-17** ChatPanel：草稿按账号隔离、旧版键不恢复、无合法 userId 不持久化（同上）。
 - **C-C7-18** ChatPanel：乱序的历史结果被忽略，且不解锁新请求（同上）。
 - **C-C7-19** ChatPanel：新建会话后迟到的历史不回填（同上）。
-- **C-C7-20** ChatPanel：在途时选择、新建、删除会话均被拒绝，停止后恢复（同上）。
+- **C-C7-20** ChatPanel：在途时选择、新建、删除会话均被拒绝，停止后恢复（同上）。 有意变更 → 09 M59：研判进行中，选择、新建、删除会话的控件禁用并写明原因，而不是点击后再提示。
 - **C-C7-21** ChatPanel：删除确认返回时复查运行态（同上）。
 - **C-C7-22** ChatPanel：删除中的会话禁止发送且保留草稿（同上）。
 - **C-C7-23** ChatPanel：删除失败或未确认时保留会话并可继续发送（同上）。
 - **C-C7-24** ChatPanel：历史失败不等于空、阻止发送，重试后恢复（同上）。
-- **C-C7-25** ChatPanel：会话列表失败通过 data-state-change 上报 `copilot_sessions_unavailable`（同上）。
-- **C-C7-26** ChatPanel：选择会话渲染消息，Trace 缩写为 `session-…long` 并可复制（同上）。
+- **C-C7-25** ChatPanel：会话列表失败通过 data-state-change 上报 `copilot_sessions_unavailable`（同上）。 有意变更 → 09 M59：不再上报 data-state-change：会话列表失败时写「认知服务暂不可用」（信封 503）或失败原因，并提供「重新读取」。
+- **C-C7-26** ChatPanel：选择会话渲染消息，Trace 缩写为 `session-…long` 并可复制（同上）。 有意变更 → 09 M59：Trace 改称「会话 ID」，缩写为前 8…后 4 并可复制；每条回答另列「关联 ID」（correlationId）。
 - **C-C7-27** ChatPanel：新会话请求的 `sessionId` 以 `session-` 开头并含 requestId（同上）。
 - **C-C7-28** ChatPanel：回复后重载会话列表，并上报字段精确的 KPI（同上）。
 - **C-C7-29** ChatPanel：反馈 KPI 复用回复的 decisionTraceId / decisionTriggerTimestamp（同上）。
 - **C-C7-30** ChatPanel：继续已有会话后列表元数据刷新（同上）。
 - **C-C7-31** ChatPanel：未知证据资格在反馈中保持 null（同上）。
-- **C-C7-32** ChatPanel：ALERT 上下文横幅显示 label 与“告警 <id>”，KPI 带 alertId（同上）。
+- **C-C7-32** ChatPanel：ALERT 上下文横幅显示 label 与“告警 <id>”，KPI 带 alertId（同上）。 有意变更 → 09 M59：横幅写「预警 <业务 ID>」（全站用「预警」）；KPI 的 alertId 为业务 ID。
 - **C-C7-33** ChatPanel：斜杠建议与快捷指令只填入输入框（同上）。
-- **C-C7-34** ChatPanel：CEP dry-run 报告含状态、样本数与“不表示规则已部署”；matchedTimes 非数组时置空（同上）。
+- **C-C7-34** ChatPanel：CEP dry-run 报告含状态、样本数与“不表示规则已部署”；matchedTimes 非数组时置空（同上）。 有意变更 → 09 M59：试算报告标「本地结果 · 未保存到会话」、无反馈；接口层对 matchedTimes 非字符串数组整体拒绝（见 C-C7-74），报告不会拿到非数组。
 - **C-C7-35** ChatPanel：5xx 且未收到任何帧时以**相同 payload / requestId** 回退一次（同上）。
 - **C-C7-36** ChatPanel：协议错误不回退，并显示“推理流已中断”（同上）。
 - **C-C7-37** ChatPanel：收到 session 后失败不回退，且保留 Trace（同上）。
 - **C-C7-38** ChatPanel：停止后保留已确认会话、重载列表、不发 KPI、不重发（同上）。
 - **C-C7-39** ChatPanel：加载气泡初始阶段为“正在连接研判服务…”与 0 秒（同上）。
-- **C-C7-40** Composer：仅在可取消请求时显示“停止接收”；历史加载中显示禁用的“加载历史中”（`ChatComposer.test.js`）。
+- **C-C7-40** Composer：仅在可取消请求时显示“停止接收”；历史加载中显示禁用的“加载历史中”（`ChatComposer.test.js`）。 有意变更 → 09 M59：历史读取中发送按钮为禁用的「读取历史中」；「停止接收」只在研判或本地命令进行中出现。
 - **C-C7-41** 会话列表：元数据、缺省 symbol 与“—”时间、事件载荷（`ChatSessionList.test.js`）。
 - **C-C7-42** 消息列表：欢迎面板、气泡、加载气泡与 scrollToBottom（`ChatMessageList.test.js`）。
 - **C-C7-43** 气泡：Markdown 渲染 `<strong>`、时间格式、四个反馈（`ChatMessageBubble.test.js`）。
-- **C-C7-44** 气泡：截断提示且不渲染视图；畸形 steps 不崩溃（同上）。
+- **C-C7-44** 气泡：截断提示且不渲染视图；畸形 steps 不崩溃（同上）。 有意变更 → 09 M59：截断提示保留且不渲染视图；畸形 steps 使整条消息被拒绝，历史读取显示失败而不是半条气泡（与 C-C7-69 一致）。
 - **C-C7-45** 气泡：未知证据资格保持 null；用户消息无时间线、视图与反馈（同上）。
 - **C-C7-46** 时间线：不从工具执行推断证据资格；`grounded:false` 显示“项目证据不足”（`ChatStepTimeline.test.js`）。
 - **C-C7-47** 时间线：展示降级原因与步骤细节；无 thought 不编造“步骤说明”（同上）。
@@ -395,20 +395,20 @@
 - **C-C7-69** 消息适配：13 类畸形字段拒绝（`utils/cognitionMessageAdapter.test.js`）。
 - **C-C7-70** 消息适配：null 字段接受且不改输入；历史 fallback 标志 true / false / null / undefined 原样保留（同上）。
 - **C-C7-71** API 契约：Why 与 feedback 端点不改载荷；snake_case 的 Why 元数据归一（`api/cognitionBase.test.js`）。
-- **C-C7-72** API 契约：KPI 过滤保留 0；会话解包（同上）。
+- **C-C7-72** API 契约：KPI 过滤保留 0；会话解包（同上）。 有意变更 → 09 M59：KPI 报表读取（仅 ADMIN/OPS）不属于本页；会话列表 `data` 为 null 视为空列表。
 - **C-C7-73** API 契约：CEP 与 sandbox 的端点与 signal；入参越界在发送前拒绝（同上）。
 - **C-C7-74** API 契约：响应 403、空串、matchedTimes 非字符串、缺字段时拒绝；会话列表与消息畸形时拒绝（同上）。
-- **C-C7-75** KPI：extra 对象转为 JSON 文本；合法 JSON 文本原样；非对象或非法 JSON 为 `'{}'` 并只记录原因（`api/cognition.test.js`）。
-- **C-C7-76** KPI：空 eventType 不发送；0 延迟保留；失败静默（同上）。
+- **C-C7-75** KPI：extra 对象转为 JSON 文本；合法 JSON 文本原样；非对象或非法 JSON 为 `'{}'` 并只记录原因（`api/cognition.test.js`）。 有意变更 → 09 M59：extra 在类型上总是对象，序列化为 JSON 文本；超过 16384 字符时发送 `{}`。
+- **C-C7-76** KPI：空 eventType 不发送；0 延迟保留；失败静默（同上）。 有意变更 → 09 M59：eventType 是封闭类型，不存在空值；0 延迟保留；失败静默。
 - **C-C7-77** Markdown：粗体、行内代码、列表、代码块、表格（`utils/markdown.test.js`）。
 - **C-C7-78** Markdown：原始 `<script>`、`<img onerror>` 不产出可执行标签（同上）。
 - **C-C7-79** Markdown：外链带 `_blank` 与 `noopener noreferrer`（同上）。
 - **C-C7-80** 类型契约：SSE 事件为封闭集合，sequence 必须为数字；Why `confidence` 必须为数字（`tests/types/cognition-stream.contract.js`、`tests/types/cognition-why.contract.js`）。
 - **C-C7-81** E2E：暗色主题语义表面；全程无 pageerror、无 a11y 违规（`tests/e2e/alerts-copilot-theme.spec.js`）。
-- **C-C7-82** E2E：/alerts 页头“智能研判”跳转 `/copilot?context=GENERAL` 并显示欢迎面板；对话区不超出视口、无整页滚动（同上）。
-- **C-C7-83** E2E：“智能追因”抽屉挂在 body 且全高（同上）。
-- **C-C7-84** E2E：“携带证据继续对话”跳转 `/copilot?context=ALERT`，横幅含 `来自智能追因 · BTC-USDT · Trace trace-e2e-1` 与“告警 alert-e2e-1”（同上）。
-- **C-C7-85** E2E：模型证据卡在 640px 宽不横向溢出（同上）。（该 spec 与现实现存在不一致，见 §8。）
+- **C-C7-82** E2E：/alerts 页头“智能研判”跳转 `/copilot?context=GENERAL` 并显示欢迎面板；对话区不超出视口、无整页滚动（同上）。 有意变更 → 09 M59：预警页头的「研判」打开证据坞（B3-02）；`/copilot` 可直达，显示欢迎面板与历史会话，对话区在视口内、整页不滚动。
+- **C-C7-83** E2E：“智能追因”抽屉挂在 body 且全高（同上）。 有意变更 → 09 M58：Why 报告是证据坞的「追因」主题，宽屏在页面旁、窄屏为模态面板，均占满可用高度。
+- **C-C7-84** E2E：“携带证据继续对话”跳转 `/copilot?context=ALERT`，横幅含 `来自智能追因 · BTC-USDT · Trace trace-e2e-1` 与“告警 alert-e2e-1”（同上）。 有意变更 → 09 M58：「携带证据继续研判」不跳转：坞切到「研判」，以 ALERT 主题与「预警 <业务 ID>」横幅预填问题。
+- **C-C7-85** E2E：模型证据卡在 640px 宽不横向溢出（同上）。（该 spec 与现实现存在不一致，见 §8。） 有意变更 → 09 M58：Why 报告在 390 px 宽的手机上不横向溢出。
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **E2E 与实现脱节（待确认是否仍在 CI 运行）**：spec 期望从 Why 继续后页面出现回答文本（`alerts-copilot-theme.spec.js:228`），但实现**从不自动发送** initialMessage；spec 点击 tab“时序归因流”（`:286`），实际 tab 文案为“证据时间线”（`WhyDrawer.vue:155`）。

@@ -72,7 +72,14 @@ export interface ChartPriceLine {
 }
 
 export type ChartSeries =
-  | { id: string; kind: 'line' | 'area'; tone: ChartTone; points: readonly GapPoint[] }
+  | {
+      id: string
+      kind: 'line' | 'area'
+      tone: ChartTone
+      points: readonly GapPoint[]
+      /** Marks on the line; a marked line is fitted to the width so every mark is in view. */
+      markers?: readonly ChartMarker[]
+    }
   | {
       id: string
       kind: 'candles'
@@ -307,19 +314,22 @@ export function createChartModel(container: HTMLElement, surface: string, initia
     if (grows) entry.api.update(last)
     else {
       entry.api.setData(points)
-      // New candles fill the width, however few there are; an extension keeps the reader's view.
-      if (spec.kind === 'candles') chart.timeScale().fitContent()
+      // New candles (or a marked line) fill the width, however few there are; an extension keeps the
+      // reader's view.
+      if (spec.kind === 'candles' || (spec.kind !== 'volume' && spec.markers !== undefined)) {
+        chart.timeScale().fitContent()
+      }
     }
     entry.first = first
     entry.last = last?.time
     entry.length = points.length
   }
 
-  /** Draws a candle series' markers and price lines in the current colours, when they changed or `force`. */
+  /** Draws a series' markers (and a candle series' price lines) in the current colours, when they changed or `force`. */
   const decorate = (spec: ChartSeries, entry: Entry, force: boolean): void => {
-    if (spec.kind !== 'candles') return
+    if (spec.kind === 'volume' || (spec.kind !== 'candles' && spec.markers === undefined)) return
     const markers = spec.markers ?? []
-    const lines = spec.lines ?? []
+    const lines = spec.kind === 'candles' ? (spec.lines ?? []) : []
     const key = JSON.stringify([markers, lines])
     if (!force && key === entry.decorations) return
     entry.decorations = key
