@@ -3,7 +3,7 @@ import { SessionChangedError } from '@/shared/lib/session'
 
 import { LoginFailure, type LoginFailureKind } from '../model/login-failure'
 import { normaliseRole, type Credentials, type UserProfile } from '../model/profile'
-import { authTokenDto, renewedTokenDto, userProfileDto, type UserProfileDto } from './dto'
+import { authTokenOf, renewedTokenOf, userProfileOf, type UserProfileDto } from './dto'
 import { sessionEndpoints } from './endpoints'
 
 export interface SignedIn {
@@ -23,7 +23,7 @@ function toUserProfile(dto: UserProfileDto): UserProfile {
 }
 
 const toSignedIn = (data: unknown): SignedIn => {
-  const dto = authTokenDto.parse(data)
+  const dto = authTokenOf(data)
   return { accessToken: dto.accessToken, user: toUserProfile(dto.user) }
 }
 
@@ -42,7 +42,7 @@ export function refresh(http: HttpClient, signal: AbortSignal): Promise<Renewed>
   return http.send(sessionEndpoints.refresh, {
     signal,
     parse: (data) => {
-      const dto = renewedTokenDto.parse(data)
+      const dto = renewedTokenOf(data)
       return {
         accessToken: dto.accessToken,
         user: dto.user === undefined || dto.user === null ? undefined : toUserProfile(dto.user),
@@ -53,7 +53,7 @@ export function refresh(http: HttpClient, signal: AbortSignal): Promise<Renewed>
 
 /** The signed-in user as the backend knows them now (roles are re-read from the database on every request). */
 export function fetchProfile(http: HttpClient, signal: AbortSignal): Promise<UserProfile> {
-  return http.send(sessionEndpoints.me, { signal, parse: (data) => toUserProfile(userProfileDto.parse(data)) })
+  return http.send(sessionEndpoints.me, { signal, parse: (data) => toUserProfile(userProfileOf(data)) })
 }
 
 /** Ends the session at the backend. The response carries no data. */

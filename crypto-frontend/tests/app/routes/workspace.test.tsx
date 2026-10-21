@@ -1,12 +1,25 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { sample } from '@test/fixtures/samples'
 import { server } from '@test/msw/server'
 import { respondWith } from '@test/msw/samples'
 import { renderRoute } from '@test/render-route'
+
+// The shell and the pages these tests land on are lazy chunks; load them once up front so the first
+// test does not pay for transforming them inside its own time budget.
+beforeAll(async () => {
+  await Promise.all([
+    import('@/app/shell'),
+    import('@/app/shell/AccountMenu'),
+    import('@/app/shell/CommandPalette'),
+    import('@/pages/dashboard'),
+    import('@/pages/settings'),
+    import('@/pages/design'),
+  ])
+}, 30_000)
 
 interface Calls {
   refresh: number
