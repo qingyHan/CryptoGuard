@@ -4,7 +4,7 @@ import { LightningIcon } from '@phosphor-icons/react/dist/csr/Lightning'
 import { PlugsConnectedIcon } from '@phosphor-icons/react/dist/csr/PlugsConnected'
 import { QueueIcon } from '@phosphor-icons/react/dist/csr/Queue'
 
-import type { AlertStatistics } from '@/domains/alerts'
+import type { AlertBacklog } from '@/domains/alerts'
 import { exchangeOf } from '@/domains/market'
 import {
   CONNECTION_TEXT,
@@ -117,7 +117,7 @@ export interface PipelineSectionProps {
   pipeline: PipelineOverview | undefined
   pipelineFailed: boolean
   sources: SourcesHealth | undefined
-  statistics: AlertStatistics | undefined
+  backlog: AlertBacklog | undefined
 }
 
 /**
@@ -129,7 +129,7 @@ export function PipelineSection({
   pipeline,
   pipelineFailed,
   sources,
-  statistics,
+  backlog,
 }: PipelineSectionProps): React.JSX.Element {
   const now = useNow()
   const ago = (at: number | undefined, what: string): string =>
@@ -233,9 +233,9 @@ export function PipelineSection({
       key: 'alerts',
       name: '预警',
       icon: BellIcon,
-      tone: statistics === undefined ? 'unknown' : statistics.open > 0 ? 'warning' : 'ok',
-      state: statistics === undefined ? '数量未知' : `${String(statistics.open)} 条待处理`,
-      figures: statistics === undefined ? [] : [`共 ${formatNumber(statistics.total, 0)} 条`],
+      tone: backlog === undefined ? 'unknown' : backlog.open > 0 ? 'warning' : 'ok',
+      state: backlog === undefined ? '数量未知' : `${String(backlog.open)} 条待处理`,
+      figures: backlog === undefined ? [] : [`共 ${formatNumber(backlog.total, 0)} 条`],
       outflow: undefined,
     },
   ]

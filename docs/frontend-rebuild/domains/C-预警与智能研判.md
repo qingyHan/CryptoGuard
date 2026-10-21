@@ -109,19 +109,56 @@
 - → Copilot（页头按钮）：GENERAL 上下文，见上。
 
 ### 7. 测试揭示的必须行为
-- 草稿筛选修改不影响刷新/翻页/改页大小；查询后翻页使用已提交条件；改页大小回到第 1 页；清除某个已提交条件不会把其他未提交草稿带入请求，且保留草稿值（`AlertsWorkspace.test.js` “keeps draft edits out of refresh and paging”）。
-- 发起新请求立即清空旧行、选择与 total；过期请求结果（包括晚到的成功）和卸载后的结果不得回填（同上 “clears obsolete rows…”）。
-- 批量结果按真实 `success/total` 报告（1/2 → warning 含“1/2”）；清理过期 toast 使用后端 deleted；403 后列表/选择/total 清空（“reports real batch counts…”）。
-- 首次加载请求参数精确为 `{current:1,size:20,orderBy:'trigger_time',orderDirection:'desc'}`，概览 `limit=20`；统计来自当前页；`alertBrief` 推送合并进行内 `metadata.brief`（“loads alert stats…”）。
-- 分页响应格式无效 → error 态与 `预警分页响应格式无效`，不得显示为空（“rejects malformed alert pages…”）。
-- Why “继续追问”关闭抽屉并按指定 context 调用 prepare 与路由；Why 钻取到 Market 的 query 精确含 at=UTC 解析毫秒、alertId、evidenceNodeId、evidenceNodeType；无效时间不跳转（“routes Why evidence…”）。
-- 列表加载失败把错误传给列表组件（“passes a persistent retryable error…”）。
-- 通知概览：首次失败 error+retryable+errorCode；reload 只读概览、不触发重投；有快照后失败→degraded 并保留旧数据；并发 reload 旧响应不覆盖新响应；null/`{code:200,data:null}`/`{code:204}`/无 summary 均视为失败；已读返回 403 不报成功；重试结果 401、`data:null`、`delivered>scanned` 均不报成功且不重载概览；`{scanned:0,delivered:0}` 合法；403/401 → permission-denied、data=null、快照清空，之后成功可恢复（“keeps first-load failure separate…”）。
-- 通知面板：permission-denied 隐藏所有旧数据与按钮；error 只显示“暂不可用”且按钮只 emit reload；degraded 显示“历史快照”与旧指标，按钮只 reload；success 且有积压时按钮 emit retry；初次加载 `aria-busy=true` 且不渲染指标（`AlertNotificationRoutingPanel.test.js`）。
-- 详情：composite 来源披露“跨交易所复合市场/不代表单一交易所可执行报价”，`dqScore=null` 显示“未提供”且不得出现 `$0.00`；简报渲染命中率 61.0%、收益 0.80%；证据引用显示 `toolName · source`、OBSERVED/SYNTHETIC 及合成警示、规范化警示含原值；`grounded:false` 显示“项目证据不可用/工具取证失败/审计锚点”（`AlertsSectionComponents.test.js`）。
-- 统计条文案“筛选总数/本页未读/严重 n”；管理卡按钮顺序依次 emit mark-all-read/batch-delete/clean-expired/load-alerts；已提交筛选标签显示已提交值而非草稿；`isRead=false` 显示“未读”标签；行命令 view-chart/start-chat 传整行（同上）。
-- API：路径/方法/参数精确（`api/alert.test.js`）；保留完整信封；204 放行；500 拒绝并带后端 message；401/403 对读写均 reject 且带 `status`（`api/alertResponse.test.js`）。
-- E2E：见 Copilot 域 §7（`tests/e2e/alerts-copilot-theme.spec.js`）。
+
+> 2026-10-21 为 B3 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
+
+- **C-A7-01** 草稿筛选修改不影响刷新、翻页与改页大小（`AlertsWorkspace.test.js` “keeps draft edits out of refresh and paging”）。
+- **C-A7-02** 查询后翻页使用已提交条件（同上）。
+- **C-A7-03** 改页大小回到第 1 页（同上）。
+- **C-A7-04** 清除某个已提交条件不会把其他未提交草稿带入请求，且保留草稿值（同上）。
+- **C-A7-05** 发起新请求立即清空旧行、选择与 total（`AlertsWorkspace.test.js` “clears obsolete rows…”）。
+- **C-A7-06** 过期请求的结果（包括晚到的成功）不得回填（同上）。
+- **C-A7-07** 卸载后到达的结果不得回填（同上）。
+- **C-A7-08** 批量结果按真实 `success/total` 报告：1/2 → warning 含“1/2”（`AlertsWorkspace.test.js` “reports real batch counts…”）。
+- **C-A7-09** 清理过期的提示使用后端返回的 `deleted`（同上）。
+- **C-A7-10** 403 后列表、选择与 total 清空（同上）。
+- **C-A7-11** 首次加载的请求参数精确为 `{current:1,size:20,orderBy:'trigger_time',orderDirection:'desc'}`（`AlertsWorkspace.test.js` “loads alert stats…”）。
+- **C-A7-12** 通知概览首次请求 `limit=20`（同上）。
+- **C-A7-13** 统计来自当前页（同上）。
+- **C-A7-14** `alertBrief` 推送合并进对应行的 `metadata.brief`（同上）。
+- **C-A7-15** 分页响应格式无效 → error 态与 `预警分页响应格式无效`，不得显示为空（“rejects malformed alert pages…”）。
+- **C-A7-16** Why “继续追问”关闭抽屉，并按指定 context 调用 prepare 与路由（“routes Why evidence…”）。
+- **C-A7-17** Why 钻取到 Market 的 query 精确含 at（UTC 解析的毫秒）、alertId、evidenceNodeId、evidenceNodeType（同上）。
+- **C-A7-18** Why 钻取的时间无效时不跳转（同上）。
+- **C-A7-19** 列表加载失败把错误传给列表组件（“passes a persistent retryable error…”）。
+- **C-A7-20** 通知概览首次失败：error、retryable 与 errorCode（“keeps first-load failure separate…”）。
+- **C-A7-21** 通知概览 reload 只读概览，不触发重投（同上）。
+- **C-A7-22** 通知概览有快照后失败 → degraded 并保留旧数据（同上）。
+- **C-A7-23** 通知概览并发 reload 时旧响应不覆盖新响应（同上）。
+- **C-A7-24** 通知概览响应为 null、`{code:200,data:null}`、`{code:204}`、无 summary 均视为失败（同上）。
+- **C-A7-25** 通知已读返回 403 不报成功（同上）。
+- **C-A7-26** 重试结果为 401、`data:null`、`delivered>scanned` 时均不报成功且不重载概览；`{scanned:0,delivered:0}` 合法（同上）。
+- **C-A7-27** 通知概览 403/401 → permission-denied、data=null、快照清空，之后成功可恢复（同上）。
+- **C-A7-28** 通知面板 permission-denied 隐藏所有旧数据与按钮（`AlertNotificationRoutingPanel.test.js`）。
+- **C-A7-29** 通知面板 error 只显示“暂不可用”，按钮只触发 reload（同上）。
+- **C-A7-30** 通知面板 degraded 显示“历史快照”与旧指标，按钮只触发 reload（同上）。
+- **C-A7-31** 通知面板 success 且有积压时按钮触发 retry（同上）。
+- **C-A7-32** 通知面板初次加载 `aria-busy=true` 且不渲染指标（同上）。
+- **C-A7-33** 详情：composite 来源披露“跨交易所复合市场 / 不代表单一交易所可执行报价”（`AlertsSectionComponents.test.js`）。
+- **C-A7-34** 详情：`dqScore=null` 显示“未提供”，且不得出现 `$0.00`（同上）。
+- **C-A7-35** 详情：简报渲染命中率 61.0%、收益 0.80%（同上）。
+- **C-A7-36** 详情：证据引用显示 `toolName · source`、OBSERVED/SYNTHETIC 及合成警示、含原值的规范化警示（同上）。
+- **C-A7-37** 详情：`grounded:false` 显示“项目证据不可用 / 工具取证失败 / 审计锚点”（同上）。
+- **C-A7-38** 统计条文案“筛选总数 / 本页未读 / 严重 n”（同上）。
+- **C-A7-39** 管理卡按钮顺序依次触发 mark-all-read / batch-delete / clean-expired / load-alerts（同上）。
+- **C-A7-40** 已提交筛选标签显示已提交值而非草稿；`isRead=false` 显示“未读”标签（同上）。
+- **C-A7-41** 行命令 view-chart / start-chat 传整行（同上）。
+- **C-A7-42** API：路径、方法、参数精确（`api/alert.test.js`）。
+- **C-A7-43** API：保留完整信封；204 放行（`api/alertResponse.test.js`）。
+- **C-A7-44** API：500 拒绝并带后端 message（同上）。
+- **C-A7-45** API：401/403 对读写均 reject 且带 `status`（同上）。
+
+> E2E：见 Copilot 域 §7（`tests/e2e/alerts-copilot-theme.spec.js`）。
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **清理过期文案与后端语义不符**：确认框写“清理30天前的**已读**预警”，后端 SQL 删除 `created_at < now-30d` 的**全部**记录（不看 is_read）（`AlertsWorkspace.vue:620` vs `crypto-api-service/src/main/resources/mapper/AlertRecordMapper.xml:81-85`）。
@@ -284,18 +321,94 @@
 - 历史栏切换、停靠/全屏切换不重新请求、不清空草稿、不替换组件实例（`ChatPanel.test.js` “toggles history…”）。
 
 ### 7. 测试揭示的必须行为
-- 上下文：kind 闭集与大小写归一、symbol 归一、alertId 字符串化、timestamp 解析、evidenceNodeIds 去重，结果冻结；URL 投影不含 initialMessage；富上下文只消费一次，第二次返回 fallback（`copilotContext.test.js`）。
-- 启动按钮：store 中保留 label/initialMessage，路由 query 只含稳定标识且不含提示词（`CopilotLaunchButton.test.js`）。
-- 工作台：停靠初始最小化且对话区隐藏；宽度 400–480 并写入样式变量；停靠/全屏/最小化切换保持同一 ChatPanel 实例；焦点在助手内时窄化→焦点到“全屏展开”、全屏→焦点到对话区；焦点在业务页时不抢焦点；同路由新上下文在 busy 时只排队（按钮禁用），空闲确认后才替换对话并清空 store；挂载时消费 prepared ALERT 上下文；显示“只读建议/证据约束”；data-state 跟随 ChatPanel（`CopilotWorkspace.test.js`）。
-- ChatPanel：在途请求跨工作台模式与路由切换存活，仅卸载时中止；上下文预填在历史返回前完成、不执行任何 API、用户修改不被覆盖；草稿恢复不触发调查；草稿按账号隔离、旧版键不恢复、无合法 userId 不持久化；乱序历史结果被忽略且不解锁新请求；新建会话后迟到历史不回填；在途时选择/新建/删除均被拒绝、停止后恢复；删除确认返回时复查运行态；删除中会话禁止发送且保留草稿；删除失败或未确认时保留会话并可继续发送；历史失败不等于空、阻止发送、重试恢复；会话失败通过 data-state-change 上报 `copilot_sessions_unavailable`；选择会话渲染消息与 Trace 缩写 `session-…long` 并可复制；新会话请求 `sessionId` 以 `session-` 开头、含 requestId，回复后重载列表并上报 KPI（字段精确）；反馈 KPI 复用回复的 decisionTraceId/decisionTriggerTimestamp；继续已有会话后列表元数据刷新；未知证据资格在反馈中保持 null；ALERT 上下文横幅显示 label 与“告警 <id>”，KPI 带 alertId；斜杠建议与快捷指令只填入输入框；CEP dry-run 报告含状态/样本数/“不表示规则已部署”，matchedTimes 非数组时置空；5xx 预帧失败以**相同 payload/requestId**回退一次；协议错误不回退并显示“推理流已中断”；收到 session 后失败不回退且保留 Trace；停止后保留已确认会话、重载列表、不发 KPI、不重发；加载气泡初始阶段“正在连接研判服务…”与 0 秒（`ChatPanel.test.js`）。
-- 组件：Composer 仅在可取消请求时显示“停止接收”，历史加载中显示禁用的“加载历史中”（`ChatComposer.test.js`）；会话列表元数据、缺省 symbol 与“—”时间、事件载荷（`ChatSessionList.test.js`）；消息列表欢迎面板/气泡/加载气泡/scrollToBottom（`ChatMessageList.test.js`）；气泡 Markdown 渲染 `<strong>`、时间格式、四个反馈、截断提示不渲染视图、畸形 steps 不崩溃、未知证据资格保持 null、用户消息无时间线/视图/反馈（`ChatMessageBubble.test.js`）；时间线不从工具执行推断证据资格、展示降级原因与步骤细节、无 thought 不编造“步骤说明”、`grounded:false` 显示“项目证据不足”（`ChatStepTimeline.test.js`）；欢迎面板三张卡（`ChatWelcomePanel.test.js`）；加载气泡（`ChatLoadingBubble.test.js`）。
-- 动态视图：空/非法 K 线不绘图并说明；成交量未知披露但仍绘图；注册表元数据；未知类型 JSON 兜底；合成盘口标注（`DynamicViewRenderer.test.js`、`dynamicViewRegistry.test.js`）；K 线整窗拒绝 10 类非法行、拒绝重复时间、倒序 snake_case 输入按时间排序且不改原数组、元组契约、空 vs 非法区分（`dynamicViewKline.test.js`）；盘口累计深度（`dynamicViewOrderbook.test.js`）；成交按时间倒序不改原数组、maker 计卖（`dynamicViewTradeBurst.test.js`）；链上地址缩写与线宽上限 6（`dynamicViewOnChainFlow.test.js`）；反事实叙事 Markdown 且消毒 `<img>/<script>`（`dynamicViewCounterfactual.test.js`）。
-- 流协议（`api/cognition.test.js`、`utils/cognitionStreamProtocol.test.js`）：带 Bearer 与 Accept 头；`\r\n` 与多行 data；final 非对象/steps 非数组拒绝并 cancel+releaseLock；delta 重组；final 后 delta 拒绝；序号跳跃拒绝并以原因 cancel；重复序号忽略；任一绑定事件的会话变更拒绝且不通知；首次绑定后 final 不同会话拒绝；非法 sessionId（含首尾空格、非字符串）拒绝；无 data 帧 `invalid_frame`、未知事件 `unsupported_event`、sequence 0 `invalid_envelope`；409/422/429 不回退且携带 Retry-After；503 允许回退；网络错误/首帧前 reset/中止/空流/缺 done 均不回退；error+done 抛 `chat_stream_error:<reason>`；JSON 回复归一化。
-- 消息适配：13 类畸形字段拒绝、null 字段接受且不改输入、历史 fallback 标志 true/false/null/undefined 原样保留（`utils/cognitionMessageAdapter.test.js`）。
-- API 契约：Why/feedback 端点不改载荷；snake_case Why 元数据归一；KPI 过滤保留 0；会话解包；CEP/sandbox 端点与 signal；入参越界在发送前拒绝；响应 403/空串/matchedTimes 非字符串/缺字段拒绝；会话列表/消息畸形拒绝（`api/cognitionBase.test.js`）。KPI extra 对象→JSON 串、合法 JSON 串原样、非对象/非法 JSON→`'{}'` 并只记录原因、空 eventType 不发、0 延迟保留、失败静默（`api/cognition.test.js`）。
-- Markdown：粗体/行内代码/列表/代码块/表格；原始 `<script>`/`<img onerror>` 不产出可执行标签；外链 `_blank + noopener noreferrer`（`utils/markdown.test.js`）。
-- 类型契约：SSE 事件为封闭集合、sequence 必须为数字；Why `confidence` 必须为数字（`tests/types/cognition-stream.contract.js`、`tests/types/cognition-why.contract.js`）。
-- E2E（`tests/e2e/alerts-copilot-theme.spec.js`）：暗色主题语义表面；/alerts 页头“智能研判”跳转 `/copilot?context=GENERAL` 并显示欢迎面板，对话区不超出视口、无整页滚动；“智能追因”抽屉挂在 body 且全高；“携带证据继续对话”跳转 `/copilot?context=ALERT`，横幅含 `来自智能追因 · BTC-USDT · Trace trace-e2e-1` 与“告警 alert-e2e-1”；模型证据卡在 640px 宽不横向溢出；全程无 pageerror、无 a11y 违规。（该 spec 与现实现存在不一致，见 §8。）
+
+> 2026-10-21 为 B3 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
+
+- **C-C7-01** 上下文：kind 闭集与大小写归一（`copilotContext.test.js`）。
+- **C-C7-02** 上下文：symbol 归一、alertId 字符串化、timestamp 解析、evidenceNodeIds 去重，结果冻结（同上）。
+- **C-C7-03** 上下文：URL 投影不含 initialMessage（同上）。
+- **C-C7-04** 上下文：富上下文只消费一次，第二次返回 fallback（同上）。
+- **C-C7-05** 启动按钮：store 中保留 label 与 initialMessage，路由 query 只含稳定标识且不含提示词（`CopilotLaunchButton.test.js`）。
+- **C-C7-06** 工作台：停靠时初始最小化且对话区隐藏（`CopilotWorkspace.test.js`）。
+- **C-C7-07** 工作台：宽度 400–480 并写入样式变量（同上）。
+- **C-C7-08** 工作台：停靠、全屏、最小化切换保持同一 ChatPanel 实例（同上）。
+- **C-C7-09** 工作台：焦点在助手内时窄化 → 焦点到“全屏展开”，全屏 → 焦点到对话区；焦点在业务页时不抢焦点（同上）。
+- **C-C7-10** 工作台：同路由新上下文在研判进行中只排队（按钮禁用），空闲确认后才替换对话并清空 store（同上）。
+- **C-C7-11** 工作台：挂载时消费已准备的 ALERT 上下文（同上）。
+- **C-C7-12** 工作台：显示“只读建议 / 证据约束”（同上）。
+- **C-C7-13** 工作台：data-state 跟随 ChatPanel（同上）。
+- **C-C7-14** ChatPanel：在途请求跨工作台模式与路由切换存活，仅卸载时中止（`ChatPanel.test.js`）。
+- **C-C7-15** ChatPanel：上下文预填在历史返回前完成、不执行任何 API、用户修改不被覆盖（同上）。
+- **C-C7-16** ChatPanel：草稿恢复不触发调查（同上）。
+- **C-C7-17** ChatPanel：草稿按账号隔离、旧版键不恢复、无合法 userId 不持久化（同上）。
+- **C-C7-18** ChatPanel：乱序的历史结果被忽略，且不解锁新请求（同上）。
+- **C-C7-19** ChatPanel：新建会话后迟到的历史不回填（同上）。
+- **C-C7-20** ChatPanel：在途时选择、新建、删除会话均被拒绝，停止后恢复（同上）。
+- **C-C7-21** ChatPanel：删除确认返回时复查运行态（同上）。
+- **C-C7-22** ChatPanel：删除中的会话禁止发送且保留草稿（同上）。
+- **C-C7-23** ChatPanel：删除失败或未确认时保留会话并可继续发送（同上）。
+- **C-C7-24** ChatPanel：历史失败不等于空、阻止发送，重试后恢复（同上）。
+- **C-C7-25** ChatPanel：会话列表失败通过 data-state-change 上报 `copilot_sessions_unavailable`（同上）。
+- **C-C7-26** ChatPanel：选择会话渲染消息，Trace 缩写为 `session-…long` 并可复制（同上）。
+- **C-C7-27** ChatPanel：新会话请求的 `sessionId` 以 `session-` 开头并含 requestId（同上）。
+- **C-C7-28** ChatPanel：回复后重载会话列表，并上报字段精确的 KPI（同上）。
+- **C-C7-29** ChatPanel：反馈 KPI 复用回复的 decisionTraceId / decisionTriggerTimestamp（同上）。
+- **C-C7-30** ChatPanel：继续已有会话后列表元数据刷新（同上）。
+- **C-C7-31** ChatPanel：未知证据资格在反馈中保持 null（同上）。
+- **C-C7-32** ChatPanel：ALERT 上下文横幅显示 label 与“告警 <id>”，KPI 带 alertId（同上）。
+- **C-C7-33** ChatPanel：斜杠建议与快捷指令只填入输入框（同上）。
+- **C-C7-34** ChatPanel：CEP dry-run 报告含状态、样本数与“不表示规则已部署”；matchedTimes 非数组时置空（同上）。
+- **C-C7-35** ChatPanel：5xx 且未收到任何帧时以**相同 payload / requestId** 回退一次（同上）。
+- **C-C7-36** ChatPanel：协议错误不回退，并显示“推理流已中断”（同上）。
+- **C-C7-37** ChatPanel：收到 session 后失败不回退，且保留 Trace（同上）。
+- **C-C7-38** ChatPanel：停止后保留已确认会话、重载列表、不发 KPI、不重发（同上）。
+- **C-C7-39** ChatPanel：加载气泡初始阶段为“正在连接研判服务…”与 0 秒（同上）。
+- **C-C7-40** Composer：仅在可取消请求时显示“停止接收”；历史加载中显示禁用的“加载历史中”（`ChatComposer.test.js`）。
+- **C-C7-41** 会话列表：元数据、缺省 symbol 与“—”时间、事件载荷（`ChatSessionList.test.js`）。
+- **C-C7-42** 消息列表：欢迎面板、气泡、加载气泡与 scrollToBottom（`ChatMessageList.test.js`）。
+- **C-C7-43** 气泡：Markdown 渲染 `<strong>`、时间格式、四个反馈（`ChatMessageBubble.test.js`）。
+- **C-C7-44** 气泡：截断提示且不渲染视图；畸形 steps 不崩溃（同上）。
+- **C-C7-45** 气泡：未知证据资格保持 null；用户消息无时间线、视图与反馈（同上）。
+- **C-C7-46** 时间线：不从工具执行推断证据资格；`grounded:false` 显示“项目证据不足”（`ChatStepTimeline.test.js`）。
+- **C-C7-47** 时间线：展示降级原因与步骤细节；无 thought 不编造“步骤说明”（同上）。
+- **C-C7-48** 欢迎面板三张卡（`ChatWelcomePanel.test.js`）；加载气泡（`ChatLoadingBubble.test.js`）。
+- **C-C7-49** 动态视图：空或非法 K 线不绘图并说明；成交量未知时披露但仍绘图（`DynamicViewRenderer.test.js`）。
+- **C-C7-50** 动态视图：注册表元数据；未知类型以 JSON 兜底；合成盘口标注（`DynamicViewRenderer.test.js`、`dynamicViewRegistry.test.js`）。
+- **C-C7-51** K 线视图：整窗拒绝 10 类非法行与重复时间（`dynamicViewKline.test.js`）。
+- **C-C7-52** K 线视图：倒序 snake_case 输入按时间排序且不改原数组；元组契约；空与非法区分（同上）。
+- **C-C7-53** 盘口视图：累计深度（`dynamicViewOrderbook.test.js`）。
+- **C-C7-54** 成交视图：按时间倒序且不改原数组，maker 计为卖（`dynamicViewTradeBurst.test.js`）。
+- **C-C7-55** 链上视图：地址缩写，线宽上限 6（`dynamicViewOnChainFlow.test.js`）。
+- **C-C7-56** 反事实视图：叙事按 Markdown 渲染并消毒 `<img>`、`<script>`（`dynamicViewCounterfactual.test.js`）。
+- **C-C7-57** 流协议：请求带 Bearer 与 `Accept: text/event-stream` 头（`api/cognition.test.js`、`utils/cognitionStreamProtocol.test.js`）。
+- **C-C7-58** 流协议：支持 `\r\n` 与多行 data（同上）。
+- **C-C7-59** 流协议：final 非对象或 steps 非数组时拒绝，并 cancel + releaseLock（同上）。
+- **C-C7-60** 流协议：delta 重组为答案；final 之后的 delta 拒绝（同上）。
+- **C-C7-61** 流协议：序号跳跃拒绝并以原因 cancel；重复序号忽略（同上）。
+- **C-C7-62** 流协议：任一绑定事件的会话变更拒绝且不通知；首次绑定后 final 属于不同会话时拒绝（同上）。
+- **C-C7-63** 流协议：非法 sessionId（含首尾空格、非字符串）拒绝（同上）。
+- **C-C7-64** 流协议：无 data 的帧为 `invalid_frame`，未知事件为 `unsupported_event`，sequence 0 为 `invalid_envelope`（同上）。
+- **C-C7-65** 流协议：409/422/429 不回退且携带 Retry-After；503 允许回退（同上）。
+- **C-C7-66** 流协议：网络错误、首帧前 reset、中止、空流、缺 done 均不回退（同上）。
+- **C-C7-67** 流协议：error + done 抛出 `chat_stream_error:<reason>`（同上）。
+- **C-C7-68** 流协议：JSON 回复经归一化（同上）。
+- **C-C7-69** 消息适配：13 类畸形字段拒绝（`utils/cognitionMessageAdapter.test.js`）。
+- **C-C7-70** 消息适配：null 字段接受且不改输入；历史 fallback 标志 true / false / null / undefined 原样保留（同上）。
+- **C-C7-71** API 契约：Why 与 feedback 端点不改载荷；snake_case 的 Why 元数据归一（`api/cognitionBase.test.js`）。
+- **C-C7-72** API 契约：KPI 过滤保留 0；会话解包（同上）。
+- **C-C7-73** API 契约：CEP 与 sandbox 的端点与 signal；入参越界在发送前拒绝（同上）。
+- **C-C7-74** API 契约：响应 403、空串、matchedTimes 非字符串、缺字段时拒绝；会话列表与消息畸形时拒绝（同上）。
+- **C-C7-75** KPI：extra 对象转为 JSON 文本；合法 JSON 文本原样；非对象或非法 JSON 为 `'{}'` 并只记录原因（`api/cognition.test.js`）。
+- **C-C7-76** KPI：空 eventType 不发送；0 延迟保留；失败静默（同上）。
+- **C-C7-77** Markdown：粗体、行内代码、列表、代码块、表格（`utils/markdown.test.js`）。
+- **C-C7-78** Markdown：原始 `<script>`、`<img onerror>` 不产出可执行标签（同上）。
+- **C-C7-79** Markdown：外链带 `_blank` 与 `noopener noreferrer`（同上）。
+- **C-C7-80** 类型契约：SSE 事件为封闭集合，sequence 必须为数字；Why `confidence` 必须为数字（`tests/types/cognition-stream.contract.js`、`tests/types/cognition-why.contract.js`）。
+- **C-C7-81** E2E：暗色主题语义表面；全程无 pageerror、无 a11y 违规（`tests/e2e/alerts-copilot-theme.spec.js`）。
+- **C-C7-82** E2E：/alerts 页头“智能研判”跳转 `/copilot?context=GENERAL` 并显示欢迎面板；对话区不超出视口、无整页滚动（同上）。
+- **C-C7-83** E2E：“智能追因”抽屉挂在 body 且全高（同上）。
+- **C-C7-84** E2E：“携带证据继续对话”跳转 `/copilot?context=ALERT`，横幅含 `来自智能追因 · BTC-USDT · Trace trace-e2e-1` 与“告警 alert-e2e-1”（同上）。
+- **C-C7-85** E2E：模型证据卡在 640px 宽不横向溢出（同上）。（该 spec 与现实现存在不一致，见 §8。）
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **E2E 与实现脱节（待确认是否仍在 CI 运行）**：spec 期望从 Why 继续后页面出现回答文本（`alerts-copilot-theme.spec.js:228`），但实现**从不自动发送** initialMessage；spec 点击 tab“时序归因流”（`:286`），实际 tab 文案为“证据时间线”（`WhyDrawer.vue:155`）。
@@ -386,19 +499,35 @@
 - 复制 Trace ID（correlationId）到剪贴板。
 
 ### 7. 测试揭示的必须行为（`WhyDrawer.test.js`、`EvidenceCard.test.js`）
-- 区分收集失败、空匹配与返回数据；缺失状态计入“不可用或状态未知”（示例 3 路给出 → “6 路…”）。
-- 历史案例钻取使用案例自身 symbol 与 `trigger_time`（无时区按 UTC），而非当前告警；案例缺 symbol 或时间时不 emit 并 warning。
-- 时间线按业务时间排序、未知置后显示“业务时间未知”，文案不出现“因果时间轴”。
-- 时间线案例摘要使用 payload similarity（0.2300 / 0.0000 / 相似度未知），不出现“余弦相似度”“相似度 70%”。
-- 时间线模型摘要与证据卡同一契约，不出现“置信度 50%”。
-- 切换记录时旧请求无论成功失败都不影响新请求的 loading/数据/错误；关闭使在途请求失效，同时重开+切换只加载一次新记录；卸载后不写入。
-- 反馈提交期间切换记录：不标记已提交、不提示成功，但 `alert_action` 仍按原记录（alertId/symbol/decisionTraceId）上报。
-- 简报：命中率 61.0%、30m 0.80%、只读建议；证据卡按相关度排序并传递 provenance；规范化警示含原值。
-- 提交反馈载荷含 alertId/symbol/decisionAction/userFeedback；`alert_action` extra 含 verdict、hasRationale、traceId、decisionTraceId、decisionTriggerTimestamp、各来源计数、nodeIds（相关度序）、briefEvidenceNodeIds。
-- 钻取 emit 与 `evidence_drilldown`（alertId 为数据库 id 7）extra 含节点与审计字段；卡片包装不带 role。
-- 继续对话载荷字段与消息文本中的证据节点列表。
-- 被动关闭只发 `alert_view_duration`（含停留时长、DRAWER_CLOSE、traceId），不发 `alert_action`；打开时 `alert_view` traceId 为 null。
-- EvidenceCard：案例收益按比例渲染（0.02→+2.00%、1.5→+150.00%），null/''/false/-1.1/Infinity 不编造且不回退旧字段；相似度只用 payload 值，越界/非数值显示“相似度未知”；模型预测按 Java 合同显示且不出现 RandomForest/置信度/预期空间/看跌；旧 direction/confidence 不升级为事实；SYNTHETIC 降权并传递徽标；合成盘口警示；OBSERVED 显式展示；缺失来源为 UNKNOWN。
+
+> 2026-10-21 为 B3 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
+
+- **C-W7-01** 区分收集失败、空匹配与返回数据；缺失状态计入“不可用或状态未知”（示例给出 3 路 → “6 路…”）（`WhyDrawer.test.js`）。
+- **C-W7-02** 历史案例钻取使用案例自身的 symbol 与 `trigger_time`（无时区按 UTC），而非当前告警（同上）。
+- **C-W7-03** 案例缺 symbol 或时间时不钻取并给出 warning（同上）。
+- **C-W7-04** 时间线按业务时间排序，未知置后并显示“业务时间未知”，文案不出现“因果时间轴”（同上）。
+- **C-W7-05** 时间线案例摘要使用 payload similarity（0.2300 / 0.0000 / 相似度未知），不出现“余弦相似度”“相似度 70%”（同上）。
+- **C-W7-06** 时间线模型摘要与证据卡同一契约，不出现“置信度 50%”（同上）。
+- **C-W7-07** 切换记录时旧请求无论成功失败，都不影响新请求的加载、数据与错误（同上）。
+- **C-W7-08** 关闭使在途请求失效；重开并切换只加载一次新记录（同上）。
+- **C-W7-09** 卸载后不写入（同上）。
+- **C-W7-10** 反馈提交期间切换记录：不标记已提交、不提示成功，但 `alert_action` 仍按原记录（alertId / symbol / decisionTraceId）上报（同上）。
+- **C-W7-11** 简报：命中率 61.0%、30m 0.80%、只读建议（同上）。
+- **C-W7-12** 证据卡按相关度排序并传递 provenance；规范化警示含原值（同上）。
+- **C-W7-13** 提交反馈的载荷含 alertId / symbol / decisionAction / userFeedback（同上）。
+- **C-W7-14** `alert_action` 的 extra 含 verdict、hasRationale、traceId、decisionTraceId、decisionTriggerTimestamp、各来源计数、nodeIds（相关度序）、briefEvidenceNodeIds（同上）。
+- **C-W7-15** 钻取事件与 `evidence_drilldown`（alertId 为数据库 id 7）的 extra 含节点与审计字段（同上）。
+- **C-W7-16** 卡片包装不带 role（同上）。
+- **C-W7-17** 继续对话的载荷字段，以及消息文本中的证据节点列表（同上）。
+- **C-W7-18** 被动关闭只发 `alert_view_duration`（含停留时长、DRAWER_CLOSE、traceId），不发 `alert_action`（同上）。
+- **C-W7-19** 打开时 `alert_view` 的 traceId 为 null（同上）。
+- **C-W7-20** 证据卡：案例收益按比例渲染（0.02 → +2.00%、1.5 → +150.00%）（`EvidenceCard.test.js`）。
+- **C-W7-21** 证据卡：案例收益为 null / '' / false / -1.1 / Infinity 时不编造，也不回退到旧字段（同上）。
+- **C-W7-22** 证据卡：相似度只用 payload 值，越界或非数值显示“相似度未知”（同上）。
+- **C-W7-23** 证据卡：模型预测按 Java 合同显示，不出现 RandomForest / 置信度 / 预期空间 / 看跌（同上）。
+- **C-W7-24** 证据卡：旧的 direction / confidence 不升级为事实（同上）。
+- **C-W7-25** 证据卡：SYNTHETIC 降权并传递徽标；合成盘口有警示（同上）。
+- **C-W7-26** 证据卡：OBSERVED 显式展示；缺失来源为 UNKNOWN（同上）。
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **`drivers`、`counterEvidence`、`analogies` 被强制校验但完全不展示**——Why 响应中最结构化的因果信息丢失（`contracts/cognition.js:192-212` vs `WhyDrawer.vue` 模板）。

@@ -5,7 +5,7 @@
  * and the exchanges are judged from the same service readings as the shell's status center, so the two
  * never disagree about the same answer.
  */
-import type { AlertStatistics } from '@/domains/alerts'
+import type { AlertBacklog } from '@/domains/alerts'
 import { exchangeOf } from '@/domains/market'
 import {
   INCIDENT_STATE_TEXT,
@@ -93,13 +93,12 @@ function sourcesCriterion(readings: Readings, sources: SourcesHealth | undefined
   return { ...base, tone: coverage.tone, state, figure }
 }
 
-function alertsCriterion(statistics: AlertStatistics | undefined): Criterion {
+function alertsCriterion(backlog: AlertBacklog | undefined): Criterion {
   const base = { id: 'alerts', label: '待处理预警' } as const
-  if (statistics === undefined) return { ...base, tone: 'unknown', state: '数量未知', figure: UNKNOWN_FIGURE }
-  const figure = `严重 ${String(statistics.critical)}，高 ${String(statistics.high)}`
-  if (statistics.critical > 0)
-    return { ...base, tone: 'critical', state: `${String(statistics.open)} 条待处理`, figure }
-  if (statistics.open > 0) return { ...base, tone: 'warning', state: `${String(statistics.open)} 条待处理`, figure }
+  if (backlog === undefined) return { ...base, tone: 'unknown', state: '数量未知', figure: UNKNOWN_FIGURE }
+  const figure = `严重 ${String(backlog.critical)}，高 ${String(backlog.high)}`
+  if (backlog.critical > 0) return { ...base, tone: 'critical', state: `${String(backlog.open)} 条待处理`, figure }
+  if (backlog.open > 0) return { ...base, tone: 'warning', state: `${String(backlog.open)} 条待处理`, figure }
   return { ...base, tone: 'ok', state: '没有待处理', figure }
 }
 
@@ -128,7 +127,7 @@ export interface VerdictInput {
   incident: QualityIncident | undefined
   quality: QualitySnapshot | undefined
   sources: SourcesHealth | undefined
-  statistics: AlertStatistics | undefined
+  backlog: AlertBacklog | undefined
 }
 
 export function verdictOf(input: VerdictInput): Verdict {
@@ -137,7 +136,7 @@ export function verdictOf(input: VerdictInput): Verdict {
     pipelineCriterion(readings, input.pipeline),
     qualityCriterion(input.incident, input.quality),
     sourcesCriterion(readings, input.sources),
-    alertsCriterion(input.statistics),
+    alertsCriterion(input.backlog),
   ]
   const worrying = criteria.filter((criterion) => criterion.tone === 'warning' || criterion.tone === 'critical')
   const unknown = criteria.filter((criterion) => criterion.tone === 'unknown')

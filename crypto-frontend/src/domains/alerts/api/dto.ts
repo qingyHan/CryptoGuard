@@ -1,29 +1,21 @@
 /** Readers for the alert responses the dashboard uses. */
-import type { AlertSeverity, AlertStatistics, AlertSummary } from '../model/alert'
+import type { AlertSeverity, AlertSummary } from '../model/alert'
 
 type Fields = Readonly<Record<string, unknown>>
 
 const isRecord = (value: unknown): value is Fields =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-function countOf(record: Fields, key: string): number {
-  const value = record[key]
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-    throw new TypeError(`The alert statistics have no count ${key}.`)
+/**
+ * GET /alerts with `size=1`: only the page's `total`, the number of alerts matching the query across the
+ * whole store. A missing or unreadable total fails the read.
+ */
+export function pageTotalOf(data: unknown): number {
+  const total = isRecord(data) ? data['total'] : undefined
+  if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) {
+    throw new TypeError('The alert page has no total.')
   }
-  return value
-}
-
-/** GET /alerts/statistics: whole-store counts. A missing or unreadable count fails the read. */
-export function alertStatisticsOf(data: unknown): AlertStatistics {
-  if (!isRecord(data)) throw new TypeError('The alert statistics are not an object.')
-  return {
-    open: countOf(data, 'open_count'),
-    critical: countOf(data, 'critical_count'),
-    high: countOf(data, 'high_count'),
-    unread: countOf(data, 'unread_count'),
-    total: countOf(data, 'total_count'),
-  }
+  return total
 }
 
 const SEVERITIES: Readonly<Record<string, AlertSeverity>> = {

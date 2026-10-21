@@ -1,6 +1,7 @@
 import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
 import { useState } from 'react'
 
+import { CopilotLaunchButton } from '@/domains/cognition'
 import { comparisonOf, normalizeSymbol, type CandleInterval } from '@/domains/market'
 import type { Platform } from '@/shared/lib/platform'
 import { Notice, PageHeader } from '@/shared/ui'
@@ -60,7 +61,21 @@ export function MarketPage({
 
   return (
     <div className="flex flex-col gap-6 px-4 pt-8 pb-20 lg:px-8">
-      <PageHeader title="行情中心" />
+      <PageHeader
+        title="行情中心"
+        actions={
+          <CopilotLaunchButton
+            input={{
+              kind: 'MARKET',
+              symbol: current,
+              at: momentOf(at),
+              sourceRoute: '/market',
+              label: `来自行情中心 · ${current}`,
+              initialMessage: '请结合当前 K 线、预警、套利、资金费率和模型特征，对该交易对进行只读研判。',
+            }}
+          />
+        }
+      />
       {lists.watchlist.failed && lists.watchlist.data === undefined && (
         <Notice tone="warning" icon={<WarningIcon size={16} />} title="自选暂不可用">
           {lists.watchlist.denied ? '当前账号不能读取自选。' : '自选读取失败。'}

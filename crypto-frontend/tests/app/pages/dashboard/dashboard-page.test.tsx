@@ -5,6 +5,8 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { SampleName } from '@test/fixtures/samples'
+import { isBacklogRound, isTotalRead } from '@test/fixtures/alert-totals'
+import { answerTotal } from '@test/msw/alert-totals'
 import { server } from '@test/msw/server'
 import { respondWith } from '@test/msw/samples'
 import { fakeRealtime } from '@test/realtime'
@@ -20,7 +22,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-type Answer = SampleName | (() => Response | Promise<Response>)
+type Answer = SampleName | ((request: Request) => Response | Promise<Response>)
 
 interface Answers {
   overview: Answer
@@ -30,7 +32,8 @@ interface Answers {
   remediation: Answer
   qualityTrend: Answer
   coverageTrend: Answer
-  statistics: Answer
+  backlog: Answer
+  unread: Answer
   latest: Answer
 }
 
@@ -42,7 +45,8 @@ const HEALTHY: Answers = {
   remediation: 'monitor/remediation.none',
   qualityTrend: 'monitor/dq-trend.ok',
   coverageTrend: 'monitor/sources-trend.ok',
-  statistics: 'alerts/statistics.ok',
+  backlog: (request) => answerTotal(request),
+  unread: 'alerts/unread-count.ok',
   latest: 'alerts/latest.ok',
 }
 
@@ -67,7 +71,7 @@ const pass = (steps: number): Promise<void> =>
     })
   }, Promise.resolve())
 
-const KEYS: readonly (keyof Answers)[] = [
+const KEYS: readonly Exclude<keyof Answers, 'backlog' | 'latest'>[] = [
   'overview',
   'sources',
   'quality',
@@ -75,11 +79,10 @@ const KEYS: readonly (keyof Answers)[] = [
   'remediation',
   'qualityTrend',
   'coverageTrend',
-  'statistics',
-  'latest',
+  'unread',
 ]
 
-const PATHS: Readonly<Record<keyof Answers, string>> = {
+const PATHS: Readonly<Record<Exclude<keyof Answers, 'backlog' | 'latest'>, string>> = {
   overview: '/api/monitor/overview',
   sources: '/api/monitor/sources',
   quality: '/api/monitor/dq',
@@ -87,8 +90,7 @@ const PATHS: Readonly<Record<keyof Answers, string>> = {
   remediation: '/api/monitor/dq/remediation',
   qualityTrend: '/api/monitor/dq/trend',
   coverageTrend: '/api/monitor/sources/trend',
-  statistics: '/api/alerts/statistics',
-  latest: '/api/alerts',
+  unread: '/api/alerts/unread/count',
 }
 
 /**
@@ -104,28 +106,48 @@ function serveDashboard(overrides: Partial<Record<keyof Answers, Answer | Answer
     remediation: 0,
     qualityTrend: 0,
     coverageTrend: 0,
-    statistics: 0,
+    backlog: 0,
+    unread: 0,
     latest: 0,
     kline: [],
   }
   const handlers = KEYS.map((key) =>
-    http.get(PATHS[key], () => {
+    http.get(PATHS[key], ({ request }) => {
       const given = overrides[key] ?? HEALTHY[key]
       const answers = Array.isArray(given) ? given : [given]
       const answer = answers[Math.min(calls[key], answers.length - 1)] ?? HEALTHY[key]
       calls[key] += 1
-      return typeof answer === 'function' ? answer() : respondWith(answer)
+      return typeof answer === 'function' ? answer(request) : respondWith(answer)
     }),
   )
+  // The latest alerts and the backlog's four one-row total reads share the list endpoint; the backlog
+  // is counted once per refresh (its unfiltered read) and each refresh's four reads get the same answer.
+  let backlogReads = 0
+  const answerFrom = (key: 'backlog' | 'latest', index: number, request: Request): Response | Promise<Response> => {
+    const given = overrides[key] ?? HEALTHY[key]
+    const answers = Array.isArray(given) ? given : [given]
+    const answer = answers[Math.min(index, answers.length - 1)] ?? HEALTHY[key]
+    return typeof answer === 'function' ? answer(request) : respondWith(answer)
+  }
+  const alertList = http.get('/api/alerts', ({ request }) => {
+    const search = new URL(request.url).searchParams
+    if (!isTotalRead(search)) {
+      calls.latest += 1
+      return answerFrom('latest', calls.latest - 1, request)
+    }
+    if (isBacklogRound(search)) calls.backlog += 1
+    backlogReads += 1
+    return answerFrom('backlog', Math.floor((backlogReads - 1) / 4), request)
+  })
   server.use(
     http.post('/api/auth/refresh', () => respondWith('auth/refresh.ok')),
-    http.get('/api/alerts/unread/count', () => respondWith('alerts/unread-count.ok')),
     http.get('/api/market/kline', ({ request }) => {
       const url = new URL(request.url)
       calls.kline.push(`${url.searchParams.get('symbol') ?? ''} ${url.searchParams.get('interval') ?? ''}`)
       return respondWith('market/kline.btc')
     }),
     ...handlers,
+    alertList,
   )
   return calls
 }
@@ -220,7 +242,8 @@ describe('dashboard · each source on its own', () => {
       remediation: failing,
       qualityTrend: failing,
       coverageTrend: failing,
-      statistics: failing,
+      backlog: failing,
+      unread: failing,
       latest: failing,
     })
     server.use(http.get('/api/market/price', failing), http.get('/api/market/kline', failing))
@@ -257,7 +280,7 @@ describe('dashboard · each source on its own', () => {
     const overview = queryClient.getQueryCache().find({ queryKey: ['monitor', 'pipeline'] })
     expect(overview?.state.data).toBeUndefined()
     expect(calls.overview).toBe(1)
-    expect(calls.statistics).toBe(1)
+    expect(calls.backlog).toBe(1)
   })
 })
 
@@ -273,29 +296,29 @@ describe('dashboard · reading and refreshing', () => {
     })
     await renderDashboard()
     await waitFor(() => {
-      expect(calls.statistics).toBe(1)
+      expect(calls.backlog).toBe(1)
     })
 
     await pass(2)
     expect(calls.overview).toBe(3)
-    expect(calls.statistics).toBe(1)
+    expect(calls.backlog).toBe(1)
 
     await pass(7)
     // The trend read still hangs: it is not asked again on top of itself.
     expect(calls.qualityTrend).toBe(1)
-    expect(calls.statistics).toBe(4)
+    expect(calls.backlog).toBe(4)
     expect(calls.coverageTrend).toBe(4)
     // Candles follow their own 30-second rhythm, link or no link.
     expect(calls.kline).toHaveLength(4)
     gate.release()
   })
 
-  it('keeps the last counts when a refresh of the alert statistics is unreadable, and says so [B-D7-08]', async () => {
+  it('keeps the last counts when a refresh of the alert backlog is unreadable, and says so [B-D7-08]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     serveDashboard({
-      statistics: [
-        'alerts/statistics.ok',
-        () => HttpResponse.json({ code: 200, message: 'Success', data: { open_count: -1 } }),
+      backlog: [
+        (request) => answerTotal(request),
+        () => HttpResponse.json({ code: 200, message: 'Success', data: { total: -1, records: [] } }),
       ],
     })
     await renderDashboard()
@@ -360,7 +383,7 @@ describe('dashboard · reading and refreshing', () => {
     const count = (term: string) => within(alerts).getByText(term, { selector: 'dt' }).nextElementSibling
     expect(count('严重')).toHaveTextContent('2')
     expect(count('高')).toHaveTextContent('3')
-    expect(count('未读')).toHaveTextContent('6')
+    expect(count('未读')).toHaveTextContent('12')
     const items = within(within(alerts).getByRole('list', { name: '最新预警' })).getAllByRole('listitem')
     expect(items).toHaveLength(2)
     expect(items[0]).toHaveTextContent('巨鲸交易SOL-USDT未读')

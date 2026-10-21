@@ -132,7 +132,7 @@ export function MarketSection({
       <h2 id="dashboard-market" className="sr-only">
         融合行情
       </h2>
-      <div className="grid gap-6 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <CoinReading
           coin={bitcoin}
           quote={btc.quote}

@@ -1,32 +1,57 @@
+import { http } from 'msw'
 import { describe, expect, it } from 'vitest'
 
 import { alertTypeText } from '@/domains/alerts'
-import { alertPageOf, alertStatisticsOf } from '@/domains/alerts/api/dto'
+import { fetchAlertBacklog } from '@/domains/alerts/api/alerts-api'
+import { alertPageOf, pageTotalOf } from '@/domains/alerts/api/dto'
+import { createHttpClient } from '@/shared/lib/http'
+import { createSession } from '@/shared/lib/session'
+import { answerTotal } from '@test/msw/alert-totals'
+import { server } from '@test/msw/server'
 import { sample, type SampleName } from '@test/fixtures/samples'
+
+function client() {
+  return createHttpClient({ session: createSession({ refresh: async () => null, channel: null, locks: null }) })
+}
 
 function dataOf(name: SampleName): unknown {
   const { body } = sample(name)
   return typeof body === 'object' && body !== null && 'data' in body ? body.data : body
 }
 
-describe('alert statistics', () => {
-  it('reads whole-store counts, not a page of alerts [B-D7-13→M39]', () => {
-    expect(alertStatisticsOf(dataOf('alerts/statistics.ok'))).toEqual({
+describe('alert backlog', () => {
+  it('counts the open backlog across the whole store from list totals, not from the 24-hour statistics [B-D7-13→M39]', async () => {
+    const asked: string[] = []
+    server.use(
+      http.get('/api/alerts', ({ request }) => {
+        asked.push(new URL(request.url).search)
+        return answerTotal(request)
+      }),
+    )
+
+    await expect(fetchAlertBacklog(client(), new AbortController().signal)).resolves.toEqual({
+      total: 14,
       open: 9,
       critical: 2,
       high: 3,
-      unread: 6,
-      total: 14,
     })
+    expect(asked.toSorted()).toEqual(
+      [
+        '?current=1&size=1',
+        '?current=1&size=1&lifecycleStatus=OPEN',
+        '?current=1&size=1&lifecycleStatus=OPEN&severity=CRITICAL',
+        '?current=1&size=1&lifecycleStatus=OPEN&severity=HIGH',
+      ].toSorted(),
+    )
   })
 
-  it('refuses counts that are missing, negative, fractional or not numbers [B-D7-08]', () => {
-    const good = { open_count: 1, critical_count: 0, high_count: 0, unread_count: 1, total_count: 1 }
-    expect(() => alertStatisticsOf({ ...good, unread_count: -1 })).toThrow(TypeError)
-    expect(() => alertStatisticsOf({ ...good, unread_count: 1.5 })).toThrow(TypeError)
-    expect(() => alertStatisticsOf({ ...good, unread_count: false })).toThrow(TypeError)
-    expect(() => alertStatisticsOf({ ...good, open_count: undefined })).toThrow(TypeError)
-    expect(() => alertStatisticsOf([])).toThrow(TypeError)
+  it('refuses a total that is missing, negative, fractional or not a number', () => {
+    expect(pageTotalOf({ total: 0, records: [] })).toBe(0)
+    expect(() => pageTotalOf({ total: -1 })).toThrow(TypeError)
+    expect(() => pageTotalOf({ total: 1.5 })).toThrow(TypeError)
+    expect(() => pageTotalOf({ total: '3' })).toThrow(TypeError)
+    expect(() => pageTotalOf({ records: [] })).toThrow(TypeError)
+    expect(() => pageTotalOf([])).toThrow(TypeError)
   })
 })
 

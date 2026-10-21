@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { alertQueries, type AlertStatistics, type AlertSummary } from '@/domains/alerts'
+import { alertQueries, type AlertBacklog, type AlertSummary } from '@/domains/alerts'
 import {
   marketQueries,
   useFusedQuote,
@@ -46,7 +46,9 @@ export interface Dashboard {
   candles: View<Candle[]>
   /** The 24-hour market of each tracked pair, for the coins' day change. */
   tickers: Ticker[] | undefined
-  statistics: View<AlertStatistics>
+  backlog: View<AlertBacklog>
+  /** Unread alerts across the store: the same read as the pulse strip's. */
+  unread: View<number>
   latest: View<AlertSummary[]>
   pipeline: View<PipelineOverview>
   sources: View<SourcesHealth>
@@ -75,7 +77,8 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
   const eth = useFusedQuote(platform, 'ETH-USDT', live)
   const candles = useQuery(marketQueries.candles(platform, symbol, CANDLES, interval))
   const tickers = useQuery(marketQueries.tickers(platform, live))
-  const statistics = useQuery(alertQueries.statistics(platform))
+  const backlog = useQuery(alertQueries.backlog(platform))
+  const unread = useQuery(alertQueries.unreadCount(platform))
   const latest = useQuery(alertQueries.latest(platform, LATEST_ALERTS))
   const pipeline = useQuery(monitorQueries.pipeline(platform))
   const sources = useQuery(monitorQueries.sources(platform))
@@ -88,7 +91,8 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
   const quotesFailed = btc.failed && eth.failed
   const reads: [string, Read][] = [
     ['价格走势', candles],
-    ['预警统计', statistics],
+    ['预警统计', backlog],
+    ['未读预警', unread],
     ['最新预警', latest],
     ['数据管道', pipeline],
     ['行情源', sources],
@@ -111,7 +115,8 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
     eth,
     candles: viewOf(candles),
     tickers: tickers.data,
-    statistics: viewOf(statistics),
+    backlog: viewOf(backlog),
+    unread: viewOf(unread),
     latest: viewOf(latest),
     pipeline: viewOf(pipeline),
     sources: viewOf(sources),

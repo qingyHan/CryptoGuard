@@ -1,5 +1,7 @@
 import { http } from 'msw'
 
+import { isTotalRead } from '../fixtures/alert-totals'
+import { answerTotal } from './alert-totals'
 import { respondWith } from './samples'
 
 /**
@@ -15,6 +17,7 @@ export const dashboardBackdrop = [
   http.get('/api/monitor/dq/remediation', () => respondWith('monitor/remediation.none')),
   http.get('/api/monitor/dq/trend', () => respondWith('monitor/dq-trend.ok')),
   http.get('/api/monitor/sources/trend', () => respondWith('monitor/sources-trend.ok')),
-  http.get('/api/alerts/statistics', () => respondWith('alerts/statistics.ok')),
-  http.get('/api/alerts', () => respondWith('alerts/latest.ok')),
+  http.get('/api/alerts', ({ request }) =>
+    isTotalRead(new URL(request.url).searchParams) ? answerTotal(request) : respondWith('alerts/latest.ok'),
+  ),
 ]

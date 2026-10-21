@@ -158,7 +158,7 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
       }}
     >
-      <section aria-label="脉搏条" className="flex h-10 min-w-0 items-stretch overflow-x-auto">
+      <section aria-label="脉搏条" className="relative flex h-10 min-w-0 items-stretch overflow-x-auto">
         <Segment>
           <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${LINK_DOT[status]}`} />
           <span className="text-2xs tracking-wide text-text-3">链路</span>

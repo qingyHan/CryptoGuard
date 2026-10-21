@@ -7,9 +7,12 @@ export interface DialogProps {
   title: string
   /** For surfaces whose content already says what they are, like a search box. */
   hideTitle?: boolean
-  /** `center` for a decision or short form, `top` for a search surface, `left` for narrow-screen navigation. */
-  placement?: 'center' | 'top' | 'left'
-  width?: 'sm' | 'md' | 'rail'
+  /**
+   * `center` for a decision or short form, `top` for a search surface, `left` for narrow-screen
+   * navigation, `right` for a side panel that covers the page on narrow screens (the evidence dock).
+   */
+  placement?: 'center' | 'top' | 'left' | 'right'
+  width?: 'sm' | 'md' | 'rail' | 'panel'
   children: ReactNode
 }
 

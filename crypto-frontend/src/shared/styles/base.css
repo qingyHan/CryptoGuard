@@ -5,6 +5,8 @@
 @import 'tailwindcss' source(none);
 @source '../../';
 @source '../../../index.html';
+/* `table` is the Markdown renderer's element key and tag name (shared/ui/markdown), not a class. */
+@source not inline('table');
 @import './tokens.css';
 @import '@fontsource-variable/geist/wght.css';
 

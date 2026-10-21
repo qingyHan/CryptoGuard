@@ -214,15 +214,41 @@
 - 主题：图表跟随 `useTheme().chartThemeName`；e2e 断言暗色主题下 `.pipeline-item`、`.report-item`、`.macd-item` 背景均等于语义令牌 `--color-bg-hover`，且无 a11y 违规、无页面错误（`tests/e2e/analysis-theme.spec.js:79-103`）。
 
 ### 7. 测试揭示的必须行为
-- `api/analysis.test.js`：趋势请求为 `/analysis/trend/{symbol}` 带 `period`；相关性 `symbols` 逗号拼接且仅序列化一次、带 `hours`；指标请求**不带任何 query**。
-- `api/analysisRequest.test.js`：默认窗口保持 trend period=60、anomaly window=30、correlation hours=24；`batchGetMarketOverview` 用 `symbols` 逗号拼接；模型信号默认 `limit:120, timeframe:'1m'`；治理读接口(GET)与写接口(POST approve/promote/rollback，body=payload 原样)严格分离。
-- `decisionFeedbackKpi.test.js`：每次创建独立默认状态（`sourceBreakdown` 不共享引用，默认 `minSuggestionCount=30`）；字符串数字转为数值；`holdCount` 回填 `unsureCount`；`MaxSyntheticOutcomeRate=0` 保持 0；稀疏新载荷重置缺失字段；布尔/数组/对象/Infinity/NaN/非数字串 → 0（顶层与 breakdown 行均如此）。
-- `OnChainExchangeFlowPanel.test.js`：渲染“链上交易所流向”、`+$1.25M`、信号 `EXCHANGE_INFLOW`、“巨鲸转账”、等级 `STRONG`、标签覆盖 `83.0%`、评分 `87.65`（前提是 `flow` 带有 `labelCoverage/evidenceScore`，见 B1）。
-- `RiskDecisionPanel.test.js`：渲染“预交易门禁”及“通过”、“组合敞口 50.00%”、`VaR 95` 与 `$66.00`、配置版本 `risk-v2`、账户适配器 `TEST_EXCHANGE`。
-- `AnalysisMarketContextSection.test.js`：对比状态文案“`BTC-USDT：暂无行情`/`ETH-USDT：无访问权限`”；loading 时图表节点 `aria-busy=true` 且 DOM 节点引用不变；清空选择后状态文案恰为“请选择需要对比的币种。”（`role="status"`）。
-- `ModelOutcomePanel.test.js`（3 个用例）：①Registry 显示 `Registry PASS`、“1 个模型条目 / 1 条审计”、版本 `stat-v1.physical-v2`、审计 `BOOTSTRAPPED`、治理决策 `ROLLBACK_TO_CHAMPION`、样本数 24、证据覆盖 `83.33%`、“观测结果”、provenance 原文、最大不利波动 `13.00`、告警反馈采纳率 `60.00%`、`6 / 3 / 1`、`15.0s`、全部来源覆盖行/脚注/“来源分层 …”整段文案（含 `+16.67pct`、`+8.25 bps`、`质量未闭合`、`Synthetic 100.00%`）、“建议级范围 BTC-USDT / 30m / 72h / 完成时间”、“评估完成 100.00% · 2 / 2 · 时序异常 50.00% · 1 / 2 · 平均滞后 60.0s · 最新完成 2024-05-30 00:27”、模拟盘范围串、“固定窗口 2 条 / 命中 50.00%”、“1m 均收 +12.50 bps / 对齐 +8.25 bps / MAE 4.75 bps”、“风险口径 累计最大回撤 · 风险越界 50.00% · 1 / 2 · 阈值 2.00%”；②固定窗口无样本时显示“固定窗口暂无回放样本”+“待 REALTIME_KLINE 1m entry/exit bar 闭合”，且**不得**出现“固定窗口 0 条 / 命中 0.00%”或“1m 均收 +0.00 bps”；③读模型不可用时显示“固定窗口读模型不可用”+原因码，不得出现“待 … 闭合”与伪零值。
-- `composables/useAnalysisWorkbench.test.js`（原清单遗漏）：价格对比清空选择后，较早请求完成不得恢复数据（`priceCompareData` 与 `priceCompareErrors` 均为空）；单币种 `dataState=permission-denied` 时该币数据置 `[]`、错误记 errorCode（`forbidden`），不得渲染受限行；模型信号接口返回**裸数组**时仍被保留（遗留兼容）；改选对比币种后旧批次晚到不得覆盖新结果；初始请求进行中卸载后不得启动任何轮询定时器（`getTimerCount()===0`）。注意这些序号保护**仅覆盖价格对比**，与 B2 结论一致。〔审校修正：补充遗漏测试文件〕
-- `tests/e2e/analysis-theme.spec.js`：见 §6。该用例的 mock 使所有未知 `/api/**` 返回 `{}` 与 `{items: []}`——页面在**全空载荷**下必须不抛错且管道方块可见。
+
+> 2026-10-21 为 B3 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
+
+- **D-A7-01** 趋势请求为 `/analysis/trend/{symbol}` 并带 `period`（`api/analysis.test.js`）。
+- **D-A7-02** 相关性请求的 `symbols` 逗号拼接且只序列化一次，并带 `hours`（同上）。
+- **D-A7-03** 指标请求不带任何 query（同上）。
+- **D-A7-04** 默认窗口保持 trend period=60、anomaly window=30、correlation hours=24（`api/analysisRequest.test.js`）。
+- **D-A7-05** `batchGetMarketOverview` 的 `symbols` 逗号拼接（同上）。
+- **D-A7-06** 模型信号默认 `limit:120, timeframe:'1m'`（同上）。
+- **D-A7-07** 治理的读接口（GET）与写接口（POST approve / promote / rollback，body 为 payload 原样）严格分离（同上）。
+- **D-A7-08** 决策反馈 KPI：每次创建独立的默认状态（`sourceBreakdown` 不共享引用，默认 `minSuggestionCount=30`）（`decisionFeedbackKpi.test.js`）。
+- **D-A7-09** 决策反馈 KPI：字符串数字转为数值；`holdCount` 回填 `unsureCount`（同上）。
+- **D-A7-10** 决策反馈 KPI：`MaxSyntheticOutcomeRate=0` 保持 0（同上）。
+- **D-A7-11** 决策反馈 KPI：稀疏的新载荷重置缺失字段（同上）。
+- **D-A7-12** 决策反馈 KPI：布尔、数组、对象、Infinity、NaN、非数字文本 → 0（顶层与 breakdown 行均如此）（同上）。
+- **D-A7-13** 链上流向面板渲染“链上交易所流向”、`+$1.25M`、信号 `EXCHANGE_INFLOW`、“巨鲸转账”、等级 `STRONG`、标签覆盖 `83.0%`、评分 `87.65`（前提是载荷带有 `labelCoverage/evidenceScore`，见 B1）（`OnChainExchangeFlowPanel.test.js`）。
+- **D-A7-14** 风控决策面板渲染“预交易门禁”及“通过”、“组合敞口 50.00%”、`VaR 95` 与 `$66.00`、配置版本 `risk-v2`、账户适配器 `TEST_EXCHANGE`（`RiskDecisionPanel.test.js`）。
+- **D-A7-15** 市场上下文：对比状态文案“`BTC-USDT：暂无行情`/`ETH-USDT：无访问权限`”（`AnalysisMarketContextSection.test.js`）。
+- **D-A7-16** 市场上下文：加载中图表节点 `aria-busy=true` 且 DOM 节点引用不变（同上）。
+- **D-A7-17** 市场上下文：清空选择后状态文案恰为“请选择需要对比的币种。”（`role="status"`）（同上）。
+- **D-A7-18** 后验面板：Registry 显示 `Registry PASS`、“1 个模型条目 / 1 条审计”、版本 `stat-v1.physical-v2`、审计 `BOOTSTRAPPED`（`ModelOutcomePanel.test.js` 用例①）。
+- **D-A7-19** 后验面板：治理决策 `ROLLBACK_TO_CHAMPION`、样本数 24、证据覆盖 `83.33%`、“观测结果”、provenance 原文、最大不利波动 `13.00`（同上）。
+- **D-A7-20** 后验面板：告警反馈采纳率 `60.00%`、`6 / 3 / 1`、`15.0s`（同上）。
+- **D-A7-21** 后验面板：全部来源覆盖行、脚注与“来源分层 …”整段文案（含 `+16.67pct`、`+8.25 bps`、`质量未闭合`、`Synthetic 100.00%`）（同上）。
+- **D-A7-22** 后验面板：“建议级范围 BTC-USDT / 30m / 72h / 完成时间”；“评估完成 100.00% · 2 / 2 · 时序异常 50.00% · 1 / 2 · 平均滞后 60.0s · 最新完成 2024-05-30 00:27”（同上）。
+- **D-A7-23** 后验面板：模拟盘范围串；“固定窗口 2 条 / 命中 50.00%”；“1m 均收 +12.50 bps / 对齐 +8.25 bps / MAE 4.75 bps”；“风险口径 累计最大回撤 · 风险越界 50.00% · 1 / 2 · 阈值 2.00%”（同上）。
+- **D-A7-24** 后验面板：固定窗口无样本时显示“固定窗口暂无回放样本”与“待 REALTIME_KLINE 1m entry/exit bar 闭合”，不得出现“固定窗口 0 条 / 命中 0.00%”或“1m 均收 +0.00 bps”（用例②）。
+- **D-A7-25** 后验面板：读模型不可用时显示“固定窗口读模型不可用”与原因码，不得出现“待 … 闭合”与伪零值（用例③）。
+- **D-A7-26** 价格对比：清空选择后，较早的请求完成不得恢复数据（`priceCompareData` 与 `priceCompareErrors` 均为空）（`composables/useAnalysisWorkbench.test.js`）。
+- **D-A7-27** 价格对比：单币种 `dataState=permission-denied` 时该币数据置 `[]`、错误记 errorCode（`forbidden`），不得渲染受限行（同上）。
+- **D-A7-28** 模型信号接口返回裸数组时仍被保留（遗留兼容）（同上）。
+- **D-A7-29** 价格对比：改选对比币种后，旧批次晚到不得覆盖新结果（同上）。
+- **D-A7-30** 初始请求进行中卸载后，不得启动任何轮询定时器（`getTimerCount()===0`）（同上）。注意这些序号保护**仅覆盖价格对比**，与 B2 结论一致。
+- **D-A7-31** E2E：暗色主题下管道、报告、MACD 区块背景等于语义令牌 `--color-bg-hover`，且无 a11y 违规、无页面错误（`tests/e2e/analysis-theme.spec.js`，见 §6）。
+- **D-A7-32** E2E：所有未知 `/api/**` 返回 `{}` 与 `{items: []}` 时，页面在全空载荷下不抛错且管道方块可见（同上）。
 
 ### 8. Vue 实现中的缺陷与坏味道（不应带入新实现）
 - **B1 链上证据被丢弃**：`applyOnChainExchangeFlow` 只转存 `summary/items/...`，丢弃后端返回的 `labelCoverage` 与 `evidenceScore`（`useAnalysisWorkbench.js:548-558` vs 后端 `AnalysisAdvancedController.java:623-646`），导致页面上“标签覆盖”恒为 0.0%、“证据评分”恒为 `-`、等级恒为 `NO_EVIDENCE`；面板单测直接喂入 props 因此未暴露此问题。

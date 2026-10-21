@@ -158,7 +158,7 @@ export function QualitySection(props: QualitySectionProps): React.JSX.Element {
           )}
         </div>
       </div>
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
         <Trend label="质量分趋势" points={props.qualityTrend} failed={props.qualityTrendFailed} tone="brand" />
         <Trend label="源覆盖率趋势" points={props.coverageTrend} failed={props.coverageTrendFailed} tone="consensus" />
       </div>

@@ -3,13 +3,13 @@ import { queryOptions } from '@tanstack/react-query'
 import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
-import { fetchAlertStatistics, fetchLatestAlerts, fetchUnreadCount } from './alerts-api'
+import { fetchAlertBacklog, fetchLatestAlerts, fetchUnreadCount } from './alerts-api'
 import { ALERTS_REFRESH_MS, UNREAD_COUNT_REFRESH_MS } from './refresh-policy'
 
 const alertKeys = {
   all: ['alerts'] as const,
   unreadCount: () => [...alertKeys.all, 'unread-count'] as const,
-  statistics: () => [...alertKeys.all, 'statistics'] as const,
+  backlog: () => [...alertKeys.all, 'backlog'] as const,
   latest: (size: number) => [...alertKeys.all, 'latest', size] as const,
 }
 
@@ -22,11 +22,11 @@ const unreadCountQuery = (platform: Platform) =>
     retry: false,
   })
 
-/** Whole-store counts by state and severity. */
-const statisticsQuery = (platform: Platform) =>
+/** The open backlog across the whole store, with its critical and high part. */
+const backlogQuery = (platform: Platform) =>
   queryOptions({
-    queryKey: alertKeys.statistics(),
-    queryFn: ({ signal }) => fetchAlertStatistics(clientOf(platform.transport), signal),
+    queryKey: alertKeys.backlog(),
+    queryFn: ({ signal }) => fetchAlertBacklog(clientOf(platform.transport), signal),
     refetchInterval: ALERTS_REFRESH_MS,
     retry: false,
   })
@@ -40,4 +40,4 @@ const latestQuery = (platform: Platform, size: number) =>
     retry: false,
   })
 
-export const alertQueries = { unreadCount: unreadCountQuery, statistics: statisticsQuery, latest: latestQuery }
+export const alertQueries = { unreadCount: unreadCountQuery, backlog: backlogQuery, latest: latestQuery }

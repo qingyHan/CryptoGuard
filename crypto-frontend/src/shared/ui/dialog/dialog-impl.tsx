@@ -21,11 +21,14 @@ const popupVariants = cva(
         top: 'top-[12vh] left-1/2 max-h-[min(32rem,76dvh)] -translate-x-1/2 data-ending-style:-translate-y-1 data-starting-style:-translate-y-1',
         /** Navigation on narrow screens, sliding in from the left edge. */
         left: 'inset-y-0 left-0 rounded-l-none data-ending-style:-translate-x-4 data-starting-style:-translate-x-4',
+        /** A side panel over the page on narrow screens, sliding in from the right edge. */
+        right: 'inset-y-0 right-0 rounded-r-none data-ending-style:translate-x-4 data-starting-style:translate-x-4',
       },
       width: {
         sm: 'w-[min(26rem,calc(100vw-2rem))]',
         md: 'w-[min(36rem,calc(100vw-2rem))]',
         rail: 'w-[min(17.5rem,calc(100vw-3rem))]',
+        panel: 'w-[min(30rem,100vw)]',
       },
     },
     defaultVariants: { placement: 'center', width: 'sm' },

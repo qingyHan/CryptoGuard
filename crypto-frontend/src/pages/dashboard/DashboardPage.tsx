@@ -2,6 +2,7 @@ import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
 
 import { COINS, type CandleInterval } from '@/domains/market'
 import type { Platform } from '@/shared/lib/platform'
+import { CopilotLaunchButton } from '@/domains/cognition'
 import { ErrorState, Notice, PageHeader } from '@/shared/ui'
 
 import { AlertsSection } from './AlertsSection'
@@ -60,19 +61,32 @@ export function DashboardPage({
     incident: data.incident.data,
     quality: data.quality.data,
     sources: data.sources.data,
-    statistics: data.statistics.data,
+    backlog: data.backlog.data,
   })
 
   return (
     <div className="flex flex-col gap-6 px-4 pt-8 pb-20 lg:px-8">
-      <PageHeader title="运行总览" />
+      <PageHeader
+        title="运行总览"
+        actions={
+          <CopilotLaunchButton
+            input={{
+              kind: 'OPERATIONS',
+              symbol: coin,
+              sourceRoute: '/dashboard',
+              label: '来自运行总览',
+              initialMessage: '请结合项目运行态、数据新鲜度、质量门禁和当前行情，给出只读风险研判。',
+            }}
+          />
+        }
+      />
       <VerdictBand verdict={verdict} />
       {data.failures.length > 0 && (
         <Notice tone="warning" icon={<WarningIcon size={16} />} title="部分数据暂不可用">
           {failureList(data.failures)}。其余数据照常显示；不可用的部分保留上次读到的内容。
         </Notice>
       )}
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
         <MarketSection
           tickers={data.tickers}
           btc={data.btc}
@@ -85,8 +99,9 @@ export function DashboardPage({
           candlesFailed={data.candles.failed}
         />
         <AlertsSection
-          statistics={data.statistics.data}
-          statisticsFailed={data.statistics.failed}
+          backlog={data.backlog.data}
+          backlogFailed={data.backlog.failed}
+          unread={data.unread.data}
           latest={data.latest.data}
           latestFailed={data.latest.failed}
         />
@@ -95,7 +110,7 @@ export function DashboardPage({
         pipeline={data.pipeline.data}
         pipelineFailed={data.pipeline.failed}
         sources={data.sources.data}
-        statistics={data.statistics.data}
+        backlog={data.backlog.data}
       />
       <QualitySection
         quality={data.quality.data}

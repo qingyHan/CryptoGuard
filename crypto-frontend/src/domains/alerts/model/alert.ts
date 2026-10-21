@@ -1,16 +1,20 @@
 /**
- * Alerts as the dashboard reads them: counts across the whole store (`/alerts/statistics`), and the
- * latest alerts themselves. Counts are never derived from a page of alerts.
+ * Alerts as the dashboard reads them: counts across the whole store, and the latest alerts themselves.
+ * Counts are never derived from a page of alerts, nor taken from `/alerts/statistics`, which only
+ * counts the last 24 hours.
  */
 
 export type AlertSeverity = 'critical' | 'high' | 'medium' | 'low'
 
-export interface AlertStatistics {
+/** The whole store's backlog: what is still open, and how much of it is critical or high. */
+export interface AlertBacklog {
   /** Alerts nobody has handled yet (not acknowledged, not resolved). */
   open: number
+  /** Open alerts of critical severity. */
   critical: number
+  /** Open alerts of high severity. */
   high: number
-  unread: number
+  /** Every alert in the store, whatever its state. */
   total: number
 }
 

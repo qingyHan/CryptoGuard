@@ -1,5 +1,6 @@
 import type { Page, Route } from '@playwright/test'
 
+import { isTotalRead, totalPageBody } from '../support/fixtures/alert-totals.ts'
 import { sample, type SampleName } from '../support/fixtures/samples.ts'
 
 /** Answers an intercepted request with a shared sample: `page.route('**\/api/auth/login', (r) => fulfillWith(r, 'auth/login.ok'))`. */
@@ -66,8 +67,6 @@ export async function serveDashboard(
     '**/api/monitor/dq/remediation': 'monitor/remediation.none',
     '**/api/monitor/dq/trend?*': 'monitor/dq-trend.ok',
     '**/api/monitor/sources/trend?*': 'monitor/sources-trend.ok',
-    '**/api/alerts/statistics': 'alerts/statistics.ok',
-    '**/api/alerts?*': 'alerts/latest.ok',
     '**/api/market/kline?*': 'market/kline.btc',
     '**/api/market/list': 'market/list.ok',
     ...overrides,
@@ -75,6 +74,13 @@ export async function serveDashboard(
   await Promise.all(
     Object.entries(answers).map(([url, name]) => target.route(url, (route) => fulfillWith(route, name))),
   )
+  // The latest alerts, and the whole-store totals the backlog is counted from (one-row reads).
+  await target.route('**/api/alerts?*', (route) => {
+    const search = new URL(route.request().url()).searchParams
+    return isTotalRead(search)
+      ? route.fulfill({ json: totalPageBody(search) })
+      : fulfillWith(route, overrides['**/api/alerts?*'] ?? 'alerts/latest.ok')
+  })
 }
 
 /**

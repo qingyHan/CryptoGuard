@@ -1,2 +1,2 @@
 export { alertQueries } from './api/queries'
-export { alertTypeText, type AlertStatistics, type AlertSummary } from './model/alert'
+export { alertTypeText, type AlertBacklog, type AlertSummary } from './model/alert'

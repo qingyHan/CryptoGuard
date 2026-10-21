@@ -753,3 +753,103 @@ describe('http client · discarding a refused token (behaviour 5)', () => {
     expect(sent.every((request) => request.headers.get('Authorization') !== 'Bearer new-token')).toBe(true)
   })
 })
+
+/** A stream's opening frame, with the given status. */
+const sse = (status = 200): Response =>
+  new Response('event: accepted\ndata: {}\n\n', { status, headers: { 'Content-Type': 'text/event-stream' } })
+
+describe('http client · open, for a response read while it streams', () => {
+  const stream = endpoint('POST', '/streams/{id}')
+  it('sends the token, cookies, the asked media type and a JSON body, and hands back the response unread', async () => {
+    const { client, session, sent } = setup(() => sse())
+    session.signIn('token-1', 7, session.revision())
+
+    const response = await client.open(stream, { params: { id: 'a b' }, body: { q: 1 }, accept: 'text/event-stream' })
+
+    expect(response.bodyUsed).toBe(false)
+    await expect(response.text()).resolves.toContain('event: accepted')
+    expect(sent[0]?.url).toBe(new URL('/api/streams/a%20b', location.href).href)
+    expect(sent[0]?.method).toBe('POST')
+    expect(sent[0]?.credentials).toBe('include')
+    expect(sent[0]?.headers.get('Accept')).toBe('text/event-stream')
+    expect(sent[0]?.headers.get('Authorization')).toBe('Bearer token-1')
+    expect(sent[0]?.headers.get('Content-Type')).toBe('application/json')
+    expect(sent[0]?.body).toEqual({ q: 1 })
+  })
+
+  it('hands back any status but 401 for the caller to read, without renewing', async () => {
+    const { client, session, refresh } = setup(() => json({ code: 409, message: 'busy' }, 409, { 'Retry-After': '5' }))
+    session.signIn('token-1', 7, session.revision())
+
+    const response = await client.open(stream, { params: { id: 'x' }, accept: 'text/event-stream' })
+
+    expect(response.status).toBe(409)
+    expect(response.headers.get('Retry-After')).toBe('5')
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('renews once on a 401 and sends the same request again with the new token', async () => {
+    const { client, session, refresh, sent } = setup((_sent, index) => (index === 0 ? sse(401) : sse()))
+    session.signIn('old-token', 7, session.revision())
+
+    const response = await client.open(stream, { params: { id: 'x' }, body: { q: 1 }, accept: 'text/event-stream' })
+
+    expect(response.status).toBe(200)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]?.headers.get('Authorization')).toBe('Bearer fresh-token')
+    expect(sent[1]?.body).toEqual({ q: 1 })
+  })
+
+  it('rejects as unauthorized when the 401 cannot be answered with a renewed token', async () => {
+    const { client, session, refresh, sent } = setup(() => sse(401))
+    refresh.mockResolvedValue(null)
+    session.signIn('old-token', 7, session.revision())
+
+    const error = await rejection(client.open(stream, { params: { id: 'x' }, accept: 'text/event-stream' }))
+
+    expect(error).toMatchObject({ kind: 'unauthorized', status: 401, endpoint: 'POST /streams/{id}' })
+    expect(sent).toHaveLength(1)
+    expect(session.token()).toBeUndefined()
+  })
+
+  it('classifies a failed fetch as network and a cancelled one as aborted', async () => {
+    const failed = setup(() => Promise.reject(new TypeError('Failed to fetch')))
+    await expect(
+      rejection(failed.client.open(stream, { params: { id: 'x' }, accept: 'text/event-stream' })),
+    ).resolves.toMatchObject({
+      kind: 'network',
+    })
+
+    const controller = new AbortController()
+    const hanging = setup(hang)
+    const pending = hanging.client.open(stream, {
+      params: { id: 'x' },
+      accept: 'text/event-stream',
+      signal: controller.signal,
+    })
+    controller.abort()
+    await expect(rejection(pending)).resolves.toMatchObject({ kind: 'aborted' })
+  })
+})
+
+describe('http client · a request with its own time limit', () => {
+  it('waits as long as the request asks rather than the client default', async () => {
+    vi.useFakeTimers()
+    try {
+      const { client } = setup(hang, { timeoutMs: 1_000 })
+      const pending = rejection(client.send(getThing, { parse: identity, timeoutMs: 5_000 }))
+      await vi.advanceTimersByTimeAsync(2_000)
+      let settled = false
+      void pending.finally(() => {
+        settled = true
+      })
+      await Promise.resolve()
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(3_000)
+      await expect(pending).resolves.toMatchObject({ kind: 'timeout', message: 'No response within 5000 ms.' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

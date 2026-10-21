@@ -10,4 +10,5 @@ export {
   type ThemePreference,
 } from './appearance'
 export { sessionMarkerStore } from './session-marker'
+export { clampDockWidth, DOCK_WIDTH, readDockWidth, saveDockWidth } from './dock'
 export { readChartOverlay, saveChartOverlay, type ChartOverlay } from './chart-overlays'

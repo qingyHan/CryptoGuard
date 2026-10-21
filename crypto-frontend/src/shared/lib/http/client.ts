@@ -21,12 +21,33 @@ interface SendOptions<T> {
   /** Sent as JSON. */
   body?: unknown
   signal?: AbortSignal
+  /** How long this request may take, when not the client's default (an investigation takes longer). */
+  timeoutMs?: number
   /** Turns the unwrapped data into the caller's type, throwing when it does not fit. */
   parse: (data: unknown) => T
 }
 
+interface OpenOptions {
+  /** Values for the `{name}` placeholders in the endpoint's path. */
+  params?: Readonly<Record<string, string | number>>
+  /** Sent as JSON. */
+  body?: unknown
+  /** Ends the request, including the reading of its body. */
+  signal?: AbortSignal
+  /** The media type asked for, such as `text/event-stream`. */
+  accept: string
+}
+
 export interface HttpClient {
   send<T>(target: Endpoint, options: SendOptions<T>): Promise<T>
+  /**
+   * Sends a request and hands back the response unread, as soon as its headers arrive: for a body that
+   * is read while it streams (server-sent events). The token, the cookies and the renewal on a 401 work
+   * as for `send`; every other status, and the body, are the caller's to read. There is no timeout:
+   * the caller's signal ends the request. A failure before any response is an ApiError (`network` or
+   * `aborted`), as is a 401 that no renewed token could answer (`unauthorized`).
+   */
+  open(target: Endpoint, options: OpenOptions): Promise<Response>
 }
 
 export interface HttpClientOptions {
@@ -144,10 +165,11 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     // did decides the error kind.
     const controller = new AbortController()
     let timedOut = false
+    const limit = request.timeoutMs ?? timeoutMs
     const timer = setTimeout(() => {
       timedOut = true
       controller.abort()
-    }, timeoutMs)
+    }, limit)
     const abortFromCaller = (): void => {
       controller.abort()
     }
@@ -155,7 +177,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     request.signal?.addEventListener('abort', abortFromCaller)
     const interrupted = (error: unknown): never => {
       if (request.signal?.aborted === true) return fail('aborted', 'The request was cancelled.', {}, error)
-      if (timedOut) return fail('timeout', `No response within ${String(timeoutMs)} ms.`, {}, error)
+      if (timedOut) return fail('timeout', `No response within ${String(limit)} ms.`, {}, error)
       return fail('network', 'The server could not be reached.', {}, error)
     }
 
@@ -213,6 +235,52 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     }
   }
 
+  /**
+   * After a 401 to a request sent with `dispatched` under `revision`: the token to replay it with once,
+   * or undefined when there is none. Only while the session it was sent under is still the tab's session.
+   */
+  const tokenToReplay = async (dispatched: string | undefined, revision: number): Promise<string | undefined> => {
+    if (session.revision() !== revision) return undefined
+    // Another request may already have renewed the token while this one was in flight.
+    const alreadyRenewed = session.token() !== undefined && session.token() !== dispatched
+    if (!alreadyRenewed && !(await session.refreshOnce())) {
+      // The backend refused the token and no new one could be had: stop sending it.
+      if (dispatched !== undefined) session.discard(dispatched, revision)
+      return undefined
+    }
+    const renewed = session.token()
+    if (renewed === undefined || renewed === dispatched || session.revision() !== revision) return undefined
+    return renewed
+  }
+
+  /** One request whose response is handed back unread; fails only when no response arrives. */
+  const dispatch = async (target: Endpoint, request: OpenOptions, token: string | undefined): Promise<Response> => {
+    const headers: Record<string, string> = { Accept: request.accept }
+    if (request.body !== undefined) headers['Content-Type'] = 'application/json'
+    if (target.auth && token !== undefined) headers['Authorization'] = `Bearer ${token}`
+    const url = new URL(`${baseUrl}${buildPath(target, request.params)}`, location.href)
+    try {
+      const send = options.fetch ?? fetch
+      return await send(url.href, {
+        method: target.method,
+        headers,
+        credentials: 'include',
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
+        ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
+      })
+    } catch (error) {
+      const aborted = request.signal?.aborted === true
+      throw new ApiError(
+        {
+          kind: aborted ? 'aborted' : 'network',
+          endpoint: endpointName(target),
+          message: aborted ? 'The request was cancelled.' : 'The server could not be reached.',
+        },
+        { cause: error },
+      )
+    }
+  }
+
   return {
     async send<T>(target: Endpoint, request: SendOptions<T>): Promise<T> {
       const revision = session.revision()
@@ -220,22 +288,33 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       try {
         return parsed(target, request, await attempt(target, request, dispatched))
       } catch (error) {
-        // A 401 is answered by renewing the token and replaying the request once — but only while the
-        // session it was sent under is still the tab's session.
-        const renewable =
-          error instanceof ApiError && error.kind === 'unauthorized' && target.auth && session.revision() === revision
-        if (!renewable) throw error
-        // Another request may already have renewed the token while this one was in flight.
-        const alreadyRenewed = session.token() !== undefined && session.token() !== dispatched
-        if (!alreadyRenewed && !(await session.refreshOnce())) {
-          // The backend refused the token and no new one could be had: stop sending it.
-          if (dispatched !== undefined) session.discard(dispatched, revision)
-          throw error
-        }
-        const renewed = session.token()
-        if (renewed === undefined || renewed === dispatched || session.revision() !== revision) throw error
+        // A 401 is answered by renewing the token and replaying the request once.
+        if (!(error instanceof ApiError && error.kind === 'unauthorized' && target.auth)) throw error
+        const renewed = await tokenToReplay(dispatched, revision)
+        if (renewed === undefined) throw error
         return parsed(target, request, await attempt(target, request, renewed))
       }
+    },
+
+    async open(target: Endpoint, request: OpenOptions): Promise<Response> {
+      const revision = session.revision()
+      const dispatched = session.token()
+      const response = await dispatch(target, request, dispatched)
+      if (response.status !== 401 || !target.auth) return response
+      // The authentication layer refused the request before the endpoint saw it: renewing the token and
+      // sending it again once cannot repeat anything the server did.
+      await response.body?.cancel()
+      const renewed = await tokenToReplay(dispatched, revision)
+      if (renewed === undefined) {
+        throw new ApiError({
+          kind: 'unauthorized',
+          endpoint: endpointName(target),
+          message: 'The token was refused and could not be renewed.',
+          status: 401,
+          traceId: textOf(response.headers.get(TRACE_HEADER)),
+        })
+      }
+      return dispatch(target, request, renewed)
     },
   }
 }

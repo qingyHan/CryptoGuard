@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { AlertStatistics } from '@/domains/alerts'
+import type { AlertBacklog } from '@/domains/alerts'
 import type { PipelineOverview, QualityIncident, SourcesHealth } from '@/domains/monitor'
 import { verdictOf, type VerdictInput } from '@/pages/dashboard/verdict'
 
@@ -48,11 +48,10 @@ const sources = (status: SourcesHealth['status'], degraded = 0): SourcesHealth =
   at: 1,
 })
 
-const statistics = (open: number, critical = 0, high = 0): AlertStatistics => ({
+const backlog = (open: number, critical = 0, high = 0): AlertBacklog => ({
   open,
   critical,
   high,
-  unread: 0,
   total: open,
 })
 
@@ -61,7 +60,7 @@ const allFine: VerdictInput = {
   incident: incident('pass'),
   quality: { avgScore: 0.975, missingRate: 0, outlierRate: 0, coverage: 1, at: 1 },
   sources: sources('healthy'),
-  statistics: statistics(0),
+  backlog: backlog(0),
 }
 
 describe('verdictOf [B-D7-01]', () => {
@@ -81,7 +80,7 @@ describe('verdictOf [B-D7-01]', () => {
       ...allFine,
       incident: incident('watch'),
       sources: sources('degraded', 9),
-      statistics: statistics(10, 0, 2),
+      backlog: backlog(10, 0, 2),
     })
     expect(verdict.tone).toBe('warning')
     expect(verdict.headline).toBe('有 3 项需要关注')
@@ -91,7 +90,7 @@ describe('verdictOf [B-D7-01]', () => {
   it('puts anything critical first: a failed pipeline, a quality alert or a critical alert', () => {
     expect(verdictOf({ ...allFine, pipeline: pipeline('failed') }).headline).toBe('有问题需要立即处理')
     expect(verdictOf({ ...allFine, incident: incident('alert') }).tone).toBe('critical')
-    expect(verdictOf({ ...allFine, statistics: statistics(3, 1) }).tone).toBe('critical')
+    expect(verdictOf({ ...allFine, backlog: backlog(3, 1) }).tone).toBe('critical')
   })
 
   it('never calls a criterion it could not read normal', () => {

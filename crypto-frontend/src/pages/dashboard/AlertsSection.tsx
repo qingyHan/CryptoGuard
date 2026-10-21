@@ -1,15 +1,15 @@
-import { alertTypeText, type AlertStatistics, type AlertSummary } from '@/domains/alerts'
+import { alertTypeText, type AlertBacklog, type AlertSummary } from '@/domains/alerts'
 import { useNow } from '@/shared/lib/clock'
 import { formatAge, formatNumber } from '@/shared/lib/format'
 import { SeverityMark } from '@/shared/ui'
 
 /** The share of open alerts at each severity, as a bar: critical and high stand out, the rest is quiet. */
-function SeverityBar({ statistics }: { statistics: AlertStatistics }): React.JSX.Element {
-  const rest = Math.max(0, statistics.open - statistics.critical - statistics.high)
-  const total = Math.max(1, statistics.critical + statistics.high + rest)
+function SeverityBar({ backlog }: { backlog: AlertBacklog }): React.JSX.Element {
+  const rest = Math.max(0, backlog.open - backlog.critical - backlog.high)
+  const total = Math.max(1, backlog.critical + backlog.high + rest)
   const parts = [
-    { key: 'critical', count: statistics.critical, fill: 'bg-critical' },
-    { key: 'high', count: statistics.high, fill: 'bg-high' },
+    { key: 'critical', count: backlog.critical, fill: 'bg-critical' },
+    { key: 'high', count: backlog.high, fill: 'bg-high' },
     { key: 'rest', count: rest, fill: 'bg-text-3/40' },
   ].filter((part) => part.count > 0)
   return (
@@ -22,19 +22,22 @@ function SeverityBar({ statistics }: { statistics: AlertStatistics }): React.JSX
 }
 
 export interface AlertsSectionProps {
-  statistics: AlertStatistics | undefined
-  statisticsFailed: boolean
+  backlog: AlertBacklog | undefined
+  backlogFailed: boolean
+  /** Unread alerts across the store; undefined while unknown. */
+  unread: number | undefined
   latest: AlertSummary[] | undefined
   latestFailed: boolean
 }
 
 /**
- * What to handle first: alerts counted across the whole store (not a page of them), and the latest
- * ones. Unread alerts are marked.
+ * What to handle first: the open alerts counted across the whole store (not a page of them, nor the last
+ * 24 hours), and the latest ones. Unread alerts are marked.
  */
 export function AlertsSection({
-  statistics,
-  statisticsFailed,
+  backlog,
+  backlogFailed,
+  unread,
   latest,
   latestFailed,
 }: AlertsSectionProps): React.JSX.Element {
@@ -48,33 +51,31 @@ export function AlertsSection({
       <h2 id="dashboard-alerts-title" className="text-md font-semibold text-text-1">
         先处理
       </h2>
-      {statistics === undefined ? (
-        <p className="text-sm text-text-3">{statisticsFailed ? '预警统计暂不可用' : '读取中…'}</p>
+      {backlog === undefined ? (
+        <p className="text-sm text-text-3">{backlogFailed ? '预警统计暂不可用' : '读取中…'}</p>
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex items-baseline gap-2">
-            <p className="text-readout leading-none font-bold text-text-1 tabular">
-              {formatNumber(statistics.open, 0)}
-            </p>
+            <p className="text-readout leading-none font-bold text-text-1 tabular">{formatNumber(backlog.open, 0)}</p>
             <p className="text-sm text-text-2">条预警待处理</p>
           </div>
-          <SeverityBar statistics={statistics} />
+          <SeverityBar backlog={backlog} />
           <dl className="grid grid-cols-3 gap-2 text-sm">
             <div>
               <dt className="text-xs text-text-3">严重</dt>
-              <dd className={`font-semibold tabular ${statistics.critical > 0 ? 'text-critical-fg' : 'text-text-1'}`}>
-                {statistics.critical}
+              <dd className={`font-semibold tabular ${backlog.critical > 0 ? 'text-critical-fg' : 'text-text-1'}`}>
+                {backlog.critical}
               </dd>
             </div>
             <div>
               <dt className="text-xs text-text-3">高</dt>
-              <dd className={`font-semibold tabular ${statistics.high > 0 ? 'text-high-fg' : 'text-text-1'}`}>
-                {statistics.high}
+              <dd className={`font-semibold tabular ${backlog.high > 0 ? 'text-high-fg' : 'text-text-1'}`}>
+                {backlog.high}
               </dd>
             </div>
             <div>
               <dt className="text-xs text-text-3">未读</dt>
-              <dd className="font-semibold text-text-1 tabular">{statistics.unread}</dd>
+              <dd className="font-semibold text-text-1 tabular">{unread ?? '—'}</dd>
             </div>
           </dl>
         </div>
