@@ -4,6 +4,7 @@
  */
 import type { Icon } from '@phosphor-icons/react'
 import { BellIcon } from '@phosphor-icons/react/dist/csr/Bell'
+import { BrainIcon } from '@phosphor-icons/react/dist/csr/Brain'
 import { ChartLineUpIcon } from '@phosphor-icons/react/dist/csr/ChartLineUp'
 import { GaugeIcon } from '@phosphor-icons/react/dist/csr/Gauge'
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
@@ -66,6 +67,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     label: '智能研判',
     keywords: ['copilot', 'yanpan', '研判', '会话', '对话', 'rule', 'replay', '反事实'],
     icon: SparkleIcon,
+    group: 'investigate',
+  },
+  {
+    to: '/analysis',
+    label: '深度分析',
+    keywords: ['analysis', 'fenxi', '分析', '风控', '共振', '模型', 'risk'],
+    icon: BrainIcon,
     group: 'investigate',
   },
   {

@@ -217,38 +217,41 @@
 
 > 2026-10-21 为 B3 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
 
-- **D-A7-01** 趋势请求为 `/analysis/trend/{symbol}` 并带 `period`（`api/analysis.test.js`）。
+- **D-A7-01** 趋势请求为 `/analysis/trend/{symbol}` 并带 `period`（`api/analysis.test.js`）。 有意变更 → 09 M60：页面读综合报告 `/analysis/report/{symbol}`，不再承接单独的趋势接口。
 - **D-A7-02** 相关性请求的 `symbols` 逗号拼接且只序列化一次，并带 `hours`（同上）。
-- **D-A7-03** 指标请求不带任何 query（同上）。
-- **D-A7-04** 默认窗口保持 trend period=60、anomaly window=30、correlation hours=24（`api/analysisRequest.test.js`）。
-- **D-A7-05** `batchGetMarketOverview` 的 `symbols` 逗号拼接（同上）。
+- **D-A7-03** 指标请求不带任何 query（同上）。 有意变更 → 09 M60：不再承接单独的指标接口；指标随综合报告读取。
+- **D-A7-04** 默认窗口保持 trend period=60、anomaly window=30、correlation hours=24（`api/analysisRequest.test.js`）。 有意变更 → 09 M60：只保留相关性窗口 24 小时；趋势与异常窗口随综合报告由后端决定。
+- **D-A7-05** `batchGetMarketOverview` 的 `symbols` 逗号拼接（同上）。 有意变更 → 09 M60：不再承接批量概览接口（页面从未使用）。
 - **D-A7-06** 模型信号默认 `limit:120, timeframe:'1m'`（同上）。
 - **D-A7-07** 治理的读接口（GET）与写接口（POST approve / promote / rollback，body 为 payload 原样）严格分离（同上）。
 - **D-A7-08** 决策反馈 KPI：每次创建独立的默认状态（`sourceBreakdown` 不共享引用，默认 `minSuggestionCount=30`）（`decisionFeedbackKpi.test.js`）。
 - **D-A7-09** 决策反馈 KPI：字符串数字转为数值；`holdCount` 回填 `unsureCount`（同上）。
 - **D-A7-10** 决策反馈 KPI：`MaxSyntheticOutcomeRate=0` 保持 0（同上）。
 - **D-A7-11** 决策反馈 KPI：稀疏的新载荷重置缺失字段（同上）。
-- **D-A7-12** 决策反馈 KPI：布尔、数组、对象、Infinity、NaN、非数字文本 → 0（顶层与 breakdown 行均如此）（同上）。
-- **D-A7-13** 链上流向面板渲染“链上交易所流向”、`+$1.25M`、信号 `EXCHANGE_INFLOW`、“巨鲸转账”、等级 `STRONG`、标签覆盖 `83.0%`、评分 `87.65`（前提是载荷带有 `labelCoverage/evidenceScore`，见 B1）（`OnChainExchangeFlowPanel.test.js`）。
+- **D-A7-12** 决策反馈 KPI：布尔、数组、对象、Infinity、NaN、非数字文本 → 0（顶层与 breakdown 行均如此）（同上）。 有意变更 → 09 M60：非数字、布尔、对象、Infinity、NaN 读作“未知”并显示“未提供”，不再改写为 0；合法的 0 保留。
+- **D-A7-13** 链上流向面板渲染“链上交易所流向”、`+$1.25M`、信号 `EXCHANGE_INFLOW`、“巨鲸转账”、等级 `STRONG`、标签覆盖 `83.0%`、评分 `87.65`（前提是载荷带有 `labelCoverage/evidenceScore`，见 B1）（`OnChainExchangeFlowPanel.test.js`）。 有意变更 → 09 M60：链上流向保留 `labelCoverage` 与 `evidenceScore`；证据等级显示中文（STRONG→强、INSUFFICIENT_EVIDENCE→证据不足），净流向写明“净流入交易所，潜在卖压”。
 - **D-A7-14** 风控决策面板渲染“预交易门禁”及“通过”、“组合敞口 50.00%”、`VaR 95` 与 `$66.00`、配置版本 `risk-v2`、账户适配器 `TEST_EXCHANGE`（`RiskDecisionPanel.test.js`）。
 - **D-A7-15** 市场上下文：对比状态文案“`BTC-USDT：暂无行情`/`ETH-USDT：无访问权限`”（`AnalysisMarketContextSection.test.js`）。
 - **D-A7-16** 市场上下文：加载中图表节点 `aria-busy=true` 且 DOM 节点引用不变（同上）。
 - **D-A7-17** 市场上下文：清空选择后状态文案恰为“请选择需要对比的币种。”（`role="status"`）（同上）。
 - **D-A7-18** 后验面板：Registry 显示 `Registry PASS`、“1 个模型条目 / 1 条审计”、版本 `stat-v1.physical-v2`、审计 `BOOTSTRAPPED`（`ModelOutcomePanel.test.js` 用例①）。
-- **D-A7-19** 后验面板：治理决策 `ROLLBACK_TO_CHAMPION`、样本数 24、证据覆盖 `83.33%`、“观测结果”、provenance 原文、最大不利波动 `13.00`（同上）。
-- **D-A7-20** 后验面板：告警反馈采纳率 `60.00%`、`6 / 3 / 1`、`15.0s`（同上）。
-- **D-A7-21** 后验面板：全部来源覆盖行、脚注与“来源分层 …”整段文案（含 `+16.67pct`、`+8.25 bps`、`质量未闭合`、`Synthetic 100.00%`）（同上）。
-- **D-A7-22** 后验面板：“建议级范围 BTC-USDT / 30m / 72h / 完成时间”；“评估完成 100.00% · 2 / 2 · 时序异常 50.00% · 1 / 2 · 平均滞后 60.0s · 最新完成 2024-05-30 00:27”（同上）。
-- **D-A7-23** 后验面板：模拟盘范围串；“固定窗口 2 条 / 命中 50.00%”；“1m 均收 +12.50 bps / 对齐 +8.25 bps / MAE 4.75 bps”；“风险口径 累计最大回撤 · 风险越界 50.00% · 1 / 2 · 阈值 2.00%”（同上）。
+- **D-A7-19** 后验面板：治理决策 `ROLLBACK_TO_CHAMPION`、样本数 24、证据覆盖 `83.33%`、“观测结果”、provenance 原文、最大不利波动 `13.00`（同上）。 有意变更 → 09 M60：后验摘要以“键 值”列出；治理决策以中文显示（ROLLBACK_TO_CHAMPION→回滚到冠军模型），评估窗口取明细行的 `horizon_minutes`。
+- **D-A7-20** 后验面板：告警反馈采纳率 `60.00%`、`6 / 3 / 1`、`15.0s`（同上）。 有意变更 → 09 M60：告警反馈在决策质量表的一行：采纳率 60.00%、“采纳 / 拒绝 / 存疑 6 / 3 / 1”、MTTD “15.0 秒”。
+- **D-A7-21** 后验面板：全部来源覆盖行、脚注与“来源分层 …”整段文案（含 `+16.67pct`、`+8.25 bps`、`质量未闭合`、`Synthetic 100.00%`）（同上）。 有意变更 → 09 M60：来源覆盖与脚注改为“来源 × 指标”表；按来源分层的行显示结果关联、命中率与对齐收益及其变化（`+16.67pct`、`+1.50 bps`），未闭合写“质量未闭合”。
+- **D-A7-22** 后验面板：“建议级范围 BTC-USDT / 30m / 72h / 完成时间”；“评估完成 100.00% · 2 / 2 · 时序异常 50.00% · 1 / 2 · 平均滞后 60.0s · 最新完成 2024-05-30 00:27”（同上）。 有意变更 → 09 M60：范围写作“范围 BTC-USDT / 30m / 72h / 完成时间”；评估完成与时序异常在“建议级闭环”一行。
+- **D-A7-23** 后验面板：模拟盘范围串；“固定窗口 2 条 / 命中 50.00%”；“1m 均收 +12.50 bps / 对齐 +8.25 bps / MAE 4.75 bps”；“风险口径 累计最大回撤 · 风险越界 50.00% · 1 / 2 · 阈值 2.00%”（同上）。 有意变更 → 09 M60：固定窗口一行保持原文案；风险越界写作“50.00%（阈值 2.00%）”，模拟盘范围不再拼成长串。
 - **D-A7-24** 后验面板：固定窗口无样本时显示“固定窗口暂无回放样本”与“待 REALTIME_KLINE 1m entry/exit bar 闭合”，不得出现“固定窗口 0 条 / 命中 0.00%”或“1m 均收 +0.00 bps”（用例②）。
 - **D-A7-25** 后验面板：读模型不可用时显示“固定窗口读模型不可用”与原因码，不得出现“待 … 闭合”与伪零值（用例③）。
 - **D-A7-26** 价格对比：清空选择后，较早的请求完成不得恢复数据（`priceCompareData` 与 `priceCompareErrors` 均为空）（`composables/useAnalysisWorkbench.test.js`）。
 - **D-A7-27** 价格对比：单币种 `dataState=permission-denied` 时该币数据置 `[]`、错误记 errorCode（`forbidden`），不得渲染受限行（同上）。
-- **D-A7-28** 模型信号接口返回裸数组时仍被保留（遗留兼容）（同上）。
+- **D-A7-28** 模型信号接口返回裸数组时仍被保留（遗留兼容）（同上）。 有意变更 → 09 M60：裸数组不再保留：模型分析响应必须带 `items` 记录列表（与 D-A7-33 一致）。
 - **D-A7-29** 价格对比：改选对比币种后，旧批次晚到不得覆盖新结果（同上）。
 - **D-A7-30** 初始请求进行中卸载后，不得启动任何轮询定时器（`getTimerCount()===0`）（同上）。注意这些序号保护**仅覆盖价格对比**，与 B2 结论一致。
-- **D-A7-31** E2E：暗色主题下管道、报告、MACD 区块背景等于语义令牌 `--color-bg-hover`，且无 a11y 违规、无页面错误（`tests/e2e/analysis-theme.spec.js`，见 §6）。
-- **D-A7-32** E2E：所有未知 `/api/**` 返回 `{}` 与 `{items: []}` 时，页面在全空载荷下不抛错且管道方块可见（同上）。
+- **D-A7-31** E2E：暗色主题下管道、报告、MACD 区块背景等于语义令牌 `--color-bg-hover`，且无 a11y 违规、无页面错误（`tests/e2e/analysis-theme.spec.js`，见 §6）。 有意变更 → 09 M60：暗 / 亮两种主题打开全部区块后无 a11y 违规、无页面错误；不再断言已移除的管道方块背景。
+- **D-A7-32** E2E：所有未知 `/api/**` 返回 `{}` 与 `{items: []}` 时，页面在全空载荷下不抛错且管道方块可见（同上）。 有意变更 → 09 M60：全空载荷下各面板照常显示（门禁未报告、多周期“未读取”、信号为空），不抛错；管道方块已移除。
+- **D-A7-33** 模型分析响应（信号、漂移、后验）：标准信封解包后保留治理字段（`gate`、`recommendation`）；空 `items` 合法；`null`、数组、`{}`、`{data:null}`、`items` 非数组、条目非对象均拒绝（“模型分析响应格式无效”）；信封 `code` 为 204/401/403 时拒绝（“模型分析请求未成功”）（`contracts/analysis.test.js`）。〔覆盖自检补充；与 D-A7-28 的“裸数组保留”冲突：后者只在 workbench 测试中绕过了 API 层校验〕
+- **D-A7-34** 首次进入请求全部数据：综合报告、模型信号各一次；相关性 `(['BTC-USDT','ETH-USDT'], 24)`；链上流向 `('BTC-USDT', {recentHours:72, limit:24})`；治理 `('BTC-USDT', 72)`；KPI `{symbol, decisionQualityOutcomeHorizonMinutes:1, decisionQualityLookbackHours:72, decisionQualityWindowAnchor:'DECISION_TRIGGER_TS_MS', paperTradingInterval:'1m'}`；对比 K 线每个币种一次（`views/Analysis.test.js`）。〔覆盖自检补充〕 有意变更 → 09 M60：首屏只读综合报告、共振、风控、模型信号、治理与外壳同源的数据质量；漂移与后验在接近视口时读取，相关性、链上流向与对比在展开“市场上下文”时读取，KPI 只对 ADMIN/OPS 且展开时读取；各读取的参数不变。
+- **D-A7-35** 刷新节奏：60 秒只重读综合报告与模型信号；180 秒重读质量报告、管道、链上流向、相关性与对比 K 线；300 秒重读漂移、后验、评分卡、治理与 KPI（同上）。〔覆盖自检补充〕
 
 ### 8. Vue 实现中的缺陷与坏味道（不应带入新实现）
 - **B1 链上证据被丢弃**：`applyOnChainExchangeFlow` 只转存 `summary/items/...`，丢弃后端返回的 `labelCoverage` 与 `evidenceScore`（`useAnalysisWorkbench.js:548-558` vs 后端 `AnalysisAdvancedController.java:623-646`），导致页面上“标签覆盖”恒为 0.0%、“证据评分”恒为 `-`、等级恒为 `NO_EVIDENCE`；面板单测直接喂入 props 因此未暴露此问题。
@@ -277,6 +280,15 @@
 3. 把模型治理拆为独立“模型治理”工作区（champion/challenger、门控历史、Registry、审批/晋升/回滚、影子对比），写操作需二次确认并展示服务端操作人。
 4. 决策质量覆盖区改为结构化表格/可排序的来源矩阵（来源×指标），代替超长拼接文本；统一率值口径（建议前端内部全部归一为 0~1 并在边界转换）。
 5. 回测归因与回测历史联动：从历史行直接“查看归因”（携带 runId），并在深度分析中记忆时框与对比币种。
+
+### 覆盖自检
+已读（路径相对 `.migration-backup/vue-baseline/`，2026-10-21 B3-05 动工前补写）：
+- 全读：`src/api/analysis.js`、`src/api/analysis.test.js`、`src/api/analysisRequest.test.js`、`src/contracts/analysis.js`、`src/contracts/analysis.test.js`、`src/views/Analysis.vue`、`src/views/Analysis.test.js`（两个用例与断言全文；前 529 行为挂载桩与假数据）、`src/composables/useAnalysisWorkbench.test.js`、`src/features/analysis/components/*.test.js`（4 个）、`src/features/analysis/composables/decisionFeedbackKpi.test.js`、`tests/e2e/analysis-theme.spec.js`。
+- 按段读：`src/composables/useAnalysisWorkbench.js` 第 300–719 行（各响应的归一化与三个批次的编排、主批失败即整页错误、其余静默）；其余段落（状态声明、价格对比、轮询定时器）按 §2–§3 的出处行核对。
+- 按要点核对（未逐行全读）：`src/features/analysis/AnalysisWorkspace.vue` 与 `components/` 下 10 个 `.vue`/`.css`。这些是呈现层，B3-05 按 09 D14 重新设计、不沿用其布局；业务口径以 §3 为准，实现各面板时再对照对应文件的出处行。
+- 用例对照：§7 的 D-A7-01…32 与上列测试文件的用例一一对应；`contracts/analysis.test.js` 与 `views/Analysis.test.js` 原未收录，补为 D-A7-33…35。`components/SymbolSelector.vue` 及其测试属 A 清单（规则 31）。
+
+后端核实（`crypto-api-service`，2026-10-21 在运行中的后端上采样，见 `designs/B3-调查.md`「后端事实」）：`/analysis/report/{symbol}`、`/analysis/timeframe/confluence`、`/analysis/risk/decision`、`/analysis/correlation`、`/analysis/quality-report`、`/analysis/onchain/exchange-flow`、`/analysis/model/{drift,outcomes,scorecard,governance}`、`/cognition/kpi`（普通用户 403）、`/analysis/attribution/{runId}`（不存在为 404、信封 40002）。
 
 ---
 
@@ -742,4 +754,4 @@
 ## 审校补充（独立审查后追加）
 
 - 策略回测 §8 补充：后端 `listRecentRuns` 内部吞掉异常并返回空列表，因此数据库故障时历史面板呈现为“空态”而非错误态。新实现无法从响应区分二者，应在界面上把“暂无运行记录”表述为“未查到运行记录”，并登记【后端需求】：失败时返回错误而非空列表。〔审校修正〕
-- 深度分析、策略配置两个域缺少“覆盖自检”小节；实现这两个页面前，执行者须先补齐读过的文件清单。〔审校修正〕
+- 深度分析、策略配置两个域缺少“覆盖自检”小节；实现这两个页面前，执行者须先补齐读过的文件清单。〔审校修正〕深度分析已于 2026-10-21 补齐（B3-05）。

@@ -12,7 +12,7 @@ export function PageHeader({ title, actions }: PageHeaderProps): React.JSX.Eleme
   return (
     <div className="flex flex-wrap items-center justify-between gap-4">
       <h1 className="text-xl font-bold tracking-tight text-text-1">{title}</h1>
-      {actions !== undefined && <div className="flex items-center gap-2">{actions}</div>}
+      {actions !== undefined && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }
