@@ -1,1 +1,1 @@
-export { CopilotLaunchButton, CopilotLaunchContext } from './launch'
+export { CopilotLaunchButton, CopilotLaunchContext, useLaunchCopilot } from './launch'

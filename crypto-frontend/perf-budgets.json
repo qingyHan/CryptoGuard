@@ -1,13 +1,20 @@
 {
   "description": "Transfer-size budgets in kilobytes (docs/frontend-rebuild/02-前端架构设计.md §8). Text assets are measured as the precompressed .gz Nginx serves via gzip_static.",
-  "compression": { "algorithm": "gzip", "level": 9 },
-  "initial": { "js": 120, "css": 24 },
+  "compression": {
+    "algorithm": "gzip",
+    "level": 9
+  },
+  "initial": {
+    "js": 120,
+    "css": 24
+  },
   "fontFile": 96,
   "lazyChunk": 160,
   "routes": {
     "login.tsx": 120,
     "_workspace/settings.tsx": 220,
     "_workspace/dashboard.tsx": 220,
-    "_workspace/market.tsx": 220
+    "_workspace/market.tsx": 220,
+    "_workspace/alerts.tsx": 220
   }
 }

@@ -29,7 +29,7 @@ export function Tabs<T extends string>({ items, value, onChange }: TabsProps<T>)
           <BaseTabs.Tab
             key={item.value}
             value={item.value}
-            className="inline-flex items-center gap-1.5 border-b-2 border-transparent py-3 text-sm text-text-2 transition-colors duration-150 ease-out hover:text-text-1 data-selected:border-brand data-selected:font-medium data-selected:text-text-1"
+            className="inline-flex items-center gap-1.5 border-b-2 border-transparent py-3 text-sm text-text-2 transition-colors duration-150 ease-out hover:text-text-1 data-active:border-brand data-active:font-medium data-active:text-text-1"
           >
             {item.label}
             {item.count !== undefined && <span className="text-xs text-text-3 tabular">{item.count}</span>}

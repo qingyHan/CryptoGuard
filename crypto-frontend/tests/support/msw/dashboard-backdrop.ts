@@ -5,9 +5,10 @@ import { answerTotal } from './alert-totals'
 import { respondWith } from './samples'
 
 /**
- * The monitoring and alert reads of the dashboard (the shell's status summary reads the first two on
- * every workspace page), answered by default so a test that only lands on a page need not list them. A test about the
- * dashboard registers its own answers with `server.use(...)`, which take precedence.
+ * The monitoring and alert reads of the dashboard (the shell's status summary reads the first two, and
+ * the pulse strip the unread count, on every workspace page), and the alerts workspace's list and pair
+ * choices, answered by default so a test that only lands on a page need not list them. A test about a
+ * page registers its own answers with `server.use(...)`, which take precedence.
  */
 export const dashboardBackdrop = [
   http.get('/api/monitor/overview', () => respondWith('monitor/overview.ok')),
@@ -17,6 +18,8 @@ export const dashboardBackdrop = [
   http.get('/api/monitor/dq/remediation', () => respondWith('monitor/remediation.none')),
   http.get('/api/monitor/dq/trend', () => respondWith('monitor/dq-trend.ok')),
   http.get('/api/monitor/sources/trend', () => respondWith('monitor/sources-trend.ok')),
+  http.get('/api/alerts/unread/count', () => respondWith('alerts/unread-count.ok')),
+  http.get('/api/user/symbols', () => respondWith('user/symbols.ok')),
   http.get('/api/alerts', ({ request }) =>
     isTotalRead(new URL(request.url).searchParams) ? answerTotal(request) : respondWith('alerts/latest.ok'),
   ),

@@ -1,6 +1,7 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { Dialog as BaseDialog } from '@base-ui/react/dialog'
 import { cva } from 'class-variance-authority'
+import { useState } from 'react'
 
 import { Button } from '../button'
 import { OVERLAY_SURFACE } from '../surface'
@@ -76,7 +77,16 @@ export function ConfirmDialogImpl({
   onConfirm,
   pending = false,
   pendingLabel,
+  confirmWord,
 }: ConfirmDialogProps): React.JSX.Element {
+  const [typed, setTyped] = useState('')
+  // Each opening starts with an empty word: this implementation stays mounted between openings.
+  const [shownOpen, setShownOpen] = useState(open)
+  if (shownOpen !== open) {
+    setShownOpen(open)
+    setTyped('')
+  }
+  const armed = confirmWord === undefined || typed.trim() === confirmWord
   return (
     <AlertDialog.Root
       open={open}
@@ -90,10 +100,23 @@ export function ConfirmDialogImpl({
           <div className="flex flex-col gap-2 px-5 pt-5">
             <AlertDialog.Title className="text-md font-semibold text-text-1">{title}</AlertDialog.Title>
             <AlertDialog.Description className="text-text-2">{description}</AlertDialog.Description>
+            {confirmWord !== undefined && (
+              <label className="mt-2 flex flex-col gap-1.5 text-sm text-text-2">
+                请输入「{confirmWord}」以确认
+                <input
+                  value={typed}
+                  onChange={(event) => {
+                    setTyped(event.target.value)
+                  }}
+                  autoComplete="off"
+                  className="h-9 rounded-control border border-rule-strong bg-ink-1 px-3 text-text-1 focus:border-brand focus:outline-none"
+                />
+              </label>
+            )}
           </div>
           <div className="flex justify-end gap-2 px-5 pt-6 pb-5">
             <AlertDialog.Close render={<Button />}>{cancelLabel}</AlertDialog.Close>
-            <Button variant="primary" disabled={pending} onClick={onConfirm}>
+            <Button variant="primary" disabled={pending || !armed} onClick={onConfirm}>
               {pending ? (pendingLabel ?? confirmLabel) : confirmLabel}
             </Button>
           </div>

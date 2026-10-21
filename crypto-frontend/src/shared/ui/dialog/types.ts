@@ -29,4 +29,9 @@ export interface ConfirmDialogProps {
   /** While the action runs, the confirm button is disabled and says so. */
   pending?: boolean
   pendingLabel?: string
+  /**
+   * For an action that cannot be undone and touches many records: the word the reader must type before
+   * the confirm button works.
+   */
+  confirmWord?: string
 }

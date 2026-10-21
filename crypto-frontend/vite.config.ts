@@ -78,6 +78,10 @@ export default defineConfig({
     reporters: ['default', 'json'],
     outputFile: { json: './test-reports/vitest.json' },
     restoreMocks: true,
+    // The component tests render the whole route tree in jsdom; with a worker per core they starve each
+    // other and slow tests cross the 5-second limit, as the end-to-end tests did. Half the cores keeps
+    // every file well inside it; no test's limit is raised.
+    maxWorkers: '50%',
     unstubGlobals: true,
     unstubEnvs: true,
     projects: [

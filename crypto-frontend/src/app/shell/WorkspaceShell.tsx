@@ -3,7 +3,7 @@ import { MagnifyingGlassIcon } from '@phosphor-icons/react/dist/csr/MagnifyingGl
 import { SparkleIcon } from '@phosphor-icons/react/dist/csr/Sparkle'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { CopilotLaunchContext, type CopilotLaunch } from '@/domains/cognition'
 import { SignOutDialog, sessionQueries } from '@/domains/session'
@@ -13,10 +13,19 @@ import { useMediaQuery } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
 import { createRealtimeHub, RealtimeProvider, stompConnections } from '@/shared/lib/realtime'
 import { readDockWidth, saveDockWidth } from '@/shared/lib/storage'
-import { BrandMark, Dialog, IconButton, Kbd, preloadDialogs } from '@/shared/ui'
+import {
+  BrandMark,
+  Dialog,
+  DockHostContext,
+  IconButton,
+  Kbd,
+  preloadDialogs,
+  type DockHost,
+  type DockTopicEntry,
+} from '@/shared/ui'
 
 import { AccountSummary } from './AccountSummary'
-import { EvidenceDock } from './EvidenceDock'
+import { EvidenceDock, type DockTab } from './EvidenceDock'
 import { GroupMenu } from './GroupMenu'
 import { NAVIGATION, navigationFor, type NavigationEntry } from './navigation'
 import { NavigationLinks } from './NavigationLinks'
@@ -155,11 +164,39 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
     },
     [],
   )
+  // A page's own topic in the dock (an alert's detail, say), and which tab the dock shows.
+  const [pageTopic, setPageTopic] = useState<DockTopicEntry | undefined>(undefined)
+  const [dockTab, setDockTab] = useState<DockTab>('copilot')
+  const [dockSlot, setDockSlot] = useState<HTMLElement | null>(null)
+  const showsPage = pageTopic !== undefined && dockTab === 'page'
   const openDock = (open: boolean): void => {
-    if (open) void ensureConversation()
+    if (open && !showsPage) void ensureConversation()
     setDockOpen(open)
   }
+  const chooseTab = (tab: DockTab): void => {
+    if (tab === 'copilot') void ensureConversation()
+    setDockTab(tab)
+  }
+  // Created once, from setters only: the host must stay the same across renders, or every page topic
+  // would register itself again on each render of the shell.
+  const [showTopic] = useState(() => (topic: DockTopicEntry): (() => void) => {
+    setPageTopic(topic)
+    return () => {
+      setPageTopic((current) => (current === topic ? undefined : current))
+    }
+  })
+  // A topic with a new label (a page put a new subject there) opens the dock on it.
+  const [shownLabel, setShownLabel] = useState<string | undefined>(undefined)
+  if (pageTopic?.label !== shownLabel) {
+    setShownLabel(pageTopic?.label)
+    if (pageTopic !== undefined) {
+      setDockTab('page')
+      setDockOpen(true)
+    }
+  }
+  const dockHost = useMemo((): DockHost => ({ slot: dockSlot, show: showTopic }), [dockSlot, showTopic])
   const launchCopilot = (launch: CopilotLaunch): void => {
+    setDockTab('copilot')
     setDockOpen(true)
     const offer = async (): Promise<void> => {
       ;(await ensureConversation()).offer(launch)
@@ -228,121 +265,127 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
     <AppearanceProvider value={appearance}>
       <RealtimeProvider value={realtime}>
         <CopilotLaunchContext value={launchCopilot}>
-          <a
-            href="#main-content"
-            className="fixed top-2 left-2 z-50 -translate-y-16 rounded-control bg-brand px-3 py-2 text-sm font-medium text-on-brand focus:translate-y-0"
-          >
-            跳到主要内容
-          </a>
-          <div className="flex min-h-dvh flex-col">
-            <header ref={header} className="sticky top-0 z-20 bg-ink-1/90 shadow-panel backdrop-blur-md">
-              <div className="mx-auto flex h-14 max-w-[1680px] items-center gap-2 px-4 lg:px-6">
-                <IconButton
-                  label="打开导航"
-                  className="lg:hidden"
-                  onClick={() => {
-                    setDrawerOpen(true)
-                  }}
-                >
-                  <ListIcon size={20} aria-hidden="true" />
-                </IconButton>
-                <BrandLink />
-                {navigation.groups.length > 0 && (
-                  <nav aria-label="主导航" className="ml-4 hidden items-center gap-1 lg:flex">
-                    {navigation.groups.map((group) => (
-                      <GroupMenu key={group.id} group={group} />
-                    ))}
-                  </nav>
-                )}
-                <div className="ml-auto flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-keyshortcuts="Control+K Meta+K"
-                    onClick={openPalette}
-                    className="flex h-9 items-center gap-2 rounded-control bg-ink-2 pr-2 pl-3 text-sm whitespace-nowrap text-text-3 transition-colors duration-150 ease-out hover:text-text-1 lg:min-w-60"
-                  >
-                    <MagnifyingGlassIcon size={16} aria-hidden="true" />
-                    {/* Read by screen readers at every width; shown from lg up. */}
-                    <span className="sr-only lg:not-sr-only">搜索页面与操作</span>
-                    <span className="ml-auto hidden items-center gap-0.5 sm:flex" aria-hidden="true">
-                      <Kbd>Ctrl</Kbd>
-                      <Kbd>K</Kbd>
-                    </span>
-                  </button>
+          <DockHostContext value={dockHost}>
+            <a
+              href="#main-content"
+              className="fixed top-2 left-2 z-50 -translate-y-16 rounded-control bg-brand px-3 py-2 text-sm font-medium text-on-brand focus:translate-y-0"
+            >
+              跳到主要内容
+            </a>
+            <div className="flex min-h-dvh flex-col">
+              <header ref={header} className="sticky top-0 z-20 bg-ink-1/90 shadow-panel backdrop-blur-md">
+                <div className="mx-auto flex h-14 max-w-[1680px] items-center gap-2 px-4 lg:px-6">
                   <IconButton
-                    label={dockOpen ? '收起证据坞' : '打开证据坞'}
-                    aria-expanded={dockOpen}
+                    label="打开导航"
+                    className="lg:hidden"
                     onClick={() => {
-                      openDock(!dockOpen)
+                      setDrawerOpen(true)
                     }}
                   >
-                    <SparkleIcon size={20} weight={dockOpen ? 'fill' : 'regular'} aria-hidden="true" />
+                    <ListIcon size={20} aria-hidden="true" />
                   </IconButton>
-                  {navigation.footer.map(({ to, label, icon: Icon }) => (
-                    <Link
-                      key={to}
-                      to={to}
-                      aria-label={label}
-                      title={label}
-                      className="grid size-9 place-items-center rounded-control text-text-2 transition-colors duration-150 ease-out hover:bg-ink-2 hover:text-text-1 aria-[current=page]:bg-brand/10 aria-[current=page]:text-brand"
+                  <BrandLink />
+                  {navigation.groups.length > 0 && (
+                    <nav aria-label="主导航" className="ml-4 hidden items-center gap-1 lg:flex">
+                      {navigation.groups.map((group) => (
+                        <GroupMenu key={group.id} group={group} />
+                      ))}
+                    </nav>
+                  )}
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-keyshortcuts="Control+K Meta+K"
+                      onClick={openPalette}
+                      className="flex h-9 items-center gap-2 rounded-control bg-ink-2 pr-2 pl-3 text-sm whitespace-nowrap text-text-3 transition-colors duration-150 ease-out hover:text-text-1 lg:min-w-60"
                     >
-                      <Icon size={20} aria-hidden="true" />
-                    </Link>
-                  ))}
-                  <div className="hidden lg:block">{account}</div>
+                      <MagnifyingGlassIcon size={16} aria-hidden="true" />
+                      {/* Read by screen readers at every width; shown from lg up. */}
+                      <span className="sr-only lg:not-sr-only">搜索页面与操作</span>
+                      <span className="ml-auto hidden items-center gap-0.5 sm:flex" aria-hidden="true">
+                        <Kbd>Ctrl</Kbd>
+                        <Kbd>K</Kbd>
+                      </span>
+                    </button>
+                    <IconButton
+                      label={dockOpen ? '收起证据坞' : '打开证据坞'}
+                      aria-expanded={dockOpen}
+                      onClick={() => {
+                        openDock(!dockOpen)
+                      }}
+                    >
+                      <SparkleIcon size={20} weight={dockOpen ? 'fill' : 'regular'} aria-hidden="true" />
+                    </IconButton>
+                    {navigation.footer.map(({ to, label, icon: Icon }) => (
+                      <Link
+                        key={to}
+                        to={to}
+                        aria-label={label}
+                        title={label}
+                        className="grid size-9 place-items-center rounded-control text-text-2 transition-colors duration-150 ease-out hover:bg-ink-2 hover:text-text-1 aria-[current=page]:bg-brand/10 aria-[current=page]:text-brand"
+                      >
+                        <Icon size={20} aria-hidden="true" />
+                      </Link>
+                    ))}
+                    <div className="hidden lg:block">{account}</div>
+                  </div>
                 </div>
-              </div>
-              <div className="border-t border-rule">
-                <div className="mx-auto max-w-[1680px] px-1 lg:px-3">
-                  <PulseStrip platform={platform} />
+                <div className="border-t border-rule">
+                  <div className="mx-auto max-w-[1680px] px-1 lg:px-3">
+                    <PulseStrip platform={platform} />
+                  </div>
                 </div>
+              </header>
+              <div className="flex flex-1">
+                <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
+                  <div className="mx-auto w-full max-w-[1680px]">{children}</div>
+                </main>
+                {(dockOpen || conversation !== undefined || pageTopic !== undefined) && (
+                  <EvidenceDock
+                    open={dockOpen}
+                    onOpenChange={openDock}
+                    wide={wideDock}
+                    width={dockWidth}
+                    onWidth={resizeDock}
+                    top={headerHeight}
+                    conversation={conversation}
+                    pageLabel={pageTopic?.label}
+                    tab={dockTab}
+                    onTab={chooseTab}
+                    onSlot={setDockSlot}
+                  />
+                )}
               </div>
-            </header>
-            <div className="flex flex-1">
-              <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
-                <div className="mx-auto w-full max-w-[1680px]">{children}</div>
-              </main>
-              {(dockOpen || conversation !== undefined) && (
-                <EvidenceDock
-                  open={dockOpen}
-                  onOpenChange={openDock}
-                  wide={wideDock}
-                  width={dockWidth}
-                  onWidth={resizeDock}
-                  top={headerHeight}
-                  conversation={conversation}
-                />
-              )}
             </div>
-          </div>
 
-          <Dialog open={drawerOpen} onOpenChange={setDrawerOpen} title="导航" hideTitle placement="left" width="rail">
-            <div className="flex h-14 shrink-0 items-center border-b border-rule px-4">
-              <BrandLink />
-            </div>
-            <nav aria-label="主导航" className="flex min-h-0 flex-1 flex-col">
-              <NavigationLinks
-                navigation={navigation}
-                onNavigate={() => {
-                  setDrawerOpen(false)
-                }}
-              />
-            </nav>
-            <div className="border-t border-rule p-3">{account}</div>
-          </Dialog>
-          {paletteRequested && (
-            <Suspense fallback={null}>
-              <CommandPalette
-                open={paletteOpen}
-                onOpenChange={setPaletteOpen}
-                entries={reachable}
-                onNavigate={openPage}
-                onSignOut={askToSignOut}
-                onTheme={chooseTheme}
-              />
-            </Suspense>
-          )}
-          <SignOutDialog platform={platform} open={signOutOpen} onOpenChange={setSignOutOpen} />
+            <Dialog open={drawerOpen} onOpenChange={setDrawerOpen} title="导航" hideTitle placement="left" width="rail">
+              <div className="flex h-14 shrink-0 items-center border-b border-rule px-4">
+                <BrandLink />
+              </div>
+              <nav aria-label="主导航" className="flex min-h-0 flex-1 flex-col">
+                <NavigationLinks
+                  navigation={navigation}
+                  onNavigate={() => {
+                    setDrawerOpen(false)
+                  }}
+                />
+              </nav>
+              <div className="border-t border-rule p-3">{account}</div>
+            </Dialog>
+            {paletteRequested && (
+              <Suspense fallback={null}>
+                <CommandPalette
+                  open={paletteOpen}
+                  onOpenChange={setPaletteOpen}
+                  entries={reachable}
+                  onNavigate={openPage}
+                  onSignOut={askToSignOut}
+                  onTheme={chooseTheme}
+                />
+              </Suspense>
+            )}
+            <SignOutDialog platform={platform} open={signOutOpen} onOpenChange={setSignOutOpen} />
+          </DockHostContext>
         </CopilotLaunchContext>
       </RealtimeProvider>
     </AppearanceProvider>

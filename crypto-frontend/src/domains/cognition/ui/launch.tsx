@@ -13,7 +13,7 @@ import { copilotLaunchOf, type CopilotLaunch, type LaunchInput } from '../model/
 export const CopilotLaunchContext = createContext<((launch: CopilotLaunch) => void) | undefined>(undefined)
 
 /** The investigation's entry for this page; a page outside a workspace gets none. */
-function useLaunchCopilot(): ((input: LaunchInput) => void) | undefined {
+export function useLaunchCopilot(): ((input: LaunchInput) => void) | undefined {
   const launch = use(CopilotLaunchContext)
   return launch === undefined
     ? undefined

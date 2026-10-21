@@ -112,19 +112,19 @@
 
 > 2026-10-21 为 B3 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
 
-- **C-A7-01** 草稿筛选修改不影响刷新、翻页与改页大小（`AlertsWorkspace.test.js` “keeps draft edits out of refresh and paging”）。
+- **C-A7-01** 草稿筛选修改不影响刷新、翻页与改页大小（`AlertsWorkspace.test.js` “keeps draft edits out of refresh and paging”）。 有意变更 → 09 M56：没有草稿，条件选中即生效并写入地址；刷新、翻页与改页大小只读地址中的条件。
 - **C-A7-02** 查询后翻页使用已提交条件（同上）。
 - **C-A7-03** 改页大小回到第 1 页（同上）。
-- **C-A7-04** 清除某个已提交条件不会把其他未提交草稿带入请求，且保留草稿值（同上）。
+- **C-A7-04** 清除某个已提交条件不会把其他未提交草稿带入请求，且保留草稿值（同上）。 有意变更 → 09 M56：没有草稿可带入；清除一个条件只去掉它，其余条件保留并立即生效。
 - **C-A7-05** 发起新请求立即清空旧行、选择与 total（`AlertsWorkspace.test.js` “clears obsolete rows…”）。
 - **C-A7-06** 过期请求的结果（包括晚到的成功）不得回填（同上）。
 - **C-A7-07** 卸载后到达的结果不得回填（同上）。
 - **C-A7-08** 批量结果按真实 `success/total` 报告：1/2 → warning 含“1/2”（`AlertsWorkspace.test.js` “reports real batch counts…”）。
 - **C-A7-09** 清理过期的提示使用后端返回的 `deleted`（同上）。
 - **C-A7-10** 403 后列表、选择与 total 清空（同上）。
-- **C-A7-11** 首次加载的请求参数精确为 `{current:1,size:20,orderBy:'trigger_time',orderDirection:'desc'}`（`AlertsWorkspace.test.js` “loads alert stats…”）。
+- **C-A7-11** 首次加载的请求参数精确为 `{current:1,size:20,orderBy:'trigger_time',orderDirection:'desc'}`（`AlertsWorkspace.test.js` “loads alert stats…”）。 有意变更 → 09 M56：首次读取默认只看「待处理」，参数为 `{current:1,size:20,lifecycleStatus:OPEN,orderBy:trigger_time,orderDirection:desc}`。
 - **C-A7-12** 通知概览首次请求 `limit=20`（同上）。
-- **C-A7-13** 统计来自当前页（同上）。
+- **C-A7-13** 统计来自当前页（同上）。 有意变更 → 09 M56：不再统计「本页」；生命周期分栏的计数是当前条件下各状态的全库 total。
 - **C-A7-14** `alertBrief` 推送合并进对应行的 `metadata.brief`（同上）。
 - **C-A7-15** 分页响应格式无效 → error 态与 `预警分页响应格式无效`，不得显示为空（“rejects malformed alert pages…”）。
 - **C-A7-16** Why “继续追问”关闭抽屉，并按指定 context 调用 prepare 与路由（“routes Why evidence…”）。
@@ -149,8 +149,8 @@
 - **C-A7-35** 详情：简报渲染命中率 61.0%、收益 0.80%（同上）。
 - **C-A7-36** 详情：证据引用显示 `toolName · source`、OBSERVED/SYNTHETIC 及合成警示、含原值的规范化警示（同上）。
 - **C-A7-37** 详情：`grounded:false` 显示“项目证据不可用 / 工具取证失败 / 审计锚点”（同上）。
-- **C-A7-38** 统计条文案“筛选总数 / 本页未读 / 严重 n”（同上）。
-- **C-A7-39** 管理卡按钮顺序依次触发 mark-all-read / batch-delete / clean-expired / load-alerts（同上）。
+- **C-A7-38** 统计条文案“筛选总数 / 本页未读 / 严重 n”（同上）。 有意变更 → 09 M56：统计条改为生命周期分栏（待处理 / 已确认 / 已解除 / 全部，各带计数），不再有「筛选总数 / 本页未读」。
+- **C-A7-39** 管理卡按钮顺序依次触发 mark-all-read / batch-delete / clean-expired / load-alerts（同上）。 有意变更 → 09 M56：批量操作出现在选中后的操作条（确认、解除、删除）；清理过期只对 ADMIN/OPS 显示在页头；刷新由新预警提示条与写操作后的重读承担。
 - **C-A7-40** 已提交筛选标签显示已提交值而非草稿；`isRead=false` 显示“未读”标签（同上）。
 - **C-A7-41** 行命令 view-chart / start-chat 传整行（同上）。
 - **C-A7-42** API：路径、方法、参数精确（`api/alert.test.js`）。

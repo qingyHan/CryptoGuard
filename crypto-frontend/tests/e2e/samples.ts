@@ -113,3 +113,32 @@ export async function serveMarket(target: Pick<Page, 'route'>): Promise<{ lists:
   await target.route('**/api/market/funding-rates/*', (route) => fulfillWith(route, 'market/funding.observed'))
   return calls
 }
+
+/**
+ * Answers the alerts workspace: the captured page of open alerts (whatever the conditions), the
+ * whole-store totals, one alert in full (the one with a brief for record 15), the routing overview and
+ * the rules. Counts the reads of the list.
+ */
+export async function serveAlerts(target: Pick<Page, 'route'>): Promise<{ lists: string[] }> {
+  const calls = { lists: [] as string[] }
+  await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
+  await target.route('**/api/alerts?*', async (route) => {
+    const search = new URL(route.request().url()).searchParams
+    if (isTotalRead(search)) {
+      await route.fulfill({ json: totalPageBody(search) })
+      return
+    }
+    calls.lists.push(search.toString())
+    await fulfillWith(route, 'alerts/page.open')
+  })
+  await target.route(/\/api\/alerts\/\d+$/, (route) =>
+    fulfillWith(route, route.request().url().endsWith('/15') ? 'alerts/detail.with-brief' : 'alerts/detail.whale'),
+  )
+  await target.route('**/api/alerts/notifications/overview?*', (route) =>
+    fulfillWith(route, 'alerts/notifications.overview'),
+  )
+  await target.route('**/api/alerts/notifications/rules', (route) =>
+    fulfillWith(route, 'alerts/notifications.rules.empty'),
+  )
+  return calls
+}

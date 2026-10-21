@@ -25,6 +25,12 @@ export interface EvidenceDockProps {
   top: number
   /** Undefined while its chunk loads. */
   conversation: Conversation | undefined
+  /** The label of the page's topic, when a page put one in the dock. */
+  pageLabel: string | undefined
+  tab: DockTab
+  onTab: (tab: DockTab) => void
+  /** Where the page's topic renders, while the dock shows it. */
+  onSlot: (slot: HTMLElement | null) => void
 }
 
 function DockBody({ conversation }: { conversation: Conversation | undefined }): React.JSX.Element {
@@ -80,10 +86,43 @@ function WidthHandle({ width, onWidth }: { width: number; onWidth: (width: numbe
   )
 }
 
-function Header({ onClose }: { onClose: () => void }): ReactNode {
+/** What the dock shows: the investigation, or the page's own topic (an alert's detail, say). */
+export type DockTab = 'copilot' | 'page'
+
+const TAB_LOOK =
+  'border-b-2 border-transparent py-3 text-sm text-text-2 transition-colors duration-150 ease-out hover:text-text-1 aria-pressed:border-brand aria-pressed:font-medium aria-pressed:text-text-1'
+
+interface HeaderProps {
+  onClose: () => void
+  /** The page topic's tab label, when a page put one in the dock. */
+  pageLabel: string | undefined
+  tab: DockTab
+  onTab: (tab: DockTab) => void
+}
+
+function Header({ onClose, pageLabel, tab, onTab }: HeaderProps): ReactNode {
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 px-4">
-      <h2 className="text-md font-semibold text-text-1">研判</h2>
+    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-rule px-4">
+      {pageLabel === undefined ? (
+        <h2 className="text-md font-semibold text-text-1">研判</h2>
+      ) : (
+        // Two views of the dock, switched like a segmented control; the shell carries no tab library.
+        <fieldset aria-label="证据坞内容" className="m-0 flex gap-5 border-0 p-0">
+          {(['page', 'copilot'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={tab === value}
+              onClick={() => {
+                onTab(value)
+              }}
+              className={TAB_LOOK}
+            >
+              {value === 'page' ? pageLabel : '研判'}
+            </button>
+          ))}
+        </fieldset>
+      )}
       <IconButton label="收起证据坞" className="ml-auto" onClick={onClose}>
         <XIcon size={18} aria-hidden="true" />
       </IconButton>
@@ -92,9 +131,9 @@ function Header({ onClose }: { onClose: () => void }): ReactNode {
 }
 
 /**
- * The evidence dock: the workspace's investigation, beside the page on wide screens (resizable, its
- * width kept as a preference) or over it on narrow ones. Closing it hides it; the conversation and a
- * turn in flight go on.
+ * The evidence dock: the workspace's investigation and the page's own topic, beside the page on wide
+ * screens (resizable, its width kept as a preference) or over it on narrow ones. Closing it hides it;
+ * the conversation and a turn in flight go on.
  */
 export function EvidenceDock({
   open,
@@ -104,15 +143,26 @@ export function EvidenceDock({
   onWidth,
   top,
   conversation,
+  pageLabel,
+  tab,
+  onTab,
+  onSlot,
 }: EvidenceDockProps): React.JSX.Element | null {
   const close = (): void => {
     onOpenChange(false)
   }
+  const showingPage = pageLabel !== undefined && tab === 'page'
+  const header = <Header onClose={close} pageLabel={pageLabel} tab={showingPage ? 'page' : 'copilot'} onTab={onTab} />
+  const body = showingPage ? (
+    <div ref={onSlot} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4" />
+  ) : (
+    <DockBody conversation={conversation} />
+  )
   if (!wide) {
     return (
       <Dialog open={open} onOpenChange={onOpenChange} title="证据坞" hideTitle placement="right" width="panel">
-        <Header onClose={close} />
-        <DockBody conversation={conversation} />
+        {header}
+        {body}
       </Dialog>
     )
   }
@@ -124,8 +174,8 @@ export function EvidenceDock({
       className="sticky flex shrink-0 flex-col border-l border-rule bg-ink-1"
     >
       <WidthHandle width={width} onWidth={onWidth} />
-      <Header onClose={close} />
-      <DockBody conversation={conversation} />
+      {header}
+      {body}
     </aside>
   )
 }
