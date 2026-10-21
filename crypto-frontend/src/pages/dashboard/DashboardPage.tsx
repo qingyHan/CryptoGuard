@@ -1,7 +1,6 @@
 import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
-import { useState } from 'react'
 
-import type { CandleInterval } from '@/domains/market'
+import { COINS, type CandleInterval } from '@/domains/market'
 import type { Platform } from '@/shared/lib/platform'
 import { ErrorState, Notice, PageHeader } from '@/shared/ui'
 
@@ -13,17 +12,37 @@ import { useDashboard, type SourceFailure } from './use-dashboard'
 import { verdictOf } from './verdict'
 import { VerdictBand } from './VerdictBand'
 
-const failureText = (failures: readonly SourceFailure[]): string =>
+const failureList = (failures: readonly SourceFailure[]): string =>
   failures.map((failure) => (failure.denied ? `${failure.label}（无权访问）` : failure.label)).join('、')
+
+/** The candle widths the dashboard offers; the first is the default. */
+const DASHBOARD_INTERVALS: readonly CandleInterval[] = ['1m', '5m', '1h', '1d']
+
+export interface DashboardPageProps {
+  platform: Platform
+  /** The coin of the price chart, as written in the address; Bitcoin when absent or not one offered. */
+  symbol: string | undefined
+  /** The candle width, as written in the address; one minute when absent or not one offered. */
+  interval: string | undefined
+  onSymbol: (symbol: string) => void
+  onInterval: (interval: CandleInterval) => void
+}
 
 /**
  * The operations dashboard: is the system and the market trustworthy now, and is there anything to
  * handle first. Every source is read on its own; one that fails is named and the rest stay on screen.
+ * The coin and candle width of the price chart live in the address, so a view can be linked to.
  */
-export function DashboardPage({ platform }: { platform: Platform }): React.JSX.Element {
-  const [symbol, setSymbol] = useState('BTC-USDT')
-  const [interval, setInterval] = useState<CandleInterval>('1m')
-  const data = useDashboard(platform, symbol, interval)
+export function DashboardPage({
+  platform,
+  symbol,
+  interval,
+  onSymbol,
+  onInterval,
+}: DashboardPageProps): React.JSX.Element {
+  const coin = COINS.find((each) => each.symbol === symbol)?.symbol ?? 'BTC-USDT'
+  const width = DASHBOARD_INTERVALS.find((each) => each === interval) ?? '1m'
+  const data = useDashboard(platform, coin, width)
 
   if (data.allFailed) {
     return (
@@ -50,17 +69,18 @@ export function DashboardPage({ platform }: { platform: Platform }): React.JSX.E
       <VerdictBand verdict={verdict} />
       {data.failures.length > 0 && (
         <Notice tone="warning" icon={<WarningIcon size={16} />} title="部分数据暂不可用">
-          {failureText(data.failures)}。其余数据照常显示；不可用的部分保留上次读到的内容。
+          {failureList(data.failures)}。其余数据照常显示；不可用的部分保留上次读到的内容。
         </Notice>
       )}
       <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
         <MarketSection
+          tickers={data.tickers}
           btc={data.btc}
           eth={data.eth}
-          symbol={symbol}
-          onSymbol={setSymbol}
-          interval={interval}
-          onInterval={setInterval}
+          symbol={coin}
+          onSymbol={onSymbol}
+          interval={width}
+          onInterval={onInterval}
           candles={data.candles.data}
           candlesFailed={data.candles.failed}
         />

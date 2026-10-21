@@ -4,12 +4,21 @@ import type { AlertStatistics } from '@/domains/alerts'
 import type { PipelineOverview, QualityIncident, SourcesHealth } from '@/domains/monitor'
 import { verdictOf, type VerdictInput } from '@/pages/dashboard/verdict'
 
-const pipeline = (health: PipelineOverview['health']): PipelineOverview => ({
+/** A pipeline whose Flink stage is `flink` and whose other stages run. */
+const pipeline = (flink: PipelineOverview['health']): PipelineOverview => ({
   at: 1,
-  health,
+  health: flink,
   kafka: { health: 'ok', ratePerSecond: 228.8, lag: 0, lastMessageAt: 1 },
-  flink: undefined,
-  clickhouse: undefined,
+  flink: {
+    health: flink,
+    ratePerSecond: 40,
+    requiredJobs: ['Trade Ingest Job'],
+    runningRequiredJobs: ['Trade Ingest Job'],
+    failedJobs: 0,
+    restartingJobs: 0,
+    lastCheckpointAt: 1,
+  },
+  clickhouse: { health: 'ok', writesPerSecond: 50, recordsWritten: 1000, lastWriteAt: 1 },
 })
 
 const incident = (state: QualityIncident['state']): QualityIncident => ({
@@ -94,6 +103,44 @@ describe('verdictOf [B-D7-01]', () => {
   })
 
   it('treats a stage that is still starting as needing attention, not as fine', () => {
-    expect(verdictOf({ ...allFine, pipeline: pipeline('starting') }).detail).toBe('数据链路正在启动')
+    expect(verdictOf({ ...allFine, pipeline: pipeline('starting') }).detail).toBe('数据链路中 Flink 启动中')
+  })
+
+  it('agrees with the status center: an exchange down flags the pipeline even while coverage holds', () => {
+    const one = sources('healthy')
+    const [first, ...rest] = one.connections
+    if (first === undefined) throw new Error('an exchange expected')
+    const verdict = verdictOf({
+      ...allFine,
+      sources: { ...one, connections: [{ ...first, connected: false }, ...rest] },
+    })
+    expect(verdict.criteria.find((criterion) => criterion.id === 'pipeline')).toMatchObject({
+      tone: 'warning',
+      state: '采集 2 / 3 个交易所在线',
+    })
+    expect(verdict.criteria.find((criterion) => criterion.id === 'sources')?.tone).toBe('ok')
+    expect(verdict.headline).toBe('有 1 项需要关注')
+  })
+
+  it('does not call the exchanges down when the backend says its evidence is not available', () => {
+    const verdict = verdictOf({
+      ...allFine,
+      sources: {
+        ...sources('unknown'),
+        connections: sources('unknown').connections.map(({ name, lastSeenAgeMs, activeSymbols }) => ({
+          name,
+          connected: false,
+          stale: false,
+          lastSeenAgeMs,
+          activeSymbols,
+        })),
+      },
+    })
+    expect(verdict.criteria.find((criterion) => criterion.id === 'pipeline')?.tone).toBe('unknown')
+    expect(verdict.criteria.find((criterion) => criterion.id === 'sources')).toMatchObject({
+      tone: 'unknown',
+      figure: '暂无读数',
+    })
+    expect(verdict.tone).toBe('unknown')
   })
 })

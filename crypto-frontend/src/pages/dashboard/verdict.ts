@@ -1,12 +1,16 @@
 /**
  * The dashboard's answer to its question — is the system and the market trustworthy now, and is there
  * anything to handle first — from four criteria: the pipeline, data quality, the exchanges and the
- * alerts. A criterion whose read failed or never arrived is unknown, never assumed fine.
+ * alerts. A criterion whose read failed or never arrived is unknown, never assumed fine. The pipeline
+ * and the exchanges are judged from the same service readings as the shell's status center, so the two
+ * never disagree about the same answer.
  */
 import type { AlertStatistics } from '@/domains/alerts'
+import { exchangeOf } from '@/domains/market'
 import {
   INCIDENT_STATE_TEXT,
-  SOURCES_TONE,
+  serviceReadings,
+  summarize,
   type HealthTone,
   type PipelineOverview,
   type QualityIncident,
@@ -37,20 +41,23 @@ export interface Verdict {
 
 const UNKNOWN_FIGURE = '暂无读数'
 
-const PIPELINE_STATE: Readonly<Record<PipelineOverview['health'], { tone: CriterionTone; state: string }>> = {
-  ok: { tone: 'ok', state: '链路通畅' },
-  starting: { tone: 'warning', state: '正在启动' },
-  degraded: { tone: 'warning', state: '链路降级' },
-  failed: { tone: 'critical', state: '链路故障' },
-  unknown: { tone: 'unknown', state: '状态未知' },
-}
+type Readings = ReturnType<typeof serviceReadings>
 
-function pipelineCriterion(pipeline: PipelineOverview | undefined): Criterion {
+/**
+ * The pipeline as the collector, Kafka, Flink and ClickHouse stand together: the worst of them, and the
+ * ones that are not fine by name.
+ */
+function pipelineCriterion(readings: Readings, pipeline: PipelineOverview | undefined): Criterion {
   const base = { id: 'pipeline', label: '数据链路' } as const
-  if (pipeline === undefined) return { ...base, tone: 'unknown', state: '状态未知', figure: UNKNOWN_FIGURE }
-  const rate = pipeline.kafka?.ratePerSecond
-  const figure = rate === undefined ? '吞吐未知' : `${formatNumber(rate, 0)} 条/秒`
-  return { ...base, ...PIPELINE_STATE[pipeline.health], figure }
+  const stages = readings.filter((reading) => reading.id !== 'coverage')
+  const { tone } = summarize(stages.map((reading) => reading.tone))
+  const rate = pipeline?.kafka?.ratePerSecond
+  const figure =
+    pipeline === undefined ? UNKNOWN_FIGURE : rate === undefined ? '吞吐未知' : `${formatNumber(rate, 0)} 条/秒`
+  if (tone === 'ok') return { ...base, tone, state: '链路通畅', figure }
+  if (tone === 'unknown') return { ...base, tone, state: '状态未知', figure }
+  const troubled = stages.filter((reading) => reading.tone === 'warning' || reading.tone === 'critical')
+  return { ...base, tone, state: troubled.map((reading) => `${reading.label} ${reading.state}`).join('、'), figure }
 }
 
 function qualityCriterion(incident: QualityIncident | undefined, quality: QualitySnapshot | undefined): Criterion {
@@ -69,22 +76,21 @@ function qualityCriterion(incident: QualityIncident | undefined, quality: Qualit
   return { ...base, tone, state: INCIDENT_STATE_TEXT[incident.state], figure }
 }
 
-function sourcesCriterion(sources: SourcesHealth | undefined): Criterion {
+/** The exchanges' coverage, read as the status center reads it. */
+function sourcesCriterion(readings: Readings, sources: SourcesHealth | undefined): Criterion {
   const base = { id: 'sources', label: '行情源' } as const
-  if (sources === undefined) return { ...base, tone: 'unknown', state: '状态未知', figure: UNKNOWN_FIGURE }
-  const online = sources.connections.filter((connection) => connection.connected === true).length
+  const coverage = readings.find((reading) => reading.id === 'coverage')
+  const online = sources?.connections.filter((connection) => connection.connected === true).length
   const figure =
-    sources.connections.length === 0
-      ? '连接未知'
-      : `${String(online)} / ${String(sources.connections.length)} 个交易所在线`
-  const tone = SOURCES_TONE[sources.status]
-  if (sources.status === 'degraded') {
-    const state =
-      sources.degradedSymbols === undefined ? '覆盖不足' : `${String(sources.degradedSymbols)} 个交易对覆盖不足`
-    return { ...base, tone, state, figure }
-  }
-  if (sources.status === 'healthy') return { ...base, tone, state: '覆盖充足', figure }
-  return { ...base, tone, state: sources.status === 'starting' ? '正在启动' : '证据不可用', figure }
+    sources === undefined || sources.connections.length === 0 || sources.status === 'unknown'
+      ? UNKNOWN_FIGURE
+      : `${String(online ?? 0)} / ${String(sources.connections.length)} 个交易所在线`
+  if (coverage === undefined) return { ...base, tone: 'unknown', state: '状态未知', figure }
+  const state =
+    sources?.status === 'degraded' && sources.degradedSymbols !== undefined
+      ? `${String(sources.degradedSymbols)} 个交易对覆盖不足`
+      : coverage.state
+  return { ...base, tone: coverage.tone, state, figure }
 }
 
 function alertsCriterion(statistics: AlertStatistics | undefined): Criterion {
@@ -109,6 +115,10 @@ function summaryOf(criterion: Criterion): string {
   if (criterion.id === 'alerts') {
     return criterion.tone === 'unknown' ? '预警数量未知' : criterion.state.replace('条待处理', '条预警待处理')
   }
+  // Stages that are not fine are named: "数据链路中 Flink 降级".
+  if (criterion.id === 'pipeline' && (criterion.tone === 'warning' || criterion.tone === 'critical')) {
+    return `数据链路中 ${criterion.state}`
+  }
   const { named, prefix } = SUBJECT[criterion.id]
   return criterion.state.includes(named) ? criterion.state : `${prefix}${criterion.state}`
 }
@@ -122,10 +132,11 @@ export interface VerdictInput {
 }
 
 export function verdictOf(input: VerdictInput): Verdict {
+  const readings = serviceReadings(input.pipeline, input.sources, (name) => exchangeOf(name).label)
   const criteria = [
-    pipelineCriterion(input.pipeline),
+    pipelineCriterion(readings, input.pipeline),
     qualityCriterion(input.incident, input.quality),
-    sourcesCriterion(input.sources),
+    sourcesCriterion(readings, input.sources),
     alertsCriterion(input.statistics),
   ]
   const worrying = criteria.filter((criterion) => criterion.tone === 'warning' || criterion.tone === 'critical')

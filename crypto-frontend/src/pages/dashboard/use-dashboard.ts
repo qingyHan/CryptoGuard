@@ -1,7 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { alertQueries, type AlertStatistics, type AlertSummary } from '@/domains/alerts'
-import { marketQueries, useFusedQuote, type Candle, type CandleInterval, type LiveQuote } from '@/domains/market'
+import {
+  marketQueries,
+  useFusedQuote,
+  type Candle,
+  type CandleInterval,
+  type LiveQuote,
+  type Ticker,
+} from '@/domains/market'
 import {
   monitorQueries,
   type PipelineOverview,
@@ -11,7 +18,7 @@ import {
   type SourcesHealth,
   type TrendPoint,
 } from '@/domains/monitor'
-import { isAccessDenied } from '@/shared/lib/errors'
+import { isAccessDenied, viewOf, type View } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 import { useRealtimeHub, useRealtimeStatus } from '@/shared/lib/realtime'
 
@@ -33,22 +40,12 @@ interface Read {
   refetch: () => Promise<unknown>
 }
 
-/** A read as the page shows it: data the account may not read is dropped, not kept on screen. */
-interface View<T> {
-  data: T | undefined
-  failed: boolean
-  denied: boolean
-}
-
-function viewOf<T>(read: { data: T | undefined; isError: boolean; error: unknown }): View<T> {
-  const denied = read.isError && isAccessDenied(read.error)
-  return { data: denied ? undefined : read.data, failed: read.isError, denied }
-}
-
 export interface Dashboard {
   btc: LiveQuote
   eth: LiveQuote
   candles: View<Candle[]>
+  /** The 24-hour market of each tracked pair, for the coins' day change. */
+  tickers: Ticker[] | undefined
   statistics: View<AlertStatistics>
   latest: View<AlertSummary[]>
   pipeline: View<PipelineOverview>
@@ -77,6 +74,7 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
   const btc = useFusedQuote(platform, 'BTC-USDT', live)
   const eth = useFusedQuote(platform, 'ETH-USDT', live)
   const candles = useQuery(marketQueries.candles(platform, symbol, CANDLES, interval))
+  const tickers = useQuery(marketQueries.tickers(platform, live))
   const statistics = useQuery(alertQueries.statistics(platform))
   const latest = useQuery(alertQueries.latest(platform, LATEST_ALERTS))
   const pipeline = useQuery(monitorQueries.pipeline(platform))
@@ -112,6 +110,7 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
     btc,
     eth,
     candles: viewOf(candles),
+    tickers: tickers.data,
     statistics: viewOf(statistics),
     latest: viewOf(latest),
     pipeline: viewOf(pipeline),

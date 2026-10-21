@@ -40,7 +40,7 @@ const btcSnapshot = {
   symbol: 'BTC-USDT',
   price: 67412.5,
   quoteOrigin: 'FUSED_SNAPSHOT',
-  changePercent: 0.82,
+  changePercent: 0.05,
   timestamp: '2026-10-18T02:05:00Z',
   sourcePrices: { binance: 67418.2, okx: 67409.8 },
   sourceWeights: { binance: 0.62, okx: 0.38 },
@@ -298,11 +298,24 @@ function pipelineOverview(running: number) {
   }
 }
 
-const connectivity = (stale: boolean) => ({
-  binance: { connected: true, activeSymbols: 4, lastSeenMs: 1_760_753_099_900, lastSeenAgeMs: 100, stale: false },
-  bybit: { connected: true, activeSymbols: 4, lastSeenMs: 1_760_753_097_600, lastSeenAgeMs: 2400, stale },
-  okx: { connected: true, activeSymbols: 4, lastSeenMs: 1_760_753_099_500, lastSeenAgeMs: 500, stale: false },
-})
+/**
+ * Each exchange's connection as SourceHealthEvidenceService reports it: connected only while the
+ * evidence is available, the exchange quotes pairs and its heartbeat is at most three minutes old; a
+ * stale heartbeat therefore always comes with `connected: false`.
+ */
+const connectivity = (available: boolean, bybitAgeMs = 2400) => {
+  const entry = (lastSeenAgeMs: number) => {
+    const stale = lastSeenAgeMs > 180_000
+    return {
+      connected: available && !stale,
+      activeSymbols: 4,
+      lastSeenMs: 1_760_753_100_000 - lastSeenAgeMs,
+      lastSeenAgeMs,
+      stale,
+    }
+  }
+  return { binance: entry(100), bybit: entry(bybitAgeMs), okx: entry(500) }
+}
 
 /** One trend row a minute for ten minutes up to 02:05 UTC, newest first, as the backend sends them. */
 function trendRows(field: 'avg_score' | 'global_coverage', values: readonly number[]) {
@@ -646,7 +659,7 @@ const SAMPLES = {
         activeSymbols: 13,
         trackedSymbols: 4,
         expectedSources: 3,
-        selectedSourceConnectivity: connectivity(false),
+        selectedSourceConnectivity: connectivity(true),
         updatedAt: 1_760_753_100_000,
       },
       timestamp: '2026-10-18T02:05:00Z',
@@ -667,7 +680,7 @@ const SAMPLES = {
         healthySymbols: 4,
         degradedSymbols: 0,
         activeSymbols: 4,
-        selectedSourceConnectivity: connectivity(false),
+        selectedSourceConnectivity: connectivity(true),
         updatedAt: 1_760_753_100_000,
       },
       timestamp: '2026-10-18T02:05:00Z',

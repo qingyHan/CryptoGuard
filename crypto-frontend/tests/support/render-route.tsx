@@ -1,4 +1,4 @@
-import { QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
 import { render, type RenderResult } from '@testing-library/react'
 import { StrictMode } from 'react'
@@ -23,6 +23,8 @@ export interface RenderRouteOptions {
 export interface RenderedRoute extends RenderResult {
   router: AppRouter
   platform: Platform
+  /** The page's query cache, to check what reached it. */
+  queryClient: QueryClient
 }
 
 /**
@@ -49,5 +51,5 @@ export async function renderRoute({ history, platform: options }: RenderRouteOpt
       </QueryClientProvider>
     </StrictMode>,
   )
-  return { ...result, router, platform }
+  return { ...result, router, platform, queryClient }
 }

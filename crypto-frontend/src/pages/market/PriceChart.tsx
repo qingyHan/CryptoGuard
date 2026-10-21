@@ -154,7 +154,7 @@ export function PriceChart({
   const focused =
     reads.window === undefined || shown === undefined ? undefined : candleContaining(shown, reads.window.at, interval)
   const placed =
-    shown === undefined || reads.signals.data === undefined
+    historical || shown === undefined || reads.signals.data === undefined
       ? []
       : placeSignals(reads.signals.data.signals, shown, interval)
   const signalMarks = reads.shown.signals ? signalMarkers(placed) : []
@@ -183,7 +183,7 @@ export function PriceChart({
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-4">
           <Switch
             label={`信号 (${String(placed.length)})`}
             showLabel

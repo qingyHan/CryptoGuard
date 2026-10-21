@@ -3,10 +3,9 @@ import { useState } from 'react'
 
 import { analysisQueries, LEVEL_HOURS, type ModelSignals, type PivotLevels } from '@/domains/analysis'
 import { focusWindowOf, marketQueries, type Candle, type CandleInterval, type FocusWindow } from '@/domains/market'
+import { viewOf, type View } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 import { readChartOverlay, saveChartOverlay, type ChartOverlay } from '@/shared/lib/storage'
-
-import { viewOf, type View } from './use-market'
 
 /** How many candles the live chart reads: enough to scroll back a while at any interval. */
 const CANDLES = 200

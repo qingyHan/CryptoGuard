@@ -1,4 +1,4 @@
-import { COINS, exchangeOf, type Candle, type CandleInterval, type FusedQuote } from '@/domains/market'
+import { COINS, exchangeOf, type Candle, type CandleInterval, type FusedQuote, type Ticker } from '@/domains/market'
 import { TimeSeriesChart, type ChartSeries } from '@/shared/charts'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import { SegmentedControl, ToleranceBand, type BandReading } from '@/shared/ui'
@@ -24,10 +24,13 @@ function CoinReading({
   coin,
   quote,
   failed,
+  change24h,
 }: {
   coin: Coin
   quote: FusedQuote | undefined
   failed: boolean
+  /** From the market list; pushes and the fused snapshot carry no 24-hour change. */
+  change24h: number | undefined
 }): React.JSX.Element {
   const adopted = quote?.sources.filter((source) => source.state === 'adopted').length ?? 0
   return (
@@ -46,11 +49,11 @@ function CoinReading({
             <p className="text-readout leading-none font-bold tracking-tight text-text-1 tabular">
               {formatNumber(quote.price, digitsFor(quote.price))}
             </p>
-            {quote.change24h === undefined ? (
+            {change24h === undefined ? (
               <p className="text-sm text-text-3">24 小时涨跌未知</p>
             ) : (
-              <p className={`text-md font-semibold tabular ${changeTone(quote.change24h)}`}>
-                {formatSigned(quote.change24h, 2)}% <span className="text-xs font-normal text-text-3">24 小时</span>
+              <p className={`text-md font-semibold tabular ${changeTone(change24h)}`}>
+                {formatSigned(change24h, 2)}% <span className="text-xs font-normal text-text-3">24 小时</span>
               </p>
             )}
           </div>
@@ -82,6 +85,7 @@ const INTERVALS: readonly { value: CandleInterval; label: string }[] = [
 ]
 
 export interface MarketSectionProps {
+  tickers: readonly Ticker[] | undefined
   btc: { quote: FusedQuote | undefined; failed: boolean }
   eth: { quote: FusedQuote | undefined; failed: boolean }
   symbol: string
@@ -94,6 +98,7 @@ export interface MarketSectionProps {
 
 /** The main panel: the two coins that move the market, live, and the price of the chosen coin. */
 export function MarketSection({
+  tickers,
   btc,
   eth,
   symbol,
@@ -128,8 +133,18 @@ export function MarketSection({
         融合行情
       </h2>
       <div className="grid gap-6 md:grid-cols-2">
-        <CoinReading coin={bitcoin} quote={btc.quote} failed={btc.failed} />
-        <CoinReading coin={ether} quote={eth.quote} failed={eth.failed} />
+        <CoinReading
+          coin={bitcoin}
+          quote={btc.quote}
+          failed={btc.failed}
+          change24h={tickers?.find((each) => each.symbol === bitcoin.symbol)?.change24h}
+        />
+        <CoinReading
+          coin={ether}
+          quote={eth.quote}
+          failed={eth.failed}
+          change24h={tickers?.find((each) => each.symbol === ether.symbol)?.change24h}
+        />
       </div>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">

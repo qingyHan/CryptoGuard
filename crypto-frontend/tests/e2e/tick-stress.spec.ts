@@ -67,9 +67,10 @@ async function serveBroker(page: Page): Promise<Broker> {
  * Starts pushing ticks to every subscribed price topic at the target rate, catching up by elapsed time
  * so timer drift on a busy machine does not lower the load; returns how to stop and how many went out.
  */
-function streamTicks(broker: Broker): { stop: () => number } {
+function streamTicks(broker: Broker): { stop: () => { sent: number; lastBtc: number | undefined } } {
   let sent = 0
   let price = 67_400
+  let lastBtc: number | undefined
   const started = Date.now()
   const timer = setInterval(() => {
     const topics = [...broker.subscriptions]
@@ -80,6 +81,7 @@ function streamTicks(broker: Broker): { stop: () => number } {
       if (destination === undefined || subscription === undefined) return
       const symbol = destination.slice('/topic/price/'.length)
       price += Math.sin(sent / 7) * 3
+      if (symbol === 'BTC-USDT') lastBtc = price
       const body = JSON.stringify({
         stdSymbol: symbol,
         fusedPrice: symbol === 'BTC-USDT' ? price : price / 20,
@@ -100,7 +102,7 @@ function streamTicks(broker: Broker): { stop: () => number } {
   return {
     stop: () => {
       clearInterval(timer)
-      return sent
+      return { sent, lastBtc }
     },
   }
 }
@@ -168,7 +170,7 @@ test.describe('tick stress', () => {
       await steps[index % steps.length]?.()
       await page.waitForTimeout(4_000)
     }, Promise.resolve())
-    const sent = stream.stop()
+    const { sent, lastBtc } = stream.stop()
 
     const measured = await page.evaluate(() => ({
       longTasks: window.longTasks ?? [],
@@ -177,7 +179,11 @@ test.describe('tick stress', () => {
     expect(sent).toBeGreaterThanOrEqual(TICKS_PER_SECOND * (DURATION_MS / 1000) * 0.9)
     expect(measured.longTasks).toEqual([])
     expect(measured.slowestInteraction).toBeLessThan(200)
-    // The page kept up: it shows a pushed price, not the REST snapshot.
-    await expect(strip.getByText('67,412.50')).toHaveCount(0)
+    // The page kept up to the end: it shows the last BTC price sent, not some earlier one.
+    expect(lastBtc).toBeDefined()
+    const formatted = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
+      lastBtc ?? 0,
+    )
+    await expect(strip.getByText(formatted, { exact: true })).toBeVisible()
   })
 })

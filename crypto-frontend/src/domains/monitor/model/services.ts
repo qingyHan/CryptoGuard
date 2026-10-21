@@ -28,22 +28,51 @@ export const STAGE_TEXT: Readonly<Record<StageHealth, string>> = {
   unknown: '状态未知',
 }
 
-export const SOURCES_TONE: Readonly<Record<SourcesStatus, HealthTone>> = {
+const SOURCES_TONE: Readonly<Record<SourcesStatus, HealthTone>> = {
   healthy: 'ok',
   degraded: 'warning',
   starting: 'unknown',
   unknown: 'unknown',
 }
 
-/** A connection that is up and has a timely heartbeat. */
-const isUp = (connection: SourcesHealth['connections'][number]): boolean =>
-  connection.connected === true && connection.stale !== true
+/**
+ * One exchange's connection as the backend judged it (SourceHealthEvidenceService): connected only
+ * when the evidence is current, the exchange quotes some pair and its heartbeat is at most three
+ * minutes old. So a stale heartbeat always comes with `connected: false`, and when the evidence as a
+ * whole is not available every exchange reads as not connected; neither says the exchange is down.
+ * - up: connected;
+ * - late: its heartbeat is more than three minutes old;
+ * - down: not connected though its heartbeat is recent (no pair quoted);
+ * - unknown: the evidence is not available, or the backend says nothing about it.
+ */
+export type ConnectionState = 'up' | 'late' | 'down' | 'unknown'
 
-/** The collector is fine when every exchange is up, broken when none is, and needs a look otherwise. */
-export function collectorToneOf(sources: SourcesHealth | undefined): HealthTone {
+export const CONNECTION_TEXT: Readonly<Record<ConnectionState, string>> = {
+  up: '在线',
+  late: '心跳超时',
+  down: '离线',
+  unknown: '状态未知',
+}
+
+export function connectionStateOf(
+  connection: SourcesHealth['connections'][number],
+  sources: SourcesHealth,
+): ConnectionState {
+  if (sources.status === 'unknown' || connection.connected === undefined) return 'unknown'
+  if (connection.connected) return 'up'
+  return connection.stale === true ? 'late' : 'down'
+}
+
+/**
+ * The collector is fine when every exchange is up and broken when none is; it needs a look when some
+ * are not, and cannot be told when the evidence is not available.
+ */
+function collectorToneOf(sources: SourcesHealth | undefined): HealthTone {
   if (sources === undefined || sources.connections.length === 0) return 'unknown'
-  const up = sources.connections.filter(isUp).length
-  if (up === sources.connections.length) return 'ok'
+  const states = sources.connections.map((connection) => connectionStateOf(connection, sources))
+  if (states.includes('unknown')) return 'unknown'
+  const up = states.filter((state) => state === 'up').length
+  if (up === states.length) return 'ok'
   return up === 0 ? 'critical' : 'warning'
 }
 
@@ -75,20 +104,30 @@ function collectorReading(sources: SourcesHealth | undefined, nameOf: (source: s
   if (sources === undefined || sources.connections.length === 0) {
     return { ...base, tone, state: '状态未知', figure: undefined, reason: undefined }
   }
-  const down = sources.connections.filter((connection) => !isUp(connection))
-  const offline = down.filter((connection) => connection.connected === false).map((c) => nameOf(c.name))
-  const late = down.filter((connection) => connection.connected !== false).map((c) => nameOf(c.name))
-  const reason = joined(
-    offline.length === 0 ? undefined : `${offline.join('、')} 离线`,
-    late.length === 0 ? undefined : `${late.join('、')} 心跳延迟`,
-  )
-  const up = sources.connections.length - down.length
+  if (sources.status === 'unknown') {
+    return {
+      ...base,
+      tone,
+      state: '证据不可用',
+      figure: undefined,
+      reason: '后端的行情源证据已过期或不可用，各交易所的连接无法判断',
+    }
+  }
+  const states = sources.connections.map((connection) => ({
+    name: nameOf(connection.name),
+    state: connectionStateOf(connection, sources),
+  }))
+  const named = (state: ConnectionState): string | undefined => {
+    const names = states.filter((each) => each.state === state).map((each) => each.name)
+    return names.length === 0 ? undefined : `${names.join('、')} ${CONNECTION_TEXT[state]}`
+  }
+  const up = states.filter((each) => each.state === 'up').length
   return {
     ...base,
     tone,
-    state: `${String(up)} / ${String(sources.connections.length)} 个交易所在线`,
+    state: `${String(up)} / ${String(states.length)} 个交易所在线`,
     figure: undefined,
-    reason,
+    reason: joined(named('down'), named('late'), named('unknown')),
   }
 }
 
@@ -145,7 +184,10 @@ export function serviceReadings(
       'kafka',
       'Kafka',
       kafka?.health,
-      joined(count(kafka?.ratePerSecond, '条/秒'), count(kafka?.lag, '条积压')),
+      // A failed stage reports zeros it did not measure (DataFlowMonitorService); they are not shown.
+      kafka?.health === 'failed'
+        ? undefined
+        : joined(count(kafka?.ratePerSecond, '条/秒'), count(kafka?.lag, '条积压')),
       undefined,
     ),
     stage(
@@ -165,7 +207,13 @@ export function serviceReadings(
           : `${String(flink.restartingJobs)} 个作业重启中`,
       ),
     ),
-    stage('clickhouse', 'ClickHouse', clickhouse?.health, count(clickhouse?.writesPerSecond, '行/秒'), undefined),
+    stage(
+      'clickhouse',
+      'ClickHouse',
+      clickhouse?.health,
+      clickhouse?.health === 'failed' ? undefined : count(clickhouse?.writesPerSecond, '行/秒'),
+      undefined,
+    ),
     coverageReading(sources),
   ]
 }

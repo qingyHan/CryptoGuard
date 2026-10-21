@@ -3,7 +3,7 @@ import { ArrowUpIcon } from '@phosphor-icons/react/dist/csr/ArrowUp'
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus'
 import { XIcon } from '@phosphor-icons/react/dist/csr/X'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { marketMutations, marketQueries, partsOf, type WatchablePair, type Watchlist } from '@/domains/market'
 import { refusalText } from '@/shared/lib/errors'
@@ -53,6 +53,9 @@ export function WatchlistDialog({
   const [draft, setDraft] = useState<readonly string[]>(watchlist.selected)
   const [extra, setExtra] = useState<readonly WatchablePair[]>([])
   const [typedIn, setTypedIn] = useState<readonly string[]>([])
+  // Pairs added by code are followed by the backend at once; until a save or an undo settles them, the
+  // dialog owes the original list back, even if the page goes away (the browser's back button).
+  const owed = useRef(false)
   const [code, setCode] = useState('')
   const [quote, setQuote] = useState<string>(AUTO)
   const [message, setMessage] = useState<string | undefined>(undefined)
@@ -65,10 +68,25 @@ export function WatchlistDialog({
   const addable = pairs.filter((pair) => !draft.includes(pair.symbol))
   const watchlistKey = marketQueries.watchlist(platform).queryKey
 
+  // Leaving with an add unsettled writes the original list back; the request outlives the dialog.
+  const original = useRef(watchlist.selected)
+  useEffect(
+    () => () => {
+      if (!owed.current) return
+      const undo = client.getMutationCache().build(client, marketMutations.saveWatchlist(platform))
+      // Whether the undo lands or not, the page then shows what the backend holds.
+      const refresh = (): Promise<void> =>
+        client.invalidateQueries({ queryKey: marketQueries.watchlist(platform).queryKey })
+      void undo.execute(original.current).then(refresh, refresh)
+    },
+    [client, platform],
+  )
+
   const saveDraft = (): void => {
     setMessage(undefined)
     save.mutate(draft, {
       onSuccess: (followed) => {
+        owed.current = false
         client.setQueryData(watchlistKey, { ...watchlist, selected: followed, available: pairs })
         void client.invalidateQueries({ queryKey: watchlistKey })
         onSaved(followed)
@@ -89,6 +107,7 @@ export function WatchlistDialog({
     setMessage(undefined)
     save.mutate(watchlist.selected, {
       onSuccess: () => {
+        owed.current = false
         void client.invalidateQueries({ queryKey: watchlistKey })
         onClose()
       },
@@ -115,7 +134,10 @@ export function WatchlistDialog({
           if (!pairs.some((pair) => pair.symbol === symbol)) {
             setExtra((current) => [...current, { symbol, name: symbol, base, quote: currency }])
           }
-          if (!watchlist.selected.includes(symbol)) setTypedIn((current) => [...current, symbol])
+          if (!watchlist.selected.includes(symbol)) {
+            owed.current = true
+            setTypedIn((current) => [...current, symbol])
+          }
           setDraft((current) => (current.includes(symbol) ? current : [...current, symbol]))
           setCode('')
           setMessage(`已校验并加入 ${nameOf(symbol)}，保存后生效。`)

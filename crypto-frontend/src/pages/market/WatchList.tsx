@@ -36,7 +36,7 @@ function Row({
   const pushed = usePushedQuote(symbol)
   const shown = ticker === undefined ? undefined : withPush(ticker, pushed)
   const price = shown?.price ?? pushed?.price
-  const change = shown?.change24h ?? pushed?.change24h
+  const change = shown?.change24h
   const { base, quote } = partsOf(symbol)
   return (
     <li>

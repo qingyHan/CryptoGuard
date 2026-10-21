@@ -130,9 +130,9 @@ function serveDashboard(overrides: Partial<Record<keyof Answers, Answer | Answer
   return calls
 }
 
-async function renderDashboard() {
+async function renderDashboard(path = '/dashboard') {
   const realtime = fakeRealtime()
-  const rendered = await renderRoute({ history: ['/dashboard'], platform: { realtime: realtime.open } })
+  const rendered = await renderRoute({ history: [path], platform: { realtime: realtime.open } })
   await screen.findByRole('heading', { name: '运行总览', level: 1 })
   return { ...rendered, realtime }
 }
@@ -184,13 +184,13 @@ describe('dashboard · each source on its own', () => {
     await renderDashboard()
 
     expect(await screen.findByText(/数据管道、数据质量（无权访问）。/)).toBeInTheDocument()
-    expect(within(region('数据管道')).getByText('3 / 3 在线')).toBeInTheDocument()
+    expect(within(region('数据管道')).getByText('3 / 3 个交易所在线')).toBeInTheDocument()
     const quality = region('数据质量')
     expect(within(quality).getByText('观察中')).toBeInTheDocument()
     expect(within(quality).getByText('质量分').nextElementSibling).toHaveTextContent('—')
   })
 
-  it('shows an empty trend as empty, keeps a trend whose refresh failed, and drops one that is refused [B-D7-04]', async () => {
+  it('shows an empty trend as empty, keeps a trend whose refresh failed, and drops one that is refused [B-D7-04] [B-D7-07→M39]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     serveDashboard({
       qualityTrend: ['monitor/dq-trend.ok', 'monitor/unavailable'],
@@ -234,7 +234,8 @@ describe('dashboard · each source on its own', () => {
     expect(calls.overview).toBe(2)
   })
 
-  it('stops at unmount: answers that arrive later write nothing and start nothing [B-D7-05]', async () => {
+  it('stops at unmount: a read still in flight is cancelled, its late answer reaches nothing, and nothing is asked again [B-D7-05]', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
     const gate = deferred()
     const calls = serveDashboard({
       overview: async () => {
@@ -242,22 +243,26 @@ describe('dashboard · each source on its own', () => {
         return respondWith('monitor/overview.ok')
       },
     })
-    const { unmount } = await renderDashboard()
+    const { unmount, queryClient } = await renderDashboard()
     await waitFor(() => {
       expect(calls.overview).toBe(1)
     })
 
     unmount()
     gate.release()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await act(async () => {
+      vi.advanceTimersByTime(60_000)
+    })
 
-    expect(document.body.textContent).toBe('')
+    const overview = queryClient.getQueryCache().find({ queryKey: ['monitor', 'pipeline'] })
+    expect(overview?.state.data).toBeUndefined()
     expect(calls.overview).toBe(1)
+    expect(calls.statistics).toBe(1)
   })
 })
 
 describe('dashboard · reading and refreshing', () => {
-  it('asks again on its own schedule: monitoring every 10 s, trends and alerts every 30 s, never twice at once [B-D7-06] [B-D7-09]', async () => {
+  it('asks again on its own schedule: monitoring every 10 s, trends and alerts every 30 s, never twice at once [B-D7-06] [B-D7-09→M39]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const gate = deferred()
     const calls = serveDashboard({
@@ -280,6 +285,8 @@ describe('dashboard · reading and refreshing', () => {
     expect(calls.qualityTrend).toBe(1)
     expect(calls.statistics).toBe(4)
     expect(calls.coverageTrend).toBe(4)
+    // Candles follow their own 30-second rhythm, link or no link.
+    expect(calls.kline).toHaveLength(4)
     gate.release()
   })
 
@@ -303,7 +310,7 @@ describe('dashboard · reading and refreshing', () => {
     expect(within(alerts).getByText('9')).toBeInTheDocument()
   })
 
-  it('shows a pushed price at once, keeping the day’s change the snapshot gave [B-D7-07] [B-D7-10] [B-D7-17]', async () => {
+  it('shows a pushed price on the next frame without animating it, keeping the day’s change from the market list [B-D7-10] [B-D7-17→M39]', async () => {
     serveDashboard()
     const { realtime } = await renderDashboard()
     const bitcoin = screen.getByRole('article', { name: 'BTC 融合行情' })
@@ -327,7 +334,10 @@ describe('dashboard · reading and refreshing', () => {
       })
     })
 
-    expect(await within(bitcoin).findByText('67,500.00')).toBeInTheDocument()
+    // Pushes reach the page on the next animation frame, and the number is shown as it is, not counted up.
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    expect(within(bitcoin).getByText('67,500.00')).toBeInTheDocument()
+    expect(within(bitcoin).queryByText(/^67,4\d\d\.\d\d$/)).not.toBeInTheDocument()
     expect(within(bitcoin).getByText('+0.82%')).toBeInTheDocument()
   })
 
@@ -341,7 +351,7 @@ describe('dashboard · reading and refreshing', () => {
     expect(within(bitcoin).queryByText(/\d,\d{3}\.\d{2}/)).not.toBeInTheDocument()
   })
 
-  it('shows whole-store alert counts and the latest alerts, marking those unread [B-D7-13] [B-D7-15]', async () => {
+  it('shows whole-store alert counts and the latest alerts, marking those unread, with no link to a page that does not exist yet [B-D7-13→M39] [B-D7-15→M39]', async () => {
     serveDashboard()
     await renderDashboard()
     const alerts = region('先处理')
@@ -356,16 +366,46 @@ describe('dashboard · reading and refreshing', () => {
     expect(items[0]).toHaveTextContent('巨鲸交易SOL-USDT未读')
     expect(items[1]).toHaveTextContent('RSI 超卖BTC-USDT')
     expect(items[1]).not.toHaveTextContent('未读')
+    expect(within(alerts).queryByRole('link', { name: /查看全部/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/耗时/)).not.toBeInTheDocument()
   })
 
-  it('says a pipeline stage it cannot read is unknown, not failed [B-D7-13]', async () => {
+  it('says a pipeline stage it cannot read is unknown, not failed [B-D7-13→M39]', async () => {
     serveDashboard({ overview: () => HttpResponse.json({ timestamp: 1, status: 'STARTING' }) })
     await renderDashboard()
     const pipeline = region('数据管道')
 
-    await within(pipeline).findByText('3 / 3 在线')
+    await within(pipeline).findByText('3 / 3 个交易所在线')
     expect(within(pipeline).getAllByText('状态未知')).toHaveLength(3)
     expect(within(pipeline).queryByText('故障')).not.toBeInTheDocument()
+  })
+
+  it('keeps the chosen coin and interval in the address, and opens a linked view as it was', async () => {
+    const user = userEvent.setup()
+    const calls = serveDashboard()
+    const { router, unmount } = await renderDashboard()
+    await user.click(screen.getByRole('radio', { name: 'ETH' }))
+    await user.click(screen.getByRole('radio', { name: '1 小时' }))
+    expect(router.state.location.search).toEqual({ symbol: 'ETH-USDT', interval: '1h' })
+    unmount()
+
+    calls.kline.length = 0
+    await renderDashboard('/dashboard?symbol=ETH-USDT&interval=1h')
+    expect(screen.getByRole('radio', { name: 'ETH' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: '1 小时' })).toBeChecked()
+    await waitFor(() => {
+      expect(calls.kline).toEqual(['ETH-USDT 1h'])
+    })
+  })
+
+  it('falls back to Bitcoin and one minute for a coin or interval it does not offer', async () => {
+    const calls = serveDashboard()
+    await renderDashboard('/dashboard?symbol=DOGE-USDT&interval=4h')
+    expect(screen.getByRole('radio', { name: 'BTC' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: '1 分钟' })).toBeChecked()
+    await waitFor(() => {
+      expect(calls.kline).toEqual(['BTC-USDT 1m'])
+    })
   })
 
   it('reads the candles of the chosen coin and interval [B-D7-14]', async () => {

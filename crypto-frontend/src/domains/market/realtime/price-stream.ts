@@ -122,7 +122,7 @@ export function useFusedQuote(platform: Platform, symbol: string, live: boolean)
   const pushed = usePushedQuote(symbol)
   const snapshot = useQuery(marketQueries.fusedPrice(platform, symbol, live))
   const newest = pushed !== undefined && isNewer(pushed, snapshot.data) ? pushed : snapshot.data
-  // Pushes often leave out the 24-hour change and never carry the snapshot's detail; the snapshot's
+  // Pushes often leave out the short-term change and never carry the snapshot's detail; the snapshot's
   // figures stand until a push brings its own.
   const detail = snapshot.data?.detail
   const quote =
@@ -130,7 +130,7 @@ export function useFusedQuote(platform: Platform, symbol: string, live: boolean)
       ? newest
       : {
           ...newest,
-          change24h: newest.change24h ?? snapshot.data?.change24h,
+          change5m: newest.change5m ?? snapshot.data?.change5m,
           ...(detail === undefined ? {} : { detail }),
         }
   return {

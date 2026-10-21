@@ -15,11 +15,11 @@ function dataOf(name: Parameters<typeof sample>[0]): unknown {
   return typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
 }
 
-const pushed = (price: number, at: number | undefined, change24h?: number): FusedQuote => ({
+const pushed = (price: number, at: number | undefined, change5m?: number): FusedQuote => ({
   symbol: 'BTC-USDT',
   price,
   at,
-  change24h,
+  change5m,
   sources: [],
   excluded: [],
 })
@@ -63,7 +63,7 @@ describe('normalizeSymbol, the one way a pair is written', () => {
   })
 })
 
-describe('the market list [B-M7-14]', () => {
+describe('the market list [B-M7-14→M43]', () => {
   it('reads each pair once, leaving out rows without a positive price', () => {
     const tickers = tickersFrom([
       ...tickerRowsOf(dataOf('market/list.ok')),
@@ -94,9 +94,9 @@ describe('the market list [B-M7-14]', () => {
   })
 })
 
-describe('a pushed price on a list row [B-M7-15]', () => {
-  it('takes a newer push, keeping the 24-hour change when the push has none', () => {
-    expect(withPush(btc(), pushed(67500, Date.parse('2026-10-18T02:06:00Z')))).toMatchObject({
+describe('a pushed price on a list row', () => {
+  it('takes a newer push’s price but keeps the list’s 24-hour change: a push only carries a five-minute one', () => {
+    expect(withPush(btc(), pushed(67500, Date.parse('2026-10-18T02:06:00Z'), -0.4))).toMatchObject({
       price: 67500,
       change24h: 0.82,
     })

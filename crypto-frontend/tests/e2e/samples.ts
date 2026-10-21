@@ -36,6 +36,7 @@ export async function serveWorkspaceShell(target: Pick<Page, 'route' | 'routeWeb
  * the other symbols are unknown to the backend.
  */
 export async function serveMarketBackdrop(target: Pick<Page, 'route'>): Promise<void> {
+  await target.route('**/api/market/list', (route) => fulfillWith(route, 'market/list.ok'))
   await target.route('**/api/market/price?*', (route) => {
     const symbol = new URL(route.request().url()).searchParams.get('symbol')
     const name =
@@ -68,6 +69,7 @@ export async function serveDashboard(
     '**/api/alerts/statistics': 'alerts/statistics.ok',
     '**/api/alerts?*': 'alerts/latest.ok',
     '**/api/market/kline?*': 'market/kline.btc',
+    '**/api/market/list': 'market/list.ok',
     ...overrides,
   }
   await Promise.all(

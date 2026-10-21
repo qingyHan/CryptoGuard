@@ -1,7 +1,8 @@
 /**
  * Contract gate for behaviours: every numbered behaviour in section 7 of the domain contracts
  * (docs/frontend-rebuild/domains) whose prefix is in contracts/behaviour-scope.json must be cited by a
- * test under tests/, and tests may cite only behaviours that exist.
+ * test under tests/, and tests may cite only behaviours that exist. A behaviour changed on purpose is
+ * cited as its new behaviour, [B-D7-01→M<n>].
  *   node scripts/contracts/check-behaviours.ts
  */
 import { readdirSync, readFileSync } from 'node:fs'
@@ -32,7 +33,8 @@ if (problems.length > 0) {
   for (const problem of problems) console.error(problem)
   process.exit(1)
 }
-const inScope = declared.filter((id) => scope.some((prefix) => id.startsWith(`${prefix}-`))).length
+const inScope = declared.filter(({ id }) => scope.some((prefix) => id.startsWith(`${prefix}-`)))
+const changed = inScope.filter(({ changedBy }) => changedBy !== undefined).length
 console.log(
-  `Behaviour map holds: ${String(inScope)} of ${String(declared.length)} contract behaviours in scope, each cited by a test.`,
+  `Behaviour map holds: ${String(inScope.length)} of ${String(declared.length)} contract behaviours in scope, each cited by a test (${String(changed)} changed on purpose, cited as their new behaviour).`,
 )

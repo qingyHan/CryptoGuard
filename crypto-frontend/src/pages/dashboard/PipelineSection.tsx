@@ -7,10 +7,13 @@ import { QueueIcon } from '@phosphor-icons/react/dist/csr/Queue'
 import type { AlertStatistics } from '@/domains/alerts'
 import { exchangeOf } from '@/domains/market'
 import {
-  collectorToneOf,
+  CONNECTION_TEXT,
+  connectionStateOf,
   missingJobs,
+  serviceReadings,
   STAGE_TEXT,
   STAGE_TONE,
+  type ConnectionState,
   type PipelineOverview,
   type SourcesHealth,
 } from '@/domains/monitor'
@@ -35,6 +38,13 @@ interface Station {
 
 const WORSE: readonly CriterionTone[] = ['ok', 'warning', 'unknown', 'critical']
 const worse = (a: CriterionTone, b: CriterionTone): CriterionTone => (WORSE.indexOf(a) >= WORSE.indexOf(b) ? a : b)
+
+const CONNECTION_DOT: Readonly<Record<ConnectionState, string>> = {
+  up: 'bg-consensus-fg',
+  late: 'bg-warning-fg',
+  down: 'bg-critical-fg',
+  unknown: 'bg-text-3',
+}
 
 const STROKE: Readonly<Record<CriterionTone, string>> = {
   ok: 'stroke-consensus-fg',
@@ -125,8 +135,8 @@ export function PipelineSection({
   const ago = (at: number | undefined, what: string): string =>
     at === undefined ? `${what}时间未知` : `${what} ${formatAge(at, now)}`
 
-  const online = sources?.connections.filter((connection) => connection.connected === true) ?? []
-  const collectTone = collectorToneOf(sources)
+  // The collector station reads as the status center does.
+  const [collector] = serviceReadings(pipeline, sources, (name) => exchangeOf(name).label)
   const { kafka, flink, clickhouse } = pipeline ?? {}
   const missing = flink === undefined ? [] : missingJobs(flink)
   const unknownStage = pipelineFailed ? '暂不可用' : '状态未知'
@@ -136,16 +146,15 @@ export function PipelineSection({
       key: 'collect',
       name: '采集',
       icon: PlugsConnectedIcon,
-      tone: collectTone,
-      state:
-        sources === undefined ? '状态未知' : `${String(online.length)} / ${String(sources.connections.length)} 在线`,
+      tone: collector?.tone ?? 'unknown',
+      state: collector?.state ?? '状态未知',
       figures: [],
       detail:
         sources === undefined ? undefined : (
           <ul aria-label="交易所" className="flex flex-wrap justify-center gap-1.5">
             {sources.connections.map((connection) => {
               const { label, mark } = exchangeOf(connection.name)
-              const up = connection.connected === true && connection.stale !== true
+              const state = connectionStateOf(connection, sources)
               return (
                 <li
                   key={connection.name}
@@ -158,8 +167,8 @@ export function PipelineSection({
                 >
                   {mark !== undefined && <img src={mark} alt="" className="size-4 rounded-cell" />}
                   {label}
-                  <span className={`size-1.5 rounded-full ${up ? 'bg-consensus-fg' : 'bg-critical-fg'}`} />
-                  <span className="sr-only">{up ? '在线' : connection.connected === false ? '离线' : '心跳延迟'}</span>
+                  <span aria-hidden="true" className={`size-1.5 rounded-full ${CONNECTION_DOT[state]}`} />
+                  <span className="sr-only">{CONNECTION_TEXT[state]}</span>
                 </li>
               )
             })}
@@ -177,8 +186,9 @@ export function PipelineSection({
         kafka === undefined
           ? []
           : [
-              rate(kafka.ratePerSecond, '条/秒'),
-              kafka.lag === undefined ? '积压未知' : `积压 ${formatNumber(kafka.lag, 0)}`,
+              // A failed stage reports zeros it did not measure; they are not shown as figures.
+              kafka.health === 'failed' ? '速率未知' : rate(kafka.ratePerSecond, '条/秒'),
+              kafka.health === 'failed' || kafka.lag === undefined ? '积压未知' : `积压 ${formatNumber(kafka.lag, 0)}`,
               ago(kafka.lastMessageAt, '最近消息'),
             ],
       outflow: flink?.ratePerSecond,
@@ -212,7 +222,10 @@ export function PipelineSection({
       figures:
         clickhouse === undefined
           ? []
-          : [rate(clickhouse.writesPerSecond, '行/秒'), ago(clickhouse.lastWriteAt, '最近写入')],
+          : [
+              clickhouse.health === 'failed' ? '速率未知' : rate(clickhouse.writesPerSecond, '行/秒'),
+              ago(clickhouse.lastWriteAt, '最近写入'),
+            ],
       // Alerts come from rules over the stored data; there is no rate to show between the two.
       outflow: undefined,
     },

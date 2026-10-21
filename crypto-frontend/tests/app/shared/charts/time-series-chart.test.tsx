@@ -29,6 +29,8 @@ const library = {
         applyOptions: () => undefined,
       }),
       removeSeries: () => undefined,
+      priceScale: () => ({ applyOptions: () => undefined }),
+      timeScale: () => ({ fitContent: () => undefined }),
       applyOptions: () => undefined,
       remove: () => {
         recorded.removed += 1

@@ -5,13 +5,13 @@ import {
   type SourceComparison as Comparison,
   type SourceComparisonRow,
 } from '@/domains/market'
-import type { SourcesHealth } from '@/domains/monitor'
+import { CONNECTION_TEXT, connectionStateOf, type ConnectionState, type SourcesHealth } from '@/domains/monitor'
 import { useNow } from '@/shared/lib/clock'
 import { formatAge, formatNumber, formatPercent, formatSigned } from '@/shared/lib/format'
 import { Table, ToleranceBand, type BandReading } from '@/shared/ui'
 
 import { digitsFor } from './figures'
-import type { View } from './use-market'
+import type { View } from '@/shared/lib/errors'
 
 const STATE_TEXT: Readonly<Record<SourceComparisonRow['state'], string>> = {
   adopted: '采纳',
@@ -35,31 +35,33 @@ const ROLLING_TEXT: Readonly<Record<RollingTrust['status'], string>> = {
   unknown: '资格未知',
 }
 
-type Connection =
-  { kind: 'unknown' } | { kind: 'offline' } | { kind: 'online'; symbols: number | undefined; late: boolean }
+type Connection = { state: ConnectionState; symbols: number | undefined }
 
 /**
- * A source's heartbeat as the collector reports it, apart from whether it has a quote. Evidence the
- * backend itself does not stand behind (unknown status) says nothing about any source.
+ * A source's heartbeat as the collector reports it, apart from whether it has a quote: read as the
+ * status center reads it. When the read failed, nothing is known now, so nothing is shown as current.
  */
 function connectionOf(name: string, sources: View<SourcesHealth>): Connection {
   const health = sources.data
-  if (health === undefined || health.status === 'unknown') return { kind: 'unknown' }
-  const connection = health.connections.find((each) => each.name === name)
-  if (connection?.connected === undefined) return { kind: 'unknown' }
-  if (!connection.connected) return { kind: 'offline' }
-  return { kind: 'online', symbols: connection.activeSymbols, late: connection.stale === true }
+  const connection = health?.connections.find((each) => each.name === name)
+  if (sources.failed || health === undefined || connection === undefined)
+    return { state: 'unknown', symbols: undefined }
+  return { state: connectionStateOf(connection, health), symbols: connection.activeSymbols }
+}
+
+const CONNECTION_TONE: Readonly<Record<ConnectionState, string>> = {
+  up: 'text-consensus-fg',
+  late: 'text-warning-fg',
+  down: 'text-critical-fg',
+  unknown: 'text-text-3',
 }
 
 function ConnectionCell({ connection }: { connection: Connection }): React.JSX.Element {
-  if (connection.kind === 'unknown') return <span className="text-text-3">状态未知</span>
-  if (connection.kind === 'offline') return <span className="text-critical-fg">离线</span>
   return (
-    <span className="flex flex-wrap items-center gap-1.5">
-      <span className="text-consensus-fg">
-        在线 · {connection.symbols === undefined ? '数量未知' : `${String(connection.symbols)} 个交易对`}
-      </span>
-      {connection.late && <span className="text-warning-fg">心跳延迟</span>}
+    <span className={CONNECTION_TONE[connection.state]}>
+      {CONNECTION_TEXT[connection.state]}
+      {connection.state === 'up' &&
+        ` · ${connection.symbols === undefined ? '数量未知' : `${String(connection.symbols)} 个交易对`}`}
     </span>
   )
 }
@@ -209,7 +211,7 @@ export function SourceComparison({
           {snapshotFailed && <p className="text-xs text-warning-fg">权重与信任刷新失败，显示的是上次的快照。</p>}
           {sources.failed && (
             <p className="text-xs text-text-3">
-              {sources.denied ? '无权读取交易所连通状态。' : '交易所连通状态读取失败，暂按未知显示。'}
+              {sources.denied ? '无权读取交易所连通状态，按未知显示。' : '交易所连通状态读取失败，按未知显示。'}
             </p>
           )}
           <p className="text-xs text-text-3">

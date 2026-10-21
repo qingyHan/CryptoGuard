@@ -132,11 +132,14 @@ interface Shown {
 
 function Reading({
   coin,
+  change,
   quote,
   failed,
   layout,
 }: {
   coin: (typeof COINS)[number]
+  /** The 24-hour change, from the market list. */
+  change: number | undefined
   quote: FusedQuote | undefined
   failed: boolean
   layout: SceneLayout
@@ -154,7 +157,6 @@ function Reading({
   const exchanges = exchangesOf(quote)
   const fused = exchanges.filter((reading) => reading.state !== 'isolated').length
   const isolated = exchanges.length - fused
-  const change = quote?.change24h
   return (
     <section
       aria-label="融合价"
@@ -199,16 +201,18 @@ function Reading({
 function CoinButton({
   platform,
   coin,
+  change,
   selected,
   onPick,
 }: {
   platform: Platform
   coin: (typeof COINS)[number]
+  /** The 24-hour change, from the market list. */
+  change: number | undefined
   selected: boolean
   onPick: () => void
 }): React.JSX.Element {
   const quote = usePolledQuery(marketQueries.fusedPrice(platform, coin.symbol, false)).data
-  const change = quote?.change24h
   return (
     <button
       type="button"
@@ -256,6 +260,8 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
   const coin = COINS[selected] ?? COINS[0]
   // Each rail button reads its own coin's quote; this one shares the cache entry of the selected coin.
   const current = usePolledQuery(marketQueries.fusedPrice(platform, coin.symbol, false))
+  const tickers = usePolledQuery(marketQueries.tickers(platform, false)).data
+  const changeOf = (symbol: string): number | undefined => tickers?.find((each) => each.symbol === symbol)?.change24h
   const candles = usePolledQuery(marketQueries.candles(platform, coin.symbol, CANDLE_WINDOW))
   const exchanges = useMemo(() => exchangesOf(current.data), [current.data])
   const layout = useMemo(() => sceneLayout(size.width, size.height, exchanges.length), [size, exchanges.length])
@@ -377,7 +383,13 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
           <img key={coin.symbol} src={coin.mark} alt="" className="size-full animate-coin-in" />
         </div>
       </div>
-      <Reading coin={coin} quote={current.data} failed={current.failed} layout={layout} />
+      <Reading
+        coin={coin}
+        change={changeOf(coin.symbol)}
+        quote={current.data}
+        failed={current.failed}
+        layout={layout}
+      />
       {/* Sized to its buttons: centred with left 50%, it would otherwise get only half the width. */}
       <fieldset
         aria-label="选择币种"
@@ -394,6 +406,7 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
             key={each.symbol}
             platform={platform}
             coin={each}
+            change={changeOf(each.symbol)}
             selected={index === selected}
             onPick={() => {
               setSelected(index)

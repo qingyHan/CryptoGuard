@@ -4,7 +4,7 @@ import { formatNumber, formatSigned } from '@/shared/lib/format'
 import { Button } from '@/shared/ui'
 
 import { changeTone } from './figures'
-import type { View } from './use-market'
+import type { View } from '@/shared/lib/errors'
 
 const NONE = '—'
 

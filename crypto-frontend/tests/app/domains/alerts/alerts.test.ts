@@ -10,7 +10,7 @@ function dataOf(name: SampleName): unknown {
 }
 
 describe('alert statistics', () => {
-  it('reads whole-store counts, not a page of alerts [B-D7-13]', () => {
+  it('reads whole-store counts, not a page of alerts [B-D7-13→M39]', () => {
     expect(alertStatisticsOf(dataOf('alerts/statistics.ok'))).toEqual({
       open: 9,
       critical: 2,

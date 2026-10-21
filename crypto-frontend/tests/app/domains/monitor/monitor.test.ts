@@ -278,30 +278,66 @@ describe('service readings, the one health mapping the dashboard and the status 
     })
   })
 
-  it('tells an offline exchange from one whose heartbeat is late, and calls the collector broken when none is up', () => {
+  it('tells an exchange whose heartbeat is late from one that is down, and calls the collector broken when none is up', () => {
     const sources = sourcesHealthOf(dataOf('monitor/sources.healthy'))
     const [binance, bybit, okx] = sources.connections
     if (binance === undefined || bybit === undefined || okx === undefined) throw new Error('three exchanges expected')
+    // As the backend reports them: a late heartbeat is never connected, and neither is an exchange that quotes nothing.
     const partly: SourcesHealth = {
       ...sources,
-      connections: [binance, { ...bybit, stale: true }, { ...okx, connected: false }],
+      connections: [binance, { ...bybit, connected: false, stale: true }, { ...okx, connected: false, stale: false }],
     }
     expect(serviceReadings(undefined, partly, upper)[0]).toMatchObject({
       tone: 'warning',
       state: '1 / 3 个交易所在线',
-      reason: 'OKX 离线 · BYBIT 心跳延迟',
+      reason: 'OKX 离线 · BYBIT 心跳超时',
     })
     const none: SourcesHealth = {
       ...sources,
-      connections: sources.connections.map(({ name, stale, lastSeenAgeMs, activeSymbols }) => ({
+      connections: sources.connections.map(({ name, lastSeenAgeMs, activeSymbols }) => ({
         name,
         connected: false,
-        stale,
+        stale: false,
         lastSeenAgeMs,
         activeSymbols,
       })),
     }
     expect(serviceReadings(undefined, none, upper)[0]?.tone).toBe('critical')
+  })
+
+  it('reads the collector as unknown, not as every exchange offline, when the backend says its evidence is not available', () => {
+    const unavailable = sourcesHealthOf(dataOf('monitor/sources.unavailable'))
+    expect(unavailable.connections.every((connection) => connection.connected === false)).toBe(true)
+    const readings = serviceReadings(undefined, unavailable, upper)
+    expect(readings[0]).toMatchObject({ tone: 'unknown', state: '证据不可用' })
+    expect(readings[0]?.reason).not.toMatch(/离线/)
+    expect(readings[4]).toMatchObject({ tone: 'unknown', state: '证据不可用' })
+    expect(summarize([readings[0]?.tone ?? 'ok', readings[4]?.tone ?? 'ok'])).toMatchObject({ troubled: 0, unknown: 2 })
+  })
+
+  it('reads a connection the backend says nothing about as unknown', () => {
+    const sources = sourcesHealthOf(dataOf('monitor/sources.healthy'))
+    const [binance, ...rest] = sources.connections
+    if (binance === undefined) throw new Error('an exchange expected')
+    const silent: SourcesHealth = { ...sources, connections: [{ ...binance, connected: undefined }, ...rest] }
+    expect(serviceReadings(undefined, silent, upper)[0]).toMatchObject({ tone: 'unknown', reason: 'BINANCE 状态未知' })
+  })
+
+  it('shows no rate or backlog for a stage that reports failure, whose zeros the backend did not measure', () => {
+    const overview = pipelineOverviewOf(dataOf('monitor/overview.ok'))
+    const { kafka, clickhouse } = overview
+    if (kafka === undefined || clickhouse === undefined) throw new Error('stages expected')
+    const failed = {
+      ...overview,
+      kafka: { ...kafka, health: 'failed' as const, ratePerSecond: 0, lag: 0 },
+      clickhouse: { ...clickhouse, health: 'failed' as const, writesPerSecond: 0 },
+    }
+    const readings = serviceReadings(failed, undefined, upper)
+    expect(readings.find((reading) => reading.id === 'kafka')).toMatchObject({ tone: 'critical', figure: undefined })
+    expect(readings.find((reading) => reading.id === 'clickhouse')).toMatchObject({
+      tone: 'critical',
+      figure: undefined,
+    })
   })
 
   it('reads a service it has nothing on as unknown, never as fine', () => {

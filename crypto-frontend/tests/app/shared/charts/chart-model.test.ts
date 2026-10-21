@@ -74,6 +74,7 @@ vi.mock('lightweight-charts', () => {
         addSeries: (definition: keyof typeof kinds) => kinds[definition](),
         removeSeries: () => undefined,
         priceScale: () => ({ applyOptions: () => undefined }),
+        timeScale: () => ({ fitContent: () => undefined }),
         applyOptions: (next: unknown) => {
           chart.options.push(next)
         },

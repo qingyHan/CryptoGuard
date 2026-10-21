@@ -9,22 +9,9 @@ import {
   type Watchlist,
 } from '@/domains/market'
 import { monitorQueries, type SourcesHealth } from '@/domains/monitor'
-import { isAccessDenied } from '@/shared/lib/errors'
+import { viewOf, type View } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 import { useRealtimeHub, useRealtimeStatus } from '@/shared/lib/realtime'
-
-/** A read as the page shows it: data the account may not read is dropped, not kept on screen. */
-export interface View<T> {
-  data: T | undefined
-  /** The latest read failed; `data`, when present, is from an earlier one. */
-  failed: boolean
-  denied: boolean
-}
-
-export function viewOf<T>(read: { data: T | undefined; isError: boolean; error: unknown }): View<T> {
-  const denied = read.isError && isAccessDenied(read.error)
-  return { data: denied ? undefined : read.data, failed: read.isError, denied }
-}
 
 export interface MarketLists {
   /** Whether pushes are arriving; the page polls faster without them. */

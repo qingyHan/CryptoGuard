@@ -65,12 +65,13 @@ export function tickersFrom(rows: readonly unknown[]): Ticker[] {
 
 /**
  * The ticker with the pushed quote's price when the push is newer (a slow list answer must not undo a
- * newer push, and a push without a time never replaces a timed price).
+ * newer push, and a push without a time never replaces a timed price). The 24-hour figures stay the
+ * list's: a push carries no 24-hour change.
  */
 export function withPush(ticker: Ticker, pushed: FusedQuote | undefined): Ticker {
   if (pushed === undefined || pushed.at === undefined) return ticker
   if (ticker.at !== undefined && pushed.at < ticker.at) return ticker
-  return { ...ticker, price: pushed.price, at: pushed.at, change24h: pushed.change24h ?? ticker.change24h }
+  return { ...ticker, price: pushed.price, at: pushed.at }
 }
 
 /** How many pairs rose and fell over 24 hours; unchanged and unknown pairs count as neither. */

@@ -186,7 +186,7 @@ const rowOf = (table: HTMLElement, name: string): HTMLElement => {
 }
 
 describe('market · the followed pairs', () => {
-  it('lists the followed pairs in order with price, quote currency and the day’s change [B-M7-12] [B-M7-13]', async () => {
+  it('lists the followed pairs in order with price, quote currency and the day’s change, each a button that chooses the pair [B-M7-12→M43] [B-M7-13]', async () => {
     serveMarket()
     await renderMarket()
 
@@ -249,7 +249,7 @@ describe('market · the followed pairs', () => {
   })
 })
 
-describe('market · the list’s states [B-M7-14]', () => {
+describe('market · the list’s states [B-M7-14→M43]', () => {
   it('keeps the prices it had when a refresh fails, says so, and drops the notice when it recovers', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
     serveMarket({ list: ['market/list.ok', failing, 'market/list.ok'] })
@@ -284,6 +284,9 @@ describe('market · the pair’s quote [B-M7-04] [B-M7-05]', () => {
 
     const panel = quotePanel()
     expect(await within(panel).findByText('融合价')).toBeInTheDocument()
+    // The day's change comes from the market list; the snapshot's own change covers five minutes.
+    expect(within(panel).getByText('+0.82%')).toBeInTheDocument()
+    expect(within(panel).getByText('近 5 分钟').parentElement).toHaveTextContent('+0.05%')
     expect(within(panel).getByText('8.40（0.012%）')).toBeInTheDocument()
     expect(within(panel).getByText('93.0%')).toBeInTheDocument()
     expect(within(panel).getByText('2 / 3')).toBeInTheDocument()
@@ -333,19 +336,19 @@ describe('market · the sources side by side [B-M7-01] [B-M7-02] [B-M7-03]', () 
     expect(rowOf(table, 'Binance')).toHaveTextContent('快照时有效 · 1.000')
   })
 
-  it('reads connections it cannot tell as unknown: offline, a connection that is not a yes or no', async () => {
+  it('tells a late heartbeat from an exchange it cannot tell about, as the backend reports them', async () => {
     serveMarket({ sources: 'monitor/sources.mixed' })
     await renderMarket()
 
     const table = await within(sourcesPanel()).findByRole('table')
     await waitFor(() => {
-      expect(rowOf(table, 'OKX')).toHaveTextContent('离线')
+      expect(rowOf(table, 'OKX')).toHaveTextContent('心跳超时')
     })
     expect(rowOf(table, 'Bybit')).toHaveTextContent('状态未知')
     expect(rowOf(table, 'Binance')).toHaveTextContent('在线 · 4 个交易对')
   })
 
-  it('reads every connection as unknown when the backend does not stand behind its evidence, or it fails', async () => {
+  it('reads every connection as unknown when the backend does not stand behind its evidence', async () => {
     serveMarket({ sources: 'monitor/sources.unavailable' })
     await renderMarket()
     const table = await within(sourcesPanel()).findByRole('table')
@@ -357,8 +360,34 @@ describe('market · the sources side by side [B-M7-01] [B-M7-02] [B-M7-03]', () 
   it('says the connections failed, keeping the rest of the comparison', async () => {
     serveMarket({ sources: failing })
     await renderMarket()
-    expect(await within(sourcesPanel()).findByText('交易所连通状态读取失败，暂按未知显示。')).toBeInTheDocument()
+    expect(await within(sourcesPanel()).findByText('交易所连通状态读取失败，按未知显示。')).toBeInTheDocument()
     expect(within(sourcesPanel()).getByRole('table')).toHaveTextContent('67,418.20')
+  })
+
+  it('shows no connection as current once a later read fails, and shows them again when it recovers', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
+    serveMarket({ sources: ['monitor/sources.healthy', failing, 'monitor/sources.healthy'] })
+    await renderMarket()
+    const table = await within(sourcesPanel()).findByRole('table')
+    await waitFor(() => {
+      expect(rowOf(table, 'Binance')).toHaveTextContent('在线 · 4 个交易对')
+    })
+
+    await act(async () => {
+      vi.advanceTimersByTime(10_000)
+    })
+    await waitFor(() => {
+      expect(within(table).getAllByText('状态未知')).toHaveLength(3)
+    })
+    expect(within(sourcesPanel()).getByText('交易所连通状态读取失败，按未知显示。')).toBeInTheDocument()
+
+    await act(async () => {
+      vi.advanceTimersByTime(10_000)
+    })
+    await waitFor(() => {
+      expect(rowOf(table, 'Binance')).toHaveTextContent('在线 · 4 个交易对')
+    })
+    expect(within(sourcesPanel()).queryByText('交易所连通状态读取失败，按未知显示。')).not.toBeInTheDocument()
   })
 
   it('keeps the last snapshot when its refresh fails, marked as such, and clears it at once for another pair', async () => {
@@ -389,7 +418,7 @@ describe('market · the sources side by side [B-M7-01] [B-M7-02] [B-M7-03]', () 
 })
 
 describe('market · reading and refreshing', () => {
-  it('asks for the list every 5 s without pushes, and for candles only every 30 s [B-M7-15]', async () => {
+  it('asks for the list every 5 s without pushes, and for candles only every 30 s [B-M7-15→M43]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
     const calls = serveMarket()
     await renderMarket()
@@ -414,7 +443,7 @@ describe('market · reading and refreshing', () => {
     })
   })
 
-  it('asks for the list every 15 s while pushes arrive, and shows a newer pushed price', async () => {
+  it('asks for the list every 15 s while pushes arrive, and shows a newer pushed price [B-M7-15→M43]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
     const calls = serveMarket()
     const { realtime } = await renderMarket()
@@ -431,6 +460,12 @@ describe('market · reading and refreshing', () => {
       vi.advanceTimersByTime(10_000)
     })
     expect(calls.list).toBe(before)
+    await act(async () => {
+      vi.advanceTimersByTime(5_000)
+    })
+    await waitFor(() => {
+      expect(calls.list).toBe(before + 1)
+    })
 
     act(() => {
       realtime.deliver('/topic/price/ETH-USDT', {
@@ -442,7 +477,8 @@ describe('market · reading and refreshing', () => {
     expect(await within(watchlist()).findByText('3,500.50 USDT')).toBeInTheDocument()
   })
 
-  it('stops at unmount: answers that arrive later write nothing [B-M7-07]', async () => {
+  it('stops at unmount: a read still in flight is cancelled, its late answer reaches nothing, and nothing is asked again [B-M7-07→M43]', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
     const gate = deferred()
     const calls = serveMarket({
       list: async () => {
@@ -450,17 +486,21 @@ describe('market · reading and refreshing', () => {
         return respondWith('market/list.ok')
       },
     })
-    const { unmount } = await renderMarket()
+    const { unmount, queryClient } = await renderMarket()
     await waitFor(() => {
       expect(calls.list).toBe(1)
     })
+    const kline = calls.kline.length
 
     unmount()
     gate.release()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await act(async () => {
+      vi.advanceTimersByTime(60_000)
+    })
 
-    expect(document.body.textContent).toBe('')
+    expect(queryClient.getQueryCache().find({ queryKey: ['market', 'tickers'] })?.state.data).toBeUndefined()
     expect(calls.list).toBe(1)
+    expect(calls.kline).toHaveLength(kline)
   })
 })
 
@@ -788,6 +828,36 @@ describe('market · editing the watchlist [B-M7-16]', () => {
     })
   })
 
+  it('undoes a pair added by code when the dialog is closed with Escape', async () => {
+    const calls = serveMarket({ custom: customAdded('PEPE-USDT') })
+    await renderMarket()
+    const dialog = await openEditor()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: '交易对代码' }), 'PEPEUSDT')
+    await userEvent.click(within(dialog).getByRole('button', { name: '校验并加入' }))
+    await within(dialog).findByText('已校验并加入 PEPE/USDT，保存后生效。')
+
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => {
+      expect(calls.saves).toEqual([{ symbols: ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'] }])
+    })
+  })
+
+  it('undoes a pair added by code when the page is left with the dialog open', async () => {
+    const calls = serveMarket({ custom: customAdded('PEPE-USDT') })
+    const { router } = await renderMarket()
+    const dialog = await openEditor()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: '交易对代码' }), 'PEPEUSDT')
+    await userEvent.click(within(dialog).getByRole('button', { name: '校验并加入' }))
+    await within(dialog).findByText('已校验并加入 PEPE/USDT，保存后生效。')
+
+    await act(async () => {
+      await router.navigate({ to: '/dashboard' })
+    })
+    await waitFor(() => {
+      expect(calls.saves).toEqual([{ symbols: ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'] }])
+    })
+  })
+
   it('closes without writing anything when nothing was added by code', async () => {
     const calls = serveMarket()
     await renderMarket()
@@ -849,5 +919,51 @@ describe('market · editing the watchlist [B-M7-16]', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '移除 ETH/USDT' }))
     await userEvent.click(within(dialog).getByRole('button', { name: '加入 SOL/USDT' }))
     expect(listed(dialog)).toEqual(['BTC/USDT', 'SOL/USDT'])
+  })
+})
+
+describe('market · answers that arrive late [B-M7-01] [B-M7-17]', () => {
+  it('never lets the previous pair’s late answer overwrite the pair now chosen', async () => {
+    const gate = deferred()
+    serveMarket({
+      btc: async () => {
+        await gate.promise
+        return respondWith('market/price.btc')
+      },
+    })
+    await renderMarket()
+    expect(await within(quotePanel()).findByText('读取中…')).toBeInTheDocument()
+
+    await userEvent.click(within(watchlist()).getByRole('button', { name: /ETH/ }))
+    expect(await within(quotePanel()).findByText('3,486.72')).toBeInTheDocument()
+    gate.release()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(within(quotePanel()).getByText('3,486.72')).toBeInTheDocument()
+    expect(within(quotePanel()).queryByText('67,412.50')).not.toBeInTheDocument()
+    expect(within(sourcesPanel()).getByRole('table', { name: 'ETH 各来源对比' })).toBeInTheDocument()
+  })
+})
+
+describe('market · following fewer pairs [B-M7-16]', () => {
+  it('stops listening to a pair once it is no longer followed', async () => {
+    serveMarket()
+    const { realtime } = await renderMarket()
+    act(() => {
+      realtime.connect()
+    })
+    await waitFor(() => {
+      expect(realtime.subscribed()).toContain('/topic/price/SOL-USDT')
+    })
+
+    await userEvent.click(await within(watchlist()).findByRole('button', { name: '管理自选' }))
+    const dialog = await screen.findByRole('dialog', { name: '管理自选' })
+    await userEvent.click(within(dialog).getByRole('button', { name: '移除 SOL/USDT' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    await waitFor(() => {
+      expect(realtime.subscribed()).not.toContain('/topic/price/SOL-USDT')
+    })
+    expect(realtime.subscribed()).toContain('/topic/price/BTC-USDT')
   })
 })

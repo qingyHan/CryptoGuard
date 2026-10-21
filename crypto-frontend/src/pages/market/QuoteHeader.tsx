@@ -48,7 +48,8 @@ export function QuoteHeader({ symbol, quote, quoteFailed, ticker, comparison }: 
   const now = useNow()
   const { base, quote: currency } = partsOf(symbol)
   const day = ticker === undefined ? undefined : withPush(ticker, quote)
-  const change = quote?.change24h ?? day?.change24h
+  const change = day?.change24h
+  const recent = quote?.change5m
   const detail = quote?.detail
   const amount = (value: number | undefined, unit: string): string =>
     value === undefined ? NONE : `${formatAmount(value)} ${unit}`
@@ -77,6 +78,11 @@ export function QuoteHeader({ symbol, quote, quoteFailed, ticker, comparison }: 
             {change === undefined ? '--' : `${formatSigned(change, 2)}%`}{' '}
             <span className="text-xs font-normal text-text-3">24 小时</span>
           </p>
+          {recent !== undefined && (
+            <p className={`text-sm tabular ${changeTone(recent)}`}>
+              {formatSigned(recent, 2)}% <span className="text-xs text-text-3">近 5 分钟</span>
+            </p>
+          )}
           <p className="text-xs text-text-3 tabular">
             {quote.at === undefined ? '快照时间未知' : `快照 ${formatAge(quote.at, now)}`}
           </p>

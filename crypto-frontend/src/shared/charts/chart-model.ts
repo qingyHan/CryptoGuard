@@ -305,7 +305,11 @@ export function createChartModel(container: HTMLElement, surface: string, initia
       last.time >= entry.last &&
       (points.length === entry.length || points.length === entry.length + 1)
     if (grows) entry.api.update(last)
-    else entry.api.setData(points)
+    else {
+      entry.api.setData(points)
+      // New candles fill the width, however few there are; an extension keeps the reader's view.
+      if (spec.kind === 'candles') chart.timeScale().fitContent()
+    }
     entry.first = first
     entry.last = last?.time
     entry.length = points.length
@@ -348,6 +352,9 @@ export function createChartModel(container: HTMLElement, surface: string, initia
   return {
     setSeries(next) {
       specs = next
+      // Volume takes the bottom fifth; the price scale above it keeps clear of the bars.
+      const withVolume = next.some((spec) => spec.kind === 'volume')
+      chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.08, bottom: withVolume ? 0.25 : 0.08 } })
       const wanted = new Set(next.map((spec) => spec.id))
       for (const [id, entry] of entries) {
         if (!wanted.has(id)) {

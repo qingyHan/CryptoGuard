@@ -10,12 +10,13 @@ export {
 } from './quality'
 export { type SourcesHealth } from './sources'
 export {
-  collectorToneOf,
+  CONNECTION_TEXT,
+  connectionStateOf,
   serviceReadings,
-  SOURCES_TONE,
   STAGE_TEXT,
   STAGE_TONE,
   summarize,
+  type ConnectionState,
   type HealthSummary,
   type HealthTone,
   type ServiceReading,
