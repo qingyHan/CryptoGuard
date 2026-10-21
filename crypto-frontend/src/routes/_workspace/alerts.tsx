@@ -2,7 +2,20 @@ import { createFileRoute } from '@tanstack/react-router'
 
 import { AlertsPage, type AlertsAddress } from '@/pages/alerts'
 
-const KEYS = ['status', 'symbol', 'type', 'severity', 'read', 'since', 'sort', 'page', 'size', 'alert', 'tab'] as const
+const KEYS = [
+  'status',
+  'symbol',
+  'type',
+  'severity',
+  'read',
+  'since',
+  'sort',
+  'page',
+  'size',
+  'alert',
+  'tab',
+  'view',
+] as const
 
 export const Route = createFileRoute('/_workspace/alerts')({
   staticData: { title: '预警管理' },

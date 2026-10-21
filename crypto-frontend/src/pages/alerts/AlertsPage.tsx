@@ -31,6 +31,7 @@ import { useAlertFeed } from './use-alert-feed'
 // The detail (with the Markdown of its explanation) and the routing tab load when first shown, so the
 // list does not carry them.
 const AlertDetail = lazy(() => import('./AlertDetail').then((module) => ({ default: module.AlertDetail })))
+const AlertWhy = lazy(() => import('./WhyReport').then((module) => ({ default: module.AlertWhy })))
 const RoutingPanel = lazy(() => import('./RoutingPanel').then((module) => ({ default: module.RoutingPanel })))
 
 /** Shown while a part of the page loads. */
@@ -42,6 +43,8 @@ export interface AlertsAddress extends AlertSearch {
   alert?: string | undefined
   /** `routing` for the notification routing tab. */
   tab?: string | undefined
+  /** `why` to show the alert's Why report rather than its detail. */
+  view?: string | undefined
 }
 
 export interface AlertsPageProps {
@@ -87,6 +90,7 @@ export function AlertsPage({ platform, address, onAddress }: AlertsPageProps): R
   const query = alertQueryOf(address)
   const tab = address.tab === 'routing' ? 'routing' : 'alerts'
   const openId = recordIdOf(address.alert)
+  const showsWhy = address.view === 'why'
   const profile = useQuery(sessionQueries.me(platform)).data
   const mayPurge = profile !== undefined && hasAnyRole(profile.roles, PURGERS)
   const watchlist = useQuery(marketQueries.watchlist(platform)).data
@@ -111,13 +115,16 @@ export function AlertsPage({ platform, address, onAddress }: AlertsPageProps): R
   }
 
   const go = (next: Partial<AlertsAddress>): void => {
-    onAddress({ ...alertSearchOf(query), alert: address.alert, tab: address.tab, ...next })
+    onAddress({ ...alertSearchOf(query), alert: address.alert, tab: address.tab, view: address.view, ...next })
   }
   const setQuery = (next: AlertQuery): void => {
     go(alertSearchOf(next))
   }
   const open = (record: AlertRecord): void => {
-    go({ alert: String(record.recordId) })
+    go({ alert: String(record.recordId), view: undefined })
+  }
+  const trace = (record: AlertRecord): void => {
+    go({ alert: String(record.recordId), view: 'why' })
   }
   const explain = (record: AlertRecord): void => {
     launch?.({
@@ -272,6 +279,7 @@ export function AlertsPage({ platform, address, onAddress }: AlertsPageProps): R
             busy={actions.busy}
             actions={{
               open,
+              trace,
               acknowledge: (record) => void actions.acknowledge(record.recordId),
               resolve: (record) => void actions.resolve(record.recordId),
             }}
@@ -352,7 +360,25 @@ export function AlertsPage({ platform, address, onAddress }: AlertsPageProps): R
           },
         ]}
       />
-      {openId !== undefined && (
+      {openId !== undefined && showsWhy && (
+        // Keyed by the alert: another alert's report starts afresh (its reads, its verdict, its events).
+        <DockTopic key={`why-${String(openId)}`} label="追因">
+          <Suspense fallback={loading}>
+            <AlertWhy platform={platform} recordId={openId} snapshot={snapshot} />
+          </Suspense>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="mt-4 self-start"
+            onClick={() => {
+              go({ alert: undefined, view: undefined })
+            }}
+          >
+            关闭追因
+          </Button>
+        </DockTopic>
+      )}
+      {openId !== undefined && !showsWhy && (
         <DockTopic label="预警详情">
           <Suspense fallback={loading}>
             <AlertDetail
@@ -363,12 +389,13 @@ export function AlertsPage({ platform, address, onAddress }: AlertsPageProps): R
               onAcknowledge={(record) => void actions.acknowledge(record.recordId)}
               onResolve={(record) => void actions.resolve(record.recordId)}
               onExplain={explain}
+              onTrace={trace}
               onChart={toChart}
               onRemove={(record) => {
                 setPending({ kind: 'remove', records: [record] })
               }}
               onClose={() => {
-                go({ alert: undefined })
+                go({ alert: undefined, view: undefined })
               }}
             />
           </Suspense>

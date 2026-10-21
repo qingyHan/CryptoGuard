@@ -11,7 +11,13 @@ export interface MarketSearch {
   interval?: CandleInterval | undefined
   /** A moment to open the chart at (epoch ms), as written in the address; the page checks it. */
   at?: number | string | undefined
+  /** What pointed to the moment: an alert (business id) and one of its evidence nodes, as text. */
+  alertId?: string | undefined
+  evidenceNodeId?: string | undefined
+  evidenceNodeType?: string | undefined
 }
+
+const textOf = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
 
 const intervalOf = (value: unknown): CandleInterval | undefined => INTERVALS.find((interval) => interval === value)
 
@@ -24,13 +30,16 @@ export const Route = createFileRoute('/_workspace/market')({
     symbol: typeof search['symbol'] === 'string' ? search['symbol'] : undefined,
     interval: intervalOf(search['interval']),
     at: typeof search['at'] === 'number' || typeof search['at'] === 'string' ? search['at'] : undefined,
+    alertId: textOf(search['alertId']),
+    evidenceNodeId: textOf(search['evidenceNodeId']),
+    evidenceNodeType: textOf(search['evidenceNodeType']),
   }),
   component: MarketRoute,
 })
 
 function MarketRoute(): React.JSX.Element {
   const { platform } = Route.useRouteContext()
-  const { symbol, interval = DEFAULT_INTERVAL, at } = Route.useSearch()
+  const { symbol, interval = DEFAULT_INTERVAL, at, alertId, evidenceNodeId, evidenceNodeType } = Route.useSearch()
   const navigate = Route.useNavigate()
   return (
     <MarketPage
@@ -38,6 +47,7 @@ function MarketRoute(): React.JSX.Element {
       symbol={symbol}
       interval={interval}
       at={at}
+      pointer={{ alertId, evidenceNodeId, evidenceNodeType }}
       onSymbol={(next) => {
         void navigate({ search: (previous) => ({ ...previous, symbol: next }) })
       }}

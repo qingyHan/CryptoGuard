@@ -4,6 +4,15 @@
  * type fails the read rather than being guessed at. Unknown fields are ignored.
  */
 import type { AgentReply, AgentStep, AnswerView } from '../model/reply'
+import {
+  caseOutcomeOf,
+  caseSimilarityOf,
+  type EvidenceNode,
+  type Provenance,
+  type WhyAnalogy,
+  type WhyClaim,
+  type WhyReport,
+} from '../model/why'
 
 type Fields = Readonly<Record<string, unknown>>
 
@@ -100,5 +109,113 @@ export function agentReplyOf(data: unknown, streamedAnswer?: string): AgentReply
     truncated: present(data, 'truncated', isBoolean, 'true or false') ?? false,
     steps: steps.map(stepOf),
     view: viewOf(data['viewSpec']),
+  }
+}
+
+const PROVENANCES: readonly Provenance[] = ['OBSERVED', 'DERIVED', 'SYNTHETIC', 'UNKNOWN']
+
+const provenanceOf = (value: unknown): Provenance => {
+  const upper = typeof value === 'string' ? value.trim().toUpperCase() : ''
+  return PROVENANCES.find((provenance) => provenance === upper) ?? 'UNKNOWN'
+}
+
+/** A field by its JSON name or the backend's alias (`counter_evidence` / `counterEvidence`). */
+const aliased = (fields: Fields, snake: string, camel: string): unknown => fields[snake] ?? fields[camel]
+
+/** A node's payload: the backend sends JSON text; an object is taken as it is. */
+function payloadOf(value: unknown): { payload: unknown; readable: boolean } {
+  if (typeof value !== 'string') return { payload: value, readable: value !== undefined && value !== null }
+  try {
+    return { payload: JSON.parse(value), readable: true }
+  } catch {
+    return { payload: undefined, readable: false }
+  }
+}
+
+function nodeOf(value: unknown): EvidenceNode[] {
+  if (!isRecord(value)) return []
+  const nodeId = value['nodeId']
+  if (typeof nodeId !== 'string' || nodeId === '') return []
+  const relevance = value['relevanceScore']
+  return [
+    {
+      nodeId,
+      nodeType: typeof value['nodeType'] === 'string' ? value['nodeType'] : 'UNKNOWN',
+      ...payloadOf(value['payload']),
+      relevance: typeof relevance === 'number' && Number.isFinite(relevance) ? relevance : undefined,
+      provenance: provenanceOf(value['provenance']),
+    },
+  ]
+}
+
+function claimsOf(value: unknown, what: string): WhyClaim[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new TypeError(`The ${what} of the report are not a list.`)
+  return value.map((item: unknown) => {
+    if (!isRecord(item) || typeof item['claim'] !== 'string') throw new TypeError(`An entry of ${what} has no claim.`)
+    const ids = aliased(item, 'evidence_ids', 'evidenceIds')
+    const confidence = item['confidence']
+    return {
+      claim: item['claim'],
+      evidenceIds: Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [],
+      confidence: typeof confidence === 'number' && Number.isFinite(confidence) ? confidence : undefined,
+    }
+  })
+}
+
+function analogiesOf(value: unknown): WhyAnalogy[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new TypeError('The analogies of the report are not a list.')
+  return value.map((item: unknown) => {
+    if (!isRecord(item) || typeof item['similarity'] !== 'number') {
+      throw new TypeError('An analogy has no numeric similarity.')
+    }
+    const caseId = aliased(item, 'case_id', 'caseId')
+    return {
+      caseId: typeof caseId === 'string' && caseId !== '' ? caseId : '案例编号未提供',
+      similarity: caseSimilarityOf(item),
+      outcome: caseOutcomeOf(item),
+    }
+  })
+}
+
+/**
+ * GET /cognition/why/{alertId}. The summary must be text and the reasons, counter-reasons and analogies
+ * lists of their kind, or the report is not one. Measurements the deterministic fallback reports as 0
+ * without measuring are left out.
+ */
+export function whyReportOf(data: unknown): WhyReport {
+  if (!isRecord(data) || typeof data['summary'] !== 'string') throw new TypeError('The Why report has no summary.')
+  const path = aliased(data, 'execution_path', 'executionPath')
+  const executionPath = typeof path === 'string' && path !== '' ? path : undefined
+  const measured = executionPath === 'SIDECAR'
+  const measure = (snake: string, camel: string): number | undefined => {
+    const value = aliased(data, snake, camel)
+    return measured && typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+  }
+  const named = (snake: string, camel: string): string | undefined => {
+    const value = aliased(data, snake, camel)
+    return typeof value === 'string' && value !== '' ? value : undefined
+  }
+  const collection = aliased(data, 'collection_status', 'collectionStatus')
+  const nodes: unknown[] = Array.isArray(data['nodes']) ? data['nodes'] : []
+  return {
+    summary: data['summary'],
+    drivers: claimsOf(data['drivers'], 'drivers'),
+    counterEvidence: claimsOf(aliased(data, 'counter_evidence', 'counterEvidence'), 'counter-evidence'),
+    analogies: analogiesOf(data['analogies']),
+    nodes: nodes.flatMap(nodeOf),
+    collection: isRecord(collection)
+      ? Object.fromEntries(
+          Object.entries(collection).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+        )
+      : {},
+    model: named('model', 'model'),
+    executionPath,
+    degradedReason: named('degraded_reason', 'degradedReason'),
+    latencyMs: measure('latency_ms', 'latencyMs'),
+    tokensIn: measure('tokens_in', 'tokensIn'),
+    tokensOut: measure('tokens_out', 'tokensOut'),
+    correlationId: named('correlation_id', 'correlationId'),
   }
 }

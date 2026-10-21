@@ -100,6 +100,8 @@ export interface AlertDetailProps {
   onAcknowledge: (record: AlertRecord) => void
   onResolve: (record: AlertRecord) => void
   onExplain: (record: AlertRecord) => void
+  /** Opens the alert's Why report. */
+  onTrace: (record: AlertRecord) => void
   onChart: (record: AlertRecord) => void
   /** Asks to delete the alert. */
   onRemove: (record: AlertRecord) => void
@@ -119,6 +121,7 @@ export function AlertDetail({
   onAcknowledge,
   onResolve,
   onExplain,
+  onTrace,
   onChart,
   onRemove,
   onClose,
@@ -169,6 +172,9 @@ export function AlertDetail({
             在 K 线看这一刻
           </Button>
         )}
+        <Button size="sm" variant="ghost" onClick={() => onTrace(record)}>
+          追因
+        </Button>
         <Button size="sm" variant="ghost" onClick={() => onExplain(record)}>
           让研判解释
         </Button>

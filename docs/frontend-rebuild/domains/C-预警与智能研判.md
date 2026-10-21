@@ -127,7 +127,7 @@
 - **C-A7-13** 统计来自当前页（同上）。 有意变更 → 09 M56：不再统计「本页」；生命周期分栏的计数是当前条件下各状态的全库 total。
 - **C-A7-14** `alertBrief` 推送合并进对应行的 `metadata.brief`（同上）。
 - **C-A7-15** 分页响应格式无效 → error 态与 `预警分页响应格式无效`，不得显示为空（“rejects malformed alert pages…”）。
-- **C-A7-16** Why “继续追问”关闭抽屉，并按指定 context 调用 prepare 与路由（“routes Why evidence…”）。
+- **C-A7-16** Why “继续追问”关闭抽屉，并按指定 context 调用 prepare 与路由（“routes Why evidence…”）。 有意变更 → 09 M58：报告留在证据坞（「追因」主题），坞切到「研判」并以 ALERT 主题预填问题；不关闭报告。
 - **C-A7-17** Why 钻取到 Market 的 query 精确含 at（UTC 解析的毫秒）、alertId、evidenceNodeId、evidenceNodeType（同上）。
 - **C-A7-18** Why 钻取的时间无效时不跳转（同上）。
 - **C-A7-19** 列表加载失败把错误传给列表组件（“passes a persistent retryable error…”）。
@@ -504,7 +504,7 @@
 
 - **C-W7-01** 区分收集失败、空匹配与返回数据；缺失状态计入“不可用或状态未知”（示例给出 3 路 → “6 路…”）（`WhyDrawer.test.js`）。
 - **C-W7-02** 历史案例钻取使用案例自身的 symbol 与 `trigger_time`（无时区按 UTC），而非当前告警（同上）。
-- **C-W7-03** 案例缺 symbol 或时间时不钻取并给出 warning（同上）。
+- **C-W7-03** 案例缺 symbol 或时间时不钻取并给出 warning（同上）。 有意变更 → 09 M58：缺交易对或业务时间的证据不提供「在 K 线看」按钮，无从钻取，也就无需警告。
 - **C-W7-04** 时间线按业务时间排序，未知置后并显示“业务时间未知”，文案不出现“因果时间轴”（同上）。
 - **C-W7-05** 时间线案例摘要使用 payload similarity（0.2300 / 0.0000 / 相似度未知），不出现“余弦相似度”“相似度 70%”（同上）。
 - **C-W7-06** 时间线模型摘要与证据卡同一契约，不出现“置信度 50%”（同上）。
@@ -515,12 +515,12 @@
 - **C-W7-11** 简报：命中率 61.0%、30m 0.80%、只读建议（同上）。
 - **C-W7-12** 证据卡按相关度排序并传递 provenance；规范化警示含原值（同上）。
 - **C-W7-13** 提交反馈的载荷含 alertId / symbol / decisionAction / userFeedback（同上）。
-- **C-W7-14** `alert_action` 的 extra 含 verdict、hasRationale、traceId、decisionTraceId、decisionTriggerTimestamp、各来源计数、nodeIds（相关度序）、briefEvidenceNodeIds（同上）。
-- **C-W7-15** 钻取事件与 `evidence_drilldown`（alertId 为数据库 id 7）的 extra 含节点与审计字段（同上）。
+- **C-W7-14** `alert_action` 的 extra 含 verdict、hasRationale、traceId、decisionTraceId、decisionTriggerTimestamp、各来源计数、nodeIds（相关度序）、briefEvidenceNodeIds（同上）。 有意变更 → 09 M58：所有事件以业务 ID 命名预警；来源计数为 observedCount / derivedCount / syntheticCount / unknownCount。
+- **C-W7-15** 钻取事件与 `evidence_drilldown`（alertId 为数据库 id 7）的 extra 含节点与审计字段（同上）。 有意变更 → 09 M58：`evidence_drilldown` 的 alertId 为业务 ID（不再混用数据库主键）。
 - **C-W7-16** 卡片包装不带 role（同上）。
 - **C-W7-17** 继续对话的载荷字段，以及消息文本中的证据节点列表（同上）。
 - **C-W7-18** 被动关闭只发 `alert_view_duration`（含停留时长、DRAWER_CLOSE、traceId），不发 `alert_action`（同上）。
-- **C-W7-19** 打开时 `alert_view` 的 traceId 为 null（同上）。
+- **C-W7-19** 打开时 `alert_view` 的 traceId 为 null（同上）。 有意变更 → 09 M58：`alert_view` 在报告读到后发送，带关联 ID（traceId）与证据计数，而不是加载前发送空审计字段。
 - **C-W7-20** 证据卡：案例收益按比例渲染（0.02 → +2.00%、1.5 → +150.00%）（`EvidenceCard.test.js`）。
 - **C-W7-21** 证据卡：案例收益为 null / '' / false / -1.1 / Infinity 时不编造，也不回退到旧字段（同上）。
 - **C-W7-22** 证据卡：相似度只用 payload 值，越界或非数值显示“相似度未知”（同上）。

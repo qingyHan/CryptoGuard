@@ -6,7 +6,7 @@ import { fulfillWith, serveAlerts, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
 
-async function serve(page: Page): Promise<{ lists: string[] }> {
+async function serve(page: Page): Promise<{ lists: string[]; events: unknown[] }> {
   await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
   await serveWorkspaceShell(page)
   return serveAlerts(page)
@@ -40,6 +40,26 @@ test.describe('alerts', () => {
     await dock.getByRole('button', { name: '关闭详情' }).click()
     await expect(page).not.toHaveURL(/alert=15/)
   })
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`shows the Why report in the dock, recording the view, and meets WCAG 2.1 AA in the ${theme} theme`, async ({
+      page,
+    }) => {
+      const calls = await serve(page)
+      await page.goto('/alerts?alert=15&view=why')
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+
+      const report = page.getByRole('article', { name: '预警 alert-1792491908099-27847aba 的追因报告' })
+      await expect(report.getByRole('region', { name: '结论' })).toContainText('主要由现货买盘推动')
+      await expect(report.getByRole('region', { name: '证据' })).toContainText('证据收集：1 路不可用或状态未知')
+      await expect.poll(() => calls.events.length).toBeGreaterThan(0)
+      expect((await axe(page)).violations).toEqual([])
+
+      await report.getByRole('button', { name: '证据业务时间' }).click()
+      await expect(report.getByRole('region', { name: '证据业务时间' })).toBeVisible()
+      expect((await axe(page)).violations).toEqual([])
+    })
+  }
 
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA with the list, the detail and the routing tab in the ${theme} theme`, async ({ page }) => {

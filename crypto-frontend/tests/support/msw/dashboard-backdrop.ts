@@ -1,4 +1,4 @@
-import { http } from 'msw'
+import { http, HttpResponse } from 'msw'
 
 import { isTotalRead } from '../fixtures/alert-totals'
 import { answerTotal } from './alert-totals'
@@ -20,6 +20,8 @@ export const dashboardBackdrop = [
   http.get('/api/monitor/sources/trend', () => respondWith('monitor/sources-trend.ok')),
   http.get('/api/alerts/unread/count', () => respondWith('alerts/unread-count.ok')),
   http.get('/api/user/symbols', () => respondWith('user/symbols.ok')),
+  // A Why report records how long it was open when it closes, which may be as a test tears it down.
+  http.post('/api/cognition/kpi/event', () => HttpResponse.json({ code: 200, message: 'Success', data: null })),
   http.get('/api/alerts', ({ request }) =>
     isTotalRead(new URL(request.url).searchParams) ? answerTotal(request) : respondWith('alerts/latest.ok'),
   ),

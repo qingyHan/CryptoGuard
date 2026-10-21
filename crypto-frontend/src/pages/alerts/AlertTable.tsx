@@ -8,6 +8,8 @@ import { changeText, localTime, priceText, utcTime } from './format'
 
 interface RowActions {
   open: (record: AlertRecord) => void
+  /** Opens the alert's Why report. */
+  trace: (record: AlertRecord) => void
   acknowledge: (record: AlertRecord) => void
   resolve: (record: AlertRecord) => void
 }
@@ -69,6 +71,9 @@ function RowControls({
           解除
         </Button>
       )}
+      <Button size="sm" variant="ghost" onClick={() => actions.trace(record)}>
+        追因
+      </Button>
       <Button size="sm" variant="ghost" onClick={() => actions.open(record)}>
         详情
       </Button>

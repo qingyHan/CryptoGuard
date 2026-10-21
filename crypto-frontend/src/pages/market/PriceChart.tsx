@@ -83,13 +83,33 @@ function seriesOf(candles: readonly Candle[], markers: readonly ChartMarker[], r
 }
 
 /** Where the reader stands in a past window: loading, found, missed, empty or failed, with a way out. */
+/** What pointed to a moment in the past: an alert and one of its evidence nodes, when known. */
+export interface MomentPointer {
+  alertId?: string | undefined
+  evidenceNodeId?: string | undefined
+  evidenceNodeType?: string | undefined
+}
+
+/** Where the moment came from, in words; nothing when the address does not say. */
+function pointerText(pointer: MomentPointer | undefined): string | undefined {
+  if (pointer?.alertId === undefined && pointer?.evidenceNodeId === undefined) return undefined
+  const alert = pointer.alertId === undefined ? '' : `预警 ${pointer.alertId}`
+  const node =
+    pointer.evidenceNodeId === undefined
+      ? ''
+      : `证据 ${pointer.evidenceNodeId}${pointer.evidenceNodeType === undefined ? '' : `（${pointer.evidenceNodeType}）`}`
+  return `定位自${[alert, node].filter((part) => part !== '').join(' · ')}`
+}
+
 function MomentBar({
   reads,
   found,
+  pointer,
   onLatest,
 }: {
   reads: ChartReads
   found: boolean
+  pointer: MomentPointer | undefined
   onLatest: () => void
 }): React.JSX.Element | null {
   const { window, candles } = reads
@@ -106,7 +126,12 @@ function MomentBar({
           : `历史窗口 · 目标 ${moment} 无对应 K 线`
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-control bg-warning/15 px-4 py-2.5">
-      <output className="text-sm text-text-1">{text}</output>
+      <div className="flex flex-col gap-0.5">
+        <output className="text-sm text-text-1">{text}</output>
+        {pointerText(pointer) !== undefined && (
+          <span className="text-xs break-all text-text-2">{pointerText(pointer)}</span>
+        )}
+      </div>
       <div className="flex gap-2">
         {candles.failed && (
           <Button variant="ghost" onClick={reads.retry}>
@@ -127,6 +152,8 @@ export interface PriceChartProps {
   interval: CandleInterval
   /** A moment in the past to open the chart at. */
   at: number | undefined
+  /** What pointed to `at`, shown with it. */
+  pointer?: MomentPointer | undefined
   onInterval: (interval: CandleInterval) => void
   onLatest: () => void
   quote: FusedQuote | undefined
@@ -142,6 +169,7 @@ export function PriceChart({
   symbol,
   interval,
   at,
+  pointer,
   onInterval,
   onLatest,
   quote,
@@ -211,7 +239,7 @@ export function PriceChart({
           />
         </div>
       </div>
-      <MomentBar reads={reads} found={focused !== undefined} onLatest={onLatest} />
+      <MomentBar reads={reads} found={focused !== undefined} pointer={pointer} onLatest={onLatest} />
       {series.length === 0 ? (
         <p className="grid h-[420px] place-items-center rounded-panel bg-ink-0 text-sm text-text-3">
           {reads.candles.denied

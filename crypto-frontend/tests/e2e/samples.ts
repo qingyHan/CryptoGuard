@@ -119,8 +119,8 @@ export async function serveMarket(target: Pick<Page, 'route'>): Promise<{ lists:
  * whole-store totals, one alert in full (the one with a brief for record 15), the routing overview and
  * the rules. Counts the reads of the list.
  */
-export async function serveAlerts(target: Pick<Page, 'route'>): Promise<{ lists: string[] }> {
-  const calls = { lists: [] as string[] }
+export async function serveAlerts(target: Pick<Page, 'route'>): Promise<{ lists: string[]; events: unknown[] }> {
+  const calls = { lists: [] as string[], events: [] as unknown[] }
   await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
   await target.route('**/api/alerts?*', async (route) => {
     const search = new URL(route.request().url()).searchParams
@@ -139,6 +139,16 @@ export async function serveAlerts(target: Pick<Page, 'route'>): Promise<{ lists:
   )
   await target.route('**/api/alerts/notifications/rules', (route) =>
     fulfillWith(route, 'alerts/notifications.rules.empty'),
+  )
+  await target.route('**/api/cognition/why/*', (route) =>
+    fulfillWith(route, route.request().url().endsWith('/15') ? 'cognition/why.sidecar' : 'cognition/why.fallback'),
+  )
+  await target.route('**/api/cognition/kpi/event', async (route) => {
+    calls.events.push(route.request().postDataJSON())
+    await route.fulfill({ json: { code: 200, message: 'Success', data: null } })
+  })
+  await target.route('**/api/cognition/feedback', (route) =>
+    route.fulfill({ json: { code: 200, message: 'Success', data: null } }),
   )
   return calls
 }

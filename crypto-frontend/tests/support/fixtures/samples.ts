@@ -250,6 +250,10 @@ const WORKSPACE_CAPTURE =
   'capture: crypto-api-service AlertController / AlertNotificationController on the local compose stack, 2026-10-21 (trimmed)'
 const BRIEF_SOURCE =
   'captured record 2026-10-21 with metadata.brief and metadata.explanation in the shapes of crypto-cognition-py BriefResponse and AlertBriefService (source, not a capture: no brief was generated locally)'
+const WHY_CAPTURE =
+  'capture: crypto-api-service CognitionController.getWhyAnalysis on the local compose stack, 2026-10-21, sidecar down (deterministic fallback; K-line payload trimmed to 3 rows)'
+const WHY_SOURCE =
+  'crypto-cognition WhyResponse / EvidenceNode shapes with payloads as the sidecar tools write them, for alert 15 (source, not a capture: the local sidecar had no language model)'
 const RULE_SOURCE = 'crypto-api-service AlertNotificationRoutingService.saveNotificationRule (source, not a capture)'
 
 /** Seven required Flink jobs, as the overview lists them; `running` of them are running. */
@@ -1205,6 +1209,218 @@ const SAMPLES = {
         updatedAt: '2026-10-21T03:41:00',
       },
       timestamp: '2026-10-21T03:41:00Z',
+      success: true,
+    },
+  },
+  'cognition/why.fallback': {
+    source: WHY_CAPTURE,
+    status: 200,
+    headers: traced('trace-why-fallback'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        summary:
+          '[本地规则摘要] 本次收到以下待核验节点，不据此判断市场原因、相关性或信号冲突：触发事件记录（派生数据）[trigger-alert-1792480646268-22514184]、模型推理预测（派生数据）[prediction-SOL-USDT-alert-1792480646268-22514184]、K线窗口（来源标记为观测）[kline-SOL-USDT-alert-1792480646268-22514184]、量化技术特征（派生数据）[feature-SOL-USDT-alert-1792480646268-22514184]。',
+        drivers: [],
+        analogies: [],
+        nodes: [
+          {
+            graphId: 'graph-alert-1792480646268-22514184',
+            nodeId: 'trigger-alert-1792480646268-22514184',
+            nodeType: 'MARKET_EVENT',
+            payload:
+              '{"eventId":"alert-1792480646268-22514184","eventType":"WHALE_TRADE","symbol":"SOL-USDT","triggerTime":"2026-10-21T03:35:26.522","message":"[SOL 巨鲸交易监控] SOL-USDT最近1分钟成交额达到106876.56 USDT (阈值: 100000.00 USDT)","payloadJson":"{\\"dedupCount\\":40,\\"dedupFingerprint\\":\\"5311304b235e288d01c9d4f86ac16b78bbc4054dbe0f74a51ae30d877263de3a\\",\\"lastSuppressedAlertId\\":\\"alert-1792553726522-6f8ed69\\"}","provenance":"DERIVED"}',
+            relevanceScore: 1,
+            provenance: 'DERIVED',
+            createdAt: '2026-10-21T03:40:03.986',
+          },
+          {
+            graphId: 'graph-alert-1792480646268-22514184',
+            nodeId: 'prediction-SOL-USDT-alert-1792480646268-22514184',
+            nodeType: 'MODEL_PREDICTION',
+            payload:
+              '{"symbol":"SOL-USDT","model_name":"rule-baseline","signal":"HOLD","score":0.482918,"score_semantics":"UNKNOWN","gate_status":"BASELINE_LOCKED","gate_action":"KEEP_BASELINE","recommendation_status":"KEEP_BASELINE","model_version":"rule-baseline-2026-08","feature_version":"technical-1m","ts":"2026-10-20T11:21:00Z","timeframe":"1m","source":"ads_model_signal_active_1m","provenance":"DERIVED"}',
+            relevanceScore: 0.85,
+            provenance: 'DERIVED',
+            createdAt: '2026-10-21T03:40:04.26',
+          },
+          {
+            graphId: 'graph-alert-1792480646268-22514184',
+            nodeId: 'kline-SOL-USDT-alert-1792480646268-22514184',
+            nodeType: 'KLINE_SNAPSHOT',
+            payload:
+              '[{"symbol":"SOL-USDT","interval":"1m","openTime":"2026-10-21 03:38:00","closeTime":"2026-10-21 03:38:59","open":106.06,"high":106.09,"low":106.0,"close":106.01,"volume":1068.071093,"quoteVolume":113250.31058931,"trades":353,"insertTime":"2026-10-21 03:38:59","valid":true,"bullish":false},{"symbol":"SOL-USDT","interval":"1m","openTime":"2026-10-21 03:37:00","closeTime":"2026-10-21 03:37:59","open":106.11,"high":106.12,"low":106.03,"close":106.05,"volume":767.843014,"quoteVolume":81435.57525037,"trades":331,"insertTime":"2026-10-21 03:37:59","valid":true,"bullish":false},{"symbol":"SOL-USDT","interval":"1m","openTime":"2026-10-21 03:36:00","closeTime":"2026-10-21 03:36:59","open":106.16,"high":106.17,"low":106.09,"close":106.11,"volume":2024.236265,"quoteVolume":214845.13020748,"trades":430,"insertTime":"2026-10-21 03:36:59","valid":true,"bullish":false}]',
+            relevanceScore: 0.8,
+            provenance: 'OBSERVED',
+            createdAt: '2026-10-21T03:40:04.259',
+          },
+          {
+            graphId: 'graph-alert-1792480646268-22514184',
+            nodeId: 'feature-SOL-USDT-alert-1792480646268-22514184',
+            nodeType: 'FEATURE',
+            payload:
+              '{"feature_version":"technical-1m","timeframe":"1m","feature_spec_digest":"836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5","vol":1018.48588000,"realized_volatility_20":0.0005314905,"closed_at":"2026-10-20T11:21:59","trend":"FLAT","macd":-0.017934,"macd_ratio":-0.0001722105,"rsi":42.8013,"available_at":"2026-10-20T11:22:08","ts":"2026-10-20T11:21:00"}',
+            relevanceScore: 0.75,
+            provenance: 'DERIVED',
+            createdAt: '2026-10-21T03:40:04.26',
+          },
+        ],
+        model: 'local_template_fallback',
+        counter_evidence: [],
+        collection_status: {
+          CASE_HISTORY: 'EMPTY',
+          MODEL_PREDICTION: 'RETURNED',
+          FEATURE: 'RETURNED',
+          TRADE_BURST: 'EMPTY',
+          KLINE_SNAPSHOT: 'RETURNED',
+          ORDERBOOK_SNAPSHOT: 'UNAVAILABLE',
+          PRICE_ANOMALY: 'EMPTY',
+          ON_CHAIN_EVENT: 'EMPTY',
+        },
+        execution_path: 'DETERMINISTIC_FALLBACK',
+        degraded_reason: 'Python sidecar failure: CognitionPyException',
+        tokens_in: 0,
+        tokens_out: 0,
+        latency_ms: 0,
+        correlation_id: 'why-alert-1792480646268-22514184',
+      },
+      timestamp: '2026-10-21T03:40:06Z',
+      success: true,
+    },
+  },
+  'cognition/why.sidecar': {
+    source: WHY_SOURCE,
+    status: 200,
+    headers: traced('trace-why-sidecar'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        summary:
+          'SOL 5 分钟上涨 3.42% 主要由现货买盘推动[kline-SOL-USDT-15]，链上同期有大额流出[onchain:SOL:15]；盘口数据为合成[orderbook-SOL-15]，不作依据。历史上相似形态多为短暂冲高[case-2026-09-01-SOL]。另引用了一个不在图中的节点[ghost-node]。',
+        drivers: [
+          {
+            claim: '现货买盘在 3 分钟内集中成交',
+            evidence_ids: ['kline-SOL-USDT-15', 'trades-SOL-15'],
+            confidence: 0.72,
+          },
+        ],
+        counter_evidence: [
+          {
+            claim: '模型信号为观望，未确认方向',
+            evidence_ids: ['prediction-SOL-15'],
+            confidence: 0.4,
+          },
+        ],
+        analogies: [
+          {
+            case_id: 'case-2026-09-01-SOL',
+            post_outcome_pct: -0.012,
+            outcome_status: 'MATURED',
+            similarity: 0.23,
+          },
+        ],
+        nodes: [
+          {
+            graphId: 'graph-alert-1792491908099-27847aba',
+            nodeId: 'trigger-alert-1792491908099-27847aba',
+            nodeType: 'MARKET_EVENT',
+            payload:
+              '{"eventId":"alert-1792491908099-27847aba","eventType":"PRICE_SPIKE","symbol":"SOL-USDT","triggerTime":"2026-10-21T03:35:26","message":"[SOL 价格监控] SOL-USDT 5 分钟上涨 3.42%"}',
+            relevanceScore: 1,
+            provenance: 'DERIVED',
+            createdAt: '2026-10-21T03:40:04',
+          },
+          {
+            graphId: 'graph-alert-1792491908099-27847aba',
+            nodeId: 'kline-SOL-USDT-15',
+            nodeType: 'KLINE_SNAPSHOT',
+            payload:
+              '[{"symbol":"SOL-USDT","interval":"1m","openTime":"2026-10-21 03:34:00","close":106.2},{"symbol":"SOL-USDT","interval":"1m","openTime":"2026-10-21 03:33:00","close":106.0},{"symbol":"SOL-USDT","interval":"1m","openTime":"2026-10-21 03:35:00","close":109.8}]',
+            relevanceScore: 0.9,
+            provenance: 'OBSERVED',
+            createdAt: '2026-10-21T03:40:04',
+          },
+          {
+            graphId: 'graph-alert-1792491908099-27847aba',
+            nodeId: 'orderbook-SOL-15',
+            nodeType: 'ORDERBOOK_SNAPSHOT',
+            payload:
+              '{"symbol":"SOL-USDT","bids":[[109.7,120],[109.6,80]],"asks":[[109.9,50],[110,30]],"observedAt":"2026-10-21T03:35:20Z","synthetic":true}',
+            relevanceScore: 0.3,
+            provenance: 'SYNTHETIC',
+            createdAt: '2026-10-21T03:40:04',
+          },
+          {
+            graphId: 'graph-alert-1792491908099-27847aba',
+            nodeId: 'trades-SOL-15',
+            nodeType: 'TRADE_BURST',
+            payload:
+              '[{"s":"SOL-USDT","p":"109.5","q":"12.5","m":false,"T":1792553720000},{"s":"SOL-USDT","p":"109.6","q":"4","m":true,"T":1792553721000}]',
+            relevanceScore: 0.8,
+            provenance: 'OBSERVED',
+            createdAt: '2026-10-21T03:40:04',
+          },
+          {
+            graphId: 'graph-alert-1792491908099-27847aba',
+            nodeId: 'onchain:SOL:15',
+            nodeType: 'ON_CHAIN_EVENT',
+            payload:
+              '[{"symbol":"SOL-USDT","amount":25000,"asset":"SOL","valueUsd":2745000,"fromAddress":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","toAddress":"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM","txHash":"5h2Lx9e1aQ","blockTime":"2026-10-21T03:34:10Z"}]',
+            relevanceScore: 0.6,
+            provenance: 'OBSERVED',
+            createdAt: '2026-10-21T03:40:04',
+          },
+          {
+            graphId: 'graph-alert-1792491908099-27847aba',
+            nodeId: 'case-2026-09-01-SOL',
+            nodeType: 'CASE_HISTORY',
+            payload:
+              '{"symbol":"SOL-USDT","similarity":0.23,"trigger_time":"2026-09-01 08:00:00","post_return_30m":-0.012,"featuresCount":24,"trigger_price":131.2}',
+            relevanceScore: 0.5,
+            provenance: 'DERIVED',
+            createdAt: '2026-10-21T03:40:04',
+          },
+          {
+            graphId: 'graph-alert-1792491908099-27847aba',
+            nodeId: 'prediction-SOL-15',
+            nodeType: 'MODEL_PREDICTION',
+            payload:
+              '{"symbol":"SOL-USDT","model_name":"rule-baseline","signal":"HOLD","score":0.482918,"score_semantics":"uncalibrated_direction_score","model_version":"rule-baseline-2026-08","ts":"2026-10-21T03:35:00Z","direction":"DOWN","confidence":0.5}',
+            relevanceScore: 0.7,
+            provenance: 'DERIVED',
+            createdAt: '2026-10-21T03:40:04',
+          },
+          {
+            graphId: 'graph-alert-1792491908099-27847aba',
+            nodeId: 'feature-SOL-15',
+            nodeType: 'FEATURE',
+            payload: '{"rsi":71.2,"trend":"UP","ts":"2026-10-21T03:35:00"}',
+            relevanceScore: 0.4,
+            provenance: 'provenance-x',
+            createdAt: '2026-10-21T03:40:04',
+          },
+        ],
+        model: 'deepseek-chat',
+        collection_status: {
+          KLINE_SNAPSHOT: 'RETURNED',
+          ORDERBOOK_SNAPSHOT: 'RETURNED',
+          TRADE_BURST: 'RETURNED',
+          ON_CHAIN_EVENT: 'RETURNED',
+          FEATURE: 'RETURNED',
+          CASE_HISTORY: 'RETURNED',
+          MODEL_PREDICTION: 'RETURNED',
+          PRICE_ANOMALY: 'TIMEOUT',
+        },
+        execution_path: 'SIDECAR',
+        degraded_reason: null,
+        tokens_in: 5120,
+        tokens_out: 840,
+        latency_ms: 6420,
+        correlation_id: 'why-alert-1792491908099-27847aba',
+      },
+      timestamp: '2026-10-21T03:40:11Z',
       success: true,
     },
   },

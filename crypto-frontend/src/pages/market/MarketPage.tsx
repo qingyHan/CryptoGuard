@@ -7,7 +7,7 @@ import type { Platform } from '@/shared/lib/platform'
 import { Notice, PageHeader } from '@/shared/ui'
 
 import { FundingSection } from './FundingSection'
-import { PriceChart } from './PriceChart'
+import { PriceChart, type MomentPointer } from './PriceChart'
 import { QuoteHeader } from './QuoteHeader'
 import { SourceComparison } from './SourceComparison'
 import { momentOf } from './use-chart'
@@ -25,6 +25,8 @@ export interface MarketPageProps {
   interval: CandleInterval
   /** A moment to open the chart at, as written in the address. */
   at: number | string | undefined
+  /** What pointed to the moment (an alert, one of its evidence nodes), as written in the address. */
+  pointer?: MomentPointer
   onSymbol: (symbol: string) => void
   onInterval: (interval: CandleInterval) => void
   /** Leaves the moment for the live chart. */
@@ -41,6 +43,7 @@ export function MarketPage({
   symbol,
   interval,
   at,
+  pointer,
   onSymbol,
   onInterval,
   onLatest,
@@ -127,6 +130,7 @@ export function MarketPage({
             symbol={current}
             interval={interval}
             at={momentOf(at)}
+            pointer={pointer}
             onInterval={onInterval}
             onLatest={onLatest}
             quote={quote}
