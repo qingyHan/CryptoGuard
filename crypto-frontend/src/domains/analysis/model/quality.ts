@@ -4,7 +4,7 @@
  * unlike the model outcome rates. A field that is missing or not a number is unknown — shown as such —
  * never a zero: a quality figure of 0 must mean the backend measured 0. Zero itself is kept.
  */
-import { isRecord, numberIn, recordsIn, textIn, type Fields } from './fields'
+import { isRecord, numberIn, recordsIn, textIn, type Fields } from '@/shared/lib/fields'
 
 /** The figures of the report, by the backend's field name. */
 export type KpiFigure =

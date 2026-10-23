@@ -1,4 +1,4 @@
 {
   "$comment": "Behaviour prefixes (domain contracts, section 7) whose pages are implemented; each behaviour under them must be cited by a test. Add a prefix when its page ships.",
-  "prefixes": ["B-D7", "B-M7", "C-A7", "C-C7", "C-W7", "D-A7"]
+  "prefixes": ["B-D7", "B-M7", "C-A7", "C-C7", "C-W7", "D-A7", "E-A7"]
 }

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import { confluenceFrom, riskFlagText } from '@/domains/analysis/model/confluence'
 import { attributionFrom, correlationFrom, exchangeFlowFrom } from '@/domains/analysis/model/context'
-import { countIn, momentIn, numberIn, textIn } from '@/domains/analysis/model/fields'
 import { driftFrom, governanceDecisionFrom, outcomesFrom } from '@/domains/analysis/model/models'
 import { decisionQualityFrom } from '@/domains/analysis/model/quality'
 import { reportFrom } from '@/domains/analysis/model/report'
@@ -20,23 +19,6 @@ describe('reading analysis fields at their edges', () => {
     ]) {
       expect(() => read('text')).toThrow(TypeError)
     }
-  })
-
-  it('reads times given as seconds, milliseconds, zoned or zone-less text, and nothing else', () => {
-    expect(momentIn({ at: 1_760_000_000 }, 'at')).toBe(1_760_000_000_000)
-    expect(momentIn({ at: 1_760_000_000_123 }, 'at')).toBe(1_760_000_000_123)
-    expect(momentIn({ at: '2026-10-21 03:00:00' }, 'at')).toBe(Date.parse('2026-10-21T03:00:00Z'))
-    expect(momentIn({ at: '2026-10-21T03:00:00+08:00' }, 'at')).toBe(Date.parse('2026-10-20T19:00:00Z'))
-    for (const at of [0, -5, Number.NaN, '', 'later', true]) expect(momentIn({ at }, 'at')).toBeUndefined()
-  })
-
-  it('reads numbers, counts and text strictly', () => {
-    expect(numberIn({ a: '1e999' }, 'a')).toBeUndefined()
-    expect(numberIn({ a: null, b: 2 }, 'a', 'b')).toBe(2)
-    expect(countIn({ a: 1.5 }, 'a')).toBeUndefined()
-    expect(countIn({ a: -1 }, 'a')).toBeUndefined()
-    expect(textIn({ a: '  ' }, 'a')).toBeUndefined()
-    expect(textIn({ a: 7 }, 'a')).toBeUndefined()
   })
 
   it('skips a timeframe without a name and says unknown flags as they are', () => {

@@ -1,7 +1,7 @@
 /**
- * Reading the analysis responses field by field. The backend writes snake_case and camelCase names
- * for the same field, numbers as text now and then, and zone-less UTC times; a value that is not what
- * it should be is unknown (undefined), never a zero or a default made up here. Zero is a value.
+ * Reading backend responses field by field. The backend writes snake_case and camelCase names for the
+ * same field, numbers as text now and then, and zone-less UTC times; a value that is not what it should
+ * be is unknown (undefined), never a zero or a default made up here. Zero is a value.
  */
 
 export type Fields = Readonly<Record<string, unknown>>

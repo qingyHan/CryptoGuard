@@ -3,7 +3,17 @@
  * to and from exchanges on chain (`/analysis/onchain/exchange-flow`, evidence score and label coverage
  * included), and the attribution of a backtest run (`/analysis/attribution/{runId}`).
  */
-import { countIn, isRecord, momentIn, numberIn, recordAt, recordsIn, textIn, textsIn, type Fields } from './fields'
+import {
+  countIn,
+  isRecord,
+  momentIn,
+  numberIn,
+  recordAt,
+  recordsIn,
+  textIn,
+  textsIn,
+  type Fields,
+} from '@/shared/lib/fields'
 
 /** The backend refuses more pairs than this in one correlation request. */
 export const MAX_CORRELATION_SYMBOLS = 20

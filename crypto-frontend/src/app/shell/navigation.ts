@@ -3,6 +3,7 @@
  * links are type-checked against the route tree, so a workspace appears here when its page ships.
  */
 import type { Icon } from '@phosphor-icons/react'
+import { ArrowsLeftRightIcon } from '@phosphor-icons/react/dist/csr/ArrowsLeftRight'
 import { BellIcon } from '@phosphor-icons/react/dist/csr/Bell'
 import { BrainIcon } from '@phosphor-icons/react/dist/csr/Brain'
 import { ChartLineUpIcon } from '@phosphor-icons/react/dist/csr/ChartLineUp'
@@ -54,6 +55,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     label: '行情中心',
     keywords: ['market', 'hangqing', 'kline', 'K 线', '多源', '融合价'],
     icon: ChartLineUpIcon,
+    group: 'observe',
+  },
+  {
+    to: '/arbitrage',
+    label: '套利监控',
+    keywords: ['arbitrage', 'taoli', '套利', '价差', '跨所', 'spread'],
+    icon: ArrowsLeftRightIcon,
     group: 'observe',
   },
   {

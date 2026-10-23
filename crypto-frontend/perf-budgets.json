@@ -15,6 +15,7 @@
     "_workspace/settings.tsx": 220,
     "_workspace/dashboard.tsx": 220,
     "_workspace/market.tsx": 220,
+    "_workspace/arbitrage.tsx": 220,
     "_workspace/alerts.tsx": 220,
     "_workspace/copilot.tsx": 220,
     "_workspace/analysis.tsx": 220,

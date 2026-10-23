@@ -5,7 +5,7 @@
  * an indicator it answers with placeholders (MACD 0, KDJ 50/50/50, Bollinger 0) — those are read as
  * "not enough samples", not as values.
  */
-import { isRecord, momentIn, numberIn, recordAt, recordsIn, textIn, type Fields } from './fields'
+import { isRecord, momentIn, numberIn, recordAt, recordsIn, textIn, type Fields } from '@/shared/lib/fields'
 
 export type Direction = 'up' | 'down' | 'sideways'
 

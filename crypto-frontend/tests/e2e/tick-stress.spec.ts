@@ -1,6 +1,6 @@
-import type { Page, WebSocketRoute } from '@playwright/test'
 import { expect } from '@playwright/test'
 
+import { frame, serveBroker, type Broker } from './broker'
 import { test } from './fixtures'
 import { fulfillWith, serveMarket, serveWorkspaceShell } from './samples'
 
@@ -9,59 +9,6 @@ const TICKS_PER_SECOND = 200
 const DURATION_MS = 60_000
 /** Ticks go out in bursts this often, as many each time as are due. */
 const BURST_MS = 20
-
-const STOMP_END = '\u0000'
-
-/** A STOMP frame as the broker writes it. */
-const frame = (command: string, headers: Record<string, string>, body = ''): string =>
-  `${command}\n${Object.entries(headers)
-    .map(([name, value]) => `${name}:${value}`)
-    .join('\n')}\n\n${body}${STOMP_END}`
-
-interface Broker {
-  /** Subscription id by price topic, as the page subscribed. */
-  subscriptions: Map<string, string>
-  socket: WebSocketRoute | undefined
-}
-
-/**
- * A minimal STOMP broker for the page's realtime link: it accepts the connection, records the price
- * subscriptions and lets the test push messages to them.
- */
-async function serveBroker(page: Page): Promise<Broker> {
-  const broker: Broker = { subscriptions: new Map(), socket: undefined }
-  await page.routeWebSocket('**/ws/websocket', (socket) => {
-    broker.socket = socket
-    socket.onMessage((message) => {
-      const text = typeof message === 'string' ? message : message.toString()
-      for (const raw of text.split(STOMP_END)) {
-        const [head = ''] = raw.split('\n\n')
-        const [command, ...lines] = head.trim().split('\n')
-        const headers = new Map(
-          lines.map((line) => {
-            const at = line.indexOf(':')
-            return [line.slice(0, at), line.slice(at + 1)] as const
-          }),
-        )
-        if (command === 'CONNECT' || command === 'STOMP') {
-          socket.send(frame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }))
-        } else if (command === 'SUBSCRIBE') {
-          const destination = headers.get('destination')
-          const id = headers.get('id')
-          if (destination?.startsWith('/topic/price/') === true && id !== undefined) {
-            broker.subscriptions.set(destination, id)
-          }
-        } else if (command === 'UNSUBSCRIBE') {
-          const id = headers.get('id')
-          for (const [destination, subscription] of broker.subscriptions) {
-            if (subscription === id) broker.subscriptions.delete(destination)
-          }
-        }
-      }
-    })
-  })
-  return broker
-}
 
 /**
  * Starts pushing ticks to every subscribed price topic at the target rate, catching up by elapsed time
@@ -124,7 +71,7 @@ test.describe('tick stress', () => {
     await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
     await serveWorkspaceShell(page)
     await serveMarket(page)
-    const broker = await serveBroker(page)
+    const broker = await serveBroker(page, (destination) => destination.startsWith('/topic/price/'))
 
     await page.goto('/market?interval=1m')
     const strip = page.getByRole('region', { name: '脉搏条' })

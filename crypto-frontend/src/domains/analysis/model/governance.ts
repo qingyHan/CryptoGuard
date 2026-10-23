@@ -17,7 +17,7 @@ import {
   textIn,
   textsIn,
   type Fields,
-} from './fields'
+} from '@/shared/lib/fields'
 import { governanceDecisionFrom, type GovernanceDecision } from './models'
 
 interface ModelRole {

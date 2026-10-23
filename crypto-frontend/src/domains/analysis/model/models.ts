@@ -5,7 +5,17 @@
  * without it is not one. Rates the backend writes as percentages (hit rate, outcome coverage, synthetic
  * exposure) are read as shares here; counts stay whole.
  */
-import { countIn, isRecord, momentIn, numberIn, percentShareIn, recordAt, textIn, textsIn, type Fields } from './fields'
+import {
+  countIn,
+  isRecord,
+  momentIn,
+  numberIn,
+  percentShareIn,
+  recordAt,
+  textIn,
+  textsIn,
+  type Fields,
+} from '@/shared/lib/fields'
 
 /** The `items` of a model response (signals, drift, outcomes), every one a record. */
 export function modelItemsOf(data: unknown): { fields: Fields; items: Fields[] } {

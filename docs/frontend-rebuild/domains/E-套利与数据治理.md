@@ -96,16 +96,16 @@
 - **E-A7-01** 频率分子取所选窗口的 `total_alerts`（非 `alerts_last_24h`）（`views/ArbitrageWorkbench.test.js`）。
 - **E-A7-02** 频率：`total_alerts` 为非整数、负数、null、false 时一律“—”（同上）。
 - **E-A7-03** 频率：`total_alerts` 为 0 时显示 `0.0 次/天`（同上）。
-- **E-A7-04** 频率使用已应用的窗口而非草稿窗口（同上）。
+- **E-A7-04** 频率使用已应用的窗口而非草稿窗口（同上）。 有意变更 → 09 M64：条件即改即生效并写入地址，没有草稿；频率用地址中的窗口。
 - **E-A7-05** 实时事件：无有限 spread（undefined/null/''/' '/false/[]/Infinity/1e308）一律丢弃（同上）。
 - **E-A7-06** 实时事件：真实 0 保留（价格 0、null 价保持 null）（同上）。
-- **E-A7-07** 实时事件：`spreadPct` 小数→%（0.005→0.5）；同时给 snake 时 snake 优先（同上）。
+- **E-A7-07** 实时事件：`spreadPct` 小数→%（0.005→0.5）；同时给 snake 时 snake 优先（同上）。 有意变更 → 09 M64：推送只按后端真实发送的驼峰字段解析，`spreadPct` 一律是比例（×100）；后端从不发送 snake_case 字段，不再读取。
 - **E-A7-08** 实时事件：默认 `source_type='independent_job'`，可被事件覆盖（含 `rest_shape` 等未知值）（同上）。
 - **E-A7-09** 平均净价差排除缺失值（`[0.4, 0, {}]` → 0.2）；全缺失 → null 且无着色（同上）。
 - **E-A7-10** 排序中 null 最小（同上）。
 - **E-A7-11** `formatPercent(null)='—'`、`formatPercent(0)='0.00%'`、`formatPrice(false)='—'`、`formatPrice(0)='0.00'`（同上）。
-- **E-A7-12** 草稿修改不影响刷新请求参数/标签/实时过滤，直到“查询”（同上）。
-- **E-A7-13** 快捷操作只改目标字段（同上）。
+- **E-A7-12** 草稿修改不影响刷新请求参数/标签/实时过滤，直到“查询”（同上）。 有意变更 → 09 M64：没有草稿与「查询」按钮：条件即改即生效，读取、刷新与推送过滤都只看地址。
+- **E-A7-13** 快捷操作只改目标字段（同上）。 有意变更 → 09 M64：点活跃路线同时设定买入所与卖出所（并清除单个交易所条件），点交易对只改交易对。
 - **E-A7-14** `minSpreadPct<=0` 不传该参数（同上）。
 - **E-A7-15** `limit` 固定 120（同上）。
 - **E-A7-16** 任一筛选字段（symbol/exchange/recentHours/minSpreadPct）变化后，新请求发出即清空旧快照（items/summary/topRoutes/topSymbols），失败后状态为 `error` 且 `updatedAt=null`（同上）。
@@ -120,15 +120,15 @@
 - **E-A7-25** 卸载后：保留的回调与 `loadData()` 不再发请求或写状态；待决快照到达不写入；监听器全部移除（同上）。
 - **E-A7-26** 过期刷新（成功或失败）不得结束最新请求的 loading、不得写 loadError（同上）。
 - **E-A7-27** 加载期间的实时事件被缓冲，REST 返回后重放并按 `symbol:detected_at:route` 去重，实时值（spread 2）覆盖 REST 值（0.5）（同上）。
-- **E-A7-28** 实时事件的交易所过滤同时支持 snake_case（同上）。
+- **E-A7-28** 实时事件的交易所过滤同时支持 snake_case（同上）。 有意变更 → 09 M64：推送没有 snake_case 字段；交易所条件匹配任一腿，路线条件匹配两腿。
 - **E-A7-29** 新查询发起时丢弃缓冲事件（同上）。
-- **E-A7-30** 页面应渲染文案“24h 唯一机会/平均净价差/套利频率/平均价差/OKX -> Binance/最近实时事件”（同上）。
+- **E-A7-30** 页面应渲染文案“24h 唯一机会/平均净价差/套利频率/平均价差/OKX -> Binance/最近实时事件”（同上）。 有意变更 → 09 M64：结论带一律净价差口径：窗口内机会、平均净价差、最大净价差、套利频率；后端毛净混合的「平均价差」只作说明；路线写作「OKX → Binance」。
 - **E-A7-31** `disconnect` 事件使 `wsConnected=false`（同上）。
 - **E-A7-32** 不应存在 `RealtimeStatusCard`（同上）。
 - **E-A7-33** 成本函数：主链净价差不得二次扣减；独立作业 0.6 毛 → 0.35 净（`features/arbitrage/arbitrageCost.test.js`，全部断言见 §3）。
 - **E-A7-34** 成本函数：`netPctOf({})=null`、`netPctOf({net_spread_pct:0})=0`（同上）。
 - **E-A7-35** 成本函数：tooltip 文案（同上）。
-- **E-A7-36** 成本函数：`scaleToPct(0.3,0.0025)=0.3`、`(null,0.0025)=0.25`（同上）。
+- **E-A7-36** 成本函数：`scaleToPct(0.3,0.0025)=0.3`、`(null,0.0025)=0.25`（同上）。 有意变更 → 09 M64：推送只有比例字段：`0.0025` 读作 0.25%；snake 优先的规则随 snake 字段一起取消。
 
 ### 8. Vue 实现中的缺陷与坏味道
 - **D1（高，已确认）推流从未到达**：`ArbitrageWorkbenchWorkspace.vue` 只调用 `onWebSocketEvent('arbitrage', …)`，**从未调用 `subscribeFeatureTopic('arbitrage')`**（全仓库 `grep subscribeFeatureTopic` 仅出现在 `utils/websocket.js:419` 定义与 `utils/websocket.test.js`）。`utils/websocket.js:257-279` 已把 arbitrage 改为“按 feature 懒订阅”，`subscribeToTopics()` 只订阅 alerts/alert-brief/notifications/system（`:351-413`；`subscribeFeatureTopic` 定义于 `:419-427`）〔审校修正：原行号 238-272 / 293-345 不对应上述代码〕，所以 `/topic/arbitrage`（及租户变体）从未建立 STOMP 订阅，`onArbitrage` 回调永不触发；页面的“实时合并”“最近实时事件”“缓冲重放”逻辑在真实环境中是死代码，只靠 60s REST 轮询更新。单元测试通过 mock `onWebSocketEvent` 直接触发回调，掩盖了此缺陷。新实现必须：进入页面时 acquire 对应 feature 主题（引用计数）、离开 release，并按租户选择 `/topic/tenant/{tenantId}/arbitrage`。

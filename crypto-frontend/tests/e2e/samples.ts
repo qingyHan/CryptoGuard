@@ -152,3 +152,16 @@ export async function serveAlerts(target: Pick<Page, 'route'>): Promise<{ lists:
   )
   return calls
 }
+
+/** Answers the arbitrage page with `name` for every read of the opportunities; records each read's parameters. */
+export async function serveArbitrage(
+  target: Pick<Page, 'route'>,
+  name: SampleName = 'arbitrage/opportunities.ok',
+): Promise<{ reads: URLSearchParams[] }> {
+  const calls = { reads: [] as URLSearchParams[] }
+  await target.route('**/api/arbitrage/opportunities?*', async (route) => {
+    calls.reads.push(new URL(route.request().url()).searchParams)
+    await fulfillWith(route, name)
+  })
+  return calls
+}

@@ -3,7 +3,7 @@
  * timeframes 1m, 5m, 15m and 1h, each weighed for direction; fewer than two available is
  * INSUFFICIENT_DATA whatever the confidence says. Risk flags are machine words, said here in Chinese.
  */
-import { countIn, isRecord, momentIn, numberIn, recordsIn, textIn, textsIn, type Fields } from './fields'
+import { countIn, isRecord, momentIn, numberIn, recordsIn, textIn, textsIn, type Fields } from '@/shared/lib/fields'
 import { directionOfText, type Direction } from './report'
 
 export const CONFLUENCE_TEXT: Readonly<Record<string, string>> = {

@@ -5,7 +5,7 @@
  * trader must not miss: a gate the backend did not report is unknown, never "passed".
  * `riskPct` and every `*Pct` are percentages already.
  */
-import { booleanIn, isRecord, momentIn, numberIn, recordAt, textIn, textsIn } from './fields'
+import { booleanIn, isRecord, momentIn, numberIn, recordAt, textIn, textsIn } from '@/shared/lib/fields'
 
 export type GateStatus = 'PASS' | 'WARN' | 'BLOCK'
 
