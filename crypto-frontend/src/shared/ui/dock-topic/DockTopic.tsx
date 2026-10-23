@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 
 /**
  * A page's subject in the side dock: its tab label. The page ends the topic by unmounting it (its own
- * close control); collapsing the dock only hides it.
+ * close control); collapsing the dock or switching its tab only hides it — the topic stays mounted.
  */
 export interface DockTopicEntry {
   label: string
@@ -11,7 +11,7 @@ export interface DockTopicEntry {
 
 /**
  * The side dock as a page sees it, provided by the frame around the pages: where a topic's content goes
- * (`slot`, once the dock shows it), and how to put a topic there.
+ * (`slot`, kept for the life of the frame), and how to put a topic there.
  */
 export interface DockHost {
   slot: HTMLElement | null

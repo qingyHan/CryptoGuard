@@ -46,4 +46,13 @@ describe('Markdown', () => {
     render(<Markdown>{'[点我](javascript:alert(1))'}</Markdown>)
     expect(screen.getByText('点我').closest('a')?.getAttribute('href') ?? '').not.toMatch(/^javascript:/i)
   })
+
+  it('links only to http and https: a mailto or irc target is not a link', () => {
+    render(
+      <Markdown>{'[写信](mailto:a@example.test) [聊天](irc://example.test) [网页](https://example.test)'}</Markdown>,
+    )
+    expect(screen.getByText('写信').closest('a')?.getAttribute('href') ?? '').toBe('')
+    expect(screen.getByText('聊天').closest('a')?.getAttribute('href') ?? '').toBe('')
+    expect(screen.getByRole('link', { name: '网页' })).toHaveAttribute('href', 'https://example.test')
+  })
 })

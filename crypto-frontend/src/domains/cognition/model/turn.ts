@@ -73,6 +73,7 @@ const REFUSAL_TEXT: Readonly<Record<string, string>> = {
   chat_session_turn_in_progress: '该会话已有研判在进行',
   chat_request_id_conflict: '这一轮研判的编号与已提交的冲突',
   chat_session_invalidated: '该会话已失效',
+  unauthorized: '登录已失效，请重新登录后再提问',
 }
 
 /** Why a turn was refused, for the conversation to show. */

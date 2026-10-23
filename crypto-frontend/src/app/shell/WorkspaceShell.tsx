@@ -171,6 +171,7 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
     },
     [conversationLoader],
   )
+  // A context value: a new object on every render of the shell would re-render every consumer.
   const conversationHost = useMemo(
     () => ({
       conversation,
@@ -185,7 +186,15 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
   // A page's own topic in the dock (an alert's detail, say), and which tab the dock shows.
   const [pageTopic, setPageTopic] = useState<DockTopicEntry | undefined>(undefined)
   const [dockTab, setDockTab] = useState<DockTab>('copilot')
-  const [dockSlot, setDockSlot] = useState<HTMLElement | null>(null)
+  // The page topic's own element, made once and kept for the life of the workspace: a topic renders
+  // into it whether or not the dock shows it, so collapsing the dock or switching its tab only hides
+  // the topic (its state, its reads and its usage events go on); the dock takes the element in while
+  // it shows the topic.
+  const [topicElement] = useState(() => {
+    const element = document.createElement('div')
+    element.className = 'flex min-h-0 flex-1 flex-col'
+    return element
+  })
   const showsPage = pageTopic !== undefined && dockTab === 'page'
   const openDock = (open: boolean): void => {
     if (open && !showsPage && !onCopilotPage) void ensureConversation()
@@ -216,7 +225,8 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
       setDockOpen(true)
     }
   }
-  const dockHost = useMemo((): DockHost => ({ slot: dockSlot, show: showTopic }), [dockSlot, showTopic])
+  // A context value, for the same reason: every page topic reads it.
+  const dockHost = useMemo((): DockHost => ({ slot: topicElement, show: showTopic }), [topicElement, showTopic])
   const launchCopilot = (launch: CopilotLaunch): void => {
     if (!onCopilotPage) {
       setDockTab('copilot')
@@ -381,7 +391,7 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
                       pageLabel={pageTopic?.label}
                       tab={dockTab}
                       onTab={chooseTab}
-                      onSlot={setDockSlot}
+                      topicElement={topicElement}
                       conversationElsewhere={onCopilotPage}
                       onOpenPage={openCopilotPage}
                     />

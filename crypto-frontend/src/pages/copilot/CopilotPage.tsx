@@ -42,7 +42,10 @@ export function CopilotPage({ platform, conversation, address, onSubjectTaken }:
   const launch = useLaunchCopilot()
   const wide = useMediaQuery(WIDE)
   const [historyOpen, setHistoryOpen] = useState(false)
-  // The subject last handed over: the address keeps it until the navigation that drops it lands.
+  // The subject last handed over: the address keeps it until the navigation that drops it lands, and
+  // the effect runs again meanwhile (and twice under StrictMode). A ref because it records a side effect
+  // already done, not something to render; the conversation cannot be the one to tell, since asking it
+  // about the same subject again later is a new request.
   const handed = useRef<string | undefined>(undefined)
   useEffect(() => {
     const key = JSON.stringify(address)

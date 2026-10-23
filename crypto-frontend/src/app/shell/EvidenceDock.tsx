@@ -29,8 +29,8 @@ export interface EvidenceDockProps {
   pageLabel: string | undefined
   tab: DockTab
   onTab: (tab: DockTab) => void
-  /** Where the page's topic renders, while the dock shows it. */
-  onSlot: (slot: HTMLElement | null) => void
+  /** The element the page's topic renders into; the dock takes it in while it shows the topic. */
+  topicElement: HTMLElement
   /** The conversation is on screen as the page itself (the investigation page): the dock keeps only the page's topic. */
   conversationElsewhere: boolean
   /** Opens the conversation on the investigation page. */
@@ -158,7 +158,7 @@ export function EvidenceDock({
   pageLabel,
   tab,
   onTab,
-  onSlot,
+  topicElement,
   conversationElsewhere,
   onOpenPage,
 }: EvidenceDockProps): React.JSX.Element | null {
@@ -176,7 +176,12 @@ export function EvidenceDock({
     />
   )
   const body = showingPage ? (
-    <div ref={onSlot} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4" />
+    <div
+      ref={(holder) => {
+        holder?.append(topicElement)
+      }}
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4"
+    />
   ) : (
     <DockBody conversation={conversation} onOpenPage={onOpenPage} />
   )

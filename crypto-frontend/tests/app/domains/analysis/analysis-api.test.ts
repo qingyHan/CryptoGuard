@@ -73,7 +73,7 @@ describe('the analysis requests', () => {
     })
   })
 
-  it('reads the slower reads with their own windows [D-A7-34→M60]', async () => {
+  it('reads the slower reads with their own windows', async () => {
     const flow = recordQueries('/api/analysis/onchain/exchange-flow', analysisCapture('flow'))
     const drift = recordQueries('/api/analysis/model/drift', { items: [] })
     const outcomes = recordQueries('/api/analysis/model/outcomes', analysisCapture('outcomes'))

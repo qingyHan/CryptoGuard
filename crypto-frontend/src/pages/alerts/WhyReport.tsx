@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { alertQueries, alertTypeText, missingEvidenceText, type AlertRecord } from '@/domains/alerts'
 import {
@@ -154,7 +154,8 @@ function FeedbackForm({ pending, submitted, failure, onSubmit }: FeedbackProps):
 }
 
 function Audit({ report }: { report: Report }): React.JSX.Element {
-  const unmeasured = '未测量'
+  // The fallback path does not measure; on any other path a missing figure is just not given.
+  const unmeasured = report.executionPath === 'DETERMINISTIC_FALLBACK' ? '未测量' : '未提供'
   return (
     <section aria-label="审计" className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold text-text-1">审计</h3>
@@ -237,12 +238,18 @@ export function WhyReport({ platform, record }: WhyReportProps): React.JSX.Eleme
   useEffect(() => {
     if (report !== undefined) viewed()
   }, [report])
-  useEffect(
-    () => () => {
-      closed()
-    },
-    [],
-  )
+  // Closed when the report really goes away. The close is sent a tick later and a remount of the same
+  // report cancels it, so React mounting an effect twice (StrictMode, a hidden-then-shown tree) is not
+  // counted as a close and a new view.
+  const pendingClose = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => {
+    clearTimeout(pendingClose.current)
+    return () => {
+      pendingClose.current = setTimeout(() => {
+        closed()
+      }, 0)
+    }
+  }, [])
 
   const locate = (node: EvidenceNode): void => {
     const location = marketLocationOf(node, record.symbol)

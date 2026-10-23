@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
-import { fulfillWith, serveMarketBackdrop } from './samples'
+import { fulfillWith, serveAlerts, serveDashboard, serveMarketBackdrop, serveWorkspaceShell } from './samples'
 
 const REASONS = {
   'session-changed': '其他标签页的登录状态已变更，本页已清空旧会话，请重新登录。',
@@ -14,9 +14,13 @@ const REASONS = {
 /** The sign-in dialog; it opens by itself when the page has a redirect or a reason. */
 const signIn = (page: Page): Locator => page.getByRole('dialog', { name: '登录' })
 
-/** Answers the auth endpoints this page may call, and records any renewal it should not make. */
+/**
+ * Answers the auth endpoints this page may call and the market scene behind the form, and records any
+ * renewal it should not make.
+ */
 async function serveAuth(page: Page, login: 'auth/login.ok' | 'auth/login.rejected'): Promise<{ renewals: string[] }> {
   const renewals: string[] = []
+  await serveMarketBackdrop(page)
   await page.route('**/api/auth/refresh', async (route) => {
     renewals.push(route.request().url())
     await fulfillWith(route, 'auth/refresh.rejected')
@@ -56,6 +60,7 @@ test.describe('login', () => {
 
   test('asks for both fields before sending anything', async ({ page }) => {
     let attempts = 0
+    await serveMarketBackdrop(page)
     await page.route('**/api/auth/login', async (route) => {
       attempts += 1
       await fulfillWith(route, 'auth/login.ok')
@@ -116,6 +121,7 @@ test.describe('login', () => {
   })
 
   test('shows and hides the password', async ({ page }) => {
+    await serveMarketBackdrop(page)
     await page.goto('/login')
     await page.getByRole('navigation', { name: '登录与注册' }).getByRole('button', { name: '登录' }).click()
     const password = signIn(page).getByLabel('密码', { exact: true })
@@ -137,6 +143,7 @@ test.describe('login', () => {
   for (const theme of ['dark', 'light'] as const) {
     test.describe(`${theme} theme`, () => {
       test('meets WCAG 2.1 AA', async ({ page }) => {
+        await serveMarketBackdrop(page)
         await page.goto('/login?reason=expired&redirect=%2Falerts')
         await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
         await expect(page.getByRole('status')).toBeVisible()
@@ -163,6 +170,17 @@ test.describe('login', () => {
   }
 })
 
+/**
+ * Answers a tab that signs in and lands on the dashboard or the alerts: the pages' own reads first, so
+ * the sign-in scene's answers, routed after them, win where both read the same prices.
+ */
+async function serveSignedInTab(page: Page): Promise<void> {
+  await serveWorkspaceShell(page)
+  await serveDashboard(page)
+  await serveAlerts(page)
+  await serveAuth(page, 'auth/login.ok')
+}
+
 /** Signs in on `page` from the login page it is on, as a person would. */
 async function signInOn(page: Page): Promise<void> {
   await signIn(page).getByLabel('用户名', { exact: true }).fill('analyst')
@@ -176,8 +194,8 @@ test.describe('two tabs', () => {
   }) => {
     const tabA = await context.newPage()
     const tabB = await context.newPage()
-    await serveAuth(tabA, 'auth/login.ok')
-    await serveAuth(tabB, 'auth/login.ok')
+    await serveSignedInTab(tabA)
+    await serveSignedInTab(tabB)
 
     await tabA.goto('/login?redirect=%2Fdashboard%3Fx%3D1')
     await signInOn(tabA)
@@ -194,8 +212,8 @@ test.describe('two tabs', () => {
   test('a tab on the login page without a session stays put when another tab signs in', async ({ context }) => {
     const tabA = await context.newPage()
     const tabB = await context.newPage()
-    await serveAuth(tabA, 'auth/login.ok')
-    await serveAuth(tabB, 'auth/login.ok')
+    await serveSignedInTab(tabA)
+    await serveSignedInTab(tabB)
     await tabA.goto('/login?redirect=%2Falerts')
     await expect(signIn(tabA)).toBeVisible()
     let reloads = 0

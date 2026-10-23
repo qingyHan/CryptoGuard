@@ -7,7 +7,10 @@ import { fulfillWith, serveDashboard, serveWorkspaceShell } from './samples'
 
 const QUESTION = '请结合项目运行态、数据新鲜度、质量门禁和当前行情，给出只读风险研判。'
 
-/** Serves the dashboard and replays the captured sidecar turn for whatever session the page made. */
+/**
+ * Serves the dashboard, replays the captured sidecar turn for whatever session the page made and
+ * accepts the KPI events the answer reports.
+ */
 async function serveDashboardWithCopilot(page: Page): Promise<{ turns: unknown[] }> {
   const turns: unknown[] = []
   await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
@@ -19,6 +22,9 @@ async function serveDashboardWithCopilot(page: Page): Promise<{ turns: unknown[]
     const session = typeof body === 'object' && body !== null && 'sessionId' in body ? String(body.sessionId) : ''
     await route.fulfill({ status: 200, contentType: 'text/event-stream', body: capturedStream(session) })
   })
+  await page.route('**/api/cognition/kpi/event', (route) =>
+    route.fulfill({ json: { code: 200, message: 'Success', data: null } }),
+  )
   return { turns }
 }
 

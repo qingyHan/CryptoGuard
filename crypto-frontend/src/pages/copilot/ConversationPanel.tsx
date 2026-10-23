@@ -148,6 +148,15 @@ export function ConversationPanel({ conversation, onOpenPage }: ConversationPane
   const symbolId = useId()
   const end = useRef<HTMLDivElement>(null)
   const count = state.messages.length
+  const newest = state.messages.at(-1)
+  const announcement =
+    busy || newest === undefined
+      ? ''
+      : newest.role === 'agent'
+        ? '研判回答已到达'
+        : newest.role === 'notice' || newest.role === 'user'
+          ? ''
+          : '本地结果已更新'
   // The messages' chunk follows the panel once it is on screen, ready before the first answer.
   useEffect(() => {
     void loadMessages()
@@ -226,7 +235,10 @@ export function ConversationPanel({ conversation, onOpenPage }: ConversationPane
           {busy && <p className="text-xs text-text-3">当前研判结束或停止后才能切换。</p>}
         </section>
       )}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1" aria-live="polite">
+      {/* Announced: an answer's or a local result's arrival, never the whole answer or the ticking wait
+          (a running turn's stage and each notice are status lines of their own). */}
+      <output className="sr-only">{announcement}</output>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
         {state.history === 'loading' && (
           <div aria-busy="true" className="flex flex-col gap-3">
             <output className="text-sm text-text-3">正在读取历史消息…</output>

@@ -21,6 +21,8 @@ export function useMediaQuery(query: string): boolean {
  */
 export function useSeen(): readonly [watch: (element: Element | null) => void, seen: boolean] {
   const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined')
+  // A ref callback: a new function on each render would make React detach and attach it again, and the
+  // observer would be thrown away and remade every time.
   const watch = useCallback((element: Element | null) => {
     if (element === null || typeof IntersectionObserver === 'undefined') return undefined
     const observer = new IntersectionObserver(

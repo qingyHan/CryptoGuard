@@ -21,6 +21,14 @@ import { Markdown, Tag } from '@/shared/ui'
 
 import { ReplayCharts } from './LocalResult'
 
+const RANGE = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
 const timeText = (at: number | undefined): string =>
   at === undefined ? '时间未提供' : new Date(at).toLocaleString('zh-CN', { hour12: false })
 
@@ -67,6 +75,12 @@ function KlineView({ data, symbol }: { data: unknown; symbol: string | undefined
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-2 tabular">
         <span>周期 {reading.interval}</span>
         <span>{reading.candles.length} 根</span>
+        {first !== undefined && last !== undefined && (
+          // The chart's axis shows times only; the evidence may be from another day.
+          <span>
+            {RANGE.format(first.at)} — {RANGE.format(last.at)}
+          </span>
+        )}
         {change !== undefined && <span>区间幅度 {formatPercent(change, 2)}</span>}
         <span>
           最高 {formatNumber(high)} {quote}

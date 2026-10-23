@@ -224,7 +224,8 @@ describe('the model responses', () => {
       missCount: 2,
       neutralCount: 0,
       coverage: 1,
-      syntheticExposure: 0,
+      // Written as a literal 0 by the backend, never measured.
+      syntheticExposure: undefined,
       metricScope: 'OBSERVED_OUTCOME',
       provenance: 'CLICKHOUSE_ADS_SIGNAL_OUTCOME_EVAL_1M',
     })
@@ -232,7 +233,29 @@ describe('the model responses', () => {
     expect(outcomes.horizon).toEqual({ kind: 'several', minutes: [5, 15, 60] })
     expect(outcomesFrom({ items: [{ horizon_minutes: 5 }] }).horizon).toEqual({ kind: 'one', minutes: 5 })
     expect(outcomesFrom({ items: [] }).horizon).toEqual({ kind: 'unknown' })
-    expect(outcomesFrom({ items: [], avgMaxAdverseExcursionBps: -3 }).avgMaxAdverseBps).toBe(0)
+    expect(outcomesFrom({ items: [], sampleCount: 2, avgMaxAdverseExcursionBps: -3 }).avgMaxAdverseBps).toBe(0)
+  })
+
+  it('reads the zeros the backend writes for an empty sample as unknown, not as measured', () => {
+    const empty = outcomesFrom({
+      items: [],
+      sampleCount: 0,
+      hitRate: 0,
+      outcomeCoverage: 0,
+      avgReturnBps: 0,
+      avgAlignedReturnBps: 0,
+      avgMaxAdverseExcursionBps: 0,
+      syntheticExposure: 0,
+    })
+    expect(empty).toMatchObject({
+      sampleCount: 0,
+      hitRate: undefined,
+      coverage: undefined,
+      avgReturnBps: undefined,
+      avgAlignedReturnBps: undefined,
+      avgMaxAdverseBps: undefined,
+      syntheticExposure: undefined,
+    })
   })
 
   it('reads the governance decision', () => {

@@ -6,6 +6,7 @@ import { countIn, momentIn, numberIn, textIn } from '@/domains/analysis/model/fi
 import { driftFrom, governanceDecisionFrom, outcomesFrom } from '@/domains/analysis/model/models'
 import { decisionQualityFrom } from '@/domains/analysis/model/quality'
 import { reportFrom } from '@/domains/analysis/model/report'
+import { riskDecisionFrom } from '@/domains/analysis/model/risk'
 
 describe('reading analysis fields at their edges', () => {
   it('refuses responses that are not objects', () => {
@@ -108,5 +109,15 @@ describe('reading analysis fields at their edges', () => {
       { at: Date.parse('2026-10-21T03:00:00Z'), kind: '成交量异常', volume: 12, average: 3 },
     ])
     expect(attributionFrom({ runId: 'r' })).toMatchObject({ pnl: { min: undefined }, bySignal: [] })
+  })
+
+  it('reads a gate with nothing in the way (primary reason NONE) as having no primary reason', () => {
+    expect(
+      riskDecisionFrom({ preTradeGate: { status: 'PASS', primaryReason: 'NONE' } }).gate.primaryReason,
+    ).toBeUndefined()
+    expect(
+      riskDecisionFrom({ preTradeGate: { status: 'WARN', primaryReason: 'EXPOSURE_WARN_THRESHOLD' } }).gate
+        .primaryReason,
+    ).toBe('EXPOSURE_WARN_THRESHOLD')
   })
 })

@@ -310,6 +310,17 @@ describe('the investigation page', () => {
     const view = within(answer).getByRole('region', { name: '附带视图：K 线趋势' })
     expect(view).toHaveTextContent('ETH-USDT · 15m')
     expect(view).toHaveTextContent('周期 15m2 根')
+    // The axis shows times only, so the window's dates are written out.
+    const range = new Intl.DateTimeFormat('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+    expect(view).toHaveTextContent(
+      `${range.format(Date.parse('2026-10-21T03:00:00Z'))} — ${range.format(Date.parse('2026-10-21T03:15:00Z'))}`,
+    )
     expect(within(view).getByText('1 根 K 线成交量未知，未按零成交量绘制。')).toBeInTheDocument()
   })
 
@@ -398,6 +409,37 @@ describe('the investigation page', () => {
     await user.click(within(area).getByRole('button', { name: '停止接收' }))
   })
 
+  it('checking a turn the server refused keeps the question and says the server saved nothing', async () => {
+    const user = userEvent.setup()
+    serveCopilot({ messages: [] })
+    server.use(
+      http.post(
+        '/api/cognition/chat/stream',
+        () =>
+          new HttpResponse(JSON.stringify({ code: 429, message: 'too many' }), {
+            status: 429,
+            headers: {
+              'Content-Type': 'application/json',
+              'Retry-After': '7',
+              'X-Cognition-Error': 'chat_turn_in_progress',
+            },
+          }),
+      ),
+    )
+    screenWidth(1440)
+    await renderCopilot()
+    const area = conversationArea()
+    await user.type(within(area).getByRole('textbox', { name: '研判问题' }), '概述 BTC{Enter}')
+    await user.click(await within(area).findByRole('button', { name: '打开会话核对结果' }))
+
+    expect(await within(area).findByText('服务端没有保存这个会话的任何记录。')).toBeInTheDocument()
+    expect(within(area).getByText(/你已有一轮研判在进行，约 7 秒后可重试/)).toBeInTheDocument()
+    // The question stays as asked (it is also back in the composer, since nothing ran).
+    expect(within(area).getByText('概述 BTC', { selector: 'div' })).toBeInTheDocument()
+    expect(within(area).getByRole('textbox', { name: '研判问题' })).toHaveValue('概述 BTC')
+    expect(within(area).getByTitle(/^session-/).parentElement).toHaveTextContent('（未保存）')
+  })
+
   it('asks before deleting a saved conversation, then starts afresh and reads the list again', async () => {
     const user = userEvent.setup()
     const served = serveCopilot()
@@ -440,6 +482,8 @@ describe('the investigation page', () => {
       expect(served.kpi.at(-1)).toMatchObject({ eventType: 'agent_chat_feedback', symbol: 'BTC-USDT' })
     })
     expect(answer).toHaveTextContent('关联 ID agent-session-')
+    // Read out as a short line, not as the whole answer.
+    expect(within(area).getByText('研判回答已到达').tagName).toBe('OUTPUT')
   })
 
   it('tries a rule and shows a local result that is not saved and takes no verdict [C-C7-34→M59]', async () => {

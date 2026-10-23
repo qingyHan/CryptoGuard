@@ -188,4 +188,16 @@ describe('model governance', () => {
     expect(scorecard.active[0]).toMatchObject({ model: 'n', avgMaeBps: undefined, hitRate: undefined })
     expect(scorecard.recommendation).toEqual({ status: undefined, model: undefined, reason: undefined })
   })
+
+  it('reads the empty gate snapshot (NO_DATA, no sample) without its unmeasured zeros', () => {
+    const governance = governanceFrom({
+      governance: { gate: { gateStatus: 'NO_DATA', sampleCount: 0, hitRate: 0, avgAlignedReturnBps: 0 } },
+    })
+    expect(governance.gate).toMatchObject({
+      status: 'NO_DATA',
+      sampleCount: 0,
+      hitRate: undefined,
+      avgAlignedReturnBps: undefined,
+    })
+  })
 })

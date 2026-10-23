@@ -554,8 +554,19 @@ describe('alerts workspace · the detail in the dock', () => {
     serveAlerts()
     const { router } = await renderAlerts('/alerts?alert=4')
     const dock = await screen.findByRole('dialog', { name: '证据坞' })
+    const close = await within(dock).findByRole('button', { name: '关闭详情' })
 
-    await user.click(await within(dock).findByRole('button', { name: '关闭详情' }))
+    // Collapsing the dock and opening it again shows the very same detail: it was hidden, not remounted.
+    await user.click(within(dock).getByRole('button', { name: '收起证据坞' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '证据坞' })).not.toBeInTheDocument()
+    })
+    expect(router.state.location.search).toHaveProperty('alert', '4')
+    await user.click(screen.getByRole('button', { name: '打开证据坞' }))
+    const reopened = await screen.findByRole('dialog', { name: '证据坞' })
+    expect(within(reopened).getByRole('button', { name: '关闭详情' })).toBe(close)
+
+    await user.click(close)
 
     await waitFor(() => {
       expect(router.state.location.search).not.toHaveProperty('alert', '4')

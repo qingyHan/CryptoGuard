@@ -112,8 +112,13 @@ function roleOf(fields: Fields): ModelRole | undefined {
   }
 }
 
-/** A gate snapshot; its hit rate is a percentage at the source. */
+/**
+ * A gate snapshot; its hit rate is a percentage at the source. With no sample behind it (the backend's
+ * empty snapshot, `NO_DATA`) its rates are written as 0 without measuring anything, so they are unknown.
+ */
 function gateOf(fields: Fields): Gate {
+  const sampleCount = countIn(fields, 'sampleCount')
+  const measured = sampleCount !== undefined && sampleCount > 0
   return {
     status: textIn(fields, 'gateStatus'),
     action: textIn(fields, 'gateAction'),
@@ -121,9 +126,9 @@ function gateOf(fields: Fields): Gate {
     recommendedModel: textIn(fields, 'recommendedModel'),
     recommendation: textIn(fields, 'recommendationStatus'),
     switchAllowed: booleanIn(fields, 'switchAllowed'),
-    sampleCount: countIn(fields, 'sampleCount'),
-    hitRate: percentShareIn(fields, 'hitRate'),
-    avgAlignedReturnBps: numberIn(fields, 'avgAlignedReturnBps'),
+    sampleCount,
+    hitRate: measured ? percentShareIn(fields, 'hitRate') : undefined,
+    avgAlignedReturnBps: measured ? numberIn(fields, 'avgAlignedReturnBps') : undefined,
     reasons: textsIn(fields, 'reasons'),
     updatedAt: momentIn(fields, 'updatedAt'),
   }

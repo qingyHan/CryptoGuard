@@ -801,6 +801,17 @@ describe('http client · open, for a response read while it streams', () => {
     expect(sent[1]?.body).toEqual({ q: 1 })
   })
 
+  it('rejects as unauthorized when the renewed token is refused as well, renewing only once', async () => {
+    const { client, session, refresh, sent } = setup(() => sse(401))
+    session.signIn('old-token', 7, session.revision())
+
+    const error = await rejection(client.open(stream, { params: { id: 'x' }, accept: 'text/event-stream' }))
+
+    expect(error).toMatchObject({ kind: 'unauthorized', status: 401, endpoint: 'POST /streams/{id}' })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(sent).toHaveLength(2)
+  })
+
   it('rejects as unauthorized when the 401 cannot be answered with a renewed token', async () => {
     const { client, session, refresh, sent } = setup(() => sse(401))
     refresh.mockResolvedValue(null)

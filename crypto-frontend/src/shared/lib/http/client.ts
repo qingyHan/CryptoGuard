@@ -45,7 +45,8 @@ export interface HttpClient {
    * is read while it streams (server-sent events). The token, the cookies and the renewal on a 401 work
    * as for `send`; every other status, and the body, are the caller's to read. There is no timeout:
    * the caller's signal ends the request. A failure before any response is an ApiError (`network` or
-   * `aborted`), as is a 401 that no renewed token could answer (`unauthorized`).
+   * `aborted`), as is a 401 that no renewed token could answer, or that the renewed token got as well
+   * (`unauthorized`).
    */
   open(target: Endpoint, options: OpenOptions): Promise<Response>
 }
@@ -314,7 +315,17 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
           traceId: textOf(response.headers.get(TRACE_HEADER)),
         })
       }
-      return dispatch(target, request, renewed)
+      const replayed = await dispatch(target, request, renewed)
+      if (replayed.status !== 401) return replayed
+      // Refused again with a fresh token: the session no longer stands, as `send` reports it.
+      await replayed.body?.cancel()
+      throw new ApiError({
+        kind: 'unauthorized',
+        endpoint: endpointName(target),
+        message: 'The renewed token was refused as well.',
+        status: 401,
+        traceId: textOf(replayed.headers.get(TRACE_HEADER)),
+      })
     },
   }
 }

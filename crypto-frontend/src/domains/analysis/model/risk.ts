@@ -143,7 +143,8 @@ export function riskDecisionFrom(data: unknown): RiskDecision {
     gate: {
       status: isGate(gateStatus) ? gateStatus : undefined,
       allowed: booleanIn(gate, 'allowed'),
-      primaryReason: textIn(gate, 'primaryReason'),
+      // The backend writes NONE when nothing stands in the way: that is no reason to show.
+      primaryReason: textIn(gate, 'primaryReason') === 'NONE' ? undefined : textIn(gate, 'primaryReason'),
       reasons: textsIn(gate, 'reasons').length > 0 ? textsIn(gate, 'reasons') : textsIn(portfolio, 'gateReasons'),
       evaluatedAt: momentIn(gate, 'evaluatedAt'),
     },

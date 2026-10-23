@@ -120,16 +120,19 @@ function MessageItem({
   }
   if (message.role === 'notice') {
     return (
-      <Notice tone={message.tone === 'warning' ? 'warning' : 'neutral'} icon={<WarningIcon size={16} />}>
-        <span className="flex flex-col items-start gap-2">
-          {message.text}
-          {message.review && (
-            <Button size="sm" variant="ghost" disabled={running} onClick={conversation.review}>
-              打开会话核对结果
-            </Button>
-          )}
-        </span>
-      </Notice>
+      // A status line of its own: read out once, where it stands.
+      <output className="block">
+        <Notice tone={message.tone === 'warning' ? 'warning' : 'neutral'} icon={<WarningIcon size={16} />}>
+          <span className="flex flex-col items-start gap-2">
+            {message.text}
+            {message.review && (
+              <Button size="sm" variant="ghost" disabled={running} onClick={conversation.review}>
+                打开会话核对结果
+              </Button>
+            )}
+          </span>
+        </Notice>
+      </output>
     )
   }
   if (message.role === 'agent') {

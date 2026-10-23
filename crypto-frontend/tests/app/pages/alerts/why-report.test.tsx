@@ -103,6 +103,35 @@ function card(id: string): HTMLElement {
 
 const report = (): Promise<HTMLElement> => screen.findByRole('article', { name: /的追因报告$/ })
 
+describe('Why report · the dock around it', () => {
+  it('collapsing the dock or switching it to the investigation only hides the report: no new read, no close, no second view', async () => {
+    const user = userEvent.setup()
+    const calls = serveWhy()
+    screenWidth(1440)
+    await renderWhy()
+    await report()
+    await waitFor(() => {
+      expect(calls.kpi.map((call) => call.eventType)).toContain('alert_view')
+    })
+
+    const dock = screen.getByRole('complementary', { name: '证据坞' })
+    await user.click(within(dock).getByRole('button', { name: '研判' }))
+    await user.click(
+      within(screen.getByRole('complementary', { name: '证据坞' })).getByRole('button', { name: '追因' }),
+    )
+    await report()
+    await user.click(
+      within(screen.getByRole('complementary', { name: '证据坞' })).getByRole('button', { name: '收起证据坞' }),
+    )
+    expect(screen.queryByRole('complementary', { name: '证据坞' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '打开证据坞' }))
+    await report()
+
+    expect(calls.why).toEqual(['15'])
+    expect(calls.kpi.map((call) => call.eventType)).toEqual(['alert_view'])
+  })
+})
+
 describe('Why report · reading', () => {
   it('opens from the row by record id, in the dock under 追因 [C-C7-83→M58]', async () => {
     const user = userEvent.setup()
@@ -142,6 +171,24 @@ describe('Why report · reading', () => {
 
     await user.click(cite)
     expect(document.getElementById('evidence-onchain:SOL:15')?.className).toContain('border-brand')
+  })
+
+  it('says a figure is not given, not unmeasured, when the report does not name its path', async () => {
+    serveWhy({
+      why: () => {
+        const sample = respondWith('cognition/why.fallback')
+        return sample.json().then((body: unknown) => {
+          const data = isJson(body) && isJson(body['data']) ? { ...body['data'] } : {}
+          Reflect.deleteProperty(data, 'execution_path')
+          return HttpResponse.json({ code: 200, message: 'Success', data })
+        })
+      },
+    })
+    await renderWhy('/alerts?alert=4&view=why')
+    const audit = within(await report()).getByRole('region', { name: '审计' })
+    expect(audit).toHaveTextContent('执行路径路径未知')
+    expect(audit).toHaveTextContent('时延未提供')
+    expect(audit).not.toHaveTextContent('未测量')
   })
 
   it('says what a fallback report could not give, without making it up [C-W7-23]', async () => {

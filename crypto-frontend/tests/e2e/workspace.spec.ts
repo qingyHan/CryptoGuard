@@ -3,9 +3,12 @@ import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
-import { fulfillWith, serveWorkspaceShell } from './samples'
+import { fulfillWith, serveMarketBackdrop, serveWorkspaceShell } from './samples'
 
-/** Answers the auth endpoints; the refresh cookie is valid unless `signedIn` is false. */
+/**
+ * Answers the auth endpoints and the market scene of the sign-in page; the refresh cookie is valid
+ * unless `signedIn` is false.
+ */
 // Chrome separates the visually hidden "账户：" from the visible name with a space.
 const ACCOUNT = { name: /^账户：\s?值守分析员$/ }
 
@@ -14,6 +17,7 @@ async function serveAuth(page: Page, { signedIn = true }: { signedIn?: boolean }
   await page.route('**/api/auth/refresh', (route) =>
     fulfillWith(route, signedIn ? 'auth/refresh.ok' : 'auth/refresh.rejected'),
   )
+  await serveMarketBackdrop(page)
   await serveWorkspaceShell(page)
   await page.route('**/api/auth/login', (route) => fulfillWith(route, 'auth/login.ok'))
   await page.route('**/api/auth/me', (route) => fulfillWith(route, 'auth/me.ok'))

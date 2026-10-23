@@ -124,11 +124,15 @@ async function streamTurn(http: HttpClient, turn: ChatTurn): Promise<AgentReply 
     } catch (error) {
       const reason = ended()
       if (reason === 'chat_stream_aborted') throw new TurnFailure({ kind: 'stopped', reason }, { cause: error })
+      // The authentication layer refused it, renewed token and all: nothing ran, the session is over.
+      if (error instanceof ApiError && error.kind === 'unauthorized') {
+        throw new TurnFailure({ kind: 'refused', reason: 'unauthorized', status: 401 }, { cause: error })
+      }
       // Never answered: the request may or may not have reached the server, so it is not sent again.
       throw new TurnFailure(
         {
           kind: 'interrupted',
-          reason: reason ?? (error instanceof ApiError && error.kind === 'unauthorized' ? 'unauthorized' : 'network'),
+          reason: reason ?? 'network',
         },
         { cause: error },
       )

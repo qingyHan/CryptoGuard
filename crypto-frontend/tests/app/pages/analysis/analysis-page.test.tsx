@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { analysisCapture, envelopeOf } from '@test/fixtures/analysis'
+import { installViewport } from '@test/intersection'
 import { respondWith } from '@test/msw/samples'
 import { server } from '@test/msw/server'
 import { renderRoute } from '@test/render-route'
@@ -196,11 +197,69 @@ describe('deep analysis', () => {
     const outcomes = await screen.findByRole('region', { name: '信号后验' })
     await within(outcomes).findByText('多个窗口（5 分钟、15 分钟、60 分钟）')
     expect(outcomes).toHaveTextContent('命中 / 失误 / 中性1 / 2 / 0')
-    expect(outcomes).toHaveTextContent('证据覆盖100.00% · 合成占比 0.00%')
+    expect(outcomes).toHaveTextContent('证据覆盖100.00% · 合成占比 未提供')
     expect(outcomes).toHaveTextContent('观测结果 · CLICKHOUSE_ADS_SIGNAL_OUTCOME_EVAL_1M')
     expect(outcomes).toHaveTextContent('最大不利波动18.08 bps')
     expect(screen.getByRole('region', { name: '模型治理决策' })).toHaveTextContent('回滚到冠军模型')
     expect(screen.getByRole('region', { name: '特征漂移' })).toHaveTextContent('稳定漂移分 0.0000')
+  })
+
+  it('says how old the features behind the confluence and the signals are, and when they are stale', async () => {
+    serveAnalysis()
+    const fresh = new Date(Date.now() - 10 * 60_000).toISOString().slice(0, 19)
+    server.use(
+      http.get('/api/analysis/model/signals', () =>
+        ok({ timeframe: '1m', items: [{ ts: fresh, signal: 'BUY', score: 0.7 }] }),
+      ),
+    )
+    await renderAnalysis()
+    // The captured features were last written on 2026-10-20, well before today.
+    const confluence = screen.getByRole('region', { name: '多周期共振' })
+    expect(await within(confluence).findByText(/^特征快照最新读数在 .*已过时/)).toBeInTheDocument()
+    const signals = screen.getByRole('region', { name: '模型信号' })
+    expect(await within(signals).findByText(/^模型信号最新读数 .*（10 分钟前）$/)).toBeInTheDocument()
+  })
+
+  it('reads the first screen first, the model panels once near the viewport and the market context once opened [D-A7-34→M60]', async () => {
+    const user = userEvent.setup()
+    const viewport = installViewport()
+    try {
+      const served = serveAnalysis()
+      await renderAnalysis()
+      // Every first-screen panel has its data before the reads it must not have made are counted.
+      await within(panel('实时风控决策')).findByRole('region', { name: '预交易门禁' })
+      await within(screen.getByRole('region', { name: '模型治理决策' })).findByText('回滚到冠军模型')
+      await within(screen.getByRole('region', { name: '技术面' })).findByText('震荡')
+      await within(screen.getByRole('region', { name: '模型信号' })).findByText(/^买入 1 · 卖出 0/)
+      expect(new Set(served.asked)).toEqual(
+        new Set([
+          '/api/analysis/report/BTC-USDT',
+          '/api/analysis/timeframe/confluence',
+          '/api/analysis/risk/decision',
+          '/api/analysis/model/signals',
+          '/api/analysis/model/governance',
+        ]),
+      )
+
+      act(() => {
+        viewport.reveal()
+      })
+      await within(screen.getByRole('region', { name: '特征漂移' })).findByText(/^漂移分 /, { selector: 'span' })
+      await within(screen.getByRole('region', { name: '信号后验' })).findByText(/多个窗口/)
+      expect(served.asked).toContain('/api/analysis/model/drift')
+      expect(served.asked).toContain('/api/analysis/model/outcomes')
+      expect(served.asked).not.toContain('/api/analysis/correlation')
+      expect(served.asked).not.toContain('/api/analysis/onchain/exchange-flow')
+
+      await user.click(screen.getByText('市场上下文'))
+      await screen.findByRole('region', { name: '链上交易所流向' })
+      await screen.findByRole('region', { name: '相关性矩阵' })
+      expect(served.asked).toContain('/api/analysis/onchain/exchange-flow')
+      expect(served.asked).toContain('/api/analysis/correlation')
+      expect(served.asked).not.toContain('/api/cognition/kpi')
+    } finally {
+      viewport.uninstall()
+    }
   })
 
   it('a panel that fails says so on its own and reads again on retry; the rest stay', async () => {
@@ -284,7 +343,7 @@ describe('deep analysis', () => {
 
   it('opens the market context on request: correlation, flow with its evidence, and the comparison states [D-A7-13→M60] [D-A7-15] [D-A7-17] [D-A7-27]', async () => {
     const user = userEvent.setup()
-    const served = serveAnalysis()
+    serveAnalysis()
     server.use(
       http.get('/api/market/kline', ({ request }) =>
         new URL(request.url).searchParams.get('symbol') === 'ETH-USDT'
@@ -301,7 +360,6 @@ describe('deep analysis', () => {
       ),
     )
     await renderAnalysis('/analysis?compare=BTC-USDT,ETH-USDT')
-    expect(served.asked).not.toContain('/api/analysis/correlation')
     await user.click(screen.getByText('市场上下文'))
 
     const flow = await screen.findByRole('region', { name: '链上交易所流向' })
@@ -336,11 +394,14 @@ describe('deep analysis', () => {
       ),
     )
     const first = await renderAnalysis('/analysis?run=run-1')
+    // Two steps, each one awaited: the section's code arrives (its field), then the run's report.
+    expect(await screen.findByRole('textbox', { name: '回测 Run ID' })).toHaveValue('run-1')
     expect(await screen.findByText('12.50%')).toBeInTheDocument()
     expect(screen.getByText('信号贡献（只统计卖出成交）')).toBeInTheDocument()
 
     first.unmount()
     await renderAnalysis('/analysis?run=run-x')
+    expect(await screen.findByRole('textbox', { name: '回测 Run ID' })).toHaveValue('run-x')
     expect(await screen.findByText('未找到回测 run-x')).toBeInTheDocument()
   })
 })

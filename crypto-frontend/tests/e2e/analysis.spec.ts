@@ -23,6 +23,7 @@ async function serveAnalysis(page: Page, empty = false): Promise<{ errors: Error
   await page.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
   await page.route('**/api/monitor/dq/incident', (route) => fulfillWith(route, 'monitor/incident.pass'))
   await page.route('**/api/monitor/dq', (route) => fulfillWith(route, 'monitor/dq.ok'))
+  await page.route('**/api/market/kline?*', (route) => fulfillWith(route, 'market/kline.btc'))
   const data: Readonly<Record<string, unknown>> = {
     'report/': analysisCapture('report'),
     'timeframe/confluence': analysisCapture('confluence'),

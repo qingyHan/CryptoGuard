@@ -157,20 +157,24 @@ export function outcomesFrom(data: unknown): Outcomes {
     ...new Set(rows.flatMap((row) => (row.horizonMinutes === undefined ? [] : [row.horizonMinutes]))),
   ].toSorted((a, b) => a - b)
   const mae = numberIn(fields, 'avgMaxAdverseExcursionBps')
+  // Without a single sample the backend still writes its rates and averages as 0: they measure nothing.
+  const sampleCount = countIn(fields, 'sampleCount')
+  const measured = sampleCount !== undefined && sampleCount > 0
   const [only] = windows
   return {
     pathType: textIn(fields, 'pathType'),
-    sampleCount: countIn(fields, 'sampleCount'),
+    sampleCount,
     observedCount: countIn(fields, 'observedOutcomeCount'),
     hitCount: countIn(fields, 'hitCount'),
     missCount: countIn(fields, 'missCount'),
     neutralCount: countIn(fields, 'neutralCount'),
-    hitRate: percentShareIn(fields, 'hitRate'),
-    coverage: percentShareIn(fields, 'outcomeCoverage'),
-    syntheticExposure: percentShareIn(fields, 'syntheticExposure'),
-    avgReturnBps: numberIn(fields, 'avgReturnBps'),
-    avgAlignedReturnBps: numberIn(fields, 'avgAlignedReturnBps'),
-    avgMaxAdverseBps: mae === undefined ? undefined : Math.max(0, mae),
+    hitRate: measured ? percentShareIn(fields, 'hitRate') : undefined,
+    coverage: measured ? percentShareIn(fields, 'outcomeCoverage') : undefined,
+    // The backend writes a literal 0 here and never measures it (AnalysisAdvancedController).
+    syntheticExposure: undefined,
+    avgReturnBps: measured ? numberIn(fields, 'avgReturnBps') : undefined,
+    avgAlignedReturnBps: measured ? numberIn(fields, 'avgAlignedReturnBps') : undefined,
+    avgMaxAdverseBps: measured && mae !== undefined ? Math.max(0, mae) : undefined,
     metricScope: textIn(fields, 'metricScope'),
     provenance: textIn(fields, 'provenance'),
     horizon:

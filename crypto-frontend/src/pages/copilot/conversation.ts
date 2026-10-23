@@ -298,11 +298,24 @@ export function createConversation(dependencies: ConversationDependencies): Conv
       try {
         const stored = await dependencies.history(sessionId)
         if (revision !== historyRevision) return
+        // The sidecar answers an empty list for a session it never saved (a refused or broken first
+        // turn): checking such a session keeps what is shown and says so.
+        if (checking && stored.length === 0) {
+          set({ history: 'idle', messages: appended(notice('服务端没有保存这个会话的任何记录。', 'info')) })
+          return
+        }
         set({ messages: stored.map(messageOf), history: 'idle', sessionConfirmed: true })
       } catch (error) {
         if (revision !== historyRevision) return
-        if (checking && error instanceof ApiError && error.kind === 'not-found') {
-          set({ history: 'idle', messages: appended(notice('服务端没有保存这个会话的任何记录。', 'info')) })
+        // A failed check keeps the conversation usable; a saved conversation that cannot be read is not
+        // an empty one, so opening it from the list blocks sending until it is read.
+        if (checking) {
+          set({
+            history: 'idle',
+            messages: appended(
+              notice(`核对失败（${requestRefusalText(error)}），当前内容保留，可稍后再试。`, 'warning', true),
+            ),
+          })
         } else set({ history: 'failed' })
       }
     }

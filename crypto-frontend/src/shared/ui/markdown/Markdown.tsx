@@ -1,6 +1,6 @@
 import type { Components } from 'react-markdown'
 import ReactMarkdown from 'react-markdown'
-import rehypeSanitize from 'rehype-sanitize'
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 
 /**
@@ -42,10 +42,18 @@ const COMPONENTS: Components = {
   ol: ({ children }) => <ol className="list-decimal pl-5">{children}</ol>,
 }
 
+/** The default sanitising schema, with links limited to http and https (02 §10). */
+const SCHEMA = { ...defaultSchema, protocols: { ...defaultSchema.protocols, href: ['http', 'https'] } }
+
 export function Markdown({ children }: { children: string }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-2 text-sm leading-relaxed break-words text-text-1">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]} components={COMPONENTS} skipHtml>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={[[rehypeSanitize, SCHEMA]]}
+        components={COMPONENTS}
+        skipHtml
+      >
         {children}
       </ReactMarkdown>
     </div>

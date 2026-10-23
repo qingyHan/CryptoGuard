@@ -709,7 +709,7 @@ describe('the local commands', () => {
 })
 
 describe('checking a conversation against the server', () => {
-  it('keeps what is shown while checking, and says so when the server never saved the session', async () => {
+  it('keeps what is shown when the server never saved the session: it answers an empty list', async () => {
     const { conversation, turns, histories } = fakeServer()
     conversation.setDraft('问')
     conversation.send()
@@ -719,14 +719,50 @@ describe('checking a conversation against the server', () => {
     conversation.review()
     expect(conversation.snapshot()).toMatchObject({ history: 'loading', sessionConfirmed: false })
     expect(conversation.snapshot().messages).toHaveLength(2)
-    histories[0]?.answer.reject(new ApiError({ kind: 'not-found', endpoint: 'GET /x', status: 404, message: 'none' }))
+    histories[0]?.answer.resolve([])
     await settle()
 
     expect(conversation.snapshot()).toMatchObject({ history: 'idle', sessionConfirmed: false })
+    expect(conversation.snapshot().messages.map((message) => message.role)).toEqual(['user', 'notice', 'notice'])
+    expect(conversation.snapshot().messages.at(-1)).toMatchObject({ text: '服务端没有保存这个会话的任何记录。' })
+    expect(sendBlocker(conversation.snapshot())).toBeUndefined()
+  })
+
+  it('a check the service cannot answer keeps the conversation and says so (the facade answers 503)', async () => {
+    const { conversation, turns, histories } = fakeServer()
+    conversation.setDraft('问')
+    conversation.send()
+    turns[0]?.reject(new TurnFailure({ kind: 'interrupted', reason: 'network' }))
+    await settle()
+
+    conversation.review()
+    histories[0]?.answer.reject(
+      new ApiError({ kind: 'server', endpoint: 'GET /cognition/chat/sessions/x/messages', code: 503, message: 'down' }),
+    )
+    await settle()
+
+    expect(conversation.snapshot()).toMatchObject({ history: 'idle', sessionConfirmed: false })
+    expect(conversation.snapshot().messages).toHaveLength(3)
     expect(conversation.snapshot().messages.at(-1)).toMatchObject({
       role: 'notice',
-      text: '服务端没有保存这个会话的任何记录。',
+      tone: 'warning',
+      text: '核对失败（服务内部错误），当前内容保留，可稍后再试。',
+      review: true,
     })
     expect(sendBlocker(conversation.snapshot())).toBeUndefined()
+  })
+
+  it('replaces what is shown by what the server saved, when it saved anything', async () => {
+    const { conversation, turns, histories } = fakeServer()
+    conversation.setDraft('问')
+    conversation.send()
+    turns[0]?.reject(new TurnFailure({ kind: 'interrupted', reason: 'network' }))
+    await settle()
+    conversation.review()
+    histories[0]?.answer.resolve(STORED)
+    await settle()
+    expect(conversation.snapshot()).toMatchObject({ history: 'idle', sessionConfirmed: true })
+    expect(conversation.snapshot().messages).toHaveLength(3)
+    expect(conversation.snapshot().messages[0]).toMatchObject({ role: 'user', text: '旧问题' })
   })
 })

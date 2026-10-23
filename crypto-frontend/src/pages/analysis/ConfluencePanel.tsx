@@ -6,6 +6,7 @@ import { CONFLUENCE_TEXT, DIRECTION_TEXT, riskFlagText, type Confluence, type Di
 import { Tag } from '@/shared/ui'
 
 import { numberText, timeText, UNKNOWN } from './format'
+import { StaleNote } from './StaleNote'
 
 const ICON: Readonly<Record<Direction, typeof ArrowUpRightIcon>> = {
   up: ArrowUpRightIcon,
@@ -50,6 +51,7 @@ export function ConfluenceView({ confluence }: { confluence: Confluence }): Reac
           覆盖 {confluence.available ?? '?'} / {confluence.expected ?? '?'}
         </span>
       </div>
+      <StaleNote at={confluence.latestAt} what="特征快照" />
       {status === 'INSUFFICIENT_DATA' && (
         <p className="text-xs text-warning-fg">可用周期不足两个，方向与置信度只来自已有周期，不能作为共振结论。</p>
       )}

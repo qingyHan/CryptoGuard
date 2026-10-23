@@ -2,7 +2,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 
 import { askAgent } from '@/domains/cognition/api/chat-api'
-import { TurnFailure, type ChatTurn } from '@/domains/cognition'
+import { refusalText, TurnFailure, type ChatTurn } from '@/domains/cognition'
 import type { StreamEvent } from '@/domains/cognition/model/stream-protocol'
 import { createHttpClient } from '@/shared/lib/http'
 import { createSession } from '@/shared/lib/session'
@@ -308,6 +308,28 @@ describe('askAgent · refusals and the one fallback', () => {
       reason: 'network',
     })
     expect(asked).toBe(0)
+  })
+
+  it('says the sign-in ended when the renewed token is refused as well; nothing ran, nothing is sent again', async () => {
+    let streams = 0
+    let replies = 0
+    server.use(
+      http.post(STREAM, () => {
+        streams += 1
+        return HttpResponse.json({ code: 401, message: 'Unauthorized' }, { status: 401 })
+      }),
+      http.post(CHAT, () => {
+        replies += 1
+        return HttpResponse.json({ code: 200, message: 'Success', data: {} })
+      }),
+    )
+    const { client } = setup()
+
+    const failure = await failureOf(askAgent(client, turnOf()))
+    expect(failure).toMatchObject({ kind: 'refused', reason: 'unauthorized', status: 401 })
+    expect(refusalText(failure)).toBe('登录已失效，请重新登录后再提问')
+    expect(streams).toBe(2)
+    expect(replies).toBe(0)
   })
 
   it('renews a refused token once and sends the same turn again: the server had not seen it', async () => {

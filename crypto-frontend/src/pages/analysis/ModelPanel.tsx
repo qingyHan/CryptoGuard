@@ -13,6 +13,7 @@ import { TimeSeriesChart, type ChartMarker, type ChartSeries } from '@/shared/ch
 import { KeyValueList, Tag } from '@/shared/ui'
 
 import { bpsText, countText, numberText, shareText, timeText, UNKNOWN } from './format'
+import { StaleNote } from './StaleNote'
 
 const SCORE_RANGE = { min: 0, max: 1 }
 
@@ -59,6 +60,7 @@ export function SignalTimelineView({ timeline }: { timeline: SignalTimeline }): 
           </span>
         )}
       </p>
+      <StaleNote at={latest?.at} what="模型信号" />
       <TimeSeriesChart
         label="模型信号时间线"
         summary={`${String(timeline.signals.length)} 个信号，买入 ${String(counts.BUY)}、卖出 ${String(counts.SELL)}、观望 ${String(counts.HOLD)}，评分 0–1`}

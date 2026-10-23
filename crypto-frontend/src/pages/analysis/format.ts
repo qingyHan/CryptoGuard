@@ -46,3 +46,6 @@ const TIME = new Intl.DateTimeFormat('zh-CN', {
 })
 
 export const timeText = (at: number | undefined): string => (at === undefined ? '时间未知' : TIME.format(at))
+
+/** Readings older than this are said to be stale: the panels around them are live. */
+export const STALE_AFTER_MS = 2 * 3_600_000
