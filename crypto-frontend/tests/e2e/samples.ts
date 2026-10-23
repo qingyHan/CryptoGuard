@@ -188,3 +188,20 @@ export async function serveStrategies(target: Pick<Page, 'route'>): Promise<{ wr
   })
   return calls
 }
+
+/**
+ * Answers the backtest page: the captured catalogue, a run answered with the captured id and result,
+ * and the captured recent runs; records each run's body.
+ */
+export async function serveBacktest(target: Pick<Page, 'route'>): Promise<{ runs: unknown[] }> {
+  const calls = { runs: [] as unknown[] }
+  await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
+  await target.route('**/api/backtests/strategies', (route) => fulfillWith(route, 'backtests/strategies.ok'))
+  await target.route('**/api/backtests/runs', async (route) => {
+    calls.runs.push(route.request().postDataJSON())
+    await fulfillWith(route, 'backtests/created')
+  })
+  await target.route('**/api/backtests/runs/*', (route) => fulfillWith(route, 'backtests/result.ok'))
+  await target.route('**/api/analysis/backtest/runs/recent?*', (route) => fulfillWith(route, 'backtests/recent.ok'))
+  return calls
+}

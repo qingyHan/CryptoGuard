@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tan
 import { useState } from 'react'
 
 import { strategyMutations, strategyQueries, type Strategy } from '@/domains/strategy'
-import { isAccessDenied, refusalText } from '@/shared/lib/errors'
+import { refusalText, useRefusal } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 
 /** `map` without the entry of `id`. */
@@ -34,14 +34,10 @@ export function useStrategies(platform: Platform): Strategies {
   const client = useQueryClient()
   const read = useQuery(strategyQueries.list(platform))
   const toggleMutation = useMutation(strategyMutations.toggle(platform))
-  const [deniedAt, setDeniedAt] = useState<number | undefined>(undefined)
   const [pending, setPending] = useState<ReadonlyMap<number, boolean>>(new Map())
   const [failures, setFailures] = useState<ReadonlyMap<number, string>>(new Map())
 
-  const refusedNow = read.isError && isAccessDenied(read.error)
-  if (refusedNow && deniedAt !== read.errorUpdatedAt) setDeniedAt(read.errorUpdatedAt)
-  if (!refusedNow && deniedAt !== undefined && read.dataUpdatedAt > deniedAt) setDeniedAt(undefined)
-  const denied = refusedNow || (deniedAt !== undefined && read.dataUpdatedAt <= deniedAt)
+  const denied = useRefusal(read)
 
   // Each switch awaits its own request: several rows may be switched at once, and a mutation's
   // per-call callbacks would only run for the latest of them.

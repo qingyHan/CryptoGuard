@@ -5,6 +5,7 @@
 import type { Icon } from '@phosphor-icons/react'
 import { ArrowsLeftRightIcon } from '@phosphor-icons/react/dist/csr/ArrowsLeftRight'
 import { BellIcon } from '@phosphor-icons/react/dist/csr/Bell'
+import { ClockCounterClockwiseIcon } from '@phosphor-icons/react/dist/csr/ClockCounterClockwise'
 import { BrainIcon } from '@phosphor-icons/react/dist/csr/Brain'
 import { ChartLineUpIcon } from '@phosphor-icons/react/dist/csr/ChartLineUp'
 import { CubeIcon } from '@phosphor-icons/react/dist/csr/Cube'
@@ -98,6 +99,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     label: '策略配置',
     keywords: ['strategies', 'celue', '策略', '监控规则', '阈值', 'rule'],
     icon: SlidersHorizontalIcon,
+    group: 'verify',
+  },
+  {
+    to: '/backtest',
+    label: '策略回测',
+    keywords: ['backtest', 'huice', '回测', '历史', 'MACD', 'RSI', '布林', 'KDJ'],
+    icon: ClockCounterClockwiseIcon,
     group: 'verify',
   },
   {

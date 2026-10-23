@@ -12,7 +12,7 @@ import {
   type Opportunity,
 } from '@/domains/arbitrage'
 import { sessionQueries } from '@/domains/session'
-import { isAccessDenied } from '@/shared/lib/errors'
+import { useRefusal } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 import { topics, useRealtimeHub, useRealtimeStatus, useRealtimeTopic } from '@/shared/lib/realtime'
 
@@ -46,13 +46,11 @@ export function useArbitrage(platform: Platform, query: ArbitrageQuery): Arbitra
   const hub = useRealtimeHub()
   const live = useRealtimeStatus(hub).status === 'live'
   const profile = useQuery(sessionQueries.me(platform)).data
-  const [deniedAt, setDeniedAt] = useState<number | undefined>(undefined)
-  const read = useQuery(arbitrageQueries.opportunities(platform, query, live, deniedAt !== undefined))
-
-  const refusedNow = read.isError && isAccessDenied(read.error)
-  if (refusedNow && deniedAt !== read.errorUpdatedAt) setDeniedAt(read.errorUpdatedAt)
-  if (!refusedNow && deniedAt !== undefined && read.dataUpdatedAt > deniedAt) setDeniedAt(undefined)
-  const denied = refusedNow || (deniedAt !== undefined && read.dataUpdatedAt <= deniedAt)
+  // Not polled while refused: the refusal of the previous render decides this render's timer.
+  const [paused, setPaused] = useState(false)
+  const read = useQuery(arbitrageQueries.opportunities(platform, query, live, paused))
+  const denied = useRefusal(read)
+  if (denied !== paused) setPaused(denied)
 
   const key = JSON.stringify(query)
   const [pushed, setPushed] = useState<Pushed>({ key, items: [], lastAt: undefined })

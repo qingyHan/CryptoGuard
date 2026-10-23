@@ -570,7 +570,7 @@
 > 2026-10-23 为 B4 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
 
 - **D-B7-01** 创建 = `POST /backtests/runs` 且 body 原样即传入参数（`api/backtest.test.js`）。
-- **D-B7-02** 详情/交易/权益均为 GET `/backtests/runs/{id}[/trades|/equity]`（同上）。
+- **D-B7-02** 详情/交易/权益均为 GET `/backtests/runs/{id}[/trades|/equity]`（同上）。 有意变更 → 09 M66：运行详情已含成交与权益曲线，页面只读 `GET /backtests/runs/{id}`，不再单独请求 `/trades`、`/equity`。
 - **D-B7-03** 从回测建模拟盘 = `POST …/paper-trading-account` 且**无 data**（同上）。
 - **D-B7-04** `runMACDBacktest/runRSIBacktest` 注入 `strategyType` 但**不得改动调用方入参对象**（同上）。
 - **D-B7-05** `runBacktest` = 创建后用返回 runId 拉详情（同上）。
@@ -583,17 +583,17 @@
 - **D-B7-12** 创建失败后不发详情请求（只发 1 次）（同上）。
 - **D-B7-13** 200 时数据原样保留（同上）。
 - **D-B7-14** 结果面板的“初始资金”绑定**提交时**的值（提交后改表单不影响，创建参数 `initialCash:10000`）（`BacktestWorkspace.test.js`）。
-- **D-B7-15** 校验在卸载后完成则不提交（同上）。
+- **D-B7-15** 校验在卸载后完成则不提交（同上）。 有意变更 → 09 M66：参数校验是同步的，点「开始回测」时立即完成，不存在校验期间离开页面的窗口；有问题时不发送任何请求。
 - **D-B7-16** 创建模拟盘的 resolve/reject 在卸载后均不跳转/不提示/不 devError（同上）。
 - **D-B7-17** 创建模拟盘进行中重复调用只发一次、只跳转一次（同上）。
-- **D-B7-18** 策略目录卸载后 resolve/reject 不改状态（同上）。
+- **D-B7-18** 策略目录卸载后 resolve/reject 不改状态（同上）。 有意变更 → 09 M66：目录读取进入查询缓存而不是页面状态：离开页面后到达的目录在下次进入时直接使用。
 - **D-B7-19** 策略目录并发时**后发请求结果为准**（旧的晚到被丢弃）（同上）。
 - **D-B7-20** 目录失败保留内置列表（含“MACD 策略”）+ 告警条（`role=status`、文案含“当前使用内置策略清单”/“策略目录暂不可用”）+ `devWarn('加载策略列表失败，使用默认列表:', error)`（同上）。
 - **D-B7-21** `PageShell` 初始 `data-state=empty`、`aria-busy=false`（同上）。
 - **D-B7-22** 合法 runId 才调创建模拟盘，跳转 `{name:'PaperTrading', query:{accountId}}`（同上）。
 - **D-B7-23** 非法 runId 触发 warning 且不请求（同上）。
-- **D-B7-24** 运行失败 `devError('回测错误:', error)` + toast“回测请求失败: <message>”（同上）。
-- **D-B7-25** 并发运行以**最后一次**为准（currentRunId、结果、loading 均属最新）（同上）。
+- **D-B7-24** 运行失败 `devError('回测错误:', error)` + toast“回测请求失败: <message>”（同上）。 有意变更 → 09 M66：失败原因写在表单下方（后端原因原样保留，数据不足时写明需要多少根 K 线），不弹全局提示。
+- **D-B7-25** 并发运行以**最后一次**为准（currentRunId、结果、loading 均属最新）（同上）。 有意变更 → 09 M66：运行期间「开始回测」不可再点，不存在并发运行；运行中显示已用时间。
 - **D-B7-26** 创建响应为 `{data:{}}`（无 runId）→ `backtestError=true`、状态 `error`、`retryable=true`（同上）。
 - **D-B7-27** 卸载后不再请求详情（同上）。
 - **D-B7-28** 权益 tooltip 在初始资金 0 时含“不可计算”，10000 且权益 11000 时含“10.00%”，均不含 NaN/Infinity（`BacktestSectionComponents.test.js`）。
@@ -604,15 +604,15 @@
 - **D-B7-33** 历史：401/403（`status` 或 `response.status`）→ permission-denied、数据为 null、不可重试、清空已选、不渲染表格、禁止再选（同上）。
 - **D-B7-34** 历史：权限不足后非权限错误仍保持 permission-denied，成功刷新才恢复且已选仍为空（同上）。
 - **D-B7-35** 历史：已选与最新行对账（缺失项被剔除，失败时清空并隐藏对比面板）（同上）。
-- **D-B7-36** 历史：同一行再次点击取消选中（同上）。
-- **D-B7-37** 历史：失败 → 清空 `runs`、`data-state=error`、`devError('获取回测历史失败:', error)`（同上）。
+- **D-B7-36** 历史：同一行再次点击取消选中（同上）。 有意变更 → 09 M66：点历史行的「打开」在结果区显示该运行并写入地址；对比由每行的复选框选择（2–4 条）。
+- **D-B7-37** 历史：失败 → 清空 `runs`、`data-state=error`、`devError('获取回测历史失败:', error)`（同上）。 有意变更 → 09 M66：刷新失败时保留已读到的历史并写明，暂停对比；没有任何读取成功时显示可重试的失败。
 - **D-B7-38** 历史：畸形响应（`{data:{records:[]}}`）→ `loadError=true`、error 状态、错误文案“回测历史响应格式无效”（同上）。
 - **D-B7-39** 历史：并发刷新以最新为准（同上）。
 - **D-B7-40** 历史：卸载后晚到完成不写状态（同上）。
 - **D-B7-41** 历史：未知度量不得显示为 0 或有利差异（见 3.5）；`formatDiff({}, '3', 1)='+2.00'`（同上）。
 - **D-B7-42** 页面标题 heading“策略回测”与“回测参数配置”可见（`tests/e2e/backtest-run.spec.js`）。
 - **D-B7-43** 策略下拉（combobox 名“回测策略”）可用 Enter 展开并看到选项 MACD（同上）。
-- **D-B7-44** 点击运行按钮 → 发出 `POST /api/backtests/runs` → 出现“回测结果统计”，且“总收益率=3.00%”“夏普比率=1.80”“交易次数=3”（同上）。
+- **D-B7-44** 点击运行按钮 → 发出 `POST /api/backtests/runs` → 出现“回测结果统计”，且“总收益率=3.00%”“夏普比率=1.80”“交易次数=3”（同上）。 有意变更 → 09 M66：指标卡「交易次数」改称「平仓回合」，并写明成交条数，两个口径并列。
 - **D-B7-45** 出现“在模拟盘中继续观察”，点击后 `POST …/paper-trading-account` **无 body**，URL 变为 `/paper-trading?accountId=…`，模拟盘页显示“来源回测 {runId 前 12 位}”“数据版本 canonical-v1”和免责声明“仅模拟；历史回测不代表未来表现；不会发送真实交易指令。”（同上）。
 - **D-B7-46** “收益曲线”卡内有 canvas（同上）。
 - **D-B7-47** 每个用例结束后（仍在 /backtest 时）历史卡 `data-state=empty`，且全程无 pageerror / console error（同上）。

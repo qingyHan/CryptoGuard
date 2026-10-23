@@ -16,6 +16,7 @@ import { Route as WorkspaceIndexRouteImport } from './../routes/_workspace/index
 import { Route as WorkspaceAlertsRouteImport } from './../routes/_workspace/alerts'
 import { Route as WorkspaceAnalysisRouteImport } from './../routes/_workspace/analysis'
 import { Route as WorkspaceArbitrageRouteImport } from './../routes/_workspace/arbitrage'
+import { Route as WorkspaceBacktestRouteImport } from './../routes/_workspace/backtest'
 import { Route as WorkspaceCopilotRouteImport } from './../routes/_workspace/copilot'
 import { Route as WorkspaceDashboardRouteImport } from './../routes/_workspace/dashboard'
 import { Route as WorkspaceDesignRouteImport } from './../routes/_workspace/design'
@@ -56,6 +57,11 @@ const WorkspaceAnalysisRoute = WorkspaceAnalysisRouteImport.update({
 const WorkspaceArbitrageRoute = WorkspaceArbitrageRouteImport.update({
   id: '/arbitrage',
   path: '/arbitrage',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
+const WorkspaceBacktestRoute = WorkspaceBacktestRouteImport.update({
+  id: '/backtest',
+  path: '/backtest',
   getParentRoute: () => WorkspaceRoute,
 } as any)
 const WorkspaceCopilotRoute = WorkspaceCopilotRouteImport.update({
@@ -101,6 +107,7 @@ export interface FileRoutesByFullPath {
   '/alerts': typeof WorkspaceAlertsRoute
   '/analysis': typeof WorkspaceAnalysisRoute
   '/arbitrage': typeof WorkspaceArbitrageRoute
+  '/backtest': typeof WorkspaceBacktestRoute
   '/copilot': typeof WorkspaceCopilotRoute
   '/dashboard': typeof WorkspaceDashboardRoute
   '/design': typeof WorkspaceDesignRoute
@@ -115,6 +122,7 @@ export interface FileRoutesByTo {
   '/alerts': typeof WorkspaceAlertsRoute
   '/analysis': typeof WorkspaceAnalysisRoute
   '/arbitrage': typeof WorkspaceArbitrageRoute
+  '/backtest': typeof WorkspaceBacktestRoute
   '/copilot': typeof WorkspaceCopilotRoute
   '/dashboard': typeof WorkspaceDashboardRoute
   '/design': typeof WorkspaceDesignRoute
@@ -132,6 +140,7 @@ export interface FileRoutesById {
   '/_workspace/alerts': typeof WorkspaceAlertsRoute
   '/_workspace/analysis': typeof WorkspaceAnalysisRoute
   '/_workspace/arbitrage': typeof WorkspaceArbitrageRoute
+  '/_workspace/backtest': typeof WorkspaceBacktestRoute
   '/_workspace/copilot': typeof WorkspaceCopilotRoute
   '/_workspace/dashboard': typeof WorkspaceDashboardRoute
   '/_workspace/design': typeof WorkspaceDesignRoute
@@ -150,6 +159,7 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/analysis'
     | '/arbitrage'
+    | '/backtest'
     | '/copilot'
     | '/dashboard'
     | '/design'
@@ -164,6 +174,7 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/analysis'
     | '/arbitrage'
+    | '/backtest'
     | '/copilot'
     | '/dashboard'
     | '/design'
@@ -180,6 +191,7 @@ export interface FileRouteTypes {
     | '/_workspace/alerts'
     | '/_workspace/analysis'
     | '/_workspace/arbitrage'
+    | '/_workspace/backtest'
     | '/_workspace/copilot'
     | '/_workspace/dashboard'
     | '/_workspace/design'
@@ -247,6 +259,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceArbitrageRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/backtest': {
+      id: '/_workspace/backtest'
+      path: '/backtest'
+      fullPath: '/backtest'
+      preLoaderRoute: typeof WorkspaceBacktestRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
     '/_workspace/copilot': {
       id: '/_workspace/copilot'
       path: '/copilot'
@@ -303,6 +322,7 @@ interface WorkspaceRouteChildren {
   WorkspaceAlertsRoute: typeof WorkspaceAlertsRoute
   WorkspaceAnalysisRoute: typeof WorkspaceAnalysisRoute
   WorkspaceArbitrageRoute: typeof WorkspaceArbitrageRoute
+  WorkspaceBacktestRoute: typeof WorkspaceBacktestRoute
   WorkspaceCopilotRoute: typeof WorkspaceCopilotRoute
   WorkspaceDashboardRoute: typeof WorkspaceDashboardRoute
   WorkspaceDesignRoute: typeof WorkspaceDesignRoute
@@ -317,6 +337,7 @@ const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceAlertsRoute: WorkspaceAlertsRoute,
   WorkspaceAnalysisRoute: WorkspaceAnalysisRoute,
   WorkspaceArbitrageRoute: WorkspaceArbitrageRoute,
+  WorkspaceBacktestRoute: WorkspaceBacktestRoute,
   WorkspaceCopilotRoute: WorkspaceCopilotRoute,
   WorkspaceDashboardRoute: WorkspaceDashboardRoute,
   WorkspaceDesignRoute: WorkspaceDesignRoute,
