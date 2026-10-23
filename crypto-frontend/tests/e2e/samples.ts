@@ -165,3 +165,26 @@ export async function serveArbitrage(
   })
   return calls
 }
+
+/**
+ * Answers the strategies page: the captured list, a passing check, and the captured answers of a
+ * create, a switch and a delete; records each write's method, path and query.
+ */
+export async function serveStrategies(target: Pick<Page, 'route'>): Promise<{ writes: string[] }> {
+  const calls = { writes: [] as string[] }
+  await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
+  await target.route(/\/api\/strategies(\/.*)?(\?.*)?$/, async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === 'GET') {
+      await fulfillWith(route, 'strategies/list.ok')
+      return
+    }
+    calls.writes.push(`${request.method()} ${url.pathname}${url.search}`)
+    if (url.pathname.endsWith('/validate')) await fulfillWith(route, 'strategies/validate.ok')
+    else if (url.pathname.endsWith('/toggle')) await fulfillWith(route, 'strategies/toggled')
+    else if (request.method() === 'DELETE') await fulfillWith(route, 'strategies/deleted')
+    else await fulfillWith(route, 'strategies/created')
+  })
+  return calls
+}

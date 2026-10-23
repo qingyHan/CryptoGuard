@@ -1,0 +1,69 @@
+import { AxeBuilder } from '@axe-core/playwright'
+import { expect, type Page } from '@playwright/test'
+
+import { test } from './fixtures'
+import { fulfillWith, serveStrategies, serveWorkspaceShell } from './samples'
+
+const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+
+async function serveStrategiesPage(page: Page) {
+  await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+  await serveWorkspaceShell(page)
+  return serveStrategies(page)
+}
+
+test.describe('strategies', () => {
+  test('creates a strategy after the backend checks it, switches one and deletes one', async ({ page }) => {
+    const { writes } = await serveStrategiesPage(page)
+    await page.goto('/strategies')
+    const table = page.getByRole('table', { name: '策略列表' })
+    await expect(table.getByRole('row')).toHaveCount(5)
+
+    await page.getByRole('button', { name: '新建策略' }).click()
+    const drawer = page.getByRole('dialog', { name: '新建策略' })
+    await drawer.getByRole('textbox', { name: /策略名称/ }).fill('BTC 暴涨（E2E）')
+    await drawer.getByRole('checkbox', { name: 'BTC-USDT' }).check()
+    await drawer.getByRole('button', { name: '创建' }).click()
+    await expect(page.getByText('策略「B4 采样」已创建')).toBeVisible()
+
+    await table.getByRole('switch', { name: '启用 ETH 价格暴跌预警' }).click()
+    await expect.poll(() => writes).toContain('PUT /api/strategies/2/toggle?enabled=false')
+
+    await table.getByRole('button', { name: '删除 SOL 巨鲸交易监控' }).click()
+    await page.getByRole('alertdialog', { name: '删除策略' }).getByRole('button', { name: '删除' }).click()
+    await expect(page.getByText('策略「SOL 巨鲸交易监控」已删除')).toBeVisible()
+    expect(writes).toEqual([
+      'POST /api/strategies/validate',
+      'POST /api/strategies',
+      'PUT /api/strategies/2/toggle?enabled=false',
+      'DELETE /api/strategies/4',
+    ])
+  })
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`meets WCAG 2.1 AA with the list and with the editor open in the ${theme} theme`, async ({ page }) => {
+      await serveStrategiesPage(page)
+      await page.goto('/strategies')
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await expect(page.getByRole('table', { name: '策略列表' }).getByRole('row')).toHaveCount(5)
+      expect((await axe(page)).violations).toEqual([])
+
+      await page.getByRole('button', { name: '编辑 BNB 交易量异常检测' }).click()
+      const drawer = page.getByRole('dialog', { name: '编辑策略：BNB 交易量异常检测' })
+      await drawer.getByRole('button', { name: '保存' }).waitFor()
+      await drawer.getByRole('textbox', { name: /倍数/ }).fill('20')
+      await drawer.getByRole('button', { name: '保存' }).click()
+      await expect(drawer.getByText('倍数须在 1–10 倍之间')).toBeVisible()
+      expect((await axe(page)).violations).toEqual([])
+    })
+  }
+
+  test('fits a phone without scrolling sideways, as cards', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await serveStrategiesPage(page)
+    await page.goto('/strategies')
+    await expect(page.getByRole('list', { name: '策略列表' }).locator(':scope > li')).toHaveCount(4)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+    expect((await axe(page)).violations).toEqual([])
+  })
+})

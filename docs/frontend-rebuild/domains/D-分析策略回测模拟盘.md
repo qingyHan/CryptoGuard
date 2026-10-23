@@ -374,13 +374,13 @@
 - **D-S7-04** 过期的成功读响应不得恢复受限数据（`StrategiesWorkspace.test.js`:159-176）。
 - **D-S7-05** 卸载后：确认框晚于页面卸载不得删除（`StrategiesWorkspace.test.js`:180-195）。
 - **D-S7-06** 卸载后：晚到的删除失败不得提示（`StrategiesWorkspace.test.js`:198-215）。
-- **D-S7-07** 卸载后：晚到的列表响应不得写入（`StrategiesWorkspace.test.js`:367-381）。
+- **D-S7-07** 卸载后：晚到的列表响应不得写入（`StrategiesWorkspace.test.js`:367-381）。 有意变更 → 09 M65：读取结果进入查询缓存而不是页面状态：离开页面后到达的读取不写入已卸载的页面，下次进入时直接显示。
 - **D-S7-08** 畸形响应（参数 JSON 非法）作为**可重试加载错误**呈现，列表清空、`loadError` 为“策略参数响应格式无效”（`StrategiesWorkspace.test.js`:231-236）。
 - **D-S7-09** API 边界已规范化：`parameters` 缺失→`{}`（`StrategiesWorkspace.test.js`:239-258）。
 - **D-S7-10** API 边界已规范化：`enabled`→布尔（同上）。
 - **D-S7-11** `PageShell` 暴露 `data-state` 与 `aria-busy`（`StrategiesWorkspace.test.js`:261-268）。
 - **D-S7-12** 空列表只走 devLog，不展示默认策略（`StrategiesWorkspace.test.js`:271-281）。
-- **D-S7-13** 加载失败：清空列表、`devError('加载策略列表失败:', error)`、用户 warning“加载策略列表失败，请检查网络连接”（`StrategiesWorkspace.test.js`:284-297）。
+- **D-S7-13** 加载失败：清空列表、`devError('加载策略列表失败:', error)`、用户 warning“加载策略列表失败，请检查网络连接”（`StrategiesWorkspace.test.js`:284-297）。 有意变更 → 09 M65：刷新失败时保留已读到的策略并写明「最近一次刷新失败」，不清空列表、不弹全局提示；没有任何读取成功时显示可重试的失败。
 - **D-S7-14** 过期响应不得覆盖最新结果（`StrategiesWorkspace.test.js`:300-346）。
 - **D-S7-15** `loading` 归最新请求所有（同上）。
 - **D-S7-16** 启停失败：以 `(id, 目标布尔)` 调用 API（`StrategiesWorkspace.test.js`:350-364）。

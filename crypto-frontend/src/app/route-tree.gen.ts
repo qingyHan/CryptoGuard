@@ -22,6 +22,7 @@ import { Route as WorkspaceDesignRouteImport } from './../routes/_workspace/desi
 import { Route as WorkspaceMarketRouteImport } from './../routes/_workspace/market'
 import { Route as WorkspaceModelsRouteImport } from './../routes/_workspace/models'
 import { Route as WorkspaceSettingsRouteImport } from './../routes/_workspace/settings'
+import { Route as WorkspaceStrategiesRouteImport } from './../routes/_workspace/strategies'
 
 const WorkspaceRoute = WorkspaceRouteImport.update({
   id: '/_workspace',
@@ -87,6 +88,11 @@ const WorkspaceSettingsRoute = WorkspaceSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => WorkspaceRoute,
 } as any)
+const WorkspaceStrategiesRoute = WorkspaceStrategiesRouteImport.update({
+  id: '/strategies',
+  path: '/strategies',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof WorkspaceIndexRoute
@@ -101,6 +107,7 @@ export interface FileRoutesByFullPath {
   '/market': typeof WorkspaceMarketRoute
   '/models': typeof WorkspaceModelsRoute
   '/settings': typeof WorkspaceSettingsRoute
+  '/strategies': typeof WorkspaceStrategiesRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
@@ -114,6 +121,7 @@ export interface FileRoutesByTo {
   '/market': typeof WorkspaceMarketRoute
   '/models': typeof WorkspaceModelsRoute
   '/settings': typeof WorkspaceSettingsRoute
+  '/strategies': typeof WorkspaceStrategiesRoute
   '/': typeof WorkspaceIndexRoute
 }
 export interface FileRoutesById {
@@ -130,6 +138,7 @@ export interface FileRoutesById {
   '/_workspace/market': typeof WorkspaceMarketRoute
   '/_workspace/models': typeof WorkspaceModelsRoute
   '/_workspace/settings': typeof WorkspaceSettingsRoute
+  '/_workspace/strategies': typeof WorkspaceStrategiesRoute
   '/_workspace/': typeof WorkspaceIndexRoute
 }
 export interface FileRouteTypes {
@@ -147,6 +156,7 @@ export interface FileRouteTypes {
     | '/market'
     | '/models'
     | '/settings'
+    | '/strategies'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
@@ -160,6 +170,7 @@ export interface FileRouteTypes {
     | '/market'
     | '/models'
     | '/settings'
+    | '/strategies'
     | '/'
   id:
     | '__root__'
@@ -175,6 +186,7 @@ export interface FileRouteTypes {
     | '/_workspace/market'
     | '/_workspace/models'
     | '/_workspace/settings'
+    | '/_workspace/strategies'
     | '/_workspace/'
   fileRoutesById: FileRoutesById
 }
@@ -277,6 +289,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceSettingsRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/strategies': {
+      id: '/_workspace/strategies'
+      path: '/strategies'
+      fullPath: '/strategies'
+      preLoaderRoute: typeof WorkspaceStrategiesRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
   }
 }
 
@@ -290,6 +309,7 @@ interface WorkspaceRouteChildren {
   WorkspaceMarketRoute: typeof WorkspaceMarketRoute
   WorkspaceModelsRoute: typeof WorkspaceModelsRoute
   WorkspaceSettingsRoute: typeof WorkspaceSettingsRoute
+  WorkspaceStrategiesRoute: typeof WorkspaceStrategiesRoute
   WorkspaceIndexRoute: typeof WorkspaceIndexRoute
 }
 
@@ -303,6 +323,7 @@ const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceMarketRoute: WorkspaceMarketRoute,
   WorkspaceModelsRoute: WorkspaceModelsRoute,
   WorkspaceSettingsRoute: WorkspaceSettingsRoute,
+  WorkspaceStrategiesRoute: WorkspaceStrategiesRoute,
   WorkspaceIndexRoute: WorkspaceIndexRoute,
 }
 

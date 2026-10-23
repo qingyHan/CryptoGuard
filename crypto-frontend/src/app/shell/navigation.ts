@@ -10,6 +10,7 @@ import { ChartLineUpIcon } from '@phosphor-icons/react/dist/csr/ChartLineUp'
 import { CubeIcon } from '@phosphor-icons/react/dist/csr/Cube'
 import { GaugeIcon } from '@phosphor-icons/react/dist/csr/Gauge'
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
+import { SlidersHorizontalIcon } from '@phosphor-icons/react/dist/csr/SlidersHorizontal'
 import { SparkleIcon } from '@phosphor-icons/react/dist/csr/Sparkle'
 import { SwatchesIcon } from '@phosphor-icons/react/dist/csr/Swatches'
 import type { LinkProps } from '@tanstack/react-router'
@@ -91,6 +92,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     keywords: ['models', 'moxing', '模型', '治理', 'champion', 'registry', '晋升', '回滚'],
     icon: CubeIcon,
     group: 'investigate',
+  },
+  {
+    to: '/strategies',
+    label: '策略配置',
+    keywords: ['strategies', 'celue', '策略', '监控规则', '阈值', 'rule'],
+    icon: SlidersHorizontalIcon,
+    group: 'verify',
   },
   {
     to: '/settings',

@@ -1,0 +1,110 @@
+/**
+ * A monitoring strategy (StrategyController): a type, the pairs it watches, its parameters and whether
+ * it is on. The backend syncs strategies to the Flink engine; how often one fired is counted there.
+ */
+import { normalizeSymbol } from '@/domains/market/model'
+import type { ApiError } from '@/shared/lib/errors'
+import { countIn, isRecord, momentIn, numberIn, textIn, type Fields } from '@/shared/lib/fields'
+
+export interface Strategy {
+  id: number
+  name: string
+  type: string
+  /** Every collected pair (`*`), or the pairs listed. */
+  symbols: 'all' | readonly string[]
+  parameters: Readonly<Record<string, unknown>>
+  enabled: boolean
+  triggerCount: number | undefined
+  lastTriggerAt: number | undefined
+  description: string | undefined
+}
+
+/** Parameters that are neither an object nor JSON text of one: the whole list is unreadable. */
+export class MalformedParameters extends TypeError {
+  constructor() {
+    super('策略参数响应格式无效')
+    this.name = 'MalformedParameters'
+  }
+}
+
+/** `parameters`: an object, or JSON text of one; null or absent is none. Anything else breaks the response. */
+function parametersOf(value: unknown): Readonly<Record<string, unknown>> {
+  if (value === null || value === undefined) return {}
+  if (isRecord(value)) return value
+  if (typeof value === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(value)
+      if (isRecord(parsed)) return parsed
+    } catch {
+      // Falls through to the refusal below: text that is not a JSON object.
+    }
+  }
+  throw new MalformedParameters()
+}
+
+/** `*` is every pair; otherwise the comma-separated pairs, normalized, each once. */
+export function symbolsOf(text: string | undefined): Strategy['symbols'] {
+  if (text === undefined || text.trim() === '*') return 'all'
+  const pairs = text.split(',').flatMap((part) => {
+    const symbol = normalizeSymbol(part)
+    return symbol === undefined ? [] : [symbol]
+  })
+  return pairs.length === 0 ? 'all' : [...new Set(pairs)]
+}
+
+/** Only true, 1 and '1' are on (the baseline's rule). */
+const enabledOf = (value: unknown): boolean => value === true || value === 1 || value === '1'
+
+/** One strategy as the backend writes it (`StrategyConfigView`); a row without an id is not one. */
+function strategyFrom(fields: Fields): Strategy | undefined {
+  const id = numberIn(fields, 'id')
+  if (id === undefined || !Number.isSafeInteger(id)) return undefined
+  return {
+    id,
+    name: textIn(fields, 'strategyName') ?? `策略 ${String(id)}`,
+    type: textIn(fields, 'strategyType') ?? '未知类型',
+    symbols: symbolsOf(textIn(fields, 'symbols')),
+    parameters: parametersOf(fields['parameters']),
+    enabled: enabledOf(fields['enabled']),
+    triggerCount: countIn(fields, 'triggerCount'),
+    lastTriggerAt: momentIn(fields, 'lastTriggerTime'),
+    description: textIn(fields, 'description'),
+  }
+}
+
+/** `GET /strategies`: a list, or a page of one (`records`) when paging is asked for. */
+export function strategiesFrom(data: unknown): Strategy[] {
+  const rows = Array.isArray(data)
+    ? data
+    : isRecord(data) && Array.isArray(data['records'])
+      ? data['records']
+      : undefined
+  if (rows === undefined) throw new TypeError('The strategy list is not a list.')
+  return rows.flatMap((row: unknown) => (isRecord(row) ? (strategyFrom(row) ?? []) : []))
+}
+
+/** One strategy, answering a create or an update. */
+export function savedStrategyOf(data: unknown): Strategy {
+  const strategy = isRecord(data) ? strategyFrom(data) : undefined
+  if (strategy === undefined) throw new TypeError('The saved strategy has no id.')
+  return strategy
+}
+
+/** How many strategies there are, on, and of each type, counted from the list. */
+export function statisticsOf(strategies: readonly Strategy[]): {
+  total: number
+  enabled: number
+  byType: ReadonlyMap<string, number>
+} {
+  const byType = new Map<string, number>()
+  for (const strategy of strategies) byType.set(strategy.type, (byType.get(strategy.type) ?? 0) + 1)
+  return { total: strategies.length, enabled: strategies.filter((each) => each.enabled).length, byType }
+}
+
+/** The backend found the strategy invalid before saving it; it does not say which part. */
+export class StrategyRefused extends Error {
+  constructor(options: { cause: ApiError }) {
+    super('The backend found the strategy invalid.', options)
+    this.name = 'StrategyRefused'
+  }
+}

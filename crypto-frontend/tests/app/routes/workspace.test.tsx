@@ -153,7 +153,7 @@ describe('workspace shell', () => {
       within(groups)
         .getAllByRole('button')
         .map((button) => button.textContent),
-    ).toEqual(['观察（当前所在）', '调查'])
+    ).toEqual(['观察（当前所在）', '调查', '验证'])
     expect(await screen.findByRole('heading', { name: '运行总览', level: 1 })).toBeInTheDocument()
   })
 
