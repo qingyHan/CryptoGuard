@@ -90,19 +90,45 @@
 - 组件内联动：点击“活跃交易对”chip → 设置 symbol 并立即查询；点击“路线”chip → 设置 exchange=低价所并查询；关闭筛选标签 → 清除对应条件并查询。
 
 ### 7. 测试揭示的必须行为
-- 频率分子取所选窗口的 `total_alerts`（非 `alerts_last_24h`），非整数/负数/null/false 一律“—”，0 → `0.0 次/天`；用已应用窗口而非草稿窗口（`views/ArbitrageWorkbench.test.js`）。
-- 实时事件：无有限 spread（undefined/null/''/' '/false/[]/Infinity/1e308）一律丢弃；真实 0 保留（价格 0、null 价保持 null）；`spreadPct` 小数→%（0.005→0.5）；同时给 snake 时 snake 优先；默认 `source_type='independent_job'`，可被事件覆盖（含 `rest_shape` 等未知值）（同上）。
-- 平均净价差排除缺失值（`[0.4, 0, {}]` → 0.2）；全缺失 → null 且无着色；排序中 null 最小；`formatPercent(null)='—'`、`formatPercent(0)='0.00%'`、`formatPrice(false)='—'`、`formatPrice(0)='0.00'`（同上）。
-- 草稿修改不影响刷新请求参数/标签/实时过滤，直到“查询”；快捷操作只改目标字段；`minSpreadPct<=0` 不传该参数；`limit` 固定 120（同上）。
-- 任一筛选字段（symbol/exchange/recentHours/minSpreadPct）变化后，新请求发出即清空旧快照（items/summary/topRoutes/topSymbols），失败后状态为 `error` 且 `updatedAt=null`；同查询失败为 `stale` 且保留 `data`/`updatedAt`，`retryable=true`，stale 期间实时事件不改 `updatedAt`；再次成功且为空 → `empty`、`isStale=false`、`errorCode=null`（同上）。
-- 权限不足（401/403，含 `response.status`）：清空全部数据/汇总/sourceBreakdown，隐藏指标条与表格卡，`retryable=false`，忽略实时事件且 `liveEventAt` 保持 0；期间非权限错误仍保持 denied；一次成功读取后恢复，实时事件重新生效；定时器 tick 在 denied 时不请求（同上）。
-- 较新请求拒绝访问后，旧请求晚到的成功数据不得“复活”（同上）。
-- 卸载后：保留的回调与 `loadData()` 不再发请求或写状态；待决快照到达不写入；监听器全部移除（同上）。
-- 过期刷新（成功或失败）不得结束最新请求的 loading、不得写 loadError（同上）。
-- 加载期间的实时事件被缓冲，REST 返回后重放并按 `symbol:detected_at:route` 去重，实时值（spread 2）覆盖 REST 值（0.5）（同上）。
-- 实时事件的交易所过滤同时支持 snake_case；新查询发起时丢弃缓冲事件（同上）。
-- 页面应渲染文案“24h 唯一机会/平均净价差/套利频率/平均价差/OKX -> Binance/最近实时事件”；`disconnect` 事件使 `wsConnected=false`；不应存在 `RealtimeStatusCard`（同上）。
-- 成本函数全部断言见 §3（`features/arbitrage/arbitrageCost.test.js`）：主链净价差不得二次扣减；独立作业 0.6 毛 → 0.35 净；`netPctOf({})=null`、`netPctOf({net_spread_pct:0})=0`；tooltip 文案；`scaleToPct(0.3,0.0025)=0.3`、`(null,0.0025)=0.25`。
+
+> 2026-10-23 为 B4 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
+
+- **E-A7-01** 频率分子取所选窗口的 `total_alerts`（非 `alerts_last_24h`）（`views/ArbitrageWorkbench.test.js`）。
+- **E-A7-02** 频率：`total_alerts` 为非整数、负数、null、false 时一律“—”（同上）。
+- **E-A7-03** 频率：`total_alerts` 为 0 时显示 `0.0 次/天`（同上）。
+- **E-A7-04** 频率使用已应用的窗口而非草稿窗口（同上）。
+- **E-A7-05** 实时事件：无有限 spread（undefined/null/''/' '/false/[]/Infinity/1e308）一律丢弃（同上）。
+- **E-A7-06** 实时事件：真实 0 保留（价格 0、null 价保持 null）（同上）。
+- **E-A7-07** 实时事件：`spreadPct` 小数→%（0.005→0.5）；同时给 snake 时 snake 优先（同上）。
+- **E-A7-08** 实时事件：默认 `source_type='independent_job'`，可被事件覆盖（含 `rest_shape` 等未知值）（同上）。
+- **E-A7-09** 平均净价差排除缺失值（`[0.4, 0, {}]` → 0.2）；全缺失 → null 且无着色（同上）。
+- **E-A7-10** 排序中 null 最小（同上）。
+- **E-A7-11** `formatPercent(null)='—'`、`formatPercent(0)='0.00%'`、`formatPrice(false)='—'`、`formatPrice(0)='0.00'`（同上）。
+- **E-A7-12** 草稿修改不影响刷新请求参数/标签/实时过滤，直到“查询”（同上）。
+- **E-A7-13** 快捷操作只改目标字段（同上）。
+- **E-A7-14** `minSpreadPct<=0` 不传该参数（同上）。
+- **E-A7-15** `limit` 固定 120（同上）。
+- **E-A7-16** 任一筛选字段（symbol/exchange/recentHours/minSpreadPct）变化后，新请求发出即清空旧快照（items/summary/topRoutes/topSymbols），失败后状态为 `error` 且 `updatedAt=null`（同上）。
+- **E-A7-17** 同查询失败为 `stale` 且保留 `data`/`updatedAt`，`retryable=true`（同上）。
+- **E-A7-18** stale 期间实时事件不改 `updatedAt`（同上）。
+- **E-A7-19** 再次成功且为空 → `empty`、`isStale=false`、`errorCode=null`（同上）。
+- **E-A7-20** 权限不足（401/403，含 `response.status`）：清空全部数据/汇总/sourceBreakdown，隐藏指标条与表格卡，`retryable=false`（同上）。
+- **E-A7-21** 权限不足期间忽略实时事件且 `liveEventAt` 保持 0（同上）。
+- **E-A7-22** 权限不足期间非权限错误仍保持 denied；一次成功读取后恢复，实时事件重新生效（同上）。
+- **E-A7-23** 权限不足时定时器 tick 不请求（同上）。
+- **E-A7-24** 较新请求拒绝访问后，旧请求晚到的成功数据不得“复活”（同上）。
+- **E-A7-25** 卸载后：保留的回调与 `loadData()` 不再发请求或写状态；待决快照到达不写入；监听器全部移除（同上）。
+- **E-A7-26** 过期刷新（成功或失败）不得结束最新请求的 loading、不得写 loadError（同上）。
+- **E-A7-27** 加载期间的实时事件被缓冲，REST 返回后重放并按 `symbol:detected_at:route` 去重，实时值（spread 2）覆盖 REST 值（0.5）（同上）。
+- **E-A7-28** 实时事件的交易所过滤同时支持 snake_case（同上）。
+- **E-A7-29** 新查询发起时丢弃缓冲事件（同上）。
+- **E-A7-30** 页面应渲染文案“24h 唯一机会/平均净价差/套利频率/平均价差/OKX -> Binance/最近实时事件”（同上）。
+- **E-A7-31** `disconnect` 事件使 `wsConnected=false`（同上）。
+- **E-A7-32** 不应存在 `RealtimeStatusCard`（同上）。
+- **E-A7-33** 成本函数：主链净价差不得二次扣减；独立作业 0.6 毛 → 0.35 净（`features/arbitrage/arbitrageCost.test.js`，全部断言见 §3）。
+- **E-A7-34** 成本函数：`netPctOf({})=null`、`netPctOf({net_spread_pct:0})=0`（同上）。
+- **E-A7-35** 成本函数：tooltip 文案（同上）。
+- **E-A7-36** 成本函数：`scaleToPct(0.3,0.0025)=0.3`、`(null,0.0025)=0.25`（同上）。
 
 ### 8. Vue 实现中的缺陷与坏味道
 - **D1（高，已确认）推流从未到达**：`ArbitrageWorkbenchWorkspace.vue` 只调用 `onWebSocketEvent('arbitrage', …)`，**从未调用 `subscribeFeatureTopic('arbitrage')`**（全仓库 `grep subscribeFeatureTopic` 仅出现在 `utils/websocket.js:419` 定义与 `utils/websocket.test.js`）。`utils/websocket.js:257-279` 已把 arbitrage 改为“按 feature 懒订阅”，`subscribeToTopics()` 只订阅 alerts/alert-brief/notifications/system（`:351-413`；`subscribeFeatureTopic` 定义于 `:419-427`）〔审校修正：原行号 238-272 / 293-345 不对应上述代码〕，所以 `/topic/arbitrage`（及租户变体）从未建立 STOMP 订阅，`onArbitrage` 回调永不触发；页面的“实时合并”“最近实时事件”“缓冲重放”逻辑在真实环境中是死代码，只靠 60s REST 轮询更新。单元测试通过 mock `onWebSocketEvent` 直接触发回调，掩盖了此缺陷。新实现必须：进入页面时 acquire 对应 feature 主题（引用计数）、离开 release，并按租户选择 `/topic/tenant/{tenantId}/arbitrage`。

@@ -365,15 +365,26 @@
 - 无 URL query、无快捷键、无本地持久化、无跨页跳转。`SymbolSelector` 的可选交易对由组件自管（`:378` 注释）。
 
 ### 7. 测试揭示的必须行为
-- 权限被拒：不渲染表格、不弹 warning、对话框保持关闭、表单为空；数据态为 `permission-denied` 且 `data=null`（`StrategiesWorkspace.test.js:96-115`）。
-- 读权限被拒后，**挂起的删除确认不得再提交**（`:139-155`）；过期的成功读响应不得恢复受限数据（`:159-176`）。
-- 卸载后：确认框晚于页面卸载不得删除（`:180-195`）；晚到的删除失败不得提示（`:198-215`）；晚到的列表响应不得写入（`:367-381`）。
-- 畸形响应（参数 JSON 非法）作为**可重试加载错误**呈现，列表清空、`loadError` 为“策略参数响应格式无效”（`:231-236`）。
-- API 边界已规范化：`parameters` 缺失→`{}`、`enabled`→布尔（`:239-258`）。
-- `PageShell` 暴露 `data-state` 与 `aria-busy`（`:261-268`）；空列表只走 devLog，不展示默认策略（`:271-281`）。
-- 加载失败：清空列表、`devError('加载策略列表失败:', error)`、用户 warning“加载策略列表失败，请检查网络连接”（`:284-297`）。
-- 过期响应不得覆盖最新结果；`loading` 归最新请求所有（`:300-346`）。
-- 启停失败：以 `(id, 目标布尔)` 调用 API，失败后行状态回滚并提示错误信息（`:350-364`）。
+
+> 2026-10-23 为 B4 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
+
+- **D-S7-01** 权限被拒：不渲染表格、不弹 warning、对话框保持关闭、表单为空（`StrategiesWorkspace.test.js`:96-115）。
+- **D-S7-02** 权限被拒：数据态为 `permission-denied` 且 `data=null`（同上）。
+- **D-S7-03** 读权限被拒后，**挂起的删除确认不得再提交**（`StrategiesWorkspace.test.js`:139-155）。
+- **D-S7-04** 过期的成功读响应不得恢复受限数据（`StrategiesWorkspace.test.js`:159-176）。
+- **D-S7-05** 卸载后：确认框晚于页面卸载不得删除（`StrategiesWorkspace.test.js`:180-195）。
+- **D-S7-06** 卸载后：晚到的删除失败不得提示（`StrategiesWorkspace.test.js`:198-215）。
+- **D-S7-07** 卸载后：晚到的列表响应不得写入（`StrategiesWorkspace.test.js`:367-381）。
+- **D-S7-08** 畸形响应（参数 JSON 非法）作为**可重试加载错误**呈现，列表清空、`loadError` 为“策略参数响应格式无效”（`StrategiesWorkspace.test.js`:231-236）。
+- **D-S7-09** API 边界已规范化：`parameters` 缺失→`{}`（`StrategiesWorkspace.test.js`:239-258）。
+- **D-S7-10** API 边界已规范化：`enabled`→布尔（同上）。
+- **D-S7-11** `PageShell` 暴露 `data-state` 与 `aria-busy`（`StrategiesWorkspace.test.js`:261-268）。
+- **D-S7-12** 空列表只走 devLog，不展示默认策略（`StrategiesWorkspace.test.js`:271-281）。
+- **D-S7-13** 加载失败：清空列表、`devError('加载策略列表失败:', error)`、用户 warning“加载策略列表失败，请检查网络连接”（`StrategiesWorkspace.test.js`:284-297）。
+- **D-S7-14** 过期响应不得覆盖最新结果（`StrategiesWorkspace.test.js`:300-346）。
+- **D-S7-15** `loading` 归最新请求所有（同上）。
+- **D-S7-16** 启停失败：以 `(id, 目标布尔)` 调用 API（`StrategiesWorkspace.test.js`:350-364）。
+- **D-S7-17** 启停失败后行状态回滚并提示错误信息（同上）。
 
 ### 8. Vue 实现中的缺陷与坏味道
 - **S1 前后端类型集不一致**：后端接受 8 种类型，前端只能创建/正确展示 4 种；其余类型的既有记录无法在编辑框中正确编辑（类型下拉无对应项、参数区不显示）。
@@ -555,14 +566,58 @@
 - 主题：图表颜色取 `readChartTokens(resolvedTheme)`；e2e 暗色主题下页面须无 a11y 违规与截图稳定（`execution-workbenches-theme.spec.js:361-365`）。
 
 ### 7. 测试揭示的必须行为
-- `api/backtest.test.js`：创建 = `POST /backtests/runs` 且 body 原样即传入参数；详情/交易/权益均为 GET `/backtests/runs/{id}[/trades|/equity]`；从回测建模拟盘 = `POST …/paper-trading-account` 且**无 data**；`runMACDBacktest/runRSIBacktest` 注入 `strategyType` 但**不得改动调用方入参对象**；`runBacktest` = 创建后用返回 runId 拉详情；创建响应缺 runId 时不再发第二次请求；创建网络失败原样抛出且不拉详情；策略目录请求为 `GET /backtests/strategies`；畸形目录（`null/{}/false/[null]/['']/[{description}]`）一律抛“策略目录响应格式无效”；信封 `code:403` 抛带 `status:403`。
-- `api/backtestResponse.test.js`（经真实 transport）：create/detail/equity/trades 在业务码 401/403/204 下均 reject 且 `status` 等于该码，即使 data 合法；创建失败后不发详情请求（只发 1 次）；200 时数据原样保留。
-- `BacktestWorkspace.test.js`：结果面板的“初始资金”绑定**提交时**的值（提交后改表单不影响，创建参数 `initialCash:10000`）；校验在卸载后完成则不提交；创建模拟盘的 resolve/reject 在卸载后均不跳转/不提示/不 devError；创建模拟盘进行中重复调用只发一次、只跳转一次；策略目录卸载后 resolve/reject 不改状态；目录并发时**后发请求结果为准**（旧的晚到被丢弃）；目录失败保留内置列表（含“MACD 策略”）+ 告警条（`role=status`、文案含“当前使用内置策略清单”/“策略目录暂不可用”）+ `devWarn('加载策略列表失败，使用默认列表:', error)`；`PageShell` 初始 `data-state=empty`、`aria-busy=false`；合法 runId 才调创建模拟盘，跳转 `{name:'PaperTrading', query:{accountId}}`，非法 runId 触发 warning 且不请求；运行失败 `devError('回测错误:', error)` + toast“回测请求失败: <message>”；并发运行以**最后一次**为准（currentRunId、结果、loading 均属最新）；创建响应为 `{data:{}}`（无 runId）→ `backtestError=true`、状态 `error`、`retryable=true`；卸载后不再请求详情。
-- `BacktestSectionComponents.test.js`：权益 tooltip 在初始资金 0 时含“不可计算”，10000 且权益 11000 时含“10.00%”，均不含 NaN/Infinity；配置面板渲染“回测参数配置”“MACD 参数”，点击运行按钮发出一次 `run`；结果面板渲染“回测结果统计”“12.34%”“Run run-1234”，无结果时渲染“配置参数后点击开始回测”。（该文件还断言 `BacktestAttributionPanel` 只向表格传数组——属深度分析域。）
-- `BacktestRunHistoryPanel.test.js`：以 `limit=20` 请求；成功 → `data-state=success`；旧请求的成功/拒绝不得覆盖最新的权限判定；401/403（`status` 或 `response.status`）→ permission-denied、数据为 null、不可重试、清空已选、不渲染表格、禁止再选，随后非权限错误仍保持 permission-denied，成功刷新才恢复且已选仍为空；已选与最新行对账（缺失项被剔除，失败时清空并隐藏对比面板）；同一行再次点击取消选中；失败 → 清空 `runs`、`data-state=error`、`devError('获取回测历史失败:', error)`；畸形响应（`{data:{records:[]}}`）→ `loadError=true`、error 状态、错误文案“回测历史响应格式无效”；并发刷新以最新为准；卸载后晚到完成不写状态；未知度量不得显示为 0 或有利差异（见 3.5）；`formatDiff({}, '3', 1)='+2.00'`。
-- `tests/e2e/backtest-run.spec.js`：①页面标题 heading“策略回测”与“回测参数配置”可见；②策略下拉（combobox 名“回测策略”）可用 Enter 展开并看到选项 MACD；③点击运行按钮 → 发出 `POST /api/backtests/runs` → 出现“回测结果统计”，且“总收益率=3.00%”“夏普比率=1.80”“交易次数=3”；④出现“在模拟盘中继续观察”，点击后 `POST …/paper-trading-account` **无 body**，URL 变为 `/paper-trading?accountId=…`，模拟盘页显示“来源回测 {runId 前 12 位}”“数据版本 canonical-v1”和免责声明“仅模拟；历史回测不代表未来表现；不会发送真实交易指令。”；⑤“收益曲线”卡内有 canvas；⑥每个用例结束后（仍在 /backtest 时）历史卡 `data-state=empty`，且全程无 pageerror / console error。
-- `tests/types/backtest-api.contract.js`：编译期契约，见 3.1（时间为毫秒数字；`initialCash` 非 `initialCapital`；策略参数嵌套；runId 为字符串且创建结果必须含 runId）。
-- `execution-workbenches-theme.spec.js:361-365`：暗色主题下回测页标题与“回测参数配置”可见、无 a11y 违规、截图稳定。
+
+> 2026-10-23 为 B4 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
+
+- **D-B7-01** 创建 = `POST /backtests/runs` 且 body 原样即传入参数（`api/backtest.test.js`）。
+- **D-B7-02** 详情/交易/权益均为 GET `/backtests/runs/{id}[/trades|/equity]`（同上）。
+- **D-B7-03** 从回测建模拟盘 = `POST …/paper-trading-account` 且**无 data**（同上）。
+- **D-B7-04** `runMACDBacktest/runRSIBacktest` 注入 `strategyType` 但**不得改动调用方入参对象**（同上）。
+- **D-B7-05** `runBacktest` = 创建后用返回 runId 拉详情（同上）。
+- **D-B7-06** 创建响应缺 runId 时不再发第二次请求（同上）。
+- **D-B7-07** 创建网络失败原样抛出且不拉详情（同上）。
+- **D-B7-08** 策略目录请求为 `GET /backtests/strategies`（同上）。
+- **D-B7-09** 畸形目录（`null/{}/false/[null]/['']/[{description}]`）一律抛“策略目录响应格式无效”（同上）。
+- **D-B7-10** 信封 `code:403` 抛带 `status:403`（同上）。
+- **D-B7-11** create/detail/equity/trades 在业务码 401/403/204 下均 reject 且 `status` 等于该码，即使 data 合法（`api/backtestResponse.test.js`，经真实 transport）。
+- **D-B7-12** 创建失败后不发详情请求（只发 1 次）（同上）。
+- **D-B7-13** 200 时数据原样保留（同上）。
+- **D-B7-14** 结果面板的“初始资金”绑定**提交时**的值（提交后改表单不影响，创建参数 `initialCash:10000`）（`BacktestWorkspace.test.js`）。
+- **D-B7-15** 校验在卸载后完成则不提交（同上）。
+- **D-B7-16** 创建模拟盘的 resolve/reject 在卸载后均不跳转/不提示/不 devError（同上）。
+- **D-B7-17** 创建模拟盘进行中重复调用只发一次、只跳转一次（同上）。
+- **D-B7-18** 策略目录卸载后 resolve/reject 不改状态（同上）。
+- **D-B7-19** 策略目录并发时**后发请求结果为准**（旧的晚到被丢弃）（同上）。
+- **D-B7-20** 目录失败保留内置列表（含“MACD 策略”）+ 告警条（`role=status`、文案含“当前使用内置策略清单”/“策略目录暂不可用”）+ `devWarn('加载策略列表失败，使用默认列表:', error)`（同上）。
+- **D-B7-21** `PageShell` 初始 `data-state=empty`、`aria-busy=false`（同上）。
+- **D-B7-22** 合法 runId 才调创建模拟盘，跳转 `{name:'PaperTrading', query:{accountId}}`（同上）。
+- **D-B7-23** 非法 runId 触发 warning 且不请求（同上）。
+- **D-B7-24** 运行失败 `devError('回测错误:', error)` + toast“回测请求失败: <message>”（同上）。
+- **D-B7-25** 并发运行以**最后一次**为准（currentRunId、结果、loading 均属最新）（同上）。
+- **D-B7-26** 创建响应为 `{data:{}}`（无 runId）→ `backtestError=true`、状态 `error`、`retryable=true`（同上）。
+- **D-B7-27** 卸载后不再请求详情（同上）。
+- **D-B7-28** 权益 tooltip 在初始资金 0 时含“不可计算”，10000 且权益 11000 时含“10.00%”，均不含 NaN/Infinity（`BacktestSectionComponents.test.js`）。
+- **D-B7-29** 配置面板渲染“回测参数配置”“MACD 参数”，点击运行按钮发出一次 `run`（同上）。
+- **D-B7-30** 结果面板渲染“回测结果统计”“12.34%”“Run run-1234”，无结果时渲染“配置参数后点击开始回测”（同上；该文件另断言 `BacktestAttributionPanel` 只向表格传数组——属深度分析域）。
+- **D-B7-31** 历史以 `limit=20` 请求；成功 → `data-state=success`（`BacktestRunHistoryPanel.test.js`）。
+- **D-B7-32** 历史：旧请求的成功/拒绝不得覆盖最新的权限判定（同上）。
+- **D-B7-33** 历史：401/403（`status` 或 `response.status`）→ permission-denied、数据为 null、不可重试、清空已选、不渲染表格、禁止再选（同上）。
+- **D-B7-34** 历史：权限不足后非权限错误仍保持 permission-denied，成功刷新才恢复且已选仍为空（同上）。
+- **D-B7-35** 历史：已选与最新行对账（缺失项被剔除，失败时清空并隐藏对比面板）（同上）。
+- **D-B7-36** 历史：同一行再次点击取消选中（同上）。
+- **D-B7-37** 历史：失败 → 清空 `runs`、`data-state=error`、`devError('获取回测历史失败:', error)`（同上）。
+- **D-B7-38** 历史：畸形响应（`{data:{records:[]}}`）→ `loadError=true`、error 状态、错误文案“回测历史响应格式无效”（同上）。
+- **D-B7-39** 历史：并发刷新以最新为准（同上）。
+- **D-B7-40** 历史：卸载后晚到完成不写状态（同上）。
+- **D-B7-41** 历史：未知度量不得显示为 0 或有利差异（见 3.5）；`formatDiff({}, '3', 1)='+2.00'`（同上）。
+- **D-B7-42** 页面标题 heading“策略回测”与“回测参数配置”可见（`tests/e2e/backtest-run.spec.js`）。
+- **D-B7-43** 策略下拉（combobox 名“回测策略”）可用 Enter 展开并看到选项 MACD（同上）。
+- **D-B7-44** 点击运行按钮 → 发出 `POST /api/backtests/runs` → 出现“回测结果统计”，且“总收益率=3.00%”“夏普比率=1.80”“交易次数=3”（同上）。
+- **D-B7-45** 出现“在模拟盘中继续观察”，点击后 `POST …/paper-trading-account` **无 body**，URL 变为 `/paper-trading?accountId=…`，模拟盘页显示“来源回测 {runId 前 12 位}”“数据版本 canonical-v1”和免责声明“仅模拟；历史回测不代表未来表现；不会发送真实交易指令。”（同上）。
+- **D-B7-46** “收益曲线”卡内有 canvas（同上）。
+- **D-B7-47** 每个用例结束后（仍在 /backtest 时）历史卡 `data-state=empty`，且全程无 pageerror / console error（同上）。
+- **D-B7-48** 编译期契约见 3.1：时间为毫秒数字；`initialCash` 非 `initialCapital`；策略参数嵌套；runId 为字符串且创建结果必须含 runId（`tests/types/backtest-api.contract.js`）。
+- **D-B7-49** 暗色主题下回测页标题与“回测参数配置”可见、无 a11y 违规、截图稳定（`execution-workbenches-theme.spec.js:361-365`）。
 
 ### 8. Vue 实现中的缺陷与坏味道（不应带入新实现）
 - **B1 历史状态词表错配**：历史行仅 `status==='COMPLETED'` 才显示绿色，而 `listRecentRuns` 返回的是库中持久化状态 `SUCCESS`（`BacktestRunPersistenceService` 持久化 `status("SUCCESS")`；`createRun` 的即时响应才是 `COMPLETED`），因此真实环境里历史行状态永远是灰色 info（e2e 的 mock 历史为空，未暴露）。新实现应统一状态枚举。
@@ -707,20 +762,32 @@
 - 无键盘快捷键。
 
 ### 7. 测试揭示的必须行为
-- `api/paperTrading.test.js`：创建 `POST /paper-trading/accounts`（body 原样）；读取/绩效/成交为 GET `…/accounts/{id}`、`/performance`、`/trades`；手动 Bar → `POST …/bars`、实时 Bar → `POST …/feed/realtime`（body `{interval, signalSource}` 原样），两者是**不同端点**；所有操作都解包后端 `{code:200,data}`；创建/读取/两种喂 Bar 在 `data:null` 时一律抛“模拟盘账户响应格式无效”（绩效与成交仅解包，不做账户校验）。
-- `PaperTradingWorkspace.test.js`：
-  - 旧账户的实时/手动喂 Bar 失败，在用户已重启新账户后不得 toast，也不得覆盖新账户快照。
-  - 手动与实时写操作不重叠（实时未完成时手动被忽略，完成后手动可发 1 次）。
-  - 手动 Bar 的 KPI 记录的是**提交瞬间**的信号（提交后改表单不改变）。
-  - 初始 `data-state=empty`、`aria-busy=false`。
-  - 路由携带 `accountId` 时：调用 `getPaperTradingAccount('paper-source-123')`，`accountId` 与表单（symbol/strategyType/interval/initialCash）被回填，并显示“来源回测 aaaaaaaaaaaa”“数据版本 canonical-v1”和完整免责声明。
-  - 启动：请求体包含 `symbol:'BTC-USDT'`、`strategyType:'MANUAL'`；页面显示账户短码；手动写 Bar 的请求含 `signal` 与 `feedMode:'MANUAL_DEBUG'`；KPI 键集完整且 `decisionTraceId` 匹配 `^paper:<id>:BTC-USDT:1m:\d+:MANUAL:BUY$`，`resultTotalReturnPct=2.5` 等从结果取数；页面展示结果值。
-  - 晚到的路由账户加载不得覆盖手动启动的账户，且 `starting` 最终为 false，表单保持手动值。
-  - 实时模式：页面含“实时喂数状态/实时模式/调试模式/数据新鲜度/信号来源”；实时请求使用**会话启动时的周期**（改表单不影响）；KPI 的 `decisionTraceId` 为 `paper:paper-1234567890:BTC-USDT:1m:1781858580000:MODEL:HOLD`，`dataFreshnessMs=1200`；页面显示 `MODEL`、`REALTIME_KLINE`。
-  - 手动/实时响应无效（`{data:{result:{}}}` / `{data:null}`）：快照对象保持不变（同一引用），不发 KPI。
-  - 卸载后晚到的实时响应不写快照、不发 KPI。
-- `tests/e2e/backtest-run.spec.js`（跨页部分）：回测→模拟盘：URL 为 `/paper-trading?accountId=<id>`，页面显示“来源回测 {前12位}”“数据版本 canonical-v1”及免责声明；创建来源账户请求无 body。
-- `tests/e2e/execution-workbenches-theme.spec.js:367-383`：`/paper-trading` 标题 heading“模拟盘”、首个 `.feed-status-item` 可见且背景 = `--color-bg-elevated`、无 a11y 违规、截图稳定；全程无“响应…无效/格式/契约错误”类 console 输出。
+
+> 2026-10-23 为 B4 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
+
+- **D-P7-01** 创建 `POST /paper-trading/accounts`（body 原样）（`api/paperTrading.test.js`）。
+- **D-P7-02** 读取/绩效/成交为 GET `…/accounts/{id}`、`/performance`、`/trades`（同上）。
+- **D-P7-03** 手动 Bar → `POST …/bars`、实时 Bar → `POST …/feed/realtime`（body `{interval, signalSource}` 原样），两者是**不同端点**（同上）。
+- **D-P7-04** 所有操作都解包后端 `{code:200,data}`（同上）。
+- **D-P7-05** 创建/读取/两种喂 Bar 在 `data:null` 时一律抛“模拟盘账户响应格式无效”（绩效与成交仅解包，不做账户校验）（同上）。
+- **D-P7-06** 旧账户的实时/手动喂 Bar 失败，在用户已重启新账户后不得 toast，也不得覆盖新账户快照（`PaperTradingWorkspace.test.js`）。
+- **D-P7-07** 手动与实时写操作不重叠（实时未完成时手动被忽略，完成后手动可发 1 次）（同上）。
+- **D-P7-08** 手动 Bar 的 KPI 记录的是**提交瞬间**的信号（提交后改表单不改变）（同上）。
+- **D-P7-09** 初始 `data-state=empty`、`aria-busy=false`（同上）。
+- **D-P7-10** 路由携带 `accountId` 时：调用 `getPaperTradingAccount('paper-source-123')`，`accountId` 与表单（symbol/strategyType/interval/initialCash）被回填（同上）。
+- **D-P7-11** 路由携带 `accountId` 时显示“来源回测 aaaaaaaaaaaa”“数据版本 canonical-v1”和完整免责声明（同上）。
+- **D-P7-12** 启动：请求体包含 `symbol:'BTC-USDT'`、`strategyType:'MANUAL'`；页面显示账户短码（同上）。
+- **D-P7-13** 手动写 Bar 的请求含 `signal` 与 `feedMode:'MANUAL_DEBUG'`（同上）。
+- **D-P7-14** 手动 Bar 的 KPI 键集完整且 `decisionTraceId` 匹配 `^paper:<id>:BTC-USDT:1m:\d+:MANUAL:BUY$`，`resultTotalReturnPct=2.5` 等从结果取数；页面展示结果值（同上）。
+- **D-P7-15** 晚到的路由账户加载不得覆盖手动启动的账户，且 `starting` 最终为 false，表单保持手动值（同上）。
+- **D-P7-16** 实时模式：页面含“实时喂数状态/实时模式/调试模式/数据新鲜度/信号来源”（同上）。
+- **D-P7-17** 实时请求使用**会话启动时的周期**（改表单不影响）（同上）。
+- **D-P7-18** 实时 KPI 的 `decisionTraceId` 为 `paper:paper-1234567890:BTC-USDT:1m:1781858580000:MODEL:HOLD`，`dataFreshnessMs=1200`；页面显示 `MODEL`、`REALTIME_KLINE`（同上）。
+- **D-P7-19** 手动/实时响应无效（`{data:{result:{}}}` / `{data:null}`）：快照对象保持不变（同一引用），不发 KPI（同上）。
+- **D-P7-20** 卸载后晚到的实时响应不写快照、不发 KPI（同上）。
+- **D-P7-21** 回测→模拟盘：URL 为 `/paper-trading?accountId=<id>`，页面显示“来源回测 {前12位}”“数据版本 canonical-v1”及免责声明；创建来源账户请求无 body（`tests/e2e/backtest-run.spec.js` 跨页部分）。
+- **D-P7-22** `/paper-trading` 标题 heading“模拟盘”、首个 `.feed-status-item` 可见且背景 = `--color-bg-elevated`、无 a11y 违规、截图稳定（`tests/e2e/execution-workbenches-theme.spec.js:367-383`）。
+- **D-P7-23** 全程无“响应…无效/格式/契约错误”类 console 输出（同上）。
 
 ### 8. Vue 实现中的缺陷与坏味道（不应带入新实现）
 - **B1 策略选项名不副实**：`MACD/RSI` 只是账户标签，后端 `PaperTradingEngine` 不计算策略信号；实时/自动喂数的信号恒为 `HOLD`，账户永远不会自动交易（页面副标题“以实时 Bar 驱动回测撮合口径，跟踪持仓、成交与绩效”也易造成误解）。若产品意图是“策略驱动模拟盘”，这是**功能缺口**而非可原样复刻的行为。
