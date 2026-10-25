@@ -591,7 +591,7 @@
 - **D-B7-20** 目录失败保留内置列表（含“MACD 策略”）+ 告警条（`role=status`、文案含“当前使用内置策略清单”/“策略目录暂不可用”）+ `devWarn('加载策略列表失败，使用默认列表:', error)`（同上）。
 - **D-B7-21** `PageShell` 初始 `data-state=empty`、`aria-busy=false`（同上）。
 - **D-B7-22** 合法 runId 才调创建模拟盘，跳转 `{name:'PaperTrading', query:{accountId}}`（同上）。
-- **D-B7-23** 非法 runId 触发 warning 且不请求（同上）。
+- **D-B7-23** 非法 runId 触发 warning 且不请求（同上）。 有意变更 → 09 M67：运行 ID 只在合法时才进入地址并显示结果，「在模拟盘中继续观察」只对已打开的合法运行出现；不存在提示「运行 ID 无效」的情形。
 - **D-B7-24** 运行失败 `devError('回测错误:', error)` + toast“回测请求失败: <message>”（同上）。 有意变更 → 09 M66：失败原因写在表单下方（后端原因原样保留，数据不足时写明需要多少根 K 线），不弹全局提示。
 - **D-B7-25** 并发运行以**最后一次**为准（currentRunId、结果、loading 均属最新）（同上）。 有意变更 → 09 M66：运行期间「开始回测」不可再点，不存在并发运行；运行中显示已用时间。
 - **D-B7-26** 创建响应为 `{data:{}}`（无 runId）→ `backtestError=true`、状态 `error`、`retryable=true`（同上）。
@@ -766,7 +766,7 @@
 > 2026-10-23 为 B4 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。
 
 - **D-P7-01** 创建 `POST /paper-trading/accounts`（body 原样）（`api/paperTrading.test.js`）。
-- **D-P7-02** 读取/绩效/成交为 GET `…/accounts/{id}`、`/performance`、`/trades`（同上）。
+- **D-P7-02** 读取/绩效/成交为 GET `…/accounts/{id}`、`/performance`、`/trades`（同上）。 有意变更 → 09 M67：页面只读 `GET /paper-trading/accounts/{id}`：快照已含绩效与成交，不再请求 `/performance`、`/trades`。
 - **D-P7-03** 手动 Bar → `POST …/bars`、实时 Bar → `POST …/feed/realtime`（body `{interval, signalSource}` 原样），两者是**不同端点**（同上）。
 - **D-P7-04** 所有操作都解包后端 `{code:200,data}`（同上）。
 - **D-P7-05** 创建/读取/两种喂 Bar 在 `data:null` 时一律抛“模拟盘账户响应格式无效”（绩效与成交仅解包，不做账户校验）（同上）。
@@ -786,7 +786,7 @@
 - **D-P7-19** 手动/实时响应无效（`{data:{result:{}}}` / `{data:null}`）：快照对象保持不变（同一引用），不发 KPI（同上）。
 - **D-P7-20** 卸载后晚到的实时响应不写快照、不发 KPI（同上）。
 - **D-P7-21** 回测→模拟盘：URL 为 `/paper-trading?accountId=<id>`，页面显示“来源回测 {前12位}”“数据版本 canonical-v1”及免责声明；创建来源账户请求无 body（`tests/e2e/backtest-run.spec.js` 跨页部分）。
-- **D-P7-22** `/paper-trading` 标题 heading“模拟盘”、首个 `.feed-status-item` 可见且背景 = `--color-bg-elevated`、无 a11y 违规、截图稳定（`tests/e2e/execution-workbenches-theme.spec.js:367-383`）。
+- **D-P7-22** `/paper-trading` 标题 heading“模拟盘”、首个 `.feed-status-item` 可见且背景 = `--color-bg-elevated`、无 a11y 违规、截图稳定（`tests/e2e/execution-workbenches-theme.spec.js:367-383`）。 有意变更 → 09 M67：状态格不再有 `.feed-status-item` 类名与固定底色；暗 / 亮主题的 axe 扫描覆盖状态区。
 - **D-P7-23** 全程无“响应…无效/格式/契约错误”类 console 输出（同上）。
 
 ### 8. Vue 实现中的缺陷与坏味道（不应带入新实现）

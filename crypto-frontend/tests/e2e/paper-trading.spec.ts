@@ -1,0 +1,64 @@
+import { AxeBuilder } from '@axe-core/playwright'
+import { expect, type Page } from '@playwright/test'
+
+import { test } from './fixtures'
+import { fulfillWith, serveBacktest, servePaper, serveWorkspaceShell } from './samples'
+
+const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+const ACCOUNT = 'd9f9508c66234b12967fc72d0bf971b9'
+
+async function servePaperPage(page: Page) {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+  await serveWorkspaceShell(page)
+  await serveBacktest(page)
+  const calls = await servePaper(page)
+  return { ...calls, errors }
+}
+
+test.describe('paper trading', () => {
+  test('continues a backtest on paper, disclosing where it came from [D-P7-21] [D-P7-23]', async ({ page }) => {
+    const { handOffs, errors } = await servePaperPage(page)
+    await page.goto('/backtest?run=ec38359978774842b42aed75f317fb72')
+    await page.getByRole('button', { name: '在模拟盘中继续观察' }).click()
+    await expect(page).toHaveURL(new RegExp(`/paper-trading\\?accountId=${ACCOUNT}$`))
+    const source = page.getByRole('complementary', { name: '来源回测' })
+    await expect(source).toContainText('来源回测 ec3835997877')
+    await expect(source).toContainText('数据版本 22bb18953d2149bc')
+    await expect(source).toContainText('仅模拟；历史回测不代表未来表现；不会发送真实交易指令。')
+    expect(handOffs).toEqual([null])
+
+    await page.getByRole('button', { name: '拉取最新实时 Bar' }).click()
+    await expect(page.getByText(/^已推进到/)).toBeVisible()
+    expect(errors).toEqual([])
+  })
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`meets WCAG 2.1 AA with an account and the debug confirmation in the ${theme} theme [D-P7-22→M67]`, async ({
+      page,
+    }) => {
+      await servePaperPage(page)
+      await page.goto(`/paper-trading?accountId=${ACCOUNT}`)
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await expect(page.getByRole('heading', { name: '模拟盘', level: 1 })).toBeVisible()
+      await expect(page.getByRole('region', { name: '实时喂数状态' })).toBeVisible()
+      expect((await axe(page)).violations).toEqual([])
+      await page.getByRole('button', { name: '写入调试 Bar…' }).click()
+      await expect(page.getByRole('alertdialog', { name: '切换到调试写入' })).toBeVisible()
+      expect((await axe(page)).violations).toEqual([])
+    })
+  }
+
+  test('fits a phone without scrolling sideways', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await servePaperPage(page)
+    await page.goto(`/paper-trading?accountId=${ACCOUNT}`)
+    await expect(page.getByRole('region', { name: '实时喂数状态' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+    expect((await axe(page)).violations).toEqual([])
+  })
+})

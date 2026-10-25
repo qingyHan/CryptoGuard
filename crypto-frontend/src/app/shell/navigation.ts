@@ -9,6 +9,7 @@ import { ClockCounterClockwiseIcon } from '@phosphor-icons/react/dist/csr/ClockC
 import { BrainIcon } from '@phosphor-icons/react/dist/csr/Brain'
 import { ChartLineUpIcon } from '@phosphor-icons/react/dist/csr/ChartLineUp'
 import { CubeIcon } from '@phosphor-icons/react/dist/csr/Cube'
+import { FlaskIcon } from '@phosphor-icons/react/dist/csr/Flask'
 import { GaugeIcon } from '@phosphor-icons/react/dist/csr/Gauge'
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
 import { SlidersHorizontalIcon } from '@phosphor-icons/react/dist/csr/SlidersHorizontal'
@@ -106,6 +107,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     label: '策略回测',
     keywords: ['backtest', 'huice', '回测', '历史', 'MACD', 'RSI', '布林', 'KDJ'],
     icon: ClockCounterClockwiseIcon,
+    group: 'verify',
+  },
+  {
+    to: '/paper-trading',
+    label: '模拟盘',
+    keywords: ['paper', 'moni', '模拟', '模拟盘', '纸面交易', '实时 Bar'],
+    icon: FlaskIcon,
     group: 'verify',
   },
   {

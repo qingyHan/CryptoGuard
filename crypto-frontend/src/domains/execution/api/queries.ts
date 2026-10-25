@@ -4,13 +4,17 @@ import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
 import type { BacktestDraft } from '../model/backtest'
+import type { DebugBar, PaperDraft, PaperSnapshot } from '../model/paper'
 import { createRun, fetchCatalogue, fetchRecentRuns, fetchRun } from './backtest-api'
+import { feedDebugBar, feedRealtimeBar, fetchPaperAccount, paperFromRun, startPaperAccount } from './paper-api'
+import { AUTO_ACCOUNT_REFRESH_MS } from './refresh-policy'
 
 const executionKeys = {
   all: ['execution'] as const,
   catalogue: () => [...executionKeys.all, 'catalogue'] as const,
   run: (runId: string) => [...executionKeys.all, 'run', runId] as const,
   recentRuns: () => [...executionKeys.all, 'recent-runs'] as const,
+  paper: (accountId: string) => [...executionKeys.all, 'paper', accountId] as const,
 }
 
 /** The strategies the engine runs; read once. */
@@ -39,11 +43,25 @@ const recentRunsQuery = (platform: Platform) =>
     retry: false,
   })
 
+/**
+ * A paper account. Read again every minute while the backend moves it on its own (REALTIME); an
+ * account fed only by hand changes only when the page feeds it.
+ */
+const paperQuery = (platform: Platform, accountId: string) =>
+  queryOptions({
+    queryKey: executionKeys.paper(accountId),
+    queryFn: ({ signal }) => fetchPaperAccount(clientOf(platform.transport), accountId, signal),
+    refetchInterval: (query) => (query.state.data?.feedMode === 'REALTIME' ? AUTO_ACCOUNT_REFRESH_MS : false),
+    retry: false,
+  })
+
 export const executionQueries = {
   catalogue: catalogueQuery,
   run: runQuery,
   recentRuns: recentRunsQuery,
   recentRunsKey: executionKeys.recentRuns,
+  paper: paperQuery,
+  paperKey: executionKeys.paper,
 }
 
 /** Runs a backtest; the page passes the signal that ends the wait when it is left. */
@@ -53,4 +71,28 @@ const createRunMutation = (platform: Platform) =>
       createRun(clientOf(platform.transport), draft, signal),
   })
 
-export const executionMutations = { createRun: createRunMutation }
+const startPaperMutation = (platform: Platform) =>
+  mutationOptions({ mutationFn: (draft: PaperDraft) => startPaperAccount(clientOf(platform.transport), draft) })
+
+const paperFromRunMutation = (platform: Platform) =>
+  mutationOptions({ mutationFn: (runId: string) => paperFromRun(clientOf(platform.transport), runId) })
+
+/** A feed: the newest live bar, or a bar written by hand; the page passes the signal that ends it when left. */
+type Feed =
+  | { kind: 'realtime'; accountId: string; interval: string; signal: AbortSignal }
+  | { kind: 'debug'; accountId: string; interval: string; bar: DebugBar; at: number; signal: AbortSignal }
+
+const feedMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationFn: (feed: Feed): Promise<PaperSnapshot> =>
+      feed.kind === 'realtime'
+        ? feedRealtimeBar(clientOf(platform.transport), feed.accountId, feed.interval, feed.signal)
+        : feedDebugBar(clientOf(platform.transport), feed.accountId, feed.bar, feed.interval, feed.at, feed.signal),
+  })
+
+export const executionMutations = {
+  createRun: createRunMutation,
+  startPaper: startPaperMutation,
+  paperFromRun: paperFromRunMutation,
+  feed: feedMutation,
+}

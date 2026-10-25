@@ -20,6 +20,7 @@ type KpiEventType =
   | 'alert_action'
   | 'agent_chat_response'
   | 'agent_chat_feedback'
+  | 'paper_trading_signal'
 
 export interface KpiEvent {
   eventType: KpiEventType

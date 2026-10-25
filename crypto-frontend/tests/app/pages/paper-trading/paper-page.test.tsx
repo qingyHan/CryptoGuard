@@ -1,0 +1,425 @@
+import { act, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import 'vitest-canvas-mock'
+
+import { sample, type SampleName } from '@test/fixtures/samples'
+import { respondWith } from '@test/msw/samples'
+import { server } from '@test/msw/server'
+import { renderRoute } from '@test/render-route'
+
+beforeAll(async () => {
+  await Promise.all([import('@/app/shell'), import('@/pages/paper-trading'), import('@/shared/ui/dialog/dialog-impl')])
+}, 30_000)
+
+afterEach(() => {
+  localStorage.clear()
+})
+
+const ACCOUNT = 'e404eb26a93440fda2b49766920efd92'
+const FROM_BACKTEST = 'd9f9508c66234b12967fc72d0bf971b9'
+
+type Json = Record<string, unknown>
+const isJson = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A sample's `data` with `change` applied, as the backend's answer. */
+function answer(name: SampleName, change: (data: Json) => Json = (data) => data): Response {
+  const { body } = sample(name)
+  const data = isJson(body) && isJson(body['data']) ? body['data'] : {}
+  return HttpResponse.json({ code: 200, message: 'Success', data: change(data) })
+}
+
+/** A promise the test resolves when it chooses. */
+function deferred(): { promise: Promise<void>; release: () => void } {
+  let open: (() => void) | undefined
+  const promise = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { promise, release: () => open?.() }
+}
+
+type Answer = () => Response | Promise<Response>
+
+interface Serve {
+  /** By account id; an account not listed is not found. */
+  accounts?: Readonly<Record<string, Answer>>
+  realtime?: Answer
+  bar?: Answer
+  start?: Answer
+}
+
+/** Serves the page and records every request it makes to paper trading, with the usage events. */
+function servePaper({
+  accounts = { [ACCOUNT]: () => answer('paper/fed.realtime') },
+  realtime = () => answer('paper/fed.ignored'),
+  bar = () => answer('paper/fed.buy'),
+  start = () => answer('paper/started'),
+}: Serve = {}) {
+  const calls = { requests: [] as string[], bodies: [] as unknown[], events: [] as Json[] }
+  const note = async (request: Request): Promise<void> => {
+    const url = new URL(request.url)
+    calls.requests.push(`${request.method} ${url.pathname}`)
+    if (request.method === 'POST') {
+      const text = await request.text()
+      calls.bodies.push(text === '' ? undefined : JSON.parse(text))
+    }
+  }
+  server.use(
+    http.post('/api/auth/refresh', () => respondWith('auth/refresh.ok')),
+    http.post('/api/cognition/kpi/event', async ({ request }) => {
+      const body: unknown = await request.json()
+      if (isJson(body)) calls.events.push(body)
+      return HttpResponse.json({ code: 200, message: 'Success', data: null })
+    }),
+    http.get('/api/paper-trading/accounts/:accountId', async ({ request, params }) => {
+      await note(request)
+      const found = accounts[String(params['accountId'])]
+      return found === undefined ? respondWith('paper/missing') : found()
+    }),
+    http.post('/api/paper-trading/accounts/:accountId/feed/realtime', async ({ request }) => {
+      await note(request)
+      return realtime()
+    }),
+    http.post('/api/paper-trading/accounts/:accountId/bars', async ({ request }) => {
+      await note(request)
+      return bar()
+    }),
+    http.post('/api/paper-trading/accounts', async ({ request }) => {
+      await note(request)
+      return start()
+    }),
+  )
+  return calls
+}
+
+async function renderPaper(path = '/paper-trading') {
+  const rendered = await renderRoute({ history: [path] })
+  await screen.findByRole('heading', { name: '模拟盘', level: 1 })
+  return rendered
+}
+
+const status = (): Promise<HTMLElement> => screen.findByRole('region', { name: '实时喂数状态' })
+/** A usage event's extra, which goes over the wire as JSON text. */
+function extraOf(event: Json | undefined): Json {
+  const extra = event?.['extra']
+  if (isJson(extra)) return extra
+  if (typeof extra !== 'string') return {}
+  const parsed: unknown = JSON.parse(extra)
+  return isJson(parsed) ? parsed : {}
+}
+describe('paper trading page · opening', () => {
+  it('opens on no account, says how to get one and that it never trades for real [D-P7-09]', async () => {
+    const calls = servePaper()
+    await renderPaper()
+    expect(screen.getByText(/还没有打开账户/)).toBeInTheDocument()
+    expect(screen.getByText(/不会发送真实交易指令。模拟盘引擎不计算策略信号/)).toBeInTheDocument()
+    expect(screen.queryByText(/正在读取账户/)).not.toBeInTheDocument()
+    expect(calls.requests).toEqual([])
+  })
+
+  it('reads the account in the address — and only it, not its performance or fills [D-P7-02→M67] [D-P7-04] [D-P7-16]', async () => {
+    const calls = servePaper()
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    const panel = await status()
+    expect(panel).toHaveTextContent('Account e404eb26a934')
+    expect(panel).toHaveTextContent('实时模式（后端约每 60 秒推进）')
+    expect(panel).toHaveTextContent('数据新鲜度2 分钟（喂入时）')
+    expect(panel).toHaveTextContent('信号来源SYSTEM')
+    expect(panel).toHaveTextContent('行情来源REALTIME_KLINE')
+    expect(calls.requests).toEqual([`GET /api/paper-trading/accounts/${ACCOUNT}`])
+    expect(screen.getByRole('heading', { name: '模拟盘绩效' })).toBeInTheDocument()
+  })
+
+  it('discloses the backtest an account continues, and starts a new account from it [D-P7-10] [D-P7-11]', async () => {
+    const user = userEvent.setup()
+    servePaper({ accounts: { [FROM_BACKTEST]: () => answer('paper/from-backtest') } })
+    await renderPaper(`/paper-trading?accountId=${FROM_BACKTEST}`)
+    const source = await screen.findByRole('complementary', { name: '来源回测' })
+    expect(source).toHaveTextContent('来源回测 ec3835997877')
+    expect(source).toHaveTextContent('数据版本 22bb18953d2149bc')
+    expect(source).toHaveTextContent('仅模拟；历史回测不代表未来表现；不会发送真实交易指令。')
+    expect(source).toHaveTextContent('来源回测的手续费率、滑点与仓位比例没有随账户返回。')
+    await user.click(screen.getByRole('button', { name: '新建账户' }))
+    const form = await screen.findByRole('dialog', { name: '新建模拟盘账户' })
+    expect(within(form).getByRole('combobox', { name: '策略标签' })).toHaveValue('MACD')
+    expect(within(form).getByRole('combobox', { name: '实时周期' })).toHaveValue('1m')
+    expect(within(form).getByRole('textbox', { name: '初始资金（USDT）' })).toHaveValue('10000')
+  })
+
+  it('says an account that is not there, or not the account’s, plainly', async () => {
+    servePaper({ accounts: {} })
+    await renderPaper('/paper-trading?accountId=nope')
+    expect(
+      await screen.findByText('找不到账户 nope：它不存在，或不属于当前账号。可以新建一个账户。'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows no return before the first bar, and the value held while holding', async () => {
+    servePaper({
+      accounts: {
+        a: () => answer('paper/started', (data) => ({ ...data, accountId: 'a' })),
+        [ACCOUNT]: () => answer('paper/fed.holding'),
+      },
+    })
+    const { router } = await renderPaper('/paper-trading?accountId=a')
+    await screen.findByText(/尚无 Bar：后端在第一根 Bar 之前按 10,000 为基数计算收益/)
+    expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('总收益率未提供')
+    expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('年化收益率未提供')
+
+    await act(async () => {
+      await router.navigate({ to: '/paper-trading', search: { accountId: ACCOUNT } })
+    })
+    const holding = await screen.findByRole('region', { name: '当前持仓' })
+    expect(holding).toHaveTextContent('持仓市值$47,893.82')
+    expect(holding).toHaveTextContent('现金$2,500.00')
+    expect(screen.getByText(/持仓中：后端的总收益与最终资金只计现金/)).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('总收益率▲ +0.79%')
+    expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('最终资金$50,393.82')
+    expect(screen.getByRole('region', { name: '交易质量' })).toHaveTextContent('胜率无平仓回合')
+    expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('年化收益率未提供')
+  })
+
+  it('remembers each account opened in this browser and switches between them', async () => {
+    const user = userEvent.setup()
+    servePaper({
+      accounts: { [ACCOUNT]: () => answer('paper/fed.realtime'), [FROM_BACKTEST]: () => answer('paper/from-backtest') },
+    })
+    const { router } = await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await status()
+    await act(async () => {
+      await router.navigate({ to: '/paper-trading', search: { accountId: FROM_BACKTEST } })
+    })
+    await screen.findByRole('complementary', { name: '来源回测' })
+    const switcher = screen.getByRole('combobox', { name: '本浏览器打开过的账户' })
+    await waitFor(() => {
+      expect(within(switcher).getAllByRole('option')).toHaveLength(3)
+    })
+    await user.selectOptions(switcher, ACCOUNT)
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ accountId: ACCOUNT })
+    })
+  })
+})
+
+describe('paper trading page · starting', () => {
+  it('starts an account from the form and opens it in the address [D-P7-01] [D-P7-12]', async () => {
+    const user = userEvent.setup()
+    const calls = servePaper({ accounts: { [ACCOUNT]: () => answer('paper/started') } })
+    const { router } = await renderPaper()
+    await user.click(screen.getByRole('button', { name: '新建账户' }))
+    const form = await screen.findByRole('dialog', { name: '新建模拟盘账户' })
+    const cash = within(form).getByRole('textbox', { name: '初始资金（USDT）' })
+    await user.clear(cash)
+    await user.type(cash, '50000')
+    await user.click(within(form).getByRole('button', { name: '启动模拟盘' }))
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ accountId: ACCOUNT })
+    })
+    expect(calls.bodies[0]).toEqual({
+      symbol: 'BTC-USDT',
+      strategyType: 'MANUAL',
+      interval: '1m',
+      initialCash: 50000,
+      feeRate: 0.001,
+      slippageBps: 5,
+      positionSize: 0.95,
+    })
+    expect(await status()).toHaveTextContent('Account e404eb26a934')
+  })
+
+  it('keeps a new account when the account the address named lands later [D-P7-15]', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    servePaper({
+      accounts: {
+        old: async () => {
+          await gate.promise
+          return answer('paper/from-backtest', (data) => ({ ...data, accountId: 'old' }))
+        },
+        [ACCOUNT]: () => answer('paper/started'),
+      },
+    })
+    const { router } = await renderPaper('/paper-trading?accountId=old')
+    await user.click(screen.getByRole('button', { name: '新建账户' }))
+    await user.click(
+      within(await screen.findByRole('dialog', { name: '新建模拟盘账户' })).getByRole('button', { name: '启动模拟盘' }),
+    )
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ accountId: ACCOUNT })
+    })
+    gate.release()
+    await act(async () => {
+      await gate.promise
+    })
+    expect(await status()).toHaveTextContent('Account e404eb26a934')
+    expect(screen.queryByRole('complementary', { name: '来源回测' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新建账户' })).toBeEnabled()
+  })
+})
+
+describe('paper trading page · feeding', () => {
+  it('pulls the newest live bar with the account’s own interval, says when it moved on, and reports it [D-P7-17] [D-P7-18] [D-P7-03]', async () => {
+    const user = userEvent.setup()
+    const calls = servePaper({
+      accounts: { [ACCOUNT]: () => answer('paper/started', (data) => ({ ...data, interval: '5m' })) },
+      realtime: () => answer('paper/fed.realtime', (data) => ({ ...data, interval: '5m', dataFreshnessMs: 1200 })),
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    expect(await screen.findByText(/^已推进到 .* 的 Bar。$/)).toBeInTheDocument()
+    expect(calls.requests.at(-1)).toBe(`POST /api/paper-trading/accounts/${ACCOUNT}/feed/realtime`)
+    expect(calls.bodies.at(-1)).toEqual({ interval: '5m', signalSource: 'SYSTEM' })
+    await waitFor(() => {
+      expect(calls.events).toHaveLength(1)
+    })
+    expect(calls.events[0]).toMatchObject({ eventType: 'paper_trading_signal', symbol: 'BTC-USDT' })
+    expect(extraOf(calls.events[0])).toMatchObject({
+      decisionTraceId: `paper:${ACCOUNT}:BTC-USDT:5m:1792750740000:SYSTEM:HOLD`,
+      dataFreshnessMs: 1200,
+      dataSource: 'REALTIME_KLINE',
+    })
+    expect(await status()).toHaveTextContent('行情来源REALTIME_KLINE')
+  })
+
+  it('says a bar the backend ignored left the account as it was, and reports nothing', async () => {
+    const user = userEvent.setup()
+    const calls = servePaper()
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    expect(await screen.findByText('没有新 Bar：后端忽略了不晚于最新一根的 Bar，账户没有变化。')).toBeInTheDocument()
+    expect(calls.events).toEqual([])
+    // The ignored answer leaves out the feed fields: what was known stays, and the account is read again.
+    expect(await status()).toHaveTextContent('实时模式（后端约每 60 秒推进）')
+    expect(await status()).toHaveTextContent('行情来源REALTIME_KLINE')
+    await waitFor(() => {
+      expect(calls.requests.filter((request) => request.startsWith('GET'))).toHaveLength(2)
+    })
+  })
+
+  it('keeps the account as it was when the answer is not an account, and reports nothing [D-P7-19]', async () => {
+    const user = userEvent.setup()
+    const calls = servePaper({
+      realtime: () => HttpResponse.json({ code: 200, message: 'Success', data: { result: {} } }),
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    expect(await screen.findByText('拉取实时 Bar失败：返回的数据无法识别。账户保持原样。')).toBeInTheDocument()
+    expect(await status()).toHaveTextContent('行情来源REALTIME_KLINE')
+    expect(calls.events).toEqual([])
+  })
+
+  it('asks before writing a debug bar to an account fed automatically, then writes the signal chosen at the time [D-P7-13] [D-P7-14] [D-P7-08]', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    const calls = servePaper({
+      bar: async () => {
+        await gate.promise
+        return answer('paper/fed.buy')
+      },
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '写入调试 Bar…' }))
+    const confirm = await screen.findByRole('alertdialog', { name: '切换到调试写入' })
+    expect(confirm).toHaveTextContent('写入调试 Bar 会让该账户退出自动喂数')
+    await user.click(within(confirm).getByRole('button', { name: '继续写入调试 Bar' }))
+    const debug = await screen.findByRole('region', { name: '调试写入' })
+    await user.click(within(debug).getByRole('radio', { name: '买入' }))
+    await user.click(within(debug).getByRole('button', { name: '写入 Bar' }))
+    // A change after the write was sent does not change what is reported.
+    await user.click(within(debug).getByRole('radio', { name: '卖出' }))
+    gate.release()
+    expect(await screen.findByText(/^已推进到/)).toBeInTheDocument()
+    expect(calls.bodies.at(-1)).toMatchObject({
+      signal: 'BUY',
+      feedMode: 'MANUAL_DEBUG',
+      signalSource: 'MANUAL',
+      open: 100,
+      close: 100,
+    })
+    await waitFor(() => {
+      expect(calls.events).toHaveLength(1)
+    })
+    expect(String(extraOf(calls.events[0])['decisionTraceId'])).toMatch(
+      new RegExp(`^paper:${ACCOUNT}:BTC-USDT:1m:\\d+:MANUAL:BUY$`),
+    )
+    expect(extraOf(calls.events[0])).toMatchObject({
+      signal: 'BUY',
+      resultTotalReturnPct: 0,
+      resultFinalCapital: 50000,
+    })
+  })
+
+  it('never runs two writes at once [D-P7-07]', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    const calls = servePaper({
+      accounts: { [ACCOUNT]: () => answer('paper/fed.buy') },
+      realtime: async () => {
+        await gate.promise
+        return answer('paper/fed.holding')
+      },
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    const panel = await status()
+    await user.click(within(panel).getByRole('button', { name: '拉取最新实时 Bar' }))
+    await waitFor(() => {
+      expect(within(panel).getByRole('button', { name: '拉取最新实时 Bar' })).toBeDisabled()
+    })
+    expect(within(panel).getByRole('button', { name: '写入调试 Bar…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '新建账户' })).toBeDisabled()
+    gate.release()
+    await waitFor(() => {
+      expect(within(panel).getByRole('button', { name: '拉取最新实时 Bar' })).toBeEnabled()
+    })
+    expect(calls.requests.filter((request) => request.startsWith('POST'))).toHaveLength(1)
+  })
+
+  it('drops the late answer of a feed for an account no longer shown [D-P7-06]', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    servePaper({
+      accounts: { [ACCOUNT]: () => answer('paper/fed.realtime'), [FROM_BACKTEST]: () => answer('paper/from-backtest') },
+      realtime: async () => {
+        await gate.promise
+        return HttpResponse.json({ code: 500, message: '服务器内部错误', success: false }, { status: 500 })
+      },
+    })
+    const { router } = await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    await act(async () => {
+      await router.navigate({ to: '/paper-trading', search: { accountId: FROM_BACKTEST } })
+    })
+    await screen.findByRole('complementary', { name: '来源回测' })
+    gate.release()
+    await act(async () => {
+      await gate.promise
+    })
+    expect(screen.queryByText(/拉取实时 Bar失败/)).not.toBeInTheDocument()
+    expect(await status()).toHaveTextContent('Account d9f9508c6623')
+  })
+
+  it('applies and reports nothing once the page is left [D-P7-20]', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    const calls = servePaper({
+      accounts: { [ACCOUNT]: () => answer('paper/started') },
+      realtime: async () => {
+        await gate.promise
+        return answer('paper/fed.realtime')
+      },
+    })
+    const { router, queryClient } = await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    await act(async () => {
+      await router.navigate({ to: '/settings' })
+    })
+    gate.release()
+    await act(async () => {
+      await gate.promise
+    })
+    expect(calls.events).toEqual([])
+    const cached: unknown = queryClient.getQueryData(['execution', 'paper', ACCOUNT])
+    expect(isJson(cached) ? cached['lastBarAt'] : 'none').toBeUndefined()
+  })
+})

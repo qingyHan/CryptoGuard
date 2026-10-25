@@ -21,6 +21,7 @@
     "_workspace/analysis.tsx": 220,
     "_workspace/models.tsx": 220,
     "_workspace/strategies.tsx": 220,
-    "_workspace/backtest.tsx": 220
+    "_workspace/backtest.tsx": 220,
+    "_workspace/paper-trading.tsx": 220
   }
 }

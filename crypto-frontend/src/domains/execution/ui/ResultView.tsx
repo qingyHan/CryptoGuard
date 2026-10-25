@@ -80,7 +80,12 @@ export interface ResultViewProps {
   /** Words over the metrics, when the figures need a caveat (a paper account still holding, say). */
   caveat?: ReactNode
   /** Replaces the backend's total return and final capital, when they are known to be wrong. */
-  overrides?: { totalReturnPct: number | undefined; finalCapital: number | undefined; note: string }
+  overrides?: {
+    totalReturnPct: number | undefined
+    finalCapital: number | undefined
+    annualizedReturnPct: number | undefined
+    note: string
+  }
 }
 
 /**
@@ -98,6 +103,8 @@ export function ResultView({
 }: ResultViewProps): React.JSX.Element {
   const wide = useMediaQuery('(min-width: 768px)')
   const counts = fillCounts(result)
+  // Without a closed round the backend writes 0 for the win rate and the averages: there is nothing to rate.
+  const noRounds = result.closedRounds === 0
   const initial = initialCash ?? result.equity[0]?.equity
   const last = result.equity.at(-1)
   const costs =
@@ -106,6 +113,7 @@ export function ResultView({
       : (result.totalFees ?? 0) + (result.totalSlippage ?? 0)
   const totalReturn = overrides === undefined ? result.totalReturnPct : overrides.totalReturnPct
   const finalCapital = overrides === undefined ? result.finalCapital : overrides.finalCapital
+  const annualized = overrides === undefined ? result.annualizedReturnPct : overrides.annualizedReturnPct
   const series: ChartSeries[] = [
     {
       id: 'equity',
@@ -131,7 +139,7 @@ export function ResultView({
                 { label: '总收益率', value: signedPct(totalReturn) },
                 {
                   label: '年化收益率',
-                  value: signedPct(result.annualizedReturnPct),
+                  value: signedPct(annualized),
                   note: '按 365 天外推；区间越短，外推放大得越厉害',
                 },
                 {
@@ -165,7 +173,7 @@ export function ResultView({
               note="只统计已平仓的回合（卖出）；回测结束时仍持有的仓位按末价平仓，计入其中"
               metrics={[
                 { label: '平仓回合', value: result.closedRounds ?? UNKNOWN, note: `共 ${String(counts.fills)} 条成交` },
-                { label: '胜率', value: pct(result.winRatePct) },
+                { label: '胜率', value: noRounds ? '无平仓回合' : pct(result.winRatePct) },
                 {
                   label: '盈利 / 亏损回合',
                   value: `${result.winningRounds === undefined ? '—' : String(result.winningRounds)} / ${result.losingRounds === undefined ? '—' : String(result.losingRounds)}`,
@@ -175,8 +183,8 @@ export function ResultView({
                   value: result.noLosingRound ? '无亏损回合' : ratio(result.profitFactor),
                   note: result.noLosingRound ? '没有亏损的回合，比值无意义' : undefined,
                 },
-                { label: '平均盈利', value: pct(result.avgProfitPct), note: '相对初始资金' },
-                { label: '平均亏损', value: pct(result.avgLossPct), note: '相对初始资金' },
+                { label: '平均盈利', value: noRounds ? '—' : pct(result.avgProfitPct), note: '相对初始资金' },
+                { label: '平均亏损', value: noRounds ? '—' : pct(result.avgLossPct), note: '相对初始资金' },
               ]}
             />
           </div>

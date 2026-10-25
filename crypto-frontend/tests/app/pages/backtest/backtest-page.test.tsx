@@ -9,7 +9,7 @@ import { server } from '@test/msw/server'
 import { renderRoute } from '@test/render-route'
 
 beforeAll(async () => {
-  await Promise.all([import('@/app/shell'), import('@/pages/backtest')])
+  await Promise.all([import('@/app/shell'), import('@/pages/backtest'), import('@/pages/paper-trading')])
 }, 30_000)
 
 /** Media queries as on a screen `width` pixels wide (the shared setup answers as a narrow one). */
@@ -52,6 +52,7 @@ interface Serve {
   catalogue?: Answer
   create?: Answer
   recent?: Answer[]
+  toPaper?: Answer
 }
 
 /** The recent runs as captured, with a second run of another id. */
@@ -98,8 +99,14 @@ function serveBacktest({
   catalogue = () => respondWith('backtests/strategies.ok'),
   create = () => respondWith('backtests/created'),
   recent = [() => recentWithTwo()],
+  toPaper = () => respondWith('paper/from-backtest'),
 }: Serve = {}) {
-  const calls = { runs: [] as unknown[], results: [] as string[], recent: [] as URLSearchParams[] }
+  const calls = {
+    runs: [] as unknown[],
+    results: [] as string[],
+    recent: [] as URLSearchParams[],
+    toPaper: [] as { runId: string; body: string }[],
+  }
   server.use(
     http.post('/api/auth/refresh', () => respondWith('auth/refresh.ok')),
     http.get('/api/backtests/strategies', () => catalogue()),
@@ -113,6 +120,11 @@ function serveBacktest({
         ? respondWith('backtests/result.ok')
         : respondWith('backtests/result.missing')
     }),
+    http.post('/api/backtests/runs/:runId/paper-trading-account', async ({ request, params }) => {
+      calls.toPaper.push({ runId: String(params['runId']), body: await request.text() })
+      return toPaper()
+    }),
+    http.get('/api/paper-trading/accounts/:accountId', () => respondWith('paper/from-backtest')),
     http.get('/api/analysis/backtest/runs/recent', ({ request }) => {
       calls.recent.push(new URL(request.url).searchParams)
       const answer = recent[Math.min(calls.recent.length - 1, recent.length - 1)] ?? recent[0]
@@ -369,6 +381,63 @@ describe('backtest page · the catalogue', () => {
       await router.navigate({ to: '/backtest' })
     })
     expect(await screen.findByRole('option', { name: 'RSI 超买超卖（后端未提供）' })).toBeDisabled()
+  })
+})
+
+describe('backtest page · continuing on paper', () => {
+  it('continues the open run on a paper account, sending nothing but the run, and opens it [D-B7-03] [D-B7-22] [D-B7-45]', async () => {
+    const user = userEvent.setup()
+    const calls = serveBacktest()
+    const { router } = await renderBacktest(`/backtest?run=${RUN}`)
+    await screen.findByRole('heading', { name: '回测结果统计' })
+    await user.click(screen.getByRole('button', { name: '在模拟盘中继续观察' }))
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/paper-trading')
+    })
+    expect(router.state.location.search).toEqual({ accountId: 'd9f9508c66234b12967fc72d0bf971b9' })
+    expect(calls.toPaper).toEqual([{ runId: RUN, body: '' }])
+    expect(await screen.findByRole('complementary', { name: '来源回测' })).toHaveTextContent('来源回测 ec3835997877')
+  })
+
+  it('asks once while the account is being made, and follows no answer once the page is left [D-B7-17] [D-B7-16]', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    const calls = serveBacktest({
+      toPaper: async () => {
+        await gate.promise
+        return respondWith('paper/from-backtest')
+      },
+    })
+    const { router } = await renderBacktest(`/backtest?run=${RUN}`)
+    await screen.findByRole('heading', { name: '回测结果统计' })
+    await user.click(screen.getByRole('button', { name: '在模拟盘中继续观察' }))
+    expect(await screen.findByRole('button', { name: '正在创建模拟盘…' })).toBeDisabled()
+    await act(async () => {
+      await router.navigate({ to: '/settings' })
+    })
+    gate.release()
+    await act(async () => {
+      await gate.promise
+    })
+    expect(router.state.location.pathname).toBe('/settings')
+    expect(calls.toPaper).toHaveLength(1)
+  })
+
+  it('says why no account was made', async () => {
+    const user = userEvent.setup()
+    serveBacktest({ toPaper: () => respondWith('backtests/result.missing') })
+    await renderBacktest(`/backtest?run=${RUN}`)
+    await screen.findByRole('heading', { name: '回测结果统计' })
+    await user.click(screen.getByRole('button', { name: '在模拟盘中继续观察' }))
+    expect(await screen.findByText('模拟盘账户没有创建')).toBeInTheDocument()
+  })
+
+  it('offers no paper account for a run id that cannot be one [D-B7-23→M67]', async () => {
+    const calls = serveBacktest()
+    await renderBacktest('/backtest?run=run-1')
+    expect(await screen.findByText(/配置参数后点击开始回测/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '在模拟盘中继续观察' })).not.toBeInTheDocument()
+    expect(calls.toPaper).toEqual([])
   })
 })
 

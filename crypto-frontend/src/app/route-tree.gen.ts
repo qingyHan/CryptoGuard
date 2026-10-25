@@ -22,6 +22,7 @@ import { Route as WorkspaceDashboardRouteImport } from './../routes/_workspace/d
 import { Route as WorkspaceDesignRouteImport } from './../routes/_workspace/design'
 import { Route as WorkspaceMarketRouteImport } from './../routes/_workspace/market'
 import { Route as WorkspaceModelsRouteImport } from './../routes/_workspace/models'
+import { Route as WorkspacePaperTradingRouteImport } from './../routes/_workspace/paper-trading'
 import { Route as WorkspaceSettingsRouteImport } from './../routes/_workspace/settings'
 import { Route as WorkspaceStrategiesRouteImport } from './../routes/_workspace/strategies'
 
@@ -89,6 +90,11 @@ const WorkspaceModelsRoute = WorkspaceModelsRouteImport.update({
   path: '/models',
   getParentRoute: () => WorkspaceRoute,
 } as any)
+const WorkspacePaperTradingRoute = WorkspacePaperTradingRouteImport.update({
+  id: '/paper-trading',
+  path: '/paper-trading',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
 const WorkspaceSettingsRoute = WorkspaceSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -113,6 +119,7 @@ export interface FileRoutesByFullPath {
   '/design': typeof WorkspaceDesignRoute
   '/market': typeof WorkspaceMarketRoute
   '/models': typeof WorkspaceModelsRoute
+  '/paper-trading': typeof WorkspacePaperTradingRoute
   '/settings': typeof WorkspaceSettingsRoute
   '/strategies': typeof WorkspaceStrategiesRoute
 }
@@ -128,6 +135,7 @@ export interface FileRoutesByTo {
   '/design': typeof WorkspaceDesignRoute
   '/market': typeof WorkspaceMarketRoute
   '/models': typeof WorkspaceModelsRoute
+  '/paper-trading': typeof WorkspacePaperTradingRoute
   '/settings': typeof WorkspaceSettingsRoute
   '/strategies': typeof WorkspaceStrategiesRoute
   '/': typeof WorkspaceIndexRoute
@@ -146,6 +154,7 @@ export interface FileRoutesById {
   '/_workspace/design': typeof WorkspaceDesignRoute
   '/_workspace/market': typeof WorkspaceMarketRoute
   '/_workspace/models': typeof WorkspaceModelsRoute
+  '/_workspace/paper-trading': typeof WorkspacePaperTradingRoute
   '/_workspace/settings': typeof WorkspaceSettingsRoute
   '/_workspace/strategies': typeof WorkspaceStrategiesRoute
   '/_workspace/': typeof WorkspaceIndexRoute
@@ -165,6 +174,7 @@ export interface FileRouteTypes {
     | '/design'
     | '/market'
     | '/models'
+    | '/paper-trading'
     | '/settings'
     | '/strategies'
   fileRoutesByTo: FileRoutesByTo
@@ -180,6 +190,7 @@ export interface FileRouteTypes {
     | '/design'
     | '/market'
     | '/models'
+    | '/paper-trading'
     | '/settings'
     | '/strategies'
     | '/'
@@ -197,6 +208,7 @@ export interface FileRouteTypes {
     | '/_workspace/design'
     | '/_workspace/market'
     | '/_workspace/models'
+    | '/_workspace/paper-trading'
     | '/_workspace/settings'
     | '/_workspace/strategies'
     | '/_workspace/'
@@ -301,6 +313,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceModelsRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/paper-trading': {
+      id: '/_workspace/paper-trading'
+      path: '/paper-trading'
+      fullPath: '/paper-trading'
+      preLoaderRoute: typeof WorkspacePaperTradingRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
     '/_workspace/settings': {
       id: '/_workspace/settings'
       path: '/settings'
@@ -328,6 +347,7 @@ interface WorkspaceRouteChildren {
   WorkspaceDesignRoute: typeof WorkspaceDesignRoute
   WorkspaceMarketRoute: typeof WorkspaceMarketRoute
   WorkspaceModelsRoute: typeof WorkspaceModelsRoute
+  WorkspacePaperTradingRoute: typeof WorkspacePaperTradingRoute
   WorkspaceSettingsRoute: typeof WorkspaceSettingsRoute
   WorkspaceStrategiesRoute: typeof WorkspaceStrategiesRoute
   WorkspaceIndexRoute: typeof WorkspaceIndexRoute
@@ -343,6 +363,7 @@ const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceDesignRoute: WorkspaceDesignRoute,
   WorkspaceMarketRoute: WorkspaceMarketRoute,
   WorkspaceModelsRoute: WorkspaceModelsRoute,
+  WorkspacePaperTradingRoute: WorkspacePaperTradingRoute,
   WorkspaceSettingsRoute: WorkspaceSettingsRoute,
   WorkspaceStrategiesRoute: WorkspaceStrategiesRoute,
   WorkspaceIndexRoute: WorkspaceIndexRoute,

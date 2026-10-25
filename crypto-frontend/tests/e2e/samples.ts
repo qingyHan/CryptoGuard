@@ -205,3 +205,34 @@ export async function serveBacktest(target: Pick<Page, 'route'>): Promise<{ runs
   await target.route('**/api/analysis/backtest/runs/recent?*', (route) => fulfillWith(route, 'backtests/recent.ok'))
   return calls
 }
+
+/**
+ * Answers the paper trading page: the account made from the captured backtest (for any account id),
+ * a live feed that moved it on, and the account the backtest hand-off makes; records the hand-off bodies.
+ */
+export async function servePaper(target: Pick<Page, 'route'>): Promise<{ handOffs: (string | null)[] }> {
+  const calls = { handOffs: [] as (string | null)[] }
+  await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
+  // A live feed of the account asked for: the captured answer, under that account's id.
+  await target.route('**/api/paper-trading/accounts/*/feed/realtime', async (route) => {
+    const accountId = new URL(route.request().url()).pathname.split('/').at(-3)
+    const { body } = sample('paper/fed.realtime')
+    const data = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
+    await route.fulfill({
+      json: {
+        code: 200,
+        message: 'Success',
+        data: typeof data === 'object' && data !== null ? { ...data, accountId } : data,
+      },
+    })
+  })
+  await target.route('**/api/paper-trading/accounts/*', (route) => fulfillWith(route, 'paper/from-backtest'))
+  await target.route('**/api/backtests/runs/*/paper-trading-account', async (route) => {
+    calls.handOffs.push(route.request().postData())
+    await fulfillWith(route, 'paper/from-backtest')
+  })
+  await target.route('**/api/cognition/kpi/event', (route) =>
+    route.fulfill({ json: { code: 200, message: 'Success', data: null } }),
+  )
+  return calls
+}

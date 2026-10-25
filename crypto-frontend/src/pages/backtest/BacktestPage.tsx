@@ -113,22 +113,37 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
   const historyDenied = useRefusal(recent)
   const result = useQuery({ ...executionQueries.run(platform, run ?? ''), enabled: run !== undefined })
   const create = useMutation(executionMutations.createRun(platform))
+  const toPaper = useMutation(executionMutations.paperFromRun(platform))
   const [draft, setDraft] = useState<BacktestDraft>(() => newBacktestDraft(Date.now()))
   const [submitted, setSubmitted] = useState<Submitted | undefined>(undefined)
   // The wait for a run in flight, so leaving the page ends it: a resource to release on unmount,
   // not a value to render.
   const waiting = useRef<AbortController | undefined>(undefined)
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    waiting.current = new AbortController()
+    return () => {
       waiting.current?.abort()
-    },
-    [],
-  )
+    }
+  }, [])
 
   const pairs = watchlist.data?.available.map((pair) => pair.symbol) ?? COINS.map((coin) => coin.symbol)
   const opened = run === undefined ? undefined : recent.data?.find((each) => each.runId === run)
   const ownRun = submitted?.created?.runId === run ? submitted : undefined
   const initialCash = ownRun === undefined ? opened?.initialCash : Number(ownRun.draft.initialCash)
+
+  // Continues the open run on a paper account; the backend reads the run itself and answers the same
+  // account for the same run. Once the page is left, the answer is not followed.
+  const continueOnPaper = async (runId: string): Promise<void> => {
+    if (toPaper.isPending) return
+    const signal = waiting.current?.signal
+    try {
+      const account = await toPaper.mutateAsync(runId)
+      if (signal?.aborted === true) return
+      void navigate({ to: '/paper-trading', search: { accountId: account.accountId } })
+    } catch {
+      // The failure is shown from the mutation's state.
+    }
+  }
 
   const start = async (next: BacktestDraft): Promise<void> => {
     const controller = new AbortController()
@@ -190,6 +205,11 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
               </output>
             </Notice>
           )}
+          {toPaper.isError && (
+            <Notice tone="warning" icon={<WarningIcon size={16} />} title="模拟盘账户没有创建">
+              {refusalText(toPaper.error)}
+            </Notice>
+          )}
           {create.isError && (
             <Notice tone="warning" icon={<WarningIcon size={16} />} title="回测没有完成">
               {runFailure(create.error)}
@@ -243,6 +263,14 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
                     }}
                   >
                     在深度分析中归因
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={toPaper.isPending}
+                    onClick={() => void continueOnPaper(run)}
+                  >
+                    {toPaper.isPending ? '正在创建模拟盘…' : '在模拟盘中继续观察'}
                   </Button>
                 </span>
               }
