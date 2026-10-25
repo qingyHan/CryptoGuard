@@ -155,7 +155,7 @@ export function ArbitragePage({ platform, address, onAddress }: ArbitragePagePro
                     {
                       label: '窗口内机会',
                       value: countText(snapshot.summary.total),
-                      note: `近 ${String(query.hours)} 小时 · 其中最近 24 小时 ${countText(snapshot.summary.last24h)}`,
+                      note: `近 ${String(query.hours)} 小时 · 其中最近 24 小时 ${countText(snapshot.summary.last24h)} · 按读取计，不含之后的实时推送`,
                     },
                     {
                       label: '平均净价差',
@@ -170,7 +170,7 @@ export function ArbitragePage({ platform, address, onAddress }: ArbitragePagePro
                     {
                       label: '套利频率',
                       value: frequencyText(snapshot.summary.total, query.hours),
-                      note: `${String(query.hours)} 小时窗口内`,
+                      note: `${String(query.hours)} 小时窗口内，按读取计`,
                     },
                   ]}
                 />
