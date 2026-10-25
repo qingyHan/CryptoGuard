@@ -6,6 +6,8 @@ interface Column<Row> {
   /** Numbers align right, so their digits line up (04 §3). */
   align?: 'start' | 'end'
   render: (row: Row) => ReactNode
+  /** The column the rows are ordered by, and which way; set on a sortable column only. */
+  sort?: 'ascending' | 'descending' | 'none' | undefined
 }
 
 export interface TableProps<Row> {
@@ -35,6 +37,7 @@ export function Table<Row>({ caption, columns, rows, rowKey, selectedKey, empty 
               <th
                 key={column.key}
                 scope="col"
+                aria-sort={column.sort}
                 className={`sticky top-0 border-b border-rule bg-ink-1 px-3.5 py-2 text-xs font-medium whitespace-nowrap text-text-3 ${column.align === 'end' ? 'text-right' : 'text-left'}`}
               >
                 {column.header}

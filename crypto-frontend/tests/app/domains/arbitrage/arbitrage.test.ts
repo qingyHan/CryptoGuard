@@ -5,6 +5,7 @@ import {
   arbitrageSearchOf,
   byNet,
   costText,
+  exchangeName,
   frequencyText,
   grossOf,
   hasBreakdown,
@@ -40,9 +41,9 @@ const push = (fields: Readonly<Record<string, unknown>>): unknown => ({
   tenantId: 1,
   symbol: 'ETH-USDT',
   detectedAt: 1_792_749_000_000,
-  highExchange: 'OKX',
+  highExchange: 'okx',
   highPrice: 2648.2,
-  lowExchange: 'Bybit',
+  lowExchange: 'bybit',
   lowPrice: 2632.4,
   spread: 15.8,
   spreadPct: 0.006,
@@ -60,17 +61,17 @@ describe('arbitrage · reading a window', () => {
     const snapshot = snapshotFrom(dataOf('arbitrage/opportunities.ok'))
     expect(snapshot.items.map((item) => item.symbol)).toEqual(['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'BNB-USDT'])
     expect(snapshot.items[0]).toMatchObject({
-      route: { low: 'OKX', high: 'Binance' },
+      route: { low: 'okx', high: 'binance' },
       sourceType: 'mainline_alert',
       basis: 'NET',
       confidence: 0.77,
-      low: { exchange: 'OKX', price: 67198.3 },
-      high: { exchange: 'Binance', price: 67480.1 },
+      low: { exchange: 'okx', price: 67198.3 },
+      high: { exchange: 'binance', price: 67480.1 },
       detectedAt: Date.parse('2026-10-23T09:58:00Z'),
       live: false,
     })
     expect(snapshot.items[2]?.sources.map((source) => source.type)).toEqual(['independent_job', 'mainline_alert'])
-    expect(snapshot.routes[0]).toEqual({ route: { low: 'Bybit', high: 'OKX' }, count: 1, avgPct: 0.6, maxPct: 0.6 })
+    expect(snapshot.routes[0]).toEqual({ route: { low: 'bybit', high: 'okx' }, count: 1, avgPct: 0.6, maxPct: 0.6 })
     expect(snapshot.symbols[0]).toEqual({ symbol: 'ETH-USDT', count: 1, maxPct: 0.6 })
     expect(snapshot.independent).toEqual({ enabled: true, count: 3, recent: true })
     expect(snapshot.summary).toEqual({
@@ -216,7 +217,7 @@ describe('arbitrage · pushed opportunities', () => {
     expect(opportunityFromPush(push({ spreadPct: undefined, spread_pct: 0.3 }))).toBeUndefined()
   })
 
-  it('is from the independent job unless the event says otherwise, unknown kinds included [E-A7-08]', () => {
+  it('is from the independent job unless the event says otherwise, unknown kinds included [E-A7-08→M68]', () => {
     const plain = opportunityFromPush(push({ sourceType: undefined, sourceLabel: undefined }))
     expect(plain).toMatchObject({
       sourceType: 'independent_job',
@@ -225,17 +226,56 @@ describe('arbitrage · pushed opportunities', () => {
       live: true,
     })
     expect(plain === undefined ? undefined : netOf(plain)).toBeCloseTo(0.35)
-    const mainline = opportunityFromPush(
-      push({ sourceType: 'mainline_alert', sourceLabel: '主链实时套利预警', spreadPct: 0.0042 }),
-    )
-    expect(mainline === undefined ? undefined : netOf(mainline)).toBeCloseTo(0.42)
     const other = opportunityFromPush(push({ sourceType: 'rest_shape', sourceLabel: undefined }))
     expect(other).toMatchObject({ sourceType: 'rest_shape', sourceLabel: undefined, basis: undefined })
     expect(other === undefined ? undefined : netOf(other)).toBeCloseTo(0.6)
   })
 
-  it('replaces a read row with the pushed copy of the same opportunity, newest first, 120 at most [E-A7-27]', () => {
-    const read = row({ route: 'Bybit -> OKX', detected_at: '2026-10-23T09:50:00', spread_pct: 0.5 })
+  it('reads a main-pipeline push as carrying no spread: the backend sends 0 there [E-A7-08→M68]', () => {
+    // The backend reads a field the pipeline never writes and sends 0 (the pipeline alerts only above 0).
+    const mainline = opportunityFromPush(
+      push({ sourceType: 'mainline_alert', sourceLabel: '主链实时套利预警', spreadPct: 0 }),
+    )
+    expect(mainline).toMatchObject({ sourceType: 'mainline_alert', basis: 'NET', spreadMissing: true, live: true })
+    expect(mainline?.spreadPct).toBeUndefined()
+    expect(mainline === undefined ? undefined : netOf(mainline)).toBeUndefined()
+    // Should the backend send the net spread one day, it is read as such.
+    const fixed = opportunityFromPush(push({ sourceType: 'mainline_alert', spreadPct: 0.0042 }))
+    expect(fixed?.spreadMissing).toBe(false)
+    expect(fixed === undefined ? undefined : netOf(fixed)).toBeCloseTo(0.42)
+    // A 0 from the independent job is a real 0.
+    expect(opportunityFromPush(push({ spreadPct: 0 }))?.spreadMissing).toBe(false)
+  })
+
+  it('keeps a read spread when the push of the same opportunity carries none [E-A7-27→M68]', () => {
+    const read = row({
+      route: 'okx -> binance',
+      detected_at: '2026-10-23T09:50:00',
+      spread_pct: 0.42,
+      spread_basis: 'NET',
+    })
+    const pushed = opportunityFromPush(
+      push({
+        symbol: 'BTC-USDT',
+        lowExchange: 'okx',
+        highExchange: 'binance',
+        detectedAt: Date.parse('2026-10-23T09:50:00Z'),
+        sourceType: 'mainline_alert',
+        spreadPct: 0,
+      }),
+    )
+    if (pushed === undefined) throw new TypeError('push')
+    expect(pushed.key).toBe(read.key)
+    const [merged] = mergeLive([read], [pushed])
+    expect(merged === undefined ? undefined : netOf(merged)).toBeCloseTo(0.42)
+    expect(merged?.live).toBe(true)
+    // With no read copy, the row stays without a spread.
+    const [alone] = mergeLive([], [pushed])
+    expect(alone?.spreadMissing).toBe(true)
+  })
+
+  it('replaces a read row with the pushed copy of the same opportunity, newest first, 120 at most [E-A7-27→M68]', () => {
+    const read = row({ route: 'bybit -> okx', detected_at: '2026-10-23T09:50:00', spread_pct: 0.5 })
     const pushed = opportunityFromPush(
       push({ symbol: 'BTC-USDT', detectedAt: Date.parse('2026-10-23T09:50:00Z'), spreadPct: 0.02 }),
     )
@@ -256,22 +296,22 @@ describe('arbitrage · conditions', () => {
       symbol: 'eth_usdt',
       buy: 'OKX',
       sell: 'Binance',
-      exchange: 'Bybit',
+      exchange: 'bybit',
       min: '0.2',
       hours: '72',
     })
     expect(query).toEqual({
       symbol: 'ETH-USDT',
       exchange: undefined,
-      route: { low: 'OKX', high: 'Binance' },
+      route: { low: 'okx', high: 'binance' },
       minNet: 0.2,
       hours: 72,
     })
     expect(arbitrageSearchOf(query)).toEqual({
       symbol: 'ETH-USDT',
       exchange: undefined,
-      buy: 'OKX',
-      sell: 'Binance',
+      buy: 'okx',
+      sell: 'binance',
       min: '0.2',
       hours: '72',
     })
@@ -289,17 +329,28 @@ describe('arbitrage · conditions', () => {
     expect(arbitrageQueryOf({ min: '11' }).minNet).toBe(0)
   })
 
+  it('writes exchanges in lower case, as the backend stores and matches them, and shows their names', () => {
+    expect(arbitrageQueryOf({ exchange: 'OKX' }).exchange).toBe('okx')
+    expect(requestParams(arbitrageQueryOf({ exchange: 'Binance' }))).toMatchObject({ exchange: 'binance' })
+    expect(requestParams(arbitrageQueryOf({ buy: 'OKX', sell: 'Bybit' }))).toMatchObject({ exchange: 'okx' })
+    expect(exchangeName('okx')).toBe('OKX')
+    expect(exchangeName('BINANCE')).toBe('Binance')
+    expect(exchangeName('bybit')).toBe('Bybit')
+    expect(exchangeName('kraken')).toBe('kraken')
+    expect(exchangeName(undefined)).toBe('—')
+  })
+
   it('asks for 120 rows and leaves out a minimum of 0 [E-A7-14] [E-A7-15]', () => {
     expect(requestParams(QUERY)).toEqual({ recentHours: '24', limit: '120' })
-    expect(requestParams({ ...QUERY, minNet: 0.25, symbol: 'BTC-USDT', exchange: 'OKX', hours: 6 })).toEqual({
+    expect(requestParams({ ...QUERY, minNet: 0.25, symbol: 'BTC-USDT', exchange: 'okx', hours: 6 })).toEqual({
       recentHours: '6',
       limit: '120',
       symbol: 'BTC-USDT',
-      exchange: 'OKX',
+      exchange: 'okx',
       minSpreadPct: '0.25',
     })
     // The backend filters one exchange: a route is asked for by where it buys.
-    expect(requestParams({ ...QUERY, route: { low: 'OKX', high: 'Binance' } })).toMatchObject({ exchange: 'OKX' })
+    expect(requestParams({ ...QUERY, route: { low: 'okx', high: 'binance' } })).toMatchObject({ exchange: 'okx' })
   })
 
   it('matches an exchange on either leg, a route on both, and the minimum on the net spread [E-A7-28→M64]', () => {

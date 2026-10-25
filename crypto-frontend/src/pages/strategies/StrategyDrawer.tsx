@@ -6,7 +6,7 @@ import {
   DESCRIPTION_MAX,
   draftOf,
   draftProblems,
-  EDITABLE_TYPES,
+  CREATABLE_TYPES,
   newDraft,
   strategyMutations,
   StrategyRefused,
@@ -119,20 +119,24 @@ export function StrategyDrawer({
             <select
               className={SELECT}
               value={draft.type}
-              disabled={!type.editable}
+              disabled={!type.creatable}
               onChange={(event) => {
                 setDraft(withType(draft, event.target.value))
               }}
             >
-              {!type.editable && <option value={type.type}>{type.label}</option>}
-              {EDITABLE_TYPES.map((each) => (
+              {!type.creatable && <option value={type.type}>{type.label}</option>}
+              {CREATABLE_TYPES.map((each) => (
                 <option key={each.type} value={each.type}>
                   {each.label}
                 </option>
               ))}
             </select>
-            {!type.editable && (
-              <span className="text-xs text-text-3">这是旧版本的类型：参数不能在这里修改，保存时原样保留。</span>
+            {!type.creatable && (
+              <span className="text-xs text-text-3">
+                {type.executes
+                  ? '这是旧版本的类型：后端按对应的新类型执行，参数可以修改；类型不能更改。'
+                  : '这是旧版本的类型：后端不执行它，参数不能在这里修改，保存时原样保留；不能启用。'}
+              </span>
             )}
           </label>
 
@@ -226,6 +230,8 @@ export function StrategyDrawer({
             label="启用"
             showLabel
             checked={draft.enabled}
+            // A type the engine does not run can be switched off, not on.
+            disabled={!type.executes && !draft.enabled}
             onChange={(enabled) => {
               set({ enabled })
             }}

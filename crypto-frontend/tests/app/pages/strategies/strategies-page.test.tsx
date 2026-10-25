@@ -381,7 +381,7 @@ describe('strategies page · creating and editing', () => {
     })
   })
 
-  it('shows a type from older versions read-only and saves its parameters as they are', async () => {
+  it('shows a type the engine does not run read-only, saves its parameters as they are, and lets it be switched off only', async () => {
     const user = userEvent.setup()
     const { writes } = serveStrategies({
       lists: [
@@ -404,10 +404,15 @@ describe('strategies page · creating and editing', () => {
     expect(legacy).toHaveTextContent('波动率预警（旧类型）')
     expect(legacy).toHaveTextContent('全部交易对')
     expect(legacy).toHaveTextContent('window 30')
+    expect(legacy).toHaveTextContent('后端不执行此类型')
+    // On, it can be switched off.
+    expect(within(legacy).getByRole('switch', { name: '启用 旧波动率' })).toBeEnabled()
     await user.click(within(legacy).getByRole('button', { name: '编辑 旧波动率' }))
     const drawer = await screen.findByRole('dialog', { name: '编辑策略：旧波动率' })
     expect(within(drawer).getByRole('combobox', { name: /^策略类型/ })).toBeDisabled()
-    expect(within(drawer).getByText('这是旧版本的类型：参数不能在这里修改，保存时原样保留。')).toBeInTheDocument()
+    expect(
+      within(drawer).getByText('这是旧版本的类型：后端不执行它，参数不能在这里修改，保存时原样保留；不能启用。'),
+    ).toBeInTheDocument()
     await user.click(within(drawer).getByRole('button', { name: '保存' }))
     await screen.findByText(/已保存/)
     expect(writes.at(-1)?.body).toMatchObject({
@@ -415,6 +420,73 @@ describe('strategies page · creating and editing', () => {
       symbols: '*',
       parameters: { window: 30 },
     })
+  })
+
+  it('cannot switch on a type the engine does not run', async () => {
+    const user = userEvent.setup()
+    serveStrategies({
+      lists: [
+        () =>
+          listWith((rows) => [
+            ...rows,
+            {
+              id: 9,
+              strategyName: '旧价格',
+              strategyType: 'PRICE_ALERT',
+              symbols: '*',
+              enabled: false,
+              parameters: { price: 1 },
+            },
+          ]),
+      ],
+    })
+    await renderStrategies()
+    const legacy = await row('旧价格')
+    expect(within(legacy).getByRole('switch', { name: '启用 旧价格' })).toBeDisabled()
+    await user.click(within(legacy).getByRole('button', { name: '编辑 旧价格' }))
+    const drawer = await screen.findByRole('dialog', { name: '编辑策略：旧价格' })
+    expect(within(drawer).getByRole('switch', { name: '启用' })).toBeDisabled()
+  })
+
+  it('edits an older type the engine runs as its twin, with the twin’s parameters, and keeps its type', async () => {
+    const user = userEvent.setup()
+    const { writes } = serveStrategies({
+      lists: [
+        () =>
+          listWith((rows) => [
+            ...rows,
+            {
+              id: 10,
+              strategyName: '旧巨鲸',
+              strategyType: 'WHALE_ALERT',
+              symbols: 'BTC-USDT',
+              enabled: true,
+              parameters: { minAmount: '200000' },
+            },
+          ]),
+      ],
+    })
+    await renderStrategies()
+    const legacy = await row('旧巨鲸')
+    expect(legacy).toHaveTextContent('最小金额 200,000 USDT')
+    expect(legacy).not.toHaveTextContent('后端不执行此类型')
+    await user.click(within(legacy).getByRole('button', { name: '编辑 旧巨鲸' }))
+    const drawer = await screen.findByRole('dialog', { name: '编辑策略：旧巨鲸' })
+    expect(within(drawer).getByRole('combobox', { name: /^策略类型/ })).toBeDisabled()
+    expect(
+      within(drawer).getByText('这是旧版本的类型：后端按对应的新类型执行，参数可以修改；类型不能更改。'),
+    ).toBeInTheDocument()
+    const amount = within(drawer).getByRole('textbox', { name: /^最小金额/ })
+    expect(amount).toHaveValue('200000')
+    await user.clear(amount)
+    await user.type(amount, '5000')
+    await user.click(within(drawer).getByRole('button', { name: '保存' }))
+    expect(within(drawer).getByText(/最小金额须在/)).toBeInTheDocument()
+    await user.clear(amount)
+    await user.type(amount, '300000')
+    await user.click(within(drawer).getByRole('button', { name: '保存' }))
+    await screen.findByText(/已保存/)
+    expect(writes.at(-1)?.body).toMatchObject({ strategyType: 'WHALE_ALERT', parameters: { minAmount: 300000 } })
   })
 })
 

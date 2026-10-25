@@ -102,17 +102,30 @@ describe('strategies · types and parameters', () => {
     ])
     expect(parameterSummary('VOLUME_ANOMALY', { multiplier: 2.5 })).toEqual(['倍数 2.5 倍', '基准窗口 未提供'])
     expect(parameterSummary('WHALE_TRADE', { minAmount: 100000 })).toEqual(['最小金额 100,000 USDT'])
+    // A number written as text is read as the engine reads it; other text is not a number.
     expect(parameterSummary('PRICE_DROP', { threshold: '3', timeWindow: 0 })).toEqual([
-      '下跌阈值 未提供',
+      '下跌阈值 3%',
       '时间窗口 0 分钟',
     ])
+    expect(parameterSummary('PRICE_DROP', { threshold: 'abc', timeWindow: true })).toEqual([
+      '下跌阈值 未提供',
+      '时间窗口 未提供',
+    ])
+    expect(parameterSummary('WHALE_ALERT', { minAmount: 200000 })).toEqual(['最小金额 200,000 USDT'])
     expect(parameterSummary('VOLATILITY_ALERT', { window: 30, mode: 'atr' })).toEqual(['window 30', 'mode "atr"'])
   })
 
-  it('knows the four editable types and keeps the backend’s other types read-only', () => {
-    expect(typeOf('PRICE_SPIKE')).toMatchObject({ label: '价格暴涨', editable: true })
-    expect(typeOf('WHALE_ALERT')).toMatchObject({ label: '巨鲸预警（旧类型）', editable: false })
-    expect(typeOf('SOMETHING')).toMatchObject({ label: 'SOMETHING', editable: false, parameters: [] })
+  it('offers the four current types; runs two older ones as their twins and never the other two', () => {
+    expect(typeOf('PRICE_SPIKE')).toMatchObject({ label: '价格暴涨', creatable: true, editable: true, executes: true })
+    // The engine runs a volume alert as a volume anomaly, a whale alert as a whale trade.
+    expect(typeOf('VOLUME_ALERT')).toMatchObject({ creatable: false, editable: true, executes: true })
+    expect(typeOf('VOLUME_ALERT').parameters).toBe(typeOf('VOLUME_ANOMALY').parameters)
+    expect(typeOf('WHALE_ALERT')).toMatchObject({ label: '巨鲸预警（旧类型）', creatable: false, editable: true })
+    expect(typeOf('WHALE_ALERT').parameters).toBe(typeOf('WHALE_TRADE').parameters)
+    for (const name of ['PRICE_ALERT', 'VOLATILITY_ALERT', 'SOMETHING']) {
+      expect(typeOf(name)).toMatchObject({ creatable: false, editable: false, executes: false, parameters: [] })
+    }
+    expect(typeOf('SOMETHING').label).toBe('SOMETHING')
   })
 
   it('checks a parameter against its range, step and decimals', () => {

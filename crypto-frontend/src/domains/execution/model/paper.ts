@@ -66,9 +66,15 @@ export function paperSnapshotFrom(data: unknown): PaperSnapshot {
   }
 }
 
-/** Whether a feed moved the account on: it took a bar newer than the one it had. */
+/**
+ * Whether a feed moved the account on: the answer carries the feed's own fields and a bar newer than
+ * the one known. The backend sets the feed fields (mode, signal, sources) only on a bar it took, and
+ * leaves them out of the answer to an ignored one; a bar newer than the known one alone is not enough,
+ * since what is known may be older than the account (another tab, the 60-second reread).
+ */
 export function advanced(before: PaperSnapshot | undefined, after: PaperSnapshot): boolean {
   if (after.lastBarAt === undefined) return false
+  if (after.signalSource === undefined && after.dataSource === undefined) return false
   return before?.lastBarAt === undefined || after.lastBarAt > before.lastBarAt
 }
 
@@ -77,19 +83,31 @@ export interface Holding {
   value: number
   cash: number | undefined
   equity: number
-  /** The open buy's price × quantity, when the fills show it. */
+  /** The cash spent on what is held, fees included, since the position opened; every buy counts. */
   cost: number | undefined
 }
 
-/** What the account holds at its last bar; nothing when it holds nothing. */
-export function holdingOf(result: RunResult): Holding | undefined {
-  const last = result.equity.at(-1)
+/**
+ * What the account holds at its last bar; nothing when it holds nothing. Its cost is read from the
+ * equity curve: the cash each point spent since the position opened (from `initialCash` when it opened
+ * on the first point), so a second buy adds to it and the fees are in it. Unknown when a point on the
+ * way has no cash.
+ */
+export function holdingOf(result: RunResult, initialCash: number | undefined): Holding | undefined {
+  const points = result.equity
+  const last = points.at(-1)
   if (last?.position === undefined || last.position <= 0) return undefined
-  const lastFill = result.fills.at(-1)
-  const cost =
-    lastFill?.side === 'BUY' && lastFill.price !== undefined && lastFill.quantity !== undefined
-      ? lastFill.price * lastFill.quantity
-      : undefined
+  const opened = points.findLastIndex((point) => point.position === undefined || point.position <= 0) + 1
+  let cost: number | undefined = 0
+  let previous = opened === 0 ? initialCash : points[opened - 1]?.cash
+  for (const point of points.slice(opened)) {
+    if (previous === undefined || point.cash === undefined || cost === undefined) {
+      cost = undefined
+      break
+    }
+    cost += Math.max(0, previous - point.cash)
+    previous = point.cash
+  }
   return { value: last.position, cash: last.cash, equity: last.equity, cost }
 }
 
@@ -116,7 +134,7 @@ export function paperFigures(snapshot: PaperSnapshot): PaperFigures | undefined 
       note: '尚无 Bar：后端在第一根 Bar 之前按 10,000 为基数计算收益（含年化），与账户的初始资金无关，所以这里不显示。',
     }
   }
-  if (holdingOf(snapshot.result) === undefined) return undefined
+  if (holdingOf(snapshot.result, snapshot.initialCash) === undefined) return undefined
   const initial = snapshot.initialCash ?? snapshot.result.equity[0]?.equity
   return {
     totalReturnPct: initial === undefined ? undefined : returnOf(last.equity, initial),

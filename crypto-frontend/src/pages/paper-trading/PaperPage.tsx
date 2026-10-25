@@ -30,6 +30,7 @@ import {
 import {
   Button,
   ConfirmDialog,
+  Delta,
   ErrorState,
   IconButton,
   KeyValueList,
@@ -112,15 +113,19 @@ function AccountCode({ accountId }: { accountId: string }): React.JSX.Element {
 /** A price written by hand: a number above 0. */
 const validPrice = (text: string): boolean => text.trim() !== '' && Number.isFinite(Number(text)) && Number(text) > 0
 
+/** A debug bar's prices start at the latest fill's price; without a fill they are left to be typed. */
 function DebugForm({
   disabled,
+  lastPrice,
   onWrite,
 }: {
   disabled: boolean
+  lastPrice: number | undefined
   onWrite: (bar: { open: number; close: number; signal: BarSignal }) => void
 }): React.JSX.Element {
-  const [open, setOpen] = useState('100')
-  const [close, setClose] = useState('100')
+  const start = lastPrice === undefined ? '' : String(lastPrice)
+  const [open, setOpen] = useState(start)
+  const [close, setClose] = useState(start)
   const [signal, setSignal] = useState<BarSignal>('HOLD')
   const ready = validPrice(open) && validPrice(close)
   return (
@@ -205,7 +210,7 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
   const remembered = stored === '' ? [] : readPaperAccounts(userId)
   const pairs = watchlist.data?.available.map((pair) => pair.symbol) ?? COINS.map((coin) => coin.symbol)
   const [initial, setInitial] = useState<PaperDraft>(() => newPaperDraft())
-  const holding = snapshot === undefined ? undefined : holdingOf(snapshot.result)
+  const holding = snapshot === undefined ? undefined : holdingOf(snapshot.result, snapshot.initialCash)
   const auto = snapshot?.feedMode === 'REALTIME'
   const figures = snapshot === undefined ? undefined : paperFigures(snapshot)
 
@@ -283,7 +288,7 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
               </p>
             ) : (
               <ErrorState
-                title="来源模拟盘账户读取失败"
+                title="账户读取失败"
                 onRetry={() => void paper.read.refetch()}
                 retrying={paper.read.isFetching}
               >
@@ -364,7 +369,11 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                     <p className="text-xs text-text-3">
                       Bar 时间取点击时刻；写入后账户只认手动 Bar，之后时间更早的实时 Bar 会被跳过。
                     </p>
-                    <DebugForm disabled={paper.busy} onWrite={paper.feedDebug} />
+                    <DebugForm
+                      disabled={paper.busy}
+                      lastPrice={snapshot.result.fills.findLast((fill) => fill.price !== undefined)?.price}
+                      onWrite={paper.feedDebug}
+                    />
                   </section>
                 )}
               </div>
@@ -405,6 +414,7 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
               title="模拟盘绩效"
               result={snapshot.result}
               initialCash={snapshot.initialCash}
+              openPosition="仍持有的仓位未平，不计入回合"
               {...(figures === undefined ? {} : { overrides: figures })}
               caveat={
                 holding === undefined ? undefined : (
@@ -413,10 +423,15 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                       items={[
                         { key: '持仓市值', value: usd(holding.value) },
                         { key: '现金', value: usd(holding.cash) },
-                        { key: '成本（买入价 × 数量）', value: usd(holding.cost) },
+                        { key: '持仓成本（含手续费）', value: usd(holding.cost) },
                         {
                           key: '浮动盈亏',
-                          value: holding.cost === undefined ? '未提供' : usd(holding.value - holding.cost),
+                          value:
+                            holding.cost === undefined ? (
+                              '未提供'
+                            ) : (
+                              <Delta value={holding.value - holding.cost} unit=" USD" />
+                            ),
                         },
                       ]}
                     />

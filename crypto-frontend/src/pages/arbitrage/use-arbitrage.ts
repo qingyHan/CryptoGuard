@@ -1,4 +1,4 @@
-import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import {
@@ -44,11 +44,13 @@ interface Pushed {
  */
 export function useArbitrage(platform: Platform, query: ArbitrageQuery): ArbitrageView {
   const hub = useRealtimeHub()
+  const client = useQueryClient()
   const live = useRealtimeStatus(hub).status === 'live'
   const profile = useQuery(sessionQueries.me(platform)).data
   // Not polled while refused: the refusal of the previous render decides this render's timer.
   const [paused, setPaused] = useState(false)
-  const read = useQuery(arbitrageQueries.opportunities(platform, query, live, paused))
+  const options = arbitrageQueries.opportunities(platform, query, live, paused)
+  const read = useQuery(options)
   const denied = useRefusal(read)
   if (denied !== paused) setPaused(denied)
 
@@ -59,6 +61,8 @@ export function useArbitrage(platform: Platform, query: ArbitrageQuery): Arbitra
   const onPush = (message: unknown): void => {
     const item = opportunityFromPush(message)
     if (item === undefined || !matches(item, query)) return
+    // A main-pipeline push carries no spread: the read brings it.
+    if (item.spreadMissing) void client.invalidateQueries({ queryKey: options.queryKey })
     setPushed((current) =>
       current.key === key
         ? {

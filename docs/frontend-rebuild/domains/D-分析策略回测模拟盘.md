@@ -782,7 +782,7 @@
 - **D-P7-15** 晚到的路由账户加载不得覆盖手动启动的账户，且 `starting` 最终为 false，表单保持手动值（同上）。
 - **D-P7-16** 实时模式：页面含“实时喂数状态/实时模式/调试模式/数据新鲜度/信号来源”（同上）。
 - **D-P7-17** 实时请求使用**会话启动时的周期**（改表单不影响）（同上）。
-- **D-P7-18** 实时 KPI 的 `decisionTraceId` 为 `paper:paper-1234567890:BTC-USDT:1m:1781858580000:MODEL:HOLD`，`dataFreshnessMs=1200`；页面显示 `MODEL`、`REALTIME_KLINE`（同上）。
+- **D-P7-18** 实时 KPI 的 `decisionTraceId` 为 `paper:paper-1234567890:BTC-USDT:1m:1781858580000:MODEL:HOLD`，`dataFreshnessMs=1200`；页面显示 `MODEL`、`REALTIME_KLINE`（同上）。 说明：真实后端的实时喂数写 `signalSource=SYSTEM`（本地栈采样），重建按真实值测试，轨迹为 `…:SYSTEM:HOLD`、页面显示 `SYSTEM`；行为不变。
 - **D-P7-19** 手动/实时响应无效（`{data:{result:{}}}` / `{data:null}`）：快照对象保持不变（同一引用），不发 KPI（同上）。
 - **D-P7-20** 卸载后晚到的实时响应不写快照、不发 KPI（同上）。
 - **D-P7-21** 回测→模拟盘：URL 为 `/paper-trading?accountId=<id>`，页面显示“来源回测 {前12位}”“数据版本 canonical-v1”及免责声明；创建来源账户请求无 body（`tests/e2e/backtest-run.spec.js` 跨页部分）。

@@ -31,7 +31,8 @@ export type BacktestAddress = BacktestSearch
 export interface BacktestPageProps {
   platform: Platform
   address: BacktestAddress
-  onAddress: (next: BacktestAddress) => void
+  /** Changes the address from what it is when the change lands, not from when it was asked for. */
+  onAddress: (change: (current: BacktestAddress) => BacktestAddress) => void
 }
 
 const TIME = new Intl.DateTimeFormat('zh-CN', {
@@ -41,6 +42,12 @@ const TIME = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
   hour12: false,
 })
+
+/** A return as shown to two decimals: one that shows as 0.00% is flat, neither a profit nor a loss. */
+const flat = (pct: number): boolean => Math.abs(pct) < 0.005
+const outcomeText = (pct: number): string => (flat(pct) ? '持平' : pct > 0 ? '盈利' : '亏损')
+const outcomeTone = (pct: number): 'neutral' | 'ok' | 'critical' =>
+  flat(pct) ? 'neutral' : pct > 0 ? 'ok' : 'critical'
 
 const strategyLabel = (id: string | undefined): string => (id === undefined ? '—' : (strategyOf(id)?.label ?? id))
 
@@ -116,12 +123,15 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
   const toPaper = useMutation(executionMutations.paperFromRun(platform))
   const [draft, setDraft] = useState<BacktestDraft>(() => newBacktestDraft(Date.now()))
   const [submitted, setSubmitted] = useState<Submitted | undefined>(undefined)
-  // The wait for a run in flight, so leaving the page ends it: a resource to release on unmount,
-  // not a value to render.
+  // The wait for a run in flight, and the page being left: resources to release on unmount, not
+  // values to render. A run has its own wait; leaving ends it and every other answer still awaited.
   const waiting = useRef<AbortController | undefined>(undefined)
+  const leaving = useRef<AbortController | undefined>(undefined)
   useEffect(() => {
-    waiting.current = new AbortController()
+    const page = new AbortController()
+    leaving.current = page
     return () => {
+      page.abort()
       waiting.current?.abort()
     }
   }, [])
@@ -135,7 +145,7 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
   // account for the same run. Once the page is left, the answer is not followed.
   const continueOnPaper = async (runId: string): Promise<void> => {
     if (toPaper.isPending) return
-    const signal = waiting.current?.signal
+    const signal = leaving.current?.signal
     try {
       const account = await toPaper.mutateAsync(runId)
       if (signal?.aborted === true) return
@@ -152,7 +162,7 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
     try {
       const created = await create.mutateAsync({ draft: next, signal: controller.signal })
       setSubmitted({ draft: next, startedAt: Date.now(), created })
-      onAddress({ ...address, run: created.runId })
+      onAddress((current) => ({ ...current, run: created.runId }))
       void client.invalidateQueries({ queryKey: executionQueries.recentRunsKey() })
     } catch {
       // The failure is shown from the mutation's state.
@@ -199,10 +209,9 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
           />
           {create.isPending && submitted !== undefined && (
             <Notice tone="neutral">
-              <output>
-                回测运行中，已用 {formatDuration(now - submitted.startedAt)}
-                。后端跑完才回答；离开本页只停止等待，运行完成后会出现在运行历史中。
-              </output>
+              {/* Announced once; the time ticking beside it is not. */}
+              <output>回测运行中。后端跑完才回答；离开本页只停止等待，运行完成后会出现在运行历史中。</output>{' '}
+              <span className="tabular">已用 {formatDuration(now - submitted.startedAt)}</span>
             </Notice>
           )}
           {toPaper.isError && (
@@ -247,13 +256,12 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
               title="回测结果统计"
               result={result.data}
               initialCash={initialCash}
+              openPosition="回测结束时仍持有的仓位按末价平仓，计入其中"
               tools={
                 <span className="flex flex-wrap items-center gap-2">
                   <RunCode runId={run} />
                   {result.data.totalReturnPct !== undefined && (
-                    <Tag tone={result.data.totalReturnPct >= 0 ? 'ok' : 'critical'}>
-                      {result.data.totalReturnPct >= 0 ? '盈利' : '亏损'}
-                    </Tag>
+                    <Tag tone={outcomeTone(result.data.totalReturnPct)}>{outcomeText(result.data.totalReturnPct)}</Tag>
                   )}
                   <Button
                     size="sm"
@@ -288,10 +296,10 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
         compared={compare}
         fresh={submitted?.created?.runId}
         onOpen={(runId) => {
-          onAddress({ ...address, run: runId })
+          onAddress((current) => ({ ...current, run: runId }))
         }}
         onCompare={(runIds) => {
-          onAddress({ ...address, compare: runIds.length === 0 ? undefined : runIds.join(',') })
+          onAddress((current) => ({ ...current, compare: runIds.length === 0 ? undefined : runIds.join(',') }))
         }}
       />
     </div>

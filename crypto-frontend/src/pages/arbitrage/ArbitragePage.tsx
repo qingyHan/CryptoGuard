@@ -4,6 +4,7 @@ import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
 import {
   arbitrageQueryOf,
   arbitrageSearchOf,
+  exchangeName,
   frequencyText,
   hasConditions,
   KNOWN_EXCHANGES,
@@ -80,13 +81,20 @@ export function ArbitragePage({ platform, address, onAddress }: ArbitragePagePro
       ...COINS.map((coin) => coin.symbol),
     ]),
   ]
+  // Exchanges in lower case, as the backend writes and matches them; each once.
   const exchanges = [
-    ...new Set([
-      ...KNOWN_EXCHANGES,
-      ...view.items.flatMap((item) => [item.low.exchange ?? [], item.high.exchange ?? []].flat()),
-      ...(query.exchange === undefined ? [] : [query.exchange]),
-    ]),
+    ...new Set(
+      [
+        ...KNOWN_EXCHANGES,
+        ...view.items.flatMap((item) => [item.low.exchange ?? [], item.high.exchange ?? []].flat()),
+        ...(query.exchange === undefined ? [] : [query.exchange]),
+      ].map((exchange) => exchange.toLowerCase()),
+    ),
   ]
+  // The backend counts by one exchange and by each source's own spread; with a route or a net minimum the
+  // table narrows further, so the count shown is the table's own.
+  const narrowedHere = query.route !== undefined || query.minNet > 0
+  const shownTotal = narrowedHere ? view.items.length : snapshot?.summary.total
   const readAge = read.dataUpdatedAt === 0 || snapshot === undefined ? undefined : formatAge(read.dataUpdatedAt, now)
 
   return (
@@ -154,8 +162,10 @@ export function ArbitragePage({ platform, address, onAddress }: ArbitragePagePro
                   stats={[
                     {
                       label: '窗口内机会',
-                      value: countText(snapshot.summary.total),
-                      note: `近 ${String(query.hours)} 小时 · 其中最近 24 小时 ${countText(snapshot.summary.last24h)} · 按读取计，不含之后的实时推送`,
+                      value: countText(shownTotal),
+                      note: narrowedHere
+                        ? `已加载机会中符合全部条件的（最多加载 120 条）；后端按单一交易所与各自口径计 ${countText(snapshot.summary.total)} 条`
+                        : `近 ${String(query.hours)} 小时 · 其中最近 24 小时 ${countText(snapshot.summary.last24h)} · 按读取计，不含之后的实时推送`,
                     },
                     {
                       label: '平均净价差',
@@ -170,7 +180,7 @@ export function ArbitragePage({ platform, address, onAddress }: ArbitragePagePro
                     {
                       label: '套利频率',
                       value: frequencyText(snapshot.summary.total, query.hours),
-                      note: `${String(query.hours)} 小时窗口内，按读取计`,
+                      note: `${String(query.hours)} 小时窗口内，按后端读取计数`,
                     },
                   ]}
                 />
@@ -207,8 +217,8 @@ export function ArbitragePage({ platform, address, onAddress }: ArbitragePagePro
               <ArbitrageFilters query={query} symbols={symbols} exchanges={exchanges} onQuery={setQuery} />
               {query.route !== undefined && (
                 <p className="text-xs text-text-3">
-                  后端只能按一个交易所筛选：先按买入所 {query.route.low} 读取，再在读到的机会中按卖出所{' '}
-                  {query.route.high} 过滤。
+                  后端只能按一个交易所筛选：先按买入所 {exchangeName(query.route.low)} 读取，再在读到的机会中按卖出所{' '}
+                  {exchangeName(query.route.high)} 过滤。
                 </p>
               )}
               {snapshot !== undefined && (

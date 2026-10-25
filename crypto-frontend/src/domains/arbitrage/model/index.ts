@@ -2,6 +2,7 @@ export {
   byNet,
   costOf,
   costText,
+  exchangeName,
   grossOf,
   hasBreakdown,
   netOf,

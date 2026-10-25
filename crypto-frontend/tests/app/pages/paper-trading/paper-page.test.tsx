@@ -173,10 +173,14 @@ describe('paper trading page · opening', () => {
     const holding = await screen.findByRole('region', { name: '当前持仓' })
     expect(holding).toHaveTextContent('持仓市值$47,893.82')
     expect(holding).toHaveTextContent('现金$2,500.00')
+    expect(holding).toHaveTextContent('持仓成本（含手续费）$47,500.00')
+    expect(holding).toHaveTextContent('浮动盈亏▲ +393.82 USD')
     expect(screen.getByText(/持仓中：后端的总收益与最终资金只计现金/)).toBeInTheDocument()
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('总收益率▲ +0.79%')
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('最终资金$50,393.82')
     expect(screen.getByRole('region', { name: '交易质量' })).toHaveTextContent('胜率无平仓回合')
+    expect(screen.getByRole('region', { name: '交易质量' })).toHaveTextContent('仍持有的仓位未平，不计入回合')
+    expect(screen.getByRole('region', { name: '交易质量' })).not.toHaveTextContent('按末价平仓')
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('年化收益率未提供')
   })
 
@@ -297,6 +301,18 @@ describe('paper trading page · feeding', () => {
     })
   })
 
+  it('does not take an ignored bar for a move when the page knew the account from before its newest bar', async () => {
+    const user = userEvent.setup()
+    // The page read the account before any bar; another tab fed it since. The ignored answer carries
+    // that newer bar, without the feed fields.
+    const calls = servePaper({ accounts: { [ACCOUNT]: () => answer('paper/started') } })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    expect(await screen.findByText('没有新 Bar：后端忽略了不晚于最新一根的 Bar，账户没有变化。')).toBeInTheDocument()
+    expect(screen.queryByText(/^已推进到/)).not.toBeInTheDocument()
+    expect(calls.events).toEqual([])
+  })
+
   it('keeps the account as it was when the answer is not an account, and reports nothing [D-P7-19]', async () => {
     const user = userEvent.setup()
     const calls = servePaper({
@@ -324,6 +340,13 @@ describe('paper trading page · feeding', () => {
     expect(confirm).toHaveTextContent('写入调试 Bar 会让该账户退出自动喂数')
     await user.click(within(confirm).getByRole('button', { name: '继续写入调试 Bar' }))
     const debug = await screen.findByRole('region', { name: '调试写入' })
+    // No fill yet: the prices are left to be typed, never a made-up default.
+    const open = within(debug).getByRole('textbox', { name: '开盘价' })
+    const close = within(debug).getByRole('textbox', { name: '收盘价' })
+    expect(open).toHaveValue('')
+    expect(within(debug).getByRole('button', { name: '写入 Bar' })).toBeDisabled()
+    await user.type(open, '100')
+    await user.type(close, '100')
     await user.click(within(debug).getByRole('radio', { name: '买入' }))
     await user.click(within(debug).getByRole('button', { name: '写入 Bar' }))
     // A change after the write was sent does not change what is reported.
@@ -373,6 +396,28 @@ describe('paper trading page · feeding', () => {
       expect(within(panel).getByRole('button', { name: '拉取最新实时 Bar' })).toBeEnabled()
     })
     expect(calls.requests.filter((request) => request.startsWith('POST'))).toHaveLength(1)
+  })
+
+  it('starts a debug bar at the latest fill’s price', async () => {
+    const user = userEvent.setup()
+    servePaper({ accounts: { [ACCOUNT]: () => answer('paper/fed.holding') } })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '写入调试 Bar…' }))
+    const debug = await screen.findByRole('region', { name: '调试写入' })
+    expect(within(debug).getByRole('textbox', { name: '开盘价' })).toHaveValue('102.051')
+    expect(within(debug).getByRole('textbox', { name: '收盘价' })).toHaveValue('102.051')
+  })
+
+  it('says an account that could not be read as such, with a retry', async () => {
+    servePaper({
+      accounts: {
+        [ACCOUNT]: () => HttpResponse.json({ code: 500, message: '服务器内部错误', success: false }, { status: 500 }),
+      },
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    expect(await screen.findByText('账户读取失败')).toBeInTheDocument()
+    expect(screen.queryByText('来源模拟盘账户读取失败')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /重试/ })).toBeInTheDocument()
   })
 
   it('drops the late answer of a feed for an account no longer shown [D-P7-06]', async () => {

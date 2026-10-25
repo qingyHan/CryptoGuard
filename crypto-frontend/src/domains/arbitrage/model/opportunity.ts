@@ -54,9 +54,17 @@ export interface Opportunity {
   detectedAt: number | undefined
   /** Pushed while the page was open, rather than read. */
   live: boolean
+  /** A pushed main-pipeline opportunity: the push carries no spread, a read brings it. */
+  spreadMissing: boolean
 }
 
 export const routeText = (route: Route): string => `${route.low} -> ${route.high}`
+
+const EXCHANGE_NAMES: Readonly<Record<string, string>> = { binance: 'Binance', okx: 'OKX', bybit: 'Bybit' }
+
+/** An exchange as people write it: the backend's `okx` is 「OKX」; one it does not know stays as written. */
+export const exchangeName = (exchange: string | undefined): string =>
+  exchange === undefined ? '—' : (EXCHANGE_NAMES[exchange.toLowerCase()] ?? exchange)
 
 const keyOf = (symbol: string, detectedAt: number | undefined, route: Route | undefined): string =>
   `${symbol}:${detectedAt === undefined ? '' : String(detectedAt)}:${route === undefined ? '' : routeText(route)}`
@@ -109,13 +117,17 @@ export function opportunityFrom(fields: Fields): Opportunity | undefined {
     high: { exchange: route?.high, price: numberIn(fields, 'high_price') },
     detectedAt,
     live: false,
+    spreadMissing: false,
   }
 }
 
 /**
  * A pushed opportunity (`ArbitrageAlertEvent`): camelCase only, `spreadPct` a ratio (0.005 is 0.5%),
- * no cost breakdown. A main-pipeline event's spread is already net; the independent job's is gross.
- * An event without a pair or a finite spread is dropped.
+ * no cost breakdown. The independent job's spread is gross. A main-pipeline event has none: the
+ * backend reads `spreadPct` from the alert, which the pipeline never writes (it writes the net and
+ * gross spreads), and sends 0 — never a real value, since the pipeline only alerts on a net spread
+ * above 0. Its spread is unknown until the opportunity is read. An event without a pair or a finite
+ * spread is dropped.
  */
 export function opportunityFromPush(message: unknown): Opportunity | undefined {
   if (!isRecord(message)) return undefined
@@ -128,7 +140,8 @@ export function opportunityFromPush(message: unknown): Opportunity | undefined {
   const route = low !== undefined && high !== undefined ? { low, high } : undefined
   const detectedAt = momentIn(message, 'detectedAt')
   const sourceType = textIn(message, 'sourceType') ?? 'independent_job'
-  const spreadPct = ratio * 100
+  const spreadMissing = sourceType === 'mainline_alert' && ratio === 0
+  const spreadPct = spreadMissing ? undefined : ratio * 100
   const basis = sourceType === 'mainline_alert' ? 'NET' : sourceType === 'independent_job' ? 'GROSS' : undefined
   return {
     key: keyOf(symbol, detectedAt, route),
@@ -152,6 +165,7 @@ export function opportunityFromPush(message: unknown): Opportunity | undefined {
     high: { exchange: high, price: numberIn(message, 'highPrice') },
     detectedAt,
     live: true,
+    spreadMissing,
   }
 }
 

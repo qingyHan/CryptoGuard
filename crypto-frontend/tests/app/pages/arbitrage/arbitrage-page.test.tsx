@@ -89,16 +89,16 @@ const pushed = (fields: Json = {}): Json => ({
   tenantId: 1,
   symbol: 'XRP-USDT',
   detectedAt: Date.parse('2026-10-23T10:05:00Z'),
-  highExchange: 'Binance',
+  highExchange: 'binance',
   highPrice: 0.5521,
-  lowExchange: 'OKX',
+  lowExchange: 'okx',
   lowPrice: 0.5487,
   spread: 0.0034,
   spreadPct: 0.0062,
   durationMs: 900,
   exchangeCount: 3,
-  sourceType: 'mainline_alert',
-  sourceLabel: '主链实时套利预警',
+  sourceType: 'independent_job',
+  sourceLabel: '独立套利作业',
   ...fields,
 })
 
@@ -179,37 +179,46 @@ describe('arbitrage page · reading', () => {
     const user = userEvent.setup()
     const reads = serveArbitrage()
     const { router } = await renderArbitrage('/arbitrage?exchange=Bybit&hours=72')
+    await waitFor(() => {
+      expect(reads.at(-1)?.get('exchange')).toBe('bybit')
+    })
     await table()
 
     await user.click(
       within(screen.getByRole('list', { name: '活跃路线' })).getByRole('button', { name: /OKX → Binance/ }),
     )
     await waitFor(() => {
-      expect(router.state.location.search).toMatchObject({ buy: 'OKX', sell: 'Binance', hours: '72' })
+      expect(router.state.location.search).toMatchObject({ buy: 'okx', sell: 'binance', hours: '72' })
     })
-    expect(router.state.location.search).not.toHaveProperty('exchange', 'Bybit')
+    expect(router.state.location.search).not.toHaveProperty('exchange')
     await waitFor(() => {
-      expect(reads.at(-1)?.get('exchange')).toBe('OKX')
+      expect(reads.at(-1)?.get('exchange')).toBe('okx')
     })
     // The backend filters by the buying exchange; the selling one is applied to what it returns.
     await waitFor(async () => {
       expect(within(await table()).getAllByRole('row')).toHaveLength(2)
     })
     expect(screen.getByText(/先按买入所 OKX 读取，再在读到的机会中按卖出所/)).toBeInTheDocument()
+    // The backend's count is by the buying exchange alone: the count shown is the table's.
+    const count = within(conclusions()).getByText('窗口内机会').nextElementSibling
+    expect(count).toHaveTextContent(/^1$/)
+    expect(conclusions()).toHaveTextContent(
+      '已加载机会中符合全部条件的（最多加载 120 条）；后端按单一交易所与各自口径计 4 条',
+    )
 
     await user.click(within(screen.getByRole('list', { name: '活跃交易对' })).getByRole('button', { name: /BTC-USDT/ }))
     await waitFor(() => {
       expect(router.state.location.search).toMatchObject({
         symbol: 'BTC-USDT',
-        buy: 'OKX',
-        sell: 'Binance',
+        buy: 'okx',
+        sell: 'binance',
         hours: '72',
       })
     })
 
     await user.click(screen.getByRole('button', { name: '清除条件：OKX 买入 → Binance 卖出' }))
     await waitFor(() => {
-      expect(router.state.location.search).not.toHaveProperty('buy', 'OKX')
+      expect(router.state.location.search).not.toHaveProperty('buy')
     })
     expect(router.state.location.search).toMatchObject({ symbol: 'BTC-USDT' })
   })
@@ -281,6 +290,30 @@ describe('arbitrage page · reading', () => {
     expect(screen.queryByRole('table', { name: '套利机会' })).not.toBeInTheDocument()
   })
 
+  it('orders by net spread when asked, and says the order on the column header', async () => {
+    const user = userEvent.setup()
+    serveArbitrage()
+    await renderArbitrage()
+    const header = within(await table()).getByRole('columnheader', { name: /净价差/ })
+    expect(header).toHaveAttribute('aria-sort', 'none')
+    const symbols = async (): Promise<string[]> =>
+      within(await table())
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => row.querySelector('td')?.textContent ?? '')
+
+    await user.click(within(header).getByRole('button'))
+    expect(header).toHaveAttribute('aria-sort', 'descending')
+    expect(await symbols()).toEqual(['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'BNB-USDT'])
+    await user.click(within(header).getByRole('button'))
+    expect(header).toHaveAttribute('aria-sort', 'ascending')
+    expect(await symbols()).toEqual(['BNB-USDT', 'SOL-USDT', 'ETH-USDT', 'BTC-USDT'])
+    await user.click(within(header).getByRole('button'))
+    expect(header).toHaveAttribute('aria-sort', 'none')
+    // Other columns do not sort.
+    expect(within(await table()).getByRole('columnheader', { name: '交易对' })).not.toHaveAttribute('aria-sort')
+  })
+
   it('says when no opportunity meets the conditions', async () => {
     serveArbitrage([() => respondWith('arbitrage/opportunities.empty')])
     await renderArbitrage('/arbitrage?symbol=DOGE-USDT')
@@ -308,8 +341,10 @@ describe('arbitrage page · pushes', () => {
     const rows = within(await table()).getAllByRole('row')
     expect(rows).toHaveLength(6)
     expect(rows[1]).toHaveTextContent('XRP-USDT')
-    // A main-pipeline push is already net: 0.62%, not charged again.
-    expect(within(rows[1] ?? document.body).getByText('净价差 0.62%')).toBeInTheDocument()
+    // An independent-job push is gross: the assumed round trip is taken off.
+    expect(
+      within(rows[1] ?? document.body).getByText('毛价差 0.62% 减估算往返成本 0.25%，净价差 0.37%'),
+    ).toBeInTheDocument()
     expect(within(rows[1] ?? document.body).getByText('实时')).toBeInTheDocument()
     expect(screen.getByText(/^最近实时事件 10\/23/)).toBeInTheDocument()
 
@@ -318,6 +353,46 @@ describe('arbitrage page · pushes', () => {
       expect(realtime.subscribed()).not.toContain('/topic/arbitrage')
     })
     expect(realtime.subscribed()).not.toContain('/topic/tenant/1/arbitrage')
+  })
+
+  it('reads again for a main-pipeline push, which carries no spread, and keeps the read spread meanwhile [E-A7-08→M68] [E-A7-27→M68]', async () => {
+    const reads = serveArbitrage()
+    const { realtime } = await renderArbitrage()
+    await table()
+    act(() => {
+      realtime.connect()
+    })
+    await waitFor(() => {
+      expect(realtime.subscribed()).toContain('/topic/arbitrage')
+    })
+    const before = reads.length
+    act(() => {
+      // The backend sends 0 for a main-pipeline push: the read BTC-USDT row, and one not read yet.
+      realtime.deliver(
+        '/topic/arbitrage',
+        pushed({
+          symbol: 'BTC-USDT',
+          detectedAt: Date.parse('2026-10-23T09:58:00Z'),
+          lowExchange: 'okx',
+          highExchange: 'binance',
+          sourceType: 'mainline_alert',
+          sourceLabel: '主链实时套利预警',
+          spreadPct: 0,
+        }),
+      )
+      realtime.deliver('/topic/arbitrage', pushed({ sourceType: 'mainline_alert', spreadPct: 0 }))
+    })
+    const rows = within(await table()).getAllByRole('row')
+    expect(rows).toHaveLength(6)
+    expect(rows[1]).toHaveTextContent('XRP-USDT')
+    expect(within(rows[1] ?? document.body).getByText('推送未带价差，以读取为准')).toBeInTheDocument()
+    expect(
+      within(rows[2] ?? document.body).getByText('毛价差 0.67% 减往返成本 0.25%，净价差 0.42%'),
+    ).toBeInTheDocument()
+    expect(within(rows[2] ?? document.body).getByText('实时')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(reads.length).toBeGreaterThan(before)
+    })
   })
 
   it('says when the link drops that it reads on a timer instead [E-A7-31]', async () => {
@@ -352,7 +427,7 @@ describe('arbitrage page · pushes', () => {
     expect(screen.getByText('最近实时事件 暂无')).toBeInTheDocument()
   })
 
-  it('applies a push that arrives while a read is under way once it lands, over the read copy [E-A7-27] [E-A7-18]', async () => {
+  it('applies a push that arrives while a read is under way once it lands, over the read copy [E-A7-27→M68] [E-A7-18]', async () => {
     const gate = deferred()
     serveArbitrage([
       async () => {
@@ -374,9 +449,10 @@ describe('arbitrage page · pushes', () => {
         pushed({
           symbol: 'BTC-USDT',
           detectedAt: Date.parse('2026-10-23T09:58:00Z'),
+          sourceType: 'mainline_alert',
           spreadPct: 0.02,
-          lowExchange: 'OKX',
-          highExchange: 'Binance',
+          lowExchange: 'okx',
+          highExchange: 'binance',
         }),
       )
     })

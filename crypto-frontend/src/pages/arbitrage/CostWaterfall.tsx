@@ -22,6 +22,9 @@ export function CostWaterfall({ item, scale }: { item: Opportunity; scale: numbe
   const cost = costOf(item)
   const x = (value: number): number => Math.max(0, Math.min(WIDTH, (value / scale) * WIDTH))
   const kept = Math.max(net ?? 0, 0)
+  if (item.spreadMissing) {
+    return <span className="text-xs text-text-3">推送未带价差，以读取为准</span>
+  }
   const words =
     shown === undefined
       ? `净价差 ${pctText(net)}`

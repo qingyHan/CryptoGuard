@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import 'vitest-canvas-mock'
 
+import { sample } from '@test/fixtures/samples'
 import { respondWith } from '@test/msw/samples'
 import { server } from '@test/msw/server'
 import { renderRoute } from '@test/render-route'
@@ -213,6 +214,38 @@ describe('backtest page · running', () => {
     expect(within(screen.getByRole('table', { name: '成交记录' })).getAllByRole('row')).toHaveLength(9)
   })
 
+  it('calls a return that shows as 0.00% flat, and has no profit factor without a closed round', async () => {
+    serveBacktest()
+    const { body } = sample('backtests/result.ok')
+    const data = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
+    server.use(
+      http.get('/api/backtests/runs/:runId', () =>
+        HttpResponse.json({
+          code: 200,
+          message: 'Success',
+          data: {
+            ...(typeof data === 'object' ? data : {}),
+            totalReturn: 0.001,
+            totalTrades: 0,
+            winningTrades: 0,
+            losingTrades: 0,
+            profitFactor: null,
+          },
+        }),
+      ),
+    )
+    await renderBacktest(`/backtest?run=${RUN}`)
+    const quality = await screen.findByRole('region', { name: '交易质量' })
+    expect(quality).toHaveTextContent('Profit Factor无平仓回合')
+    expect(quality).not.toHaveTextContent('无亏损回合')
+    expect(quality).toHaveTextContent('回测结束时仍持有的仓位按末价平仓，计入其中')
+    expect(screen.getByText('持平')).toBeInTheDocument()
+    expect(screen.queryByText('盈利')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent(
+      '滑点体现在成交价中，手续费从现金扣除，二者均已计入盈亏',
+    )
+  })
+
   it('keeps the initial capital the run was made with when the settings change afterwards [D-B7-14]', async () => {
     const user = userEvent.setup()
     serveBacktest()
@@ -288,7 +321,12 @@ describe('backtest page · running', () => {
     await renderBacktest()
     await user.click(screen.getByRole('button', { name: '开始回测' }))
     expect(await screen.findByRole('button', { name: '回测运行中…' })).toBeDisabled()
-    expect(screen.getByText(/回测运行中，已用 \d+ 秒。后端跑完才回答/)).toBeInTheDocument()
+    // The notice is announced once; the time ticking beside it is not part of it.
+    const notice = screen.getAllByRole('status').find((each) => each.textContent.startsWith('回测运行中'))
+    if (notice === undefined) throw new TypeError('No notice.')
+    expect(notice).toHaveTextContent(/^回测运行中。后端跑完才回答/)
+    expect(notice).not.toHaveTextContent('已用')
+    expect(screen.getByText(/^已用 \d+ 秒$/)).toBeInTheDocument()
     gate.release()
     expect(await screen.findByRole('heading', { name: '回测结果统计' })).toBeInTheDocument()
     expect(calls.runs).toHaveLength(1)
@@ -423,6 +461,37 @@ describe('backtest page · continuing on paper', () => {
     expect(calls.toPaper).toHaveLength(1)
   })
 
+  it('follows no paper answer once the page is left, even with a run started meanwhile', async () => {
+    const user = userEvent.setup()
+    const paperGate = deferred()
+    const runGate = deferred()
+    serveBacktest({
+      toPaper: async () => {
+        await paperGate.promise
+        return respondWith('paper/from-backtest')
+      },
+      create: async () => {
+        await runGate.promise
+        return respondWith('backtests/created')
+      },
+    })
+    const { router } = await renderBacktest(`/backtest?run=${RUN}`)
+    await screen.findByRole('heading', { name: '回测结果统计' })
+    await user.click(screen.getByRole('button', { name: '在模拟盘中继续观察' }))
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    expect(await screen.findByRole('button', { name: '回测运行中…' })).toBeDisabled()
+    await act(async () => {
+      await router.navigate({ to: '/settings' })
+    })
+    paperGate.release()
+    runGate.release()
+    await act(async () => {
+      await paperGate.promise
+      await runGate.promise
+    })
+    expect(router.state.location.pathname).toBe('/settings')
+  })
+
   it('says why no account was made', async () => {
     const user = userEvent.setup()
     serveBacktest({ toPaper: () => respondWith('backtests/result.missing') })
@@ -459,6 +528,29 @@ describe('backtest page · history and comparison', () => {
     })
     expect(await screen.findByRole('heading', { name: '回测结果统计' })).toBeInTheDocument()
     expect(within(await history()).getByRole('button', { name: '已打开运行 be968100' })).toBeDisabled()
+  })
+
+  it('keeps the runs chosen for comparison while a run was under way, when it lands', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    serveBacktest({
+      create: async () => {
+        await gate.promise
+        return respondWith('backtests/created')
+      },
+    })
+    const { router } = await renderBacktest()
+    const table = await history()
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    await screen.findByRole('button', { name: '回测运行中…' })
+    await user.click(within(table).getByRole('checkbox', { name: `对比运行 ${RUN}` }))
+    await user.click(within(table).getByRole('checkbox', { name: `对比运行 ${OTHER}` }))
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ compare: `${RUN},${OTHER}` })
+    })
+    gate.release()
+    await screen.findByRole('heading', { name: '回测结果统计' })
+    expect(router.state.location.search).toMatchObject({ run: RUN, compare: `${RUN},${OTHER}` })
   })
 
   it('compares runs side by side, judging no unknown figure, and unchecks one on a second click [D-B7-41]', async () => {

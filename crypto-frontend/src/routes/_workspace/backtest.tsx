@@ -26,8 +26,8 @@ function BacktestRoute(): React.JSX.Element {
     <BacktestPage
       platform={platform}
       address={address}
-      onAddress={(next) => {
-        void navigate({ search: next, replace: true })
+      onAddress={(change) => {
+        void navigate({ search: (current) => change(current), replace: true })
       }}
     />
   )

@@ -1,10 +1,13 @@
-import type { ArbitrageQuery, ArbitrageSnapshot, Route } from '@/domains/arbitrage'
+import { exchangeName, type ArbitrageQuery, type ArbitrageSnapshot, type Route } from '@/domains/arbitrage'
 import { Panel } from '@/shared/ui'
 
 import { pctText } from './format'
 
 const CHIP =
   'inline-flex items-center gap-2 rounded-control border border-rule bg-ink-1 px-2.5 py-1 text-xs text-text-2 hover:bg-ink-2 aria-pressed:border-brand aria-pressed:bg-brand/10 aria-pressed:text-text-1'
+
+/** Exchanges are the same whatever their case: the address may carry either. */
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 const countWords = (count: number | undefined): string => (count === undefined ? '次数未知' : `${String(count)} 次`)
 
@@ -21,7 +24,8 @@ export interface ActivityBoardProps {
  * the backend's, which mixes gross and net.
  */
 export function ActivityBoard({ snapshot, query, onRoute, onSymbol }: ActivityBoardProps): React.JSX.Element {
-  const chosen = (route: Route): boolean => query.route?.low === route.low && query.route.high === route.high
+  const chosen = (route: Route): boolean =>
+    query.route !== undefined && same(query.route.low, route.low) && same(query.route.high, route.high)
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <Panel title="活跃路线" question="按出现次数与最大价差排序（价差为后端口径，毛净混合）">
@@ -40,7 +44,7 @@ export function ActivityBoard({ snapshot, query, onRoute, onSymbol }: ActivityBo
                   className={CHIP}
                 >
                   <span className="font-medium text-text-1">
-                    {activity.route.low} → {activity.route.high}
+                    {exchangeName(activity.route.low)} → {exchangeName(activity.route.high)}
                   </span>
                   <span className="tabular">
                     {countWords(activity.count)} · 均值 {pctText(activity.avgPct)} · 峰值 {pctText(activity.maxPct)}

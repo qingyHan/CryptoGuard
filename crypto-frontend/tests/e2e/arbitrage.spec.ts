@@ -26,6 +26,7 @@ test.describe('arbitrage', () => {
     await expect(table.getByText('毛价差 0.60% 减估算往返成本 0.25%，净价差 0.35%')).toBeAttached()
 
     await expect.poll(() => broker.subscriptions.has('/topic/tenant/1/arbitrage')).toBe(true)
+    const before = reads.length
     publish(
       broker,
       '/topic/tenant/1/arbitrage',
@@ -33,11 +34,12 @@ test.describe('arbitrage', () => {
         tenantId: 1,
         symbol: 'XRP-USDT',
         detectedAt: Date.parse('2026-10-23T10:05:00Z'),
-        highExchange: 'Binance',
+        highExchange: 'binance',
         highPrice: 0.5521,
-        lowExchange: 'OKX',
+        lowExchange: 'okx',
         lowPrice: 0.5487,
-        spreadPct: 0.0062,
+        // What the backend sends for a main-pipeline push: no spread.
+        spreadPct: 0,
         sourceType: 'mainline_alert',
         sourceLabel: '主链实时套利预警',
       },
@@ -45,13 +47,15 @@ test.describe('arbitrage', () => {
     )
     await expect(table.getByRole('row')).toHaveCount(6)
     await expect(table.getByRole('row').nth(1)).toContainText('XRP-USDT')
+    await expect(table.getByRole('row').nth(1)).toContainText('推送未带价差，以读取为准')
+    await expect.poll(() => reads.length).toBeGreaterThan(before)
     await expect(page.getByText('实时推送已连接，每 60 秒核对一次汇总')).toBeVisible()
   })
 
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA with opportunities and a narrowed route in the ${theme} theme`, async ({ page }) => {
       await serveArbitragePage(page)
-      await page.goto('/arbitrage?buy=OKX&sell=Binance')
+      await page.goto('/arbitrage?buy=okx&sell=binance')
       await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
       await expect(page.getByRole('table', { name: '套利机会' }).getByRole('row')).toHaveCount(2)
       expect((await axe(page)).violations).toEqual([])

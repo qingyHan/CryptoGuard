@@ -1,6 +1,6 @@
 import { XIcon } from '@phosphor-icons/react/dist/csr/X'
 
-import { hasConditions, WINDOWS, type ArbitrageQuery } from '@/domains/arbitrage'
+import { exchangeName, hasConditions, WINDOWS, type ArbitrageQuery } from '@/domains/arbitrage'
 import { Button, SegmentedControl } from '@/shared/ui'
 
 import { pctText } from './format'
@@ -63,10 +63,16 @@ export function ArbitrageFilters({ query, symbols, exchanges, onQuery }: Arbitra
     ...(query.symbol === undefined ? [] : [{ key: 'symbol', text: query.symbol, clear: { symbol: undefined } }]),
     ...(query.exchange === undefined
       ? []
-      : [{ key: 'exchange', text: `任一腿在 ${query.exchange}`, clear: { exchange: undefined } }]),
+      : [{ key: 'exchange', text: `任一腿在 ${exchangeName(query.exchange)}`, clear: { exchange: undefined } }]),
     ...(query.route === undefined
       ? []
-      : [{ key: 'route', text: `${query.route.low} 买入 → ${query.route.high} 卖出`, clear: { route: undefined } }]),
+      : [
+          {
+            key: 'route',
+            text: `${exchangeName(query.route.low)} 买入 → ${exchangeName(query.route.high)} 卖出`,
+            clear: { route: undefined },
+          },
+        ]),
     ...(query.minNet > 0 ? [{ key: 'min', text: `净价差 ≥ ${pctText(query.minNet)}`, clear: { minNet: 0 } }] : []),
   ]
   return (
@@ -85,7 +91,7 @@ export function ArbitrageFilters({ query, symbols, exchanges, onQuery }: Arbitra
           label="交易所（任一腿）"
           value={query.exchange}
           any="全部交易所"
-          options={exchanges.map((exchange) => ({ value: exchange, label: exchange }))}
+          options={exchanges.map((exchange) => ({ value: exchange, label: exchangeName(exchange) }))}
           onChange={(exchange) => {
             // An exchange and a route do not combine: choosing one lets go of the other.
             change({ exchange, route: undefined })

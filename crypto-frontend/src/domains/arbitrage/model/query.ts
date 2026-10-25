@@ -14,8 +14,8 @@ type ArbitrageWindow = (typeof WINDOWS)[number]
 /** Rows asked for; the backend's summary counts a larger sample. */
 export const ROW_LIMIT = 120
 
-/** The exchanges always offered, besides those seen in the data. */
-export const KNOWN_EXCHANGES = ['Binance', 'OKX', 'Bybit'] as const
+/** The exchanges always offered, as the backend writes them (lower case), besides those seen in the data. */
+export const KNOWN_EXCHANGES = ['binance', 'okx', 'bybit'] as const
 
 export interface ArbitrageQuery {
   symbol: string | undefined
@@ -42,9 +42,10 @@ export interface ArbitrageSearch {
 
 const DEFAULT_HOURS: ArbitrageWindow = 24
 
+/** An exchange from the address, in lower case as the backend matches it (exactly, for the independent job). */
 const exchangeOf = (text: string | undefined): string | undefined => {
-  const name = text?.trim()
-  return name !== undefined && /^[A-Za-z0-9_.-]{2,32}$/.test(name) ? name : undefined
+  const name = text?.trim().toLowerCase()
+  return name !== undefined && /^[a-z0-9_.-]{2,32}$/.test(name) ? name : undefined
 }
 
 /** The query an address asks for. */
@@ -118,9 +119,15 @@ export function matches(item: Opportunity, query: ArbitrageQuery): boolean {
 
 /**
  * Pushed opportunities over read ones: newest first, a pushed copy replacing the read row of the same
- * business key, at most `ROW_LIMIT` rows.
+ * business key, at most `ROW_LIMIT` rows. A push without a spread does not wipe the read row's: the
+ * read row stays, marked as pushed.
  */
 export function mergeLive(read: readonly Opportunity[], pushed: readonly Opportunity[]): Opportunity[] {
+  const byKey = new Map(read.map((item) => [item.key, item]))
+  const shown = pushed.map((item) => {
+    const readCopy = byKey.get(item.key)
+    return item.spreadMissing && readCopy !== undefined ? { ...readCopy, live: true } : item
+  })
   const keys = new Set(pushed.map((item) => item.key))
-  return [...pushed, ...read.filter((item) => !keys.has(item.key))].slice(0, ROW_LIMIT)
+  return [...shown, ...read.filter((item) => !keys.has(item.key))].slice(0, ROW_LIMIT)
 }

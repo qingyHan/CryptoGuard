@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { byNet, grossOf, netOf, routeText, SOURCE_TEXT, type Opportunity } from '@/domains/arbitrage'
+import { byNet, exchangeName, grossOf, netOf, routeText, SOURCE_TEXT, type Opportunity } from '@/domains/arbitrage'
 import { Table, Tag } from '@/shared/ui'
 
 import { CostWaterfall } from './CostWaterfall'
@@ -12,7 +12,7 @@ const NEXT_SORT: Readonly<Record<'none' | 'desc' | 'asc', NetSort>> = { none: 'd
 
 /** The route in reading order: where it buys, then where it sells. */
 const routeWords = (item: Opportunity): string =>
-  item.route === undefined ? '路线未知' : `${item.route.low} → ${item.route.high}`
+  item.route === undefined ? '路线未知' : `${exchangeName(item.route.low)} → ${exchangeName(item.route.high)}`
 
 function SourceCell({ item }: { item: Opportunity }): React.JSX.Element {
   const label = item.sourceLabel ?? SOURCE_TEXT[item.sourceType] ?? '未知来源'
@@ -147,6 +147,7 @@ export function OpportunityTable({ items, narrow, empty }: OpportunityTableProps
         {
           key: 'net',
           header: sortButton,
+          sort: sort === 'desc' ? 'descending' : sort === 'asc' ? 'ascending' : 'none',
           align: 'end',
           render: (item) => <span className={netTone(netOf(item))}>{pctText(netOf(item))}</span>,
         },

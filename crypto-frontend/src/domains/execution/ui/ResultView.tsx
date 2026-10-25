@@ -79,6 +79,8 @@ export interface ResultViewProps {
   initialCash: number | undefined
   /** Words over the metrics, when the figures need a caveat (a paper account still holding, say). */
   caveat?: ReactNode
+  /** What becomes of a position still open, for the closed rounds: a backtest closes it at the end, a paper account does not. */
+  openPosition: string
   /** Replaces the backend's total return and final capital, when they are known to be wrong. */
   overrides?: {
     totalReturnPct: number | undefined
@@ -99,6 +101,7 @@ export function ResultView({
   result,
   initialCash,
   caveat,
+  openPosition,
   overrides,
 }: ResultViewProps): React.JSX.Element {
   const wide = useMediaQuery('(min-width: 768px)')
@@ -147,7 +150,11 @@ export function ResultView({
                   value: usd(finalCapital),
                   note: initial === undefined ? undefined : `初始资金 ${usd(initial)}`,
                 },
-                { label: '交易成本', value: usd(costs), note: '手续费与滑点合计，已体现在成交价中' },
+                {
+                  label: '交易成本',
+                  value: usd(costs),
+                  note: '手续费与滑点合计：滑点体现在成交价中，手续费从现金扣除，二者均已计入盈亏',
+                },
               ]}
             />
             <MetricGroup
@@ -170,7 +177,7 @@ export function ResultView({
             />
             <MetricGroup
               title="交易质量"
-              note="只统计已平仓的回合（卖出）；回测结束时仍持有的仓位按末价平仓，计入其中"
+              note={`只统计已平仓的回合（卖出）；${openPosition}`}
               metrics={[
                 { label: '平仓回合', value: result.closedRounds ?? UNKNOWN, note: `共 ${String(counts.fills)} 条成交` },
                 { label: '胜率', value: noRounds ? '无平仓回合' : pct(result.winRatePct) },
@@ -180,8 +187,8 @@ export function ResultView({
                 },
                 {
                   label: 'Profit Factor',
-                  value: result.noLosingRound ? '无亏损回合' : ratio(result.profitFactor),
-                  note: result.noLosingRound ? '没有亏损的回合，比值无意义' : undefined,
+                  value: noRounds ? '无平仓回合' : result.noLosingRound ? '无亏损回合' : ratio(result.profitFactor),
+                  note: !noRounds && result.noLosingRound ? '没有亏损的回合，比值无意义' : undefined,
                 },
                 { label: '平均盈利', value: noRounds ? '—' : pct(result.avgProfitPct), note: '相对初始资金' },
                 { label: '平均亏损', value: noRounds ? '—' : pct(result.avgLossPct), note: '相对初始资金' },

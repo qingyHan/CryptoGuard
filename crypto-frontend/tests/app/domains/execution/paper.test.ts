@@ -18,6 +18,14 @@ const snapshotOf = (name: SampleName) => {
   return paperSnapshotFrom(body.data)
 }
 
+/** An equity point holding `position` beside `cash`. */
+const point = (at: number, cash: number | undefined, position: number) => ({
+  at,
+  equity: (cash ?? 0) + position,
+  cash,
+  position,
+})
+
 describe('paper trading · reading an account', () => {
   it('reads an account as the backend answers it, its result included', () => {
     const fed = snapshotOf('paper/fed.realtime')
@@ -60,6 +68,21 @@ describe('paper trading · reading an account', () => {
     expect(advanced(fed, snapshotOf('paper/fed.buy'))).toBe(true)
     expect(advanced(undefined, started)).toBe(false)
   })
+
+  it('does not take an ignored feed for a move when what was known is older than the account', () => {
+    const started = snapshotOf('paper/started')
+    const ignored = snapshotOf('paper/fed.ignored')
+    // Known: the account before its first bar (another tab fed it since). The ignored answer carries
+    // the account's newer bar but none of the feed fields.
+    expect(ignored.lastBarAt).toBeDefined()
+    expect(ignored.signalSource).toBeUndefined()
+    expect(ignored.dataSource).toBeUndefined()
+    expect(advanced(started, ignored)).toBe(false)
+    expect(advanced(undefined, ignored)).toBe(false)
+    // A newer bar with the feed fields is a move.
+    expect(advanced(started, { ...ignored, signalSource: 'MANUAL', dataSource: 'MANUAL' })).toBe(true)
+    expect(advanced(started, { ...ignored, dataSource: 'REALTIME_KLINE' })).toBe(true)
+  })
 })
 
 describe('paper trading · figures the backend gets wrong', () => {
@@ -77,12 +100,34 @@ describe('paper trading · figures the backend gets wrong', () => {
     expect(figures?.totalReturnPct).toBeCloseTo(0.7876, 3)
     expect(figures?.finalCapital).toBeCloseTo(50_393.82, 2)
     expect(figures?.note).toContain('持仓中')
-    const held = holdingOf(holding.result)
+    const held = holdingOf(holding.result, holding.initialCash)
     expect(held?.value).toBeCloseTo(47_893.82, 2)
     expect(held?.cash).toBe(2500)
-    expect(held?.cost).toBeCloseTo(102.051 * 464.98855918, 4)
+    // The cash the buy took, its fee included (price × quantity alone is 47,452.50).
+    expect(held?.cost).toBeCloseTo(47_500, 6)
     expect(paperFigures(snapshotOf('paper/fed.buy'))).toBeUndefined()
-    expect(holdingOf(snapshotOf('paper/fed.buy').result)).toBeUndefined()
+    expect(holdingOf(snapshotOf('paper/fed.buy').result, 50_000)).toBeUndefined()
+  })
+
+  it('counts every buy of the open position in its cost, and only those since it opened', () => {
+    const { result } = snapshotOf('paper/fed.holding')
+    const curve = [
+      point(1, 50_000, 0),
+      // A first position, closed again: not part of the open one.
+      point(2, 40_000, 10_000),
+      point(3, 50_500, 0),
+      point(4, 30_500, 20_000),
+      // A second buy into the open position.
+      point(5, 10_500, 41_000),
+      point(6, 10_500, 40_000),
+    ]
+    expect(holdingOf({ ...result, equity: curve }, 50_000)?.cost).toBe(40_000)
+    // Opened on the first point: what it spent is measured from the initial cash.
+    expect(holdingOf({ ...result, equity: [point(1, 20_000, 30_000)] }, 50_000)?.cost).toBe(30_000)
+    expect(holdingOf({ ...result, equity: [point(1, 20_000, 30_000)] }, undefined)?.cost).toBeUndefined()
+    expect(
+      holdingOf({ ...result, equity: [point(1, 50_000, 0), point(2, undefined, 30_000)] }, 50_000)?.cost,
+    ).toBeUndefined()
   })
 })
 
