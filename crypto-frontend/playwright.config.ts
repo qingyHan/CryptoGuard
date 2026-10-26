@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const PORT = 4173
+const MEASURED = ['**/tick-stress.spec.ts', '**/long-table.spec.ts']
 // Lets environments with a preinstalled Chromium (CI images, sandboxes) skip `playwright install`.
 const executablePath = process.env['PLAYWRIGHT_CHROMIUM_EXECUTABLE']
 
@@ -35,14 +36,17 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: '**/tick-stress.spec.ts',
+      testIgnore: MEASURED,
       use: browser,
     },
     {
-      // The load test measures main-thread long tasks, so it runs alone, after everything else.
-      name: 'tick-stress',
-      testMatch: '**/tick-stress.spec.ts',
+      // The tests that time the page (long tasks under a burst of ticks, frame gaps while scrolling ten
+      // thousand rows) run after everything else and one at a time: next to other browsers they would
+      // time the machine's other work as well.
+      name: 'measured',
+      testMatch: MEASURED,
       dependencies: ['chromium'],
+      workers: 1,
       use: browser,
     },
   ],

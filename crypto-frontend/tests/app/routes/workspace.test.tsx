@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { sample } from '@test/fixtures/samples'
 import { server } from '@test/msw/server'
@@ -20,6 +20,20 @@ beforeAll(async () => {
     import('@/pages/design'),
   ])
 }, 30_000)
+
+/** Media queries as on a screen `width` pixels wide (the shared setup answers as a narrow one). */
+function screenWidth(width: number): void {
+  const original = window.matchMedia
+  window.matchMedia = (query: string): MediaQueryList => {
+    const list = original(query)
+    const minimum = /min-width:\s*(\d+)px/.exec(query)?.[1]
+    return minimum === undefined ? list : Object.assign(list, { matches: width >= Number(minimum) })
+  }
+}
+const narrowScreens = window.matchMedia
+afterEach(() => {
+  window.matchMedia = narrowScreens
+})
 
 interface Calls {
   refresh: number
@@ -77,7 +91,7 @@ function serveAuth({
 }
 
 describe('workspace guard', () => {
-  it('sends a visitor without a session to sign in, remembering the page, and asks for no profile', async () => {
+  it('sends a visitor without a session to sign in, remembering the page, and asks for no profile [A-S7-24]', async () => {
     const calls = serveAuth({ refresh: 'rejected' })
     const { router } = await renderRoute({ history: ['/settings?tab=account'] })
 
@@ -108,7 +122,7 @@ describe('workspace guard', () => {
     expect(calls.me).toBe(1)
   })
 
-  it('says the identity is unconfirmed when the profile cannot be read, never a guessed name, and recovers on retry', async () => {
+  it('says the identity is unconfirmed when the profile cannot be read, never a guessed name, and recovers on retry [A-W7-22→M69]', async () => {
     const user = userEvent.setup()
     serveAuth({ refresh: 'ok-without-user', me: 'failed' })
     await renderRoute({ history: ['/settings'] })
@@ -134,36 +148,81 @@ describe('workspace guard', () => {
 })
 
 describe('workspace shell', () => {
-  it('offers the task groups that have pages in the top bar, marking the current one in words', async () => {
+  it('offers the task groups that have pages in the sidebar, marking the current one in words [A-W7-08→M69]', async () => {
     const user = userEvent.setup()
     serveAuth()
     const { router } = await renderRoute({ history: ['/settings'] })
-    const banner = await screen.findByRole('banner')
-    const groups = within(banner).getByRole('navigation', { name: '主导航' })
-    const observe = within(groups).getByRole('button', { name: '观察' })
+    const sidebar = await screen.findByRole('complementary', { name: '侧栏' })
+    const groups = within(sidebar).getByRole('navigation', { name: '主导航' })
+    expect(
+      within(groups)
+        .getAllByRole('heading', { level: 2 })
+        .map((heading) => heading.textContent),
+    ).toEqual(['观察', '调查', '验证'])
 
-    await user.click(observe)
     await user.click(within(groups).getByRole('link', { name: '运行总览' }))
 
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/dashboard')
     })
-    expect(within(groups).getByRole('button', { name: '观察（当前所在）' })).toHaveAttribute('aria-expanded', 'false')
-    expect(
-      within(groups)
-        .getAllByRole('button')
-        .map((button) => button.textContent),
-    ).toEqual(['观察（当前所在）', '调查', '验证'])
+    expect(within(groups).getByRole('heading', { name: '观察（当前所在）' })).toBeInTheDocument()
+    expect(within(groups).getByRole('link', { name: '运行总览' })).toHaveAttribute('aria-current', 'page')
     expect(await screen.findByRole('heading', { name: '运行总览', level: 1 })).toBeInTheDocument()
   })
 
-  it('marks the settings button in the top bar as the current page while settings is open', async () => {
+  it('keeps the top bar to one row of status and tools, and marks settings in the sidebar while it is open [A-W7-09→M69]', async () => {
     serveAuth()
     await renderRoute({ history: ['/settings'] })
 
     const banner = await screen.findByRole('banner')
-    expect(within(banner).getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
-    expect(within(banner).getByRole('link', { name: /CryptoGuard/ })).toHaveAttribute('href', '/')
+    expect(within(banner).queryByRole('navigation')).not.toBeInTheDocument()
+    expect(within(banner).queryByRole('link', { name: '设置' })).not.toBeInTheDocument()
+    expect(within(banner).getByRole('region', { name: '脉搏条' })).toBeInTheDocument()
+    const sidebar = screen.getByRole('complementary', { name: '侧栏' })
+    expect(within(sidebar).getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
+    expect(within(sidebar).getByRole('link', { name: 'CryptoGuard' })).toHaveAttribute('href', '/')
+  })
+
+  it('folds and unfolds the sidebar with Ctrl+B and keeps the choice for this browser', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    screenWidth(1100)
+    await renderRoute({ history: ['/settings'] })
+    const sidebar = await screen.findByRole('complementary', { name: '侧栏' })
+    // Narrower than 1280 with no choice kept: the sidebar starts folded.
+    expect(within(sidebar).getByRole('button', { name: '展开侧栏' })).toBeInTheDocument()
+
+    await user.keyboard('{Control>}b{/Control}')
+    expect(within(sidebar).getByRole('button', { name: '收起侧栏' })).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem('cg.sidebar') ?? 'null')).toEqual({ folded: false, width: 240 })
+
+    await user.keyboard('{Control>}b{/Control}')
+    expect(within(sidebar).getByRole('button', { name: '展开侧栏' })).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem('cg.sidebar') ?? 'null')).toEqual({ folded: true, width: 240 })
+  })
+
+  it('leaves the sidebar alone on Ctrl+B where it is hidden: nothing to see, so no choice is kept', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+    await screen.findByRole('heading', { name: '设置', level: 1 })
+
+    await user.keyboard('{Control>}b{/Control}')
+    expect(localStorage.getItem('cg.sidebar')).toBeNull()
+  })
+
+  it('leaves the sidebar alone on Ctrl+B while a dialog is open', async () => {
+    const user = userEvent.setup()
+    serveAuth()
+    screenWidth(1440)
+    await renderRoute({ history: ['/settings'] })
+    const sidebar = await screen.findByRole('complementary', { name: '侧栏' })
+    await user.keyboard('{Control>}k{/Control}')
+    await screen.findByRole('dialog', { name: '命令面板' })
+
+    await user.keyboard('{Control>}b{/Control}')
+    expect(within(sidebar).getByRole('button', { name: '收起侧栏', hidden: true })).toBeInTheDocument()
+    expect(localStorage.getItem('cg.sidebar')).toBeNull()
   })
 
   it('offers a link that skips to the main content', async () => {
@@ -179,12 +238,14 @@ describe('workspace shell', () => {
     serveAuth()
     await renderRoute({ history: ['/settings'] })
 
-    expect(await screen.findByRole('link', { name: /CryptoGuard/ })).toHaveAttribute('href', '/')
+    for (const home of await screen.findAllByRole('link', { name: /^CryptoGuard/ })) {
+      expect(home).toHaveAttribute('href', '/')
+    }
     const card = await screen.findByRole('button', { name: '账户：值守分析员' })
     expect(card).toHaveTextContent('analyst · 用户')
   })
 
-  it('shows who is signed in in the account menu and opens their settings from it', async () => {
+  it('shows who is signed in in the account menu and opens their settings from it [A-W7-09→M69] [A-W7-12→M69]', async () => {
     const user = userEvent.setup()
     serveAuth()
     const { router } = await renderRoute({ history: ['/settings'] })
@@ -197,7 +258,7 @@ describe('workspace shell', () => {
     expect(router.state.location.pathname).toBe('/settings')
   })
 
-  it('opens the narrow-screen navigation as a dialog and closes it after a choice', async () => {
+  it('opens the narrow-screen navigation as a dialog and closes it after a choice [A-W7-30]', async () => {
     const user = userEvent.setup()
     serveAuth()
     await renderRoute({ history: ['/settings'] })
@@ -212,7 +273,7 @@ describe('workspace shell', () => {
 })
 
 describe('workspace shell · page changes', () => {
-  it('closes the narrow-screen navigation whenever the page changes, not only after a choice in it', async () => {
+  it('closes the narrow-screen navigation whenever the page changes, not only after a choice in it [A-W7-30]', async () => {
     const user = userEvent.setup()
     serveAuth()
     const { router } = await renderRoute({ history: ['/settings'] })
@@ -240,7 +301,7 @@ describe('workspace shell · page changes', () => {
     })
   })
 
-  it('ends a session that another tab changed while this page was in the back/forward cache', async () => {
+  it('ends a session that another tab changed while this page was in the back/forward cache [A-S7-07→M33]', async () => {
     serveAuth()
     const { platform } = await renderRoute({ history: ['/settings'] })
     await screen.findByRole('button', { name: '账户：值守分析员' })
@@ -337,7 +398,7 @@ describe('command palette', () => {
 })
 
 describe('signing out', () => {
-  it('asks first, and cancelling sends nothing', async () => {
+  it('asks first, and cancelling sends nothing [A-W7-10] [A-W7-36→M69]', async () => {
     const user = userEvent.setup()
     const calls = serveAuth()
     const { platform } = await renderRoute({ history: ['/settings'] })
@@ -357,7 +418,7 @@ describe('signing out', () => {
     expect(platform.session.token()).toBeDefined()
   })
 
-  it('signs out at the backend once and ends the session here as signed-out', async () => {
+  it('signs out at the backend once and ends the session here as signed-out [A-W7-11→M69]', async () => {
     const user = userEvent.setup()
     const calls = serveAuth()
     const { platform } = await renderRoute({ history: ['/settings'] })
@@ -404,7 +465,7 @@ describe('signing out', () => {
 })
 
 describe('appearance settings', () => {
-  it('opens in the light theme, applies another theme at once and keeps it for this browser', async () => {
+  it('opens in the light theme, applies another theme at once and keeps it for this browser [A-W7-33] [A-W7-46] [A-T7-23→M69]', async () => {
     const user = userEvent.setup()
     serveAuth()
     await renderRoute({ history: ['/settings'] })
@@ -453,7 +514,7 @@ describe('appearance settings', () => {
     expect(within(directions).getByText('▲ +1.24%')).toHaveClass('text-up-fg')
   })
 
-  it('says so when the browser cannot keep the choice', async () => {
+  it('says so when the browser cannot keep the choice [A-W7-48]', async () => {
     const user = userEvent.setup()
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('quota', 'QuotaExceededError')
@@ -468,7 +529,7 @@ describe('appearance settings', () => {
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
   })
 
-  it('switches the theme from the command palette', async () => {
+  it('switches the theme from the command palette [A-T7-23→M69]', async () => {
     const user = userEvent.setup()
     serveAuth()
     await renderRoute({ history: ['/settings'] })
@@ -487,12 +548,15 @@ describe('appearance settings', () => {
 })
 
 describe('design walkthrough', () => {
-  it('is reached from the command palette, not the top bar, and says its figures are examples', async () => {
+  it('is reached from the command palette, not the top bar or the sidebar, and says its figures are examples', async () => {
     const user = userEvent.setup()
     serveAuth()
     const { router } = await renderRoute({ history: ['/settings'] })
     await screen.findByRole('heading', { name: '设置', level: 1 })
     expect(within(screen.getByRole('banner')).queryByRole('link', { name: '设计走查' })).not.toBeInTheDocument()
+    expect(
+      within(screen.getByRole('complementary', { name: '侧栏' })).queryByRole('link', { name: '设计走查' }),
+    ).not.toBeInTheDocument()
 
     await user.keyboard('{Control>}k{/Control}')
     const palette = await screen.findByRole('dialog', { name: '命令面板' })
@@ -503,5 +567,23 @@ describe('design walkthrough', () => {
     expect(router.state.location.pathname).toBe('/design')
     expect(screen.getByText('示例数据')).toBeInTheDocument()
     expect(screen.getByRole('table', { name: '各数据源报价与融合状态' })).toBeInTheDocument()
+  })
+})
+
+describe('workspace shell · the top bar', () => {
+  it('holds the account but no theme switch and no decorative clock [A-W7-13] [A-W7-09→M69]', async () => {
+    serveAuth()
+    await renderRoute({ history: ['/settings'] })
+    const banner = await screen.findByRole('banner')
+
+    expect(await within(banner).findByRole('button', { name: '账户：值守分析员' })).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('complementary', { name: '侧栏' })).queryByRole('button', { name: /^账户/ }),
+    ).toBeNull()
+    expect(within(banner).queryByRole('radio')).not.toBeInTheDocument()
+    expect(within(banner).queryByRole('group', { name: '主题' })).not.toBeInTheDocument()
+    expect(within(banner).queryByRole('button', { name: /主题|深色|浅色|亮色|暗色/ })).not.toBeInTheDocument()
+    expect(banner.querySelector('time')).toBeNull()
+    expect(banner.textContent).not.toMatch(/\d{1,2}:\d{2}/)
   })
 })

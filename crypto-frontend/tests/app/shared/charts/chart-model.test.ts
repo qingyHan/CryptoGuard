@@ -155,7 +155,7 @@ describe('chart model', () => {
     expect(recorded.charts[0]?.series[0]?.updates).toEqual([])
   })
 
-  it('keeps one point per second, the last one given, as the chart requires', () => {
+  it('keeps one point per second, the last one given, as the chart requires [A-R7-32→M69]', () => {
     const model = createChartModel(document.createElement('div'), 'ink-1', options)
     model.setSeries([
       {

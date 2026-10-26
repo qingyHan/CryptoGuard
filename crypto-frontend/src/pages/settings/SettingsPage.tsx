@@ -11,6 +11,7 @@ import { Avatar, Button, PageHeader, Tag } from '@/shared/ui'
 
 import { AiModelsSection } from './AiModelsSection'
 import { AppearanceSettings } from './AppearanceSettings'
+import { DiagnosticsSection } from './DiagnosticsSection'
 import { SettingsSection } from './SettingsSection'
 import { SystemConsolesSection } from './SystemConsolesSection'
 
@@ -25,8 +26,8 @@ function areasFor(profile: UseQueryResult<UserProfile>): { ai: boolean; consoles
 }
 
 /**
- * Settings: the account and its session, this browser's appearance, and — for administrators and
- * operators — the model configuration and the external consoles. An index at the side jumps between
+ * Settings: the account and its session, this browser's appearance, — for administrators and
+ * operators — the model configuration and the external consoles, and this tab's diagnostics. An index at the side jumps between
  * the areas on wide screens.
  */
 export function SettingsPage({ platform }: SettingsPageProps): React.JSX.Element {
@@ -38,6 +39,7 @@ export function SettingsPage({ platform }: SettingsPageProps): React.JSX.Element
     { id: 'appearance', label: '外观' },
     ...(areas.ai ? [{ id: 'ai', label: 'AI 与模型' }] : []),
     ...(areas.consoles ? [{ id: 'consoles', label: '系统控制台' }] : []),
+    { id: 'diagnostics', label: '诊断' },
   ]
 
   return (
@@ -114,6 +116,7 @@ export function SettingsPage({ platform }: SettingsPageProps): React.JSX.Element
               无法确认身份，管理分区（AI 与模型、系统控制台）暂不显示；确认身份后会自动出现。
             </output>
           )}
+          <DiagnosticsSection />
         </div>
       </div>
 

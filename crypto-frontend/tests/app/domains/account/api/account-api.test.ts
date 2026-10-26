@@ -58,6 +58,23 @@ describe('toRegisterFailure', () => {
     expect(failureOf(503)).toMatchObject({ kind: 'unavailable', traceId: 'trace-1' })
   })
 
+  it('drops the field name the backend puts before a validation message, and shows no backend text for other failures', () => {
+    expect(failureOf(400, 'username: 用户名长度必须在3-20位之间').message).toBe('用户名长度必须在3-20位之间')
+    expect(failureOf(503, 'Request method POST not supported').message).toBe('')
+    expect(
+      toRegisterFailure(
+        new ApiError({
+          kind: 'forbidden',
+          endpoint: 'POST /auth/register',
+          message: 'diagnostics',
+          status: 403,
+          serverMessage: 'Content-Type application/xml not supported',
+          traceId: 'trace-2',
+        }),
+      ),
+    ).toMatchObject({ kind: 'other', message: '', traceId: 'trace-2' })
+  })
+
   it('turns anything that is not a request failure into a generic one', () => {
     expect(toRegisterFailure(new Error('boom'))).toMatchObject({ kind: 'other', message: '' })
   })

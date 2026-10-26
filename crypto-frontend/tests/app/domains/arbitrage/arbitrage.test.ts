@@ -23,7 +23,9 @@ import { requestParams } from '@/domains/arbitrage/model/query'
 import { sample } from '@test/fixtures/samples'
 
 /** The `data` of a sample. */
-function dataOf(name: 'arbitrage/opportunities.ok' | 'arbitrage/opportunities.empty'): unknown {
+function dataOf(
+  name: 'arbitrage/opportunities.ok' | 'arbitrage/opportunities.empty' | 'arbitrage/opportunities.captured',
+): unknown {
   const { body } = sample(name)
   if (typeof body !== 'object' || body === null || !('data' in body)) throw new TypeError(`${name} has no data.`)
   return body.data
@@ -57,6 +59,33 @@ const push = (fields: Readonly<Record<string, unknown>>): unknown => ({
 const QUERY: ArbitrageQuery = { symbol: undefined, exchange: undefined, route: undefined, minNet: 0, hours: 24 }
 
 describe('arbitrage · reading a window', () => {
+  it('reads a window captured from the live stack: gross spreads of the independent job, net after the assumed cost', () => {
+    const snapshot = snapshotFrom(dataOf('arbitrage/opportunities.captured'))
+    expect(snapshot.items).toHaveLength(5)
+    for (const item of snapshot.items) {
+      // The running backend sends neither the spread's basis nor a confidence for these rows.
+      expect(item).toMatchObject({
+        sourceType: 'independent_job',
+        basis: undefined,
+        confidence: undefined,
+        live: false,
+      })
+      expect(item.route?.low).toMatch(/^[a-z]+$/)
+      expect(grossOf(item)).toBe(item.spreadPct)
+      expect(netOf(item)).toBeCloseTo((item.spreadPct ?? 0) - 0.25)
+    }
+    expect(snapshot.items[0]).toMatchObject({
+      symbol: 'BNB-USDT',
+      route: { low: 'bybit', high: 'okx' },
+      low: { exchange: 'bybit', price: 738.24 },
+      high: { exchange: 'okx', price: 738.4 },
+    })
+    expect(exchangeName(snapshot.items[0]?.route?.low)).toBe('Bybit')
+    expect(snapshot.summary).toMatchObject({ total: 5, last24h: 5, activeSymbols: 2 })
+    expect(snapshot.independent).toEqual({ enabled: true, count: 5, recent: true })
+    expect(snapshot.mainline).toEqual({ enabled: true, count: 0, recent: false })
+  })
+
   it('reads the opportunities, routes, pairs and source health of a window', () => {
     const snapshot = snapshotFrom(dataOf('arbitrage/opportunities.ok'))
     expect(snapshot.items.map((item) => item.symbol)).toEqual(['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'BNB-USDT'])

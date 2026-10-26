@@ -191,7 +191,9 @@ const MARK_SCALE_BPS = 10
 
 export interface MarketCanvas {
   /** False under reduced motion: frames are then drawn only when something changes. */
-  animated: boolean
+  readonly animated: boolean
+  /** Follows the reader's motion setting as it changes; turning motion off draws a still frame at once. */
+  setAnimated: (on: boolean) => void
   setLayout: (layout: SceneLayout) => void
   setSources: (sources: readonly StreamSource[]) => void
   /** The candles of the selected symbol; another symbol's series is revealed from the left. */
@@ -210,7 +212,7 @@ export interface MarketCanvas {
 }
 
 export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D): MarketCanvas {
-  const animated = !matchMedia('(prefers-reduced-motion: reduce)').matches
+  let animated = !matchMedia('(prefers-reduced-motion: reduce)').matches
   const random = seeded(29)
   let palette = readPalette()
   let layout: SceneLayout | undefined
@@ -538,9 +540,26 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
   const still = (): void => {
     if (!animated) frame(performance.now())
   }
+  // A pointer moves many times a frame: under reduced motion its still frames are drawn once per frame.
+  let stillQueued = false
+  const stillSoon = (): void => {
+    if (animated || stillQueued) return
+    stillQueued = true
+    requestAnimationFrame((now) => {
+      stillQueued = false
+      if (!animated) frame(now)
+    })
+  }
 
   return {
-    animated,
+    get animated() {
+      return animated
+    },
+    setAnimated(on) {
+      if (on === animated) return
+      animated = on
+      still()
+    },
     setLayout(next) {
       layout = next
       const ratio = Math.min(2, Math.max(window.devicePixelRatio, 1))
@@ -568,7 +587,7 @@ export function createMarketCanvas(canvas: HTMLCanvasElement, context: CanvasRen
     },
     setPointer(point) {
       pointerTarget = point
-      still()
+      stillSoon()
     },
     setPrice(symbol, price) {
       // Under reduced motion there is no ripple: a still frame cannot show one passing.

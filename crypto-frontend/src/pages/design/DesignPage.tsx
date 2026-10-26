@@ -15,6 +15,7 @@ import {
   FreshnessStamp,
   IconButton,
   Kbd,
+  ModifierKbd,
   KeyValueList,
   Menu,
   MenuContent,
@@ -295,7 +296,7 @@ export function DesignPage(): React.JSX.Element {
           </IconButton>
           <Switch label="实时订阅" checked={live} onChange={setLive} showLabel />
           <span className="flex items-center gap-1">
-            <Kbd>Ctrl</Kbd>
+            <ModifierKbd />
             <Kbd>K</Kbd>
           </span>
           <Menu>

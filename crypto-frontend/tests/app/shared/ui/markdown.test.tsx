@@ -17,14 +17,14 @@ describe('Markdown', () => {
     expect(screen.getByRole('table')).toHaveTextContent('okx')
   })
 
-  it('renders no raw HTML: a script or an image with a handler produces no element [C-C7-78]', () => {
+  it('renders no raw HTML: a script or an image with a handler produces no element [C-C7-78] [A-R7-33]', () => {
     const { container } = render(
       <Markdown>{'前<script>alert(1)</script>后 <img src=x onerror="alert(1)"> <b onclick="x()">粗</b>'}</Markdown>,
     )
     expect(container.querySelector('script, img, b, [onerror], [onclick]')).toBeNull()
   })
 
-  it('opens links in a new tab without handing it this page [C-C7-79]', () => {
+  it('opens links in a new tab without handing it this page [C-C7-79] [A-R7-33]', () => {
     render(<Markdown>{'见 [行情](https://example.org/a) 与 https://example.org/b'}</Markdown>)
     for (const link of screen.getAllByRole('link')) {
       expect(link).toHaveAttribute('target', '_blank')

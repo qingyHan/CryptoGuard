@@ -13,7 +13,7 @@ const snapshot = {
 }
 
 describe('decimalOf', () => {
-  it('reads numbers, numeric strings and typed BigDecimals', () => {
+  it('reads numbers, numeric strings and typed BigDecimals [A-R7-19]', () => {
     expect(decimalOf(67412.5)).toBe(67412.5)
     expect(decimalOf(' 67412.50 ')).toBe(67412.5)
     expect(decimalOf('-1.5e3')).toBe(-1500)
@@ -70,7 +70,7 @@ describe('fusedQuoteFrom', () => {
     ])
   })
 
-  it('reads the five-minute change in percent, and leaves it unknown when unreadable', () => {
+  it('reads the five-minute change in percent, and leaves it unknown when unreadable [A-R7-20]', () => {
     expect(fusedQuoteFrom({ ...snapshot, changePercent: -1.25 })?.change5m).toBe(-1.25)
     expect(fusedQuoteFrom({ ...snapshot, changePercent: '0.82' })?.change5m).toBe(0.82)
     expect(fusedQuoteFrom({ ...snapshot, changePercent: 'n/a' })?.change5m).toBeUndefined()
@@ -103,7 +103,7 @@ const at = (time: number | undefined): FusedQuote => ({
 })
 
 describe('isNewer', () => {
-  it('never lets an older or undated snapshot replace a dated one', () => {
+  it('never lets an older or undated snapshot replace a dated one [A-R7-12] [A-R7-21]', () => {
     expect(isNewer(at(2), undefined)).toBe(true)
     expect(isNewer(at(2), at(undefined))).toBe(true)
     expect(isNewer(at(2), at(1))).toBe(true)

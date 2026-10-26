@@ -28,7 +28,7 @@ const labels = (navigation: ReturnType<typeof navigationFor>): unknown => ({
 })
 
 describe('navigationFor', () => {
-  it('orders the groups as a shift works through them, whatever the order of the entries', () => {
+  it('orders the groups as a shift works through them, whatever the order of the entries [A-S7-26]', () => {
     expect(labels(navigationFor(entries, ['ROLE_ADMIN']))).toEqual({
       groups: [
         ['观察', ['运行总览']],
@@ -39,7 +39,7 @@ describe('navigationFor', () => {
     })
   })
 
-  it('hides what the user’s roles do not allow', () => {
+  it('hides what the user’s roles do not allow [A-W7-01] [A-W7-21]', () => {
     expect(labels(navigationFor(entries, ['ROLE_USER']))).toEqual({
       groups: [
         ['观察', ['运行总览']],
@@ -53,12 +53,12 @@ describe('navigationFor', () => {
     })
   })
 
-  it('drops a group the role filter leaves empty, so no heading stands alone', () => {
+  it('drops a group the role filter leaves empty, so no heading stands alone [A-W7-01]', () => {
     const adminOnly = [entry('交易对管理', 'operate', ['ROLE_ADMIN']), entry('设置', 'footer')]
     expect(labels(navigationFor(adminOnly, ['ROLE_USER']))).toEqual({ groups: [], footer: ['设置'] })
   })
 
-  it('lists only pages that exist: the dashboard, the market, the arbitrage, the alerts, the investigation, the analysis, the models, the strategies, the backtests, the paper trading, the settings page and the design walkthrough', () => {
+  it('lists only pages that exist: the dashboard, the market, the arbitrage, the alerts, the investigation, the analysis, the models, the strategies, the backtests, the paper trading, the settings page and the design walkthrough [A-S7-26]', () => {
     expect(NAVIGATION.map((item) => [item.to, item.group])).toEqual([
       ['/dashboard', 'observe'],
       ['/market', 'observe'],
@@ -79,5 +79,14 @@ describe('navigationFor', () => {
     const navigation = navigationFor(NAVIGATION, ['ROLE_USER'])
     expect(navigation.footer.map((item) => item.label)).toEqual(['设置'])
     expect(navigation.paletteOnly.map((item) => item.label)).toEqual(['设计走查'])
+  })
+})
+
+describe('navigationFor · the investigation', () => {
+  it('offers the investigation to a plain user, as a workspace of the investigate group [A-S7-29] [A-W7-21]', () => {
+    const copilot = NAVIGATION.find((item) => item.to === '/copilot')
+    expect(copilot?.roles).toBeUndefined()
+    const investigate = navigationFor(NAVIGATION, ['ROLE_USER']).groups.find((group) => group.id === 'investigate')
+    expect(investigate?.entries.map((item) => item.to)).toContain('/copilot')
   })
 })

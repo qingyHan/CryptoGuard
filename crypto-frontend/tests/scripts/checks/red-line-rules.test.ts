@@ -268,6 +268,19 @@ describe('no-process-markers: comments describe the code, not its history', () =
     expect(markerLines('index.html', '<style>\n  /* lands in B1 */\n</style>')).toEqual([2])
     expect(markerLines('public/favicon.svg', '<svg><!-- M18 --></svg>')).toEqual([1])
     expect(markerLines('scripts/checks/x.test.ts', "  // P1′ follow-up\n  it('x', () => {})")).toEqual([1])
+    expect(markerLines('public/offline.html', '<p></p>\n<!-- lands in B1 -->')).toEqual([2])
+  })
+
+  it('flags review ids written without a hyphen or in English', () => {
+    const script = [
+      '// 审查5 found this',
+      '// 应修2',
+      '/* 复核 3 */',
+      '// raised in review 5',
+      '// see Review-6',
+      'const a = 1',
+    ].join('\n')
+    expect(markerLines(TS, script)).toEqual([1, 2, 3, 4, 5])
   })
 
   it('accepts the same words in code and strings, and references to the norms', () => {
@@ -278,6 +291,8 @@ describe('no-process-markers: comments describe the code, not its history', () =
       '// Lines and dots follow 04 §2.3; tests follow 05 §6.1.',
       '// A 4px bar is a line; `size-2` is a dot.',
       '// The G7 and B9 model names are not batch or gate numbers.',
+      '// A preview 3 rows tall; the review of the change is in the commit message.',
+      '// 审查记录与建议写在提交说明中。',
     ].join('\n')
     expect(markerLines(TS, script)).toEqual([])
     expect(markerLines(UI, 'export const A = () => <p>B1 // 审查-3</p>')).toEqual([])

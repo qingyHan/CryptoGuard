@@ -1,4 +1,5 @@
 import { ApiError, type ApiErrorKind, type HttpClient } from '@/shared/lib/http'
+import { businessMessage } from '@/shared/lib/errors'
 import { SessionChangedError } from '@/shared/lib/session'
 
 import { LoginFailure, type LoginFailureKind } from '../model/login-failure'
@@ -79,6 +80,6 @@ const FAILURE_OF: Readonly<Record<ApiErrorKind, LoginFailureKind>> = {
 export function toLoginFailure(error: unknown): LoginFailure {
   if (error instanceof SessionChangedError) return new LoginFailure('session-changed', error.message)
   if (!(error instanceof ApiError)) return new LoginFailure('other', '')
-  // Only the backend's own message is shown to users; the rest of an ApiError's text is diagnostics.
-  return new LoginFailure(FAILURE_OF[error.kind], error.serverMessage ?? '', error.traceId)
+  // Only the backend's words for a business refusal are shown to users; the rest is diagnostics.
+  return new LoginFailure(FAILURE_OF[error.kind], businessMessage(error) ?? '', error.traceId)
 }

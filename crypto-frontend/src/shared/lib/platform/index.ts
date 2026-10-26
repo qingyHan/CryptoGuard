@@ -14,9 +14,6 @@ export interface Transport {
 export interface Platform {
   session: Session
   transport: Transport
-  /**
-   * How realtime connections are opened, when not the default STOMP transport (tests pass a fake).
-   * The connection itself belongs to the workspace shell, which creates it.
-   */
-  openRealtime?: OpenConnection | undefined
+  /** How realtime connections are opened. The connection itself belongs to the workspace shell, which creates it. */
+  openRealtime: OpenConnection
 }

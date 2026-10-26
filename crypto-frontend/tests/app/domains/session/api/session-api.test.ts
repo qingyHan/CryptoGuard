@@ -112,7 +112,7 @@ describe('login', () => {
     expect(error).toMatchObject({ kind: 'contract', endpoint: 'POST /auth/login' })
   })
 
-  it('rejects a user without userId as a contract error', async () => {
+  it('rejects a user without userId as a contract error [A-S7-05]', async () => {
     const { client } = setup()
     server.use(http.post('/api/auth/login', () => envelope({ accessToken: 'token', user: ANALYST_WITHOUT_ID })))
 

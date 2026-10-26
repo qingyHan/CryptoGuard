@@ -27,6 +27,20 @@ test.describe('market', () => {
     await expect.poll(() => calls.lists, { timeout: 12_000 }).toBeGreaterThan(before)
   })
 
+  test('fits a phone without scrolling sideways: the interval choice scrolls within itself', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+    await serveWorkspaceShell(page)
+    await serveMarket(page)
+    await page.goto('/market')
+    await expect(page.getByRole('heading', { name: '行情中心', level: 1 })).toBeVisible()
+    await expect(page.getByRole('group', { name: 'K 线周期' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+    expect(
+      (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations,
+    ).toEqual([])
+  })
+
   test('opens at a moment someone pointed to, then goes back to the live chart [B-M7-08]', async ({ page }) => {
     await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
     await serveWorkspaceShell(page)

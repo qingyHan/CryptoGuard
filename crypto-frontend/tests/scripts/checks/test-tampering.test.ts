@@ -78,6 +78,15 @@ describe('Vitest: the test context and expect cannot be used to rewrite a result
 
   it('reports the line of a destructured task, not the start of the module', () => {
     expect(vitestHits('\n\nafterEach(({ task: t }) => {\n  t.result = undefined\n})')).toEqual([4])
+    const source = `${VITEST_IMPORT}\nafterEach(({ task: t }) => {\n  t.result = undefined\n})`
+    expect(findTestTamperingViolations('scripts/checks/k.test.ts', source)).toEqual([
+      {
+        rule: 'no-test-result-tampering',
+        path: 'scripts/checks/k.test.ts',
+        line: 2,
+        text: 'afterEach(({ task: t }) => {',
+      },
+    ])
   })
 
   it('lets the shared test support register matchers and use chai, but not touch the context', () => {
@@ -89,6 +98,17 @@ describe('Vitest: the test context and expect cannot be used to rewrite a result
   it('applies wherever the runner is imported, and to every test file', () => {
     expect(linesHit('src/pages/a/A.tsx', 'const e = expect')).toEqual([])
     expect(linesHit('vite.config.ts', "import { defineConfig } from 'vitest/config'")).toEqual([])
+    // The Browser Mode provider is configured in the Vitest configuration only; elsewhere it is a runner module like any other.
+    expect(
+      linesHit(
+        'vite.config.ts',
+        "import { playwright } from '@vitest/browser-playwright'\nimport { defineConfig } from 'vitest/config'",
+      ),
+    ).toEqual([])
+    expect(linesHit('tests/app/pages/a/a.test.ts', "import { playwright } from '@vitest/browser-playwright'")).toEqual([
+      1,
+    ])
+    expect(linesHit('vite.config.ts', "import { createTaskCollector } from '@vitest/runner'")).toEqual([1])
     expect(linesHit('tests/app/pages/a/a.test.ts', 'const e = expect')).toEqual([1])
     const helper = [
       "import type { TestContext } from 'vitest'",
@@ -170,6 +190,44 @@ describe('the runtime guards stay installed', () => {
     "export * from 'vitest'",
   ])('flags %s', (source) => {
     expect(vitestHits(source).length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    // A value built from an assertion leads to the same prototype; so does a reader called indirectly.
+    ['const proto = Object.getPrototypeOf(Object(expect(1)))', [2]],
+    ['const a = expect(1)\nconst p = Object.getPrototypeOf(a)', [3]],
+    ["it('x', ({ expect: e }) => {\n  const a = e(1)\n  Object.getPrototypeOf(a)\n})", [4]],
+    ['const p = Object(expect(1)).__proto__', [2]],
+    ['const p = Object(expect(1)).constructor.prototype', [2]],
+    ['const {\n  constructor: C,\n} = expect(1)', [3]],
+    ['const p = Object.getPrototypeOf.call(null, expect(1))', [2]],
+    ['const p = Reflect.getPrototypeOf.apply(null, [expect(1)])', [2]],
+    ["const p = Reflect.get(expect(1), '__proto__')", [2]],
+    ["const p = Object.getOwnPropertyDescriptor(Object(expect(1)), 'constructor')", [2]],
+    ['const p = Reflect.get(expect(1), key)', [2]],
+    ['const p = [expect(1)].map(Object.getPrototypeOf)', [2]],
+    ['const { getPrototypeOf } = Object\nconst p = getPrototypeOf(expect(1))', [2]],
+    ["const s = Symbol['for']('$$jest-matchers-object')", [2]],
+    ["const f = Symbol.for\nconst s = f('$$jest-matchers-object')", [2]],
+  ])('flags the matchers’ prototype reached through %s', (source, lines) => {
+    expect(vitestHits(source)).toEqual(lines)
+  })
+
+  it.each([
+    "it('x', () => { const p = Object.getPrototypeOf(row); expect(p).toBe(Object.prototype) })",
+    "it('x', () => { const a = expect(1); a.toBe(1) })",
+    "it('x', () => { expect(Reflect.get(row, 'constructor')).toBe(Row) })",
+    "it('x', () => { expect(row.constructor).toBe(Row) })",
+    "it('x', () => { const toBe = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(row), 'toBe') })",
+    "const key = Symbol.for('app.key')",
+    'const { assign, keys } = Object',
+  ])('accepts %s', (source) => {
+    expect(vitestHits(source)).toEqual([])
+  })
+
+  it('reports a support module that only re-exports the whole runner', () => {
+    expect(linesHit('tests/support/vitest.ts', "export * from 'vitest'")).toEqual([1])
+    expect(linesHit('scripts/lib/runner.ts', "export * from 'vitest'")).toEqual([1])
   })
 
   it.each([

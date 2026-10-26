@@ -198,7 +198,7 @@ describe('evidence dock', () => {
     await within(dock).findByRole('article', { name: '研判回答' })
   })
 
-  it('keeps the conversation and a turn in flight while the reader moves to another page [C-C7-14]', async () => {
+  it('keeps the conversation and a turn in flight while the reader moves to another page [C-C7-14] [A-W7-04]', async () => {
     const user = userEvent.setup()
     const encoder = new TextEncoder()
     let finish: (() => void) | undefined
@@ -249,7 +249,7 @@ describe('evidence dock', () => {
     ).toBeInTheDocument()
   })
 
-  it('starts closed, sits beside the page on wide screens, resizes from the keyboard within its range, and remembers the width [C-C7-06→M59] [C-C7-07→M59]', async () => {
+  it('starts closed, sits beside the page on wide screens, resizes from the keyboard within its range, and remembers the width [C-C7-06→M59] [C-C7-07→M59] [A-W7-06→M52]', async () => {
     const user = userEvent.setup()
     serveCapturedTurn()
     screenWidth(1440)
@@ -261,11 +261,18 @@ describe('evidence dock', () => {
     const dock = await screen.findByRole('complementary', { name: '证据坞' })
     expect(screen.queryByRole('dialog', { name: '证据坞' })).not.toBeInTheDocument()
     expect(dock).toHaveStyle({ width: '440px' })
-    const handle = within(dock).getByRole('button', { name: /^调整证据坞宽度/ })
+    // A slider with its width: the arrow pointing the way the dock grows (left) widens it.
+    const handle = within(dock).getByRole('slider', { name: '调整证据坞宽度' })
+    expect(handle).toHaveAttribute('aria-valuetext', '440 像素')
     handle.focus()
     await user.keyboard('{ArrowLeft}{ArrowLeft}')
     expect(dock).toHaveStyle({ width: '460px' })
+    expect(handle).toHaveAttribute('aria-valuetext', '460 像素')
+    await user.keyboard('{ArrowRight}')
+    expect(dock).toHaveStyle({ width: '450px' })
     await user.keyboard('{Home}')
+    expect(dock).toHaveStyle({ width: '360px' })
+    await user.keyboard('{End}')
     expect(dock).toHaveStyle({ width: '560px' })
     expect(localStorage.getItem('cg.dock.width')).toBe('560')
 
@@ -274,7 +281,7 @@ describe('evidence dock', () => {
     expect(screen.getByRole('button', { name: '打开证据坞' })).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('takes focus into the narrow dock and gives it back on closing [C-C7-09→M59]', async () => {
+  it('takes focus into the narrow dock and gives it back on closing [C-C7-09→M59] [A-W7-06→M52]', async () => {
     const user = userEvent.setup()
     serveCapturedTurn()
     await renderDashboard()

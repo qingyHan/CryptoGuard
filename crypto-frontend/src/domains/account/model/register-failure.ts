@@ -24,7 +24,7 @@ const MESSAGES: Readonly<Record<RegisterFailureKind, (failure: RegisterFailure) 
   throttled: () => '尝试次数过多，请稍后再试',
   unavailable: (failure) => withTrace('服务暂时不可用，请稍后再试', failure.traceId),
   malformed: (failure) => withTrace('服务返回的数据格式异常，请联系管理员', failure.traceId),
-  other: () => '注册失败，请稍后再试',
+  other: (failure) => withTrace('注册失败，请稍后再试', failure.traceId),
 }
 
 /** What the sign-up form says about a failure: what happened and what to do next. */

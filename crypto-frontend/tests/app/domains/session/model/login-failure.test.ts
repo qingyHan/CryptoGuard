@@ -54,4 +54,8 @@ describe('loginFailureMessage (behaviour 14)', () => {
   it('falls back to a generic message when the server gave none', () => {
     expect(loginFailureMessage(new LoginFailure('other', ''))).toBe('登录失败，请稍后再试')
   })
+
+  it('quotes the trace id with the generic message', () => {
+    expect(loginFailureMessage(new LoginFailure('other', '', 'trace-7'))).toBe('登录失败，请稍后再试（追踪号 trace-7）')
+  })
 })

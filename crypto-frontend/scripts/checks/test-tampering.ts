@@ -15,7 +15,12 @@
  *    are never read, and the same hooks and runner internals are never imported, statically or by
  *    `import()` / `vi.importActual`;
  *  - `expect` is only called or read by name: never aliased or passed on, and outside tests/support no
- *    `expect.extend`, `setState`, `addEqualityTesters` or `addSnapshotSerializer`, and no `chai`.
+ *    `expect.extend`, `setState`, `addEqualityTesters` or `addSnapshotSerializer`, and no `chai`;
+ *  - the prototype of an assertion, or of any value built from one (`Object(expect(x))`, a name holding
+ *    it), is never read: no prototype reader, `constructor` or `__proto__` on it, and no prototype
+ *    reader or `Symbol.for` used as a value; nor is the matcher registry's `Symbol.for` key. An
+ *    assertion carried through a function's return value is not followed; the runtime guard compares
+ *    the prototype before and after each test.
  * Playwright (files under tests/e2e/ or that import `@playwright/test`):
  *  - nothing is written to testInfo (assignment, update, `delete`, or `Object.assign` / `Reflect.set`
  *    and the other reflective writers with testInfo as the target), and its `errors` / `error` are only
@@ -60,6 +65,8 @@ const REFLECTIVE_WRITERS: Readonly<Record<string, ReadonlySet<string>>> = {
 }
 const CONTEXT_TYPES = new Set(['TestContext', 'TaskContext'])
 const PROTOTYPE_READERS = new Set(['Object.getPrototypeOf', 'Reflect.getPrototypeOf'])
+/** Readers that take an object and a key: with `constructor` or `__proto__` they reach the prototype too. */
+const KEYED_READERS = new Set(['Reflect.get', 'Reflect.getOwnPropertyDescriptor', 'Object.getOwnPropertyDescriptor'])
 const PROTOTYPE_KEYS = new Set(['constructor', '__proto__'])
 /** Globals the runners and the result guards rely on; tests do not write to them. */
 const BUILT_INS = new Set([
@@ -133,6 +140,9 @@ function annotatedType(pattern: unknown): string | undefined {
   return isNode(type) && nodeType(type) === 'TsTypeReference' ? identifierName(type['typeName']) : undefined
 }
 
+/** Vitest Browser Mode providers: factories the configuration passes to `browser.provider`. */
+const BROWSER_PROVIDERS: ReadonlySet<string> = new Set(['@vitest/browser-playwright'])
+
 const sourceOf = (statement: Node): string => (isNode(statement['source']) ? String(statement['source']['value']) : '')
 
 export function findTestTamperingViolations(path: string, content: string): Violation[] {
@@ -198,6 +208,15 @@ export function findTestTamperingViolations(path: string, content: string): Viol
     return nodeType(property) === 'Computed' && isNode(property)
       ? literalText(property['expression'])
       : identifierName(property)
+  }
+  /** `Object.getPrototypeOf`, `Symbol['for']`: a member chain of known names, or undefined. */
+  const dottedName = (node: unknown): string | undefined => {
+    const value = unwrap(node)
+    if (nodeType(value) === 'Identifier') return identifierName(value)
+    if (nodeType(value) !== 'MemberExpression' || !isNode(value)) return undefined
+    const object = dottedName(value['object'])
+    const key = memberKey(value)
+    return object === undefined || key === undefined ? undefined : `${object}.${key}`
   }
   const patternKey = (property: Node): string | undefined => {
     const key = property['key']
@@ -402,6 +421,22 @@ export function findTestTamperingViolations(path: string, content: string): Viol
     const { root, properties } = chainOf(node)
     return nodeType(unwrap(node)) !== 'Identifier' && (expectNames.has(root ?? '') || properties.includes('expect'))
   }
+  /** Names given a value built from an assertion: `const a = expect(1)`, `const o = Object(expect(1))`. */
+  const assertionNames = new Set<string>()
+  /**
+   * An assertion object or any value built from one outside a function: `Object(expect(x))`,
+   * `[expect(x)][0]`, a name holding one. Each leads to the same prototype as the assertion itself.
+   */
+  const holdsAssertion = (node: unknown): boolean => {
+    const value = unwrap(node)
+    if (!isNode(value)) return false
+    if (isAssertion(value)) return true
+    if (nodeType(value) === 'Identifier') return assertionNames.has(identifierName(value) ?? '')
+    if (FUNCTIONS.has(nodeType(value) ?? '')) return false
+    return Object.entries(value).some(
+      ([key, child]) => key !== 'span' && (Array.isArray(child) ? child.some(holdsAssertion) : holdsAssertion(child)),
+    )
+  }
 
   /**
    * Visits `value` knowing its parent and the parent's field holding it, with the context and testInfo
@@ -467,6 +502,25 @@ export function findTestTamperingViolations(path: string, content: string): Viol
       const id = value['id']
       const bound = boundKind(value['init'], scope)
       if (bound !== undefined && isNode(id) && nodeType(id) === 'ObjectPattern') checkPattern(id, bound, allowedExpects)
+      if (vitest && holdsAssertion(value['init'])) {
+        const name = identifierName(id)
+        if (name !== undefined) assertionNames.add(name)
+        // `const { constructor } = expect(x)` reads the prototype's constructor like `.constructor` does.
+        if (isNode(id) && nodeType(id) === 'ObjectPattern') {
+          for (const property of list(id['properties']).filter(isNode)) {
+            const key = nodeType(property) === 'RestElement' ? undefined : patternKey(property)
+            if (key === undefined || PROTOTYPE_KEYS.has(key)) report(property)
+          }
+        }
+      }
+      // `const { getPrototypeOf } = Object` takes a prototype reader out of sight of the checks below.
+      const owner = identifierName(unwrap(value['init'])) ?? ''
+      if (vitest && (owner === 'Object' || owner === 'Reflect') && isNode(id) && nodeType(id) === 'ObjectPattern') {
+        for (const property of list(id['properties']).filter(isNode)) {
+          const key = nodeType(property) === 'RestElement' ? undefined : patternKey(property)
+          if (key === undefined || PROTOTYPE_READERS.has(`${owner}.${key}`)) report(property)
+        }
+      }
     }
 
     if (type === 'Identifier') checkIdentifier(value, parent, field, scope)
@@ -521,6 +575,8 @@ export function findTestTamperingViolations(path: string, content: string): Viol
   const checkImport = (statement: Node): void => {
     const source = isNode(statement['source']) ? String(statement['source']['value']) : ''
     if (!vitest || !isRunnerModule(source) || source === 'vitest/config') return
+    // The Browser Mode provider is configured in the Vitest configuration, and only there.
+    if (path === 'vite.config.ts' && BROWSER_PROVIDERS.has(source)) return
     if (source !== 'vitest') {
       report(statement)
       return
@@ -541,12 +597,18 @@ export function findTestTamperingViolations(path: string, content: string): Viol
     const callee = unwrap(call['callee'])
     const args = callArguments(call)
     if (vitest) {
-      // `Object.getPrototypeOf(expect(x))` is the prototype every assertion's matchers live on;
+      // `Object.getPrototypeOf(expect(x))` is the prototype every assertion's matchers live on, also
+      // when called through `.call` / `.apply` or read with a key (`Reflect.get(expect(x), '__proto__')`);
       // `Symbol.for('$$jest-matchers-object')` is where the matchers and testers are registered.
-      const calleeChain = chainOf(callee)
-      const calleeName = [calleeChain.root, ...calleeChain.properties].join('.')
-      if (PROTOTYPE_READERS.has(calleeName) && isAssertion(args[0])) report(call)
-      if (calleeName === 'Symbol.for' && /matchers-object/.test(literalText(args[0]) ?? '')) report(call)
+      const calleeName = dottedName(callee) ?? ''
+      const reader = calleeName.replace(/\.(call|apply)$/, '')
+      const targets = reader === calleeName ? args.slice(0, 1) : args.slice(1)
+      if (PROTOTYPE_READERS.has(reader) && targets.some(holdsAssertion)) report(call)
+      if (KEYED_READERS.has(reader) && holdsAssertion(targets[0])) {
+        const key = literalText(targets[1])
+        if (key === undefined || PROTOTYPE_KEYS.has(key)) report(call)
+      }
+      if (reader === 'Symbol.for' && targets.some((arg) => /matchers-object/.test(literalText(arg) ?? ''))) report(call)
     }
     // Rewriting a built-in (`Object.defineProperty = …`, `Object.assign(Object, …)`) changes what the
     // runner and its guards rely on.
@@ -637,7 +699,20 @@ export function findTestTamperingViolations(path: string, content: string): Viol
     const kind = boundKind(object, scope)
     const key = memberKey(member)
     // `expect(x).constructor.prototype`, `expect(x).__proto__`: the matchers' prototype by another route.
-    if (vitest && PROTOTYPE_KEYS.has(key ?? '') && isAssertion(object)) report(member)
+    if (vitest && PROTOTYPE_KEYS.has(key ?? '') && holdsAssertion(object)) report(member)
+    // A prototype reader or `Symbol.for` used as a value (`items.map(Object.getPrototypeOf)`, an alias)
+    // hides what it is applied to; only direct calls, `.call` and `.apply` are checked above.
+    const dotted = dottedName(member) ?? ''
+    if (vitest && (PROTOTYPE_READERS.has(dotted) || dotted === 'Symbol.for')) {
+      const parentType = nodeType(parent) ?? ''
+      const isCalled = parentType === 'CallExpression' && field === 'callee'
+      const isCalledThrough =
+        parentType === 'MemberExpression' &&
+        field === 'object' &&
+        parent !== undefined &&
+        /^(call|apply)$/.test(memberKey(parent) ?? '')
+      if (!isCalled && !isCalledThrough) report(member)
+    }
     if (kind === 'context' && (key === undefined || CONTEXT_FORBIDDEN_KEYS.has(key))) report(member)
     // `ctx.expect`: called or read by name like the imported expect, never aliased or extended.
     if (kind === 'context' && key === 'expect') {

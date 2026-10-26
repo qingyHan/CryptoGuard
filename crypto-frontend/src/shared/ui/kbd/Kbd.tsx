@@ -8,3 +8,17 @@ export function Kbd({ children }: { children: ReactNode }): React.JSX.Element {
     </kbd>
   )
 }
+
+/**
+ * The keycaps of the key shortcuts are held with: Ctrl, or ⌘ on Apple systems; the handlers accept
+ * either. Both are shown, since the page does not find out which system it runs on.
+ */
+export function ModifierKbd(): React.JSX.Element {
+  return (
+    <>
+      <Kbd>Ctrl</Kbd>
+      <span className="text-2xs text-text-3">/</span>
+      <Kbd>⌘</Kbd>
+    </>
+  )
+}

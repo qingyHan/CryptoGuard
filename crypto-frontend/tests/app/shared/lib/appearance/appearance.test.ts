@@ -49,7 +49,7 @@ describe('appearance controller', () => {
     })
   })
 
-  it('applies a choice at once, stores it, and tells its listeners', () => {
+  it('applies a choice at once, stores it, and tells its listeners [A-W7-46]', () => {
     const controller = createAppearanceController()
     const listener = vi.fn<() => void>()
     controller.subscribe(listener)
@@ -66,7 +66,7 @@ describe('appearance controller', () => {
     expect(listener).toHaveBeenCalledOnce()
   })
 
-  it('still applies a choice the browser refuses to store, and says it was not kept', () => {
+  it('still applies a choice the browser refuses to store, and says it was not kept [A-W7-48]', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('quota', 'QuotaExceededError')
     })
@@ -93,7 +93,7 @@ describe('appearance controller', () => {
     stopWatching()
   })
 
-  it('follows the system theme while set to follow it, and ignores it otherwise', () => {
+  it('follows the system theme while set to follow it, and ignores it otherwise [A-W7-45]', () => {
     const system = controllableSystem('dark')
     localStorage.setItem(
       APPEARANCE_STORAGE_KEY,

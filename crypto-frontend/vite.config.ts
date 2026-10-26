@@ -5,8 +5,10 @@ import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
+import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
 
+import { keepWeights, PHOSPHOR_DEFS } from './scripts/build/phosphor-weights.ts'
 import { applyAppearance } from './src/shared/lib/storage/appearance.ts'
 
 const API_TARGET = process.env['CG_API_TARGET'] ?? 'http://127.0.0.1:18080'
@@ -25,6 +27,15 @@ function firstFrameAppearance(): Plugin {
   }
 }
 
+/** Leaves out of each Phosphor icon the weights the application never draws (scripts/build/phosphor-weights.ts). */
+function phosphorWeights(): Plugin {
+  return {
+    name: 'cryptoguard:phosphor-weights',
+    enforce: 'pre',
+    transform: (code, id) => (PHOSPHOR_DEFS.test(id) ? { code: keepWeights(code), map: null } : undefined),
+  }
+}
+
 export default defineConfig({
   plugins: [
     tanstackRouter({
@@ -37,6 +48,7 @@ export default defineConfig({
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
     firstFrameAppearance(),
+    phosphorWeights(),
   ],
   resolve: {
     alias: {
@@ -93,9 +105,26 @@ export default defineConfig({
           include: ['tests/app/**/*.test.{ts,tsx}', 'tests/support/**/*.test.{ts,tsx}'],
           setupFiles: [
             './scripts/lib/vitest-guards.ts',
+            // Before anything loads react-dom: it installs the React DevTools hook commit-watching tests read.
+            './tests/support/react-commits.ts',
             './tests/support/setup.ts',
             './scripts/lib/vitest-matchers-guard.ts',
           ],
+        },
+      },
+      {
+        // What only a real browser shows: layout, measured sizes, pointer drags. Chromium, headless.
+        extends: true,
+        test: {
+          name: 'browser',
+          include: ['tests/browser/**/*.test.{ts,tsx}'],
+          setupFiles: ['./scripts/lib/vitest-guards.ts', './scripts/lib/vitest-matchers-guard.ts'],
+          browser: {
+            enabled: true,
+            provider: playwright(),
+            headless: true,
+            instances: [{ browser: 'chromium' }],
+          },
         },
       },
       {

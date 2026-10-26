@@ -11,14 +11,15 @@ import type { Conversation } from '@/pages/copilot'
 import { AppearanceProvider, createAppearanceController, type ThemePreference } from '@/shared/lib/appearance'
 import { useMediaQuery } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
-import { createRealtimeHub, RealtimeProvider, stompConnections } from '@/shared/lib/realtime'
-import { readDockWidth, saveDockWidth } from '@/shared/lib/storage'
+import { createRealtimeHub, RealtimeProvider } from '@/shared/lib/realtime'
+import { readDockWidth, readSidebar, saveDockWidth, saveSidebar, type SidebarPreference } from '@/shared/lib/storage'
 import {
   BrandMark,
   Dialog,
   DockHostContext,
   IconButton,
   Kbd,
+  ModifierKbd,
   preloadDialogs,
   type DockHost,
   type DockTopicEntry,
@@ -27,10 +28,9 @@ import {
 import { AccountSummary } from './AccountSummary'
 import { ConversationHostContext } from './conversation-host'
 import { EvidenceDock, type DockTab } from './EvidenceDock'
-import { GroupMenu } from './GroupMenu'
 import { NAVIGATION, navigationFor, type NavigationEntry } from './navigation'
-import { NavigationLinks } from './NavigationLinks'
 import { PulseStrip } from './PulseStrip'
+import { Sidebar, SidebarNav } from './Sidebar'
 
 // The account menu and the command palette are separate chunks: the page renders first, and the
 // overlays (Base UI, cmdk) follow. The account menu loads straight away behind a look-alike summary;
@@ -45,15 +45,14 @@ const CommandPalette = lazy(() => loadCommandPalette().then((module) => ({ defau
 const loadCopilot = () => import('@/pages/copilot')
 /** From this width the evidence dock sits beside the page instead of over it. */
 const WIDE_DOCK = '(min-width: 1280px)'
+/** Below this width the sidebar starts folded, until the reader chooses. */
+const ROOMY_SIDEBAR = '(min-width: 1280px)'
+/** Where the sidebar shows (`lg`); narrower, the pages are in the drawer. */
+const SIDEBAR_SHOWN = '(min-width: 1024px)'
 
 /** Ends a workspace's conversation once it exists: the workspace closed. */
 async function disposeWhenLoaded(load: Promise<Conversation> | undefined): Promise<void> {
   ;(await load)?.dispose()
-}
-
-/** The backend's SockJS endpoint `/ws` also serves plain WebSocket at `/ws/websocket`, same origin. */
-function realtimeUrl(): string {
-  return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/websocket`
 }
 
 export interface WorkspaceShellProps {
@@ -74,9 +73,9 @@ function BrandLink(): React.JSX.Element {
 }
 
 /**
- * The frame around every signed-in workspace: the top bar (brand, task-group menus, search, settings
- * and the account), the pulse ribbon under it, and the page itself in `main`, using the full width.
- * Narrow screens open the pages from a drawer.
+ * The frame around every signed-in workspace: the navigation sidebar on the left (wide screens), a
+ * one-row top bar (the pulse ribbon, search, the evidence dock and the account) and the page itself in
+ * `main`. Narrow screens open the pages from a drawer instead of the sidebar.
  */
 export function WorkspaceShell({ platform, children }: WorkspaceShellProps): React.JSX.Element {
   const navigate = useNavigate()
@@ -84,10 +83,24 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
   const [drawerOpen, setDrawerOpen] = useState(false)
   // Any change of page closes the drawer, whichever link or history step caused it.
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  // A page whose code or data is still on its way after a link was followed.
+  const loadingPage = useRouterState({ select: (state) => state.status === 'pending' })
   const [drawerPathname, setDrawerPathname] = useState(pathname)
   if (drawerPathname !== pathname) {
     setDrawerPathname(pathname)
     setDrawerOpen(false)
+  }
+  // The sidebar: folded or open and how wide, as this browser keeps it; a fold never chosen follows the screen.
+  const [sidebar, setSidebar] = useState<SidebarPreference>(readSidebar)
+  const roomy = useMediaQuery(ROOMY_SIDEBAR)
+  const folded = sidebar.folded ?? !roomy
+  // From the latest preference: a fold and a width can change in one gesture.
+  const keepSidebar = (change: (current: SidebarPreference) => SidebarPreference): void => {
+    setSidebar((current) => {
+      const next = change(current)
+      saveSidebar(next)
+      return next
+    })
   }
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteRequested, setPaletteRequested] = useState(false)
@@ -122,6 +135,30 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
     }
   }, [])
 
+  // Ctrl/⌘ B folds and unfolds the sidebar from anywhere in the workspace, text fields included (there
+  // is no rich text to make bold). Not while the sidebar is hidden, where it would change a preference
+  // with nothing to show for it, nor while a dialog is open, which owns the keyboard until it closes.
+  const sidebarShown = useMediaQuery(SIDEBAR_SHOWN)
+  useEffect(() => {
+    if (!sidebarShown) return undefined
+    const toggle = (event: KeyboardEvent): void => {
+      if (event.isComposing) return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]') !== null) return
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') {
+        event.preventDefault()
+        setSidebar((current) => {
+          const next = { ...current, folded: !folded }
+          saveSidebar(next)
+          return next
+        })
+      }
+    }
+    window.addEventListener('keydown', toggle)
+    return () => {
+      window.removeEventListener('keydown', toggle)
+    }
+  }, [folded, sidebarShown])
+
   // This browser's appearance, kept in step with other tabs and the system while a workspace is open.
   const [appearance] = useState(createAppearanceController)
   useEffect(() => appearance.watch(), [appearance])
@@ -129,7 +166,7 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
   // The realtime link lives as long as the workspace: it needs a session, which the login page lacks.
   const [realtime] = useState(() =>
     createRealtimeHub({
-      open: platform.openRealtime ?? stompConnections(realtimeUrl()),
+      open: platform.openRealtime,
       token: () => platform.session.token(),
       renew: () => platform.session.renew(),
     }),
@@ -307,95 +344,104 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
               >
                 跳到主要内容
               </a>
-              <div className="flex min-h-dvh flex-col">
-                <header ref={header} className="sticky top-0 z-20 bg-ink-1/90 shadow-panel backdrop-blur-md">
-                  <div className="mx-auto flex h-14 max-w-[1680px] items-center gap-2 px-4 lg:px-6">
-                    <IconButton
-                      label="打开导航"
-                      className="lg:hidden"
-                      onClick={() => {
-                        setDrawerOpen(true)
-                      }}
+              <div className="flex min-h-dvh">
+                <Sidebar
+                  navigation={navigation}
+                  folded={folded}
+                  onFold={(next) => {
+                    keepSidebar((current) => ({ ...current, folded: next }))
+                  }}
+                  width={sidebar.width}
+                  onWidth={(width) => {
+                    keepSidebar((current) => ({ ...current, width }))
+                  }}
+                />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <header ref={header} className="sticky top-0 z-20 border-b border-rule bg-ink-1/90 backdrop-blur-md">
+                    {/* Shown once a page has taken a moment to come, so a quick one does not flicker. */}
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-x-0 -bottom-px h-0.5 overflow-hidden transition-opacity duration-150 ${loadingPage ? 'opacity-100 delay-200' : 'opacity-0'}`}
                     >
-                      <ListIcon size={20} aria-hidden="true" />
-                    </IconButton>
-                    <BrandLink />
-                    {navigation.groups.length > 0 && (
-                      <nav aria-label="主导航" className="ml-4 hidden items-center gap-1 lg:flex">
-                        {navigation.groups.map((group) => (
-                          <GroupMenu key={group.id} group={group} />
-                        ))}
-                      </nav>
-                    )}
-                    <div className="ml-auto flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-keyshortcuts="Control+K Meta+K"
-                        onClick={openPalette}
-                        className="flex h-9 items-center gap-2 rounded-control bg-ink-2 pr-2 pl-3 text-sm whitespace-nowrap text-text-3 transition-colors duration-150 ease-out hover:text-text-1 lg:min-w-60"
-                      >
-                        <MagnifyingGlassIcon size={16} aria-hidden="true" />
-                        {/* Read by screen readers at every width; shown from lg up. */}
-                        <span className="sr-only lg:not-sr-only">搜索页面与操作</span>
-                        <span className="ml-auto hidden items-center gap-0.5 sm:flex" aria-hidden="true">
-                          <Kbd>Ctrl</Kbd>
-                          <Kbd>K</Kbd>
-                        </span>
-                      </button>
-                      {!onCopilotPage && (
-                        <IconButton
-                          label={dockOpen ? '收起证据坞' : '打开证据坞'}
-                          aria-expanded={dockOpen}
-                          onClick={() => {
-                            openDock(!dockOpen)
-                          }}
-                        >
-                          <SparkleIcon size={20} weight={dockOpen ? 'fill' : 'regular'} aria-hidden="true" />
-                        </IconButton>
+                      {loadingPage && (
+                        <span className="block h-full w-2/5 bg-brand motion-safe:animate-page-loading motion-reduce:w-full motion-reduce:opacity-60" />
                       )}
-                      {navigation.footer.map(({ to, label, icon: Icon }) => (
-                        <Link
-                          key={to}
-                          to={to}
-                          aria-label={label}
-                          title={label}
-                          className="grid size-9 place-items-center rounded-control text-text-2 transition-colors duration-150 ease-out hover:bg-ink-2 hover:text-text-1 aria-[current=page]:bg-brand/10 aria-[current=page]:text-brand"
+                    </div>
+                    <div className="flex h-14 items-center gap-2 pr-3 pl-2 lg:pr-5 lg:pl-1">
+                      <IconButton
+                        label="打开导航"
+                        className="lg:hidden"
+                        onClick={() => {
+                          setDrawerOpen(true)
+                        }}
+                      >
+                        <ListIcon size={20} aria-hidden="true" />
+                      </IconButton>
+                      <Link to="/" aria-label="CryptoGuard 首页" className="shrink-0 rounded-control lg:hidden">
+                        <BrandMark size="sm" />
+                      </Link>
+                      <div className="min-w-0 flex-1">
+                        <PulseStrip platform={platform} />
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-keyshortcuts="Control+K Meta+K"
+                          onClick={openPalette}
+                          className="flex h-9 items-center gap-2 rounded-control bg-ink-2 pr-2 pl-3 text-sm whitespace-nowrap text-text-3 transition-colors duration-150 ease-out hover:text-text-1 2xl:min-w-56"
                         >
-                          <Icon size={20} aria-hidden="true" />
-                        </Link>
-                      ))}
-                      <div className="hidden lg:block">{account}</div>
+                          <MagnifyingGlassIcon size={16} aria-hidden="true" />
+                          {/* Read by screen readers at every width; shown from 2xl up, where the strip has room. */}
+                          <span className="sr-only 2xl:not-sr-only">搜索页面与操作</span>
+                          <span className="ml-auto hidden items-center gap-0.5 sm:flex" aria-hidden="true">
+                            <ModifierKbd />
+                            <Kbd>K</Kbd>
+                          </span>
+                        </button>
+                        {!onCopilotPage && (
+                          <IconButton
+                            label={dockOpen ? '收起证据坞' : '打开证据坞'}
+                            aria-expanded={dockOpen}
+                            onClick={() => {
+                              openDock(!dockOpen)
+                            }}
+                          >
+                            <SparkleIcon size={20} weight={dockOpen ? 'fill' : 'regular'} aria-hidden="true" />
+                          </IconButton>
+                        )}
+                        <div className="hidden lg:block">{account}</div>
+                      </div>
                     </div>
+                  </header>
+                  <div className="flex flex-1">
+                    <main
+                      id="main-content"
+                      tabIndex={-1}
+                      aria-busy={loadingPage}
+                      className="min-w-0 flex-1 outline-none"
+                    >
+                      <div className="mx-auto w-full max-w-[1680px]">{children}</div>
+                    </main>
+                    {(onCopilotPage
+                      ? pageTopic !== undefined
+                      : dockOpen || conversation !== undefined || pageTopic !== undefined) && (
+                      <EvidenceDock
+                        open={dockOpen}
+                        onOpenChange={openDock}
+                        wide={wideDock}
+                        width={dockWidth}
+                        onWidth={resizeDock}
+                        top={headerHeight}
+                        conversation={conversation}
+                        pageLabel={pageTopic?.label}
+                        tab={dockTab}
+                        onTab={chooseTab}
+                        topicElement={topicElement}
+                        conversationElsewhere={onCopilotPage}
+                        onOpenPage={openCopilotPage}
+                      />
+                    )}
                   </div>
-                  <div className="border-t border-rule">
-                    <div className="mx-auto max-w-[1680px] px-1 lg:px-3">
-                      <PulseStrip platform={platform} />
-                    </div>
-                  </div>
-                </header>
-                <div className="flex flex-1">
-                  <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
-                    <div className="mx-auto w-full max-w-[1680px]">{children}</div>
-                  </main>
-                  {(onCopilotPage
-                    ? pageTopic !== undefined
-                    : dockOpen || conversation !== undefined || pageTopic !== undefined) && (
-                    <EvidenceDock
-                      open={dockOpen}
-                      onOpenChange={openDock}
-                      wide={wideDock}
-                      width={dockWidth}
-                      onWidth={resizeDock}
-                      top={headerHeight}
-                      conversation={conversation}
-                      pageLabel={pageTopic?.label}
-                      tab={dockTab}
-                      onTab={chooseTab}
-                      topicElement={topicElement}
-                      conversationElsewhere={onCopilotPage}
-                      onOpenPage={openCopilotPage}
-                    />
-                  )}
                 </div>
               </div>
 
@@ -410,9 +456,11 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
                 <div className="flex h-14 shrink-0 items-center border-b border-rule px-4">
                   <BrandLink />
                 </div>
-                <nav aria-label="主导航" className="flex min-h-0 flex-1 flex-col">
-                  <NavigationLinks
+                <nav aria-label="主导航" className="min-h-0 flex-1 overflow-y-auto">
+                  <SidebarNav
                     navigation={navigation}
+                    folded={false}
+                    withFooter
                     onNavigate={() => {
                       setDrawerOpen(false)
                     }}

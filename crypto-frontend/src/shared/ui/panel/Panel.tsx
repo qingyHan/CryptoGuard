@@ -1,5 +1,7 @@
 import { useId, type ReactNode } from 'react'
 
+import { PanelBoundary } from './PanelBoundary'
+
 export interface PanelProps {
   title: string
   /** What the panel answers or how its figures are counted, after the title. */
@@ -13,7 +15,10 @@ export interface PanelProps {
   children: ReactNode
 }
 
-/** A titled region of a workspace. One per question; a page has one primary panel. */
+/**
+ * A titled region of a workspace. One per question; a page has one primary panel. A failure while
+ * drawing its content stays inside it (the header remains, the body says what happened).
+ */
 export function Panel({
   title,
   question,
@@ -35,7 +40,9 @@ export function Panel({
         {question !== undefined && <span className="text-xs text-text-3">{question}</span>}
         {tools !== undefined && <div className="ml-auto flex items-center gap-2">{tools}</div>}
       </header>
-      <div className={padding === 'none' ? 'min-w-0' : 'flex min-w-0 flex-col gap-4 px-5 py-4'}>{children}</div>
+      <div className={padding === 'none' ? 'min-w-0' : 'flex min-w-0 flex-col gap-4 px-5 py-4'}>
+        <PanelBoundary title={title}>{children}</PanelBoundary>
+      </div>
     </section>
   )
 }

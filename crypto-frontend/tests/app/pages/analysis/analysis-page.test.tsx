@@ -252,8 +252,10 @@ describe('deep analysis', () => {
       expect(served.asked).not.toContain('/api/analysis/onchain/exchange-flow')
 
       await user.click(screen.getByText('市场上下文'))
-      await screen.findByRole('region', { name: '链上交易所流向' })
-      await screen.findByRole('region', { name: '相关性矩阵' })
+      // Opening it reads two endpoints and draws their charts; under a loaded full run that can take
+      // longer than the default second, so it is given a few.
+      await screen.findByRole('region', { name: '链上交易所流向' }, { timeout: 5_000 })
+      await screen.findByRole('region', { name: '相关性矩阵' }, { timeout: 5_000 })
       expect(served.asked).toContain('/api/analysis/onchain/exchange-flow')
       expect(served.asked).toContain('/api/analysis/correlation')
       expect(served.asked).not.toContain('/api/cognition/kpi')

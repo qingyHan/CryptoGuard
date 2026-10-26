@@ -1,4 +1,5 @@
 import { ApiError, type ApiErrorKind, type HttpClient } from '@/shared/lib/http'
+import { businessMessage } from '@/shared/lib/errors'
 
 import { RegisterFailure, type RegisterFailureKind } from '../model/register-failure'
 import { accountEndpoints } from './endpoints'
@@ -48,5 +49,5 @@ const FAILURE_OF: Readonly<Record<ApiErrorKind, RegisterFailureKind>> = {
 /** A failed registration, in the sign-up form's terms. Only the backend's own message is shown to users. */
 export function toRegisterFailure(error: unknown): RegisterFailure {
   if (!(error instanceof ApiError)) return new RegisterFailure('other', '')
-  return new RegisterFailure(FAILURE_OF[error.kind], error.serverMessage ?? '', error.traceId)
+  return new RegisterFailure(FAILURE_OF[error.kind], businessMessage(error) ?? '', error.traceId)
 }

@@ -285,7 +285,7 @@ describe('dashboard · each source on its own', () => {
 })
 
 describe('dashboard · reading and refreshing', () => {
-  it('asks again on its own schedule: monitoring every 10 s, trends and alerts every 30 s, never twice at once [B-D7-06] [B-D7-09→M39]', async () => {
+  it('asks again on its own schedule: monitoring every 10 s, trends and alerts every 30 s, never twice at once [B-D7-06] [B-D7-09→M39] [A-R7-25→M39]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const gate = deferred()
     const calls = serveDashboard({
@@ -333,7 +333,7 @@ describe('dashboard · reading and refreshing', () => {
     expect(within(alerts).getByText('9')).toBeInTheDocument()
   })
 
-  it('shows a pushed price on the next frame without animating it, keeping the day’s change from the market list [B-D7-10] [B-D7-17→M39]', async () => {
+  it('shows a pushed price on the next frame without animating it, keeping the day’s change from the market list [B-D7-10] [B-D7-17→M39] [A-R7-23→M39]', async () => {
     serveDashboard()
     const { realtime } = await renderDashboard()
     const bitcoin = screen.getByRole('article', { name: 'BTC 融合行情' })

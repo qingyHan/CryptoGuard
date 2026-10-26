@@ -6,8 +6,11 @@ import {
   type SourceComparisonRow,
 } from '@/domains/market'
 import { CONNECTION_TEXT, connectionStateOf, type ConnectionState, type SourcesHealth } from '@/domains/monitor'
+import { Fragment, type ReactNode } from 'react'
+
 import { useNow } from '@/shared/lib/clock'
 import { formatAge, formatNumber, formatPercent, formatSigned } from '@/shared/lib/format'
+import { useMediaQuery } from '@/shared/lib/media'
 import { Table, ToleranceBand, type BandReading } from '@/shared/ui'
 
 import { digitsFor } from './figures'
@@ -36,6 +39,14 @@ const ROLLING_TEXT: Readonly<Record<RollingTrust['status'], string>> = {
 }
 
 type Connection = { state: ConnectionState; symbols: number | undefined }
+
+/** One fact about a source: a table column on wide screens, a line of its card on phones. */
+interface SourceColumn {
+  key: string
+  header: string
+  align?: 'start' | 'end'
+  render: (row: SourceComparisonRow) => ReactNode
+}
 
 /**
  * A source's heartbeat as the collector reports it, apart from whether it has a quote: read as the
@@ -116,6 +127,71 @@ export function SourceComparison({
         ],
   )
   const priced = rows.filter((row) => row.price !== undefined)
+  const wide = useMediaQuery('(min-width: 768px)')
+  const columns: readonly SourceColumn[] = [
+    {
+      key: 'source',
+      header: '来源',
+      render: (row) => {
+        const { label, mark } = exchangeOf(row.name)
+        return (
+          <span className="flex items-center gap-2 font-medium text-text-1">
+            {mark !== undefined && <img src={mark} alt="" className="size-5 rounded-cell" />}
+            {label}
+          </span>
+        )
+      },
+    },
+    {
+      key: 'connection',
+      header: '连通',
+      render: (row) => <ConnectionCell connection={connectionOf(row.name, sources)} />,
+    },
+    {
+      key: 'price',
+      header: '报价',
+      align: 'end',
+      render: (row) =>
+        row.price === undefined ? (
+          <span className="text-text-3">无报价</span>
+        ) : (
+          <span className="tabular">{formatNumber(row.price, digitsFor(row.price))}</span>
+        ),
+    },
+    {
+      key: 'offset',
+      header: '偏离',
+      align: 'end',
+      render: (row) =>
+        row.offsetBps === undefined ? (
+          <span className="text-text-3">—</span>
+        ) : (
+          <span className="tabular">{formatSigned(row.offsetBps, 1)} bp</span>
+        ),
+    },
+    {
+      key: 'fusion',
+      header: '融合',
+      render: (row) => (
+        <span className="flex flex-col gap-0.5">
+          <span className={`font-medium ${STATE_TONE[row.state]}`}>{STATE_TEXT[row.state]}</span>
+          {row.state === 'excluded' ? (
+            <span className="text-xs text-text-3">{row.excludedBecause}</span>
+          ) : (
+            <span className="text-xs text-text-3 tabular">
+              权重 {row.weight === undefined ? '—' : row.weight.toFixed(3)}
+              {row.share !== undefined && ` · 占 ${formatPercent(row.share)}`}
+            </span>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: 'rolling',
+      header: '滚动信任',
+      render: (row) => <RollingCell trust={row.rollingTrust} now={now} />,
+    },
+  ]
   return (
     <section aria-labelledby="market-sources" className="flex flex-col gap-5 rounded-panel bg-ink-1 p-6 shadow-panel">
       <div className="flex flex-col gap-1">
@@ -139,75 +215,25 @@ export function SourceComparison({
               label={`${base} 各来源相对融合价的偏离：${String(priced.length)} 个有报价，${String(rows.length - priced.length)} 个没有`}
             />
           )}
-          <Table
-            caption={`${base} 各来源对比`}
-            rowKey={(row) => row.name}
-            rows={rows}
-            columns={[
-              {
-                key: 'source',
-                header: '来源',
-                render: (row) => {
-                  const { label, mark } = exchangeOf(row.name)
-                  return (
-                    <span className="flex items-center gap-2 font-medium text-text-1">
-                      {mark !== undefined && <img src={mark} alt="" className="size-5 rounded-cell" />}
-                      {label}
-                    </span>
-                  )
-                },
-              },
-              {
-                key: 'connection',
-                header: '连通',
-                render: (row) => <ConnectionCell connection={connectionOf(row.name, sources)} />,
-              },
-              {
-                key: 'price',
-                header: '报价',
-                align: 'end',
-                render: (row) =>
-                  row.price === undefined ? (
-                    <span className="text-text-3">无报价</span>
-                  ) : (
-                    <span className="tabular">{formatNumber(row.price, digitsFor(row.price))}</span>
-                  ),
-              },
-              {
-                key: 'offset',
-                header: '偏离',
-                align: 'end',
-                render: (row) =>
-                  row.offsetBps === undefined ? (
-                    <span className="text-text-3">—</span>
-                  ) : (
-                    <span className="tabular">{formatSigned(row.offsetBps, 1)} bp</span>
-                  ),
-              },
-              {
-                key: 'fusion',
-                header: '融合',
-                render: (row) => (
-                  <span className="flex flex-col gap-0.5">
-                    <span className={`font-medium ${STATE_TONE[row.state]}`}>{STATE_TEXT[row.state]}</span>
-                    {row.state === 'excluded' ? (
-                      <span className="text-xs text-text-3">{row.excludedBecause}</span>
-                    ) : (
-                      <span className="text-xs text-text-3 tabular">
-                        权重 {row.weight === undefined ? '—' : row.weight.toFixed(3)}
-                        {row.share !== undefined && ` · 占 ${formatPercent(row.share)}`}
-                      </span>
-                    )}
-                  </span>
-                ),
-              },
-              {
-                key: 'rolling',
-                header: '滚动信任',
-                render: (row) => <RollingCell trust={row.rollingTrust} now={now} />,
-              },
-            ]}
-          />
+          {wide ? (
+            <Table caption={`${base} 各来源对比`} rowKey={(row) => row.name} rows={rows} columns={columns} />
+          ) : (
+            // A phone: each source as a card, the same facts as the table's columns.
+            <ul aria-label={`${base} 各来源对比`} className="flex flex-col gap-2">
+              {rows.map((row) => (
+                <li key={row.name} className="rounded-control border border-rule bg-ink-1 p-3">
+                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+                    {columns.map((column) => (
+                      <Fragment key={column.key}>
+                        <dt className="text-xs text-text-3">{column.header}</dt>
+                        <dd className="min-w-0">{column.render(row)}</dd>
+                      </Fragment>
+                    ))}
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          )}
           {snapshotFailed && <p className="text-xs text-warning-fg">权重与信任刷新失败，显示的是上次的快照。</p>}
           {sources.failed && (
             <p className="text-xs text-text-3">

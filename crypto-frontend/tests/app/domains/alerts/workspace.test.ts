@@ -477,7 +477,7 @@ describe('notification routing', () => {
     expect(overview.ruleCount).toBe(0)
   })
 
-  it('treats null, an empty answer, a 204 and a missing summary as no overview [C-A7-24]', () => {
+  it('treats null, an empty answer, a 204 and a missing summary as no overview [C-A7-24] [A-R7-27]', () => {
     for (const data of [null, undefined, [], { channels: [] }, { summary: [] }]) {
       expect(() => overviewOf(data)).toThrow(TypeError)
     }

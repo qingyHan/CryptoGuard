@@ -15,6 +15,20 @@ export function preloadDialogs(): void {
   void import('./dialog-impl')
 }
 
+/**
+ * What shows while a dialog's implementation loads the first time: a dimmed page and a line saying
+ * what is opening, so a click on a slow network is answered at once.
+ */
+function Opening({ title }: { title: string }): React.JSX.Element {
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-ink-0/50">
+      <output className="rounded-overlay bg-ink-1 px-5 py-3 text-sm text-text-2 shadow-overlay">
+        正在打开{title}…
+      </output>
+    </div>
+  )
+}
+
 /** True from the first time `open` is true; a dialog that never opened renders nothing at all. */
 function useOpenedOnce(open: boolean): boolean {
   const [opened, setOpened] = useState(open)
@@ -27,9 +41,10 @@ function useOpenedOnce(open: boolean): boolean {
  * whatever had it before the dialog opened.
  */
 export function Dialog(props: DialogProps): React.JSX.Element | null {
-  if (!useOpenedOnce(props.open)) return null
+  const opened = useOpenedOnce(props.open)
+  if (!opened) return null
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={props.open ? <Opening title={props.title} /> : null}>
       <DialogImpl {...props} />
     </Suspense>
   )
@@ -40,9 +55,10 @@ export function Dialog(props: DialogProps): React.JSX.Element | null {
  * cancel, so Enter alone never confirms; the backdrop does not dismiss it.
  */
 export function ConfirmDialog(props: ConfirmDialogProps): React.JSX.Element | null {
-  if (!useOpenedOnce(props.open)) return null
+  const opened = useOpenedOnce(props.open)
+  if (!opened) return null
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={props.open ? <Opening title={props.title} /> : null}>
       <ConfirmDialogImpl {...props} />
     </Suspense>
   )

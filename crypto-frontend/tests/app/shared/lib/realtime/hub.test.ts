@@ -76,7 +76,7 @@ afterEach(() => {
 })
 
 describe('realtime hub · connection', () => {
-  it('stays idle until started, then connects with the current token', async () => {
+  it('stays idle until started, then connects with the current token [A-R7-02→M69]', async () => {
     const { hub, transport } = setup()
     expect(hub.status()).toBe('idle')
     expect(transport.opened).toHaveLength(0)
@@ -137,7 +137,7 @@ describe('realtime hub · connection', () => {
     expect(hub.status()).toBe('live')
   })
 
-  it('stops: closes the connection, cancels a pending retry and ignores late callbacks', async () => {
+  it('stops: closes the connection, cancels a pending retry and ignores late callbacks [A-R7-09→M69]', async () => {
     const { hub, transport } = setup()
     hub.start()
     await vi.waitFor(() => expect(transport.opened).toHaveLength(1))
@@ -201,7 +201,7 @@ describe('realtime hub · authentication', () => {
     await vi.waitFor(() => expect(refused.hub.status()).toBe('unauthorized'))
   })
 
-  it('renews before the first connection when the tab holds no token, and stays unauthorized if refused', async () => {
+  it('renews before the first connection when the tab holds no token, and stays unauthorized if refused [A-R7-01→M34]', async () => {
     let token: string | undefined
     const renewing = setup({
       token: () => token,
@@ -273,7 +273,7 @@ describe('realtime hub · authentication', () => {
 })
 
 describe('realtime hub · subscriptions', () => {
-  it('subscribes once per destination however many subscribe, and unsubscribes with the last', async () => {
+  it('subscribes once per destination however many subscribe, and unsubscribes with the last [A-R7-03→M69]', async () => {
     const { hub, transport } = setup()
     hub.start()
     await vi.waitFor(() => expect(transport.opened).toHaveLength(1))
@@ -369,7 +369,7 @@ describe('realtime hub · subscriptions', () => {
     expect(hub.status()).toBe('reconnecting')
   })
 
-  it('ignores a body that is not JSON, and keeps calling the other handlers when one throws', async () => {
+  it('ignores a body that is not JSON, and keeps calling the other handlers when one throws [A-R7-05]', async () => {
     const { hub, transport } = setup()
     hub.start()
     await vi.waitFor(() => expect(transport.opened).toHaveLength(1))

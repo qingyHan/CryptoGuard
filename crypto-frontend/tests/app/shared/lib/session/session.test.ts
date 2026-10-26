@@ -136,7 +136,7 @@ describe('session · token and identity in memory (behaviour 7)', () => {
     expect(session.revision()).toBe(before + 1)
   })
 
-  it('keeps the token and the identity out of browser storage, leaving only an opaque change marker', async () => {
+  it('keeps the token and the identity out of browser storage, leaving only an opaque change marker [A-S7-02→M69]', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem')
     const removeItem = vi.spyOn(Storage.prototype, 'removeItem')
     const session = openDefaultSession()
@@ -206,7 +206,7 @@ describe('session · single-flight renewal and cooldown (behaviour 8)', () => {
     expect(session.token()).toBeUndefined()
   })
 
-  it('after a network failure, answers false without a request for 30 seconds, then tries again', async () => {
+  it('after a network failure, answers false without a request for 30 seconds, then tries again [A-S7-21] [A-S7-22]', async () => {
     let clock = 1_000
     const refresh = vi.fn<Refresh>(async () => {
       throw new TypeError('Failed to fetch')
@@ -225,7 +225,7 @@ describe('session · single-flight renewal and cooldown (behaviour 8)', () => {
     expect(refresh).toHaveBeenCalledTimes(2)
   })
 
-  it('a successful renewal after the cooldown stores the token and leaves no cooldown behind', async () => {
+  it('a successful renewal after the cooldown stores the token and leaves no cooldown behind [A-S7-22]', async () => {
     let clock = 0
     const refresh = vi.fn<Refresh>()
     refresh.mockRejectedValueOnce(new TypeError('Failed to fetch'))
@@ -242,7 +242,7 @@ describe('session · single-flight renewal and cooldown (behaviour 8)', () => {
     expect(session.token()).toBe('newer-token')
   })
 
-  it('lifts the cooldown immediately on sign-in', async () => {
+  it('lifts the cooldown immediately on sign-in [A-S7-22]', async () => {
     const clock = 5_000
     const refresh = vi.fn<Refresh>()
     refresh.mockRejectedValueOnce(new TypeError('Failed to fetch'))
@@ -273,7 +273,7 @@ describe('session · single-flight renewal and cooldown (behaviour 8)', () => {
     expect(refresh).toHaveBeenCalledTimes(2)
   })
 
-  it.each([10, -1])('raises a configured cooldown of %i ms to the 1 second minimum', async (cooldownMs) => {
+  it.each([10, -1])('raises a configured cooldown of %i ms to the 1 second minimum [A-S7-22]', async (cooldownMs) => {
     let clock = 10_000
     const refresh = vi.fn<Refresh>(async () => {
       throw new TypeError('Failed to fetch')
@@ -317,7 +317,7 @@ describe('session · stale renewals (behaviour 9)', () => {
     expect(session.token()).toBe('new-token')
   })
 
-  it('does not let a refused renewal clear a newer sign-in', async () => {
+  it('does not let a refused renewal clear a newer sign-in [A-S7-20]', async () => {
     const { session, pending, renewal } = await renewalStarted()
 
     session.signIn('new-token', 7, session.revision())
@@ -327,7 +327,7 @@ describe('session · stale renewals (behaviour 9)', () => {
     expect(session.token()).toBe('new-token')
   })
 
-  it('does not let a failed renewal clear a newer sign-in', async () => {
+  it('does not let a failed renewal clear a newer sign-in [A-S7-20]', async () => {
     const { session, pending, renewal } = await renewalStarted()
 
     session.signIn('new-token', 7, session.revision())
@@ -337,7 +337,7 @@ describe('session · stale renewals (behaviour 9)', () => {
     expect(session.token()).toBe('new-token')
   })
 
-  it('does not bring a signed-out session back to life', async () => {
+  it('does not bring a signed-out session back to life [A-S7-01→M69]', async () => {
     const { session, pending, renewal } = await renewalStarted()
 
     session.signOut()
@@ -368,7 +368,7 @@ describe('session · stale renewals (behaviour 9)', () => {
 })
 
 describe('session · renewal across tabs (behaviour 11)', () => {
-  it('renews inside the cg-session-refresh lock, one tab at a time', async () => {
+  it('renews inside the cg-session-refresh lock, one tab at a time [A-S7-13→M69]', async () => {
     const locks = createSerialLocks()
     const renewA = deferred<Renewal | null>()
     const renewB = deferred<Renewal | null>()
@@ -396,7 +396,7 @@ describe('session · renewal across tabs (behaviour 11)', () => {
     expect(tabB.token()).toBe('token-b')
   })
 
-  it('does not broadcast a renewal, so other tabs keep their own token', async () => {
+  it('does not broadcast a renewal, so other tabs keep their own token [A-S7-15]', async () => {
     const bus = createBus()
     const onInvalidated = vi.fn<(reason: string) => void>()
     const tabA = openSession({ refresh: async () => renewed('token-a2'), channel: bus.open() })
@@ -430,7 +430,7 @@ describe('session · renewal across tabs (behaviour 11)', () => {
 })
 
 describe('session · broadcast between tabs (behaviour 12)', () => {
-  it('announces a sign-in with its type only, never the token', () => {
+  it('announces a sign-in with its type only, never the token [A-S7-15]', () => {
     const bus = createBus()
     const session = openSession({ channel: bus.open() })
 
@@ -450,7 +450,7 @@ describe('session · broadcast between tabs (behaviour 12)', () => {
     expect(bus.posted).toEqual([{ type: 'signed-in' }, { type: 'signed-out' }])
   })
 
-  it('invalidates another tab as session-changed when this tab signs in', async () => {
+  it('invalidates another tab as session-changed when this tab signs in [A-S7-08→M69] [A-S7-15]', async () => {
     const bus = createBus()
     const tabA = openSession({ channel: bus.open() })
     const tabB = openSession({ channel: bus.open() })
@@ -470,7 +470,7 @@ describe('session · broadcast between tabs (behaviour 12)', () => {
     expect(tabA.token()).toBe('token-a')
   })
 
-  it('invalidates another tab as signed-out when this tab signs out', async () => {
+  it('invalidates another tab as signed-out when this tab signs out [A-S7-08→M69]', async () => {
     const bus = createBus()
     const tabA = openSession({ channel: bus.open() })
     const tabB = openSession({ channel: bus.open() })
@@ -489,7 +489,7 @@ describe('session · broadcast between tabs (behaviour 12)', () => {
     expect(tabB.token()).toBeUndefined()
   })
 
-  it('makes a sign-in prepared before an invalidation fail', async () => {
+  it('makes a sign-in prepared before an invalidation fail [A-S7-12→M69]', async () => {
     const bus = createBus()
     const other = bus.open()
     const session = openSession({ channel: bus.open() })
@@ -502,7 +502,7 @@ describe('session · broadcast between tabs (behaviour 12)', () => {
     expect(session.token()).toBeUndefined()
   })
 
-  it('invalidates only once until this tab signs in again', async () => {
+  it('invalidates only once until this tab signs in again [A-S7-08→M69]', async () => {
     const bus = createBus()
     const other = bus.open()
     const session = openSession({ channel: bus.open() })
@@ -524,7 +524,7 @@ describe('session · broadcast between tabs (behaviour 12)', () => {
     expect(onInvalidated).toHaveBeenLastCalledWith('signed-out')
   })
 
-  it('ignores messages that are not session announcements', async () => {
+  it('ignores messages that are not session announcements [A-S7-10]', async () => {
     const bus = createBus()
     const other = bus.open()
     const session = openSession({ channel: bus.open() })
@@ -602,7 +602,7 @@ describe('session · sign-out (behaviour 12)', () => {
     expect(session.token()).toBeUndefined()
   })
 
-  it('tells its own listeners that the session was signed out', () => {
+  it('tells its own listeners that the session was signed out [A-S7-11]', () => {
     const session = openSession()
     session.signIn('token-a', 7, session.revision())
     const onInvalidated = vi.fn<(reason: string) => void>()
@@ -798,7 +798,7 @@ async function renewalInFlight(
 }
 
 describe('session · aborting a renewal in flight (behaviour 9)', () => {
-  it('aborts the renewal request when the tab signs out', async () => {
+  it('aborts the renewal request when the tab signs out [A-S7-01→M69]', async () => {
     const { session, signal, pending } = await renewalInFlight()
     expect(signal.aborted).toBe(false)
 
@@ -819,7 +819,7 @@ describe('session · aborting a renewal in flight (behaviour 9)', () => {
     expect(session.token()).toBe('new-token')
   })
 
-  it('aborts the renewal request when another tab invalidates this one', async () => {
+  it('aborts the renewal request when another tab invalidates this one [A-S7-12→M69]', async () => {
     const bus = createBus()
     const other = bus.open()
     const { session, signal, pending } = await renewalInFlight(bus.open())
@@ -833,7 +833,7 @@ describe('session · aborting a renewal in flight (behaviour 9)', () => {
 })
 
 describe('session · identity check on renewal (behaviour 10)', () => {
-  it('refuses a renewal for another user and invalidates the tab as session-changed', async () => {
+  it('refuses a renewal for another user and invalidates the tab as session-changed [A-S7-13→M69]', async () => {
     const session = openSession({ refresh: async () => renewed('someone-else-token', 8) })
     session.signIn('old-token', 7, session.revision())
     const onInvalidated = vi.fn<(reason: string) => void>()
@@ -849,7 +849,7 @@ describe('session · identity check on renewal (behaviour 10)', () => {
   it.each([
     ['the same user', 7],
     ['no user', undefined],
-  ])('accepts a renewal for %s', async (_label, subject) => {
+  ])('accepts a renewal for %s [A-S7-14]', async (_label, subject) => {
     const session = openSession({ refresh: async () => renewed('renewed-token', subject) })
     session.signIn('old-token', 7, session.revision())
     const onInvalidated = vi.fn<(reason: string) => void>()
@@ -919,7 +919,7 @@ describe('session · exclusive work (behaviour 11)', () => {
     expect(started).toBe(true)
   })
 
-  it('does not start a renewal while exclusive work holds the lock, in this tab or another', async () => {
+  it('does not start a renewal while exclusive work holds the lock, in this tab or another [A-S7-04→M69]', async () => {
     const locks = createSerialLocks()
     const refreshA = vi.fn<Refresh>(async () => renewed('token-a'))
     const refreshB = vi.fn<Refresh>(async () => renewed('token-b'))
@@ -1174,7 +1174,7 @@ function frozenPair() {
 }
 
 describe('session · a page shown again after missing messages (behaviour 19)', () => {
-  it('ends the session as session-changed, once, when another tab signed in meanwhile', () => {
+  it('ends the session as session-changed, once, when another tab signed in meanwhile [A-S7-07→M33]', () => {
     const { resume, tabA, tabB, onInvalidated } = frozenPair()
     const revision = tabB.revision()
 
@@ -1201,7 +1201,7 @@ describe('session · a page shown again after missing messages (behaviour 19)', 
     expect(tabB.token()).toBeUndefined()
   })
 
-  it('ends the session when the marker was wiped with the rest of storage', () => {
+  it('ends the session when the marker was wiped with the rest of storage [A-S7-08→M69]', () => {
     const { marker, resume, onInvalidated } = frozenPair()
 
     marker.clear()
@@ -1211,7 +1211,7 @@ describe('session · a page shown again after missing messages (behaviour 19)', 
     expect(onInvalidated).toHaveBeenCalledWith('session-changed')
   })
 
-  it('keeps the session when nothing changed while the page was away', () => {
+  it('keeps the session when nothing changed while the page was away [A-S7-07→M33]', () => {
     const { resume, tabB, onInvalidated } = frozenPair()
     const revision = tabB.revision()
 
@@ -1258,7 +1258,7 @@ describe('session · a page shown again after missing messages (behaviour 19)', 
     expect(tabB.token()).toBe('token-b')
   })
 
-  it('stops listening once disposed', () => {
+  it('stops listening once disposed [A-S7-07→M33]', () => {
     const { resume, tabA, tabB, onInvalidated } = frozenPair()
 
     tabB.dispose()
@@ -1401,5 +1401,55 @@ describe('session · why a renewal left no token', () => {
 
     expect(answers).toEqual(['renewed', true, 'renewed'])
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('session · what an invalidation leaves alone', () => {
+  it('keeps what the new account stored, its draft included, and asks the backend nothing when another tab signs in [A-S7-09]', async () => {
+    const bus = createBus()
+    const refresh = vi.fn<Refresh>(async () => renewed('unused'))
+    const tabA = openSession({ channel: bus.open() })
+    const tabB = openSession({ refresh, channel: bus.open() })
+    tabB.signIn('token-b', 7, tabB.revision())
+    await settle()
+    localStorage.setItem('cg.copilot.draft.8', '新账号的草稿')
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem')
+    const clear = vi.spyOn(Storage.prototype, 'clear')
+    const onInvalidated = vi.fn<(reason: string) => void>()
+    tabB.onInvalidated(onInvalidated)
+
+    tabA.signIn('token-a', 8, tabA.revision())
+    await settle()
+
+    expect(onInvalidated).toHaveBeenCalledExactlyOnceWith('session-changed')
+    expect(tabB.token()).toBeUndefined()
+    expect(localStorage.getItem('cg.copilot.draft.8')).toBe('新账号的草稿')
+    expect(removeItem).not.toHaveBeenCalled()
+    expect(clear).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('is not ended by other storage changes: the appearance, another key, or sessionStorage [A-S7-10]', () => {
+    const session = openDefaultSession()
+    session.signIn('token-b', 7, session.revision())
+    const revision = session.revision()
+    const onInvalidated = vi.fn<(reason: string) => void>()
+    session.onInvalidated(onInvalidated)
+
+    localStorage.setItem('cg.appearance', JSON.stringify({ theme: 'dark', direction: 'green-up', density: 'compact' }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'cg.appearance', storageArea: localStorage }))
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'user_profile',
+        newValue: JSON.stringify({ userId: 7, displayName: '改过的名字' }),
+        storageArea: localStorage,
+      }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: 'cg.session-change', storageArea: sessionStorage }))
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+
+    expect(onInvalidated).not.toHaveBeenCalled()
+    expect(session.token()).toBe('token-b')
+    expect(session.revision()).toBe(revision)
   })
 })

@@ -11,7 +11,7 @@ import {
 import { monitorQueries, type SourcesHealth } from '@/domains/monitor'
 import { viewOf, type View } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
-import { useRealtimeHub, useRealtimeStatus } from '@/shared/lib/realtime'
+import { useRealtimeHub, useRealtimeLive } from '@/shared/lib/realtime'
 
 export interface MarketLists {
   /** Whether pushes are arriving; the page polls faster without them. */
@@ -22,7 +22,7 @@ export interface MarketLists {
 
 /** The pairs the user follows and every tracked pair's market. */
 export function useMarketLists(platform: Platform): MarketLists {
-  const live = useRealtimeStatus(useRealtimeHub()).status === 'live'
+  const live = useRealtimeLive(useRealtimeHub())
   const watchlist = useQuery(marketQueries.watchlist(platform))
   const tickers = useQuery(marketQueries.tickers(platform, live))
   return { live, watchlist: viewOf(watchlist), tickers: viewOf(tickers) }

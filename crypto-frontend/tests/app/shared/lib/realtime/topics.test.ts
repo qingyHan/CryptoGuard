@@ -6,7 +6,7 @@ const analyst = { tenantId: 7, userId: 23, roles: ['ROLE_USER'] }
 const scope = { tenantId: 7, userId: 23 }
 
 describe('realtime topics', () => {
-  it('builds every destination the application uses, each one allowed for its own user', () => {
+  it('builds every destination the application uses, each one allowed for its own user [A-R7-10]', () => {
     const destinations = [
       topics.alerts(),
       topics.alerts(scope),

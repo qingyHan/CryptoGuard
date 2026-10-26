@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react'
 
+import { useScrollsSideways } from './use-scrolls-sideways'
+import { useWindowRows } from './use-window-rows'
+
 interface Column<Row> {
   key: string
   header: ReactNode
@@ -22,17 +25,117 @@ export interface TableProps<Row> {
   empty?: ReactNode
 }
 
+/** From this many rows only those near the viewport are drawn (02 §8). */
+const VIRTUAL_FROM = 100
+/** A comfortable row; rows are measured as they are drawn, so the compact density corrects itself. */
+const ROW_ESTIMATE = 36
 /**
- * Plain tabular data for up to a few hundred rows: sticky header, rules between rows, row height from
- * the density preference (36px comfortable, 28px compact). Larger sets use the virtualised DataGrid.
+ * Rows drawn beyond the viewport on each side. The rows follow the scroll before the frame is painted,
+ * so a few suffice; each one more is drawn and laid out again on every frame of a fast scroll (twelve
+ * made one frame in seven miss).
+ */
+const OVERSCAN = 4
+
+interface RowsProps<Row> {
+  columns: readonly Column<Row>[]
+  rows: readonly Row[]
+  rowKey: (row: Row) => string
+  selectedKey: string | undefined
+}
+
+const ROW_LOOK = 'border-b border-rule last:border-b-0 hover:bg-ink-2 aria-[current=true]:bg-brand/8'
+
+function Cells<Row>({ columns, row }: { columns: readonly Column<Row>[]; row: Row }): React.JSX.Element {
+  return (
+    <>
+      {columns.map((column) => (
+        <td
+          key={column.key}
+          className={`h-9 px-3.5 whitespace-nowrap compact:h-7 ${column.align === 'end' ? 'text-right tabular' : ''}`}
+        >
+          {column.render(row)}
+        </td>
+      ))}
+    </>
+  )
+}
+
+function AllRows<Row>({ columns, rows, rowKey, selectedKey }: RowsProps<Row>): React.JSX.Element {
+  return (
+    <>
+      {rows.map((row) => {
+        const key = rowKey(row)
+        return (
+          <tr key={key} aria-current={key === selectedKey ? 'true' : undefined} className={ROW_LOOK}>
+            <Cells columns={columns} row={row} />
+          </tr>
+        )
+      })}
+    </>
+  )
+}
+
+/**
+ * The rows of a long table, drawn only near the viewport as the page scrolls. Spacer rows keep the
+ * table's height, so the page scrolls as if every row were there; each drawn row says its place
+ * (`aria-rowindex`), and the table says how many there are.
+ */
+function WindowedRows<Row>({ columns, rows, rowKey, selectedKey }: RowsProps<Row>): React.JSX.Element {
+  const [range, { anchor, measure }] = useWindowRows({
+    keys: rows.map(rowKey),
+    estimate: ROW_ESTIMATE,
+    overscan: OVERSCAN,
+  })
+  return (
+    <>
+      <tr ref={anchor} aria-hidden="true" style={{ height: `${String(range.before)}px` }} />
+      {rows.slice(range.start, range.end).map((row, offset) => {
+        const index = range.start + offset
+        const key = rowKey(row)
+        return (
+          <tr
+            key={key}
+            ref={measure}
+            data-key={key}
+            aria-rowindex={index + 2}
+            aria-current={key === selectedKey ? 'true' : undefined}
+            className={ROW_LOOK}
+          >
+            <Cells columns={columns} row={row} />
+          </tr>
+        )
+      })}
+      <tr aria-hidden="true" style={{ height: `${String(range.after)}px` }} />
+    </>
+  )
+}
+
+/**
+ * Tabular data: sticky header, rules between rows, row height from the density preference (36px
+ * comfortable, 28px compact). Beyond a hundred rows only the rows near the viewport are drawn, so ten
+ * thousand scroll as smoothly as ten. A table too wide for its place scrolls sideways and takes the
+ * keyboard focus to do so.
  */
 export function Table<Row>({ caption, columns, rows, rowKey, selectedKey, empty }: TableProps<Row>): React.JSX.Element {
+  const windowed = rows.length > VIRTUAL_FROM
+  // A table wider than its place scrolls sideways; the keyboard can then reach it to scroll it, and it
+  // is named as the region it is.
+  const [scroller, sideways] = useScrollsSideways()
   return (
-    <div className="min-w-0 overflow-x-auto">
-      <table className="w-full border-collapse text-sm">
+    <div
+      ref={scroller}
+      className="min-w-0 overflow-x-auto"
+      {...(sideways ? { tabIndex: 0, role: 'region', 'aria-label': caption } : {})}
+    >
+      <table
+        // Drawn rows come and go and change the spacers' heights: the browser must not move the page to
+        // keep one of them in place, or that move changes which rows to draw, and so on without end.
+        className={`w-full border-collapse text-sm ${windowed ? '[overflow-anchor:none]' : ''}`}
+        aria-rowcount={windowed ? rows.length + 1 : undefined}
+      >
         <caption className="sr-only">{caption}</caption>
         <thead>
-          <tr>
+          <tr aria-rowindex={windowed ? 1 : undefined}>
             {columns.map((column) => (
               <th
                 key={column.key}
@@ -50,26 +153,10 @@ export function Table<Row>({ caption, columns, rows, rowKey, selectedKey, empty 
             <tr>
               <td colSpan={columns.length}>{empty}</td>
             </tr>
+          ) : windowed ? (
+            <WindowedRows columns={columns} rows={rows} rowKey={rowKey} selectedKey={selectedKey} />
           ) : (
-            rows.map((row) => {
-              const key = rowKey(row)
-              return (
-                <tr
-                  key={key}
-                  aria-current={key === selectedKey ? 'true' : undefined}
-                  className="border-b border-rule last:border-b-0 hover:bg-ink-2 aria-[current=true]:bg-brand/8"
-                >
-                  {columns.map((column) => (
-                    <td
-                      key={column.key}
-                      className={`h-9 px-3.5 whitespace-nowrap compact:h-7 ${column.align === 'end' ? 'text-right tabular' : ''}`}
-                    >
-                      {column.render(row)}
-                    </td>
-                  ))}
-                </tr>
-              )
-            })
+            <AllRows columns={columns} rows={rows} rowKey={rowKey} selectedKey={selectedKey} />
           )}
         </tbody>
       </table>

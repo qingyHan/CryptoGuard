@@ -67,7 +67,7 @@ describe('applyAppearance', () => {
     expect(root).not.toHaveAttribute('data-density')
   })
 
-  it('resolves the system theme when following it', () => {
+  it('resolves the system theme when following it [A-W7-45]', () => {
     systemPrefers('dark')
     localStorage.setItem(
       APPEARANCE_STORAGE_KEY,
@@ -83,7 +83,7 @@ describe('applyAppearance', () => {
     ['a value that is not an object', '"light"'],
     ['unknown values', JSON.stringify({ theme: 'sepia', direction: 'up' })],
     ['null', 'null'],
-  ])('falls back to the defaults for %s', (_label, stored) => {
+  ])('falls back to the defaults for %s [A-W7-47→M32]', (_label, stored) => {
     localStorage.setItem(APPEARANCE_STORAGE_KEY, stored)
 
     expect(applyAppearance().appearance).toEqual({ theme: 'light', direction: 'green-up', density: 'comfortable' })

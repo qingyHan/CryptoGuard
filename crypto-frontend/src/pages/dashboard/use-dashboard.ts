@@ -20,7 +20,7 @@ import {
 } from '@/domains/monitor'
 import { isAccessDenied, viewOf, type View } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
-import { useRealtimeHub, useRealtimeStatus } from '@/shared/lib/realtime'
+import { useRealtimeHub, useRealtimeLive } from '@/shared/lib/realtime'
 
 /** How many of the latest alerts the dashboard lists. */
 const LATEST_ALERTS = 8
@@ -72,7 +72,7 @@ const failureOf = (label: string, read: Read): SourceFailure[] =>
  * anything to show.
  */
 export function useDashboard(platform: Platform, symbol: string, interval: CandleInterval): Dashboard {
-  const live = useRealtimeStatus(useRealtimeHub()).status === 'live'
+  const live = useRealtimeLive(useRealtimeHub())
   const btc = useFusedQuote(platform, 'BTC-USDT', live)
   const eth = useFusedQuote(platform, 'ETH-USDT', live)
   const candles = useQuery(marketQueries.candles(platform, symbol, CANDLES, interval))

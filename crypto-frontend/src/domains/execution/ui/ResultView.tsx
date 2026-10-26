@@ -3,14 +3,11 @@ import type { ReactNode } from 'react'
 import { TimeSeriesChart, type ChartMarker, type ChartSeries } from '@/shared/charts'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import { useMediaQuery } from '@/shared/lib/media'
-import { Delta, Panel, Table } from '@/shared/ui'
+import { Delta, Panel, Table, WindowedList } from '@/shared/ui'
 
 import { drawdownOf, fillCounts, returnOf, type Fill, type RunResult } from '../model/result'
 
 const UNKNOWN = '未提供'
-/** Fills listed at most; a tick-by-tick run can have thousands. */
-const FILL_LIMIT = 500
-
 const TIME = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
   month: '2-digit',
@@ -63,6 +60,9 @@ function MetricGroup({
     </section>
   )
 }
+
+/** A fill's business key: when, which side, at what price, how much. */
+const fillKey = (fill: Fill): string => `${String(fill.at)}-${fill.side}-${String(fill.price)}-${String(fill.quantity)}`
 
 const MARK: Readonly<Record<Fill['side'], Omit<ChartMarker, 'at'>>> = {
   BUY: { position: 'below', shape: 'arrow-up', tone: 'up' },
@@ -127,7 +127,6 @@ export function ResultView({
     },
   ]
   const drawdown = initial === undefined ? [] : drawdownOf(result.equity, initial)
-  const shownFills = result.fills.slice(0, FILL_LIMIT)
 
   return (
     <>
@@ -230,18 +229,16 @@ export function ResultView({
           <p className="text-sm text-text-3">没有成交。</p>
         ) : (
           <div className="flex flex-col gap-2">
-            {result.fills.length > FILL_LIMIT && (
-              <p className="text-xs text-text-3">
-                共 {result.fills.length} 条，这里列出前 {FILL_LIMIT} 条。
-              </p>
-            )}
             {!wide ? (
-              <ul aria-label="成交记录" className="flex flex-col divide-y divide-rule">
-                {shownFills.map((fill) => (
-                  <li
-                    key={`${String(fill.at)}-${fill.side}-${String(fill.price)}-${String(fill.quantity)}`}
-                    className="flex flex-col gap-0.5 py-2 text-sm"
-                  >
+              <WindowedList
+                label="成交记录"
+                items={result.fills}
+                itemKey={fillKey}
+                estimate={76}
+                className="flex flex-col divide-y divide-rule"
+                itemClassName="flex flex-col gap-0.5 py-2 text-sm"
+                render={(fill) => (
+                  <>
                     <span className="flex flex-wrap items-center justify-between gap-2">
                       {fill.side === 'BUY' ? (
                         <span className="text-up-fg">买入</span>
@@ -259,14 +256,14 @@ export function ResultView({
                       )}
                     </span>
                     <span className="text-xs break-all text-text-3">{fill.signal ?? '策略触发'}</span>
-                  </li>
-                ))}
-              </ul>
+                  </>
+                )}
+              />
             ) : (
               <Table
                 caption="成交记录"
-                rowKey={(fill) => `${String(fill.at)}-${fill.side}-${String(fill.price)}-${String(fill.quantity)}`}
-                rows={shownFills}
+                rowKey={fillKey}
+                rows={result.fills}
                 columns={[
                   {
                     key: 'at',

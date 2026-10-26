@@ -8,7 +8,7 @@
     "js": 120,
     "css": 24
   },
-  "fontFile": 96,
+  "fontFile": 24,
   "lazyChunk": 160,
   "routes": {
     "login.tsx": 120,

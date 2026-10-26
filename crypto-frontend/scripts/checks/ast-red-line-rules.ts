@@ -154,7 +154,8 @@ const DOCUMENT_HOPS = new Set(['ownerDocument', 'defaultView'])
 /**
  * `view` is the window on every UI event (`event.view.navigator`), but also a common business word.
  * It counts as a window only before a property that names something of the window; these are too
- * generic to tell a view model from the window.
+ * generic to tell a view model from the window. Only the member chain is followed: an alias
+ * (`const w = e.view`) or a destructured `view` looks exactly like a view model, so review catches those.
  */
 const GENERIC_ON_VIEW = new Set(['name', 'storage', 'history', 'plugins', 'process', 'write', 'writeln', 'eval'])
 /** Inline-style keys (camelCase) that are design decisions rather than runtime geometry. */

@@ -76,7 +76,7 @@ describe('classifyStompError', () => {
 })
 
 describe('stompConnections', () => {
-  it('connects to the native WebSocket address with the token, leaving reconnection to the hub', async () => {
+  it('connects to the native WebSocket address with the token, leaving reconnection to the hub [A-R7-02→M69]', async () => {
     const onConnected = vi.fn<() => void>()
     stompConnections('ws://localhost/ws/websocket')(
       { Authorization: 'Bearer t' },

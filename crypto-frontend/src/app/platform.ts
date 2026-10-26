@@ -5,18 +5,35 @@
 import type { QueryClient } from '@tanstack/react-query'
 
 import { sessionQueries } from '@/domains/session'
-import { createHttpClient, transportOf } from '@/shared/lib/http'
+import { createHttpClient, sendBeacon, transportOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
-import type { OpenConnection } from '@/shared/lib/realtime'
+import { lazyStompConnections, type OpenConnection } from '@/shared/lib/realtime'
 import { createSession, type InvalidationReason, type Renewal, type SessionOptions } from '@/shared/lib/session'
 import { sessionMarkerStore } from '@/shared/lib/storage'
+import { reportFrontendErrorsTo } from '@/shared/lib/telemetry'
 
 export interface PlatformOptions {
   /** Cross-tab coordination; the defaults use the browser's BroadcastChannel and Web Locks. */
   channel?: SessionOptions['channel']
   locks?: SessionOptions['locks']
-  /** Opens realtime connections; by default the shell uses STOMP over the backend's WebSocket endpoint. */
+  /** Opens realtime connections; by default STOMP over the backend's WebSocket endpoint. */
   realtime?: OpenConnection
+}
+
+/** The backend's SockJS endpoint `/ws` also serves plain WebSocket at `/ws/websocket`, same origin. */
+function realtimeUrl(): string {
+  return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/websocket`
+}
+
+/** Frontend error reports go to the configured address, if the build names one; otherwise nowhere. */
+export function reportErrorsTo(address: string | undefined): void {
+  reportFrontendErrorsTo(
+    address === undefined
+      ? undefined
+      : (record) => {
+          sendBeacon(address, record)
+        },
+  )
 }
 
 export function createPlatform(queryClient: QueryClient, options: PlatformOptions = {}): Platform {
@@ -47,7 +64,7 @@ export function createPlatform(queryClient: QueryClient, options: PlatformOption
   return {
     session,
     transport: transportOf(http),
-    openRealtime: options.realtime,
+    openRealtime: options.realtime ?? lazyStompConnections(realtimeUrl()),
   }
 }
 

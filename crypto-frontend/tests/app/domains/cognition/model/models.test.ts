@@ -172,7 +172,7 @@ describe('the progress of a turn', () => {
     ])
   })
 
-  it('reads an unknown provenance as UNKNOWN and ignores events without a tool', () => {
+  it('reads an unknown provenance as UNKNOWN and ignores events without a tool [A-W7-43→M69]', () => {
     const started = progressAfter(progressStart, {
       type: 'tool_status',
       sequence: 1,
@@ -196,7 +196,7 @@ const at = (type: StreamEvent['type'], payload: Record<string, unknown>, sequenc
 })
 
 describe('the progress of a turn · uncommon events', () => {
-  it('records a tool that ended without a start, and evidence for a tool not seen yet', () => {
+  it('records a tool that ended without a start, and evidence for a tool not seen yet [A-W7-43→M69]', () => {
     const ended = progressAfter(
       progressStart,
       at('tool_status', { stepIndex: 1, tool: 'query_alerts', status: 'failed' }),

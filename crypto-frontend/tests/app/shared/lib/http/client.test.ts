@@ -82,7 +82,7 @@ const identity = (data: unknown): unknown => data
 
 type Refresh = (signal: AbortSignal) => Promise<{ token: string; subject: number | undefined } | null>
 
-function setup(responder: Responder, options: { timeoutMs?: number; baseUrl?: string } = {}) {
+function setup(responder: Responder, options: { timeoutMs?: number; baseUrl?: string; now?: () => number } = {}) {
   const refresh = vi.fn<Refresh>(async () => ({ token: 'fresh-token', subject: 7 }))
   const session = createSession({ refresh, channel: null, locks: null })
   const fake = fakeFetch(responder)
@@ -186,7 +186,7 @@ describe('http client · authorization (behaviour 1)', () => {
 })
 
 describe('http client · response envelope (behaviour 2)', () => {
-  it('hands data to parse when the business code is 200 and resolves with what parse returns', async () => {
+  it('hands data to parse when the business code is 200 and resolves with what parse returns [A-T7-18→M69]', async () => {
     const { client } = setup(() => ok({ id: 7, name: 'BTC' }))
     const parse = vi.fn<(data: unknown) => string>(() => 'parsed')
 
@@ -218,7 +218,7 @@ describe('http client · response envelope (behaviour 2)', () => {
     },
   )
 
-  it('rejects business code 401 as unauthorized instead of resolving it', async () => {
+  it('rejects business code 401 as unauthorized instead of resolving it [A-T7-17] [A-R7-27]', async () => {
     const { client } = setup(() => json({ code: 401, message: '认证失败，请重新登录', traceId: 'trace-b401' }))
 
     const error = await rejection(client.send(publicPost, { parse: identity }))
@@ -231,7 +231,7 @@ describe('http client · response envelope (behaviour 2)', () => {
     })
   })
 
-  it('rejects business code 403 as forbidden instead of resolving it', async () => {
+  it('rejects business code 403 as forbidden instead of resolving it [A-T7-17] [A-R7-27]', async () => {
     const { client } = setup(() => json({ code: 403, message: '权限不足', traceId: 'trace-b403' }))
 
     const error = await rejection(client.send(getThing, { parse: identity }))
@@ -239,7 +239,7 @@ describe('http client · response envelope (behaviour 2)', () => {
     expect(error).toMatchObject({ kind: 'forbidden', code: 403, traceId: 'trace-b403', endpoint: 'GET /things' })
   })
 
-  it('rejects any other business code as a business error carrying the server message', async () => {
+  it('rejects any other business code as a business error carrying the server message [A-S7-18] [A-T7-17] [A-R7-27]', async () => {
     const { client } = setup(() => json({ code: 4001, message: '规则名称已存在', traceId: 'trace-dup' }))
     const parse = vi.fn<(data: unknown) => unknown>(identity)
 
@@ -250,7 +250,7 @@ describe('http client · response envelope (behaviour 2)', () => {
     expect(parse).not.toHaveBeenCalled()
   })
 
-  it('hands the whole body of a bare endpoint to parse without unwrapping it', async () => {
+  it('hands the whole body of a bare endpoint to parse without unwrapping it [A-T7-18→M69]', async () => {
     const { client } = setup(() => json({ status: 'UP', code: 418 }))
     const parse = vi.fn<(data: unknown) => unknown>(identity)
 
@@ -369,7 +369,7 @@ describe('http client · error classification (behaviour 3)', () => {
 })
 
 describe('http client · 401 renewal and replay (behaviour 5)', () => {
-  it('renews once on HTTP 401 and replays the request with the new token', async () => {
+  it('renews once on HTTP 401 and replays the request with the new token [A-S7-17]', async () => {
     const { client, session, refresh, sent } = setup((_sent, index) =>
       index === 0 ? json({ code: 401, message: 'Unauthorized' }, 401) : ok({ id: 1 }),
     )
@@ -408,6 +408,8 @@ describe('http client · 401 renewal and replay (behaviour 5)', () => {
     expect(error).toMatchObject({ kind: 'unauthorized', status: 401, endpoint: 'GET /things' })
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(sent).toHaveLength(2)
+    // The renewed token the backend refused is dropped, as a stream drops it.
+    expect(session.token()).toBeUndefined()
   })
 
   it('rejects as unauthorized without replaying when renewal is refused', async () => {
@@ -422,7 +424,7 @@ describe('http client · 401 renewal and replay (behaviour 5)', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('does not renew, replay or clear anything for a 401 answering a token that is no longer current', async () => {
+  it('does not renew, replay or clear anything for a 401 answering a token that is no longer current [A-S7-16]', async () => {
     const gate = deferred<Response>()
     const { client, session, refresh, sent } = setup(() => gate.promise)
     session.signIn('old-token', 7, session.revision())
@@ -536,7 +538,7 @@ describe('http client · 401 renewal and replay (behaviour 5)', () => {
 })
 
 describe('http client · error feedback ownership (behaviour 6)', () => {
-  it('shows nothing and navigates nowhere when a request fails', async () => {
+  it('shows nothing and navigates nowhere when a request fails [A-S7-19→M69]', async () => {
     const before = window.location.href
     const { client, session } = setup(() => json({ code: 401, message: 'Unauthorized' }, 401))
     session.signIn('old-token', 7, session.revision())
@@ -709,7 +711,7 @@ describe('http client · discarding a refused token (behaviour 5)', () => {
     expect(session.token()).toBeUndefined()
   })
 
-  it('drops the token and sends no renewal when a later 401 arrives during the cooldown', async () => {
+  it('drops the token and sends no renewal when a later 401 arrives during the cooldown [A-S7-21]', async () => {
     const lateGate = deferred<Response>()
     const { client, session, refresh, sent } = setup((_sent, index) =>
       index === 1 ? lateGate.promise : json({ code: 401, message: 'Unauthorized' }, 401),
@@ -732,7 +734,7 @@ describe('http client · discarding a refused token (behaviour 5)', () => {
     expect(session.token()).toBeUndefined()
   })
 
-  it('keeps a sign-in made while the renewal was pending', async () => {
+  it('keeps a sign-in made while the renewal was pending [A-S7-20]', async () => {
     const { client, session, refresh, sent } = setup(() => json({ code: 401, message: 'Unauthorized' }, 401))
     let renewalStarted = false
     refresh.mockImplementation(
@@ -810,6 +812,8 @@ describe('http client · open, for a response read while it streams', () => {
     expect(error).toMatchObject({ kind: 'unauthorized', status: 401, endpoint: 'POST /streams/{id}' })
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(sent).toHaveLength(2)
+    // The same as a request: the refused renewed token is dropped, the session is not ended.
+    expect(session.token()).toBeUndefined()
   })
 
   it('rejects as unauthorized when the 401 cannot be answered with a renewed token', async () => {
@@ -862,5 +866,90 @@ describe('http client · a request with its own time limit', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+/** `/things` refuses every token; anything else accepts the renewed one. */
+function refusingThings() {
+  let clock = 1_000_000
+  const context = setup(
+    (sent) => {
+      if (sent.url.endsWith('/api/things') || sent.url.includes('/api/streams/')) {
+        return json({ code: 401, message: 'Unauthorized' }, 401)
+      }
+      return sent.headers.get('Authorization') === null ? json({ code: 401 }, 401) : ok('fine')
+    },
+    { now: () => clock },
+  )
+  context.session.signIn('old-token', 7, context.session.revision())
+  return {
+    ...context,
+    advance: (ms: number) => {
+      clock += ms
+    },
+  }
+}
+
+describe('http client · an endpoint that refuses a renewed token', () => {
+  const stream = endpoint('POST', '/streams/{id}')
+
+  const getOther = endpoint('GET', '/others')
+
+  it('hands its 401s straight back for thirty seconds, without renewing on every poll', async () => {
+    const { client, refresh, sent, advance } = refusingThings()
+    await rejection(client.send(getThing, { parse: identity }))
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    // Polled again: one request, refused, no renewal.
+    advance(5_000)
+    expect(await rejection(client.send(getThing, { parse: identity }))).toMatchObject({ kind: 'unauthorized' })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(sent).toHaveLength(3)
+
+    // Past the pause it is tried with a renewed token again.
+    advance(25_000)
+    await rejection(client.send(getThing, { parse: identity }))
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('pauses only that endpoint: another one still renews the dropped token and goes on', async () => {
+    const { client, refresh } = refusingThings()
+    await rejection(client.send(getThing, { parse: identity }))
+
+    await expect(client.send(getOther, { parse: identity })).resolves.toBe('fine')
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('ends the pause as soon as the endpoint answers', async () => {
+    let refusing = true
+    const { client, session, refresh } = setup((sent) =>
+      refusing || sent.headers.get('Authorization') === null ? json({ code: 401 }, 401) : ok('fine'),
+    )
+    session.signIn('old-token', 7, session.revision())
+    await rejection(client.send(getThing, { parse: identity }))
+    refusing = false
+    // Paused, so it is sent without a token and refused; then signed in afresh it answers.
+    await rejection(client.send(getThing, { parse: identity }))
+    session.signIn('new-token', 7, session.revision())
+    await expect(client.send(getThing, { parse: identity })).resolves.toBe('fine')
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    refusing = true
+    await rejection(client.send(getThing, { parse: identity }))
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('pauses a stream the same way', async () => {
+    const { client, refresh, sent, advance } = refusingThings()
+    await rejection(client.open(stream, { params: { id: 'x' }, accept: 'text/event-stream' }))
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    advance(5_000)
+    expect(await rejection(client.open(stream, { params: { id: 'x' }, accept: 'text/event-stream' }))).toMatchObject({
+      kind: 'unauthorized',
+      status: 401,
+    })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(sent).toHaveLength(3)
   })
 })

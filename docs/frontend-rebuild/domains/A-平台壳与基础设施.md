@@ -105,24 +105,41 @@
 - 登录 → 默认 `/dashboard`；注册 → `/login`。
 
 ### 7. 测试揭示的必须行为
-- 登出后迟到的 `refreshToken`/`fetchMe` 响应必须 reject 且不写 token/profile（api/auth.test.js:31-58）。
-- 迟到的 logout 不得清除更新的登录（api/auth.test.js:60-79；:334-349 外部登录先于 storage 事件时同理）。
-- 契约边界：空 `accessToken`、缺 `userId` 的 profile 必须抛"认证响应格式无效"/"用户信息响应格式无效"（api/auth.test.js:87-94）。
-- 演示会话创建/恢复不调用后端；演示登出本地完成并清标记（api/auth.test.js:119-147）。
-- 冻结恢复（pagehide→pageshow）时若会话键或 userId 已变，必须失效且只失效一次；未变不失效；dispose 后不再响应（api/auth.test.js:163-191）。
-- 会话键变化、userId 变化/删除/非法、`localStorage.clear()`（key=null）都失效一次，且不删除新账号 profile 与其草稿、不调后端（api/auth.test.js:193-211）。
-- 同用户 profile 元数据更新、主题键、sessionStorage 事件不失效（api/auth.test.js:213-223）。
-- 本标签显式登出也触发 `signed-out` 失效（api/auth.test.js:225-233）。
-- 外部失效后迟到的 login/refresh/me 必须以"认证会话已变更"拒绝（api/auth.test.js:235-261）；storage 事件尚未派发但 localStorage 已变时同样拒绝（:281-317）；同 userId 仅 displayName 变化时允许（:319-332）。
-- 显式登录（包括同用户）广播新代次，续签不广播，广播值不含 token（api/auth.test.js:263-279）。
-- 旧会话的 401（login/refresh/普通写请求）在新会话建立后既不清除新 token，也不续签、不重放（utils/request.session.test.js:30-54）；同会话 401 续签一次并用新 token 重放（:55-75）。
-- 业务失败无论反馈模式都 reject，仅非 inline 弹 toast（:79-94）；inline 时 403/429/503/网络错误原样 reject 且无 toast（:96-118）；后台 inline 429 不消耗前台节流（:120-136）；inline 所有权穿透续签与重放（:138-155）。
-- 旧的续签失败不得清除新登录（utils/request.refresh.test.js:16-40）；连续网络失败在冷却期只发一次 refresh（:46-71）。
-- 冷却 30s 边界精确、成功立即解除、非法配置下限 1s（utils/refreshBackoff.test.js）。
-- 守卫：`/login?reason=session-changed` 不恢复演示、不续签（router/index.test.js:94-103）；续签不可用时受保护页跳 `/login?redirect=` 且 `/login` 本身不再续签（:105-127）；有 token 访问 `/login` 跳 `/dashboard`（:129-136）。
-- 路由元数据：13 个主工作台分 4 组且顺序为 观察/调查/验证/数据与运行，观察组为 dashboard/market/arbitrage，settings 为 footer（router/index.test.js:29-44）；角色规则见 :46-81。
-- 登录/注册卸载后迟到结果不弹提示、不导航；注册异步校验完成于卸载后不提交；pending 时不重复提交（views/Login.test.js；views/Register.test.js）。
-- e2e：ROLE_USER 访问 `/symbol-management` 落到 `/dashboard`（tests/e2e/auth-and-preference.spec.js:349-355）；`/login`、`/register` 通过 WCAG A/AA 自动审计（tests/e2e/accessibility.spec.js:88-97）；DEV 演示入口可从 `/login?redirect=/dashboard` 直达仪表盘（tests/e2e/frontend-shell-audit.spec.js:125-127）。
+- **A-S7-01** 登出后迟到的 `refreshToken` 响应必须 reject 且不写 token（api/auth.test.js:31-58）。 有意变更 → 09 M69：会话已变时，迟到的续签被中止并丢弃，以「没有令牌」结束（`refreshOnce()` 为 false）而不抛错，不写入令牌。
+- **A-S7-02** 登出后迟到的 `fetchMe` 响应必须 reject 且不写 profile（同上）。 有意变更 → 09 M69：用户资料不写浏览器存储，只在本页的查询缓存；会话在本页结束即整页跳转到登录页，迟到的资料随页面一起丢弃。
+- **A-S7-03** 迟到的 logout 不得清除更新的登录（api/auth.test.js:60-79）。
+- **A-S7-04** 外部登录先于 storage 事件时，迟到的 logout 同样不得清除更新的登录（api/auth.test.js:334-349）。 有意变更 → 09 M69：跨标签以 BroadcastChannel 通知登录与退出，不读 storage 事件；登录与退出都在跨标签的 Web Lock（`cg-session-refresh`）内执行，一个标签的退出进行中时，另一个标签的登录要等它结束。
+- **A-S7-05** 契约边界：空 `accessToken`、缺 `userId` 的 profile 必须抛"认证响应格式无效"/"用户信息响应格式无效"（api/auth.test.js:87-94）。
+- **A-S7-06** 演示会话创建/恢复不调用后端；演示登出本地完成并清标记（api/auth.test.js:119-147）。 有意变更 → 09 M29：不实现演示会话；登录页不提供演示入口，没有后端会话就只能登录。
+- **A-S7-07** 冻结恢复（pagehide→pageshow）时若会话键或 userId 已变，必须失效且只失效一次；未变不失效；dispose 后不再响应（api/auth.test.js:163-191）。 有意变更 → 09 M33：页面恢复（往返缓存的 `pageshow`、`resume`、变为可见）时只比对 localStorage 中不透明的登录/退出标记（不含用户），变了就按广播的语义失效一次。
+- **A-S7-08** 会话键变化、userId 变化/删除/非法、`localStorage.clear()`（key=null）都失效一次（api/auth.test.js:193-211）。 有意变更 → 09 M69：跨标签只认 `cg-session` 频道上的登录/退出消息，各失效一次，直到本标签再次登录；资料不在 localStorage，不因其变化失效；存储被清空时，页面恢复时因标记消失而失效。
+- **A-S7-09** 失效时不删除新账号 profile 与其草稿、不调后端（同上）。
+- **A-S7-10** 同用户 profile 元数据更新、主题键、sessionStorage 事件不失效（api/auth.test.js:213-223）。
+- **A-S7-11** 本标签显式登出也触发 `signed-out` 失效（api/auth.test.js:225-233）。
+- **A-S7-12** 外部失效后迟到的 login/refresh/me 必须以"认证会话已变更"拒绝（api/auth.test.js:235-261）。 有意变更 → 09 M69：迟到的登录以 SessionChangedError 拒绝、不保存令牌，表单提示「其他标签页刚刚变更了登录状态，请重新提交」；迟到的续签被中止并丢弃；资料读取不单独核对，会话结束即整页跳转。
+- **A-S7-13** storage 事件尚未派发但 localStorage 已变时同样拒绝（api/auth.test.js:281-317）。 有意变更 → 09 M69：登录与续签经 Web Locks 跨标签串行，响应到达时不再同步读取 localStorage 核对；续签答复的用户与本标签不同即失效为 `session-changed`。
+- **A-S7-14** 同 userId 仅 displayName 变化时允许（api/auth.test.js:319-332）。
+- **A-S7-15** 显式登录（包括同用户）广播新代次，续签不广播，广播值不含 token（api/auth.test.js:263-279）。
+- **A-S7-16** 旧会话的 401（login/refresh/普通写请求）在新会话建立后既不清除新 token，也不续签、不重放（utils/request.session.test.js:30-54）。
+- **A-S7-17** 同会话 401 续签一次并用新 token 重放（utils/request.session.test.js:55-75）。
+- **A-S7-18** 业务失败无论反馈模式都 reject（utils/request.session.test.js:79-94）。
+- **A-S7-19** 仅非 inline 弹 toast；inline 时 403/429/503/网络错误原样 reject 且无 toast；后台 inline 429 不消耗前台节流；inline 所有权穿透续签与重放（utils/request.session.test.js:79-155）。 有意变更 → 09 M69：请求层没有反馈模式，从不弹提示、不导航；失败一律以分类后的 ApiError 交给调用方，由页面就地说明。
+- **A-S7-20** 旧的续签失败不得清除新登录（utils/request.refresh.test.js:16-40）。
+- **A-S7-21** 连续网络失败在冷却期只发一次 refresh（utils/request.refresh.test.js:46-71）。
+- **A-S7-22** 冷却 30s 边界精确、成功立即解除、非法配置下限 1s（utils/refreshBackoff.test.js）。
+- **A-S7-23** 守卫：`/login?reason=session-changed` 不恢复演示、不续签（router/index.test.js:94-103）。 有意变更 → 09 M29：没有演示会话可恢复；登录页无论带不带 reason 都不续签。
+- **A-S7-24** 续签不可用时受保护页跳 `/login?redirect=` 且 `/login` 本身不再续签（router/index.test.js:105-127）。
+- **A-S7-25** 有 token 访问 `/login` 跳 `/dashboard`（router/index.test.js:129-136）。
+- **A-S7-26** 路由元数据：主工作台分 4 组且顺序为 观察/调查/验证/数据与运行，观察组为 dashboard/market/arbitrage，settings 为 footer（router/index.test.js:29-44）。
+- （原 A-S7-27，移入 E 清单「交易对管理」§7：这是该页面的行为，随页面在 B5 编号并纳入行为门禁）路由元数据：主工作台共 13 个（同上）。
+- （原 A-S7-28，移入 E 清单「交易对管理」§7：这是该页面的行为，随页面在 B5 编号并纳入行为门禁）角色规则：`symbol-management` 仅 ROLE_ADMIN，`storage-governance` 为 ROLE_ADMIN 或 ROLE_OPS，`data-lineage` 无角色要求（router/index.test.js:46-73）。
+- **A-S7-29** 角色规则：Copilot 为一等已认证工作台，ROLE_USER 可进入（router/index.test.js:74-81）。
+- **A-S7-30** 登录/注册卸载后迟到结果不弹提示、不导航（views/Login.test.js；views/Register.test.js）。
+- **A-S7-31** 注册异步校验完成于卸载后不提交（views/Register.test.js）。 有意变更 → 09 M69：注册校验同步完成，校验与卸载之间没有窗口；提交后卸载，迟到的结果不显示任何内容。
+- **A-S7-32** pending 时不重复提交（views/Login.test.js；views/Register.test.js）。
+- （原 A-S7-33，移入 E 清单「交易对管理」§7：这是该页面的行为，随页面在 B5 编号并纳入行为门禁）e2e：ROLE_USER 访问 `/symbol-management` 落到 `/dashboard`（tests/e2e/auth-and-preference.spec.js:349-355）。
+- **A-S7-34** e2e：`/login`、`/register` 通过 WCAG A/AA 自动审计（tests/e2e/accessibility.spec.js:88-97）。
+- **A-S7-35** e2e：DEV 演示入口可从 `/login?redirect=/dashboard` 直达仪表盘（tests/e2e/frontend-shell-audit.spec.js:125-127）。 有意变更 → 09 M29：没有演示入口；从 `/login?redirect=/dashboard` 登录后直达仪表盘。
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **双重错误提示**：登录非 401 失败（400/5xx/网络）与注册失败时，拦截器 toast `请求失败(...)` 后页面再 toast 一次（utils/request.js:165-172 + views/Login.vue:249-250、views/Register.vue:152-156）。新实现应让表单页使用 inline 反馈。
@@ -250,19 +267,55 @@
 - 全局选中交易对 `marketStore.selectedSymbol`（默认 BTC-USDT，stores/index.js:187）驱动头部价格与新鲜度。
 
 ### 7. 测试揭示的必须行为
-- 菜单按权限过滤后分组、不暴露受限空分组；分组折叠/展开 aria-expanded 正确；桌面折叠后分组标题消失但链接仍可见并保留 aria-label（views/Layout.test.js:203-236）。
-- Copilot 工作区跨路由保持同一实例、`docked` 随路由切换、dockAvailable 阈值 >1200、卸载时销毁并清空 pendingContext；导航到路由自动展开其分组并 `aria-current=page`（views/Layout.test.js:238-313）。
-- 账户只在侧栏；登出取消不调用 logout，确认后调用一次并 `replace('/login')`（:315-332）；单一账户菜单，无独立设置行，头像 24（:334-342）；头部无主题切换与装饰时钟（:344-351）。
-- 源降级与基础设施独立、恢复后回到 healthy、源请求失败为 error（:353-369）；`updatedAt` 缺失/0/负/非法/1/极大值都不能算健康（:371-380）。
-- 手动更新失败 toast 指定文案；后台报价失败用页内提示且不弹窗，手动成功后清除（:382-403）；价格响应信封必须先解包以保留 `sourceEventTimes`（:405-423）。
-- 普通用户可见数据血缘与智能研判、不可见交易对管理/存储治理；admin+ops 全可见；profile 接口不可用时保留缓存角色与 LOCAL DEMO 徽标（:425-480）。
-- 未读失败走 devError、degraded、徽标 `?`，恢复后正常（:499-527）；乱序响应保留最新（:560-580）；非法结构 degraded 且保留计数；支持 `{code,data}` 与遗留 `{count:'12'}`（:582-621）。
-- 移动端离屏抽屉、遮罩关闭（:529-558）；e2e：390px 视口下抽屉 aria/inert/焦点流转、Esc 关闭焦点返回、选择菜单后关闭（tests/e2e/auth-and-preference.spec.js:436-476；tests/e2e/frontend-shell-audit.spec.js:232-270）。
-- e2e：桌面折叠宽度 64px 且图标居中误差 ≤1px；设置页切换深色后 `html[data-theme=dark]`，主体背景变化而导航背景不变；铃 tooltip "预警消息"；登出对话框"退出确认"可取消（tests/e2e/frontend-shell-audit.spec.js:123-230）。低高度 720px 仍显示品牌与系统状态；行情页不再有局部实时工具栏，状态与"更新行情"统一在头部（:272-304）。
-- 横幅：源降级不描述为传输延迟；正常隐藏；断开显示 POLLING；重连优先；offline 用危险态且不显示 POLLING（components/layout/GlobalRealtimeBanner.test.js）。
-- 链路健康全部分支（components/layout/LinkHealthIndicator.test.js:33-144）；RealtimeStatusCard 状态优先级（components/RealtimeStatusCard.test.js）；LoadErrorPlaceholder 权限态隐藏内容与重试、stale/degraded 警告、空态动作、图表骨架（components/LoadErrorPlaceholder.test.js）；ProvenanceBadge 归一（components/ProvenanceBadge.test.js）；SymbolSelector 不覆盖显式选择/“全部”选项、仅空值初始化、失败保留默认（components/SymbolSelector.test.js）。
-- 主题：跟随系统、显式选择持久化、非法值退化、存储失败仍生效（composables/useTheme.test.js）。
-- 可访问性：数据血缘页亮/暗主题通过 WCAG A/AA 自动审计（tests/e2e/accessibility.spec.js:72-86）。
+- **A-W7-01** 菜单按权限过滤后分组、不暴露受限空分组（views/Layout.test.js:203-236）。
+- **A-W7-02** 分组折叠/展开 aria-expanded 正确（同上）。 有意变更 → 09 M69：分组不可折叠，是常显的二级标题；打开的页面所在的组在标题中写明「当前所在」。
+- **A-W7-03** 桌面折叠后分组标题消失但链接仍可见并保留 aria-label（同上）。
+- **A-W7-04** Copilot 工作区跨路由保持同一实例（views/Layout.test.js:238-313）。
+- **A-W7-05** `docked` 随路由切换（同上）。 有意变更 → 09 M59：研判会话在证据坞与 `/copilot` 页共用一个控制器；在研判页时页面就是会话，坞只保留页面主题，顶栏不显示坞按钮。
+- **A-W7-06** dockAvailable 阈值 >1200（同上）。 有意变更 → 09 M52：证据坞在 1280px 及以上并排于页面右侧，更窄时为覆盖面板。
+- **A-W7-07** 卸载时销毁并清空 pendingContext（同上）。 有意变更 → 09 M69：会话在本页结束时整页跳转到登录页，内存中的研判上下文随页面销毁；外壳卸载时结束研判会话。
+- **A-W7-08** 导航到路由自动展开其分组并 `aria-current=page`（同上）。 有意变更 → 09 M69：分组常显、不折叠；当前页的链接带 `aria-current=page`，所在组的标题写明「当前所在」。
+- **A-W7-09** 账户只在侧栏（views/Layout.test.js:315-332）。 有意变更 → 09 M69：账户菜单在顶栏右端（窄屏在导航抽屉底部）；侧栏底部是「设置」链接与折叠按钮。
+- **A-W7-10** 登出取消不调用 logout（同上）。
+- **A-W7-11** 登出确认后调用一次 logout 并 `replace('/login')`（同上）。 有意变更 → 09 M69：确认后调用一次 logout，整页进入 `/login?reason=signed-out&redirect=<当前页>` 并提示「你已退出登录。」。
+- **A-W7-12** 单一账户菜单，无独立设置行，头像 24（views/Layout.test.js:334-342）。 有意变更 → 09 M69：账户菜单（身份、「账户与设置」、「退出登录…」）在顶栏，侧栏底部另有独立的「设置」链接；头像 32px。
+- **A-W7-13** 头部无主题切换与装饰时钟（views/Layout.test.js:344-351）。
+- **A-W7-14** 源降级与基础设施状态独立（views/Layout.test.js:353-369）。
+- **A-W7-15** 源恢复后回到 healthy（同上）。
+- **A-W7-16** 源请求失败为 error（同上）。 有意变更 → 09 M69：监测读取失败时「监测接口」一行写明失败原因；各服务保留上次读数并标「读取失败，显示的是上次读数」，从未读到则为「状态未知」。
+- **A-W7-17** `updatedAt` 缺失/0/负/非法/1/极大值都不能算健康（views/Layout.test.js:371-380）。 有意变更 → 09 M51：前端不按 `updatedAt` 判断新鲜度，以后端的证据可用性（`available`）与逐所连接状态为准；证据不可用时采集与覆盖都读作「证据不可用」（未知），从不当作健康。
+- **A-W7-18** 手动更新失败 toast 指定文案（views/Layout.test.js:382-403）。 有意变更 → 09 M43：没有全局「更新」按钮，各区块按自己的节奏读取；读取失败就地说明并保留已有数据，恢复后提示消失。
+- **A-W7-19** 后台报价失败用页内提示且不弹窗，手动成功后清除（同上）。 有意变更 → 09 M43：没有手动更新；脉搏条的报价读取失败时就地写「价格不可用」、不弹窗，之后一次读取成功即显示价格。
+- **A-W7-20** 价格响应信封必须先解包以保留 `sourceEventTimes`（views/Layout.test.js:405-423）。
+- **A-W7-21** 普通用户可见数据血缘与智能研判、不可见交易对管理/存储治理；admin+ops 全可见（views/Layout.test.js:425-480）。
+- **A-W7-22** profile 接口不可用时保留缓存角色与 LOCAL DEMO 徽标（同上）。 有意变更 → 09 M69：不缓存资料与角色，也没有演示徽标；资料读不到时账户处写「身份未确认」并可重试，不显示猜测的名字。
+- **A-W7-23** 未读失败走 devError、degraded、徽标 `?`，恢复后正常（views/Layout.test.js:499-527）。 有意变更 → 09 M42：没有未读铃；脉搏条的未读数从未读到时写「未知」，刷新失败时保留上次计数并以文字注明「未确认」。
+- **A-W7-24** 未读数乱序响应保留最新（views/Layout.test.js:560-580）。
+- **A-W7-25** 未读数非法结构 degraded 且保留计数（views/Layout.test.js:582-621）。
+- **A-W7-26** 未读数支持 `{code,data}` 与遗留 `{count:'12'}`（同上）。 有意变更 → 09 M69：只接受后端实际返回的信封 `data` 中的非负整数；遗留的 `{count:'12'}` 与数字字符串视为格式无效。
+- **A-W7-27** 移动端离屏抽屉、遮罩关闭（views/Layout.test.js:529-558）。
+- **A-W7-28** e2e：390px 视口下抽屉 aria/inert/焦点流转（tests/e2e/auth-and-preference.spec.js:436-476；tests/e2e/frontend-shell-audit.spec.js:232-270）。
+- **A-W7-29** e2e：Esc 关闭抽屉后焦点返回（同上）。
+- **A-W7-30** e2e：选择菜单后关闭抽屉（同上）。
+- **A-W7-31** e2e：桌面折叠宽度 64px（tests/e2e/frontend-shell-audit.spec.js:123-230）。
+- **A-W7-32** e2e：桌面折叠后图标居中误差 ≤1px（同上）。
+- **A-W7-33** e2e：设置页切换深色后 `html[data-theme=dark]`（同上）。
+- **A-W7-34** e2e：切换深色后主体背景变化而导航背景不变（同上）。 有意变更 → 09 M69：侧栏随主题换色，与主体使用同一组表面令牌，不再保留亮暗不变的导航控制轨。
+- **A-W7-35** e2e：铃 tooltip "预警消息"（同上）。 有意变更 → 09 M42：没有未读铃；未读预警数在脉搏条中以文字「未读预警」标注。
+- **A-W7-36** e2e：登出对话框"退出确认"可取消（同上）。 有意变更 → 09 M69：登出对话框标题为「退出登录」，并说明这台浏览器上其他标签页也会一并退出；可取消。
+- **A-W7-37** e2e：低高度 720px 仍显示品牌与系统状态（tests/e2e/frontend-shell-audit.spec.js:272-304）。
+- **A-W7-38** e2e：行情页不再有局部实时工具栏，状态与"更新行情"统一在头部（同上）。 有意变更 → 09 M43：实时链路状态只在顶栏脉搏条；没有「更新行情」，行情中心各区块自行刷新。
+- **A-W7-39** 横幅：源降级不描述为传输延迟；正常隐藏；断开显示 POLLING；重连优先；offline 用危险态且不显示 POLLING（components/layout/GlobalRealtimeBanner.test.js）。 有意变更 → 09 M42：不保留全局横幅；脉搏条的链路一格写「实时」「连接中」「重连中 · 轮询」「离线 · 轮询」「需要重新登录」，服务状态汇总另列，不计入链路。
+- **A-W7-40** 链路健康全部分支（components/layout/LinkHealthIndicator.test.js:33-144）。 有意变更 → 09 M42：链路健康并入状态中心：链路一格给出连接状态与最近消息时间，各服务逐行给出状态、读数、原因与读取时间。
+- **A-W7-41** RealtimeStatusCard 状态优先级（components/RealtimeStatusCard.test.js）。 有意变更 → 09 M42：没有 RealtimeStatusCard；实时链路状态只由外壳的 Hub 给出，在脉搏条与状态中心呈现。
+- **A-W7-42** LoadErrorPlaceholder 权限态隐藏内容与重试、stale/degraded 警告、空态动作、图表骨架（components/LoadErrorPlaceholder.test.js）。 有意变更 → 09 M69：没有 LoadErrorPlaceholder；单读面板（ReadPanel）无权读取时只说明无权，不显示内容也不给重试；首次读取失败给出可重试的错误；刷新失败保留已有数据并标陈旧；空态由各页的 EmptyState 给出下一步。
+- **A-W7-43** ProvenanceBadge 归一（components/ProvenanceBadge.test.js）。 有意变更 → 09 M69：没有统一的徽标组件；来源类型在模型层大写归一，只认 OBSERVED/DERIVED/SYNTHETIC/UNKNOWN，其余读作 UNKNOWN，由各页面以标签呈现。
+- **A-W7-44** SymbolSelector 不覆盖显式选择/“全部”选项、仅空值初始化、失败保留默认（components/SymbolSelector.test.js）。 有意变更 → 09 M43：没有交易对选择器组件；行情中心以地址中的一个当前交易对为中心，自选列表的每一项是选择该交易对的按钮，自选读不到时列出全部跟踪的交易对并说明。
+- **A-W7-45** 主题：跟随系统（composables/useTheme.test.js）。
+- **A-W7-46** 主题：显式选择持久化（同上）。
+- **A-W7-47** 主题：非法值退化（同上）。 有意变更 → 09 M32：存储的值无法识别时退回默认的浅色主题（「跟随系统」仍可选），而不是跟随系统。
+- **A-W7-48** 主题：存储失败仍生效（同上）。
+- （原 A-W7-49，移入 E 清单「数据血缘」§7：这是该页面的行为，随页面在 B5 编号并纳入行为门禁）可访问性：数据血缘页亮/暗主题通过 WCAG A/AA 自动审计（tests/e2e/accessibility.spec.js:72-86）。
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **全局健康永远到不了 offline/error**：store 把 error 也聚合为 `degraded`（stores/index.js:133-134），因此侧栏"服务连接异常"与横幅 OFFLINE 危险态在生产中不可达（只在测试中直接赋值 `systemHealth='offline'` 触发）。
@@ -393,18 +446,42 @@ ACL 关键语义：任何不被允许的 SUBSCRIBE 都会被后端抛 `MessageDe
 - 环境变量：`VITE_WS_ENDPOINT`、`VITE_API_BASE_URL`、`VITE_ERROR_REPORTING_URL`。
 
 ### 7. 测试揭示的必须行为
-- 无 token 时立即降级：不创建客户端、触发一次 error、状态为未连接（utils/websocket.test.js:100-111）。
-- 建连携带 `Bearer <token>`，端点为同源 `/ws`；连接即订阅 `/topic/alerts`、`/topic/alert-brief`、`/user/queue/notifications`、`/topic/system`；新旧事件名都能收到 connect；预警/简报/通知消息解析后分发；`subscribeFeatureTopic('arbitrage'|'dq-quarantine')` 后才订阅并分发（utils/websocket.test.js:113-204）。
-- 关闭时每个订阅句柄恰好退订一次并 deactivate（:206-216）。
-- profile 有 tenantId=7、userId=23 时订阅 `/topic/tenant/7/alerts|alert-brief` 与 `/topic/tenant/7/user/23/alerts|alert-brief`，套利 feature 用 `/topic/tenant/7/arbitrage`（:218-246）。
-- store：更新价格写 `updatedAt` 与 `lastDataUpdate`；同价但更新的信任状态与来源时间被接受；列表快照缺 `sourceEventTimes`/`sourcePrices` 时保留旧值（stores/index.test.js:56-113）。预警重放/升级下未读数与严重级稳定，通知按 ID 去重但保留不同升级，最新置顶，上限 50（:115-152）。健康聚合不受 WS 影响（:161-172）；非法未读数拒绝且不改状态（:186-194）；`isOnline` 仅在 WS 断且 offline 时为 false（:196-213）；行情 store 缓存 maxAge（:216-285）。
-- 实时价格：标量与 Redis BigDecimal 数组形态都能归一；不把 changePercent 当 24h；已有观测快照时忽略更早或无时间的推送；未知 symbol 不改列表；闪烁可清除（utils/marketRealtime.test.js）。
-- 刷新策略三分支（utils/marketRefreshPolicy.test.js；utils/dashboardRefreshPolicy.test.js）。
-- dataState 优先级、权限拒绝清空内容、degraded 与 empty 区分（utils/dataState.test.js）。
-- 通知/未读解包拒绝 204/401/403/500 与畸形值（utils/notificationResponse.test.js；utils/unreadCountResponse.test.js）。
-- 时间：无时区字符串、空格分隔、LocalDateTime 数组按 UTC；epoch 兼容（utils/datetime.test.js）。
-- 格式化、LTTB、Markdown XSS 消毒与外链、存储风险（对应 *.test.js）；错误上报去重/缓冲上限 50/不同 scope 分别上报（utils/errorReporter.test.js）。
-- e2e：完全无后端时 SockJS/STOMP 被桩替换仍能渲染外壳（tests/e2e/auth-and-preference.spec.js:60-90,146-170）。
+- **A-R7-01** 无 token 时立即降级：不创建客户端、触发一次 error、状态为未连接（utils/websocket.test.js:100-111）。 有意变更 → 09 M34：没有令牌时先续签；续签被拒则停在「需要重新登录」、不建连；续签未应答则按断网退避重试。
+- **A-R7-02** 建连携带 `Bearer <token>`，端点为同源 `/ws`（utils/websocket.test.js:113-204）。 有意变更 → 09 M69：仍携带 `Bearer <内存令牌>`、仍同源；走 SockJS 端点自带的原生 WebSocket 传输 `/ws/websocket`，不引入 sockjs-client。
+- **A-R7-03** 连接即订阅 `/topic/alerts`、`/topic/alert-brief`、`/user/queue/notifications`、`/topic/system`（同上）。 有意变更 → 09 M69：没有「核心主题」：主题由用到它的页面在打开期间订阅（按目的地计数，最后一个离开时退订）；没有消费者的 `/user/queue/notifications` 与 `/topic/system` 不订阅。
+- **A-R7-04** 新旧事件名都能收到 connect（同上）。 有意变更 → 09 M69：没有事件名接口；连接状态由 Hub 的状态给出（`useRealtimeStatus`）。
+- **A-R7-05** 预警/简报消息解析后分发（同上）。
+- **A-R7-06** 通知消息解析后分发（同上）。 有意变更 → 09 M69：不订阅站内通知队列（前端没有消费它的界面）。
+- **A-R7-07** `subscribeFeatureTopic('arbitrage')` 后才订阅并分发（同上）。 有意变更 → 09 M64：套利页挂载时订阅公共与租户套利主题、离开时退订，推送只在页面打开期间分发。
+- （原 A-R7-08，移入 E 清单「质量隔离台」§7：这是该页面的行为，随页面在 B5 编号并纳入行为门禁）`subscribeFeatureTopic('dq-quarantine')` 后才订阅并分发（同上）。
+- **A-R7-09** 关闭时每个订阅句柄恰好退订一次并 deactivate（utils/websocket.test.js:206-216）。 有意变更 → 09 M69：外壳卸载时 Hub 直接关闭连接（连接关闭即结束其上的全部订阅）、取消待定的重连并忽略之后的回调，不逐个退订。
+- **A-R7-10** profile 有 tenantId=7、userId=23 时订阅 `/topic/tenant/7/alerts|alert-brief` 与 `/topic/tenant/7/user/23/alerts|alert-brief`，套利 feature 用 `/topic/tenant/7/arbitrage`（utils/websocket.test.js:218-246）。
+- **A-R7-11** store：更新价格写 `updatedAt` 与 `lastDataUpdate`（stores/index.test.js:56-113）。 有意变更 → 09 M35：推送进入按 Hub 各一个的外部报价仓、按动画帧合批；REST 快照只在查询缓存，显示两者中较新的一个；没有全局 `lastDataUpdate`，最近消息时间由 Hub 给出。
+- **A-R7-12** store：同价但更新的信任状态与来源时间被接受（同上）。
+- **A-R7-13** store：列表快照缺 `sourceEventTimes`/`sourcePrices` 时保留旧值（同上）。 有意变更 → 09 M35：推送与 REST 快照分开存放、不逐字段合并，显示较新的完整快照。
+- **A-R7-14** store：预警重放/升级下未读数与严重级稳定，通知按 ID 去重但保留不同升级，最新置顶，上限 50（stores/index.test.js:115-152）。 有意变更 → 09 M56：前端不累计预警与通知；预警页把推送按预警去重后以提示条报告新预警数，点刷新读第 1 页；未读数始终取后端计数。
+- **A-R7-15** store：健康聚合不受 WS 影响（stores/index.test.js:161-172）。
+- **A-R7-16** store：非法未读数拒绝且不改状态（stores/index.test.js:186-194）。
+- **A-R7-17** store：`isOnline` 仅在 WS 断且 offline 时为 false（stores/index.test.js:196-213）。 有意变更 → 09 M42：没有 `isOnline` 合成值；实时链路状态与服务状态分开呈现。
+- **A-R7-18** 行情 store 缓存 maxAge（stores/index.test.js:216-285）。 有意变更 → 09 M69：不另设行情缓存仓；REST 快照由 TanStack Query 缓存，各区块按自己的刷新间隔重读。
+- **A-R7-19** 实时价格：标量与 Redis BigDecimal 数组形态都能归一（utils/marketRealtime.test.js）。
+- **A-R7-20** 实时价格：不把 changePercent 当 24h（同上）。
+- **A-R7-21** 实时价格：已有观测快照时忽略更早或无时间的推送（同上）。
+- **A-R7-22** 实时价格：未知 symbol 不改列表（同上）。
+- **A-R7-23** 实时价格：闪烁可清除（同上）。 有意变更 → 09 M39：不做价格闪烁与数字动画，推送到达后的下一帧直接显示新值。
+- **A-R7-24** 刷新策略：行情（utils/marketRefreshPolicy.test.js）。 有意变更 → 09 M43：有推送时列表 15 秒一读、没有推送时 5 秒，K 线 30 秒；不按订阅的交易对数分支。
+- **A-R7-25** 刷新策略：运行总览（utils/dashboardRefreshPolicy.test.js）。 有意变更 → 09 M39：断线不改变节奏——监测 10 秒，预警、趋势与 K 线 30 秒，报价靠推送并以 5 秒 REST 兜底。
+- **A-R7-26** dataState 优先级、权限拒绝清空内容、degraded 与 empty 区分（utils/dataState.test.js）。 有意变更 → 09 M69：没有七态 dataState；读取以 `viewOf` 表达：无权读取时丢弃数据，读取失败时保留上次数据并标失败；空与失败由各页分别呈现。
+- **A-R7-27** 通知解包拒绝 204/401/403/500 与畸形值（utils/notificationResponse.test.js）。
+- **A-R7-28** 未读解包拒绝 204/401/403/500 与畸形值（utils/unreadCountResponse.test.js）。
+- **A-R7-29** 时间：无时区字符串、空格分隔按 UTC；epoch 兼容（utils/datetime.test.js）。
+- **A-R7-30** 时间：LocalDateTime 数组按 UTC（同上）。 有意变更 → 09 M69：后端以文本序列化 LocalDateTime（`write-dates-as-timestamps: false`），前端只读文本与 epoch，数组不当作时间。
+- **A-R7-31** 格式化（utils/formatters.test.js）。
+- **A-R7-32** LTTB 降采样（utils/lttb.test.js）。 有意变更 → 09 M69：不做 LTTB；时间序列交给 Lightweight Charts，每秒保留一个点，点数由接口的条数与时间窗决定。
+- **A-R7-33** Markdown XSS 消毒与外链（utils/markdown.test.js）。
+- （原 A-R7-34，移入 E 清单「存储治理」§7：这是该页面的行为，随页面在 B5 编号并纳入行为门禁）存储风险归一（utils/storageRisk.test.js）。
+- **A-R7-35** 错误上报去重/缓冲上限 50/不同 scope 分别上报（utils/errorReporter.test.js）。
+- **A-R7-36** e2e：完全无后端时 SockJS/STOMP 被桩替换仍能渲染外壳（tests/e2e/auth-and-preference.spec.js:60-90,146-170）。
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. **`subscribeFeatureTopic` 从未被调用**（全仓仅定义与测试使用，utils/websocket.js:419-427）：套利工作台的 `onArbitrage`、DQ 隔离台的 `onDqQuarantine`/`onDqIncident` 监听永远收不到推送，这两个工作台实际只靠 HTTP 轮询，却展示依赖 WS 连接状态的 UI（ArbitrageWorkbenchWorkspace.vue:387,660-662；DqQuarantineWorkbenchWorkspace.vue:925,1505-1508）。`releaseFeatureTopic` 同样无调用。
@@ -494,14 +571,29 @@ ACL 关键语义：任何不被允许的 SUBSCRIBE 都会被后端抛 `MessageDe
 - 主题变化即时影响全局（含 ECharts 主题名注入）。
 
 ### 7. 测试揭示的必须行为
-- AI 面板仅对服务端身份 ROLE_ADMIN 可见；控制台面板对 ADMIN 与 OPS 可见、USER 不可见（features/settings/SettingsWorkspace.test.js:14-28）。
-- 外观区始终有主题控件与"本浏览器偏好"；存储失败提示只在失败时出现并可消失（SettingsWorkspace.test.js:29-43）。
-- AI 面板披露"环境强制禁用"与"未验证"；403 刷新后清除旧状态并显示"无权读取"；成功刷新后错误消失（features/settings/AiConfigurationPanel.test.js:63-79）；读取失败不得显示为"模型配置不完整"，而应显示"当前无法判断"（:80-86）。
-- 控制台只对已配置链接渲染受保护的新标签链接，未探测项显示"未接入健康探针"，403 刷新清空链接并显示"无权读取"，恢复后重现（features/settings/SystemConsolesPanel.test.js）。
-- AI 契约：保留强制禁用、剥离未知秘密字段；各类不一致输入全部抛错；请求为 GET `/admin/settings/ai` + inline（api/aiConfiguration.test.js）。
-- 控制台契约：结构偏差抛错；未探测服务不得带健康状态或检查时间；未配置链接保持 null；请求为 GET `/admin/system/consoles` + inline（api/systemConsoles.test.js）。
-- 偏好 API：业务码 401/403/204/500 必须 reject 并带 status；裸对象与信封都支持；读写路径与 body 形状；畸形响应与非法入参在请求前抛错（api/userPreference.test.js；api/userPreferenceResponse.test.js）。
-- e2e：自选保存后刷新页面仍保留选择；自定义 `DOGEUSDT`→`DOGE-USDT`、`ETHBTC`→`ETH-BTC` 自动校验添加并勾选（tests/e2e/auth-and-preference.spec.js:357-434）；从设置页切换深色主题后 `<html data-theme="dark">` 且菜单关闭（tests/e2e/frontend-shell-audit.spec.js:181-187）。
+- **A-T7-01** AI 面板仅对服务端身份 ROLE_ADMIN 可见（features/settings/SettingsWorkspace.test.js:14-28）。
+- **A-T7-02** 控制台面板对 ADMIN 与 OPS 可见、USER 不可见（同上）。
+- **A-T7-03** 外观区始终有主题控件与"本浏览器偏好"（SettingsWorkspace.test.js:29-43）。
+- **A-T7-04** 存储失败提示只在失败时出现并可消失（同上）。
+- **A-T7-05** AI 面板披露"环境强制禁用"与"未验证"（features/settings/AiConfigurationPanel.test.js:63-79）。
+- **A-T7-06** AI 面板 403 刷新后清除旧状态并显示"无权读取"；成功刷新后错误消失（同上）。
+- **A-T7-07** AI 读取失败不得显示为"模型配置不完整"，而应显示"当前无法判断"（AiConfigurationPanel.test.js:80-86）。
+- **A-T7-08** 控制台只对已配置链接渲染受保护的新标签链接，未探测项显示"未接入健康探针"（features/settings/SystemConsolesPanel.test.js）。
+- **A-T7-09** 控制台 403 刷新清空链接并显示"无权读取"，恢复后重现（同上）。
+- **A-T7-10** AI 契约：保留强制禁用、剥离未知秘密字段（api/aiConfiguration.test.js）。
+- **A-T7-11** AI 契约：各类不一致输入全部抛错（同上）。
+- **A-T7-12** AI 契约：请求为 GET `/admin/settings/ai` + inline（同上）。 有意变更 → 09 M69：请求为 GET `/admin/settings/ai`（裸 JSON）；请求层没有 inline 之分、从不弹提示，失败只在面板内说明。
+- **A-T7-13** 控制台契约：结构偏差抛错（api/systemConsoles.test.js）。
+- **A-T7-14** 控制台契约：未探测服务不得带健康状态或检查时间（同上）。
+- **A-T7-15** 控制台契约：未配置链接保持 null（同上）。
+- **A-T7-16** 控制台契约：请求为 GET `/admin/system/consoles` + inline（同上）。 有意变更 → 09 M69：请求为 GET `/admin/system/consoles`（裸 JSON）；请求层没有 inline 之分、从不弹提示，失败只在面板内说明。
+- **A-T7-17** 偏好 API：业务码 401/403/204/500 必须 reject 并带 status（api/userPreference.test.js；api/userPreferenceResponse.test.js）。
+- **A-T7-18** 偏好 API：裸对象与信封都支持（同上）。 有意变更 → 09 M69：每个端点声明自己的响应形态（信封或裸 JSON）并按声明解包；偏好接口只接受后端实际返回的信封。
+- **A-T7-19** 偏好 API：读写路径与 body 形状（同上）。
+- **A-T7-20** 偏好 API：畸形响应与非法入参在请求前抛错（同上）。 有意变更 → 09 M69：缺少 `selectedSymbols` 列表的答复整体判为失败，列表中读不出的项丢弃；写入的交易对只来自界面上的选择与后端校验过的代码，不另做请求前校验。
+- **A-T7-21** e2e：自选保存后刷新页面仍保留选择（tests/e2e/auth-and-preference.spec.js:357-434）。
+- **A-T7-22** e2e：自定义 `DOGEUSDT`→`DOGE-USDT`、`ETHBTC`→`ETH-BTC` 自动校验添加并勾选（同上）。 有意变更 → 09 M47：按代码加入由后端校验并立即关注；对话框内是草稿，保存时整表写回，取消时写回打开时的列表。
+- **A-T7-23** e2e：从设置页切换深色主题后 `<html data-theme="dark">` 且菜单关闭（tests/e2e/frontend-shell-audit.spec.js:181-187）。 有意变更 → 09 M69：设置页以单选组即时切换主题（没有需要关闭的下拉菜单）；从命令面板切换主题后面板关闭。
 
 ### 8. Vue 实现中的缺陷与坏味道
 1. 设置页角色判断用精确字符串 `roles.includes('ROLE_ADMIN')`，与全局 `canAccessRouteMeta` 的归一规则不一致（SettingsWorkspace.vue:43-44 vs router/routeAccess.js:1-7）；后端 /auth/me 已归一，当前无实际差异，但存在两套口径。

@@ -92,25 +92,37 @@ function flinkOf(value: unknown): FlinkStage | undefined {
   }
 }
 
-function clickHouseOf(value: unknown): ClickHouseStage | undefined {
+/** The backend calls ClickHouse healthy exactly when its last write is under this old. */
+const CLICKHOUSE_FRESH_MS = 120_000
+
+/**
+ * The ClickHouse stage. With no write time at all the backend sends the moment it computed the stage
+ * instead, and calls the stage not running; a real write that recent would have made it running. So a
+ * stage that is not running with a write under two minutes before the overview has no known write.
+ */
+function clickHouseOf(value: unknown, at: number | undefined): ClickHouseStage | undefined {
   if (!isRecord(value)) return undefined
+  const health = stageHealthOf(stringAt(value, 'status'))
+  const written = instantAt(value, 'lastWriteTime')
+  const filledIn = health !== 'ok' && written !== undefined && at !== undefined && at - written < CLICKHOUSE_FRESH_MS
   return {
-    health: stageHealthOf(stringAt(value, 'status')),
+    health,
     writesPerSecond: numberAt(value, 'writesPerSecond'),
     recordsWritten: countAt(value, 'recordsWritten'),
-    lastWriteAt: instantAt(value, 'lastWriteTime'),
+    lastWriteAt: filledIn ? undefined : written,
   }
 }
 
 /** GET /monitor/overview (bare). */
 export function pipelineOverviewOf(data: unknown): PipelineOverview {
   const body = recordOf(data, 'pipeline overview')
+  const at = instantAt(body, 'timestamp')
   return {
-    at: instantAt(body, 'timestamp'),
+    at,
     health: stageHealthOf(stringAt(body, 'status')),
     kafka: kafkaOf(body['kafka']),
     flink: flinkOf(body['flink']),
-    clickhouse: clickHouseOf(body['clickhouse']),
+    clickhouse: clickHouseOf(body['clickhouse'], at),
   }
 }
 

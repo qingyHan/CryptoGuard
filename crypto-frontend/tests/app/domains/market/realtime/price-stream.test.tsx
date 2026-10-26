@@ -98,7 +98,7 @@ async function renderQuotes() {
 }
 
 describe('useFusedQuote', () => {
-  it('shows the newest of a frame’s pushes on the next frame, re-rendering once', async () => {
+  it('shows the newest of a frame’s pushes on the next frame, re-rendering once [A-R7-11→M35]', async () => {
     const { realtime, btc, renders } = await renderQuotes()
     const before = renders.btc
 
@@ -115,7 +115,7 @@ describe('useFusedQuote', () => {
     expect(renders.btc).toBe(before + 1)
   })
 
-  it('keeps pushes out of the query cache, which holds the REST snapshot', async () => {
+  it('keeps pushes out of the query cache, which holds the REST snapshot [A-R7-11→M35] [A-R7-13→M35]', async () => {
     const { realtime, snapshot } = await renderQuotes()
 
     act(() => {
@@ -140,7 +140,7 @@ describe('useFusedQuote', () => {
     expect(eth.result.current.quote).toBe(ethQuote)
   })
 
-  it('ignores a push older than what is shown, another symbol’s push, and anything that is not a price', async () => {
+  it('ignores a push older than what is shown, another symbol’s push, and anything that is not a price [A-R7-21] [A-R7-22]', async () => {
     const { realtime, btc } = await renderQuotes()
     act(() => {
       realtime.deliver('/topic/price/BTC-USDT', push(67_500, 6))

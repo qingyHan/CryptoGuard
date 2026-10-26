@@ -1,8 +1,13 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll } from 'vitest'
 
 import { server, unhandledRequests } from './msw/server'
+
+// How long a findBy… or waitFor waits for the page to get there. A full run with coverage keeps every
+// core busy, and lazily loaded parts can then take longer than the library's default second; what is
+// asserted does not change.
+configure({ asyncUtilTimeout: 3_000 })
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
 afterEach(() => {

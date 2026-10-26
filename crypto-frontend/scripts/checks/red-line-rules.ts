@@ -159,8 +159,12 @@ function cssLineUsesGraphicTier(line: string): boolean {
   return pattern.test(line)
 }
 
-/** Review and fix ids, batch, gate and decision numbers, as listed in 05 §3. */
-const PROCESS_MARKER = /(审查|复核|应修|建议|阻断)-[\dA-Z]|\b[BG][0-6]\b|\bM\d{1,2}\b|\bP[12]′/
+/**
+ * Review and fix ids, written with or without a hyphen and also as the English word followed by a
+ * number; batch, gate and decision numbers; as listed in 05 §3.
+ */
+const PROCESS_MARKER =
+  /(审查|复核|应修|建议|阻断)(-[\dA-Z]|\s*\d)|\b[Rr]eview[\s-]?\d|\b[BG][0-6]\b|\bM\d{1,2}\b|\bP[12]′/
 
 /** Lines (1-based) of the file's comments that match `pattern`, in scripts, stylesheets and markup. */
 function commentLinesMatching(path: string, content: string, pattern: RegExp): number[] {

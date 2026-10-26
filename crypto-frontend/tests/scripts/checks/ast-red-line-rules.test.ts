@@ -233,6 +233,8 @@ describe('thin marks: size and colour are paired per box and per possible class 
     "export const half = cn('size-1/2', 'bg-drift')",
     // A bar just over the 4px line limit is an area.
     "export const bar = cn('h-[5px] w-full', 'bg-info')",
+    // 3 × 11 × 4 × 4 × 3 = 1584 combinations are enumerated: the dot and the bar of one variant never meet.
+    `export const badge = cva('inline-flex', { variants: { kind: { a: 'x', b: 'y' }, tone: { ${Array.from({ length: 10 }, (_, i) => `t${String(i)}: 'text-x${String(i)}'`).join(', ')} }, size: { sm: 'p-1', md: 'p-2', lg: 'p-3' }, emphasis: { lo: 'o1', mid: 'o2', hi: 'o3' }, shape: { dot: 'size-2 bg-current', bar: 'h-6 w-full bg-warning' } } })`,
   ])('accepts %s', (source) => {
     expect(marks(source)).toBe(false)
   })

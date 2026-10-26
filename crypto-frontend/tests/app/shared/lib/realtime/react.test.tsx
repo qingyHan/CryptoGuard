@@ -54,7 +54,7 @@ function hubWithTransport(): {
 }
 
 describe('useRealtimeStatus', () => {
-  it('re-renders with the link state and the time of the last message', async () => {
+  it('re-renders with the link state and the time of the last message [A-R7-04→M69]', async () => {
     const { hub, handlers, deliver } = hubWithTransport()
     const { result } = renderHook(() => useRealtimeStatus(hub))
     expect(result.current).toEqual({ status: 'idle', lastMessageAt: undefined })

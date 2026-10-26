@@ -42,7 +42,7 @@ const LINK_DOT: Readonly<Record<RealtimeStatus, string>> = {
 function Segment({ children, className = '' }: { children: React.ReactNode; className?: string }): React.JSX.Element {
   return (
     <div
-      className={`flex items-center gap-2.5 border-r border-rule px-4 whitespace-nowrap last:border-r-0 ${className}`}
+      className={`flex items-center gap-2.5 border-r border-rule px-2 whitespace-nowrap last:border-r-0 sm:px-4 ${className}`}
     >
       {children}
     </div>
@@ -127,6 +127,9 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
   const [wanted, setWanted] = useState(false)
   if (open && !wanted) setWanted(true)
   const panelId = useId()
+  // Why the unread count is unconfirmed, shown on a tap as well as read out.
+  const [why, setWhy] = useState(false)
+  const whyId = useId()
   const box = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
 
@@ -155,16 +158,20 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
       ref={box}
       className="relative"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+        if (event.currentTarget.contains(event.relatedTarget)) return
+        setOpen(false)
+        setWhy(false)
       }}
     >
       <section aria-label="脉搏条" className="relative flex h-10 min-w-0 items-stretch overflow-x-auto">
+        {/* What fits beside the sidebar and the tools: a phone keeps the summary and the unread count (the
+            link's state is read out and counted in the summary); BTC joins from sm, ETH from 1700px. */}
         <Segment>
-          <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${LINK_DOT[status]}`} />
-          <span className="text-2xs tracking-wide text-text-3">链路</span>
-          <output className="text-sm font-medium text-text-1">{LINK_WORD[status]}</output>
+          <span aria-hidden="true" className={`size-2 shrink-0 rounded-full max-sm:hidden ${LINK_DOT[status]}`} />
+          <span className="text-2xs tracking-wide text-text-3 max-sm:sr-only">链路</span>
+          <output className="text-sm font-medium text-text-1 max-sm:sr-only">{LINK_WORD[status]}</output>
           {lastMessageAt !== undefined && (
-            <span className="text-xs text-text-3 tabular">{formatAge(lastMessageAt, now)}</span>
+            <span className="text-xs text-text-3 tabular max-sm:hidden">{formatAge(lastMessageAt, now)}</span>
           )}
           <button
             ref={button}
@@ -185,30 +192,47 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
             />
           </button>
         </Segment>
-        {/* On a narrow screen the unread count comes before the price, which may then be cut short. */}
         {WATCHED.map(({ symbol, label }, index) => (
-          <Segment key={symbol} className={index > 0 ? 'hidden md:flex' : 'max-md:order-2 max-md:border-r-0'}>
+          <Segment key={symbol} className={index > 0 ? 'hidden min-[1700px]:flex' : 'hidden sm:flex'}>
             <WatchedQuote platform={platform} symbol={symbol} label={label} live={live} />
           </Segment>
         ))}
-        <Segment className="max-md:order-1 max-md:border-r">
-          <span className="text-2xs tracking-wide text-text-3">未读预警</span>
+        <Segment>
+          <span className="text-2xs tracking-wide text-text-3">
+            未读<span className="max-sm:sr-only">预警</span>
+          </span>
           {unread.data === undefined ? (
             <span className="text-xs text-text-3">{unread.isError ? '未知' : '读取中…'}</span>
           ) : (
             <span
-              className={`text-sm font-bold tabular ${unread.data > 0 ? 'rounded-control bg-critical px-1.5 text-on-critical' : 'text-text-1'}`}
+              className={`text-sm font-bold tabular ${unread.data > 0 ? 'rounded-control bg-text-1 px-1.5 text-ink-1' : 'text-text-1'}`}
             >
               {String(unread.data)}
             </span>
           )}
           {unread.isError && (
-            <span className="text-xs text-warning-fg" title="未读数获取失败，显示的是上次的结果">
-              未确认
-            </span>
+            // The reason is read out with the word, and shown on a tap: not only in a hover title.
+            <button
+              type="button"
+              aria-expanded={why}
+              aria-controls={whyId}
+              onClick={() => {
+                setWhy((value) => !value)
+              }}
+              className="rounded-control px-1 text-xs text-warning-fg underline decoration-dotted underline-offset-2 transition-colors duration-150 ease-out hover:bg-ink-2"
+            >
+              未确认<span className="sr-only">：未读数获取失败，显示的是上次的结果</span>
+            </button>
           )}
         </Segment>
       </section>
+      <p
+        id={whyId}
+        hidden={!why || !unread.isError}
+        className="absolute top-full right-0 z-30 mt-1 w-max max-w-[min(20rem,calc(100vw-2rem))] rounded-overlay bg-ink-1 px-3 py-2 text-xs text-text-2 shadow-overlay"
+      >
+        未读数获取失败，显示的是上次的结果。
+      </p>
       <div
         id={panelId}
         hidden={!open}

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { directionOf, formatNumber, formatSigned } from '@/shared/lib/format'
 
 describe('formatNumber', () => {
-  it('groups thousands and fixes the decimals', () => {
+  it('groups thousands and fixes the decimals [A-R7-31]', () => {
     expect(formatNumber(67412.5)).toBe('67,412.50')
     expect(formatNumber(2184, 0)).toBe('2,184')
     expect(formatNumber(0.53214, 4)).toBe('0.5321')

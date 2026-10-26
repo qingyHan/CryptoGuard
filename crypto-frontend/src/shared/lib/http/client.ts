@@ -46,7 +46,7 @@ export interface HttpClient {
    * as for `send`; every other status, and the body, are the caller's to read. There is no timeout:
    * the caller's signal ends the request. A failure before any response is an ApiError (`network` or
    * `aborted`), as is a 401 that no renewed token could answer, or that the renewed token got as well
-   * (`unauthorized`).
+   * (`unauthorized`; that renewed token is then dropped, as `send` drops it).
    */
   open(target: Endpoint, options: OpenOptions): Promise<Response>
 }
@@ -58,9 +58,17 @@ export interface HttpClientOptions {
   timeoutMs?: number
   /** Defaults to the global fetch, looked up on every request. */
   fetch?: typeof fetch
+  /** The clock for the pause after an endpoint refused a renewed token; defaults to Date.now. */
+  now?: () => number
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000
+/**
+ * How long an endpoint that refused a freshly renewed token gets its 401s handed straight back, with no
+ * renewal: a backend fault on one polled endpoint would otherwise renew (and rotate the refresh
+ * credential) on every poll.
+ */
+const REFUSED_PAUSE_MS = 30_000
 /** Where the backend puts the request's trace id (TraceIdMdcFilter); `ApiResponse.traceId` stays empty. */
 const TRACE_HEADER = 'X-Trace-Id'
 
@@ -129,6 +137,21 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   const { session } = options
   const baseUrl = options.baseUrl ?? '/api'
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const now = options.now ?? Date.now
+  // Endpoints that refused a renewed token, until when their 401s are not answered by renewing.
+  const refusedUntil = new Map<string, number>()
+  const paused = (target: Endpoint): boolean => {
+    const until = refusedUntil.get(endpointName(target))
+    if (until === undefined) return false
+    if (now() < until) return true
+    refusedUntil.delete(endpointName(target))
+    return false
+  }
+  /** The renewed token was refused as well: dropped, the session kept, the endpoint paused. */
+  const refusedAgain = (target: Endpoint, renewed: string, revision: number): void => {
+    session.discard(renewed, revision)
+    refusedUntil.set(endpointName(target), now() + REFUSED_PAUSE_MS)
+  }
 
   /** One request on the wire, body included; resolves the unwrapped data or rejects with an ApiError. */
   const attempt = async (
@@ -287,13 +310,23 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       const revision = session.revision()
       const dispatched = session.token()
       try {
-        return parsed(target, request, await attempt(target, request, dispatched))
+        const delivered = parsed(target, request, await attempt(target, request, dispatched))
+        refusedUntil.delete(endpointName(target))
+        return delivered
       } catch (error) {
         // A 401 is answered by renewing the token and replaying the request once.
         if (!(error instanceof ApiError && error.kind === 'unauthorized' && target.auth)) throw error
+        if (paused(target)) throw error
         const renewed = await tokenToReplay(dispatched, revision)
         if (renewed === undefined) throw error
-        return parsed(target, request, await attempt(target, request, renewed))
+        try {
+          const delivered = parsed(target, request, await attempt(target, request, renewed))
+          refusedUntil.delete(endpointName(target))
+          return delivered
+        } catch (again) {
+          if (again instanceof ApiError && again.kind === 'unauthorized') refusedAgain(target, renewed, revision)
+          throw again
+        }
       }
     },
 
@@ -301,11 +334,14 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       const revision = session.revision()
       const dispatched = session.token()
       const response = await dispatch(target, request, dispatched)
-      if (response.status !== 401 || !target.auth) return response
+      if (response.status !== 401 || !target.auth) {
+        if (response.status !== 401) refusedUntil.delete(endpointName(target))
+        return response
+      }
       // The authentication layer refused the request before the endpoint saw it: renewing the token and
       // sending it again once cannot repeat anything the server did.
       await response.body?.cancel()
-      const renewed = await tokenToReplay(dispatched, revision)
+      const renewed = paused(target) ? undefined : await tokenToReplay(dispatched, revision)
       if (renewed === undefined) {
         throw new ApiError({
           kind: 'unauthorized',
@@ -316,8 +352,13 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
         })
       }
       const replayed = await dispatch(target, request, renewed)
-      if (replayed.status !== 401) return replayed
-      // Refused again with a fresh token: the session no longer stands, as `send` reports it.
+      if (replayed.status !== 401) {
+        refusedUntil.delete(endpointName(target))
+        return replayed
+      }
+      // Refused again with a fresh token, as `send` handles it: the token is dropped (the next request
+      // renews again), the session is not ended over one endpoint's refusal, and the endpoint is paused.
+      refusedAgain(target, renewed, revision)
       await replayed.body?.cancel()
       throw new ApiError({
         kind: 'unauthorized',

@@ -203,7 +203,7 @@ describe('AuthPage · sign-in · form (behaviour 14)', () => {
 })
 
 describe('AuthPage · sign-in · submitting (behaviour 15)', () => {
-  it('disables the button and says it is signing in, and a second activation sends nothing more', async () => {
+  it('disables the button and says it is signing in, and a second activation sends nothing more [A-S7-32]', async () => {
     const user = userEvent.setup()
     const gate = deferred()
     const { bodies } = serveLogin(async () => {
@@ -281,7 +281,7 @@ describe('AuthPage · sign-in · failures (behaviour 16)', () => {
     expect(alert).toHaveTextContent('trace-login-503')
   })
 
-  it('reports a malformed response together with its trace id and does not sign in', async () => {
+  it('reports a malformed response together with its trace id and does not sign in [A-S7-05]', async () => {
     serveLogin(() =>
       HttpResponse.json(
         { code: 200, message: '登录成功', data: { accessToken: '', user: ANALYST } },
@@ -366,7 +366,7 @@ describe('AuthPage · sign-in · success (behaviour 17)', () => {
 })
 
 describe('AuthPage · sign-in · late results (behaviour 18)', () => {
-  it('does not navigate when the page was left before the sign-in finished', async () => {
+  it('does not navigate when the page was left before the sign-in finished [A-S7-30]', async () => {
     const gate = deferred()
     let answered = false
     serveLogin(async () => {
@@ -389,7 +389,7 @@ describe('AuthPage · sign-in · late results (behaviour 18)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('neither navigates nor shows a failure after the page is unmounted', async () => {
+  it('neither navigates nor shows a failure after the page is unmounted [A-S7-30]', async () => {
     const gate = deferred()
     let answered = false
     serveLogin(async () => {
@@ -443,7 +443,7 @@ describe('AuthPage · sign-in · reason for signing in (behaviour 19)', () => {
 })
 
 describe('AuthPage · sign-in · already signed in (behaviour 19)', () => {
-  it('sends a tab that already holds a token on to /dashboard', async () => {
+  it('sends a tab that already holds a token on to /dashboard [A-S7-25]', async () => {
     serveWorkspaceShell()
     const { router, platform } = await renderRoute({ history: ['/elsewhere'] })
     platform.session.signIn('access-token-for-analyst', 7, platform.session.revision())
@@ -453,7 +453,7 @@ describe('AuthPage · sign-in · already signed in (behaviour 19)', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/dashboard'))
   })
 
-  it('does not try to renew the session just to show the login page', async () => {
+  it('does not try to renew the session just to show the login page [A-S7-24]', async () => {
     let renewals = 0
     server.use(
       http.post('/api/auth/refresh', () => {
@@ -515,7 +515,7 @@ describe('AuthPage · sign-in · another tab changes the session mid-login (beha
   it.each([
     ['signs in', (other: Session) => other.signIn('other-token', 9, other.revision())],
     ['signs out', (other: Session) => other.signOut()],
-  ])('reports that another tab %s and does not sign in', async (_label, change) => {
+  ])('reports that another tab %s and does not sign in [A-S7-12→M69]', async (_label, change) => {
     const gate = deferred()
     let received = false
     serveLogin(async () => {
@@ -782,7 +782,7 @@ describe('AuthPage · sign-up', () => {
 })
 
 describe('AuthPage · sign-up · lengths, submitting and late results', () => {
-  it('keeps a pasted password whole and refuses it when it is too long, sending nothing', async () => {
+  it('keeps a pasted password whole and refuses it when it is too long, sending nothing [A-S7-31→M69]', async () => {
     const user = userEvent.setup()
     const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
     await renderRoute({ history: ['/register'] })
@@ -803,7 +803,7 @@ describe('AuthPage · sign-up · lengths, submitting and late results', () => {
     expect(bodies).toEqual([])
   })
 
-  it('sends one request however often the form is sent while it is creating the account', async () => {
+  it('sends one request however often the form is sent while it is creating the account [A-S7-32]', async () => {
     const user = userEvent.setup()
     const gate = deferred()
     const { bodies } = serveRegister(async () => {
@@ -826,7 +826,7 @@ describe('AuthPage · sign-up · lengths, submitting and late results', () => {
     expect(bodies).toHaveLength(1)
   })
 
-  it('says nothing about the new account once the dialog was closed before it was created', async () => {
+  it('says nothing about the new account once the dialog was closed before it was created [A-S7-30]', async () => {
     const user = userEvent.setup()
     const gate = deferred()
     let answered = false
@@ -853,7 +853,7 @@ describe('AuthPage · sign-up · lengths, submitting and late results', () => {
     expect(usernameField()).toHaveValue('')
   })
 
-  it('shows nothing after the page is unmounted while the account was being created', async () => {
+  it('shows nothing after the page is unmounted while the account was being created [A-S7-30] [A-S7-31→M69]', async () => {
     const gate = deferred()
     let answered = false
     serveRegister(async () => {
@@ -872,5 +872,35 @@ describe('AuthPage · sign-up · lengths, submitting and late results', () => {
     await settle()
 
     expect(document.body.textContent).toBe('')
+  })
+})
+
+describe('AuthPage · no local demo', () => {
+  it('offers no local demo: sent here after another tab changed the session, the only way on is to sign in, and nothing is renewed [A-S7-06→M29] [A-S7-23→M29] [A-S7-35→M29]', async () => {
+    let renewals = 0
+    server.use(
+      http.post('/api/auth/refresh', () => {
+        renewals += 1
+        return respondWith('auth/refresh.ok')
+      }),
+    )
+    serveLogin(() => respondWith('auth/login.ok'))
+    serveWorkspaceShell()
+    const { router, platform } = await renderRoute({
+      history: ['/login?reason=session-changed&redirect=%2Fdashboard'],
+    })
+    await formShown()
+    await settle()
+
+    expect(screen.queryByText(/演示/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /演示|demo/i })).not.toBeInTheDocument()
+    expect(renewals).toBe(0)
+    expect(platform.session.token()).toBeUndefined()
+
+    await fillAndSubmit()
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/dashboard'))
+    expect(platform.session.token()).toBe('access-token-for-analyst')
+    expect(renewals).toBe(0)
   })
 })

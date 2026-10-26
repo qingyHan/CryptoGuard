@@ -7,6 +7,7 @@ import type { SampleName } from '@test/fixtures/samples'
 import { server } from '@test/msw/server'
 import { respondWith } from '@test/msw/samples'
 import { renderRoute } from '@test/render-route'
+import { reportFrontendError } from '@/shared/lib/telemetry'
 
 // The shell and the settings page are lazy chunks; load them once up front so the first test does not
 // pay for transforming them inside its own time budget.
@@ -44,7 +45,7 @@ async function settingsShown(): Promise<void> {
 }
 
 describe('settings · who sees what', () => {
-  it('shows a user the account and appearance only, and reads nothing administrative', async () => {
+  it('shows a user the account and appearance only, and reads nothing administrative [A-T7-01] [A-T7-02]', async () => {
     const calls = serve({ renewal: 'auth/refresh.ok' })
     await renderRoute({ history: ['/settings'] })
     await settingsShown()
@@ -54,13 +55,13 @@ describe('settings · who sees what', () => {
       within(index)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['账户', '外观'])
+    ).toEqual(['账户', '外观', '诊断'])
     expect(screen.queryByRole('region', { name: 'AI 与模型' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '系统控制台' })).not.toBeInTheDocument()
     expect(calls).toEqual({ ai: 0, consoles: 0 })
   })
 
-  it('shows an operator the consoles but not the model configuration', async () => {
+  it('shows an operator the consoles but not the model configuration [A-T7-01] [A-T7-02]', async () => {
     const calls = serve({ renewal: 'auth/refresh.ops' })
     await renderRoute({ history: ['/settings'] })
 
@@ -89,7 +90,7 @@ describe('settings · who sees what', () => {
 })
 
 describe('settings · AI 与模型', () => {
-  it('shows the state, the read-only facts and each provider, with when it was read', async () => {
+  it('shows the state, the read-only facts and each provider, with when it was read [A-T7-01] [A-T7-05]', async () => {
     serve({ renewal: 'auth/refresh.admin' })
     await renderRoute({ history: ['/settings'] })
 
@@ -106,7 +107,7 @@ describe('settings · AI 与模型', () => {
     expect(within(section).getByText(/刷新只读取配置，不调用模型/)).toBeInTheDocument()
   })
 
-  it('says the environment forces models off', async () => {
+  it('says the environment forces models off [A-T7-05]', async () => {
     serve({ renewal: 'auth/refresh.admin', ai: ['admin/ai.forced-off'] })
     await renderRoute({ history: ['/settings'] })
 
@@ -114,7 +115,7 @@ describe('settings · AI 与模型', () => {
     expect(await within(section).findByText('环境强制禁用模型调用')).toBeInTheDocument()
   })
 
-  it('cannot tell when the sidecar is off, rather than calling the configuration incomplete', async () => {
+  it('cannot tell when the sidecar is off, rather than calling the configuration incomplete [A-T7-07] [A-T7-12→M69]', async () => {
     serve({ renewal: 'auth/refresh.admin', ai: ['admin/ai.sidecar-off'] })
     await renderRoute({ history: ['/settings'] })
 
@@ -125,7 +126,7 @@ describe('settings · AI 与模型', () => {
     expect(within(section).queryByText('模型配置不完整')).not.toBeInTheDocument()
   })
 
-  it('drops the last reading on refresh, so a refused refresh shows no stale configuration, and recovers', async () => {
+  it('drops the last reading on refresh, so a refused refresh shows no stale configuration, and recovers [A-T7-06]', async () => {
     const user = userEvent.setup()
     const calls = serve({ renewal: 'auth/refresh.admin', ai: ['admin/ai.ready', 'admin/forbidden', 'admin/ai.ready'] })
     await renderRoute({ history: ['/settings'] })
@@ -145,7 +146,7 @@ describe('settings · AI 与模型', () => {
 })
 
 describe('settings · 系统控制台', () => {
-  it('lists the three consoles with their state, check time and a safe link only where one is configured', async () => {
+  it('lists the three consoles with their state, check time and a safe link only where one is configured [A-T7-08]', async () => {
     serve({ renewal: 'auth/refresh.ops' })
     await renderRoute({ history: ['/settings'] })
 
@@ -167,7 +168,7 @@ describe('settings · 系统控制台', () => {
     expect(within(list).getAllByRole('link')).toHaveLength(1)
   })
 
-  it('clears the directory when a refresh is refused, and brings it back on the next one', async () => {
+  it('clears the directory when a refresh is refused, and brings it back on the next one [A-T7-09]', async () => {
     const user = userEvent.setup()
     serve({ renewal: 'auth/refresh.ops', consoles: ['admin/consoles.ok', 'admin/forbidden', 'admin/consoles.ok'] })
     await renderRoute({ history: ['/settings'] })
@@ -182,7 +183,7 @@ describe('settings · 系统控制台', () => {
     expect(await within(section).findByRole('list', { name: '控制台目录' })).toBeInTheDocument()
   })
 
-  it('reports a directory that cannot be read now', async () => {
+  it('reports a directory that cannot be read now [A-T7-02] [A-T7-16→M69]', async () => {
     serve({ renewal: 'auth/refresh.admin', consoles: ['admin/ai.sidecar-off'] })
     await renderRoute({ history: ['/settings'] })
 
@@ -220,7 +221,7 @@ function controlSystemTheme(initial: 'dark' | 'light') {
 }
 
 describe('settings · 外观', () => {
-  it('names the theme the system resolves to when following it, and follows a change of the system theme', async () => {
+  it('names the theme the system resolves to when following it, and follows a change of the system theme [A-W7-45]', async () => {
     const user = userEvent.setup()
     const system = controlSystemTheme('dark')
     serve({ renewal: 'auth/refresh.ok' })
@@ -237,6 +238,70 @@ describe('settings · 外观', () => {
       system.set('light')
     })
     expect(await within(themes).findByText('当前为浅色')).toBeInTheDocument()
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+  })
+})
+
+describe('settings · diagnostics', () => {
+  it('lists the errors this tab caught, newest first, reads them again on request and copies them for support', async () => {
+    const user = userEvent.setup()
+    serve({ renewal: 'auth/refresh.ok' })
+    reportFrontendError('panel:最新报价', new TypeError('price is undefined'))
+    await renderRoute({ history: ['/settings'] })
+    await settingsShown()
+
+    const diagnostics = screen.getByRole('region', { name: '诊断' })
+    expect(diagnostics).toHaveTextContent('本标签页打开以来记录到 1 个前端错误')
+    expect(within(diagnostics).getByRole('list', { name: '最近的前端错误' })).toHaveTextContent(
+      'panel:最新报价TypeError: price is undefined',
+    )
+
+    reportFrontendError('promise', 'stream closed')
+    await user.click(within(diagnostics).getByRole('button', { name: '重新读取' }))
+    const items = within(within(diagnostics).getByRole('list', { name: '最近的前端错误' })).getAllByRole('listitem')
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('stream closed'),
+      expect.stringContaining('price is undefined'),
+    ])
+
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    await user.click(within(diagnostics).getByRole('button', { name: '复制诊断信息' }))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('"scope": "panel:最新报价"'))
+    expect(within(diagnostics).getByRole('status')).toHaveTextContent('已复制，可粘贴给支持人员')
+    expect(within(diagnostics).queryByRole('textbox', { name: '诊断信息' })).not.toBeInTheDocument()
+
+    // Without clipboard access the same text is there to select and copy by hand.
+    writeText.mockImplementation(() => Promise.reject(new DOMException('denied', 'NotAllowedError')))
+    await user.click(within(diagnostics).getByRole('button', { name: '复制诊断信息' }))
+    expect(within(diagnostics).getByRole('status')).toHaveTextContent('无法自动复制，请从下面的文本框中手动复制')
+    const text = within(diagnostics).getByRole('textbox', { name: '诊断信息' })
+    expect(text).toHaveAttribute('readonly')
+    expect(text).toHaveValue(writeText.mock.calls[0]?.[0])
+  })
+})
+
+describe('settings · 外观 for every user', () => {
+  it('always offers the theme and says it belongs to this browser, warning about storage only while the browser refuses it [A-T7-03] [A-T7-04]', async () => {
+    const user = userEvent.setup()
+    serve({ renewal: 'auth/refresh.ok' })
+    await renderRoute({ history: ['/settings'] })
+    const appearance = await screen.findByRole('region', { name: '外观' })
+    const notice = '浏览器无法保存偏好，当前主题仅在本次会话生效。'
+
+    expect(within(appearance).getByRole('group', { name: '主题' })).toBeInTheDocument()
+    expect(within(appearance).getByText('只影响这台浏览器；已打开的其他标签页会立即同步。')).toBeInTheDocument()
+    expect(within(appearance).queryByText(notice)).not.toBeInTheDocument()
+
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError')
+    })
+    await user.click(within(appearance).getByRole('radio', { name: /^深色/ }))
+    expect(within(appearance).getByRole('status')).toHaveTextContent(notice)
+
+    refuse.mockRestore()
+    await user.click(within(appearance).getByRole('radio', { name: /^浅色/ }))
+    expect(within(appearance).queryByText(notice)).not.toBeInTheDocument()
     expect(document.documentElement).toHaveAttribute('data-theme', 'light')
   })
 })

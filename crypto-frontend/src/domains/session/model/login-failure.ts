@@ -25,7 +25,7 @@ const MESSAGES: Readonly<Record<LoginFailureKind, (failure: LoginFailure) => str
   unavailable: (failure) => withTrace('服务暂时不可用，请稍后再试', failure.traceId),
   malformed: (failure) => withTrace('服务返回的数据格式异常，请联系管理员', failure.traceId),
   'session-changed': () => '其他标签页刚刚变更了登录状态，请重新提交',
-  other: (failure) => (failure.message === '' ? '登录失败，请稍后再试' : failure.message),
+  other: (failure) => (failure.message === '' ? withTrace('登录失败，请稍后再试', failure.traceId) : failure.message),
 }
 
 /** What the sign-in form says about a failure: what happened and what to do next. */

@@ -423,7 +423,7 @@ describe('alerts workspace · actions', () => {
 })
 
 describe('alerts workspace · realtime', () => {
-  it('announces new alerts without inserting them, and reads page 1 again on request', async () => {
+  it('announces new alerts without inserting them, and reads page 1 again on request [A-R7-05] [A-R7-10] [A-R7-14→M56]', async () => {
     const user = userEvent.setup()
     const calls = serveAlerts()
     const { realtime } = await renderAlerts('/alerts?page=2')
@@ -435,7 +435,15 @@ describe('alerts workspace · realtime', () => {
       expect(realtime.subscribed()).toContain('/topic/tenant/1/alerts')
     })
     expect(realtime.subscribed()).toEqual(
-      expect.arrayContaining(['/topic/alerts', '/topic/tenant/1/user/7/alerts', '/topic/tenant/1/alert-brief']),
+      // Every scope of both topics, for the signed-in tenant and user (the sample's tenant 1, user 7).
+      expect.arrayContaining([
+        '/topic/alerts',
+        '/topic/tenant/1/alerts',
+        '/topic/tenant/1/user/7/alerts',
+        '/topic/alert-brief',
+        '/topic/tenant/1/alert-brief',
+        '/topic/tenant/1/user/7/alert-brief',
+      ]),
     )
 
     act(() => {
@@ -456,7 +464,7 @@ describe('alerts workspace · realtime', () => {
     expect(screen.queryByText(/条新预警/)).not.toBeInTheDocument()
   })
 
-  it('merges a pushed brief into the alert it names, by business id or record id [C-A7-14]', async () => {
+  it('merges a pushed brief into the alert it names, by business id or record id [C-A7-14] [A-R7-05]', async () => {
     serveAlerts()
     const { realtime } = await renderAlerts('/alerts?alert=4')
     const detail = await screen.findByRole('article', { name: '预警 alert-1792480646268-22514184' })

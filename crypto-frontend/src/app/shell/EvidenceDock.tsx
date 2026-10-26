@@ -1,18 +1,15 @@
 import { XIcon } from '@phosphor-icons/react/dist/csr/X'
-import { lazy, Suspense, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 
 import type { Conversation } from '@/pages/copilot'
 import { clampDockWidth, DOCK_WIDTH } from '@/shared/lib/storage'
-import { Dialog, IconButton } from '@/shared/ui'
+import { Dialog, IconButton, ResizeHandle } from '@/shared/ui'
 
 // The conversation (its controls, Markdown and the stream reader) is a chunk of its own, fetched the
 // first time the dock opens.
 const ConversationPanel = lazy(() =>
   import('@/pages/copilot').then((module) => ({ default: module.ConversationPanel })),
 )
-
-/** Keyboard steps of the width handle. */
-const STEP = 10
 
 export interface EvidenceDockProps {
   open: boolean
@@ -55,44 +52,6 @@ function DockBody({
         </Suspense>
       )}
     </div>
-  )
-}
-
-/** The drag and keyboard handle on the dock's left edge. */
-function WidthHandle({ width, onWidth }: { width: number; onWidth: (width: number) => void }): React.JSX.Element {
-  const [drag, setDrag] = useState<{ x: number; width: number } | undefined>(undefined)
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
-    const change: Readonly<Record<string, number>> = {
-      ArrowLeft: STEP,
-      ArrowRight: -STEP,
-      Home: DOCK_WIDTH.max - width,
-      End: DOCK_WIDTH.min - width,
-    }
-    const by = change[event.key]
-    if (by === undefined) return
-    event.preventDefault()
-    onWidth(clampDockWidth(width + by))
-  }
-  const onPointerDown = (event: PointerEvent<HTMLButtonElement>): void => {
-    event.currentTarget.setPointerCapture(event.pointerId)
-    setDrag({ x: event.clientX, width })
-  }
-  const onPointerMove = (event: PointerEvent<HTMLButtonElement>): void => {
-    // The dock grows as the handle moves left.
-    if (drag !== undefined) onWidth(clampDockWidth(drag.width + drag.x - event.clientX))
-  }
-  return (
-    <button
-      type="button"
-      aria-label={`调整证据坞宽度，当前 ${String(width)} 像素；左右方向键调整`}
-      onKeyDown={onKeyDown}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={() => {
-        setDrag(undefined)
-      }}
-      className="absolute inset-y-0 -left-1 w-2 cursor-col-resize touch-none outline-none hover:bg-brand/30 focus-visible:bg-brand/50"
-    />
   )
 }
 
@@ -200,7 +159,18 @@ export function EvidenceDock({
       style={{ width: `${String(width)}px`, top: `${String(top)}px`, height: `calc(100dvh - ${String(top)}px)` }}
       className="sticky flex shrink-0 flex-col border-l border-rule bg-ink-1"
     >
-      <WidthHandle width={width} onWidth={onWidth} />
+      <ResizeHandle
+        label="调整证据坞宽度"
+        value={width}
+        min={DOCK_WIDTH.min}
+        max={DOCK_WIDTH.max}
+        step={10}
+        grows="left"
+        onChange={(next) => {
+          onWidth(clampDockWidth(next))
+        }}
+        className="absolute inset-y-0 -left-1"
+      />
       {header}
       {body}
     </aside>

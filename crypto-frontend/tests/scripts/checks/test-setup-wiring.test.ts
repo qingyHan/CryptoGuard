@@ -52,15 +52,20 @@ describe('test guard wiring', () => {
     expect(readProjectFile('tests/support/setup.ts')).toMatch(/server\.listen\(\{\s*onUnhandledFrame:\s*'error'\s*\}\)/)
   })
 
-  it('loads the result guards first and the matcher guard last in both projects', () => {
+  it('loads the result guards first and the matcher guard last in every project', () => {
     const config = readProjectFile('vite.config.ts')
     const guards = "'\\./scripts/lib/vitest-guards\\.ts'"
     const freeze = "'\\./scripts/lib/vitest-matchers-guard\\.ts'"
+    // The app project: the result guard, the commit watcher (it must load before react-dom), the shared
+    // setup, the matcher guard; a comment may stand before an entry.
     expect(config).toMatch(
-      new RegExp(String.raw`setupFiles:\s*\[\s*${guards},\s*'\./tests/support/setup\.ts',\s*${freeze},?\s*\]`),
+      new RegExp(
+        String.raw`setupFiles:\s*\[\s*${guards},\s*(?://[^\n]*\s*)*'\./tests/support/react-commits\.ts',\s*'\./tests/support/setup\.ts',\s*${freeze},?\s*\]`,
+      ),
     )
-    expect(config).toMatch(new RegExp(String.raw`setupFiles:\s*\[\s*${guards},\s*${freeze},?\s*\]`))
-    expect(config.match(/setupFiles:/g)).toHaveLength(2)
+    // The browser and the scripts projects: the two guards alone.
+    expect(config.match(new RegExp(String.raw`setupFiles:\s*\[\s*${guards},\s*${freeze},?\s*\]`, 'g'))).toHaveLength(2)
+    expect(config.match(/setupFiles:/g)).toHaveLength(3)
   })
 
   // The result guard refuses to rerun a failed test, so retries are not configured anywhere.

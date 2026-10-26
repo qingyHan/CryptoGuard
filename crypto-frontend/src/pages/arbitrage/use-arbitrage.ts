@@ -14,7 +14,7 @@ import {
 import { sessionQueries } from '@/domains/session'
 import { useRefusal } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
-import { topics, useRealtimeHub, useRealtimeStatus, useRealtimeTopic } from '@/shared/lib/realtime'
+import { topics, useRealtimeHub, useRealtimeLive, useRealtimeTopic } from '@/shared/lib/realtime'
 
 export interface ArbitrageView {
   read: UseQueryResult<ArbitrageSnapshot>
@@ -45,7 +45,7 @@ interface Pushed {
 export function useArbitrage(platform: Platform, query: ArbitrageQuery): ArbitrageView {
   const hub = useRealtimeHub()
   const client = useQueryClient()
-  const live = useRealtimeStatus(hub).status === 'live'
+  const live = useRealtimeLive(hub)
   const profile = useQuery(sessionQueries.me(platform)).data
   // Not polled while refused: the refusal of the previous render decides this render's timer.
   const [paused, setPaused] = useState(false)

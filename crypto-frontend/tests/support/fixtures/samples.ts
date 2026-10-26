@@ -68,6 +68,8 @@ const signalRow = (ts: string, signal: string, score: number) => ({
   gate_status: 'BASELINE_LOCKED',
 })
 
+const FUNDING_CAPTURE =
+  'capture: crypto-api-service FundingRateController on the local compose stack, 2026-10-25, a throwaway user; collection switched on with CRYPTO_FUNDING_HISTORY_ENABLED (the FUNDING_HISTORY_* variables never bind, backend-audit FR-44), one hourly bucket observed from Binance'
 const FUNDING_SOURCE =
   'crypto-api-service FundingRateController + FundingRateSnapshot (NO_SAMPLE captured 2026-10-20; OBSERVED from source)'
 
@@ -247,6 +249,8 @@ const STRATEGY_CAPTURE =
 
 const ARBITRAGE_CAPTURE =
   'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-23 (no opportunity in 168 hours; the running image writes 0 for the empty averages and no latest_detected_at)'
+const ARBITRAGE_LIVE_CAPTURE =
+  'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-25, a throwaway user; the independent job submitted by hand at a 0.02% threshold so real exchange prices produce opportunities (the running image predates spread_basis and confidence)'
 const ARBITRAGE_SOURCE =
   'crypto-api-service ArbitrageController (normalizeSourceItems, mergeItems, buildSummary) + ClickHouseArbitrageRepository.queryArbitrageAlerts + AlertServiceImpl.toArbitrageWorkbenchItem (source, not a capture: the local stack had no opportunity, 09 M63)'
 
@@ -509,6 +513,58 @@ const SAMPLES = {
         distanceToSupport: 0.17,
       },
       timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'market/funding.captured': {
+    source: FUNDING_CAPTURE,
+    status: 200,
+    headers: traced('trace-funding-live'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        symbol: 'BTC-USDT',
+        latest: {
+          exchange: 'binance',
+          stdSymbol: 'BTC-USDT',
+          exchangeSymbol: 'BTCUSDT',
+          bucketTime: '2026-10-25T14:00:00',
+          observedAt: '2026-10-25T14:34:06',
+          fundingIntervalHours: 8,
+          fundingRate: 7.582e-5,
+          annualizedRate: 0.0830229,
+          markPrice: 80314.90431034,
+          indexPrice: 80347.53978261,
+          basis: -32.63547227,
+          basisRate: -0.000406178862,
+          nextFundingTime: '2026-10-25T16:00:00',
+          source: 'binance-fapi/premiumIndex',
+          processedAt: '2026-10-25T14:34:08.984',
+        },
+        history: [
+          {
+            exchange: 'binance',
+            stdSymbol: 'BTC-USDT',
+            exchangeSymbol: 'BTCUSDT',
+            bucketTime: '2026-10-25T14:00:00',
+            observedAt: '2026-10-25T14:34:06',
+            fundingIntervalHours: 8,
+            fundingRate: 7.582e-5,
+            annualizedRate: 0.0830229,
+            markPrice: 80314.90431034,
+            indexPrice: 80347.53978261,
+            basis: -32.63547227,
+            basisRate: -0.000406178862,
+            nextFundingTime: '2026-10-25T16:00:00',
+            source: 'binance-fapi/premiumIndex',
+            processedAt: '2026-10-25T14:34:08.984',
+          },
+        ],
+        count: 1,
+        provenance: 'OBSERVED',
+      },
+      timestamp: '2026-10-25T14:39:41.456393669Z',
+      success: true,
     },
   },
   'market/funding.observed': {
@@ -1522,6 +1578,195 @@ const SAMPLES = {
         timestamp: 1792750776388,
       },
       timestamp: '2026-10-23T10:19:36.388995007Z',
+      success: true,
+    },
+  },
+  'arbitrage/opportunities.captured': {
+    source: ARBITRAGE_LIVE_CAPTURE,
+    status: 200,
+    headers: traced('trace-arbitrage-live'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        summary: {
+          total_alerts: 5,
+          unique_opportunity_count: 5,
+          raw_event_count: 5,
+          alerts_last_24h: 5,
+          active_symbols: 2,
+          avg_spread_pct: 0.024921199999999998,
+          max_spread_pct: 0.029786,
+          latest_detected_at: '2026-10-25T14:32:28',
+          recent_hours: 24,
+        },
+        topRoutes: [
+          {
+            route: 'bybit -> okx',
+            alert_count: 3,
+            avg_spread_pct: 0.024829,
+            max_spread_pct: 0.029777,
+            low_exchange: 'bybit',
+            high_exchange: 'okx',
+          },
+          {
+            route: 'bybit -> binance',
+            alert_count: 1,
+            avg_spread_pct: 0.029786,
+            max_spread_pct: 0.029786,
+            low_exchange: 'bybit',
+            high_exchange: 'binance',
+          },
+          {
+            route: 'okx -> binance',
+            alert_count: 1,
+            avg_spread_pct: 0.020333,
+            max_spread_pct: 0.020333,
+            low_exchange: 'okx',
+            high_exchange: 'binance',
+          },
+        ],
+        symbol: '',
+        topSymbols: [
+          {
+            symbol: 'BNB-USDT',
+            alert_count: 3,
+            max_spread_pct: 0.023037,
+          },
+          {
+            symbol: 'SOL-USDT',
+            alert_count: 2,
+            max_spread_pct: 0.029786,
+          },
+        ],
+        minSpreadPct: 0,
+        exchange: '',
+        sourceBreakdown: {
+          independentJobCount: 5,
+          mainlineAlertCount: 0,
+          rawEventCount: 5,
+          uniqueOpportunityCount: 5,
+          independentJobEnabled: true,
+          mainlineAlertEnabled: true,
+          independentJobHasRecentData: true,
+          mainlineAlertHasRecentData: false,
+        },
+        recentHours: 24,
+        items: [
+          {
+            symbol: 'BNB-USDT',
+            detected_at: '2026-10-25T14:32:28',
+            route: 'bybit -> okx',
+            high_exchange: 'okx',
+            high_price: 738.4,
+            low_exchange: 'bybit',
+            low_price: 738.24,
+            spread: 0.16,
+            spread_pct: 0.021673,
+            duration_ms: 2695,
+            exchange_count: 3,
+            source_type: 'independent_job',
+            source_label: '独立套利作业',
+            raw_event_count: 1,
+            sources: [
+              {
+                source_type: 'independent_job',
+                source_label: '独立套利作业',
+              },
+            ],
+          },
+          {
+            symbol: 'BNB-USDT',
+            detected_at: '2026-10-25T14:32:14',
+            route: 'bybit -> okx',
+            high_exchange: 'okx',
+            high_price: 738.1,
+            low_exchange: 'bybit',
+            low_price: 737.93,
+            spread: 0.17,
+            spread_pct: 0.023037,
+            duration_ms: 2448,
+            exchange_count: 3,
+            source_type: 'independent_job',
+            source_label: '独立套利作业',
+            raw_event_count: 1,
+            sources: [
+              {
+                source_type: 'independent_job',
+                source_label: '独立套利作业',
+              },
+            ],
+          },
+          {
+            symbol: 'SOL-USDT',
+            detected_at: '2026-10-25T14:31:41',
+            route: 'bybit -> binance',
+            high_exchange: 'binance',
+            high_price: 100.75,
+            low_exchange: 'bybit',
+            low_price: 100.72,
+            spread: 0.03,
+            spread_pct: 0.029786,
+            duration_ms: 2264,
+            exchange_count: 3,
+            source_type: 'independent_job',
+            source_label: '独立套利作业',
+            raw_event_count: 1,
+            sources: [
+              {
+                source_type: 'independent_job',
+                source_label: '独立套利作业',
+              },
+            ],
+          },
+          {
+            symbol: 'SOL-USDT',
+            detected_at: '2026-10-25T14:30:04',
+            route: 'bybit -> okx',
+            high_exchange: 'okx',
+            high_price: 100.78,
+            low_exchange: 'bybit',
+            low_price: 100.75,
+            spread: 0.03,
+            spread_pct: 0.029777,
+            duration_ms: 3846,
+            exchange_count: 3,
+            source_type: 'independent_job',
+            source_label: '独立套利作业',
+            raw_event_count: 1,
+            sources: [
+              {
+                source_type: 'independent_job',
+                source_label: '独立套利作业',
+              },
+            ],
+          },
+          {
+            symbol: 'BNB-USDT',
+            detected_at: '2026-10-25T14:28:53',
+            route: 'okx -> binance',
+            high_exchange: 'binance',
+            high_price: 737.85,
+            low_exchange: 'okx',
+            low_price: 737.7,
+            spread: 0.15,
+            spread_pct: 0.020333,
+            duration_ms: 2009,
+            exchange_count: 2,
+            source_type: 'independent_job',
+            source_label: '独立套利作业',
+            raw_event_count: 1,
+            sources: [
+              {
+                source_type: 'independent_job',
+                source_label: '独立套利作业',
+              },
+            ],
+          },
+        ],
+        timestamp: 1792938896440,
+      },
+      timestamp: '2026-10-25T14:34:56.440698355Z',
       success: true,
     },
   },

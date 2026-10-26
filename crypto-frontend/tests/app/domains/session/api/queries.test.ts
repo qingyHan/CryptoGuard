@@ -101,6 +101,25 @@ describe('sessionMutations.login (behaviour 16)', () => {
     expect(platform.session.token()).toBeUndefined()
   })
 
+  it('shows the backend text only for a business refusal, without the field name it puts first', async () => {
+    const client = queryClient()
+    const platform = createPlatform(client, { channel: null, locks: null })
+    server.use(
+      http.post('/api/auth/login', () =>
+        HttpResponse.json({ code: 400, message: 'username: 用户名长度必须在3-20位之间' }, { status: 400 }),
+      ),
+    )
+    expect((await failure(signIn(platform, client))).message).toBe('用户名长度必须在3-20位之间')
+    server.use(
+      http.post('/api/auth/login', () =>
+        HttpResponse.json({ code: 405, message: "Request method 'GET' is not supported" }, { status: 405 }),
+      ),
+    )
+    const refused = await failure(signIn(platform, client))
+    expect(refused.kind).toBe('other')
+    expect(refused.message).toBe('')
+  })
+
   it.each([
     [
       'signs in',
@@ -311,5 +330,89 @@ describe('sessionMutations.logout', () => {
     await expect(platform.session.refreshOnce()).resolves.toBe(false)
     gate.resolve()
     await pending
+  })
+})
+
+/** A Web Locks stand-in shared by the tabs of a test: one holder at a time, as `navigator.locks` is. */
+function serialLocks(): NonNullable<PlatformOptions['locks']> {
+  let tail: Promise<unknown> = Promise.resolve()
+  return {
+    request<T>(_name: string, work: () => Promise<T>): Promise<T> {
+      const run = tail.then(work)
+      tail = run.catch(() => undefined)
+      return run
+    },
+  }
+}
+
+describe('sessionMutations · a sign-out still at the backend and a new sign-in', () => {
+  it('holds another tab’s new sign-in back until the sign-out has finished, so the late sign-out cannot clear it [A-S7-03] [A-S7-04→M69]', async () => {
+    const gate = deferred()
+    let logoutReceived = false
+    let logins = 0
+    server.use(
+      http.post('/api/auth/login', () => {
+        logins += 1
+        return respondWith('auth/login.ok')
+      }),
+      http.post('/api/auth/logout', async () => {
+        logoutReceived = true
+        await gate.promise
+        return respondWith('auth/logout.ok')
+      }),
+    )
+    const locks = serialLocks()
+    const clientA = queryClient()
+    const tabA = createPlatform(clientA, { channel: null, locks })
+    const clientB = queryClient()
+    const tabB = createPlatform(clientB, { channel: null, locks })
+    await signIn(tabA, clientA)
+    expect(logins).toBe(1)
+
+    const signingOut = signOut(tabA, clientA)
+    await vi.waitFor(() => expect(logoutReceived).toBe(true))
+    const signingInB = signIn(tabB, clientB)
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    // Tab B's sign-in waits for the lock tab A's sign-out holds: it has not reached the backend yet.
+    expect(logins).toBe(1)
+
+    gate.resolve()
+    await signingOut
+    await signingInB
+
+    expect(logins).toBe(2)
+    expect(tabA.session.token()).toBeUndefined()
+    expect(tabB.session.token()).toBe('access-token-for-analyst')
+  })
+
+  it('refuses a sign-in in the same tab while its sign-out is still running, rather than letting the sign-out clear it later [A-S7-03]', async () => {
+    const gate = deferred()
+    let logoutReceived = false
+    let logins = 0
+    server.use(
+      http.post('/api/auth/login', () => {
+        logins += 1
+        return respondWith('auth/login.ok')
+      }),
+      http.post('/api/auth/logout', async () => {
+        logoutReceived = true
+        await gate.promise
+        return respondWith('auth/logout.ok')
+      }),
+    )
+    const client = queryClient()
+    const platform = createPlatform(client, { channel: null, locks: null })
+    await signIn(platform, client)
+
+    const signingOut = signOut(platform, client)
+    await vi.waitFor(() => expect(logoutReceived).toBe(true))
+    await expect(signIn(platform, client)).rejects.toThrow('session.exclusive is not re-entrant.')
+    gate.resolve()
+    await signingOut
+
+    expect(logins).toBe(1)
+    expect(platform.session.token()).toBeUndefined()
+    await signIn(platform, client)
+    expect(platform.session.token()).toBe('access-token-for-analyst')
   })
 })

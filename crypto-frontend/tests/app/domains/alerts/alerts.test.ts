@@ -1,10 +1,12 @@
-import { http } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { http, HttpResponse } from 'msw'
+import { describe, expect, it, vi } from 'vitest'
 
-import { alertTypeText } from '@/domains/alerts'
-import { fetchAlertBacklog } from '@/domains/alerts/api/alerts-api'
+import { createPlatform } from '@/app/platform'
+import { alertQueries, alertTypeText } from '@/domains/alerts'
+import { fetchAlertBacklog, fetchUnreadCount } from '@/domains/alerts/api/alerts-api'
 import { alertPageOf, pageTotalOf } from '@/domains/alerts/api/dto'
-import { createHttpClient } from '@/shared/lib/http'
+import { ApiError, createHttpClient } from '@/shared/lib/http'
 import { createSession } from '@/shared/lib/session'
 import { answerTotal } from '@test/msw/alert-totals'
 import { server } from '@test/msw/server'
@@ -109,5 +111,73 @@ describe('latest alerts', () => {
     expect(alertTypeText('RSI_OVERSOLD')).toBe('RSI 超卖')
     expect(alertTypeText('PRICE_SPIKE')).toBe('价格暴涨')
     expect(alertTypeText('NEW_KIND')).toBe('NEW_KIND')
+  })
+})
+
+/** Answers the unread count with `body`, as the backend would write it, and reads it. */
+async function read(body: Record<string, unknown>): Promise<unknown> {
+  server.use(http.get('/api/alerts/unread/count', () => Response.json(body)))
+  return fetchUnreadCount(client(), new AbortController().signal)
+}
+
+describe('unread count', () => {
+  it('reads the non-negative whole number in the envelope [A-R7-28]', async () => {
+    await expect(read({ code: 200, message: 'Success', data: 12 })).resolves.toBe(12)
+    await expect(read({ code: 200, message: 'Success', data: 0 })).resolves.toBe(0)
+  })
+
+  it.each([
+    ['business code 204', { code: 204, message: 'No Content' }],
+    ['business code 401', { code: 401, message: '认证失败，请重新登录' }],
+    ['business code 403', { code: 403, message: '权限不足' }],
+    ['business code 500', { code: 500, message: '服务内部错误' }],
+    ['a count as text', { code: 200, message: 'Success', data: '12' }],
+    ['a negative count', { code: 200, message: 'Success', data: -1 }],
+    ['a fractional count', { code: 200, message: 'Success', data: 1.5 }],
+    ['no count', { code: 200, message: 'Success', data: null }],
+    ['a true value', { code: 200, message: 'Success', data: true }],
+  ])('refuses %s [A-R7-28]', async (_label, body) => {
+    await expect(read(body)).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('refuses the legacy {count: "12"} shape and a count wrapped in an object [A-W7-26→M69]', async () => {
+    await expect(read({ count: '12' })).rejects.toBeInstanceOf(ApiError)
+    await expect(read({ code: 200, message: 'Success', data: { count: 12 } })).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('keeps the answer to the newest read when an older read answers after it [A-W7-24]', async () => {
+    let releaseOlder: (() => void) | undefined
+    const older = new Promise<void>((resolve) => {
+      releaseOlder = resolve
+    })
+    let calls = 0
+    server.use(
+      http.get('/api/alerts/unread/count', async () => {
+        calls += 1
+        if (calls === 2) {
+          await older
+          return HttpResponse.json({ code: 200, message: 'Success', data: 5 })
+        }
+        return HttpResponse.json({ code: 200, message: 'Success', data: calls === 1 ? 3 : 12 })
+      }),
+    )
+    const queryClient = new QueryClient()
+    const platform = createPlatform(queryClient, { channel: null, locks: null })
+    const query = alertQueries.unreadCount(platform)
+    const observer = new QueryObserver(queryClient, { ...query, refetchInterval: false })
+    const stop = observer.subscribe(() => undefined)
+    await vi.waitFor(() => expect(queryClient.getQueryData(query.queryKey)).toBe(3))
+
+    // An older read is still out when a newer one starts; the newer one answers first.
+    void queryClient.refetchQueries({ queryKey: query.queryKey })
+    await vi.waitFor(() => expect(calls).toBe(2))
+    await queryClient.refetchQueries({ queryKey: query.queryKey })
+    expect(queryClient.getQueryData(query.queryKey)).toBe(12)
+    releaseOlder?.()
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+
+    expect(queryClient.getQueryData(query.queryKey)).toBe(12)
+    expect(calls).toBe(3)
+    stop()
   })
 })

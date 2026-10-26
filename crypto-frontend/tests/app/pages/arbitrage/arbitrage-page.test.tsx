@@ -322,7 +322,7 @@ describe('arbitrage page · reading', () => {
 })
 
 describe('arbitrage page · pushes', () => {
-  it('subscribes on the public and the tenant topic while open, puts a matching push on top and leaves when the page does [E-A7-25]', async () => {
+  it('subscribes on the public and the tenant topic while open, puts a matching push on top and leaves when the page does [E-A7-25] [A-R7-07→M64] [A-R7-10]', async () => {
     serveArbitrage()
     const { realtime, router } = await renderArbitrage()
     await table()

@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
-import { fulfillWith, serveWorkspaceShell } from './samples'
+import { fulfillWith, serveMarketBackdrop, serveWorkspaceShell } from './samples'
 
 const LIGHT = JSON.stringify({ theme: 'light', direction: 'red-up' })
 
@@ -19,6 +19,8 @@ test.describe('appearance', () => {
     await page.addInitScript((stored) => {
       localStorage.setItem('cg.appearance', stored)
     }, LIGHT)
+    // The sign-in page draws its market scene once the code runs.
+    await serveMarketBackdrop(page)
     // Hold the application bundle back: only the inline first-frame script can have run.
     const { promise: held, resolve: release } = deferred()
     await page.route(/\/assets\/index-[\w-]+\.js$/, async (route) => {

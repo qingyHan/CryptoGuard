@@ -254,6 +254,7 @@
 - 事件态非法子状态（`remediation.active:'false'`、`manualOverride:[]`、`acknowledgement.active:1`）整体丢弃，不污染快照（同上）。
 - 加载期间到达的行与部分事件态更新按到达顺序重放覆盖 REST 旧值（RECOVERING 覆盖 STARTING；remediation 子字段合并为 `{active:true, reason:'latest'}`）；缓冲上限 120 且与 REST 行去重（结果 120 行，首条 129，末条 10）；新查询丢弃旧查询缓冲，旧请求完成不得清空新缓冲；403 清空缓冲而 503 保留已合并行；卸载后待决快照与事件不再应用，回调不再写状态也不再发请求（同上）。
 - API 边界（`api/dqResponse.test.js`）：见 §2 契约；五个 DQ API 对 401/403/204 的 `code` 抛 `status`，对 `data:null/[]/'invalid'` 抛“DQ 响应格式无效”，成功返回原对象；写接口把 `{active:'false'}` 视为无效。
+- `subscribeFeatureTopic('dq-quarantine')` 后才订阅并分发（utils/websocket.test.js:113-204）。（自 A 清单 A-R7-08 移入）
 
 ### 8. Vue 实现中的缺陷与坏味道
 - **D1（高，已确认）推流从未到达**：`DqQuarantineWorkbenchWorkspace.vue` 仅调用 `onWebSocketEvent('dqQuarantine' / 'dqIncident')`，**从未调用 `subscribeFeatureTopic('dq-quarantine')` 与 `subscribeFeatureTopic('dq-quarantine-incident')`**；`utils/websocket.js` 已把 DQ 主题改为按需订阅（`FEATURE_TOPIC_DESCRIPTORS`），默认连接只订阅 alerts/alert-brief/notifications/system，故 DQ 页的实时合并、事件态热更新、“最近实时事件”全为死代码，只靠 60s REST 轮询。更糟的是实时链路卡因 `wsConnected`（来自全局 socket 连接）显示“推送在线”，**给用户虚假的实时保证**。同时后端 DQ 只推**公共主题** `/topic/dq-quarantine`、`/topic/dq-quarantine/incident`（`WebSocketPushService.java:220,257`，另有按交易对 `/topic/dq-quarantine/{symbol}` 但前端无描述符），**没有租户/用户级变体**，意味着所有登录用户订阅同一份全局 DQ 事件；新实现订阅时应使用这两个公共主题（不要套用租户主题规则），并把“已订阅/收到过事件”纳入链路状态，而不是只看 socket 是否连通。
@@ -357,6 +358,9 @@
 - 价格区间校验：min>max 报“最小价格不能大于最大价格”（同上）。
 - 异步表单校验返回时若页面已卸载，不得提交新增/更新（同上）。
 - 页面边界暴露 `data-state/aria-busy`（空载荷 → `empty`、非 busy）（同上）。
+- 路由元数据：主工作台共 13 个（router/index.test.js:29-44）。（自 A 清单 A-S7-27 移入）
+- 角色规则：`symbol-management` 仅 ROLE_ADMIN，`storage-governance` 为 ROLE_ADMIN 或 ROLE_OPS，`data-lineage` 无角色要求（router/index.test.js:46-73）。（自 A 清单 A-S7-28 移入）
+- e2e：ROLE_USER 访问 `/symbol-management` 落到 `/dashboard`（tests/e2e/auth-and-preference.spec.js:349-355）。（自 A 清单 A-S7-33 移入）
 
 ### 8. Vue 实现中的缺陷与坏味道
 - S1：候选池表头“活跃来源”显示的是 `exchangeCount`，但候选池用 `enabledOnly:false`，后端此时返回全部来源数而非活跃来源数，列名/数据口径不一致；交易所 tag 取 `activeExchanges`，与数量列不对应。
@@ -447,6 +451,7 @@
 - 失败作业不得提示成功：`ElMessage.error('database unavailable')`、无 success；`formatBytes(null)='未采集'`、`formatBytes(0)='0 B'`（同上）。
 - API 边界：401/403/500 信封均抛带 `status` 的错误；成功返回原数据；`getStorageUsageTrend(14)` 传 `params:{days:14}`；`updateLifecyclePolicy` 请求 PUT `/admin/lifecycle/policies/{id}`（`api/storageAdmin*.test.js`）。
 - `normalizeStorageRisk`：路径缺失→UNKNOWN/未知/info/AUDIT=UNAVAILABLE/描述含“数据卷路径不存在”；CRITICAL→高危/danger，保留使用率与阈值，描述含“整盘占用不等于本项目用量”（`utils/storageRisk.test.js`）。
+- 存储风险归一（utils/storageRisk.test.js）。（自 A 清单 A-R7-34 移入）
 
 ### 8. Vue 实现中的缺陷与坏味道
 - G1：趋势请求 `days=7` 但前端 `slice(-60)`，仅显示最近 60 个样本（约 5 小时）；与“7 天趋势”意图不符，且无法切换时间范围；Kafka 系列常驻 0/未采集（后端注释亦承认 api 侧 Kafka 字节不便携）。
@@ -544,6 +549,7 @@
 - 链路端点可混用 id 与 name：`{source:'source-id', target:'ODS Trades'}` → 拓扑边 `source-id → ods-id`，桑基边 `Binance → ODS Trades`（同上）。
 - 布局精确输出（`lineageLayout.test.js`）：悬空引用被忽略；path 字符串如 §3；桑基深度按依赖而非 layer（`job→topic` 得 depth `[0,1]`），孤立节点计数，出现回边 → `cyclic=true`。
 - E2E：T01 加载即调用 nodes 与 links；T02 拓扑 SVG 可见；T03 节点“Binance/OKX”可见；T04/T05 拓扑↔桑基切换（桑基为 canvas）；T06 双 500 → `data-state=error`、无 SVG，点“重试”后 `success`（`tests/e2e/data-lineage.spec.js`）。暗色主题：`.summary-card` 背景须等于 `--color-bg-elevated`；图中 `path[marker-end]`、`.topology-node` 数量>0，画布宽高>0（`governance-workbenches-theme.spec.js`）。
+- 可访问性：数据血缘页亮/暗主题通过 WCAG A/AA 自动审计（tests/e2e/accessibility.spec.js:72-86）。（自 A 清单 A-W7-49 移入）
 
 ### 8. Vue 实现中的缺陷与坏味道
 - L1：状态汇总在前后端各算一遍且口径不同——后端 `runningCount` 不含 IDLE，前端 `healthy` 含 IDLE；后端 `riskCount` 含 DEGRADED，前端把 DEGRADED/STARTING 单列；`UNKNOWN/UNOBSERVED` 不属于任一类使得三类之和 ≠ 总数；`/lineage/summary` 未被使用。

@@ -1,10 +1,11 @@
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { COINS, exchangeOf, exchangeOrder, marketQueries, type FusedQuote } from '@/domains/market'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
+import { useMediaQuery } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
 
-import { usePolledQuery } from './use-polled-query'
 import {
   CANDLE_WINDOW,
   createMarketCanvas,
@@ -212,7 +213,7 @@ function CoinButton({
   selected: boolean
   onPick: () => void
 }): React.JSX.Element {
-  const quote = usePolledQuery(marketQueries.fusedPrice(platform, coin.symbol, false)).data
+  const quote = useQuery(marketQueries.fusedPrice(platform, coin.symbol, false)).data
   return (
     <button
       type="button"
@@ -259,10 +260,10 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
 
   const coin = COINS[selected] ?? COINS[0]
   // Each rail button reads its own coin's quote; this one shares the cache entry of the selected coin.
-  const current = usePolledQuery(marketQueries.fusedPrice(platform, coin.symbol, false))
-  const tickers = usePolledQuery(marketQueries.tickers(platform, false)).data
+  const current = useQuery(marketQueries.fusedPrice(platform, coin.symbol, false))
+  const tickers = useQuery(marketQueries.tickers(platform, false)).data
   const changeOf = (symbol: string): number | undefined => tickers?.find((each) => each.symbol === symbol)?.change24h
-  const candles = usePolledQuery(marketQueries.candles(platform, coin.symbol, CANDLE_WINDOW))
+  const candles = useQuery(marketQueries.candles(platform, coin.symbol, CANDLE_WINDOW))
   const exchanges = useMemo(() => exchangesOf(current.data), [current.data])
   const layout = useMemo(() => sceneLayout(size.width, size.height, exchanges.length), [size, exchanges.length])
 
@@ -312,10 +313,16 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
     if (price !== undefined) canvas?.setPrice(coin.symbol, price)
   }, [canvas, coin.symbol, price])
 
+  // The reader's motion setting, followed while the page is open, not only as it loads.
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
+  useEffect(() => {
+    canvas?.setAnimated(!reducedMotion)
+  }, [canvas, reducedMotion])
+
   // Hundreds of particles every frame are the costliest thing on this page; nobody watches them while
   // filling in a form. Pausing keeps the scene, so it carries on where it stopped.
   useEffect(() => {
-    if (canvas === undefined || !canvas.animated || paused) return undefined
+    if (canvas === undefined || reducedMotion || paused) return undefined
     let frameId = 0
     const loop = (now: number): void => {
       canvas.frame(now)
@@ -325,7 +332,7 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
     return () => {
       cancelAnimationFrame(frameId)
     }
-  }, [canvas, paused])
+  }, [canvas, paused, reducedMotion])
 
   // The coins take turns until someone picks one; a pointer resting on the rail holds the turn.
   useEffect(() => {
@@ -387,7 +394,7 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
         coin={coin}
         change={changeOf(coin.symbol)}
         quote={current.data}
-        failed={current.failed}
+        failed={current.isError && current.data === undefined}
         layout={layout}
       />
       {/* Sized to its buttons: centred with left 50%, it would otherwise get only half the width. */}

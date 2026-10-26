@@ -2,7 +2,7 @@ import 'vitest-canvas-mock'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { SampleName } from '@test/fixtures/samples'
 import { server } from '@test/msw/server'
@@ -16,8 +16,24 @@ beforeAll(async () => {
   await Promise.all([import('@/app/shell'), import('@/app/shell/AccountMenu'), import('@/pages/market')])
 }, 30_000)
 
+/** Media queries as on a screen `width` pixels wide (the shared setup answers as a narrow one). */
+function screenWidth(width: number): void {
+  const original = window.matchMedia
+  window.matchMedia = (query: string): MediaQueryList => {
+    const list = original(query)
+    const minimum = /min-width:\s*(\d+)px/.exec(query)?.[1]
+    return minimum === undefined ? list : Object.assign(list, { matches: width >= Number(minimum) })
+  }
+}
+const narrowScreens = window.matchMedia
+// The page is laid out for a desktop: its tests run on one unless they say otherwise.
+beforeEach(() => {
+  screenWidth(1440)
+})
+
 afterEach(() => {
   vi.useRealTimers()
+  window.matchMedia = narrowScreens
 })
 
 type Answer = SampleName | (() => Response | Promise<Response>)
@@ -186,7 +202,7 @@ const rowOf = (table: HTMLElement, name: string): HTMLElement => {
 }
 
 describe('market · the followed pairs', () => {
-  it('lists the followed pairs in order with price, quote currency and the day’s change, each a button that chooses the pair [B-M7-12→M43] [B-M7-13]', async () => {
+  it('lists the followed pairs in order with price, quote currency and the day’s change, each a button that chooses the pair [B-M7-12→M43] [B-M7-13] [A-T7-21]', async () => {
     serveMarket()
     await renderMarket()
 
@@ -207,7 +223,7 @@ describe('market · the followed pairs', () => {
     expect(buttons[0]).toHaveAttribute('aria-current', 'true')
   })
 
-  it('makes the chosen pair the page’s pair, in the address too, and reads its candles [B-M7-17]', async () => {
+  it('makes the chosen pair the page’s pair, in the address too, and reads its candles [B-M7-17] [A-W7-44→M43]', async () => {
     const calls = serveMarket()
     const { router } = await renderMarket()
     await within(quotePanel()).findByText('67,412.50')
@@ -239,7 +255,7 @@ describe('market · the followed pairs', () => {
     expect(await screen.findByRole('radio', { name: '1 小时' })).toBeChecked()
   })
 
-  it('lists every tracked pair when the watchlist cannot be read, and says so', async () => {
+  it('lists every tracked pair when the watchlist cannot be read, and says so [A-W7-44→M43]', async () => {
     serveMarket({ watchlist: failing })
     await renderMarket()
 
@@ -250,7 +266,7 @@ describe('market · the followed pairs', () => {
 })
 
 describe('market · the list’s states [B-M7-14→M43]', () => {
-  it('keeps the prices it had when a refresh fails, says so, and drops the notice when it recovers', async () => {
+  it('keeps the prices it had when a refresh fails, says so, and drops the notice when it recovers [A-W7-18→M43]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
     serveMarket({ list: ['market/list.ok', failing, 'market/list.ok'] })
     await renderMarket()
@@ -417,8 +433,24 @@ describe('market · the sources side by side [B-M7-01] [B-M7-02] [B-M7-03]', () 
   })
 })
 
+describe('market · on a phone', () => {
+  it('lists each source as a card with the same facts as the table, nothing scrolling sideways', async () => {
+    window.matchMedia = narrowScreens
+    serveMarket()
+    await renderMarket()
+    const cards = await screen.findByRole('list', { name: 'BTC 各来源对比' })
+    expect(screen.queryByRole('table', { name: 'BTC 各来源对比' })).not.toBeInTheDocument()
+    const items = within(cards).getAllByRole('listitem')
+    expect(items.length).toBeGreaterThan(0)
+    const first = items[0] ?? document.body
+    for (const fact of ['来源', '连通', '报价', '偏离', '融合', '滚动信任']) {
+      expect(within(first).getByText(fact, { selector: 'dt' })).toBeInTheDocument()
+    }
+  })
+})
+
 describe('market · reading and refreshing', () => {
-  it('asks for the list every 5 s without pushes, and for candles only every 30 s [B-M7-15→M43]', async () => {
+  it('asks for the list every 5 s without pushes, and for candles only every 30 s [B-M7-15→M43] [A-R7-24→M43] [A-R7-18→M69] [A-W7-38→M43]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
     const calls = serveMarket()
     await renderMarket()
@@ -443,7 +475,7 @@ describe('market · reading and refreshing', () => {
     })
   })
 
-  it('asks for the list every 15 s while pushes arrive, and shows a newer pushed price [B-M7-15→M43]', async () => {
+  it('asks for the list every 15 s while pushes arrive, and shows a newer pushed price [B-M7-15→M43] [A-R7-24→M43]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
     const calls = serveMarket()
     const { realtime } = await renderMarket()
@@ -760,7 +792,7 @@ const listed = (dialog: HTMLElement): string[] =>
     .map((item) => item.querySelector('span')?.textContent ?? '')
 
 describe('market · editing the watchlist [B-M7-16]', () => {
-  it('saves the chosen pairs in their order, then follows them; the page moves off a pair no longer followed', async () => {
+  it('saves the chosen pairs in their order, then follows them; the page moves off a pair no longer followed [A-T7-19] [A-T7-21]', async () => {
     const calls = serveMarket()
     const { router } = await renderMarket()
     const dialog = await openEditor()
@@ -808,7 +840,7 @@ describe('market · editing the watchlist [B-M7-16]', () => {
     expect(await within(dialog).findByText('没有保存：包含无效交易对: XYZ-USDT')).toBeInTheDocument()
   })
 
-  it('checks a pair typed by code in the chosen quote currency, and undoes it on cancel', async () => {
+  it('checks a pair typed by code in the chosen quote currency, and undoes it on cancel [A-T7-19] [A-T7-22→M47]', async () => {
     const calls = serveMarket({ custom: customAdded('PEPE-USDC') })
     await renderMarket()
     const dialog = await openEditor()

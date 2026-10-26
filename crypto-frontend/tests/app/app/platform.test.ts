@@ -6,7 +6,8 @@ import { ApiError, clientOf, endpoint } from '@/shared/lib/http'
 import { server } from '@test/msw/server'
 import { respondWith } from '@test/msw/samples'
 
-import { createPlatform, invalidatedDestination } from '@/app/platform'
+import { createPlatform, invalidatedDestination, reportErrorsTo } from '@/app/platform'
+import { reportFrontendError } from '@/shared/lib/telemetry'
 
 function parse(destination: string): URL {
   return new URL(destination, 'http://app.test')
@@ -154,5 +155,32 @@ describe('createPlatform · renewal wiring (behaviours 5 and 8)', () => {
     release?.()
     expect(await pending).toBeInstanceOf(ApiError)
     expect(platform.session.token()).toBeUndefined()
+  })
+})
+
+describe('where frontend error reports go', () => {
+  it('sends each new report to the configured address as JSON, and nowhere without one', async () => {
+    const beacons: { url: string; body: string }[] = []
+    vi.stubGlobal('navigator', {
+      userAgent: navigator.userAgent,
+      sendBeacon: (url: string, body: Blob) => {
+        void body.text().then((text) => beacons.push({ url, body: text }))
+        return true
+      },
+    })
+    reportErrorsTo(undefined)
+    reportFrontendError('route', new Error('nowhere to go'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(beacons).toEqual([])
+
+    reportErrorsTo('https://reports.example.test/frontend')
+    reportFrontendError('route', new Error('page failed'))
+    await vi.waitFor(() => {
+      expect(beacons).toHaveLength(1)
+    })
+    expect(beacons[0]?.url).toBe('https://reports.example.test/frontend')
+    expect(JSON.parse(beacons[0]?.body ?? '{}')).toMatchObject({ scope: 'route', message: 'Error: page failed' })
+    reportErrorsTo(undefined)
+    vi.unstubAllGlobals()
   })
 })

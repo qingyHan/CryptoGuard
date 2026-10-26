@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useId, useState } from 'react'
 
 import { loginReasonMessage, safeRedirect, type LoginReason } from '@/domains/session'
 import type { Platform } from '@/shared/lib/platform'
-import { BrandMark, Button, Dialog } from '@/shared/ui'
+import { BrandMark, Button, Dialog, preloadDialogs } from '@/shared/ui'
 
 // The forms show only in the dialog, so they load with it.
 const LoginForm = lazy(() => import('./LoginForm').then((module) => ({ default: module.LoginForm })))
@@ -113,6 +113,13 @@ export function AuthPage({ platform, mode, redirect, reason }: AuthPageProps): R
     setForm(next)
     setOpen(true)
   }
+
+  // The dialog and the form it holds would load one after the other on the first open; fetching both
+  // as the page mounts lets a visitor sent here to sign in see the form without waiting twice.
+  useEffect(() => {
+    preloadDialogs()
+    void (mode === 'register' ? import('./RegisterForm') : import('./LoginForm'))
+  }, [mode])
 
   return (
     <div className="relative isolate min-h-dvh overflow-hidden bg-ink-0">

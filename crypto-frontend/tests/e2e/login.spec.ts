@@ -142,7 +142,7 @@ test.describe('login', () => {
 
   for (const theme of ['dark', 'light'] as const) {
     test.describe(`${theme} theme`, () => {
-      test('meets WCAG 2.1 AA', async ({ page }) => {
+      test('meets WCAG 2.1 AA [A-S7-34]', async ({ page }) => {
         await serveMarketBackdrop(page)
         await page.goto('/login?reason=expired&redirect=%2Falerts')
         await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
@@ -152,7 +152,7 @@ test.describe('login', () => {
         expect(results.violations).toEqual([])
       })
 
-      test('meets WCAG 2.1 AA while showing errors', async ({ page }) => {
+      test('meets WCAG 2.1 AA while showing errors [A-S7-34]', async ({ page }) => {
         await serveAuth(page, 'auth/login.rejected')
         await page.goto('/login?redirect=%2Falerts')
         await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
@@ -257,7 +257,9 @@ test.describe('sign-up', () => {
   })
 
   for (const theme of ['dark', 'light'] as const) {
-    test(`the live market scene and the sign-up form meet WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
+    test(`the live market scene and the sign-up form meet WCAG 2.1 AA in the ${theme} theme [A-S7-34]`, async ({
+      page,
+    }) => {
       await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.rejected'))
       await serveMarketBackdrop(page)
       await page.goto('/login')

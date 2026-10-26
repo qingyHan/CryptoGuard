@@ -14,6 +14,14 @@ export function useRealtimeHub(): RealtimeHub {
   return hub
 }
 
+/**
+ * Whether the link is up, re-rendering only when that changes: not with every message, as
+ * `useRealtimeStatus` does through the last message's time. Pages that only switch their polling use this.
+ */
+export function useRealtimeLive(hub: RealtimeHub): boolean {
+  return useSyncExternalStore(hub.onChange, () => hub.status() === 'live')
+}
+
 /** The link's state and when the last message came, re-rendering when either changes. */
 export function useRealtimeStatus(hub: RealtimeHub): { status: RealtimeStatus; lastMessageAt: number | undefined } {
   const status = useSyncExternalStore(hub.onChange, hub.status)

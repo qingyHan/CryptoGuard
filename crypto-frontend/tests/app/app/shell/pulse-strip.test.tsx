@@ -51,7 +51,7 @@ async function renderWorkspace(unread: 'ok' | 'failed' = 'ok') {
 }
 
 describe('pulse strip', () => {
-  it('connects the realtime link with the session token and follows its state', async () => {
+  it('connects the realtime link with the session token and follows its state [A-R7-02→M69] [A-R7-17→M42] [A-W7-38→M43] [A-W7-39→M42] [A-W7-40→M42] [A-W7-41→M42]', async () => {
     const { realtime, strip } = await renderWorkspace()
 
     await waitFor(() => {
@@ -80,7 +80,7 @@ describe('pulse strip', () => {
     expect(served.priceRequests).toContain('?symbol=BTC-USDT&source=fused')
   })
 
-  it('takes a newer price from the realtime push, and ignores an older one', async () => {
+  it('takes a newer price from the realtime push, and ignores an older one [A-R7-21] [A-R7-22]', async () => {
     const { strip, realtime } = await renderWorkspace()
     await within(strip).findByText('67,412.50')
     act(() => {
@@ -116,12 +116,39 @@ describe('pulse strip', () => {
     expect(within(strip).getByText(/刚刚|秒前/)).toBeInTheDocument()
   })
 
-  it('shows the unread alert count', async () => {
+  it('shows the unread alert count [A-W7-35→M42]', async () => {
     const { strip } = await renderWorkspace()
     expect(await within(strip).findByText('12')).toBeInTheDocument()
   })
 
-  it('says the count is unknown when it could not be read', async () => {
+  it('marks an unread count with a neutral emphasis: unread is not severity', async () => {
+    const { strip } = await renderWorkspace()
+    const count = await within(strip).findByText('12')
+    expect(count).toHaveClass('bg-text-1')
+    expect(count.className).not.toMatch(/critical/)
+  })
+
+  it('says in words, not only in a hover title, that a count it could not refresh is the last one known [A-W7-23→M42]', async () => {
+    const { strip, queryClient } = await renderWorkspace()
+    await within(strip).findByText('12')
+    server.use(http.get('/api/alerts/unread/count', () => HttpResponse.json({ code: 500 }, { status: 500 })))
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['alerts'] }).catch(() => undefined)
+    })
+    expect(await within(strip).findByText(/^未确认/)).toHaveTextContent('未确认：未读数获取失败，显示的是上次的结果')
+    expect(within(strip).getByText('12')).toBeInTheDocument()
+    expect(within(strip).queryByTitle(/未读数获取失败/)).not.toBeInTheDocument()
+
+    // A tap shows the reason to those who see the screen as well.
+    const unconfirmed = within(strip).getByRole('button', { name: '未确认：未读数获取失败，显示的是上次的结果' })
+    expect(unconfirmed).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('未读数获取失败，显示的是上次的结果。')).not.toBeVisible()
+    await userEvent.click(unconfirmed)
+    expect(unconfirmed).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('未读数获取失败，显示的是上次的结果。')).toBeVisible()
+  })
+
+  it('says the count is unknown when it could not be read [A-W7-23→M42]', async () => {
     const { strip } = await renderWorkspace('failed')
     expect(await within(strip).findByText('未知')).toBeInTheDocument()
   })
@@ -162,12 +189,23 @@ describe('status center', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('says the services are fine when every one of them is', async () => {
-    const { strip } = await renderWorkspace()
+  it('says the services are fine when every one of them is, whatever the realtime link does [A-R7-15]', async () => {
+    const { strip, realtime } = await renderWorkspace()
     expect(await within(strip).findByRole('button', { name: '系统状态：服务正常' })).toBeInTheDocument()
+
+    act(() => {
+      realtime.connect()
+    })
+    expect(within(strip).getByRole('status')).toHaveTextContent('实时')
+    expect(within(strip).getByRole('button', { name: '系统状态：服务正常' })).toBeInTheDocument()
+    act(() => {
+      realtime.drop()
+    })
+    expect(within(strip).getByRole('status')).toHaveTextContent('重连中')
+    expect(within(strip).getByRole('button', { name: '系统状态：服务正常' })).toBeInTheDocument()
   })
 
-  it('lists each service with its state, figure, reason and when it was last read', async () => {
+  it('lists each service with its state, figure, reason and when it was last read [A-W7-40→M42]', async () => {
     server.use(
       http.get('/api/monitor/overview', () => respondWith('monitor/overview.flink-short')),
       http.get('/api/monitor/sources', () => respondWith('monitor/sources.degraded')),
@@ -192,7 +230,7 @@ describe('status center', () => {
     expect(within(panel).getByRole('link', { name: '打开运行总览' })).toHaveAttribute('href', '/dashboard')
   })
 
-  it('keeps the last reading when a later read fails, and says why and since when', async () => {
+  it('keeps the last reading when a later read fails, and says why and since when [A-W7-16→M69]', async () => {
     let fail = false
     server.use(http.get('/api/monitor/overview', () => (fail ? failing() : respondWith('monitor/overview.ok'))))
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
@@ -263,5 +301,65 @@ describe('status center', () => {
     await waitFor(() => {
       expect(overviews).toBe(2)
     })
+  })
+})
+
+describe('pulse strip · failures in place', () => {
+  it('says a price it could not read is unavailable, without a pop-up, and shows it once a later read succeeds [A-W7-19→M43]', async () => {
+    let failPrices = true
+    const realtime = fakeRealtime()
+    serveWorkspace()
+    server.use(
+      http.get('/api/market/price', ({ request }) => {
+        if (failPrices) return HttpResponse.json({ code: 500, message: '服务内部错误' }, { status: 500 })
+        const symbol = new URL(request.url).searchParams.get('symbol')
+        return respondWith(symbol === 'ETH-USDT' ? 'market/price.eth' : 'market/price.btc')
+      }),
+    )
+    const { queryClient } = await renderRoute({ history: ['/settings'], platform: { realtime: realtime.open } })
+    const strip = await screen.findByRole('region', { name: '脉搏条' })
+
+    // BTC and ETH are read separately; each says so once its own read has failed.
+    await waitFor(() => {
+      expect(within(strip).getAllByText('价格不可用')).toHaveLength(2)
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    failPrices = false
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['market'] })
+    })
+    expect(await within(strip).findByText('67,412.50')).toBeInTheDocument()
+    expect(within(strip).queryByText('价格不可用')).not.toBeInTheDocument()
+  })
+
+  it('keeps the last unread count, saying it is unconfirmed, when the count comes back in a shape it cannot read [A-W7-25] [A-R7-16]', async () => {
+    const { strip, queryClient } = await renderWorkspace()
+    await within(strip).findByText('12')
+    server.use(
+      http.get('/api/alerts/unread/count', () => HttpResponse.json({ code: 200, message: 'Success', data: '7' })),
+    )
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['alerts'] }).catch(() => undefined)
+    })
+
+    expect(await within(strip).findByText(/^未确认/)).toBeInTheDocument()
+    expect(within(strip).getByText('12')).toBeInTheDocument()
+    expect(within(strip).queryByText('7')).not.toBeInTheDocument()
+  })
+
+  it('subscribes only to what the open page and the strip use: no alert, notification or system topic on the settings page [A-R7-03→M69] [A-R7-06→M69]', async () => {
+    const { realtime } = await renderWorkspace()
+    act(() => {
+      realtime.connect()
+    })
+    await waitFor(() => {
+      expect(realtime.subscribed()).toContain('/topic/price/BTC-USDT')
+    })
+
+    expect(realtime.subscribed().toSorted()).toEqual(['/topic/price/BTC-USDT', '/topic/price/ETH-USDT'])
   })
 })

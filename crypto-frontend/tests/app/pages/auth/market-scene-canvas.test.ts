@@ -135,14 +135,24 @@ describe('market scene canvas · pointer', () => {
     ).toEqual(new Set([2]))
   })
 
-  it('draws a still frame when the pointer moves under reduced motion', () => {
+  it('draws a still frame on the next animation frame when the pointer moves under reduced motion, once however often it moves', () => {
     preferReducedMotion()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
     const { scene, context } = openCanvas()
     const rects = vi.spyOn(context, 'fillRect')
     rects.mockClear()
 
     scene.setPointer({ x: 300, y: 300 })
+    scene.setPointer({ x: 310, y: 300 })
+    scene.setPointer({ x: 320, y: 300 })
+    expect(rects).not.toHaveBeenCalled()
+    expect(frames).toHaveLength(1)
 
+    frames[0]?.(performance.now())
     expect(Math.max(...rects.mock.calls.map(([, , width]) => width))).toBeGreaterThan(3)
   })
 })

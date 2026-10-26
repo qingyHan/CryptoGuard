@@ -27,7 +27,7 @@ const withEntry = (index: number, change: (entry: Entry) => unknown) => (): unkn
 }
 
 describe('aiConfigurationOf', () => {
-  it('keeps only the listed fields, dropping anything else such as a key', () => {
+  it('keeps only the listed fields, dropping anything else such as a key [A-T7-10]', () => {
     const body = { ...aiBody(), apiKey: 'sk-secret', extra: 1 }
 
     expect(aiConfigurationOf(body)).toEqual({
@@ -42,7 +42,7 @@ describe('aiConfigurationOf', () => {
     })
   })
 
-  it('keeps a forced-off configuration', () => {
+  it('keeps a forced-off configuration [A-T7-10]', () => {
     expect(aiConfigurationOf(sample('admin/ai.forced-off').body)).toMatchObject({
       forcedOff: true,
       canAttemptLlm: false,
@@ -67,13 +67,13 @@ describe('aiConfigurationOf', () => {
     ],
     ['an attempt flag that disagrees with the providers', (body) => ({ ...body, canAttemptLlm: false })],
     ['an attempt flag while forced off', (body) => ({ ...body, forcedOff: true })],
-  ])('rejects %s', (_label, change) => {
+  ])('rejects %s [A-T7-11]', (_label, change) => {
     expect(() => aiConfigurationOf(change(aiBody()))).toThrow(TypeError)
   })
 })
 
 describe('systemConsolesOf', () => {
-  it('reads the three consoles in order, with their links and whether they were probed', () => {
+  it('reads the three consoles in order, with their links and whether they were probed [A-T7-15]', () => {
     expect(systemConsolesOf(directory())).toEqual([
       {
         id: 'flink',
@@ -135,7 +135,7 @@ describe('systemConsolesOf', () => {
       withEntry(1, (entry) => ({ ...entry, consoleUrl: 'https://g.example.com/' })),
     ],
     ['an address for an invalid link', withEntry(2, (entry) => ({ ...entry, consoleUrl: 'https://p.example.com/' }))],
-  ])('rejects %s', (_label, make) => {
+  ])('rejects %s [A-T7-13] [A-T7-14]', (_label, make) => {
     expect(() => systemConsolesOf(make())).toThrow(TypeError)
   })
 })

@@ -185,7 +185,7 @@ describe('structure', () => {
     expect(container.children[1]).toHaveTextContent(/^只是一句说明。$/)
   })
 
-  it('EmptyState and ErrorState say what happened and offer the next step', async () => {
+  it('EmptyState and ErrorState say what happened and offer the next step [A-W7-42→M69]', async () => {
     const onRetry = vi.fn<() => void>()
     const { rerender } = render(
       <>

@@ -19,7 +19,7 @@ export function SegmentedControl<T extends string>({
   onChange,
 }: SegmentedControlProps<T>): React.JSX.Element {
   return (
-    <fieldset className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-control border border-rule bg-ink-2 p-1">
+    <fieldset className="inline-flex max-w-full min-w-0 gap-0.5 overflow-x-auto rounded-control border border-rule bg-ink-2 p-1">
       <legend className="sr-only">{label}</legend>
       {options.map((option) => (
         <label

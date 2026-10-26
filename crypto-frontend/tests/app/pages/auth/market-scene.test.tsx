@@ -196,6 +196,41 @@ describe('MarketScene · animation', () => {
     expect(requested.size).toBe(0)
   })
 
+  it('stops animating when the reader turns motion off while the page is open, and starts again when it is back on', async () => {
+    let reduce = false
+    const lists: EventTarget[] = []
+    vi.spyOn(window, 'matchMedia').mockImplementation((query: string): MediaQueryList => {
+      const list = Object.assign(new EventTarget(), {
+        get matches() {
+          return query === '(prefers-reduced-motion: reduce)' ? reduce : false
+        },
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      })
+      lists.push(list)
+      return list
+    })
+    renderScene()
+    await marketShown()
+    await vi.waitFor(() => {
+      expect(requested.size).toBeGreaterThan(0)
+    })
+
+    reduce = true
+    act(() => {
+      for (const list of lists) list.dispatchEvent(new Event('change'))
+    })
+    expect(requested.size).toBe(0)
+
+    reduce = false
+    act(() => {
+      for (const list of lists) list.dispatchEvent(new Event('change'))
+    })
+    expect(requested.size).toBeGreaterThan(0)
+  })
+
   it('runs no animation under reduced motion, drawing a still frame when the data changes', async () => {
     preferReducedMotion()
     const fills = vi.spyOn(CanvasRenderingContext2D.prototype, 'fillRect')
@@ -251,6 +286,24 @@ describe('MarketScene · pointer', () => {
     fireEvent.pointerLeave(market)
     expect(market.style.getPropertyValue('--tilt-x')).toBe('0deg')
     expect(market.style.getPropertyValue('--tilt-y')).toBe('0deg')
+  })
+
+  it('under reduced motion draws the pointer’s still frame once per frame, however often it moves', async () => {
+    preferReducedMotion()
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ width: 1200, height: 800 }),
+    )
+    const clears = vi.spyOn(CanvasRenderingContext2D.prototype, 'clearRect')
+    renderScene()
+    const market = await marketShown()
+    runFrames()
+    clears.mockClear()
+    for (const x of [300, 310, 320, 330, 340]) fireEvent.pointerMove(market, { clientX: x, clientY: 200 })
+    expect(clears).not.toHaveBeenCalled()
+    expect(requested.size).toBe(1)
+    runFrames()
+    expect(clears).toHaveBeenCalledTimes(1)
+    expect(requested.size).toBe(0)
   })
 
   it('holds the rotation while the pointer rests on the coin rail, and resumes it when it leaves', async () => {

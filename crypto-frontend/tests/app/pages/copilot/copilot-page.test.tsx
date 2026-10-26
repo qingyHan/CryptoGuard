@@ -135,7 +135,7 @@ const conversationArea = (): HTMLElement => screen.getByRole('region', { name: '
 const history = (): HTMLElement => screen.getByRole('navigation', { name: '历史会话' })
 
 describe('the investigation page', () => {
-  it('opens on the welcome and the saved conversations, without the dock’s copy of itself [C-C7-82→M59] [C-C7-12→M59] [C-C7-48]', async () => {
+  it('opens on the welcome and the saved conversations, without the dock’s copy of itself [C-C7-82→M59] [C-C7-12→M59] [C-C7-48] [A-W7-05→M59]', async () => {
     serveCopilot()
     screenWidth(1440)
     await renderCopilot()

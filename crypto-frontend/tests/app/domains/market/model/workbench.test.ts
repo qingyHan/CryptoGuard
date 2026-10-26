@@ -210,7 +210,7 @@ describe('the watchlist', () => {
     expect(watchlist.maxSelectable).toBe(20)
   })
 
-  it('drops pairs it cannot read and repeats, and falls back to the backend limit of 20', () => {
+  it('drops pairs it cannot read and repeats, and falls back to the backend limit of 20 [A-T7-20→M69]', () => {
     expect(
       watchlistFrom({ selected: ['eth_usdt', 'ETH-USDT', 42, 'nonsense!'], available: [{}], maxSelectable: -1 }),
     ).toEqual({ selected: ['ETH-USDT'], available: [], maxSelectable: 20 })
@@ -229,7 +229,7 @@ describe('the watchlist', () => {
     })
   })
 
-  it('takes an answer without a list of followed pairs as a failure', () => {
+  it('takes an answer without a list of followed pairs as a failure [A-T7-20→M69]', () => {
     expect(() => watchlistOf({ availableSymbols: [] })).toThrow(TypeError)
   })
 })
@@ -254,6 +254,23 @@ describe('funding and basis facts [B-M7-11]', () => {
       [Date.parse('2026-10-18T01:00:00Z'), 0, undefined],
       [Date.parse('2026-10-18T02:00:00Z'), 0.0001, 0.00012],
     ])
+  })
+
+  it('reads a fact observed from the exchange on the live stack, with its source as the backend names it', () => {
+    const funding = fundingHistoryFrom(dataOf('market/funding.captured'))
+    expect(funding.provenance).toBe('observed')
+    expect(funding.count).toBe(1)
+    expect(funding.latest).toMatchObject({
+      bucketAt: Date.parse('2026-10-25T14:00:00Z'),
+      intervalHours: 8,
+      rate: 0.00007582,
+      nextFundingAt: Date.parse('2026-10-25T16:00:00Z'),
+      exchange: 'binance',
+      source: 'binance-fapi/premiumIndex',
+    })
+    expect(funding.latest?.basisRate).toBeCloseTo(-0.000406178862)
+    expect(funding.latest?.annualized).toBeCloseTo(0.0830229)
+    expect(funding.history).toHaveLength(1)
   })
 
   it('reads a pair without samples as having none', () => {

@@ -15,6 +15,13 @@ import { sourcesStatusOf } from '@/domains/monitor/model/sources'
 import { sample, type SampleName } from '@test/fixtures/samples'
 
 /** The `data` of an enveloped sample, or the whole body of a bare one. */
+/** An overview whose ClickHouse stage has `status` and `lastWriteTime`, taken at a fixed moment. */
+const overviewWith = (status: string, lastWriteTime: number): unknown => ({
+  timestamp: 1_760_753_100_000,
+  status: 'DEGRADED',
+  clickhouse: { status, writesPerSecond: 0, recordsWritten: 0, lastWriteTime },
+})
+
 function dataOf(name: SampleName): unknown {
   const { body } = sample(name)
   return typeof body === 'object' && body !== null && 'data' in body ? body.data : body
@@ -48,6 +55,19 @@ describe('pipeline overview', () => {
       'Dq Diagnostic & Self-Healing Job',
       'Cross Source Validator — Multi-Exchange Price Verification',
     ])
+  })
+
+  it('reads no write time where the backend filled in its own clock for a missing one', () => {
+    // Not running, with a write moments before the overview: the backend's stand-in for none.
+    expect(pipelineOverviewOf(overviewWith('STARTING', 1_760_753_099_990)).clickhouse?.lastWriteAt).toBeUndefined()
+    // Not running, with a real write long ago: that write stands.
+    expect(pipelineOverviewOf(overviewWith('STARTING', 1_760_752_000_000)).clickhouse?.lastWriteAt).toBe(
+      1_760_752_000_000,
+    )
+    // Running: a recent write is real.
+    expect(pipelineOverviewOf(overviewWith('RUNNING', 1_760_753_099_990)).clickhouse?.lastWriteAt).toBe(
+      1_760_753_099_990,
+    )
   })
 
   it('leaves a stage it cannot read unknown without failing the others', () => {
@@ -103,7 +123,7 @@ describe('source health', () => {
     })
   })
 
-  it('says unknown when the backend says its own evidence is not available', () => {
+  it('says unknown when the backend says its own evidence is not available [A-W7-17→M51]', () => {
     expect(sourcesStatusOf('HEALTHY', false)).toBe('unknown')
     expect(sourcesStatusOf('HEALTHY', true)).toBe('healthy')
     expect(sourcesStatusOf('STARTING', undefined)).toBe('starting')
@@ -305,7 +325,7 @@ describe('service readings, the one health mapping the dashboard and the status 
     expect(serviceReadings(undefined, none, upper)[0]?.tone).toBe('critical')
   })
 
-  it('reads the collector as unknown, not as every exchange offline, when the backend says its evidence is not available', () => {
+  it('reads the collector as unknown, not as every exchange offline, when the backend says its evidence is not available [A-W7-17→M51]', () => {
     const unavailable = sourcesHealthOf(dataOf('monitor/sources.unavailable'))
     expect(unavailable.connections.every((connection) => connection.connected === false)).toBe(true)
     const readings = serviceReadings(undefined, unavailable, upper)
@@ -357,5 +377,27 @@ describe('service readings, the one health mapping the dashboard and the status 
     expect(summarize(['ok', 'warning', 'unknown', 'critical'])).toEqual({ tone: 'critical', troubled: 2, unknown: 1 })
     expect(summarize(['ok', 'unknown', 'warning'])).toEqual({ tone: 'warning', troubled: 1, unknown: 1 })
     expect(summarize(['ok', 'unknown'])).toEqual({ tone: 'unknown', troubled: 0, unknown: 1 })
+  })
+})
+
+/** Each service's tone, by its id. */
+const tones = (readings: ReturnType<typeof serviceReadings>): Record<string, string> =>
+  Object.fromEntries(readings.map((reading) => [reading.id, reading.tone]))
+
+describe('service readings · sources apart from the infrastructure', () => {
+  it('leaves Kafka, Flink and ClickHouse running while the sources are degraded, and reads everything fine again once the sources recover [A-W7-14] [A-W7-15]', () => {
+    const pipeline = pipelineOverviewOf(dataOf('monitor/overview.ok'))
+    const degraded = serviceReadings(pipeline, sourcesHealthOf(dataOf('monitor/sources.degraded')), upper)
+    expect(tones(degraded)).toEqual({
+      collector: 'ok',
+      kafka: 'ok',
+      flink: 'ok',
+      clickhouse: 'ok',
+      coverage: 'warning',
+    })
+
+    const recovered = serviceReadings(pipeline, sourcesHealthOf(dataOf('monitor/sources.healthy')), upper)
+    expect(Object.values(tones(recovered))).toEqual(['ok', 'ok', 'ok', 'ok', 'ok'])
+    expect(summarize(recovered.map((reading) => reading.tone))).toEqual({ tone: 'ok', troubled: 0, unknown: 0 })
   })
 })
