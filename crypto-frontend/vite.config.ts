@@ -102,6 +102,9 @@ export default defineConfig({
         test: {
           name: 'app',
           environment: 'jsdom',
+          // A component test may wait several times for the page (each wait up to three seconds, see
+          // tests/support/setup.ts); on a full run with coverage the default five seconds is not enough.
+          testTimeout: 15_000,
           include: ['tests/app/**/*.test.{ts,tsx}', 'tests/support/**/*.test.{ts,tsx}'],
           setupFiles: [
             './scripts/lib/vitest-guards.ts',

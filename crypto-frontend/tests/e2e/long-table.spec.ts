@@ -36,12 +36,20 @@ function resultWithFills(): unknown {
   return { code: 200, message: 'Success', data: { ...base, trades } }
 }
 
+/**
+ * How far one wheel step scrolls. A step a frame of 400 px is about 24,000 px a second, faster than a
+ * hard flick, with most drawn rows still in view from one frame to the next. At 1200 px a step every
+ * frame would replace every row on the screen, a rate no reader scrolls at, and the result would turn
+ * on how the test's input events fall against the screen's refresh.
+ */
+const WHEEL_STEP = 400
+
 /** Scrolls from where the page is to its end with the wheel, a step a frame. */
 async function scrollThrough(page: Page): Promise<void> {
   const height = await page.evaluate(() => document.documentElement.scrollHeight)
-  await Array.from({ length: Math.ceil(height / 1200) }).reduce<Promise<void>>(async (previous) => {
+  await Array.from({ length: Math.ceil(height / WHEEL_STEP) }).reduce<Promise<void>>(async (previous) => {
     await previous
-    await page.mouse.wheel(0, 1200)
+    await page.mouse.wheel(0, WHEEL_STEP)
     await page.waitForTimeout(16)
   }, Promise.resolve())
 }
@@ -50,7 +58,8 @@ test.describe('a long table', () => {
   test('ten thousand fills draw only the rows in view and scroll to the last at about sixty frames a second', async ({
     page,
   }) => {
-    test.setTimeout(120_000)
+    // Two passes through ten thousand rows at a step a frame (see WHEEL_STEP).
+    test.setTimeout(300_000)
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
     await serveWorkspaceShell(page)

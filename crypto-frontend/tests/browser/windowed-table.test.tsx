@@ -141,3 +141,48 @@ describe('a long table in a real browser', () => {
     expect(Math.abs((rows.at(-1)?.bottom ?? 0) - ((table?.bottom ?? 0) + window.scrollY))).toBeLessThanOrEqual(1)
   })
 })
+
+/** The header cells' widths, in whole pixels. */
+const widthsOf = (): number[] =>
+  [...document.querySelectorAll<HTMLTableCellElement>('thead th')].map((cell) =>
+    Math.round(cell.getBoundingClientRect().width),
+  )
+
+describe('a long table’s columns', () => {
+  it('keeps the widths its first rows gave its columns, as fixed widths, while it scrolls', async () => {
+    const short = ROWS.slice(0, 100)
+    // The same columns laid out by their content, as a table of a hundred rows is.
+    const { unmount } = render(<Table caption="短表" columns={COLUMNS} rows={short} rowKey={(row) => row.id} />)
+    await frames(2)
+    const natural = widthsOf()
+    unmount()
+
+    render(<Table caption="长表" columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} />)
+    await frames(3)
+    const table = document.querySelector('table')
+    expect(table === null ? undefined : getComputedStyle(table).tableLayout).toBe('fixed')
+    expect(widthsOf()).toEqual(natural)
+    await scrollThrough([20_000, 45_000], 3)
+    expect(widthsOf()).toEqual(natural)
+  })
+
+  it('measures them again when its place changes width', async () => {
+    const { rerender } = render(
+      <div style={{ width: '900px' }}>
+        <Table caption="长表" columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} />
+      </div>,
+    )
+    await frames(3)
+    const wide = widthsOf()
+    rerender(
+      <div style={{ width: '500px' }}>
+        <Table caption="长表" columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} />
+      </div>,
+    )
+    await frames(4)
+    const narrow = widthsOf()
+    expect(narrow.reduce((sum, width) => sum + width, 0)).toBeLessThanOrEqual(500)
+    expect(narrow).not.toEqual(wide)
+    expect(getComputedStyle(document.querySelector('table') ?? document.body).tableLayout).toBe('fixed')
+  })
+})

@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react'
+import { useCallback, type ReactNode } from 'react'
 
+import { useFrozenColumns } from './use-frozen-columns'
 import { useScrollsSideways } from './use-scrolls-sideways'
 import { useWindowRows } from './use-window-rows'
 
@@ -121,21 +122,42 @@ export function Table<Row>({ caption, columns, rows, rowKey, selectedKey, empty 
   // A table wider than its place scrolls sideways; the keyboard can then reach it to scroll it, and it
   // is named as the region it is.
   const [scroller, sideways] = useScrollsSideways()
+  // A long table holds its column widths once measured (see useFrozenColumns).
+  const [header, place, widths] = useFrozenColumns(windowed, columns.map((column) => column.key).join('|'))
+  const box = useCallback(
+    (element: HTMLElement | null) => {
+      scroller(element)
+      place(element)
+    },
+    [scroller, place],
+  )
   return (
     <div
-      ref={scroller}
-      className="min-w-0 overflow-x-auto"
+      ref={box}
+      // A long table's rows change on every frame of a scroll: the page around it is not laid out again.
+      className={`min-w-0 overflow-x-auto ${windowed ? '[contain:content]' : ''}`}
       {...(sideways ? { tabIndex: 0, role: 'region', 'aria-label': caption } : {})}
     >
       <table
         // Drawn rows come and go and change the spacers' heights: the browser must not move the page to
         // keep one of them in place, or that move changes which rows to draw, and so on without end.
-        className={`w-full border-collapse text-sm ${windowed ? '[overflow-anchor:none]' : ''}`}
+        // With its widths held, a cell wider than its column ends in an ellipsis instead of pushing it.
+        className={`border-collapse text-sm ${windowed ? '[overflow-anchor:none]' : ''} ${widths === undefined ? 'w-full' : 'min-w-full table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis'}`}
+        style={{
+          width: widths === undefined ? undefined : `${String(widths.reduce((sum, width) => sum + width, 0))}px`,
+        }}
         aria-rowcount={windowed ? rows.length + 1 : undefined}
       >
         <caption className="sr-only">{caption}</caption>
+        {widths !== undefined && (
+          <colgroup>
+            {columns.map((column, index) => (
+              <col key={column.key} style={{ width: `${String(widths[index] ?? 0)}px` }} />
+            ))}
+          </colgroup>
+        )}
         <thead>
-          <tr aria-rowindex={windowed ? 1 : undefined}>
+          <tr ref={header} aria-rowindex={windowed ? 1 : undefined}>
             {columns.map((column) => (
               <th
                 key={column.key}
