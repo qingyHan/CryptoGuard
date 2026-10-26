@@ -37,10 +37,10 @@ describe('palette audit', () => {
     expect(failures(palette)).toContain('light badge critical')
   })
 
-  // #746010 reads as text on the panels themselves, but not on its own tint laid over the page or a hovered row.
+  // #7E6010 reads as text on the panels themselves, but not on its own tint laid over the page or a hovered row.
   it('fails a badge that is readable over the panel but not over the page or a hovered row', () => {
     const palette = variant((p) => {
-      p.themes.light.fg.downCvd = '#746010'
+      p.themes.light.fg.downCvd = '#7E6010'
     })
     expect(failures(palette)).toEqual(['light badge downCvd'])
   })

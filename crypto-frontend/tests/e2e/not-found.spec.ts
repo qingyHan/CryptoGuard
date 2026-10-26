@@ -6,7 +6,7 @@ import { test } from './fixtures'
 const THEMES = {
   // text-1 and ink-2 of each theme (design/palette.json).
   dark: { text: 'rgb(236, 231, 220)', code: 'rgb(41, 41, 39)' },
-  light: { text: 'rgb(36, 33, 28)', code: 'rgb(237, 233, 224)' },
+  light: { text: 'rgb(36, 33, 28)', code: 'rgb(241, 238, 231)' },
 } as const
 
 test.describe('unknown address', () => {
@@ -26,7 +26,7 @@ test.describe('unknown address', () => {
     await expect(heading).toBeVisible()
     const family = (locator: typeof heading): Promise<string> =>
       locator.evaluate((element) => getComputedStyle(element).fontFamily)
-    expect(await family(page.locator('body'))).toMatch(/^"Times New Roman", Times, 楷体_GB2312/)
+    expect(await family(page.locator('body'))).toMatch(/^"Times New Roman", Times, KaiTi/)
     expect(await family(heading)).toMatch(/^"Times New Roman", Times, 华文新魏/)
     // The faces are the reader's own: nothing is downloaded for them.
     const files = await page.evaluate(() =>

@@ -61,7 +61,9 @@ export function VerdictBand({ verdict }: { verdict: Verdict }): React.JSX.Elemen
               <span aria-hidden="true" className={`w-1 shrink-0 rounded-full ${TONE_CLASS[criterion.tone].fill}`} />
               <span className="flex min-w-0 flex-col">
                 <span className="text-xs text-text-3">{criterion.label}</span>
-                <span className={`text-md font-semibold ${TONE_CLASS[criterion.tone].text} group-hover:underline`}>
+                <span
+                  className={`text-md font-semibold text-balance ${TONE_CLASS[criterion.tone].text} group-hover:underline`}
+                >
                   {criterion.state}
                 </span>
                 <span className="text-xs text-text-2 tabular">{criterion.figure}</span>

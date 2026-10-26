@@ -91,11 +91,12 @@
 }
 
 @theme {
-  /* Latin and numerals: Times New Roman. Chinese body text: 楷体_GB2312; titles and bold text: 华文新魏.
-     These are the reader's own fonts (licensed, not ours to serve); without them the stack falls back to
-     the other Kai faces systems ship (华文楷体 on macOS, 楷体 on Windows) and then a serif. */
-  --font-sans: 'Times New Roman', Times, '楷体_GB2312', 'KaiTi_GB2312', 'STKaiti', '华文楷体', 'KaiTi', '楷体', serif;
-  --font-display: 'Times New Roman', Times, '华文新魏', 'STXinwei', 'STKaiti', '华文楷体', 'KaiTi', '楷体', serif;
+  /* Latin and numerals: Times New Roman. Chinese body text: 楷体 (KaiTi), whose glyphs stay full and even at
+     interface sizes; titles and large bold text: 华文新魏. These are the reader's own fonts (licensed, not
+     ours to serve); without them the stack falls back to 华文楷体 (macOS) and then a serif. 楷体_GB2312 was
+     tried first and dropped: on screen its strokes thin out and its made-up bold smears. */
+  --font-sans: 'Times New Roman', Times, 'KaiTi', '楷体', 'STKaiti', '华文楷体', serif;
+  --font-display: 'Times New Roman', Times, '华文新魏', 'STXinwei', 'KaiTi', '楷体', 'STKaiti', '华文楷体', serif;
   --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
 
   --text-2xs: 12px;

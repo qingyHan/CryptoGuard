@@ -83,10 +83,10 @@
   color-scheme: light;
 
   /* surfaces */
-  --cg-ink-0: #f4f1ea;
-  --cg-ink-1: #fbf9f5;
-  --cg-ink-2: #ede9e0;
-  --cg-rule: #e1dcd1;
+  --cg-ink-0: #f8f6f1;
+  --cg-ink-1: #fefdfb;
+  --cg-ink-2: #f1eee7;
+  --cg-rule: #e6e2d9;
   --cg-rule-strong: #8a8377;
 
   /* text */

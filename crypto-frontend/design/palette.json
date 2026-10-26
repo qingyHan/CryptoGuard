@@ -64,10 +64,10 @@
     },
     "light": {
       "surface": {
-        "ink0": "#F4F1EA",
-        "ink1": "#FBF9F5",
-        "ink2": "#EDE9E0",
-        "rule": "#E1DCD1"
+        "ink0": "#F8F6F1",
+        "ink1": "#FEFDFB",
+        "ink2": "#F1EEE7",
+        "rule": "#E6E2D9"
       },
       "text": {
         "text1": "#24211C",

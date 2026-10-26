@@ -58,7 +58,7 @@ function QuoteSummary({ label, quote }: { label: string; quote: FusedQuote }): R
       <span className="text-2xs tracking-wide text-text-3">{label}</span>
       <span className="text-sm font-semibold text-text-1 tabular">{formatNumber(quote.price)}</span>
       {/* How the sources stand joins the price where the bar has room for it. */}
-      <span className="hidden w-[84px] 2xl:block">
+      <span className="hidden w-[84px] min-[1700px]:block">
         <ToleranceBand
           compact
           width={168}
@@ -70,7 +70,7 @@ function QuoteSummary({ label, quote }: { label: string; quote: FusedQuote }): R
           }))}
         />
       </span>
-      <span className="hidden text-xs text-text-3 2xl:inline">{sourcesText}</span>
+      <span className="hidden text-xs text-text-3 min-[1700px]:inline">{sourcesText}</span>
     </>
   )
 }
@@ -167,7 +167,8 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
     >
       <section aria-label="脉搏条" className="relative flex h-10 min-w-0 items-stretch overflow-x-auto">
         {/* What fits beside the sidebar and the tools: a phone keeps the summary and the unread count (the
-            link's state is read out and counted in the summary); BTC joins from sm, ETH from 1700px. */}
+            link's state is read out and counted in the summary); BTC joins from sm and ETH from xl, each as
+            its price; how their sources stand joins from 1700px. */}
         <Segment>
           <span aria-hidden="true" className={`size-2 shrink-0 rounded-full max-sm:hidden ${LINK_DOT[status]}`} />
           <span className="text-2xs tracking-wide text-text-3 max-sm:sr-only">链路</span>
@@ -195,7 +196,7 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
           </button>
         </Segment>
         {WATCHED.map(({ symbol, label }, index) => (
-          <Segment key={symbol} className={index > 0 ? 'hidden min-[1700px]:flex' : 'hidden sm:flex'}>
+          <Segment key={symbol} className={index > 0 ? 'hidden xl:flex' : 'hidden sm:flex'}>
             <WatchedQuote platform={platform} symbol={symbol} label={label} live={live} />
           </Segment>
         ))}

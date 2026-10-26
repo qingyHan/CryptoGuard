@@ -46,7 +46,7 @@ function CoinReading({
       ) : (
         <>
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <p className="text-readout leading-none font-bold tracking-tight text-text-1 tabular">
+            <p className="text-readout leading-none font-normal tracking-tight text-text-1 tabular">
               {formatNumber(quote.price, digitsFor(quote.price))}
             </p>
             {change24h === undefined ? (

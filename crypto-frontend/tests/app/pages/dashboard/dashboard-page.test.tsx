@@ -393,6 +393,21 @@ describe('dashboard · reading and refreshing', () => {
     expect(screen.queryByText(/耗时/)).not.toBeInTheDocument()
   })
 
+  it('keeps each station to a line, folding the jobs that did not run and the longer wording away', async () => {
+    serveDashboard({ overview: 'monitor/overview.flink-short' })
+    await renderDashboard()
+    const pipeline = region('数据管道')
+    const flink = await within(pipeline).findByText(/项未运行$/)
+    // Folded: the names are there for the asking, not on the station's line.
+    const more = flink.closest('details')
+    expect(more).not.toHaveAttribute('open')
+    await userEvent.click(flink)
+    expect(more).toHaveAttribute('open')
+    expect(within(more ?? pipeline).getByText(/^未运行：/)).toBeVisible()
+    // The time of the last message is short on the line and whole in its title.
+    expect(within(pipeline).getByTitle(/^最近消息/)).toBeInTheDocument()
+  })
+
   it('says a pipeline stage it cannot read is unknown, not failed [B-D7-13→M39]', async () => {
     serveDashboard({ overview: () => HttpResponse.json({ timestamp: 1, status: 'STARTING' }) })
     await renderDashboard()

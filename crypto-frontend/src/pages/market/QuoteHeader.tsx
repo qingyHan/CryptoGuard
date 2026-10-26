@@ -70,7 +70,7 @@ export function QuoteHeader({ symbol, quote, quoteFailed, ticker, comparison }: 
         <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
           <div className="flex flex-col gap-1">
             <p className="text-xs text-text-3">{ORIGIN_TEXT[detail?.origin ?? 'unknown']}</p>
-            <p className="text-readout leading-none font-bold tracking-tight text-text-1 tabular">
+            <p className="text-readout leading-none font-normal tracking-tight text-text-1 tabular">
               {formatNumber(quote.price, digitsFor(quote.price))}
             </p>
           </div>

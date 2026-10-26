@@ -56,7 +56,7 @@ export function AlertsSection({
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex items-baseline gap-2">
-            <p className="text-readout leading-none font-bold text-text-1 tabular">{formatNumber(backlog.open, 0)}</p>
+            <p className="text-readout leading-none font-normal text-text-1 tabular">{formatNumber(backlog.open, 0)}</p>
             <p className="text-sm text-text-2">条预警待处理</p>
           </div>
           <SeverityBar backlog={backlog} />
