@@ -208,9 +208,22 @@ describe('Sidebar', () => {
     expect(screen.getByRole('button', { name: '展开侧栏' })).toHaveFocus()
   })
 
-  it('starts folded when asked, as an icon rail with the product mark only', async () => {
+  it('starts folded when asked, as an icon rail whose product mark unfolds it', async () => {
     await renderAt('/dashboard', true)
-    expect(screen.getByRole('button', { name: '展开侧栏' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'CryptoGuard' })).toBeInTheDocument()
+    const mark = screen.getByRole('button', { name: '展开侧栏' })
+    expect(mark.querySelector('svg')).not.toBeNull()
+    await userEvent.click(mark)
+    expect(state()).toBe('展开 240')
+  })
+
+  it('folds and unfolds from the product mark alone: the foot holds the settings and nothing else', async () => {
+    await renderAt('/dashboard')
+    const aside = screen.getByRole('complementary', { name: '侧栏' })
+    expect(within(aside).getAllByRole('button', { name: /侧栏$/ })).toHaveLength(1)
+    // The control is the mark alone, named for what it does; the product's name is the text beside it.
+    expect(within(aside).getByRole('button', { name: '收起侧栏' }).querySelector('svg')).not.toBeNull()
+    expect(within(aside).getByText('Guard').parentElement).toHaveTextContent('CryptoGuard')
+    await userEvent.click(within(aside).getByRole('button', { name: '收起侧栏' }))
+    expect(state()).toBe('折叠 240')
   })
 })

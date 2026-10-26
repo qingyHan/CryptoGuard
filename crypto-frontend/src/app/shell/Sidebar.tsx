@@ -1,9 +1,8 @@
-import { SidebarSimpleIcon } from '@phosphor-icons/react/dist/csr/SidebarSimple'
 import { Link, useLocation } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 
 import { clampSidebarWidth, SIDEBAR_WIDTH } from '@/shared/lib/storage'
-import { BrandMark, Kbd, ModifierKbd, ResizeHandle } from '@/shared/ui'
+import { BrandMark, ResizeHandle } from '@/shared/ui'
 
 import type { Navigation, NavigationEntry } from './navigation'
 
@@ -162,11 +161,10 @@ export function Sidebar({ navigation, folded, onFold, width, onWidth }: SidebarP
     setHint(undefined)
     onFold(next)
   }
-  // On the rail the toggle is an icon too, named beside it like the pages.
+  // The mark is a control without words: what it does is named beside it, open or folded.
   const hintToggle = (element: HTMLElement): void => {
-    if (!folded) return
     const box = element.getBoundingClientRect()
-    setHint({ label: '展开侧栏', y: box.top + box.height / 2, x: box.right })
+    setHint({ label: folded ? '展开侧栏' : '收起侧栏', y: box.top + box.height / 2, x: box.right })
   }
 
   // Folding removes the width handle. If it had the keyboard focus (Ctrl/⌘ B pressed on it, or a drag
@@ -185,32 +183,14 @@ export function Sidebar({ navigation, folded, onFold, width, onWidth }: SidebarP
       style={{ width: `${String(shown)}px` }}
       className={`sticky top-0 z-30 hidden h-dvh shrink-0 flex-col border-r border-rule bg-ink-1 lg:flex ${dragging ? '' : 'transition-[width] duration-200 ease-out motion-reduce:transition-none'}`}
     >
-      <div className={`flex h-14 shrink-0 items-center ${rail ? 'justify-center' : 'px-5'}`}>
-        <Link to="/" className="flex min-w-0 items-center gap-2.5 rounded-control">
-          <BrandMark size="sm" />
-          <span className={rail ? 'sr-only' : 'truncate text-md font-bold tracking-tight text-text-1'}>
-            Crypto<span className="text-brand">Guard</span>
-          </span>
-        </Link>
-      </div>
-      {/* A hint is placed once, beside its icon: scrolling the icons away takes it down. */}
-      <nav
-        aria-label="主导航"
-        onScroll={() => {
-          setHint(undefined)
-        }}
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-      >
-        <SidebarNav navigation={navigation} folded={rail} onHint={setHint} />
-      </nav>
-      <div className="flex shrink-0 flex-col gap-0.5 border-t border-rule px-3 py-3">
-        {navigation.footer.map((entry) => (
-          <PageLink key={entry.to} entry={entry} folded={rail} onHint={setHint} />
-        ))}
+      {/* The product mark folds and unfolds the sidebar: one control, where the eye starts. The name
+          beside it is text, so the control's name is what it does. */}
+      <div className={`flex h-14 shrink-0 items-center gap-2 ${rail ? 'justify-center' : 'px-3'}`}>
         <button
           ref={toggle}
           type="button"
           aria-expanded={!folded}
+          aria-label={folded ? '展开侧栏' : '收起侧栏'}
           aria-keyshortcuts="Control+B Meta+B"
           onClick={() => {
             fold(!folded)
@@ -227,21 +207,30 @@ export function Sidebar({ navigation, folded, onFold, width, onWidth }: SidebarP
           onBlur={() => {
             setHint(undefined)
           }}
-          className={`flex h-10 items-center rounded-control text-sm text-text-2 transition-colors duration-150 ease-out hover:bg-ink-2 hover:text-text-1 ${rail ? 'justify-center' : 'gap-3 px-3'}`}
+          className="grid size-10 shrink-0 place-items-center rounded-control transition-colors duration-150 ease-out hover:bg-ink-2"
         >
-          <SidebarSimpleIcon
-            size={20}
-            aria-hidden="true"
-            className={`shrink-0 transition-transform duration-200 motion-reduce:transition-none ${folded ? 'rotate-180' : ''}`}
-          />
-          <span className={rail ? 'sr-only' : ''}>{folded ? '展开侧栏' : '收起侧栏'}</span>
-          {!rail && (
-            <span aria-hidden="true" className="ml-auto flex items-center gap-0.5">
-              <ModifierKbd />
-              <Kbd>B</Kbd>
-            </span>
-          )}
+          <BrandMark size="sm" />
         </button>
+        {!rail && (
+          <span className="truncate text-md font-bold tracking-tight text-text-1">
+            Crypto<span className="text-brand">Guard</span>
+          </span>
+        )}
+      </div>
+      {/* A hint is placed once, beside its icon: scrolling the icons away takes it down. */}
+      <nav
+        aria-label="主导航"
+        onScroll={() => {
+          setHint(undefined)
+        }}
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+      >
+        <SidebarNav navigation={navigation} folded={rail} onHint={setHint} />
+      </nav>
+      <div className="flex shrink-0 flex-col gap-0.5 border-t border-rule px-3 py-3">
+        {navigation.footer.map((entry) => (
+          <PageLink key={entry.to} entry={entry} folded={rail} onHint={setHint} />
+        ))}
       </div>
       {!folded && (
         <ResizeHandle
@@ -277,7 +266,7 @@ export function Sidebar({ navigation, folded, onFold, width, onWidth }: SidebarP
           className="absolute inset-y-0 -right-1"
         />
       )}
-      {folded && hint !== undefined && (
+      {hint !== undefined && (
         <span
           aria-hidden="true"
           style={{ top: `${String(hint.y)}px`, left: `${String(hint.x + 8)}px` }}

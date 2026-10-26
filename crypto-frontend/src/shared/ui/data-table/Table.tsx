@@ -12,7 +12,32 @@ interface Column<Row> {
   render: (row: Row) => ReactNode
   /** The column the rows are ordered by, and which way; set on a sortable column only. */
   sort?: 'ascending' | 'descending' | 'none' | undefined
+  /**
+   * The one column that takes the width the others leave, its text cut with an ellipsis: a long message
+   * no longer pushes the table wider than its place.
+   */
+  fill?: boolean
+  /**
+   * Below this width of the table's place (a container width, whatever the screen or the sidebar), the
+   * column is left out: a detail that can wait for the row's own view. 3xl 768, 4xl 896, 5xl 1024, 6xl 1152px.
+   */
+  hideBelow?: '3xl' | '4xl' | '5xl' | '6xl' | undefined
 }
+
+/** Written out whole, so the stylesheet generator finds every class. */
+const HIDDEN_BELOW = {
+  '3xl': 'hidden @3xl:table-cell',
+  '4xl': 'hidden @4xl:table-cell',
+  '5xl': 'hidden @5xl:table-cell',
+  '6xl': 'hidden @6xl:table-cell',
+} as const
+
+/** The classes a column's header and cells share: where it is left out, and whether it fills. */
+const columnClass = (column: Column<never>): string =>
+  [
+    column.hideBelow === undefined ? '' : HIDDEN_BELOW[column.hideBelow],
+    column.fill === true ? 'w-full max-w-0 overflow-hidden text-ellipsis' : '',
+  ].join(' ')
 
 export interface TableProps<Row> {
   /** Names the Table for assistive technology. */
@@ -52,7 +77,7 @@ function Cells<Row>({ columns, row }: { columns: readonly Column<Row>[]; row: Ro
       {columns.map((column) => (
         <td
           key={column.key}
-          className={`h-9 px-3.5 whitespace-nowrap compact:h-7 ${column.align === 'end' ? 'text-right tabular' : ''}`}
+          className={`h-9 px-3.5 whitespace-nowrap compact:h-7 ${column.align === 'end' ? 'text-right tabular' : ''} ${columnClass(column)}`}
         >
           {column.render(row)}
         </td>
@@ -135,7 +160,8 @@ export function Table<Row>({ caption, columns, rows, rowKey, selectedKey, empty 
     <div
       ref={box}
       // A long table's rows change on every frame of a scroll: the page around it is not laid out again.
-      className={`min-w-0 overflow-x-auto ${windowed ? '[contain:content]' : ''}`}
+      // A container, so columns can leave by the width the table actually has.
+      className={`@container min-w-0 overflow-x-auto ${windowed ? '[contain:content]' : ''}`}
       {...(sideways ? { tabIndex: 0, role: 'region', 'aria-label': caption } : {})}
     >
       <table
@@ -163,7 +189,7 @@ export function Table<Row>({ caption, columns, rows, rowKey, selectedKey, empty 
                 key={column.key}
                 scope="col"
                 aria-sort={column.sort}
-                className={`sticky top-0 border-b border-rule bg-ink-1 px-3.5 py-2 text-xs font-medium whitespace-nowrap text-text-3 ${column.align === 'end' ? 'text-right' : 'text-left'}`}
+                className={`sticky top-0 border-b border-rule bg-ink-1 px-3.5 py-2 text-xs font-medium whitespace-nowrap text-text-3 ${column.align === 'end' ? 'text-right' : 'text-left'} ${columnClass(column)}`}
               >
                 {column.header}
               </th>

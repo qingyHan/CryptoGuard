@@ -3,7 +3,7 @@ import { ArrowRightIcon } from '@phosphor-icons/react/dist/csr/ArrowRight'
 import { ArrowUpRightIcon } from '@phosphor-icons/react/dist/csr/ArrowUpRight'
 
 import { CONFLUENCE_TEXT, DIRECTION_TEXT, riskFlagText, type Confluence, type Direction } from '@/domains/analysis'
-import { Tag } from '@/shared/ui'
+import { Caveat, Tag } from '@/shared/ui'
 
 import { numberText, timeText, UNKNOWN } from './format'
 import { StaleNote } from './StaleNote'
@@ -53,7 +53,7 @@ export function ConfluenceView({ confluence }: { confluence: Confluence }): Reac
       </div>
       <StaleNote at={confluence.latestAt} what="特征快照" />
       {status === 'INSUFFICIENT_DATA' && (
-        <p className="text-xs text-warning-fg">可用周期不足两个，方向与置信度只来自已有周期，不能作为共振结论。</p>
+        <Caveat>可用周期不足两个，方向与置信度只来自已有周期，不能作为共振结论。</Caveat>
       )}
       <ul className="grid gap-2 sm:grid-cols-2">
         {confluence.timeframes.map((reading) => (

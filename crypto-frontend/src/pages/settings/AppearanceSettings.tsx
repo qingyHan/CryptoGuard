@@ -33,8 +33,13 @@ export function AppearanceSettings(): React.JSX.Element {
       description: `当前为${theme === 'dark' ? '深色' : '浅色'}`,
       icon: <CircleHalfIcon size={28} weight="duotone" />,
     },
-    { value: 'light', label: '浅色', description: '白昼台面', icon: <SunIcon size={28} weight="duotone" /> },
-    { value: 'dark', label: '深色', description: '夜间仪表', icon: <MoonStarsIcon size={28} weight="duotone" /> },
+    { value: 'light', label: '浅色', description: '宣纸底，墨色字', icon: <SunIcon size={28} weight="duotone" /> },
+    {
+      value: 'dark',
+      label: '深色',
+      description: '暖调墨黑，宜于夜间',
+      icon: <MoonStarsIcon size={28} weight="duotone" />,
+    },
   ] satisfies readonly { value: ThemePreference; label: string; description: string; icon: React.JSX.Element }[]
 
   return (

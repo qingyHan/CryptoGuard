@@ -216,13 +216,13 @@ describe('chart model', () => {
     const series = recorded.charts[0]?.series[0]
     expect(series?.kind).toBe('volume')
     expect(series?.data).toEqual([
-      { time: minute(0) / 1000, value: 12, color: '#11aa4480' },
-      { time: minute(1) / 1000, value: 7, color: '#dd334480' },
+      { time: minute(0) / 1000, value: 12, color: '#11aa443d' },
+      { time: minute(1) / 1000, value: 7, color: '#dd33443d' },
     ])
 
     style.setProperty('--cg-up', '#2266ff')
     model.applyTheme()
-    expect(series?.data[0]).toEqual({ time: minute(0) / 1000, value: 12, color: '#2266ff80' })
+    expect(series?.data[0]).toEqual({ time: minute(0) / 1000, value: 12, color: '#2266ff3d' })
     style.removeProperty('--cg-up')
     style.removeProperty('--cg-down')
   })

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
+  Caveat,
   Delta,
   EmptyState,
   ErrorState,
@@ -67,11 +68,26 @@ describe('readings', () => {
           实时订阅
         </Tag>
         <Tag>中性</Tag>
+        <Tag tone="critical">严重</Tag>
       </>,
     )
-    expect(screen.getByText('实时订阅')).toHaveClass('bg-consensus', 'text-on-consensus')
+    // Meanings are soft tints with their text tone; only critical is a solid fill.
+    expect(screen.getByText('实时订阅')).toHaveClass('bg-tint-consensus', 'text-consensus-fg')
+    expect(screen.getByText('严重')).toHaveClass('bg-critical', 'text-on-critical')
     expect(container.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1)
     expect(screen.getByText('中性')).toHaveClass('text-text-2')
+  })
+
+  it('Caveat keeps its words in the body tone and the colour on a small mark, and is live when asked', () => {
+    const { container } = render(
+      <>
+        <Caveat>读数已过时</Caveat>
+        <Caveat live>保存后生效</Caveat>
+      </>,
+    )
+    expect(screen.getByText('读数已过时').closest('p')).toHaveClass('text-text-2')
+    expect(container.querySelectorAll('svg.text-warning-fg[aria-hidden="true"]')).toHaveLength(2)
+    expect(screen.getByRole('status')).toHaveTextContent('保存后生效')
   })
 
   it('SeverityMark names each level in words', () => {

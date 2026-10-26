@@ -4,8 +4,9 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 
 const THEMES = {
-  dark: { text: 'rgb(248, 249, 251)', code: 'rgb(37, 41, 50)' },
-  light: { text: 'rgb(10, 17, 32)', code: 'rgb(238, 241, 246)' },
+  // text-1 and ink-2 of each theme (design/palette.json).
+  dark: { text: 'rgb(236, 231, 220)', code: 'rgb(41, 41, 39)' },
+  light: { text: 'rgb(36, 33, 28)', code: 'rgb(237, 233, 224)' },
 } as const
 
 test.describe('unknown address', () => {
@@ -17,21 +18,27 @@ test.describe('unknown address', () => {
     await expect(page).toHaveTitle('页面不存在 · CryptoGuard')
   })
 
-  test('renders the brand typeface rather than a fallback', async ({ page }) => {
+  test('sets Times New Roman with Kai for text and with Xinwei for titles, and serves no font files', async ({
+    page,
+  }) => {
     await page.goto('/no-such-page')
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    // document.fonts.check() is true for unknown families too, so inspect the loaded faces instead.
-    const loadedFamilies = await page.evaluate(async () => {
-      await document.fonts.ready
-      return [...document.fonts].filter((face) => face.status === 'loaded').map((face) => face.family)
-    })
-    expect(loadedFamilies).toContain('Geist Variable')
+    const heading = page.getByRole('heading', { level: 1 })
+    await expect(heading).toBeVisible()
+    const family = (locator: typeof heading): Promise<string> =>
+      locator.evaluate((element) => getComputedStyle(element).fontFamily)
+    expect(await family(page.locator('body'))).toMatch(/^"Times New Roman", Times, 楷体_GB2312/)
+    expect(await family(heading)).toMatch(/^"Times New Roman", Times, 华文新魏/)
+    // The faces are the reader's own: nothing is downloaded for them.
+    const files = await page.evaluate(() =>
+      performance.getEntriesByType('resource').filter((entry) => /\.(woff2?|ttf|otf)$/.test(entry.name)),
+    )
+    expect(files).toEqual([])
   })
 
   test('keeps the root font size at the browser default so the 4px spacing grid holds', async ({ page }) => {
     await page.goto('/no-such-page')
     await expect(page.locator('html')).toHaveCSS('font-size', '16px')
-    await expect(page.locator('body')).toHaveCSS('font-size', '14px')
+    await expect(page.locator('body')).toHaveCSS('font-size', '15px')
     // px-6 / gap-6 are six 4px steps; with a 14px root they would come out at 21px.
     await expect(page.getByRole('main')).toHaveCSS('padding-left', '24px')
     await expect(page.getByRole('main')).toHaveCSS('row-gap', '24px')

@@ -27,7 +27,7 @@ export interface AlertTableProps {
 }
 
 /** From this width the alerts are a table; narrower screens list them as cards. */
-const WIDE_TABLE = '(min-width: 768px)'
+const WIDE_TABLE = '(min-width: 1024px)'
 
 const CHANGE_TONE = { up: 'text-up-fg', down: 'text-down-fg', flat: 'text-text-2' } as const
 
@@ -38,7 +38,7 @@ function Subject({ record, onOpen }: { record: AlertRecord; onOpen: () => void }
       type="button"
       onClick={onOpen}
       title={record.message}
-      className={`max-w-[28rem] truncate text-left hover:underline ${record.unread ? 'font-semibold text-text-1' : 'text-text-2'}`}
+      className={`max-w-full truncate text-left hover:underline ${record.unread ? 'font-semibold text-text-1' : 'text-text-2'}`}
     >
       {record.unread && <span className="sr-only">未读：</span>}
       {record.message === '' ? '（无说明）' : record.message}
@@ -62,19 +62,19 @@ function RowControls({
   return (
     <div className="flex items-center justify-end gap-1">
       {record.lifecycle === 'open' && (
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => actions.acknowledge(record)}>
+        <Button size="sm" variant="action" disabled={busy} onClick={() => actions.acknowledge(record)}>
           确认
         </Button>
       )}
       {record.lifecycle !== 'resolved' && (
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => actions.resolve(record)}>
+        <Button size="sm" variant="action" disabled={busy} onClick={() => actions.resolve(record)}>
           解除
         </Button>
       )}
-      <Button size="sm" variant="ghost" onClick={() => actions.trace(record)}>
+      <Button size="sm" variant="action" onClick={() => actions.trace(record)}>
         追因
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => actions.open(record)}>
+      <Button size="sm" variant="action" onClick={() => actions.open(record)}>
         详情
       </Button>
     </div>
@@ -142,13 +142,14 @@ export function AlertTable({
               </span>
             </div>
             <Subject record={record} onOpen={() => actions.open(record)} />
-            <div className="flex items-center gap-3 text-xs text-text-3">
+            {/* The facts on one line and the actions on their own, so neither is squeezed on a phone. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs whitespace-nowrap text-text-3">
               <span>{LIFECYCLE_TEXT[record.lifecycle]}</span>
               {record.dedupCount > 1 && <span>聚合 ×{record.dedupCount}</span>}
               <span className="tabular">{priceText(record.price)}</span>
-              <span className="ml-auto">
-                <RowControls record={record} actions={actions} busy={busy} />
-              </span>
+            </div>
+            <div className="-mx-1">
+              <RowControls record={record} actions={actions} busy={busy} />
             </div>
           </li>
         ))}
@@ -200,23 +201,26 @@ export function AlertTable({
           header: '交易对',
           render: (record) => record.symbol ?? <span className="text-text-3">—</span>,
         },
-        { key: 'type', header: '类型', render: (record) => alertTypeText(record.type) },
+        { key: 'type', header: '类型', hideBelow: '5xl', render: (record) => alertTypeText(record.type) },
         {
           key: 'message',
           header: '信息',
+          fill: true,
           render: (record) => <Subject record={record} onOpen={() => actions.open(record)} />,
         },
         { key: 'lifecycle', header: '状态', render: (record) => LIFECYCLE_TEXT[record.lifecycle] },
         {
           key: 'dedup',
           header: '聚合',
+          hideBelow: '6xl',
           align: 'end',
           render: (record) => (record.dedupCount > 1 ? `×${String(record.dedupCount)}` : '—'),
         },
-        { key: 'price', header: '价格', align: 'end', render: (record) => priceText(record.price) },
+        { key: 'price', header: '价格', align: 'end', hideBelow: '4xl', render: (record) => priceText(record.price) },
         {
           key: 'change',
           header: '涨跌',
+          hideBelow: '6xl',
           align: 'end',
           render: (record) => (
             <span

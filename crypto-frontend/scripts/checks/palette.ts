@@ -213,6 +213,11 @@ const DERIVED_TOKENS: ReadonlyMap<string, 'selection' | 'fill' | 'elevation'> = 
   ['--cg-selection', 'selection'],
   ['--cg-scrim', 'fill'],
   ['--cg-shadow-colour', 'elevation'],
+  // Soft tints for tinted badges: the semantic colour at the audited badge strength (badgeAlpha), on
+  // which only the colour's -fg tone is written — the pair check:palette audits as `badge`.
+  ...(['brand', 'consensus', 'warning', 'high', 'critical', 'quarantine', 'info', 'up', 'down'] as const).map(
+    (tone) => [`--cg-tint-${tone}`, 'fill'] as const,
+  ),
 ])
 
 export interface TokenProblem {
@@ -223,11 +228,11 @@ export interface TokenProblem {
 
 /**
  * The only shape a derived token may take: an audited token mixed with transparency or with another
- * audited token. A whitelist rather than a blacklist, so no colour literal, named colour or var()
+ * audited token, by a fixed share or by the audited badge strength. A whitelist rather than a blacklist, so no colour literal, named colour or var()
  * fallback (`var(--cg-x, crimson)`) can slip in.
  */
 const DERIVED =
-  /^color-mix\(in (?:srgb|oklab), var\((--cg-[a-z0-9-]+)\) \d{1,3}%, (?:transparent|var\((--cg-[a-z0-9-]+)\))\)$/
+  /^color-mix\(in (?:srgb|oklab), var\((--cg-[a-z0-9-]+)\) (?:\d{1,3}%|var\(--cg-badge-alpha\)), (?:transparent|var\((--cg-[a-z0-9-]+)\))\)$/
 
 /**
  * tokens.css may declare only --cg-* tokens (and color-scheme) inside the expected selectors.
@@ -273,7 +278,7 @@ export function comparePalette(css: string, palette: Palette): TokenProblem[] {
         problems.push({
           ...declaration,
           problem:
-            'derived token must be color-mix(in srgb, var(--cg-<audited>) N%, transparent | var(--cg-<audited>))',
+            'derived token must be color-mix(in srgb, var(--cg-<audited>) N% | var(--cg-badge-alpha), transparent | var(--cg-<audited>))',
         })
       } else if (references.some((name) => !auditedTokens.has(name))) {
         problems.push({ ...declaration, problem: 'derived token mixes a token that is not audited' })

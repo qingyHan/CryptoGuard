@@ -23,7 +23,8 @@ export interface ParameterSpec {
   description: string
 }
 
-type TypeTone = 'critical' | 'warning' | 'ok' | 'info' | 'neutral'
+/** A type is not a severity: the ones the engine runs read alike, the old ones it does not run are muted. */
+type TypeTone = 'info' | 'neutral'
 
 export interface StrategyType {
   type: string
@@ -112,21 +113,21 @@ export const STRATEGY_TYPES: readonly StrategyType[] = [
   {
     type: 'PRICE_SPIKE',
     label: '价格暴涨',
-    tone: 'critical',
+    tone: 'info',
     ...current,
     parameters: [threshold('上涨阈值'), timeWindow],
   },
   {
     type: 'PRICE_DROP',
     label: '价格暴跌',
-    tone: 'warning',
+    tone: 'info',
     ...current,
     parameters: [threshold('下跌阈值'), timeWindow],
   },
   {
     type: 'VOLUME_ANOMALY',
     label: '交易量异常',
-    tone: 'ok',
+    tone: 'info',
     ...current,
     parameters: volume,
   },

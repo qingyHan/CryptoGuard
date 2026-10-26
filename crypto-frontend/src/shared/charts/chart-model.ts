@@ -293,7 +293,8 @@ export function createChartModel(container: HTMLElement, surface: string, initia
           ? bySecond(spec.points).map((point) => ({
               time: secondsOf(point.at),
               value: point.value,
-              color: translucent(point.rising ? palette.tones.up : palette.tones.down, '80'),
+              // Faint, so the volume stays a backdrop to the candles above it.
+              color: translucent(point.rising ? palette.tones.up : palette.tones.down, '3d'),
             }))
           : bySecond(spec.points).map((point) =>
               point.value === undefined

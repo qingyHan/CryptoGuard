@@ -96,7 +96,7 @@ export function TransitionDialog({ platform, transition, onClose, onDone }: Tran
               onChange={(event) => {
                 setReason(event.target.value)
               }}
-              className="w-full resize-none rounded-control border border-rule-strong bg-ink-0 px-3 py-2 text-sm font-normal text-text-1"
+              className="w-full field resize-none px-3 py-2 font-normal"
             />
           </label>
           {mutation.isError && <p className="text-sm text-critical-fg">{failureOf(mutation.error)}</p>}

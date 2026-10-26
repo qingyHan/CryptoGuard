@@ -54,7 +54,7 @@ function Row({
             {base}
             <span className="font-normal text-text-3"> / {quote}</span>
           </span>
-          <span className="text-xs text-text-3 tabular">
+          <span className="text-xs whitespace-nowrap text-text-3 tabular">
             {price === undefined
               ? listFailed
                 ? '价格暂不可用'

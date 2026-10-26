@@ -24,7 +24,18 @@ import {
 import { ApiError, failureText, refusalText } from '@/shared/lib/errors'
 import { useMediaQuery } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
-import { Button, ConfirmDialog, ErrorState, Notice, PageHeader, Panel, SegmentedControl, TextField } from '@/shared/ui'
+import {
+  Button,
+  Caveat,
+  ConfirmDialog,
+  ErrorState,
+  Notice,
+  PageHeader,
+  Panel,
+  SegmentedControl,
+  Select,
+  TextField,
+} from '@/shared/ui'
 
 import { StrategyDrawer } from './StrategyDrawer'
 import { StrategyTable } from './StrategyTable'
@@ -38,9 +49,6 @@ export interface StrategiesPageProps {
   address: StrategiesAddress
   onAddress: (next: StrategiesAddress) => void
 }
-
-const SELECT =
-  'h-9 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1 focus:border-brand focus:outline-none'
 
 /** Why the list could not be read: a malformed parameter set is named, as the baseline did. */
 const loadFailure = (error: unknown): string =>
@@ -151,12 +159,12 @@ export function StrategiesPage({ platform, address, onAddress }: StrategiesPageP
         <Panel title="监控策略" question={countsText} primary>
           <div className="flex flex-col gap-4">
             {read.isError && (
-              <p className="text-xs text-warning-fg">
+              <Caveat>
                 最近一次刷新失败（{failureText(read.error)}），显示的是之前读到的策略。
                 <Button size="sm" variant="ghost" disabled={read.isFetching} onClick={refresh}>
                   重试
                 </Button>
-              </p>
+              </Caveat>
             )}
             <section aria-label="筛选条件" className="flex flex-wrap items-end gap-3">
               <div className="w-56">
@@ -171,8 +179,7 @@ export function StrategiesPage({ platform, address, onAddress }: StrategiesPageP
               </div>
               <label className="flex flex-col gap-1.5 text-sm text-text-2">
                 类型
-                <select
-                  className={SELECT}
+                <Select
                   value={filter.type ?? ''}
                   onChange={(event) => {
                     setFilter({ ...filter, type: event.target.value === '' ? undefined : event.target.value })
@@ -184,7 +191,7 @@ export function StrategiesPage({ platform, address, onAddress }: StrategiesPageP
                       {typeOf(type).label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <SegmentedControl
                 label="启用状态"

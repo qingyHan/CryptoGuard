@@ -49,7 +49,8 @@ describe('the Phosphor weights the build keeps', () => {
     expect(kept.length).toBeLessThan(code.length * 0.8)
   })
 
-  // Parses and checks all of the package's 1,500 icon definitions: seconds of work, more on a busy run.
+  // Parses and checks all of the package's 1,500 icon definitions: under two seconds alone, but 36s was
+  // seen inside a full parallel run, where it shares the cores and the disk with every other project.
   it('works on every icon of the package, leaving each a valid module with all the kept weights it had', () => {
     const files = readdirSync(DEFS).filter((name) => name.endsWith('.es.js'))
     expect(files.length).toBeGreaterThan(1000)
@@ -64,7 +65,7 @@ describe('the Phosphor weights the build keeps', () => {
           .toSorted(),
       })
     }
-  }, 30_000)
+  }, 120_000)
 
   it('leaves code that is not an icon definition alone', () => {
     expect(PHOSPHOR_DEFS.test('/app/node_modules/@phosphor-icons/react/dist/csr/Gauge.es.js')).toBe(false)

@@ -96,7 +96,7 @@ function RulesSection({ platform }: { platform: Platform }): React.JSX.Element {
                 <div className="flex justify-end gap-1">
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="action"
                     onClick={() => {
                       setEditing(rule)
                     }}
@@ -105,7 +105,7 @@ function RulesSection({ platform }: { platform: Platform }): React.JSX.Element {
                   </Button>
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="action"
                     onClick={() => {
                       setRemoving(rule)
                     }}
@@ -306,7 +306,7 @@ export function RoutingPanel({ platform }: { platform: Platform }): React.JSX.El
                     delivery.status === 'delivered' && delivery.channel === 'IN_APP_WEBSOCKET' ? (
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="action"
                         disabled={markRead.isPending}
                         onClick={later(async () => {
                           try {

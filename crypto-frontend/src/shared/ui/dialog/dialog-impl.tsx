@@ -109,7 +109,7 @@ export function ConfirmDialogImpl({
                     setTyped(event.target.value)
                   }}
                   autoComplete="off"
-                  className="h-9 rounded-control border border-rule-strong bg-ink-1 px-3 text-text-1 focus:border-brand focus:outline-none"
+                  className="h-9 field px-3"
                 />
               </label>
             )}

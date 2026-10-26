@@ -11,7 +11,7 @@ import { Fragment, type ReactNode } from 'react'
 import { useNow } from '@/shared/lib/clock'
 import { formatAge, formatNumber, formatPercent, formatSigned } from '@/shared/lib/format'
 import { useMediaQuery } from '@/shared/lib/media'
-import { Table, ToleranceBand, type BandReading } from '@/shared/ui'
+import { type BandReading, Caveat, Table, ToleranceBand } from '@/shared/ui'
 
 import { digitsFor } from './figures'
 import type { View } from '@/shared/lib/errors'
@@ -234,7 +234,7 @@ export function SourceComparison({
               ))}
             </ul>
           )}
-          {snapshotFailed && <p className="text-xs text-warning-fg">权重与信任刷新失败，显示的是上次的快照。</p>}
+          {snapshotFailed && <Caveat>权重与信任刷新失败，显示的是上次的快照。</Caveat>}
           {sources.failed && (
             <p className="text-xs text-text-3">
               {sources.denied ? '无权读取交易所连通状态，按未知显示。' : '交易所连通状态读取失败，按未知显示。'}

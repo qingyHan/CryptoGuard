@@ -1,7 +1,7 @@
 import { partsOf, type FundingHistory, type FundingSnapshot } from '@/domains/market'
 import { TimeSeriesChart, type ChartSeries } from '@/shared/charts'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
-import { Button } from '@/shared/ui'
+import { Button, Caveat } from '@/shared/ui'
 
 import { changeTone } from './figures'
 import type { View } from '@/shared/lib/errors'
@@ -150,7 +150,7 @@ export function FundingSection({ symbol, funding, onRetry }: FundingSectionProps
             数据来自后端小时事实，共 {data.count} 个样本；资金费率、基差和年化仅用于风险研判，不构成收益承诺。
             {data.history.length >= 2 && ' 蓝线为资金费率，橙线为基差率。'}
           </p>
-          {funding.failed && <p className="text-xs text-warning-fg">资金费率刷新失败，显示的是上次读到的数据。</p>}
+          {funding.failed && <Caveat>资金费率刷新失败，显示的是上次读到的数据。</Caveat>}
         </>
       )}
     </section>

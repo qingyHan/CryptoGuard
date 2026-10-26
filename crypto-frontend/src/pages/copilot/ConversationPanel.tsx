@@ -4,7 +4,7 @@ import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
 import { lazy, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 
 import type { CopilotLaunch } from '@/domains/cognition'
-import { Button, Notice } from '@/shared/ui'
+import { Button, Notice, Select } from '@/shared/ui'
 
 import { sendBlocker, type Conversation } from './conversation'
 
@@ -180,7 +180,7 @@ export function ConversationPanel({ conversation, onOpenPage }: ConversationPane
         <SessionIdChip sessionId={state.sessionId} confirmed={state.sessionConfirmed} />
         <span className="flex items-center gap-1.5 text-xs text-text-3">
           <label htmlFor={symbolId}>交易对</label>
-          <select
+          <Select
             id={symbolId}
             value={state.symbol}
             disabled={count > 0 || busy}
@@ -188,14 +188,14 @@ export function ConversationPanel({ conversation, onOpenPage }: ConversationPane
             onChange={(event) => {
               conversation.setSymbol(event.target.value)
             }}
-            className="h-7 rounded-control border border-rule-strong bg-ink-1 px-1.5 text-xs text-text-1 disabled:opacity-60"
+            size="sm"
           >
             {[...new Set([state.symbol, ...SYMBOLS])].map((symbol) => (
               <option key={symbol} value={symbol}>
                 {symbol}
               </option>
             ))}
-          </select>
+          </Select>
         </span>
         <span className="ml-auto flex items-center gap-1">
           {onOpenPage !== undefined && (
@@ -320,7 +320,7 @@ export function ConversationPanel({ conversation, onOpenPage }: ConversationPane
           }}
           onKeyDown={onKeyDown}
           placeholder="输入问题，Enter 发送，Shift+Enter 换行；输入 / 查看本地命令"
-          className="w-full resize-none rounded-control border border-rule-strong bg-ink-1 px-3 py-2 text-sm text-text-1 placeholder:text-text-3 focus:border-brand focus:outline-none"
+          className="w-full field resize-none px-3 py-2"
         />
         <div className="flex items-center gap-2">
           {blocker !== undefined && !busy && <span className="text-xs text-text-3">{blocker}</span>}

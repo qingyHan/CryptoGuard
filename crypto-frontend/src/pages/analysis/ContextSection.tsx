@@ -12,7 +12,7 @@ import { marketQueries } from '@/domains/market'
 import { TimeSeriesChart, type ChartSeries, type ChartTone } from '@/shared/charts'
 import { isAccessDenied } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
-import { KeyValueList, ReadPanel, Tag } from '@/shared/ui'
+import { Caveat, KeyValueList, ReadPanel, Tag } from '@/shared/ui'
 
 import { countText, numberText, shareText, timeText, UNKNOWN, usdText } from './format'
 
@@ -176,7 +176,7 @@ function CompareView({ platform, symbols }: { platform: Platform; symbols: reado
           </li>
         ))}
       </ul>
-      {notes.length > 0 && <output className="text-xs text-warning-fg">{notes.join('；')}</output>}
+      {notes.length > 0 && <Caveat live>{notes.join('；')}</Caveat>}
       <TimeSeriesChart
         label="多币种走势对比"
         summary={`${symbols.join('、')} 相对各自首个收盘价的涨跌，单位为百分比`}

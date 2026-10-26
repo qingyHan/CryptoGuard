@@ -151,17 +151,31 @@ export function OpportunityTable({ items, narrow, empty }: OpportunityTableProps
           align: 'end',
           render: (item) => <span className={netTone(netOf(item))}>{pctText(netOf(item))}</span>,
         },
-        { key: 'confidence', header: '置信度', align: 'end', render: (item) => confidenceText(item.confidence) },
-        { key: 'duration', header: '持续', align: 'end', render: (item) => durationText(item.durationMs) },
+        {
+          key: 'confidence',
+          header: '置信度',
+          align: 'end',
+          hideBelow: '5xl',
+          render: (item) => confidenceText(item.confidence),
+        },
+        {
+          key: 'duration',
+          header: '持续',
+          align: 'end',
+          hideBelow: '6xl',
+          render: (item) => durationText(item.durationMs),
+        },
         {
           key: 'exchanges',
           header: '交易所数',
+          hideBelow: '6xl',
           align: 'end',
           render: (item) => exchangeCountText(item.exchangeCount),
         },
         {
           key: 'at',
           header: '检测时间',
+          hideBelow: '5xl',
           render: (item) => <span className="tabular">{timeText(item.detectedAt)}</span>,
         },
       ]}

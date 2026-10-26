@@ -8,7 +8,7 @@ import {
   type SourceQuality,
 } from '@/domains/analysis'
 import type { Platform } from '@/shared/lib/platform'
-import { ReadPanel } from '@/shared/ui'
+import { Caveat, ReadPanel } from '@/shared/ui'
 
 import { bpsText, countText, numberText, percentText, shareText, timeText, UNKNOWN } from './format'
 
@@ -123,11 +123,7 @@ function linesOf(quality: DecisionQuality): readonly SourceLine[] {
 function FixedHorizonLine({ quality }: { quality: DecisionQuality }): React.JSX.Element {
   const fixed = quality.fixedHorizon
   if (fixed.state === 'unavailable') {
-    return (
-      <p className="text-xs text-warning-fg">
-        固定窗口读模型不可用 · {fixed.reason ?? 'fixed_horizon_read_model_unavailable'}
-      </p>
-    )
+    return <Caveat>固定窗口读模型不可用 · {fixed.reason ?? 'fixed_horizon_read_model_unavailable'}</Caveat>
   }
   if (fixed.state === 'no-sample') {
     return <p className="text-xs text-text-3">固定窗口暂无回放样本 · 待 REALTIME_KLINE 1m entry/exit bar 闭合</p>

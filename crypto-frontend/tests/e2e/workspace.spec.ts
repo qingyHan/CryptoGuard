@@ -289,6 +289,8 @@ test.describe('pulse strip', () => {
   test('without a realtime link it says it is polling, and still shows prices and unread alerts [A-R7-36] [A-W7-39→M42]', async ({
     page,
   }) => {
+    // Wide enough for the strip to show how the sources stand next to the price (from 1536px).
+    await page.setViewportSize({ width: 1600, height: 900 })
     await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
     await serveWorkspaceShell(page)
     await page.goto('/settings')

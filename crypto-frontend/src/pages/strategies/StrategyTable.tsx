@@ -96,7 +96,7 @@ function Actions({
     <span className="inline-flex gap-1">
       <Button
         size="sm"
-        variant="ghost"
+        variant="action"
         aria-label={`编辑 ${strategy.name}`}
         onClick={() => {
           onEdit(strategy)
@@ -106,7 +106,7 @@ function Actions({
       </Button>
       <Button
         size="sm"
-        variant="ghost"
+        variant="action"
         aria-label={`删除 ${strategy.name}`}
         onClick={() => {
           onRemove(strategy)
@@ -186,6 +186,7 @@ export function StrategyTable({
         {
           key: 'parameters',
           header: '参数',
+          hideBelow: '6xl',
           render: (strategy) => (
             <span className="text-xs text-text-2">
               {parameterSummary(strategy.type, strategy.parameters).join(' · ')}
@@ -204,13 +205,25 @@ export function StrategyTable({
             />
           ),
         },
-        { key: 'count', header: '触发次数', align: 'end', render: (strategy) => strategy.triggerCount ?? '—' },
-        { key: 'last', header: '最后触发', render: (strategy) => <LastTrigger strategy={strategy} /> },
+        {
+          key: 'count',
+          header: '触发次数',
+          align: 'end',
+          hideBelow: '5xl',
+          render: (strategy) => strategy.triggerCount ?? '—',
+        },
+        {
+          key: 'last',
+          header: '最后触发',
+          hideBelow: '5xl',
+          render: (strategy) => <LastTrigger strategy={strategy} />,
+        },
         {
           key: 'description',
           header: '描述',
+          fill: true,
           render: (strategy) => (
-            <span className="block max-w-56 truncate text-text-2" title={strategy.description}>
+            <span className="block truncate text-text-2" title={strategy.description}>
               {strategy.description ?? '—'}
             </span>
           ),

@@ -1,10 +1,7 @@
 import { useState } from 'react'
 
 import { PAPER_INTERVALS, PAPER_STRATEGIES, paperProblems, type PaperDraft, type PaperField } from '@/domains/execution'
-import { Button, Dialog, TextField } from '@/shared/ui'
-
-const SELECT =
-  'h-9 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1 focus:border-brand focus:outline-none'
+import { Button, Dialog, Select, TextField } from '@/shared/ui'
 
 export interface AccountFormProps {
   open: boolean
@@ -59,8 +56,7 @@ export function AccountForm({
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="flex flex-col gap-1.5 text-sm text-text-2">
             交易对
-            <select
-              className={SELECT}
+            <Select
               value={draft.symbol}
               onChange={(event) => {
                 set({ symbol: event.target.value })
@@ -71,12 +67,11 @@ export function AccountForm({
                   {pair}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="flex flex-col gap-1.5 text-sm text-text-2">
             策略标签
-            <select
-              className={SELECT}
+            <Select
               value={draft.strategy}
               onChange={(event) => {
                 set({ strategy: PAPER_STRATEGIES.find((each) => each.id === event.target.value)?.id ?? draft.strategy })
@@ -87,12 +82,11 @@ export function AccountForm({
                   {each.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="flex flex-col gap-1.5 text-sm text-text-2">
             实时周期
-            <select
-              className={SELECT}
+            <Select
               value={draft.interval}
               onChange={(event) => {
                 set({ interval: PAPER_INTERVALS.find((each) => each === event.target.value) ?? draft.interval })
@@ -103,7 +97,7 @@ export function AccountForm({
                   {each}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
         <p className="text-xs text-text-3">

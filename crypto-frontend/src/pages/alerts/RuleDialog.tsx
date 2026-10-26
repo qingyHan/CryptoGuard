@@ -9,10 +9,8 @@ import {
   type NotificationRule,
   type RuleChannel,
 } from '@/domains/alerts'
-import { Button, Dialog, Switch, TextField } from '@/shared/ui'
+import { Button, Dialog, Select, Switch, TextField } from '@/shared/ui'
 
-const SELECT =
-  'h-9 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1 focus:border-brand focus:outline-none'
 const SEVERITIES: readonly AlertSeverity[] = ['critical', 'high', 'medium', 'low']
 /** The backend clamps the hourly limit to this range. */
 const PER_HOUR = { min: 1, max: 1000 } as const
@@ -121,8 +119,7 @@ export function RuleDialog({ open, rule, pending, onOpenChange, onSave }: RuleDi
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1.5 text-sm text-text-2">
             最低严重度（缺省为高）
-            <select
-              className={SELECT}
+            <Select
               value={draft.severityMin}
               onChange={(event) => {
                 set({
@@ -135,12 +132,11 @@ export function RuleDialog({ open, rule, pending, onOpenChange, onSave }: RuleDi
                   {SEVERITY_TEXT[severity]}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="flex flex-col gap-1.5 text-sm text-text-2">
             渠道
-            <select
-              className={SELECT}
+            <Select
               value={draft.channel}
               onChange={(event) => {
                 set({ channel: RULE_CHANNELS.find((each) => each === event.target.value) ?? RULE_DEFAULTS.channel })
@@ -151,7 +147,7 @@ export function RuleDialog({ open, rule, pending, onOpenChange, onSave }: RuleDi
                   {channelText(channel)}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
         <TextField

@@ -10,7 +10,10 @@ const buttonVariants = cva(
       variant: {
         primary: 'bg-accent font-semibold text-on-accent shadow-lift hover:ring-4 hover:ring-accent/20',
         secondary: 'border border-rule-strong bg-ink-1 text-text-1 hover:bg-ink-2',
-        ghost: 'text-text-2 hover:bg-ink-2 hover:text-text-1',
+        // Hovered in the brand tint, never the grey a hovered table row already has.
+        ghost: 'text-text-2 hover:bg-brand/10 hover:text-brand active:bg-brand/15',
+        /** An action on one row or item of a list or table: brand text, so it reads as something to press. */
+        action: 'text-brand hover:bg-brand/10 active:bg-brand/15',
       },
       size: {
         sm: 'h-7 px-2.5 text-xs',

@@ -3,11 +3,12 @@ import { useId, useState, type InputHTMLAttributes, type ReactNode, type Ref } f
 import { cn } from '@/shared/lib/cn'
 
 /**
- * Shared look of a single-line input: 36px tall, control radius, control border on the page colour.
+ * Shared look of a single-line input, as the select's: 36px tall, control radius, control border on the
+ * panel colour, a darker border on hover and the brand's on focus.
  * Horizontal padding is set by each field, so no two padding classes compete for the same side.
  */
 const INPUT_CLASS =
-  'h-9 w-full min-w-0 rounded-control border border-rule-strong bg-ink-0 text-sm text-text-1 transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-critical-fg'
+  'h-9 w-full min-w-0 rounded-control border border-rule-strong bg-ink-1 text-sm text-text-1 transition-colors duration-150 ease-out hover:border-text-3 focus-visible:border-brand disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-critical-fg'
 
 export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'aria-invalid'> {
   label: string

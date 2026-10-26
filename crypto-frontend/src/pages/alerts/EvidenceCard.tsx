@@ -8,7 +8,7 @@ import {
   type EvidenceNode,
 } from '@/domains/cognition'
 import { formatNumber } from '@/shared/lib/format'
-import { Button, KeyValueList, Sparkline, Tag } from '@/shared/ui'
+import { Button, Caveat, KeyValueList, Sparkline, Tag } from '@/shared/ui'
 
 import { localTime } from './format'
 
@@ -205,7 +205,7 @@ function PredictionBody({ payload }: { payload: unknown }): React.JSX.Element {
           { key: '信号时间', value: prediction.at === undefined ? '时间未知' : localTime(prediction.at) },
         ]}
       />
-      <output className="text-xs text-warning-fg">{prediction.semantics}</output>
+      <Caveat live>{prediction.semantics}</Caveat>
     </div>
   )
 }

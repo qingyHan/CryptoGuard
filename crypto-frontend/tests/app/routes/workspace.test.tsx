@@ -180,7 +180,12 @@ describe('workspace shell', () => {
     expect(within(banner).getByRole('region', { name: '脉搏条' })).toBeInTheDocument()
     const sidebar = screen.getByRole('complementary', { name: '侧栏' })
     expect(within(sidebar).getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
-    expect(within(sidebar).getByRole('link', { name: 'CryptoGuard' })).toHaveAttribute('href', '/')
+    // The product mark at its head is what folds and unfolds it.
+    expect(
+      within(sidebar)
+        .getByRole('button', { name: /^(收起|展开)侧栏$/ })
+        .querySelector('svg'),
+    ).not.toBeNull()
   })
 
   it('folds and unfolds the sidebar with Ctrl+B and keeps the choice for this browser', async () => {

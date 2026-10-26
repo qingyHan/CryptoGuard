@@ -17,7 +17,7 @@ import {
 } from '@/domains/cognition'
 import { TimeSeriesChart, type ChartSeries } from '@/shared/charts'
 import { formatNumber, formatPercent } from '@/shared/lib/format'
-import { Markdown, Tag } from '@/shared/ui'
+import { Caveat, Markdown, Tag } from '@/shared/ui'
 
 import { ReplayCharts } from './LocalResult'
 
@@ -144,7 +144,7 @@ function OrderbookView({ data }: { data: unknown }): React.JSX.Element {
         <span>卖量 {formatNumber(book.askTotal, 4)}</span>
         {book.imbalance !== undefined && <span>倾斜度 {formatPercent(book.imbalance)}</span>}
       </p>
-      {note !== undefined && <p className="text-xs text-warning-fg">{note}</p>}
+      {note !== undefined && <Caveat>{note}</Caveat>}
       <div className="grid gap-3 sm:grid-cols-2">
         <DepthLadder steps={book.bids} side="bid" scale={scale} />
         <DepthLadder steps={book.asks} side="ask" scale={scale} />

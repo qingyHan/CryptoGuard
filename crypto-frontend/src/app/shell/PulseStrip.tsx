@@ -1,5 +1,6 @@
 import { CaretDownIcon } from '@phosphor-icons/react/dist/csr/CaretDown'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 
 import { alertQueries } from '@/domains/alerts'
@@ -56,7 +57,8 @@ function QuoteSummary({ label, quote }: { label: string; quote: FusedQuote }): R
     <>
       <span className="text-2xs tracking-wide text-text-3">{label}</span>
       <span className="text-sm font-semibold text-text-1 tabular">{formatNumber(quote.price)}</span>
-      <span className="w-[84px]">
+      {/* How the sources stand joins the price where the bar has room for it. */}
+      <span className="hidden w-[84px] 2xl:block">
         <ToleranceBand
           compact
           width={168}
@@ -68,7 +70,7 @@ function QuoteSummary({ label, quote }: { label: string; quote: FusedQuote }): R
           }))}
         />
       </span>
-      <span className="text-xs text-text-3">{sourcesText}</span>
+      <span className="hidden text-xs text-text-3 2xl:inline">{sourcesText}</span>
     </>
   )
 }
@@ -198,18 +200,25 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
           </Segment>
         ))}
         <Segment>
-          <span className="text-2xs tracking-wide text-text-3">
-            未读<span className="max-sm:sr-only">预警</span>
-          </span>
-          {unread.data === undefined ? (
-            <span className="text-xs text-text-3">{unread.isError ? '未知' : '读取中…'}</span>
-          ) : (
-            <span
-              className={`text-sm font-bold tabular ${unread.data > 0 ? 'rounded-control bg-text-1 px-1.5 text-ink-1' : 'text-text-1'}`}
-            >
-              {String(unread.data)}
+          {/* The count opens the alerts nobody has read, in every state. */}
+          <Link
+            to="/alerts"
+            search={{ status: 'all', read: 'unread' }}
+            className="-mx-2 flex h-7 items-center gap-2 rounded-control px-2 transition-colors duration-150 ease-out hover:bg-ink-2"
+          >
+            <span className="text-2xs tracking-wide text-text-3">
+              未读<span className="max-sm:sr-only">预警</span>
             </span>
-          )}
+            {unread.data === undefined ? (
+              <span className="text-xs text-text-3">{unread.isError ? '未知' : '读取中…'}</span>
+            ) : (
+              <span
+                className={`text-sm font-bold tabular ${unread.data > 0 ? 'rounded-control bg-text-1 px-1.5 text-ink-1' : 'text-text-1'}`}
+              >
+                {String(unread.data)}
+              </span>
+            )}
+          </Link>
           {unread.isError && (
             // The reason is read out with the word, and shown on a tap: not only in a hover title.
             <button

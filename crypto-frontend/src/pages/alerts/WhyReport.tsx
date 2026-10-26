@@ -123,7 +123,7 @@ function FeedbackForm({ pending, submitted, failure, onSubmit }: FeedbackProps):
           </label>
         ))}
       </fieldset>
-      <label className="flex flex-col gap-1 text-sm text-text-2">
+      <label className="flex flex-col gap-1.5 text-sm text-text-2">
         理由（可选）
         <textarea
           rows={2}
@@ -132,7 +132,7 @@ function FeedbackForm({ pending, submitted, failure, onSubmit }: FeedbackProps):
           onChange={(event) => {
             setRationale(event.target.value)
           }}
-          className="resize-none rounded-control border border-rule-strong bg-ink-1 px-3 py-2 text-sm text-text-1 focus:border-brand focus:outline-none"
+          className="field resize-none px-3 py-2"
         />
         <span className="self-end text-xs text-text-3 tabular">
           {rationale.length}/{RATIONALE_LIMIT}

@@ -12,10 +12,7 @@ import {
   type ReadFilter,
   type SinceFilter,
 } from '@/domains/alerts'
-import { Button } from '@/shared/ui'
-
-const SELECT =
-  'h-8 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1 focus:border-brand focus:outline-none'
+import { Button, SelectField } from '@/shared/ui'
 
 const READ_TEXT: Readonly<Record<ReadFilter, string>> = { unread: '未读', read: '已读' }
 const SINCE_TEXT: Readonly<Record<SinceFilter, string>> = { '1h': '近 1 小时', '24h': '近 24 小时', '7d': '近 7 天' }
@@ -27,37 +24,6 @@ const SORT_TEXT: Readonly<Record<AlertSort, string>> = {
 }
 const SEVERITIES: readonly AlertSeverity[] = ['critical', 'high', 'medium', 'low']
 const SORTS: readonly AlertSort[] = ['trigger_time.desc', 'trigger_time.asc', 'severity.desc', 'created_at.desc']
-
-interface SelectProps<T extends string> {
-  label: string
-  value: T | undefined
-  /** The choice that means no condition; absent when one of `options` must be chosen. */
-  any?: string
-  options: readonly { value: T; label: string }[]
-  onChange: (value: T | undefined) => void
-}
-
-function Select<T extends string>({ label, value, any, options, onChange }: SelectProps<T>): React.JSX.Element {
-  return (
-    <label className="flex flex-col gap-1 text-xs text-text-3">
-      {label}
-      <select
-        className={SELECT}
-        value={value ?? ''}
-        onChange={(event) => {
-          onChange(options.find((option) => option.value === event.target.value)?.value)
-        }}
-      >
-        {any !== undefined && <option value="">{any}</option>}
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
-}
 
 export interface AlertFiltersProps {
   query: AlertQuery
@@ -86,9 +52,9 @@ export function AlertFilters({ query, symbols, onQuery }: AlertFiltersProps): Re
   ]
   return (
     <div className="flex flex-col gap-3">
-      <fieldset className="flex flex-wrap items-end gap-3">
+      <fieldset className="m-0 grid grid-cols-2 items-end gap-3 border-0 p-0 sm:flex sm:flex-wrap">
         <legend className="sr-only">筛选预警</legend>
-        <Select
+        <SelectField
           label="交易对"
           value={query.symbol}
           any="全部交易对"
@@ -97,7 +63,7 @@ export function AlertFilters({ query, symbols, onQuery }: AlertFiltersProps): Re
             change({ symbol })
           }}
         />
-        <Select
+        <SelectField
           label="类型"
           value={query.type}
           any="全部类型"
@@ -106,7 +72,7 @@ export function AlertFilters({ query, symbols, onQuery }: AlertFiltersProps): Re
             change({ type })
           }}
         />
-        <Select
+        <SelectField
           label="严重度"
           value={query.severity}
           any="全部严重度"
@@ -115,7 +81,7 @@ export function AlertFilters({ query, symbols, onQuery }: AlertFiltersProps): Re
             change({ severity })
           }}
         />
-        <Select
+        <SelectField
           label="阅读状态"
           value={query.read}
           any="全部"
@@ -124,7 +90,7 @@ export function AlertFilters({ query, symbols, onQuery }: AlertFiltersProps): Re
             change({ read })
           }}
         />
-        <Select
+        <SelectField
           label="触发时间"
           value={query.since}
           any="不限"
@@ -133,7 +99,7 @@ export function AlertFilters({ query, symbols, onQuery }: AlertFiltersProps): Re
             change({ since })
           }}
         />
-        <Select
+        <SelectField
           label="排序"
           value={query.sort}
           options={SORTS.map((sort) => ({ value: sort, label: SORT_TEXT[sort] }))}
@@ -141,7 +107,7 @@ export function AlertFilters({ query, symbols, onQuery }: AlertFiltersProps): Re
             change({ sort: sort ?? 'trigger_time.desc' })
           }}
         />
-        <Select
+        <SelectField
           label="每页"
           value={String(query.size)}
           options={PAGE_SIZES.map((size) => ({ value: String(size), label: `${String(size)} 条` }))}

@@ -35,13 +35,16 @@ export function VerdictBand({ verdict }: { verdict: Verdict }): React.JSX.Elemen
           {verdict.tone !== 'ok' && verdict.tone !== 'unknown' && (
             <span
               aria-hidden="true"
-              className={`absolute inset-0 rounded-full ${tone.fill} opacity-30 motion-safe:animate-ping`}
+              className={`absolute inset-0 rounded-full ${tone.fill} opacity-30 motion-safe:animate-pulse`}
             />
           )}
           <Icon size={30} weight="fill" aria-hidden="true" className={`relative ${tone.text}`} />
         </span>
         <div className="min-w-0">
-          <h2 id="dashboard-verdict" className="text-xl leading-tight font-bold tracking-tight text-text-1">
+          <h2
+            id="dashboard-verdict"
+            className="text-xl leading-tight font-bold tracking-tight text-balance text-text-1"
+          >
             {verdict.headline}
           </h2>
           {verdict.detail !== '' && <p className="mt-1 text-sm text-text-2">{verdict.detail}</p>}

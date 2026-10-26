@@ -2,7 +2,7 @@
  * CryptoGuard design tokens — 「校准 Calibration」 2.0. Generated shape, hand-maintained values.
  * Every colour comes from design/palette.json (audited for contrast and colour-vision separability by
  * `npm run check:palette`); `npm run check:tokens` fails when this file drifts from it.
- * Dark is the stylesheet default ("石墨"); light ("白昼台面") is selected with data-theme="light", which the
+ * Dark is the stylesheet default ("墨"); light ("宣纸") is selected with data-theme="light", which the
  * first-frame script sets unless the stored preference says otherwise (light is the product default).
  * Direction presets (data-direction) swap the up/down convention or use the colour-vision-safe pair.
  */
@@ -11,60 +11,70 @@
   color-scheme: dark;
 
   /* surfaces */
-  --cg-ink-0: #15171d;
-  --cg-ink-1: #1d2027;
-  --cg-ink-2: #252932;
-  --cg-rule: #2e333d;
-  --cg-rule-strong: #737a8a;
+  --cg-ink-0: #171716;
+  --cg-ink-1: #1f1f1d;
+  --cg-ink-2: #292927;
+  --cg-rule: #33332f;
+  --cg-rule-strong: #7a756b;
 
   /* text */
-  --cg-text-1: #f8f9fb;
-  --cg-text-2: #c6cad3;
-  --cg-text-3: #9aa0ae;
-  --cg-brand: #5a95ff;
-  --cg-on-brand: #0b0f1a;
+  --cg-text-1: #ece7dc;
+  --cg-text-2: #c3bdb1;
+  --cg-text-3: #9b9589;
+  --cg-brand: #94b6cf;
+  --cg-on-brand: #14181c;
 
   /* primary action: solid fill and its label */
-  --cg-accent: #2e6aff;
-  --cg-on-accent: #ffffff;
+  --cg-accent: #6e97b6;
+  --cg-on-accent: #10161b;
 
   /* semantic — marks (fills, ticks, dots) */
-  --cg-critical: #ff2e4d;
-  --cg-high: #ff9500;
-  --cg-warning: #ffd60a;
-  --cg-info: #a4adbd;
-  --cg-consensus: #00d4b4;
-  --cg-drift: #ffd60a;
-  --cg-quarantine: #b45cff;
-  --cg-up: #1fe07a;
-  --cg-down: #ff3d5a;
+  --cg-critical: #d4505f;
+  --cg-high: #de9650;
+  --cg-warning: #e4cb6a;
+  --cg-info: #9aa5ad;
+  --cg-consensus: #5cbdc0;
+  --cg-drift: #e4cb6a;
+  --cg-quarantine: #9a5db8;
+  --cg-up: #5cbdc0;
+  --cg-down: #d45d6b;
 
   /* semantic — text and tinted-badge foregrounds */
-  --cg-critical-fg: #ff7a8c;
-  --cg-high-fg: #ffa733;
-  --cg-warning-fg: #ffd84d;
-  --cg-info-fg: #a4adbd;
-  --cg-consensus-fg: #2ee6cb;
-  --cg-drift-fg: #ffd84d;
-  --cg-quarantine-fg: #cf9eff;
-  --cg-up-fg: #3de58a;
-  --cg-down-fg: #ff7a8c;
+  --cg-critical-fg: #e68089;
+  --cg-high-fg: #e7aa72;
+  --cg-warning-fg: #ead58a;
+  --cg-info-fg: #b1bac1;
+  --cg-consensus-fg: #82cacd;
+  --cg-drift-fg: #ead58a;
+  --cg-quarantine-fg: #c79bdb;
+  --cg-up-fg: #82cacd;
+  --cg-down-fg: #e6878f;
 
   /* semantic — labels on solid badges filled with the mark */
-  --cg-on-critical: #1a0005;
-  --cg-on-high: #2a1200;
-  --cg-on-warning: #2b1d00;
-  --cg-on-info: #11151c;
-  --cg-on-consensus: #03240f;
-  --cg-on-drift: #2b1d00;
-  --cg-on-quarantine: #16002e;
-  --cg-on-up: #03240f;
-  --cg-on-down: #1a0005;
+  --cg-on-critical: #1c0d0f;
+  --cg-on-high: #1e1209;
+  --cg-on-warning: #1d1808;
+  --cg-on-info: #121517;
+  --cg-on-consensus: #0a1a1b;
+  --cg-on-drift: #1d1808;
+  --cg-on-quarantine: #ffffff;
+  --cg-on-up: #0a1a1b;
+  --cg-on-down: #1c0d0f;
 
-  --cg-badge-alpha: 18%;
+  --cg-badge-alpha: 16%;
 
   /* derived — may only mix audited tokens */
   --cg-selection: color-mix(in srgb, var(--cg-brand) 30%, transparent);
+  /* soft tints of the semantic colours at the audited badge strength; text on them uses the -fg tone */
+  --cg-tint-brand: color-mix(in srgb, var(--cg-brand) var(--cg-badge-alpha), transparent);
+  --cg-tint-consensus: color-mix(in srgb, var(--cg-consensus) var(--cg-badge-alpha), transparent);
+  --cg-tint-warning: color-mix(in srgb, var(--cg-warning) var(--cg-badge-alpha), transparent);
+  --cg-tint-high: color-mix(in srgb, var(--cg-high) var(--cg-badge-alpha), transparent);
+  --cg-tint-critical: color-mix(in srgb, var(--cg-critical) var(--cg-badge-alpha), transparent);
+  --cg-tint-quarantine: color-mix(in srgb, var(--cg-quarantine) var(--cg-badge-alpha), transparent);
+  --cg-tint-info: color-mix(in srgb, var(--cg-info) var(--cg-badge-alpha), transparent);
+  --cg-tint-up: color-mix(in srgb, var(--cg-up) var(--cg-badge-alpha), transparent);
+  --cg-tint-down: color-mix(in srgb, var(--cg-down) var(--cg-badge-alpha), transparent);
   --cg-scrim: color-mix(in srgb, var(--cg-ink-0) 72%, transparent);
   --cg-shadow-colour: color-mix(in srgb, var(--cg-ink-0) 80%, transparent);
 }
@@ -73,54 +83,54 @@
   color-scheme: light;
 
   /* surfaces */
-  --cg-ink-0: #f3f5f9;
-  --cg-ink-1: #ffffff;
-  --cg-ink-2: #eef1f6;
-  --cg-rule: #e1e6ee;
-  --cg-rule-strong: #7d8594;
+  --cg-ink-0: #f4f1ea;
+  --cg-ink-1: #fbf9f5;
+  --cg-ink-2: #ede9e0;
+  --cg-rule: #e1dcd1;
+  --cg-rule-strong: #8a8377;
 
   /* text */
-  --cg-text-1: #0a1120;
-  --cg-text-2: #3b4250;
-  --cg-text-3: #5d6576;
-  --cg-brand: #1f5eff;
+  --cg-text-1: #24211c;
+  --cg-text-2: #4b463e;
+  --cg-text-3: #6b655b;
+  --cg-brand: #2f5874;
   --cg-on-brand: #ffffff;
 
   /* primary action: solid fill and its label */
-  --cg-accent: #1f5eff;
+  --cg-accent: #2f5874;
   --cg-on-accent: #ffffff;
 
   /* semantic — marks (fills, ticks, dots) */
-  --cg-critical: #e8112d;
-  --cg-high: #ff8f00;
-  --cg-warning: #ffd60a;
-  --cg-info: #64748b;
-  --cg-consensus: #009b46;
-  --cg-drift: #ffd60a;
-  --cg-quarantine: #9333ea;
-  --cg-up: #009b46;
-  --cg-down: #e8112d;
+  --cg-critical: #b23a48;
+  --cg-high: #bf6e36;
+  --cg-warning: #c9a227;
+  --cg-info: #758591;
+  --cg-consensus: #277d80;
+  --cg-drift: #c9a227;
+  --cg-quarantine: #56297a;
+  --cg-up: #277d80;
+  --cg-down: #b23a48;
 
   /* semantic — text and tinted-badge foregrounds */
-  --cg-critical-fg: #b00e28;
-  --cg-high-fg: #a34100;
-  --cg-warning-fg: #8a5a00;
-  --cg-info-fg: #475569;
-  --cg-consensus-fg: #00722f;
-  --cg-drift-fg: #8a5a00;
-  --cg-quarantine-fg: #7e22ce;
-  --cg-up-fg: #00722f;
-  --cg-down-fg: #b00e28;
+  --cg-critical-fg: #9a2d3b;
+  --cg-high-fg: #8c4a1c;
+  --cg-warning-fg: #765a10;
+  --cg-info-fg: #4f5f6c;
+  --cg-consensus-fg: #1f6668;
+  --cg-drift-fg: #765a10;
+  --cg-quarantine-fg: #56297a;
+  --cg-up-fg: #1f6668;
+  --cg-down-fg: #9a2d3b;
 
   /* semantic — labels on solid badges filled with the mark */
   --cg-on-critical: #ffffff;
-  --cg-on-high: #2a1200;
-  --cg-on-warning: #2b1d00;
-  --cg-on-info: #ffffff;
-  --cg-on-consensus: #00200e;
-  --cg-on-drift: #2b1d00;
+  --cg-on-high: #24130a;
+  --cg-on-warning: #24200c;
+  --cg-on-info: #121517;
+  --cg-on-consensus: #ffffff;
+  --cg-on-drift: #24200c;
   --cg-on-quarantine: #ffffff;
-  --cg-on-up: #00200e;
+  --cg-on-up: #ffffff;
   --cg-on-down: #ffffff;
 
   --cg-badge-alpha: 12%;
@@ -132,34 +142,34 @@
 }
 
 :root[data-direction='red-up'] {
-  --cg-up: #ff3d5a;
-  --cg-down: #1fe07a;
-  --cg-up-fg: #ff7a8c;
-  --cg-down-fg: #3de58a;
-  --cg-on-up: #1a0005;
-  --cg-on-down: #03240f;
+  --cg-up: #d45d6b;
+  --cg-down: #5cbdc0;
+  --cg-up-fg: #e6878f;
+  --cg-down-fg: #82cacd;
+  --cg-on-up: #1c0d0f;
+  --cg-on-down: #0a1a1b;
 }
 :root[data-theme='light'][data-direction='red-up'] {
-  --cg-up: #e8112d;
-  --cg-down: #009b46;
-  --cg-up-fg: #b00e28;
-  --cg-down-fg: #00722f;
+  --cg-up: #b23a48;
+  --cg-down: #277d80;
+  --cg-up-fg: #9a2d3b;
+  --cg-down-fg: #1f6668;
   --cg-on-up: #ffffff;
-  --cg-on-down: #00200e;
+  --cg-on-down: #ffffff;
 }
 :root[data-direction='blue-orange'] {
-  --cg-up: #4da3ff;
-  --cg-down: #ff9a2e;
-  --cg-up-fg: #6cb4ff;
-  --cg-down-fg: #ffa552;
-  --cg-on-up: #001a33;
-  --cg-on-down: #2a1200;
+  --cg-up: #7eaee8;
+  --cg-down: #e59a50;
+  --cg-up-fg: #9ec2ee;
+  --cg-down-fg: #ecb07a;
+  --cg-on-up: #0b1420;
+  --cg-on-down: #1e1209;
 }
 :root[data-theme='light'][data-direction='blue-orange'] {
-  --cg-up: #1f6fe5;
-  --cg-down: #db6400;
-  --cg-up-fg: #1660b2;
-  --cg-down-fg: #9d4a07;
+  --cg-up: #2f69b3;
+  --cg-down: #c8692a;
+  --cg-up-fg: #255a9c;
+  --cg-down-fg: #934a1a;
   --cg-on-up: #ffffff;
-  --cg-on-down: #2a1200;
+  --cg-on-down: #24130a;
 }

@@ -11,10 +11,7 @@ import {
   type BacktestField,
   type CatalogueEntry,
 } from '@/domains/execution'
-import { Button, Panel, TextField } from '@/shared/ui'
-
-const SELECT =
-  'h-9 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1 focus:border-brand focus:outline-none disabled:opacity-60'
+import { Button, Panel, Select, TextField } from '@/shared/ui'
 
 const DAY = 86_400_000
 const SPANS = [
@@ -95,8 +92,7 @@ export function BacktestForm({
         )}
         <label className="flex flex-col gap-1.5 text-sm text-text-2">
           回测策略
-          <select
-            className={SELECT}
+          <Select
             value={draft.strategy}
             onChange={(event) => {
               const next = strategyOf(event.target.value)
@@ -114,12 +110,11 @@ export function BacktestForm({
                 {entry.name}（本页没有它的参数表）
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="flex flex-col gap-1.5 text-sm text-text-2">
           交易对
-          <select
-            className={SELECT}
+          <Select
             value={draft.symbol}
             onChange={(event) => {
               set({ symbol: event.target.value })
@@ -130,7 +125,7 @@ export function BacktestForm({
                 {pair}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
 
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
@@ -140,7 +135,7 @@ export function BacktestForm({
               <Button
                 key={span.days}
                 size="sm"
-                variant="ghost"
+                variant="secondary"
                 onClick={() => {
                   const end = Date.now()
                   set({ start: end - span.days * DAY, end })
@@ -151,7 +146,7 @@ export function BacktestForm({
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1 text-xs text-text-3">
+            <label className="flex flex-col gap-1.5 text-sm text-text-2">
               开始
               <input
                 type="datetime-local"
@@ -160,10 +155,10 @@ export function BacktestForm({
                   const at = atOf(event.target.value)
                   if (at !== undefined) set({ start: at })
                 }}
-                className="h-9 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1"
+                className="h-9 field px-2"
               />
             </label>
-            <label className="flex flex-col gap-1 text-xs text-text-3">
+            <label className="flex flex-col gap-1.5 text-sm text-text-2">
               结束
               <input
                 type="datetime-local"
@@ -172,7 +167,7 @@ export function BacktestForm({
                   const at = atOf(event.target.value)
                   if (at !== undefined) set({ end: at })
                 }}
-                className="h-9 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1"
+                className="h-9 field px-2"
               />
             </label>
           </div>
@@ -186,8 +181,7 @@ export function BacktestForm({
         <div className="grid grid-cols-2 gap-2">
           <label className="flex flex-col gap-1.5 text-sm text-text-2">
             数据与引擎
-            <select
-              className={SELECT}
+            <Select
               value={draft.mode}
               onChange={(event) => {
                 set({ mode: DATA_MODES.find((each) => each.mode === event.target.value)?.mode ?? draft.mode })
@@ -198,12 +192,11 @@ export function BacktestForm({
                   {each.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="flex flex-col gap-1.5 text-sm text-text-2">
             K 线周期
-            <select
-              className={SELECT}
+            <Select
               value={draft.interval}
               disabled={draft.mode === 'trade-ticks'}
               onChange={(event) => {
@@ -215,7 +208,7 @@ export function BacktestForm({
                   {each}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
         {draft.mode === 'trade-ticks' && (

@@ -18,10 +18,7 @@ import {
 } from '@/domains/strategy'
 import { refusalText } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
-import { Button, Dialog, KeyValueList, Notice, Switch, TextField } from '@/shared/ui'
-
-const SELECT =
-  'h-9 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1 focus:border-brand focus:outline-none disabled:opacity-60'
+import { Button, Caveat, Dialog, KeyValueList, Notice, Select, Switch, TextField } from '@/shared/ui'
 
 export interface StrategyDrawerProps {
   platform: Platform
@@ -116,8 +113,7 @@ export function StrategyDrawer({
           />
           <label className="flex flex-col gap-1.5 text-sm text-text-2">
             策略类型
-            <select
-              className={SELECT}
+            <Select
               value={draft.type}
               disabled={!type.creatable}
               onChange={(event) => {
@@ -130,7 +126,7 @@ export function StrategyDrawer({
                   {each.label}
                 </option>
               ))}
-            </select>
+            </Select>
             {!type.creatable && (
               <span className="text-xs text-text-3">
                 {type.executes
@@ -171,9 +167,7 @@ export function StrategyDrawer({
               </div>
             )}
             {!pairsKnown && (
-              <p className="text-xs text-warning-fg">
-                可采集交易对读取失败，这里只列出常见交易对；不在可采集池中的交易对会被后端拒绝。
-              </p>
+              <Caveat>可采集交易对读取失败，这里只列出常见交易对；不在可采集池中的交易对会被后端拒绝。</Caveat>
             )}
             {problem('symbols') !== undefined && (
               <p role="alert" className="text-xs text-critical-fg">
@@ -216,7 +210,7 @@ export function StrategyDrawer({
               onChange={(event) => {
                 set({ description: event.target.value })
               }}
-              className="rounded-control border border-rule-strong bg-ink-1 px-3 py-2 text-sm text-text-1 focus:border-brand focus:outline-none"
+              className="field px-3 py-2"
             />
             <span
               id={descriptionId}

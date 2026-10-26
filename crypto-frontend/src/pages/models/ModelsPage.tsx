@@ -23,7 +23,17 @@ import { COINS, marketQueries } from '@/domains/market'
 import { hasAnyRole, sessionQueries } from '@/domains/session'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
-import { Button, IconButton, KeyValueList, Notice, PageHeader, ReadPanel, SegmentedControl, Tag } from '@/shared/ui'
+import {
+  Button,
+  IconButton,
+  KeyValueList,
+  Notice,
+  PageHeader,
+  ReadPanel,
+  SegmentedControl,
+  Select,
+  Tag,
+} from '@/shared/ui'
 
 import { TransitionDialog, type Transition } from './TransitionDialog'
 
@@ -164,7 +174,7 @@ function ScoreTable({ title, rows }: { title: string; rows: readonly ScoreRow[] 
   )
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-xs tabular">
+      <table className="w-full text-xs tabular [&_th]:whitespace-nowrap">
         <caption className="pb-1 text-left text-sm font-medium text-text-1">{title}</caption>
         <thead className="text-left text-text-3">
           <tr>
@@ -298,7 +308,7 @@ function RegistryView({
         </ul>
       )}
       <div className="overflow-x-auto">
-        <table className="w-full text-xs">
+        <table className="w-full text-xs [&_th]:whitespace-nowrap">
           <caption className="pb-1 text-left text-sm font-medium text-text-1">模型条目</caption>
           <thead className="text-left text-text-3">
             <tr>
@@ -358,7 +368,7 @@ function RegistryView({
         </table>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full text-xs">
+        <table className="w-full text-xs [&_th]:whitespace-nowrap">
           <caption className="pb-1 text-left text-sm font-medium text-text-1">审计记录</caption>
           <thead className="text-left text-text-3">
             <tr>
@@ -432,19 +442,18 @@ export function ModelsPage({ platform, address, onAddress }: ModelsPageProps): R
           <>
             <label className="flex items-center gap-2 text-sm text-text-2">
               交易对
-              <select
+              <Select
                 value={symbol}
                 onChange={(event) => {
                   onAddress({ ...address, symbol: event.target.value })
                 }}
-                className="h-9 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1"
               >
                 {choices.map((choice) => (
                   <option key={choice} value={choice}>
                     {choice}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <SegmentedControl
               label="评估窗口"

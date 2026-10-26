@@ -140,7 +140,24 @@ describe('palette comparison', () => {
     expect(comparePalette(css, palette)).toEqual([])
   })
 
-  const SHAPE = 'derived token must be color-mix(in srgb, var(--cg-<audited>) N%, transparent | var(--cg-<audited>))'
+  it('allows a soft tint at the audited badge strength, and maps it as a fill', () => {
+    const css = stylesheet({
+      ':root': ['--cg-tint-warning: color-mix(in srgb, var(--cg-warning) var(--cg-badge-alpha), transparent);'],
+    })
+    expect(comparePalette(css, palette)).toEqual([])
+  })
+
+  it('takes the badge strength from its own token only, not any other variable', () => {
+    const css = stylesheet({
+      ':root': ['--cg-tint-warning: color-mix(in srgb, var(--cg-warning) var(--cg-other), transparent);'],
+    })
+    expect(comparePalette(css, palette).map((entry) => entry.problem)).toEqual([
+      'derived token must be color-mix(in srgb, var(--cg-<audited>) N% | var(--cg-badge-alpha), transparent | var(--cg-<audited>))',
+    ])
+  })
+
+  const SHAPE =
+    'derived token must be color-mix(in srgb, var(--cg-<audited>) N% | var(--cg-badge-alpha), transparent | var(--cg-<audited>))'
   it.each([
     ['a hex literal', 'color-mix(in srgb, var(--cg-brand) 30%, #000000)', SHAPE],
     ['an rgb() literal', 'rgb(0 0 0 / 40%)', SHAPE],

@@ -1,3 +1,4 @@
+import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
 import { cva } from 'class-variance-authority'
 import type { ReactNode } from 'react'
 
@@ -37,5 +38,25 @@ export function Notice({ tone, icon, title, children }: NoticeProps): React.JSX.
         {children}
       </p>
     </div>
+  )
+}
+
+export interface CaveatProps {
+  /** Announced when it appears or changes (an `output`), as a note that follows an action. */
+  live?: boolean
+  children: ReactNode
+}
+
+/**
+ * A short caution inside a panel: a small warning mark carries the colour, the words stay in the body
+ * tone, so a page with several cautions is not painted yellow.
+ */
+export function Caveat({ live = false, children }: CaveatProps): React.JSX.Element {
+  const Tag = live ? 'output' : 'p'
+  return (
+    <Tag className="flex items-start gap-1.5 text-xs text-text-2">
+      <WarningIcon size={14} weight="fill" aria-hidden="true" className="mt-0.5 shrink-0 text-warning-fg" />
+      <span>{children}</span>
+    </Tag>
   )
 }

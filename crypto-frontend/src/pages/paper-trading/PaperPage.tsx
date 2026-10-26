@@ -38,6 +38,7 @@ import {
   PageHeader,
   Panel,
   SegmentedControl,
+  Select,
   TextField,
 } from '@/shared/ui'
 
@@ -247,8 +248,8 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
       <section aria-label="账户" className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1.5 text-sm text-text-2">
           本浏览器打开过的账户
-          <select
-            className="h-9 min-w-56 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1"
+          <Select
+            className="min-w-56"
             value={accountId ?? ''}
             disabled={paper.busy}
             onChange={(event) => {
@@ -268,7 +269,7 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                 {each.at > 0 ? ` · ${SHORT_TIME.format(each.at)}` : ''}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <p className="text-xs text-text-3">后端没有账户列表，这里只有在本浏览器打开过的账户（最多 20 个）。</p>
       </section>

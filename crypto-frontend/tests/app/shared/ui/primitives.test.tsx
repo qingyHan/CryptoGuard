@@ -36,7 +36,7 @@ describe('IconButton', () => {
   })
 })
 
-/** The solid colour an avatar for `person` is drawn on. */
+/** The colour an avatar for `person` is drawn on. */
 const fillOf = (person: string): string | undefined =>
   [...(render(<Avatar name={person} />).container.firstElementChild?.classList ?? [])].find((token) =>
     token.startsWith('bg-'),
@@ -56,9 +56,8 @@ describe('Avatar', () => {
     expect(container.firstElementChild?.textContent).toBe('𠀋')
   })
 
-  it('gives one person the same solid colour every time, and different people different colours', () => {
-    expect(fillOf('值守分析员')).toBe(fillOf('值守分析员'))
-    expect(new Set(['analyst', 'ops', 'admin', '值守分析员', 'guest'].map(fillOf)).size).toBeGreaterThan(1)
+  it('draws everyone on the same brand tint: the initial and the name beside it say who it is', () => {
+    expect(new Set(['analyst', 'ops', 'admin', '值守分析员', 'guest'].map(fillOf))).toEqual(new Set(['bg-tint-brand']))
   })
 
   it('draws nothing for an empty name', () => {

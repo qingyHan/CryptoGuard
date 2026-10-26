@@ -37,10 +37,10 @@ describe('palette audit', () => {
     expect(failures(palette)).toContain('light badge critical')
   })
 
-  // #AB5109 reaches 4.58 over ink-1 but only 3.98 over the hovered-row surface ink-2.
+  // #746010 reads as text on the panels themselves, but not on its own tint laid over the page or a hovered row.
   it('fails a badge that is readable over the panel but not over the page or a hovered row', () => {
     const palette = variant((p) => {
-      p.themes.light.fg.downCvd = '#AB5109'
+      p.themes.light.fg.downCvd = '#746010'
     })
     expect(failures(palette)).toEqual(['light badge downCvd'])
   })
@@ -113,8 +113,13 @@ describe('palette audit', () => {
     const palette = variant((p) => {
       p.themes.light.mark.drift = p.themes.light.mark.consensus
     })
-    // Drift now also clears 3:1 as the consensus green, so its contrast exception goes stale as well.
-    expect(failures(palette)).toEqual(['light stale exception mark drift', 'light ΔE trust consensus–drift'])
+    // Drift now also clears 3:1 as the consensus colour, so its contrast exception goes stale as well, and
+    // drift's dark label no longer reads on that darker fill.
+    expect(failures(palette)).toEqual([
+      'light stale exception mark drift',
+      'light solid badge drift',
+      'light ΔE trust consensus–drift',
+    ])
   })
 
   it('reports accepted overlaps with their mitigation note without failing them', () => {

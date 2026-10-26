@@ -12,7 +12,7 @@ import { monitorQueries, type HealthTone } from '@/domains/monitor'
 import { hasAnyRole, sessionQueries } from '@/domains/session'
 import { useSeen } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
-import { PageHeader, Panel, ReadPanel, SegmentedControl } from '@/shared/ui'
+import { PageHeader, Panel, ReadPanel, SegmentedControl, Select } from '@/shared/ui'
 
 import { conclusionOf, type Criterion } from './conclusion'
 import { ConfluenceView } from './ConfluencePanel'
@@ -189,19 +189,18 @@ export function AnalysisPage({ platform, address, onAddress }: AnalysisPageProps
           <>
             <label className="flex items-center gap-2 text-sm text-text-2">
               交易对
-              <select
+              <Select
                 value={symbol}
                 onChange={(event) => {
                   set({ symbol: event.target.value })
                 }}
-                className="h-9 rounded-control border border-rule-strong bg-ink-1 px-2 text-sm text-text-1"
               >
                 {choices.map((choice) => (
                   <option key={choice} value={choice}>
                     {choice}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <SegmentedControl
               label="分析周期"
@@ -273,7 +272,7 @@ export function AnalysisPage({ platform, address, onAddress }: AnalysisPageProps
       <Expandable title="市场上下文" note="相关性 · 链上流向 · 多币种对比 · 异常检测" initiallyOpen={false}>
         <div className="flex flex-col gap-4">
           <fieldset className="m-0 flex flex-wrap items-center gap-2 border-0 p-0">
-            <legend className="mb-1 text-xs text-text-3">对比的交易对（最多 4 个）</legend>
+            <legend className="mb-1.5 text-sm text-text-2">对比的交易对（最多 4 个）</legend>
             {choices.map((choice) => {
               const chosen = compare.includes(choice)
               return (

@@ -86,7 +86,7 @@ test.describe('workspace shell', () => {
     await openSettings(page)
 
     await expect(
-      page.getByRole('complementary', { name: '侧栏' }).getByRole('link', { name: 'CryptoGuard' }),
+      page.getByRole('complementary', { name: '侧栏' }).getByRole('button', { name: /^(收起|展开)侧栏$/ }),
     ).toBeInViewport()
     await expect(
       page.getByRole('region', { name: '脉搏条' }).getByRole('button', { name: /^系统状态：/ }),

@@ -77,7 +77,7 @@ export function DiagnosticsSection(): React.JSX.Element {
             </div>
             {/* Without clipboard access the same text is offered to select and copy by hand. */}
             {copied === 'failed' && (
-              <label className="flex flex-col gap-1 text-sm text-text-2">
+              <label className="flex flex-col gap-1.5 text-sm text-text-2">
                 诊断信息
                 <textarea
                   readOnly
@@ -86,7 +86,7 @@ export function DiagnosticsSection(): React.JSX.Element {
                   onFocus={(event) => {
                     event.currentTarget.select()
                   }}
-                  className="resize-y rounded-control border border-rule-strong bg-ink-1 px-3 py-2 font-mono text-xs text-text-1 focus:border-brand focus:outline-none"
+                  className="field resize-y px-3 py-2 font-mono text-xs"
                 />
               </label>
             )}

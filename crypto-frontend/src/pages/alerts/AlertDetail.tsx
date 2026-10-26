@@ -13,7 +13,7 @@ import {
 import { viewOf } from '@/shared/lib/errors'
 import { formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
-import { Button, KeyValueList, Markdown, Notice, SeverityMark, Tag } from '@/shared/ui'
+import { Button, Caveat, KeyValueList, Markdown, Notice, SeverityMark, Tag } from '@/shared/ui'
 
 import { changeText, localTime, priceText, utcTime } from './format'
 
@@ -154,7 +154,7 @@ export function AlertDetail({
         </p>
         <p className="text-sm text-text-1">{record.message === '' ? '（无说明）' : record.message}</p>
         {read.data === undefined && !read.failed && <p className="text-xs text-text-3">读取完整记录…</p>}
-        {read.failed && <p className="text-xs text-warning-fg">完整记录读取失败，以下为列表中的内容。</p>}
+        {read.failed && <Caveat>完整记录读取失败，以下为列表中的内容。</Caveat>}
       </header>
       <div className="flex flex-wrap gap-2">
         {record.lifecycle === 'open' && (

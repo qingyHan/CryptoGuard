@@ -84,9 +84,11 @@ export function CopilotPage({ platform, conversation, address, onSubjectTaken }:
       {conversation === undefined ? (
         <p className="text-sm text-text-3">正在加载研判…</p>
       ) : (
-        <div className="grid min-h-0 flex-1 gap-6 lg:grid-cols-[17rem_minmax(0,1fr)]">
+        // Two panels on the page's ground: the history and the conversation each on its own surface.
+        <div className="grid min-h-0 flex-1 gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
           {wide ? (
-            <div className="flex min-h-0 flex-col">
+            <div className="flex min-h-0 flex-col rounded-panel bg-ink-1 p-4 shadow-panel">
+              <h2 className="mb-3 text-sm font-semibold text-text-1">历史会话</h2>
               <SessionHistory platform={platform} conversation={conversation} />
             </div>
           ) : (
@@ -102,7 +104,7 @@ export function CopilotPage({ platform, conversation, address, onSubjectTaken }:
               </div>
             </Dialog>
           )}
-          <section aria-label="研判对话" className="flex min-h-0 flex-col">
+          <section aria-label="研判对话" className="flex min-h-0 flex-col rounded-panel bg-ink-1 p-5 shadow-panel">
             <ConversationPanel conversation={conversation} />
           </section>
         </div>

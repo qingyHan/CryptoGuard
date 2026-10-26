@@ -6,7 +6,7 @@ import { ApiError, failureText } from '@/shared/lib/errors'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import { useMediaQuery } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
-import { Button, ErrorState, Notice, Panel, Table } from '@/shared/ui'
+import { Button, Caveat, ErrorState, Notice, Panel, Table } from '@/shared/ui'
 
 const TIME = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -214,9 +214,7 @@ export function RunHistory({
       ) : (
         <div className="flex flex-col gap-4">
           {read.isError && (
-            <p className="text-xs text-warning-fg">
-              最近一次刷新失败（{failureText(read.error)}），显示的是之前读到的历史，暂不能对比。
-            </p>
+            <Caveat>最近一次刷新失败（{failureText(read.error)}），显示的是之前读到的历史，暂不能对比。</Caveat>
           )}
           {!wide ? (
             runs.length === 0 ? (
@@ -251,7 +249,7 @@ export function RunHistory({
                     <span className="flex justify-end">
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="action"
                         aria-label={`${run.runId === open ? '已打开' : '打开'}运行 ${short(run.runId)}`}
                         disabled={run.runId === open}
                         onClick={() => {
@@ -325,7 +323,7 @@ export function RunHistory({
                   render: (run) => (
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="action"
                       aria-label={`${run.runId === open ? '已打开' : '打开'}运行 ${short(run.runId)}`}
                       disabled={run.runId === open}
                       onClick={() => {

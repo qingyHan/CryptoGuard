@@ -1,1 +1,1 @@
-export { Notice } from './Notice'
+export { Caveat, Notice } from './Notice'
