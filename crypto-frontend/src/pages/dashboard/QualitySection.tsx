@@ -45,7 +45,7 @@ function Trend({
 }): React.JSX.Element {
   const latest = points?.at(-1)
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex h-full min-w-0 flex-col gap-2">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-xs font-medium text-text-3">{label}</h3>
         {latest !== undefined && (
@@ -53,7 +53,7 @@ function Trend({
         )}
       </div>
       {points === undefined || points.length === 0 ? (
-        <p className="grid h-36 place-items-center rounded-panel bg-ink-0 text-sm text-text-3">
+        <p className="grid min-h-36 flex-1 place-items-center rounded-panel bg-ink-0 text-sm text-text-3">
           {failed ? `${label}暂不可用` : points === undefined ? '读取中…' : '最近一小时没有数据'}
         </p>
       ) : (
@@ -62,6 +62,8 @@ function Trend({
           summary={`${label}，最近 ${String(points.length)} 分钟，最新 ${formatPercent(latest?.value ?? 0)}`}
           series={[{ id: label, kind: 'area', tone, points }]}
           height={144}
+          // As tall as the figures beside it, so both halves of the panel end together.
+          fill
           valueFormat={(value) => formatPercent(value, 0)}
           range={{ min: 0, max: 1 }}
         />
@@ -128,7 +130,8 @@ export function QualitySection(props: QualitySectionProps): React.JSX.Element {
             )}
           </div>
         )}
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
+        {/* The four rates and the automatic remediation side by side, one row where there is room. */}
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-5 lg:grid-cols-3 xl:grid-cols-5">
           {[
             ['质量分', share(quality?.avgScore)],
             ['覆盖率', share(quality?.coverage)],
@@ -140,23 +143,23 @@ export function QualitySection(props: QualitySectionProps): React.JSX.Element {
               <dd className="font-semibold text-text-1 tabular">{value}</dd>
             </div>
           ))}
+          <div className="min-w-0">
+            <dt className="text-xs text-text-3">自动处置</dt>
+            {remediation === undefined ? (
+              <dd className="text-text-3">{props.remediationFailed ? '处置状态暂不可用' : '读取中…'}</dd>
+            ) : (
+              <dd className="text-text-1">
+                {action === undefined ? '动作未知' : (REMEDIATION_ACTION_TEXT[action] ?? action)}
+                {remediation.active === true && remediation.expireAt !== undefined && (
+                  <span className="text-text-3">，{formatDuration(remediation.expireAt - now)}后到期</span>
+                )}
+                {remediation.impactedSymbols.length > 0 && (
+                  <span className="text-text-2">，涉及 {remediation.impactedSymbols.join('、')}</span>
+                )}
+              </dd>
+            )}
+          </div>
         </dl>
-        <div className="flex flex-col gap-1 text-sm">
-          <h3 className="text-xs font-medium text-text-3">自动处置</h3>
-          {remediation === undefined ? (
-            <p className="text-text-3">{props.remediationFailed ? '处置状态暂不可用' : '读取中…'}</p>
-          ) : (
-            <p className="text-text-1">
-              {action === undefined ? '动作未知' : (REMEDIATION_ACTION_TEXT[action] ?? action)}
-              {remediation.active === true && remediation.expireAt !== undefined && (
-                <span className="text-text-3">，{formatDuration(remediation.expireAt - now)}后到期</span>
-              )}
-              {remediation.impactedSymbols.length > 0 && (
-                <span className="text-text-2">，涉及 {remediation.impactedSymbols.join('、')}</span>
-              )}
-            </p>
-          )}
-        </div>
       </div>
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
         <Trend label="质量分趋势" points={props.qualityTrend} failed={props.qualityTrendFailed} tone="brand" />

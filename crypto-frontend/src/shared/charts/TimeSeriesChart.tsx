@@ -8,8 +8,10 @@ export interface TimeSeriesChartProps {
   /** What the chart shows, in words, for readers who cannot see it. */
   summary: string
   series: readonly ChartSeries[]
-  /** Height in px; the width follows the container. */
+  /** Height in px; the width follows the container. With `fill`, the least height it takes. */
   height: number
+  /** Grow with the box it sits in (a flex column), as tall as the content beside it. */
+  fill?: boolean
   /** The surface the chart sits on, as an ink token, so its background matches. */
   surface?: 'ink-0' | 'ink-1'
   valueFormat: (value: number) => string
@@ -35,6 +37,7 @@ export function TimeSeriesChart({
   valueFormat,
   range,
   interactive = false,
+  fill = false,
 }: TimeSeriesChartProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null)
   const [model, setModel] = useState<ChartModel | undefined>(undefined)
@@ -85,8 +88,16 @@ export function TimeSeriesChart({
   }, [model, series])
 
   return (
-    <figure aria-label={label} className="m-0">
-      <div ref={containerRef} aria-hidden="true" style={{ height: `${String(height)}px` }}>
+    <figure aria-label={label} className={fill ? 'm-0 flex min-h-0 flex-1 flex-col' : 'm-0'}>
+      <div
+        ref={containerRef}
+        aria-hidden="true"
+        className={fill ? 'flex-1' : undefined}
+        style={{
+          height: fill ? undefined : `${String(height)}px`,
+          minHeight: fill ? `${String(height)}px` : undefined,
+        }}
+      >
         {engineFailed ? (
           <p className="grid h-full place-items-center text-sm text-text-2">图表未能加载，刷新页面可重试。</p>
         ) : null}

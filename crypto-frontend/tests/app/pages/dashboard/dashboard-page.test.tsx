@@ -397,7 +397,8 @@ describe('dashboard · reading and refreshing', () => {
     serveDashboard({ overview: 'monitor/overview.flink-short' })
     await renderDashboard()
     const pipeline = region('数据管道')
-    const flink = await within(pipeline).findByText(/项未运行$/)
+    const flink = await within(pipeline).findByTitle(/项未运行$/)
+    expect(flink).toHaveAccessibleName(/^\d+ 项未运行$/)
     // Folded: the names are there for the asking, not on the station's line.
     const more = flink.closest('details')
     expect(more).not.toHaveAttribute('open')

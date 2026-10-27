@@ -3,6 +3,7 @@ import { DatabaseIcon } from '@phosphor-icons/react/dist/csr/Database'
 import { LightningIcon } from '@phosphor-icons/react/dist/csr/Lightning'
 import { PlugsConnectedIcon } from '@phosphor-icons/react/dist/csr/PlugsConnected'
 import { QueueIcon } from '@phosphor-icons/react/dist/csr/Queue'
+import { WarningCircleIcon } from '@phosphor-icons/react/dist/csr/WarningCircle'
 
 import type { AlertBacklog } from '@/domains/alerts'
 import { exchangeOf } from '@/domains/market'
@@ -31,7 +32,7 @@ interface Station {
   state: string
   /** Short figures on one line; a figure's longer wording, when it has one, is its hover title. */
   figures: readonly (string | { text: string; title: string })[]
-  /** One more line under the figures: which exchanges are online, or what to look at more closely. */
+  /** At the end of the figures' line: which exchanges are online, or a fold of what to look at closer. */
   detail?: React.ReactNode
   /** Records per second flowing into the next station, when known. */
   outflow: number | undefined
@@ -97,24 +98,29 @@ function StationView({ station }: { station: Station }): React.JSX.Element {
           <span className="text-sm font-semibold text-text-1">{station.name}</span>
           <span className={`text-xs font-semibold ${tone.text}`}>{station.state}</span>
         </p>
-        {station.figures.length > 0 && (
-          <p className="flex flex-wrap gap-x-1.5 text-xs whitespace-nowrap text-text-2 tabular">
-            {station.figures.map((figure, index) => {
-              const text = typeof figure === 'string' ? figure : figure.text
-              return (
-                <span key={text} title={typeof figure === 'string' ? undefined : figure.title}>
-                  {index > 0 && (
-                    <span aria-hidden="true" className="mr-1.5 text-text-3">
-                      ·
-                    </span>
-                  )}
-                  {text}
-                </span>
-              )
-            })}
-          </p>
-        )}
-        {station.detail}
+        {/* The second and last line: the figures, then whatever the station adds (the exchanges, a
+            fold of what did not run). */}
+        <div className="flex flex-wrap items-center gap-x-1.5 text-xs whitespace-nowrap text-text-2 tabular">
+          {station.figures.map((figure, index) => {
+            const text = typeof figure === 'string' ? figure : figure.text
+            return (
+              <span key={text} title={typeof figure === 'string' ? undefined : figure.title}>
+                {index > 0 && (
+                  <span aria-hidden="true" className="mr-1.5 text-text-3">
+                    ·
+                  </span>
+                )}
+                {text}
+              </span>
+            )
+          })}
+          {station.figures.length > 0 && station.detail !== undefined && (
+            <span aria-hidden="true" className="text-text-3">
+              ·
+            </span>
+          )}
+          {station.detail}
+        </div>
       </div>
     </div>
   )
@@ -124,13 +130,27 @@ function StationView({ station }: { station: Station }): React.JSX.Element {
  * What did not run, folded away: a short count on the station, the names on hover or once opened, so a
  * failure does not make the whole pipeline row taller.
  */
-function MoreAbout({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
+function MoreAbout({
+  label,
+  count,
+  children,
+}: {
+  label: string
+  count: number
+  children: React.ReactNode
+}): React.JSX.Element {
   return (
-    <details className="group relative text-xs">
-      <summary className="w-fit list-none rounded-cell text-critical-fg underline decoration-dotted underline-offset-2 [&::-webkit-details-marker]:hidden">
-        {label}
+    <details className="relative">
+      {/* A warning mark and the count keep the line short; the words are its name and title. */}
+      <summary
+        aria-label={label}
+        title={label}
+        className="flex w-fit list-none items-center gap-0.5 rounded-cell px-0.5 text-critical-fg hover:bg-ink-2 [&::-webkit-details-marker]:hidden"
+      >
+        <WarningCircleIcon size={14} weight="fill" aria-hidden="true" />
+        {count}
       </summary>
-      <div className="absolute top-full left-0 z-10 mt-1 w-max max-w-72 rounded-control bg-ink-1 px-3 py-2 text-text-2 shadow-overlay">
+      <div className="absolute top-full left-0 z-10 mt-1 w-max max-w-72 rounded-control bg-ink-1 px-3 py-2 whitespace-normal text-text-2 shadow-overlay">
         {children}
       </div>
     </details>
@@ -247,7 +267,7 @@ export function PipelineSection({
             ],
       detail:
         missing.length === 0 ? undefined : (
-          <MoreAbout label={`${String(missing.length)} 项未运行`}>
+          <MoreAbout label={`${String(missing.length)} 项未运行`} count={missing.length}>
             <p>未运行：{missing.join('、')}</p>
             <p className="mt-1 text-text-3">{ago(flink?.lastCheckpointAt, '检查点')}</p>
           </MoreAbout>

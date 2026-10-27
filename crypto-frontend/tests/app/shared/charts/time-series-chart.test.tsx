@@ -75,10 +75,17 @@ function engineGate(): { arrive: () => Promise<void>; fail: () => Promise<void> 
 
 const SERIES: readonly ChartSeries[] = [{ id: 'price', kind: 'line', tone: 'brand', points: [{ at: 1_000, value: 1 }] }]
 
-async function renderChart(): Promise<ReturnType<typeof render>> {
+async function renderChart(fill = false): Promise<ReturnType<typeof render>> {
   const { TimeSeriesChart } = await import('@/shared/charts/TimeSeriesChart')
   return render(
-    <TimeSeriesChart label="价格走势" summary="BTC 最近 2 小时" series={SERIES} height={240} valueFormat={String} />,
+    <TimeSeriesChart
+      label="价格走势"
+      summary="BTC 最近 2 小时"
+      series={SERIES}
+      height={240}
+      fill={fill}
+      valueFormat={String}
+    />,
   )
 }
 
@@ -99,6 +106,15 @@ describe('TimeSeriesChart', () => {
     expect(recorded.containers).toHaveLength(0)
     await gate.arrive()
     expect(recorded.containers).toHaveLength(1)
+  })
+
+  it('grows with its box when asked to fill, keeping its height as the least', async () => {
+    engineGate()
+    const { container } = await renderChart(true)
+    const frame = container.querySelector('[aria-hidden="true"]')
+    expect(frame).toHaveStyle({ minHeight: '240px' })
+    expect(frame).toHaveClass('flex-1')
+    expect(screen.getByRole('figure', { name: '价格走势' })).toHaveClass('flex-1')
   })
 
   it('draws the series in the frame once the engine arrives, and removes the chart on unmount', async () => {

@@ -63,7 +63,8 @@ export function CopilotPage({ platform, conversation, address, onSubjectTaken }:
   }, [launch, conversation, address, onSubjectTaken])
 
   return (
-    <div className="flex h-[calc(100dvh-7rem)] min-h-[32rem] flex-col gap-4 px-4 py-5 lg:px-6">
+    // Exactly the screen below the one-row top bar (56px and its rule): the conversation ends at the foot.
+    <div className="flex h-[calc(100dvh-3.5rem-1px)] min-h-[32rem] flex-col gap-4 px-4 py-5 lg:px-6">
       <PageHeader
         title="智能研判"
         actions={
