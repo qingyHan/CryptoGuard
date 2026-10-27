@@ -237,24 +237,63 @@
 - 草稿/已应用分离同套利页：`queryForm`→点“查询”→`appliedQuery`；刷新/定时器/实时过滤/可疑 symbol 过滤均用已应用值（测试）。
 
 ### 7. 测试揭示的必须行为
-- 页面边界暴露主状态 `data-state` 与 `aria-busy`（空载荷 → `empty`、非 busy）（`views/DqQuarantineWorkbench.test.js`）。
-- 可疑请求序号保护：旧响应晚到不能覆盖最新，也不能结束最新 loading（同上）。
-- 渲染要点：卡片/区块文案“24h 隔离事件、自动升级态、自动处置基线、人工接管态、事件确认态、人工接管与回切、事件确认与追责、最近处置审计、人工接管审计、事件确认审计、自治闭环校验、采集执行闭环、采集器已执行、Top 隔离原因、DQ 隔离工作台”；审计卡显示“来源：定时刷新”“前态：A / EX → B / EX”“恢复原因：人工接管已过期”“ops-amy / INC-42”“自然过期”；实时链路卡带 `realtime-link-card` 且在未订阅验证状态下不带 `live`（同上）。
-- 实时：`dqQuarantine` 事件使“最近实时事件”出现；`dqIncident` 事件使 `ALERT` 与新的 action 文案出现（同上）。
-- 并发：较新的主刷新不被旧响应覆盖，loading 结束（同上）。
-- 跨源可疑卡：展示 `4.20σ`、源 chip；点击 chip 以 `source` 过滤重新拉取（同上）。
-- 可疑失败不影响主数据，卡内显示“跨源可疑数据暂不可用（不影响隔离主数据）”；主源失败保留可重试错误（`loadError='quarantine unavailable'`）（同上）。
-- stale 语义：主/可疑快照保留（含空快照）→ `stale/isStale/updatedAt/retryable`；stale 期间实时事件不改 updatedAt；成功后清除；403 → `permission-denied`、`updatedAt=null`；可疑改变过滤条件后更新时间清空并为 `degraded`（同上）。
-- 可疑权限拒绝与主页面隔离：清空可疑数据但主页面保持 success；期间主刷新不再请求可疑，直到可疑被手动成功一次后恢复；较新拒绝之后旧成功不得复活；主拒绝后待决可疑响应不得写入（同上）。
-- 主/自治任一 401/403（含 `response.status`）→ 清空 items/incident(`{}`)/suspect/表单备注；隐藏指标条并显示占位；忽略实时；写操作不发请求；之后非权限错误仍保持 denied；一次成功后恢复为 empty（同上）。
-- 权限错误优先于其它错误（隔离离线 + 自治 403 → denied）；denied 时 2 分钟内不自动请求，手动成功后恢复轮询（同上）。
-- 三个写操作：成功→合并返回值到 `manualOverride/acknowledgement`、`ElMessage.success` 一次、再刷新一次（`getDqQuarantine` 共 2 次）、`actionLoading` 复位；发起后若发生过权限拒绝（即使后来恢复）→ 该成功被忽略（状态保持 `{}`、不提示、不刷新）；卸载后晚到的 resolve/reject 不改状态、不提示；写操作进行中重复触发被拒绝（只调用一次），卸载后触发被拒绝（同上）。
-- 草稿不进入刷新请求与实时过滤；新查询提交后旧数据立即清空；快捷操作只改目标字段（请求参数精确为 `{limit:120, symbol, reasonCode}` 等）（同上）。
-- 实时字段 camelCase 的 0 值优先于 snake_case 回退（`eventTime:0` 胜过 `event_time:9`，`dqScore:0` 等）（同上）。
-- 事件态非法子状态（`remediation.active:'false'`、`manualOverride:[]`、`acknowledgement.active:1`）整体丢弃，不污染快照（同上）。
-- 加载期间到达的行与部分事件态更新按到达顺序重放覆盖 REST 旧值（RECOVERING 覆盖 STARTING；remediation 子字段合并为 `{active:true, reason:'latest'}`）；缓冲上限 120 且与 REST 行去重（结果 120 行，首条 129，末条 10）；新查询丢弃旧查询缓冲，旧请求完成不得清空新缓冲；403 清空缓冲而 503 保留已合并行；卸载后待决快照与事件不再应用，回调不再写状态也不再发请求（同上）。
-- API 边界（`api/dqResponse.test.js`）：见 §2 契约；五个 DQ API 对 401/403/204 的 `code` 抛 `status`，对 `data:null/[]/'invalid'` 抛“DQ 响应格式无效”，成功返回原对象；写接口把 `{active:'false'}` 视为无效。
-- `subscribeFeatureTopic('dq-quarantine')` 后才订阅并分发（utils/websocket.test.js:113-204）。（自 A 清单 A-R7-08 移入）
+> 2026-10-27 为 B5 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。文末「跨域 E2E 行为」中属于本页的条目并入本节，并注明出处。
+
+- **E-Q7-01** 页面边界暴露主状态 `data-state` 与 `aria-busy`（空载荷 → `empty`、非 busy）（`views/DqQuarantineWorkbench.test.js`）。
+- **E-Q7-02** 可疑请求序号保护：旧响应晚到不能覆盖最新（同上）。
+- **E-Q7-03** 可疑请求序号保护：旧响应晚到不能结束最新的 loading（同上）。
+- **E-Q7-04** 渲染要点：卡片/区块文案“24h 隔离事件、自动升级态、自动处置基线、人工接管态、事件确认态、人工接管与回切、事件确认与追责、最近处置审计、人工接管审计、事件确认审计、自治闭环校验、采集执行闭环、采集器已执行、Top 隔离原因、DQ 隔离工作台”（同上）。
+- **E-Q7-05** 审计卡显示“来源：定时刷新”“前态：A / EX → B / EX”“恢复原因：人工接管已过期”“ops-amy / INC-42”“自然过期”（同上）。
+- **E-Q7-06** 实时链路卡带 `realtime-link-card` 且在未订阅验证状态下不带 `live`（同上）。
+- **E-Q7-07** 实时：`dqQuarantine` 事件使“最近实时事件”出现（同上）。
+- **E-Q7-08** 实时：`dqIncident` 事件使 `ALERT` 与新的 action 文案出现（同上）。
+- **E-Q7-09** 并发：较新的主刷新不被旧响应覆盖，loading 结束（同上）。
+- **E-Q7-10** 跨源可疑卡：展示 `4.20σ`、源 chip（同上）。
+- **E-Q7-11** 跨源可疑卡：点击源 chip 以 `source` 过滤重新拉取（同上）。
+- **E-Q7-12** 可疑失败不影响主数据，卡内显示“跨源可疑数据暂不可用（不影响隔离主数据）”（同上）。
+- **E-Q7-13** 主源失败保留可重试错误（`loadError='quarantine unavailable'`）（同上）。
+- **E-Q7-14** stale 语义：主/可疑快照保留（含空快照）→ `stale/isStale/updatedAt/retryable`（同上）。
+- **E-Q7-15** stale 期间实时事件不改 updatedAt（同上）。
+- **E-Q7-16** stale 在一次成功后清除（同上）。
+- **E-Q7-17** 403 → `permission-denied`、`updatedAt=null`（同上）。
+- **E-Q7-18** 可疑改变过滤条件后更新时间清空并为 `degraded`（同上）。
+- **E-Q7-19** 可疑权限拒绝与主页面隔离：清空可疑数据但主页面保持 success（同上）。
+- **E-Q7-20** 可疑权限拒绝期间主刷新不再请求可疑，直到可疑被手动成功一次后恢复（同上）。
+- **E-Q7-21** 可疑：较新拒绝之后旧成功不得复活（同上）。
+- **E-Q7-22** 主拒绝后待决可疑响应不得写入（同上）。
+- **E-Q7-23** 主/自治任一 401/403（含 `response.status`）→ 清空 items/incident(`{}`)/suspect/表单备注（同上）。
+- **E-Q7-24** 主/自治权限拒绝 → 隐藏指标条并显示占位（同上）。
+- **E-Q7-25** 权限拒绝期间忽略实时（同上）。
+- **E-Q7-26** 权限拒绝期间写操作不发请求（同上）。
+- **E-Q7-27** 权限拒绝之后的非权限错误仍保持 denied（同上）。
+- **E-Q7-28** 权限拒绝后一次成功恢复为 empty（同上）。
+- **E-Q7-29** 权限错误优先于其它错误（隔离离线 + 自治 403 → denied）（同上）。
+- **E-Q7-30** denied 时 2 分钟内不自动请求，手动成功后恢复轮询（同上）。
+- **E-Q7-31** 三个写操作成功 → 合并返回值到 `manualOverride/acknowledgement`（同上）。
+- **E-Q7-32** 写操作成功 → `ElMessage.success` 一次（同上）。
+- **E-Q7-33** 写操作成功 → 再刷新一次（`getDqQuarantine` 共 2 次），`actionLoading` 复位（同上）。
+- **E-Q7-34** 写操作发起后若发生过权限拒绝（即使后来恢复）→ 该成功被忽略（状态保持 `{}`、不提示、不刷新）（同上）。
+- **E-Q7-35** 卸载后晚到的写操作 resolve/reject 不改状态、不提示（同上）。
+- **E-Q7-36** 写操作进行中重复触发被拒绝（只调用一次）（同上）。
+- **E-Q7-37** 卸载后触发的写操作被拒绝（同上）。
+- **E-Q7-38** 草稿不进入刷新请求与实时过滤（同上）。
+- **E-Q7-39** 新查询提交后旧数据立即清空（同上）。
+- **E-Q7-40** 快捷操作只改目标字段（请求参数精确为 `{limit:120, symbol, reasonCode}` 等）（同上）。
+- **E-Q7-41** 实时字段 camelCase 的 0 值优先于 snake_case 回退（`eventTime:0` 胜过 `event_time:9`，`dqScore:0` 等）（同上）。
+- **E-Q7-42** 事件态非法子状态（`remediation.active:'false'`、`manualOverride:[]`、`acknowledgement.active:1`）整体丢弃，不污染快照（同上）。
+- **E-Q7-43** 加载期间到达的行与部分事件态更新按到达顺序重放覆盖 REST 旧值（RECOVERING 覆盖 STARTING；remediation 子字段合并为 `{active:true, reason:'latest'}`）（同上）。
+- **E-Q7-44** 实时缓冲上限 120 且与 REST 行去重（结果 120 行，首条 129，末条 10）（同上）。
+- **E-Q7-45** 新查询丢弃旧查询缓冲，旧请求完成不得清空新缓冲（同上）。
+- **E-Q7-46** 403 清空缓冲而 503 保留已合并行（同上）。
+- **E-Q7-47** 卸载后待决快照与事件不再应用，回调不再写状态也不再发请求（同上）。
+- **E-Q7-48** API 边界：五个 DQ API 对 401/403/204 的 `code` 抛 `status`（`api/dqResponse.test.js`；契约见 §2）。
+- **E-Q7-49** API 边界：对 `data:null/[]/'invalid'` 抛“DQ 响应格式无效”，成功返回原对象（同上）。
+- **E-Q7-50** API 边界：写接口把 `{active:'false'}` 视为无效（同上）。
+- **E-Q7-51** `subscribeFeatureTopic('dq-quarantine')` 后才订阅并分发（utils/websocket.test.js:113-204）。（自 A 清单 A-R7-08 移入）
+- **E-Q7-52** E2E：会话角色为 ROLE_USER 时 DQ “人工接管”按钮仍可见，说明写操作未做角色门控（缺陷，见 §8 D3）（`tests/e2e/execution-workbenches-theme.spec.js`）。（自本清单「跨域 E2E 行为」并入）
+- **E-Q7-53** E2E：DQ 的 `/api/analysis/dq/quarantine` 或 `/api/monitor/dq/autonomy` 业务或 HTTP 403：`.stats-bar`、`.el-table`、`.filter-form` 消失，恢复后重现（同上）。（自本清单「跨域 E2E 行为」并入）
+- **E-Q7-54** E2E：空快照后刷新失败 → stale，提示“实时事件不代表汇总已更新”“可疑数据刷新失败，保留上次快照”（同上）。（自本清单「跨域 E2E 行为」并入）
+- **E-Q7-55** E2E：可疑数据 403 仅局部隔离（“无权读取跨源可疑数据”），主页面保持 empty 且“人工接管”可见（同上）。（自本清单「跨域 E2E 行为」并入）
 
 ### 8. Vue 实现中的缺陷与坏味道
 - **D1（高，已确认）推流从未到达**：`DqQuarantineWorkbenchWorkspace.vue` 仅调用 `onWebSocketEvent('dqQuarantine' / 'dqIncident')`，**从未调用 `subscribeFeatureTopic('dq-quarantine')` 与 `subscribeFeatureTopic('dq-quarantine-incident')`**；`utils/websocket.js` 已把 DQ 主题改为按需订阅（`FEATURE_TOPIC_DESCRIPTORS`），默认连接只订阅 alerts/alert-brief/notifications/system，故 DQ 页的实时合并、事件态热更新、“最近实时事件”全为死代码，只靠 60s REST 轮询。更糟的是实时链路卡因 `wsConnected`（来自全局 socket 连接）显示“推送在线”，**给用户虚假的实时保证**。同时后端 DQ 只推**公共主题** `/topic/dq-quarantine`、`/topic/dq-quarantine/incident`（`WebSocketPushService.java:220,257`，另有按交易对 `/topic/dq-quarantine/{symbol}` 但前端无描述符），**没有租户/用户级变体**，意味着所有登录用户订阅同一份全局 DQ 事件；新实现订阅时应使用这两个公共主题（不要套用租户主题规则），并把“已订阅/收到过事件”纳入链路状态，而不是只看 socket 是否连通。
@@ -346,21 +385,46 @@
 无 URL query、无快捷键、无本地持久化、无跨页跳转（也无 Copilot 入口）。仅在组件内联动：导入/启停/同步后刷新三处数据源；候选选择→回填表单。
 
 ### 7. 测试揭示的必须行为
-- 候选启停按 symbol 串行：in-flight 时再次触发被忽略；失败保持原 `enabled`；成功后更新（`SymbolManagementWorkspace.test.js`）。
-- 目录同步单飞，结束后 `syncLoading=false`；失败路径经 `devError` 并提示 `error.message`，loading 复位（同上）。
-- 候选池失败保持可见错误（`data-state=error` + 文案）直至一次成功重试；刷新候选池时先清空行与选择，并拒绝使用旧选择导入；之后选择仅保留可见行；导入只提交一次且提交快照（同上）。
-- 确认框悬停期间被撤销读权限 → 确认后不得发送删除；页面卸载后确认也不发送；批量删除仅删除确认时描述的集合，之后选择集保留其余项（同上）。
-- 权限：主列表/候选/计价货币/候选池任一 401/403 → `permission-denied`、清空列表/选择/表单 id、关闭弹窗、同步等写操作不再发起；仅一次成功主列表恢复为 `empty`；请求发出后才被撤销的候选响应不得写回；复查遇网络错误仍 denied（同上）。
-- 分页响应格式非法（null、records 非数组、元素非对象、total 为负/小数/null/空串/非数字串）→ `data-state=error`、`retryable`、文案含“分页响应格式无效”、loading 复位；合法行与数字字符串 total（'1'→1）保留，状态 success（同上；`contracts/symbolConfig.test.js` 还要求 total 超过安全整数、布尔、空白串均拒绝，信封 `{code:200,data}` 被解包且不改写原对象，空结果合法）。
-- 旧查询（成功或失败）在新查询成功后到达时被忽略，不产生错误提示；loading 在最新查询完成前保持 true（同上）。
-- `formatExchangeList` 对 null/undefined/对象/字符串返回 `[]`，`formatExchanges(['OKX','Binance'])='OKX/Binance'`（同上）。
-- 日志/提示口径：列表失败调用 `devError('Failed to load symbol configs:')` 且 toast “加载失败”；候选/计价货币失败仅 `devWarn`；候选池失败 `devError` + toast “候选池加载失败”；同步失败 toast 为错误消息本体（同上）。
-- 价格区间校验：min>max 报“最小价格不能大于最大价格”（同上）。
-- 异步表单校验返回时若页面已卸载，不得提交新增/更新（同上）。
-- 页面边界暴露 `data-state/aria-busy`（空载荷 → `empty`、非 busy）（同上）。
-- 路由元数据：主工作台共 13 个（router/index.test.js:29-44）。（自 A 清单 A-S7-27 移入）
-- 角色规则：`symbol-management` 仅 ROLE_ADMIN，`storage-governance` 为 ROLE_ADMIN 或 ROLE_OPS，`data-lineage` 无角色要求（router/index.test.js:46-73）。（自 A 清单 A-S7-28 移入）
-- e2e：ROLE_USER 访问 `/symbol-management` 落到 `/dashboard`（tests/e2e/auth-and-preference.spec.js:349-355）。（自 A 清单 A-S7-33 移入）
+> 2026-10-27 为 B5 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。文末「跨域 E2E 行为」中属于本页的条目并入本节，并注明出处。
+
+- **E-Y7-01** 候选启停按 symbol 串行：in-flight 时再次触发被忽略（`SymbolManagementWorkspace.test.js`）。
+- **E-Y7-02** 候选启停失败保持原 `enabled`；成功后更新（同上）。
+- **E-Y7-03** 目录同步单飞，结束后 `syncLoading=false`（同上）。
+- **E-Y7-04** 目录同步失败经 `devError` 并提示 `error.message`，loading 复位（同上）。
+- **E-Y7-05** 候选池失败保持可见错误（`data-state=error` + 文案）直至一次成功重试（同上）。
+- **E-Y7-06** 刷新候选池时先清空行与选择，并拒绝使用旧选择导入（同上）。
+- **E-Y7-07** 刷新候选池之后，选择仅保留可见行（同上）。
+- **E-Y7-08** 导入只提交一次且提交快照（同上）。
+- **E-Y7-09** 确认框悬停期间被撤销读权限 → 确认后不得发送删除（同上）。
+- **E-Y7-10** 页面卸载后确认删除也不发送（同上）。
+- **E-Y7-11** 批量删除仅删除确认时描述的集合，之后选择集保留其余项（同上）。
+- **E-Y7-12** 权限：主列表/候选/计价货币/候选池任一 401/403 → `permission-denied`、清空列表/选择/表单 id、关闭弹窗（同上）。
+- **E-Y7-13** 权限拒绝后同步等写操作不再发起（同上）。
+- **E-Y7-14** 权限拒绝后，仅一次成功的主列表恢复为 `empty`（同上）。
+- **E-Y7-15** 请求发出后才被撤销的候选响应不得写回（同上）。
+- **E-Y7-16** 权限复查遇网络错误仍为 denied（同上）。
+- **E-Y7-17** 分页响应格式非法（null、records 非数组、元素非对象、total 为负/小数/null/空串/非数字串）→ `data-state=error`、`retryable`、文案含“分页响应格式无效”、loading 复位（同上）。
+- **E-Y7-18** 分页响应中合法行与数字字符串 total（'1'→1）保留，状态 success（同上）。
+- **E-Y7-19** 分页 total 超过安全整数、为布尔或空白串均拒绝（`contracts/symbolConfig.test.js`）。
+- **E-Y7-20** 信封 `{code:200,data}` 被解包且不改写原对象，空结果合法（同上）。
+- **E-Y7-21** 旧查询（成功或失败）在新查询成功后到达时被忽略，不产生错误提示（`SymbolManagementWorkspace.test.js`）。
+- **E-Y7-22** loading 在最新查询完成前保持 true（同上）。
+- **E-Y7-23** `formatExchangeList` 对 null/undefined/对象/字符串返回 `[]`（同上）。
+- **E-Y7-24** `formatExchanges(['OKX','Binance'])='OKX/Binance'`（同上）。
+- **E-Y7-25** 列表失败调用 `devError('Failed to load symbol configs:')` 且 toast “加载失败”（同上）。
+- **E-Y7-26** 候选/计价货币失败仅 `devWarn`（同上）。
+- **E-Y7-27** 候选池失败 `devError` + toast “候选池加载失败”（同上）。
+- **E-Y7-28** 同步失败 toast 为错误消息本体（同上）。
+- **E-Y7-29** 价格区间校验：min>max 报“最小价格不能大于最大价格”（同上）。
+- **E-Y7-30** 异步表单校验返回时若页面已卸载，不得提交新增/更新（同上）。
+- **E-Y7-31** 页面边界暴露 `data-state/aria-busy`（空载荷 → `empty`、非 busy）（同上）。
+- **E-Y7-32** 路由元数据：主工作台共 13 个（router/index.test.js:29-44）。（自 A 清单 A-S7-27 移入）
+- **E-Y7-33** 角色规则：`symbol-management` 仅 ROLE_ADMIN（router/index.test.js:46-73）。（自 A 清单 A-S7-28 移入；同条中存储治理与数据血缘的规则见 E-G7、E-L7）
+- **E-Y7-34** e2e：ROLE_USER 访问 `/symbol-management` 落到 `/dashboard`（tests/e2e/auth-and-preference.spec.js:349-355）。（自 A 清单 A-S7-33 移入）
+- **E-Y7-35** E2E：权限拒绝由“查询”触发，恢复用“重新检查权限”（`tests/e2e/governance-workbenches-theme.spec.js`）。（自本清单「跨域 E2E 行为」并入）
+- **E-Y7-36** E2E：权限拒绝时新增类操作按钮隐藏，期间写请求为空（同上）。（自本清单「跨域 E2E 行为」并入）
+- **E-Y7-37** E2E：候选池刷新清空选择并带 aria-busy / data-state（同上）。（自本清单「跨域 E2E 行为」并入）
+- **E-Y7-38** E2E：交易对表格在 640/768/1024/1280px 下可键盘滚动（同上）。（自本清单「跨域 E2E 行为」并入）
 
 ### 8. Vue 实现中的缺陷与坏味道
 - S1：候选池表头“活跃来源”显示的是 `exchangeCount`，但候选池用 `enabledOnly:false`，后端此时返回全部来源数而非活跃来源数，列名/数据口径不一致；交易所 tag 取 `activeExchanges`，与数量列不对应。
@@ -439,19 +503,41 @@
 无 URL query、无快捷键、无本地持久化、无跨页跳转、无 Copilot 入口。图表随主题切换重算配色。
 
 ### 7. 测试揭示的必须行为
-- 权限复查失败（网络错误）时保持 denied、`loading` 复位（`views/StorageGovernance.test.js`）。
-- 真实清理的确认悬停期间读权限丢失 → 确认后不得调用 `runLifecycleJob`；页面卸载后确认亦不得执行；任务进行中重复触发被拒绝（同上）。
-- 三个读接口中任一 401/403（含 `response.status`）→ `permission-denied`、`data=null`、`retryable=false`、清空 overview/policies/latestJob、关闭编辑弹窗并重置 `editorForm.id=null`、演练也不再发请求；下一次全成功刷新 → `success`（同上）。
-- 全部读取失败 → `error`、`retryable`、`errorCode='storage_unavailable'`；随后重试且概览成功、无 `loadWarning` → `success`、`retryable=false`、`errorCode=null`；若仍有部分接口失败则为 `degraded`，不会进入 `success`（同上）。
-- 页面边界：成功态 `data-state=success`、`aria-busy=false`（概览全 0 也属成功）（同上）。
-- 渲染：UNKNOWN 风险显示“存储风险状态未知/未知/UNAVAILABLE/配置的数据卷路径不存在”；HEALTHY 显示“数据卷磁盘/存储风险处于健康区间/正常”；CRITICAL 显示“存储风险已达临界阈值/高危/READY/95.00%/70.00% / 85.00%”（同上）。
-- 并发刷新：旧刷新晚到不得覆盖最新快照（`totalBytes=9`、`latestJob.status=SUCCESS`），且 `loading=false`（同上）。
-- 趋势：≥2 点渲染图表且不显示“数据采集中”；<2 点显示空态；乱序输入按时间升序处理（同上）。
-- 部分失败：成功区块保留，横幅包含“用量趋势”，`devError('加载存储用量趋势失败:', err)`（同上）。
-- 失败作业不得提示成功：`ElMessage.error('database unavailable')`、无 success；`formatBytes(null)='未采集'`、`formatBytes(0)='0 B'`（同上）。
-- API 边界：401/403/500 信封均抛带 `status` 的错误；成功返回原数据；`getStorageUsageTrend(14)` 传 `params:{days:14}`；`updateLifecyclePolicy` 请求 PUT `/admin/lifecycle/policies/{id}`（`api/storageAdmin*.test.js`）。
-- `normalizeStorageRisk`：路径缺失→UNKNOWN/未知/info/AUDIT=UNAVAILABLE/描述含“数据卷路径不存在”；CRITICAL→高危/danger，保留使用率与阈值，描述含“整盘占用不等于本项目用量”（`utils/storageRisk.test.js`）。
-- 存储风险归一（utils/storageRisk.test.js）。（自 A 清单 A-R7-34 移入）
+> 2026-10-27 为 B5 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。文末「跨域 E2E 行为」中属于本页的条目并入本节，并注明出处。
+
+- **E-G7-01** 权限复查失败（网络错误）时保持 denied、`loading` 复位（`views/StorageGovernance.test.js`）。
+- **E-G7-02** 真实清理的确认悬停期间读权限丢失 → 确认后不得调用 `runLifecycleJob`（同上）。
+- **E-G7-03** 页面卸载后确认亦不得执行清理（同上）。
+- **E-G7-04** 清理任务进行中重复触发被拒绝（同上）。
+- **E-G7-05** 三个读接口中任一 401/403（含 `response.status`）→ `permission-denied`、`data=null`、`retryable=false`、清空 overview/policies/latestJob（同上）。
+- **E-G7-06** 权限拒绝 → 关闭编辑弹窗并重置 `editorForm.id=null`（同上）。
+- **E-G7-07** 权限拒绝期间演练也不再发请求（同上）。
+- **E-G7-08** 权限拒绝后下一次全成功刷新 → `success`（同上）。
+- **E-G7-09** 全部读取失败 → `error`、`retryable`、`errorCode='storage_unavailable'`（同上）。
+- **E-G7-10** 随后重试且概览成功、无 `loadWarning` → `success`、`retryable=false`、`errorCode=null`（同上）。
+- **E-G7-11** 仍有部分接口失败则为 `degraded`，不会进入 `success`（同上）。
+- **E-G7-12** 页面边界：成功态 `data-state=success`、`aria-busy=false`（概览全 0 也属成功）（同上）。
+- **E-G7-13** 渲染：UNKNOWN 风险显示“存储风险状态未知/未知/UNAVAILABLE/配置的数据卷路径不存在”（同上）。
+- **E-G7-14** 渲染：HEALTHY 显示“数据卷磁盘/存储风险处于健康区间/正常”（同上）。
+- **E-G7-15** 渲染：CRITICAL 显示“存储风险已达临界阈值/高危/READY/95.00%/70.00% / 85.00%”（同上）。
+- **E-G7-16** 并发刷新：旧刷新晚到不得覆盖最新快照（`totalBytes=9`、`latestJob.status=SUCCESS`），且 `loading=false`（同上）。
+- **E-G7-17** 趋势：≥2 点渲染图表且不显示“数据采集中”（同上）。
+- **E-G7-18** 趋势：<2 点显示空态（同上）。
+- **E-G7-19** 趋势：乱序输入按时间升序处理（同上）。
+- **E-G7-20** 部分失败：成功区块保留，横幅包含“用量趋势”，`devError('加载存储用量趋势失败:', err)`（同上）。
+- **E-G7-21** 失败作业不得提示成功：`ElMessage.error('database unavailable')`、无 success（同上）。
+- **E-G7-22** `formatBytes(null)='未采集'`、`formatBytes(0)='0 B'`（同上）。
+- **E-G7-23** API 边界：401/403/500 信封均抛带 `status` 的错误；成功返回原数据（`api/storageAdmin*.test.js`）。
+- **E-G7-24** API：`getStorageUsageTrend(14)` 传 `params:{days:14}`（同上）。
+- **E-G7-25** API：`updateLifecyclePolicy` 请求 PUT `/admin/lifecycle/policies/{id}`（同上）。
+- **E-G7-26** `normalizeStorageRisk`：路径缺失 → UNKNOWN/未知/info/AUDIT=UNAVAILABLE/描述含“数据卷路径不存在”（`utils/storageRisk.test.js`）。
+- **E-G7-27** `normalizeStorageRisk`：CRITICAL → 高危/danger，保留使用率与阈值，描述含“整盘占用不等于本项目用量”（同上）。
+- **E-G7-28** 存储风险归一（utils/storageRisk.test.js）。（自 A 清单 A-R7-34 移入；与 E-G7-26、E-G7-27 同一出处）
+- **E-G7-29** 角色规则：`storage-governance` 为 ROLE_ADMIN 或 ROLE_OPS（router/index.test.js:46-73）。（自 A 清单 A-S7-28 移入，经交易对管理 §7 拆出）
+- **E-G7-30** E2E：权限拒绝由“刷新”触发，恢复也用“刷新”（`tests/e2e/governance-workbenches-theme.spec.js`）。（自本清单「跨域 E2E 行为」并入）
+- **E-G7-31** E2E：权限拒绝时“执行清理”禁用，期间写请求为空（同上）。（自本清单「跨域 E2E 行为」并入）
+- **E-G7-32** E2E：暗色主题下风险指标（`.risk-metric`）与汇总卡（`.summary-card`）背景为 `--color-bg-elevated`（同上）。（自本清单「跨域 E2E 行为」并入）
+- **E-G7-33** E2E：路由切换后 scrollTop 重置（同上）。（自本清单「跨域 E2E 行为」并入）
 
 ### 8. Vue 实现中的缺陷与坏味道
 - G1：趋势请求 `days=7` 但前端 `slice(-60)`，仅显示最近 60 个样本（约 5 小时）；与“7 天趋势”意图不符，且无法切换时间范围；Kafka 系列常驻 0/未采集（后端注释亦承认 api 侧 Kafka 字节不便携）。
@@ -536,20 +622,46 @@
 无 URL query、无键盘快捷键（仅图区可聚焦滚动）、无本地持久化（布局模式/缩放/清单展开不记忆）、无跨页跳转。路由切换后滚动重置到顶部（E2E，属 App 壳层行为）。
 
 ### 7. 测试揭示的必须行为
-- 节点失败与空数据区分：失败 `error`+`retryable`+告警；重试成功且为空 → `empty`、`errorCode=null`（`views/DataLineage.test.js`）。
-- 数字 `0` 为合法 id：拓扑与桑基边一致；点击节点后 `selectedNode==='0'`；桑基点击同名节点切换取消聚焦（同上；`lineageLayout.test.js`）。
-- 桑基图不继承拓扑缩放（`zoom:1`、宽 100%），标签宽度随容器收缩（<70），末列标签宽固定 80（同上）。
-- 任一接口 401/403（含 `response.status`）→ denied：`data=null`、`retryable=false`、清空节点/链路/聚焦/清单、隐藏工作区与汇总、显示占位；之后一次全成功 → `success`（同上；E2E `data-lineage.spec.js` 对 nodes/links × 业务 403/HTTP 403 全覆盖，并要求：denied 时“展开节点清单”禁用、无 a11y 违规；用 503 重试仍保持 denied 且按钮不再 loading；恢复后选中态与侧栏被清除、清单按钮可用、无页面报错）。
-- 部分刷新不得恢复被拒内容（节点 403 后，节点成功但链路失败仍 denied）；较新的 denied 之后旧请求晚到的成功不得复活；旧请求（成功/失败）不覆盖新结果且不记日志（同上）。
-- 选中节点在刷新后消失 → 清除聚焦（同上）。
-- 链路失败：`degraded`、`retryable`、`errorCode='lineage_links_unavailable'`、节点保留、`links=[]`、`loadWarning` 含“仅展示节点运行状态”、记录 `devError('加载数据血缘链路失败:', error)`；恢复后 `success`（同上）。
-- 卸载后不提交挂起结果、不记日志（同上）。
-- 汇总与风险：三节点(RUNNING/DEGRADED/STALE) → `{total:3, healthy:1, degraded:1, risky:1}`；风险条含“dws_kline_1m · 退化”“WebSocket Push · 数据滞后”；拓扑 SVG 存在且 `role=group`；清单默认收起，展开后 3 个芯片；点击芯片出现选中说明；切换桑基后选中节点边框宽 4；再次点击桑基节点取消说明（同上）。
-- 服务端文本转义：节点名含 `<img …>` 不生成 `img` 元素，tooltip 输出 `&lt;img`（同上）。
-- 链路端点可混用 id 与 name：`{source:'source-id', target:'ODS Trades'}` → 拓扑边 `source-id → ods-id`，桑基边 `Binance → ODS Trades`（同上）。
-- 布局精确输出（`lineageLayout.test.js`）：悬空引用被忽略；path 字符串如 §3；桑基深度按依赖而非 layer（`job→topic` 得 depth `[0,1]`），孤立节点计数，出现回边 → `cyclic=true`。
-- E2E：T01 加载即调用 nodes 与 links；T02 拓扑 SVG 可见；T03 节点“Binance/OKX”可见；T04/T05 拓扑↔桑基切换（桑基为 canvas）；T06 双 500 → `data-state=error`、无 SVG，点“重试”后 `success`（`tests/e2e/data-lineage.spec.js`）。暗色主题：`.summary-card` 背景须等于 `--color-bg-elevated`；图中 `path[marker-end]`、`.topology-node` 数量>0，画布宽高>0（`governance-workbenches-theme.spec.js`）。
-- 可访问性：数据血缘页亮/暗主题通过 WCAG A/AA 自动审计（tests/e2e/accessibility.spec.js:72-86）。（自 A 清单 A-W7-49 移入）
+> 2026-10-27 为 B5 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。文末「跨域 E2E 行为」中属于本页的条目并入本节，并注明出处。
+
+- **E-L7-01** 节点失败：`error`+`retryable`+告警（`views/DataLineage.test.js`）。
+- **E-L7-02** 节点失败后重试成功且为空 → `empty`、`errorCode=null`（同上）。
+- **E-L7-03** 数字 `0` 为合法 id：拓扑与桑基边一致（同上；`lineageLayout.test.js`）。
+- **E-L7-04** 点击 id 为 `0` 的节点后 `selectedNode==='0'`（同上）。
+- **E-L7-05** 桑基点击同名节点切换取消聚焦（同上）。
+- **E-L7-06** 桑基图不继承拓扑缩放（`zoom:1`、宽 100%）（同上）。
+- **E-L7-07** 桑基标签宽度随容器收缩（<70），末列标签宽固定 80（同上）。
+- **E-L7-08** 任一接口 401/403（含 `response.status`）→ denied：`data=null`、`retryable=false`、清空节点/链路/聚焦/清单、隐藏工作区与汇总、显示占位（同上）。
+- **E-L7-09** 权限拒绝之后一次全成功 → `success`（同上）。
+- **E-L7-10** E2E：nodes/links × 业务 403/HTTP 403 全覆盖；denied 时“展开节点清单”禁用、无 a11y 违规（`tests/e2e/data-lineage.spec.js`）。
+- **E-L7-11** E2E：用 503 重试仍保持 denied，且按钮不再 loading（同上）。
+- **E-L7-12** E2E：恢复后选中态与侧栏被清除、清单按钮可用、无页面报错（同上）。
+- **E-L7-13** 部分刷新不得恢复被拒内容（节点 403 后，节点成功但链路失败仍 denied）（`views/DataLineage.test.js`）。
+- **E-L7-14** 较新的 denied 之后，旧请求晚到的成功不得复活（同上）。
+- **E-L7-15** 旧请求（成功/失败）不覆盖新结果且不记日志（同上）。
+- **E-L7-16** 选中节点在刷新后消失 → 清除聚焦（同上）。
+- **E-L7-17** 链路失败：`degraded`、`retryable`、`errorCode='lineage_links_unavailable'`、节点保留、`links=[]`（同上）。
+- **E-L7-18** 链路失败：`loadWarning` 含“仅展示节点运行状态”，记录 `devError('加载数据血缘链路失败:', error)`（同上）。
+- **E-L7-19** 链路恢复后 `success`（同上）。
+- **E-L7-20** 卸载后不提交挂起结果、不记日志（同上）。
+- **E-L7-21** 汇总：三节点（RUNNING/DEGRADED/STALE）→ `{total:3, healthy:1, degraded:1, risky:1}`（同上）。
+- **E-L7-22** 风险条含“dws_kline_1m · 退化”“WebSocket Push · 数据滞后”（同上）。
+- **E-L7-23** 拓扑 SVG 存在且 `role=group`（同上）。
+- **E-L7-24** 节点清单默认收起，展开后 3 个芯片；点击芯片出现选中说明（同上）。
+- **E-L7-25** 切换桑基后选中节点边框宽 4；再次点击桑基节点取消说明（同上）。
+- **E-L7-26** 服务端文本转义：节点名含 `<img …>` 不生成 `img` 元素，tooltip 输出 `&lt;img`（同上）。
+- **E-L7-27** 链路端点可混用 id 与 name：`{source:'source-id', target:'ODS Trades'}` → 拓扑边 `source-id → ods-id`，桑基边 `Binance → ODS Trades`（同上）。
+- **E-L7-28** 布局：悬空引用被忽略（`lineageLayout.test.js`）。
+- **E-L7-29** 布局：path 字符串如 §3（同上）。
+- **E-L7-30** 布局：桑基深度按依赖而非 layer（`job→topic` 得 depth `[0,1]`），孤立节点计数（同上）。
+- **E-L7-31** 布局：出现回边 → `cyclic=true`（同上）。
+- **E-L7-32** E2E T01：加载即调用 nodes 与 links（`tests/e2e/data-lineage.spec.js`）。
+- **E-L7-33** E2E T02/T03：拓扑 SVG 可见，节点“Binance/OKX”可见（同上）。
+- **E-L7-34** E2E T04/T05：拓扑与桑基互相切换（桑基为 canvas）（同上）。
+- **E-L7-35** E2E T06：双 500 → `data-state=error`、无 SVG，点“重试”后 `success`（同上）。
+- **E-L7-36** 暗色主题：`.summary-card` 背景等于 `--color-bg-elevated`；图中 `path[marker-end]`、`.topology-node` 数量>0，画布宽高>0（`governance-workbenches-theme.spec.js`）。
+- **E-L7-37** 可访问性：数据血缘页亮/暗主题通过 WCAG A/AA 自动审计（tests/e2e/accessibility.spec.js:72-86）。（自 A 清单 A-W7-49 移入）
+- **E-L7-38** 角色规则：`data-lineage` 无角色要求（router/index.test.js:46-73）。（自 A 清单 A-S7-28 移入，经交易对管理 §7 拆出）
 
 ### 8. Vue 实现中的缺陷与坏味道
 - L1：状态汇总在前后端各算一遍且口径不同——后端 `runningCount` 不含 IDLE，前端 `healthy` 含 IDLE；后端 `riskCount` 含 DEGRADED，前端把 DEGRADED/STARTING 单列；`UNKNOWN/UNOBSERVED` 不属于任一类使得三类之和 ≠ 总数；`/lineage/summary` 未被使用。
@@ -569,6 +681,8 @@
 
 
 ## 跨域 E2E 行为（governance / execution 主题规格）
+
+> 2026-10-27：以下条目中属于质量隔离台、交易对管理、存储治理、数据血缘的部分已编号并入各页第 7 节（E-Q7、E-Y7、E-G7、E-L7）；套利部分见 E-A7。本节保留原文作出处。
 
 - `tests/e2e/governance-workbenches-theme.spec.js`：
   - symbol-management 权限拒绝：触发“查询”、恢复用“重新检查权限”；拒绝时新增类操作按钮隐藏；期间写请求必须为空。
