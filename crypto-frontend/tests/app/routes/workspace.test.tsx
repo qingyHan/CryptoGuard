@@ -158,7 +158,7 @@ describe('workspace shell', () => {
       within(groups)
         .getAllByRole('heading', { level: 2 })
         .map((heading) => heading.textContent),
-    ).toEqual(['观察', '调查', '验证'])
+    ).toEqual(['观察', '调查', '验证', '数据与运行'])
 
     await user.click(within(groups).getByRole('link', { name: '运行总览' }))
 
@@ -365,7 +365,8 @@ describe('command palette', () => {
 
     await user.keyboard('{Control>}k{/Control}')
     const palette = await screen.findByRole('dialog', { name: '命令面板' })
-    await user.type(within(palette).getByRole('combobox'), 'qqqq')
+    // No page name, keyword or path holds six z's.
+    await user.type(within(palette).getByRole('combobox'), 'zzzzzz')
     expect(await within(palette).findByText('没有匹配的页面或操作')).toBeInTheDocument()
     expect(within(palette).queryByRole('option')).not.toBeInTheDocument()
   })

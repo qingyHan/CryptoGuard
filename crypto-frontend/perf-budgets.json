@@ -22,6 +22,7 @@
     "_workspace/models.tsx": 220,
     "_workspace/strategies.tsx": 220,
     "_workspace/backtest.tsx": 220,
-    "_workspace/paper-trading.tsx": 220
+    "_workspace/paper-trading.tsx": 220,
+    "_workspace/dq-quarantine.tsx": 220
   }
 }

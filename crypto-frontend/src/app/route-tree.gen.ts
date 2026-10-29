@@ -20,6 +20,7 @@ import { Route as WorkspaceBacktestRouteImport } from './../routes/_workspace/ba
 import { Route as WorkspaceCopilotRouteImport } from './../routes/_workspace/copilot'
 import { Route as WorkspaceDashboardRouteImport } from './../routes/_workspace/dashboard'
 import { Route as WorkspaceDesignRouteImport } from './../routes/_workspace/design'
+import { Route as WorkspaceDqQuarantineRouteImport } from './../routes/_workspace/dq-quarantine'
 import { Route as WorkspaceMarketRouteImport } from './../routes/_workspace/market'
 import { Route as WorkspaceModelsRouteImport } from './../routes/_workspace/models'
 import { Route as WorkspacePaperTradingRouteImport } from './../routes/_workspace/paper-trading'
@@ -80,6 +81,11 @@ const WorkspaceDesignRoute = WorkspaceDesignRouteImport.update({
   path: '/design',
   getParentRoute: () => WorkspaceRoute,
 } as any)
+const WorkspaceDqQuarantineRoute = WorkspaceDqQuarantineRouteImport.update({
+  id: '/dq-quarantine',
+  path: '/dq-quarantine',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
 const WorkspaceMarketRoute = WorkspaceMarketRouteImport.update({
   id: '/market',
   path: '/market',
@@ -117,6 +123,7 @@ export interface FileRoutesByFullPath {
   '/copilot': typeof WorkspaceCopilotRoute
   '/dashboard': typeof WorkspaceDashboardRoute
   '/design': typeof WorkspaceDesignRoute
+  '/dq-quarantine': typeof WorkspaceDqQuarantineRoute
   '/market': typeof WorkspaceMarketRoute
   '/models': typeof WorkspaceModelsRoute
   '/paper-trading': typeof WorkspacePaperTradingRoute
@@ -133,6 +140,7 @@ export interface FileRoutesByTo {
   '/copilot': typeof WorkspaceCopilotRoute
   '/dashboard': typeof WorkspaceDashboardRoute
   '/design': typeof WorkspaceDesignRoute
+  '/dq-quarantine': typeof WorkspaceDqQuarantineRoute
   '/market': typeof WorkspaceMarketRoute
   '/models': typeof WorkspaceModelsRoute
   '/paper-trading': typeof WorkspacePaperTradingRoute
@@ -152,6 +160,7 @@ export interface FileRoutesById {
   '/_workspace/copilot': typeof WorkspaceCopilotRoute
   '/_workspace/dashboard': typeof WorkspaceDashboardRoute
   '/_workspace/design': typeof WorkspaceDesignRoute
+  '/_workspace/dq-quarantine': typeof WorkspaceDqQuarantineRoute
   '/_workspace/market': typeof WorkspaceMarketRoute
   '/_workspace/models': typeof WorkspaceModelsRoute
   '/_workspace/paper-trading': typeof WorkspacePaperTradingRoute
@@ -172,6 +181,7 @@ export interface FileRouteTypes {
     | '/copilot'
     | '/dashboard'
     | '/design'
+    | '/dq-quarantine'
     | '/market'
     | '/models'
     | '/paper-trading'
@@ -188,6 +198,7 @@ export interface FileRouteTypes {
     | '/copilot'
     | '/dashboard'
     | '/design'
+    | '/dq-quarantine'
     | '/market'
     | '/models'
     | '/paper-trading'
@@ -206,6 +217,7 @@ export interface FileRouteTypes {
     | '/_workspace/copilot'
     | '/_workspace/dashboard'
     | '/_workspace/design'
+    | '/_workspace/dq-quarantine'
     | '/_workspace/market'
     | '/_workspace/models'
     | '/_workspace/paper-trading'
@@ -299,6 +311,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceDesignRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/dq-quarantine': {
+      id: '/_workspace/dq-quarantine'
+      path: '/dq-quarantine'
+      fullPath: '/dq-quarantine'
+      preLoaderRoute: typeof WorkspaceDqQuarantineRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
     '/_workspace/market': {
       id: '/_workspace/market'
       path: '/market'
@@ -345,6 +364,7 @@ interface WorkspaceRouteChildren {
   WorkspaceCopilotRoute: typeof WorkspaceCopilotRoute
   WorkspaceDashboardRoute: typeof WorkspaceDashboardRoute
   WorkspaceDesignRoute: typeof WorkspaceDesignRoute
+  WorkspaceDqQuarantineRoute: typeof WorkspaceDqQuarantineRoute
   WorkspaceMarketRoute: typeof WorkspaceMarketRoute
   WorkspaceModelsRoute: typeof WorkspaceModelsRoute
   WorkspacePaperTradingRoute: typeof WorkspacePaperTradingRoute
@@ -361,6 +381,7 @@ const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceCopilotRoute: WorkspaceCopilotRoute,
   WorkspaceDashboardRoute: WorkspaceDashboardRoute,
   WorkspaceDesignRoute: WorkspaceDesignRoute,
+  WorkspaceDqQuarantineRoute: WorkspaceDqQuarantineRoute,
   WorkspaceMarketRoute: WorkspaceMarketRoute,
   WorkspaceModelsRoute: WorkspaceModelsRoute,
   WorkspacePaperTradingRoute: WorkspacePaperTradingRoute,

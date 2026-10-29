@@ -14,6 +14,7 @@ import { GaugeIcon } from '@phosphor-icons/react/dist/csr/Gauge'
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
 import { SlidersHorizontalIcon } from '@phosphor-icons/react/dist/csr/SlidersHorizontal'
 import { SparkleIcon } from '@phosphor-icons/react/dist/csr/Sparkle'
+import { ShieldWarningIcon } from '@phosphor-icons/react/dist/csr/ShieldWarning'
 import { SwatchesIcon } from '@phosphor-icons/react/dist/csr/Swatches'
 import type { LinkProps } from '@tanstack/react-router'
 
@@ -115,6 +116,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     keywords: ['paper', 'moni', '模拟', '模拟盘', '纸面交易', '实时 Bar'],
     icon: FlaskIcon,
     group: 'verify',
+  },
+  {
+    to: '/dq-quarantine',
+    label: '质量隔离台',
+    keywords: ['dq', 'quarantine', 'geli', '隔离', '数据质量', '人工接管', '事件确认'],
+    icon: ShieldWarningIcon,
+    group: 'operate',
   },
   {
     to: '/settings',
