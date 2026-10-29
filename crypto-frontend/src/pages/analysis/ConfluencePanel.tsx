@@ -26,7 +26,7 @@ export function DirectionMark({ direction }: { direction: Direction | undefined 
   const Icon = ICON[direction]
   return (
     <span className={`inline-flex items-center gap-1 ${TEXT_TONE[direction]}`}>
-      <Icon size={14} weight="bold" aria-hidden="true" />
+      <Icon size={14} aria-hidden="true" />
       {DIRECTION_TEXT[direction]}
     </span>
   )

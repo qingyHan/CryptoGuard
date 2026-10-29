@@ -27,7 +27,7 @@ import {
 
 import { AccountSummary } from './AccountSummary'
 import { ConversationHostContext } from './conversation-host'
-import { EvidenceDock, type DockTab } from './EvidenceDock'
+import type { DockTab } from './EvidenceDock'
 import { NAVIGATION, navigationFor, type NavigationEntry } from './navigation'
 import { PulseStrip } from './PulseStrip'
 import { Sidebar, SidebarNav } from './Sidebar'
@@ -35,6 +35,8 @@ import { Sidebar, SidebarNav } from './Sidebar'
 // The account menu and the command palette are separate chunks: the page renders first, and the
 // overlays (Base UI, cmdk) follow. The account menu loads straight away behind a look-alike summary;
 // the palette loads when first opened, or shortly after the page is up.
+// The dock is drawn only once something is put in it or it is opened: most visits never need it.
+const EvidenceDock = lazy(() => import('./EvidenceDock').then((module) => ({ default: module.EvidenceDock })))
 const AccountMenu = lazy(() => import('./AccountMenu').then((module) => ({ default: module.AccountMenu })))
 const loadCommandPalette = () => import('./CommandPalette')
 /** Long enough for the page's own requests to go first. */
@@ -425,21 +427,23 @@ export function WorkspaceShell({ platform, children }: WorkspaceShellProps): Rea
                     {(onCopilotPage
                       ? pageTopic !== undefined
                       : dockOpen || conversation !== undefined || pageTopic !== undefined) && (
-                      <EvidenceDock
-                        open={dockOpen}
-                        onOpenChange={openDock}
-                        wide={wideDock}
-                        width={dockWidth}
-                        onWidth={resizeDock}
-                        top={headerHeight}
-                        conversation={conversation}
-                        pageLabel={pageTopic?.label}
-                        tab={dockTab}
-                        onTab={chooseTab}
-                        topicElement={topicElement}
-                        conversationElsewhere={onCopilotPage}
-                        onOpenPage={openCopilotPage}
-                      />
+                      <Suspense fallback={null}>
+                        <EvidenceDock
+                          open={dockOpen}
+                          onOpenChange={openDock}
+                          wide={wideDock}
+                          width={dockWidth}
+                          onWidth={resizeDock}
+                          top={headerHeight}
+                          conversation={conversation}
+                          pageLabel={pageTopic?.label}
+                          tab={dockTab}
+                          onTab={chooseTab}
+                          topicElement={topicElement}
+                          conversationElsewhere={onCopilotPage}
+                          onOpenPage={openCopilotPage}
+                        />
+                      </Suspense>
                     )}
                   </div>
                 </div>

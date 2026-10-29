@@ -6,8 +6,11 @@
  */
 import { parseSync } from 'vite'
 
-/** The weights the application draws: `regular` by default, the others where a component asks. */
-export const KEPT_WEIGHTS: readonly string[] = ['regular', 'duotone', 'fill', 'bold']
+/**
+ * The weights the application draws: `regular` by default, the others where a component asks. Each weight
+ * kept costs every icon of every chunk its paths, so a weight is kept only while something draws it.
+ */
+export const KEPT_WEIGHTS: readonly string[] = ['regular', 'duotone', 'fill']
 
 /** An icon definitions module of the Phosphor React package. */
 export const PHOSPHOR_DEFS = /@phosphor-icons[\\/]react[\\/]dist[\\/]defs[\\/][^\\/]+\.js$/

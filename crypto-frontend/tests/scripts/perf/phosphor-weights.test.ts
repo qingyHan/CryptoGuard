@@ -40,7 +40,7 @@ describe('the Phosphor weights the build keeps', () => {
     const code = readFileSync(join(DEFS, 'Gauge.es.js'), 'utf8')
     expect(weightsIn(code).toSorted()).toEqual(['bold', 'duotone', 'fill', 'light', 'regular', 'thin'])
     const kept = keepWeights(code)
-    expect(weightsIn(kept).toSorted()).toEqual(['bold', 'duotone', 'fill', 'regular'])
+    expect(weightsIn(kept).toSorted()).toEqual(['duotone', 'fill', 'regular'])
     expect(parseSync('defs.js', kept).errors).toEqual([])
     // What stays is the same source text as before.
     const regular = /\[\s*"regular"[\s\S]*?\)\)\s*\]/.exec(code)?.[0]

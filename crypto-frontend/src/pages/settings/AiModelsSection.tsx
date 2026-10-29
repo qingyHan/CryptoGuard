@@ -77,7 +77,7 @@ function Configuration({ configuration }: { configuration: AiConfiguration }): R
     <div className="flex flex-col gap-5">
       <div className="flex items-center gap-4">
         <span className={`grid size-12 shrink-0 place-items-center rounded-panel ${tile}`}>
-          <StateIcon size={26} weight="bold" aria-hidden="true" />
+          <StateIcon size={26} aria-hidden="true" />
         </span>
         <output className="block text-lg font-bold text-text-1">{AI_STATE_TEXT[state]}</output>
       </div>
