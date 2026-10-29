@@ -14,6 +14,7 @@ import { GaugeIcon } from '@phosphor-icons/react/dist/csr/Gauge'
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
 import { SlidersHorizontalIcon } from '@phosphor-icons/react/dist/csr/SlidersHorizontal'
 import { SparkleIcon } from '@phosphor-icons/react/dist/csr/Sparkle'
+import { ListChecksIcon } from '@phosphor-icons/react/dist/csr/ListChecks'
 import { ShieldWarningIcon } from '@phosphor-icons/react/dist/csr/ShieldWarning'
 import { SwatchesIcon } from '@phosphor-icons/react/dist/csr/Swatches'
 import type { LinkProps } from '@tanstack/react-router'
@@ -123,6 +124,14 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     keywords: ['dq', 'quarantine', 'geli', '隔离', '数据质量', '人工接管', '事件确认'],
     icon: ShieldWarningIcon,
     group: 'operate',
+  },
+  {
+    to: '/symbol-management',
+    label: '交易对管理',
+    keywords: ['symbols', 'jiaoyidui', '交易对', '候选', '映射中心', '导入', '同步目录'],
+    icon: ListChecksIcon,
+    group: 'operate',
+    roles: ['ROLE_ADMIN'],
   },
   {
     to: '/settings',

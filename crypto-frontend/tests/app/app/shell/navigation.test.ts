@@ -58,7 +58,7 @@ describe('navigationFor', () => {
     expect(labels(navigationFor(adminOnly, ['ROLE_USER']))).toEqual({ groups: [], footer: ['设置'] })
   })
 
-  it('lists only pages that exist: the dashboard, the market, the arbitrage, the alerts, the investigation, the analysis, the models, the strategies, the backtests, the paper trading, the quality quarantine, the settings page and the design walkthrough [A-S7-26]', () => {
+  it('lists only pages that exist: the dashboard, the market, the arbitrage, the alerts, the investigation, the analysis, the models, the strategies, the backtests, the paper trading, the quality quarantine, the pair configuration, the settings page and the design walkthrough [A-S7-26]', () => {
     expect(NAVIGATION.map((item) => [item.to, item.group])).toEqual([
       ['/dashboard', 'observe'],
       ['/market', 'observe'],
@@ -71,6 +71,7 @@ describe('navigationFor', () => {
       ['/backtest', 'verify'],
       ['/paper-trading', 'verify'],
       ['/dq-quarantine', 'operate'],
+      ['/symbol-management', 'operate'],
       ['/settings', 'footer'],
       ['/design', 'palette'],
     ])
