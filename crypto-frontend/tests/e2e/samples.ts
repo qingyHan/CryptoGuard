@@ -61,6 +61,7 @@ export async function serveDashboard(
 ): Promise<void> {
   const answers: Record<string, SampleName> = {
     '**/api/monitor/overview': 'monitor/overview.ok',
+    '**/api/monitor/latency': 'monitor/latency.ok',
     '**/api/monitor/sources': 'monitor/sources.degraded',
     '**/api/monitor/dq': 'monitor/dq.ok',
     '**/api/monitor/dq/incident': 'monitor/incident.watch',

@@ -12,6 +12,7 @@ import { respondWith } from './samples'
  */
 export const dashboardBackdrop = [
   http.get('/api/monitor/overview', () => respondWith('monitor/overview.ok')),
+  http.get('/api/monitor/latency', () => respondWith('monitor/latency.ok')),
   http.get('/api/monitor/sources', () => respondWith('monitor/sources.healthy')),
   http.get('/api/monitor/dq', () => respondWith('monitor/dq.ok')),
   http.get('/api/monitor/dq/incident', () => respondWith('monitor/incident.pass')),

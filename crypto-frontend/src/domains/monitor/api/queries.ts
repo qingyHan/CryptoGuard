@@ -5,6 +5,7 @@ import type { Platform } from '@/shared/lib/platform'
 
 import {
   fetchCoverageTrend,
+  fetchPipelineLatency,
   fetchPipelineOverview,
   fetchQualityIncident,
   fetchQualitySnapshot,
@@ -28,6 +29,14 @@ const pipelineQuery = (platform: Platform) =>
   queryOptions({
     queryKey: monitorKeys.of('pipeline'),
     queryFn: ({ signal }) => fetchPipelineOverview(clientOf(platform.transport), signal),
+    refetchInterval: MONITOR_REFRESH_MS,
+    retry: false,
+  })
+
+const latencyQuery = (platform: Platform) =>
+  queryOptions({
+    queryKey: monitorKeys.of('latency'),
+    queryFn: ({ signal }) => fetchPipelineLatency(clientOf(platform.transport), signal),
     refetchInterval: MONITOR_REFRESH_MS,
     retry: false,
   })
@@ -82,6 +91,7 @@ const coverageTrendQuery = (platform: Platform) =>
 
 export const monitorQueries = {
   pipeline: pipelineQuery,
+  latency: latencyQuery,
   sources: sourcesQuery,
   quality: qualityQuery,
   incident: incidentQuery,

@@ -33,7 +33,7 @@
     "test:visual": "npm run build && node scripts/visual/run.ts && node scripts/checks/check-test-results.ts playwright",
     "test:visual:update": "npm run build && node scripts/visual/run.ts --update-snapshots",
     "contracts:extract-baseline": "node scripts/contracts/extract-baseline.ts",
-    "verify:contracts": "node scripts/contracts/check-endpoints.ts && node scripts/contracts/check-topics.ts && node scripts/contracts/check-behaviours.ts",
+    "verify:contracts": "node scripts/contracts/check-endpoints.ts --strict && node scripts/contracts/check-topics.ts && node scripts/contracts/check-behaviours.ts",
     "verify:contracts:strict": "node scripts/contracts/check-endpoints.ts --strict",
     "verify:perf": "node scripts/perf/check-bundle.ts",
     "verify": "npm run verify:static && npm run test:coverage && npm run verify:contracts && npm run build && npm run check:route-tree && npm run check:dist && npm run verify:perf",

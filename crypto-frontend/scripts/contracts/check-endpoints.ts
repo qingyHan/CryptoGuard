@@ -1,15 +1,16 @@
 /**
  * Contract gate: every endpoint the Vue baseline called must be declared in
- * src/domains/<domain>/api/endpoints.ts. New endpoints need an entry with a reason in
+ * src/domains/<domain>/api/endpoints.ts, or be retired with a reason and a decision in
+ * contracts/retired-endpoints.json. New endpoints need an entry with a reason in
  * contracts/additional-endpoints.json.
  *   node scripts/contracts/check-endpoints.ts           # report progress; fail on unregistered or duplicate endpoints
- *   node scripts/contracts/check-endpoints.ts --strict  # additionally fail while any baseline endpoint is missing
+ *   node scripts/contracts/check-endpoints.ts --strict  # additionally fail while any baseline endpoint is neither declared nor retired
  */
 import { z } from 'zod'
 
 import { listFiles, readProjectFile } from '../lib/files.ts'
 import { readJson } from '../lib/json.ts'
-import { additionalEndpointSchema, computeCoverage } from './endpoint-coverage.ts'
+import { additionalEndpointSchema, computeCoverage, retiredEndpointSchema } from './endpoint-coverage.ts'
 import { endpointRefSchema, scanDeclaredEndpoints } from './endpoint-scan.ts'
 
 const strict = process.argv.includes('--strict')
@@ -22,6 +23,10 @@ const additions = readJson(
   'contracts/additional-endpoints.json',
   z.object({ endpoints: z.array(additionalEndpointSchema) }),
 ).endpoints
+const retirements = readJson(
+  'contracts/retired-endpoints.json',
+  z.object({ endpoints: z.array(retiredEndpointSchema) }),
+).endpoints
 // Every production module is parsed, so a declaration outside endpoints.ts is found rather than ignored.
 const DECLARATION_FILE = /^src\/domains\/[^/]+\/api\/endpoints\.ts$/
 // The HTTP module defines `endpoint` itself and is not a place to declare endpoints.
@@ -31,7 +36,7 @@ const productionModules = listFiles('src', ['.ts', '.tsx']).filter(
 const scans = productionModules.map((path) => scanDeclaredEndpoints(path, readProjectFile(path)))
 const declared = scans.flatMap((scan) => scan.endpoints).filter((endpoint) => DECLARATION_FILE.test(endpoint.source))
 
-const report = computeCoverage(baseline, declared, additions)
+const report = computeCoverage(baseline, declared, additions, retirements)
 let failed = false
 
 for (const { source, method, path } of scans.flatMap((scan) => scan.endpoints)) {
@@ -44,7 +49,15 @@ for (const { source, line, text } of scans.flatMap((scan) => scan.unreadable)) {
   failed = true
 }
 
-console.log(`Baseline endpoints declared: ${report.covered}/${report.total}`)
+console.log(
+  `Baseline endpoints declared: ${String(report.covered)}/${String(report.total)}, retired with a reason: ${String(report.retired)}`,
+)
+for (const endpoint of report.misretired) {
+  console.error(
+    `retired but declared, or not in the baseline: ${endpoint.method} ${endpoint.path} (${endpoint.decision})`,
+  )
+  failed = true
+}
 for (const endpoint of report.duplicates) {
   console.error(`duplicate declaration: ${endpoint.method} ${endpoint.path} (${endpoint.source})`)
   failed = true

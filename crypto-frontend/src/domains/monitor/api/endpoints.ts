@@ -14,6 +14,8 @@ export const monitorEndpoints = {
   sourcesTrend: endpoint('GET', '/monitor/sources/trend'),
   /** The data-quality incident: its state, lifecycle and whether someone has to act. */
   incident: endpoint('GET', '/monitor/dq/incident'),
+  /** How long a trade takes from the exchange to the fused price and to an alert (95th percentile). */
+  latency: endpoint('GET', '/monitor/latency'),
   /** The automatic remediation in force, if any. */
   remediation: endpoint('GET', '/monitor/dq/remediation'),
 }

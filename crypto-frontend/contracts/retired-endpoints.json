@@ -1,0 +1,191 @@
+{
+  "description": "Baseline endpoints the rebuild deliberately does not call. Each needs a reason and the decision (09 Mnn) that records it.",
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/admin/symbols/catalog",
+      "reason": "与 GET /symbol-config/candidates?onlyMissing=false 同源同形，交易对管理已读后者。",
+      "decision": "M75"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/symbols/validate",
+      "reason": "与 POST /symbol-config/validate 调用同一服务方法，交易对管理已用后者。",
+      "decision": "M75"
+    },
+    {
+      "method": "GET",
+      "path": "/symbol-config/active",
+      "reason": "等于分页列表的 isActive=true 筛选；漏斗用分页总数与 /symbol-config/collectable。",
+      "decision": "M75"
+    },
+    {
+      "method": "GET",
+      "path": "/alerts/statistics",
+      "reason": "只统计最近 24 小时；预警的积压与计数改用 /alerts 列表带条件的全库 total（M53）。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/anomaly/{}",
+      "reason": "与 /analysis/report/{symbol} 调用同一服务方法，报告端点一次返回其并集，深度分析已读报告。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/indicators/{}",
+      "reason": "同上：/analysis/report/{symbol} 已含指标。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/sentiment/{}",
+      "reason": "同上：/analysis/report/{symbol} 已含情绪。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/trend/{}",
+      "reason": "同上：/analysis/report/{symbol} 已含趋势。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/volatility/{}",
+      "reason": "同上：/analysis/report/{symbol} 已含 24 小时波动。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/factors",
+      "reason": "纯组合：趋势、指标、情绪来自报告端点，多周期共振来自 /analysis/timeframe/confluence，二者都已读取。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/overview",
+      "reason": "写死 4 个交易对，出错时回填常量（RSI 50、情绪未知）；基线视图从未调用，行情与报告端点已覆盖。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/quality-report",
+      "reason": "聚合的质量数据由专用端点覆盖（/monitor/dq、/monitor/dq/trend、/monitor/sources/trend、/monitor/dq/incident、/monitor/dq/remediation、/analysis/dq/quarantine）；深度分析的治理面板已移入运行总览与质量隔离台（M42、M60）。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/backtests/runs/{}/equity",
+      "reason": "GET /backtests/runs/{id} 返回的结果已含 equityCurve（同一对象、同一权限校验），回测页已读（M66）。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/backtests/runs/{}/trades",
+      "reason": "GET /backtests/runs/{id} 返回的结果已含 trades，回测页已读（M66）。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/market/24h/{}",
+      "reason": "与 /market/list 每行使用同一构造（buildMarketData），行情页已读 24 小时高低与成交量。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/market/data",
+      "reason": "与 /market/list 调用同一服务方法 getMarketDataList。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/market/overview",
+      "reason": "涨跌家数与榜首可由 /market/list 得出；基线视图从未展示。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/market/price/{}",
+      "reason": "/market/price?symbol= 的融合分支是其超集（含各源价格、权重与置信度），已读取。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/market/spread",
+      "reason": "价差由 /market/price 返回的各源价格计算，行情页的来源比较已在本地计算（同源数据）。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/market/symbols",
+      "reason": "基线视图从未调用；可选交易对取自 /user/symbols 的 availableSymbols 与 /market/list。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/clickhouse/stats",
+      "reason": "/monitor/overview 已含 ClickHouse 统计（同一服务的组合），运行总览已读。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/flink/jobs",
+      "reason": "/monitor/overview 已含 Flink 作业，运行总览已读。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/kafka/stats",
+      "reason": "/monitor/overview 已含 Kafka 统计，运行总览已读。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/redis/stats",
+      "reason": "/monitor/overview 已含 Redis 统计，运行总览已读。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/pipeline",
+      "reason": "与 /monitor/overview 调用同一方法 getDataFlowOverview，只是信封不同。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/throughput",
+      "reason": "当前吞吐已在 /monitor/overview；此端点只多 60 秒历史，基线视图从未展示。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/release-gate",
+      "reason": "基线只读其中的事件态一个字段，与 /monitor/dq/incident 同源；运行总览已读后者（M39）。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/paper-trading/accounts/{}/performance",
+      "reason": "即 GET /paper-trading/accounts/{id} 快照中的 result，模拟盘已读（M67）。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/paper-trading/accounts/{}/trades",
+      "reason": "成交表由快照的 result.trades 追加而来，字段一致；模拟盘已读快照（M67）。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/strategies/{}",
+      "reason": "列表对每条使用同一视图（StrategyConfigView.from），策略配置页已读列表；编辑前的最新值也取自列表。",
+      "decision": "M79"
+    },
+    {
+      "method": "GET",
+      "path": "/strategies/statistics",
+      "reason": "按类型与启用的计数由列表得出（M65）；后端列表上限 100 条，超过时计数偏小，已登记后端需求 FR-47。",
+      "decision": "M79"
+    }
+  ]
+}

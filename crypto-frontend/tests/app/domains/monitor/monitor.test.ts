@@ -9,6 +9,7 @@ import {
   trendOf,
 } from '@/domains/monitor/api/dto'
 import { explainReason, missingJobs, serviceReadings, summarize, type SourcesHealth } from '@/domains/monitor'
+import { latencyFrom, latencyText } from '@/domains/monitor/model/latency'
 import { stageHealthOf } from '@/domains/monitor/model/pipeline'
 import { incidentStateOf, lifecycleOf } from '@/domains/monitor/model/quality'
 import { sourcesStatusOf } from '@/domains/monitor/model/sources'
@@ -399,5 +400,29 @@ describe('service readings · sources apart from the infrastructure', () => {
     const recovered = serviceReadings(pipeline, sourcesHealthOf(dataOf('monitor/sources.healthy')), upper)
     expect(Object.values(tones(recovered))).toEqual(['ok', 'ok', 'ok', 'ok', 'ok'])
     expect(summarize(recovered.map((reading) => reading.tone))).toEqual({ tone: 'ok', troubled: 0, unknown: 0 })
+  })
+})
+
+describe('pipeline latency', () => {
+  it('reads both figures and the alert figure’s sample count', () => {
+    expect(latencyFrom(dataOf('monitor/latency.ok'))).toEqual({
+      toFusedP95Ms: 850,
+      toAlertP95Ms: 1240,
+      alertSamples: 37,
+    })
+  })
+
+  it('reads the backend’s 0 for the fused figure, and its null for the alert one, as unknown', () => {
+    expect(latencyFrom(dataOf('monitor/latency.unmeasured'))).toEqual({
+      toFusedP95Ms: undefined,
+      toAlertP95Ms: undefined,
+      alertSamples: 0,
+    })
+    expect(latencyFrom({ sourceToAlertP95Ms: -1 }).toAlertP95Ms).toBeUndefined()
+    expect(() => latencyFrom([])).toThrow(TypeError)
+  })
+
+  it('writes milliseconds, seconds and minutes; unknown as 「未采集」', () => {
+    expect([undefined, 849.6, 1_240, 125_000].map(latencyText)).toEqual(['未采集', '850 ms', '1.2 s', '2.1 min'])
   })
 })

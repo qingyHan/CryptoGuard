@@ -109,6 +109,8 @@ export function DashboardPage({
       <PipelineSection
         pipeline={data.pipeline.data}
         pipelineFailed={data.pipeline.failed}
+        latency={data.latency.data}
+        latencyFailed={data.latency.failed}
         sources={data.sources.data}
         backlog={data.backlog.data}
       />

@@ -10,11 +10,13 @@ import { exchangeOf } from '@/domains/market'
 import {
   CONNECTION_TEXT,
   connectionStateOf,
+  latencyText,
   missingJobs,
   serviceReadings,
   STAGE_TEXT,
   STAGE_TONE,
   type ConnectionState,
+  type PipelineLatency,
   type PipelineOverview,
   type SourcesHealth,
 } from '@/domains/monitor'
@@ -160,6 +162,8 @@ function MoreAbout({
 export interface PipelineSectionProps {
   pipeline: PipelineOverview | undefined
   pipelineFailed: boolean
+  latency: PipelineLatency | undefined
+  latencyFailed: boolean
   sources: SourcesHealth | undefined
   backlog: AlertBacklog | undefined
 }
@@ -172,6 +176,8 @@ export interface PipelineSectionProps {
 export function PipelineSection({
   pipeline,
   pipelineFailed,
+  latency,
+  latencyFailed,
   sources,
   backlog,
 }: PipelineSectionProps): React.JSX.Element {
@@ -336,6 +342,24 @@ export function PipelineSection({
           )
         })}
       </ol>
+      <p aria-label="端到端延迟" className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-text-3">
+        <span>端到端延迟（95 分位）</span>
+        {latency === undefined ? (
+          <span>{latencyFailed ? '暂不可用' : '读取中…'}</span>
+        ) : (
+          <>
+            <span>
+              交易所 → 融合价 <span className="text-text-1 tabular">{latencyText(latency.toFusedP95Ms)}</span>
+            </span>
+            <span title="由应答的这一个 API 实例统计，只含它最近处理的预警">
+              交易所 → 预警 <span className="text-text-1 tabular">{latencyText(latency.toAlertP95Ms)}</span>
+              {latency.alertSamples !== undefined &&
+                latency.alertSamples > 0 &&
+                `（本实例最近 ${String(latency.alertSamples)} 条）`}
+            </span>
+          </>
+        )}
+      </p>
     </section>
   )
 }

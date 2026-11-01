@@ -11,6 +11,7 @@ import {
 } from '@/domains/market'
 import {
   monitorQueries,
+  type PipelineLatency,
   type PipelineOverview,
   type QualityIncident,
   type QualitySnapshot,
@@ -51,6 +52,7 @@ export interface Dashboard {
   unread: View<number>
   latest: View<AlertSummary[]>
   pipeline: View<PipelineOverview>
+  latency: View<PipelineLatency>
   sources: View<SourcesHealth>
   quality: View<QualitySnapshot>
   incident: View<QualityIncident>
@@ -81,6 +83,7 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
   const unread = useQuery(alertQueries.unreadCount(platform))
   const latest = useQuery(alertQueries.latest(platform, LATEST_ALERTS))
   const pipeline = useQuery(monitorQueries.pipeline(platform))
+  const latency = useQuery(monitorQueries.latency(platform))
   const sources = useQuery(monitorQueries.sources(platform))
   const quality = useQuery(monitorQueries.quality(platform))
   const incident = useQuery(monitorQueries.incident(platform))
@@ -95,6 +98,7 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
     ['未读预警', unread],
     ['最新预警', latest],
     ['数据管道', pipeline],
+    ['管道延迟', latency],
     ['行情源', sources],
     ['数据质量', quality],
     ['质量事件', incident],
@@ -119,6 +123,7 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
     unread: viewOf(unread),
     latest: viewOf(latest),
     pipeline: viewOf(pipeline),
+    latency: viewOf(latency),
     sources: viewOf(sources),
     quality: viewOf(quality),
     incident: viewOf(incident),

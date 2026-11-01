@@ -71,6 +71,18 @@ describe('computeCoverage', () => {
     expect(computeCoverage(baseline, declared, registered).undeclaredAdditions).toEqual([])
   })
 
+  it('counts a retired endpoint as settled, and flags one retired yet declared or never called', () => {
+    const retired = [{ method: 'PUT', path: '/alerts/{}/read', reason: 'same data elsewhere', decision: 'M79' }]
+    const report = computeCoverage(baseline, declared, [], retired)
+    expect(report).toMatchObject({ covered: 1, retired: 1, total: 2, missing: [], misretired: [] })
+    const wrong = [
+      { method: 'GET', path: '/alerts', reason: 'declared after all', decision: 'M79' },
+      { method: 'GET', path: '/never', reason: 'not in the baseline', decision: 'M79' },
+    ]
+    expect(computeCoverage(baseline, declared, [], wrong).misretired.map((e) => e.path)).toEqual(['/alerts', '/never'])
+    expect(computeCoverage(baseline, declared, [], wrong).retired).toBe(0)
+  })
+
   it('flags duplicate declarations', () => {
     expect(computeCoverage(baseline, declared, []).duplicates.map((e) => e.path)).toEqual(['/alerts'])
   })

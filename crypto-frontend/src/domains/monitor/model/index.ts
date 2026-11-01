@@ -1,3 +1,4 @@
+export { latencyText, type PipelineLatency } from './latency'
 export { missingJobs, type PipelineOverview } from './pipeline'
 export {
   explainReason,

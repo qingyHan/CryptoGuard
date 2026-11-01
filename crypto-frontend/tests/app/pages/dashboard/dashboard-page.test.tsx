@@ -26,6 +26,7 @@ type Answer = SampleName | ((request: Request) => Response | Promise<Response>)
 
 interface Answers {
   overview: Answer
+  latency: Answer
   sources: Answer
   quality: Answer
   incident: Answer
@@ -39,6 +40,7 @@ interface Answers {
 
 const HEALTHY: Answers = {
   overview: 'monitor/overview.ok',
+  latency: 'monitor/latency.ok',
   sources: 'monitor/sources.degraded',
   quality: 'monitor/dq.ok',
   incident: 'monitor/incident.watch',
@@ -73,6 +75,7 @@ const pass = (steps: number): Promise<void> =>
 
 const KEYS: readonly Exclude<keyof Answers, 'backlog' | 'latest'>[] = [
   'overview',
+  'latency',
   'sources',
   'quality',
   'incident',
@@ -84,6 +87,7 @@ const KEYS: readonly Exclude<keyof Answers, 'backlog' | 'latest'>[] = [
 
 const PATHS: Readonly<Record<Exclude<keyof Answers, 'backlog' | 'latest'>, string>> = {
   overview: '/api/monitor/overview',
+  latency: '/api/monitor/latency',
   sources: '/api/monitor/sources',
   quality: '/api/monitor/dq',
   incident: '/api/monitor/dq/incident',
@@ -100,6 +104,7 @@ const PATHS: Readonly<Record<Exclude<keyof Answers, 'backlog' | 'latest'>, strin
 function serveDashboard(overrides: Partial<Record<keyof Answers, Answer | Answer[]>> = {}) {
   const calls: Record<keyof Answers, number> & { kline: string[] } = {
     overview: 0,
+    latency: 0,
     sources: 0,
     quality: 0,
     incident: 0,
@@ -232,10 +237,32 @@ describe('dashboard · each source on its own', () => {
     expect(within(quality).getByText('源覆盖率趋势暂不可用')).toBeInTheDocument()
   })
 
+  it('shows the end-to-end latency, an unmeasured figure as such and the alert figure’s scope', async () => {
+    serveDashboard()
+    await renderDashboard()
+    const line = await screen.findByLabelText('端到端延迟')
+    await waitFor(() => {
+      expect(line).toHaveTextContent('交易所 → 融合价 850 ms')
+    })
+    expect(line).toHaveTextContent('交易所 → 预警 1.2 s（本实例最近 37 条）')
+  })
+
+  it('says a latency the backend has not measured is not collected, not instant', async () => {
+    serveDashboard({ latency: 'monitor/latency.unmeasured' })
+    await renderDashboard()
+    const line = await screen.findByLabelText('端到端延迟')
+    await waitFor(() => {
+      expect(line).toHaveTextContent('交易所 → 融合价 未采集')
+    })
+    expect(line).toHaveTextContent('交易所 → 预警 未采集')
+    expect(line).not.toHaveTextContent('本实例最近')
+  })
+
   it('says the whole page is unavailable only when every source failed, and reads again on retry [B-D7-11]', async () => {
     const user = userEvent.setup()
     const calls = serveDashboard({
       overview: [failing, 'monitor/overview.ok'],
+      latency: failing,
       sources: failing,
       quality: failing,
       incident: failing,
