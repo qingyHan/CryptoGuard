@@ -25,6 +25,7 @@ import { Route as WorkspaceMarketRouteImport } from './../routes/_workspace/mark
 import { Route as WorkspaceModelsRouteImport } from './../routes/_workspace/models'
 import { Route as WorkspacePaperTradingRouteImport } from './../routes/_workspace/paper-trading'
 import { Route as WorkspaceSettingsRouteImport } from './../routes/_workspace/settings'
+import { Route as WorkspaceStorageGovernanceRouteImport } from './../routes/_workspace/storage-governance'
 import { Route as WorkspaceStrategiesRouteImport } from './../routes/_workspace/strategies'
 import { Route as WorkspaceSymbolManagementRouteImport } from './../routes/_workspace/symbol-management'
 
@@ -107,6 +108,12 @@ const WorkspaceSettingsRoute = WorkspaceSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => WorkspaceRoute,
 } as any)
+const WorkspaceStorageGovernanceRoute =
+  WorkspaceStorageGovernanceRouteImport.update({
+    id: '/storage-governance',
+    path: '/storage-governance',
+    getParentRoute: () => WorkspaceRoute,
+  } as any)
 const WorkspaceStrategiesRoute = WorkspaceStrategiesRouteImport.update({
   id: '/strategies',
   path: '/strategies',
@@ -135,6 +142,7 @@ export interface FileRoutesByFullPath {
   '/models': typeof WorkspaceModelsRoute
   '/paper-trading': typeof WorkspacePaperTradingRoute
   '/settings': typeof WorkspaceSettingsRoute
+  '/storage-governance': typeof WorkspaceStorageGovernanceRoute
   '/strategies': typeof WorkspaceStrategiesRoute
   '/symbol-management': typeof WorkspaceSymbolManagementRoute
 }
@@ -153,6 +161,7 @@ export interface FileRoutesByTo {
   '/models': typeof WorkspaceModelsRoute
   '/paper-trading': typeof WorkspacePaperTradingRoute
   '/settings': typeof WorkspaceSettingsRoute
+  '/storage-governance': typeof WorkspaceStorageGovernanceRoute
   '/strategies': typeof WorkspaceStrategiesRoute
   '/symbol-management': typeof WorkspaceSymbolManagementRoute
   '/': typeof WorkspaceIndexRoute
@@ -174,6 +183,7 @@ export interface FileRoutesById {
   '/_workspace/models': typeof WorkspaceModelsRoute
   '/_workspace/paper-trading': typeof WorkspacePaperTradingRoute
   '/_workspace/settings': typeof WorkspaceSettingsRoute
+  '/_workspace/storage-governance': typeof WorkspaceStorageGovernanceRoute
   '/_workspace/strategies': typeof WorkspaceStrategiesRoute
   '/_workspace/symbol-management': typeof WorkspaceSymbolManagementRoute
   '/_workspace/': typeof WorkspaceIndexRoute
@@ -196,6 +206,7 @@ export interface FileRouteTypes {
     | '/models'
     | '/paper-trading'
     | '/settings'
+    | '/storage-governance'
     | '/strategies'
     | '/symbol-management'
   fileRoutesByTo: FileRoutesByTo
@@ -214,6 +225,7 @@ export interface FileRouteTypes {
     | '/models'
     | '/paper-trading'
     | '/settings'
+    | '/storage-governance'
     | '/strategies'
     | '/symbol-management'
     | '/'
@@ -234,6 +246,7 @@ export interface FileRouteTypes {
     | '/_workspace/models'
     | '/_workspace/paper-trading'
     | '/_workspace/settings'
+    | '/_workspace/storage-governance'
     | '/_workspace/strategies'
     | '/_workspace/symbol-management'
     | '/_workspace/'
@@ -359,6 +372,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceSettingsRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/storage-governance': {
+      id: '/_workspace/storage-governance'
+      path: '/storage-governance'
+      fullPath: '/storage-governance'
+      preLoaderRoute: typeof WorkspaceStorageGovernanceRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
     '/_workspace/strategies': {
       id: '/_workspace/strategies'
       path: '/strategies'
@@ -389,6 +409,7 @@ interface WorkspaceRouteChildren {
   WorkspaceModelsRoute: typeof WorkspaceModelsRoute
   WorkspacePaperTradingRoute: typeof WorkspacePaperTradingRoute
   WorkspaceSettingsRoute: typeof WorkspaceSettingsRoute
+  WorkspaceStorageGovernanceRoute: typeof WorkspaceStorageGovernanceRoute
   WorkspaceStrategiesRoute: typeof WorkspaceStrategiesRoute
   WorkspaceSymbolManagementRoute: typeof WorkspaceSymbolManagementRoute
   WorkspaceIndexRoute: typeof WorkspaceIndexRoute
@@ -407,6 +428,7 @@ const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceModelsRoute: WorkspaceModelsRoute,
   WorkspacePaperTradingRoute: WorkspacePaperTradingRoute,
   WorkspaceSettingsRoute: WorkspaceSettingsRoute,
+  WorkspaceStorageGovernanceRoute: WorkspaceStorageGovernanceRoute,
   WorkspaceStrategiesRoute: WorkspaceStrategiesRoute,
   WorkspaceSymbolManagementRoute: WorkspaceSymbolManagementRoute,
   WorkspaceIndexRoute: WorkspaceIndexRoute,

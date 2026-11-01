@@ -513,19 +513,19 @@
 - **E-G7-06** 权限拒绝 → 关闭编辑弹窗并重置 `editorForm.id=null`（同上）。
 - **E-G7-07** 权限拒绝期间演练也不再发请求（同上）。
 - **E-G7-08** 权限拒绝后下一次全成功刷新 → `success`（同上）。
-- **E-G7-09** 全部读取失败 → `error`、`retryable`、`errorCode='storage_unavailable'`（同上）。
-- **E-G7-10** 随后重试且概览成功、无 `loadWarning` → `success`、`retryable=false`、`errorCode=null`（同上）。
-- **E-G7-11** 仍有部分接口失败则为 `degraded`，不会进入 `success`（同上）。
-- **E-G7-12** 页面边界：成功态 `data-state=success`、`aria-busy=false`（概览全 0 也属成功）（同上）。
+- **E-G7-09** 全部读取失败 → `error`、`retryable`、`errorCode='storage_unavailable'`（同上）。 有意变更 → 09 M76：没有 errorCode / retryable 状态字段：三项读取全部失败时显示可重试的「存储治理数据读取失败」与失败说明。
+- **E-G7-10** 随后重试且概览成功、无 `loadWarning` → `success`、`retryable=false`、`errorCode=null`（同上）。 有意变更 → 09 M76：重试后三项读取成功即恢复为正常页面（无横幅、无失败说明）；没有 errorCode / retryable 字段。
+- **E-G7-11** 仍有部分接口失败则为 `degraded`，不会进入 `success`（同上）。 有意变更 → 09 M76：没有 degraded 状态值：部分失败时显示「部分数据读取失败」横幅并列出失败项，成功的区块保留，可重试。
+- **E-G7-12** 页面边界：成功态 `data-state=success`、`aria-busy=false`（概览全 0 也属成功）（同上）。 有意变更 → 09 M76：没有 data-state 属性：读取中以骨架与 aria-busy 呈现，成功后 aria-busy=false；概览全为 0 也正常显示（同 M73）。
 - **E-G7-13** 渲染：UNKNOWN 风险显示“存储风险状态未知/未知/UNAVAILABLE/配置的数据卷路径不存在”（同上）。
 - **E-G7-14** 渲染：HEALTHY 显示“数据卷磁盘/存储风险处于健康区间/正常”（同上）。
 - **E-G7-15** 渲染：CRITICAL 显示“存储风险已达临界阈值/高危/READY/95.00%/70.00% / 85.00%”（同上）。
 - **E-G7-16** 并发刷新：旧刷新晚到不得覆盖最新快照（`totalBytes=9`、`latestJob.status=SUCCESS`），且 `loading=false`（同上）。
 - **E-G7-17** 趋势：≥2 点渲染图表且不显示“数据采集中”（同上）。
 - **E-G7-18** 趋势：<2 点显示空态（同上）。
-- **E-G7-19** 趋势：乱序输入按时间升序处理（同上）。
-- **E-G7-20** 部分失败：成功区块保留，横幅包含“用量趋势”，`devError('加载存储用量趋势失败:', err)`（同上）。
-- **E-G7-21** 失败作业不得提示成功：`ElMessage.error('database unavailable')`、无 success（同上）。
+- **E-G7-19** 趋势：乱序输入按时间升序处理（同上）。 有意变更 → 09 M76：按时间升序后保留全部样本（不再截断为最后 60 个），并可选 24 小时 / 7 天 / 30 天范围。
+- **E-G7-20** 部分失败：成功区块保留，横幅包含“用量趋势”，`devError('加载存储用量趋势失败:', err)`（同上）。 有意变更 → 09 M76：横幅写「用量趋势读取失败，已保留其余可用数据。」；不输出控制台日志。
+- **E-G7-21** 失败作业不得提示成功：`ElMessage.error('database unavailable')`、无 success（同上）。 有意变更 → 09 M76：失败作业在清理对话框与「最新作业」中写出后端的错误明细，不弹全局提示；演练失败则不能进入执行步骤。
 - **E-G7-22** `formatBytes(null)='未采集'`、`formatBytes(0)='0 B'`（同上）。
 - **E-G7-23** API 边界：401/403/500 信封均抛带 `status` 的错误；成功返回原数据（`api/storageAdmin*.test.js`）。
 - **E-G7-24** API：`getStorageUsageTrend(14)` 传 `params:{days:14}`（同上）。
@@ -536,7 +536,7 @@
 - **E-G7-29** 角色规则：`storage-governance` 为 ROLE_ADMIN 或 ROLE_OPS（router/index.test.js:46-73）。（自 A 清单 A-S7-28 移入，经交易对管理 §7 拆出）
 - **E-G7-30** E2E：权限拒绝由“刷新”触发，恢复也用“刷新”（`tests/e2e/governance-workbenches-theme.spec.js`）。（自本清单「跨域 E2E 行为」并入）
 - **E-G7-31** E2E：权限拒绝时“执行清理”禁用，期间写请求为空（同上）。（自本清单「跨域 E2E 行为」并入）
-- **E-G7-32** E2E：暗色主题下风险指标（`.risk-metric`）与汇总卡（`.summary-card`）背景为 `--color-bg-elevated`（同上）。（自本清单「跨域 E2E 行为」并入）
+- **E-G7-32** E2E：暗色主题下风险指标（`.risk-metric`）与汇总卡（`.summary-card`）背景为 `--color-bg-elevated`（同上）。（自本清单「跨域 E2E 行为」并入） 有意变更 → 09 M76：没有 .risk-metric / .summary-card：暗色主题下「容量与风险」「库表用量」等面板位于抬升表面（ink-1），与页面底色不同。
 - **E-G7-33** E2E：路由切换后 scrollTop 重置（同上）。（自本清单「跨域 E2E 行为」并入）
 
 ### 8. Vue 实现中的缺陷与坏味道

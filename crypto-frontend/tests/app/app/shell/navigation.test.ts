@@ -58,7 +58,7 @@ describe('navigationFor', () => {
     expect(labels(navigationFor(adminOnly, ['ROLE_USER']))).toEqual({ groups: [], footer: ['设置'] })
   })
 
-  it('lists only pages that exist: the dashboard, the market, the arbitrage, the alerts, the investigation, the analysis, the models, the strategies, the backtests, the paper trading, the quality quarantine, the pair configuration, the settings page and the design walkthrough [A-S7-26]', () => {
+  it('lists only pages that exist: the dashboard, the market, the arbitrage, the alerts, the investigation, the analysis, the models, the strategies, the backtests, the paper trading, the quality quarantine, the pair configuration, the storage governance, the settings page and the design walkthrough [A-S7-26]', () => {
     expect(NAVIGATION.map((item) => [item.to, item.group])).toEqual([
       ['/dashboard', 'observe'],
       ['/market', 'observe'],
@@ -72,6 +72,7 @@ describe('navigationFor', () => {
       ['/paper-trading', 'verify'],
       ['/dq-quarantine', 'operate'],
       ['/symbol-management', 'operate'],
+      ['/storage-governance', 'operate'],
       ['/settings', 'footer'],
       ['/design', 'palette'],
     ])
@@ -81,6 +82,20 @@ describe('navigationFor', () => {
     const navigation = navigationFor(NAVIGATION, ['ROLE_USER'])
     expect(navigation.footer.map((item) => item.label)).toEqual(['设置'])
     expect(navigation.paletteOnly.map((item) => item.label)).toEqual(['设计走查'])
+  })
+})
+
+/** The pages of the operate group a session with these roles is offered. */
+const operate = (roles: readonly string[]) =>
+  navigationFor(NAVIGATION, roles)
+    .groups.find((group) => group.id === 'operate')
+    ?.entries.map((item) => item.to) ?? []
+
+describe('navigationFor · storage governance', () => {
+  it('lists storage governance for administrators and operators only [E-G7-29]', () => {
+    expect(operate(['ROLE_ADMIN'])).toContain('/storage-governance')
+    expect(operate(['ROLE_USER', 'ROLE_OPS'])).toContain('/storage-governance')
+    expect(operate(['ROLE_USER'])).not.toContain('/storage-governance')
   })
 })
 

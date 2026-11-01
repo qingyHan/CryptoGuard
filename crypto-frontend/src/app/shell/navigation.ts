@@ -15,6 +15,7 @@ import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix'
 import { SlidersHorizontalIcon } from '@phosphor-icons/react/dist/csr/SlidersHorizontal'
 import { SparkleIcon } from '@phosphor-icons/react/dist/csr/Sparkle'
 import { ListChecksIcon } from '@phosphor-icons/react/dist/csr/ListChecks'
+import { HardDrivesIcon } from '@phosphor-icons/react/dist/csr/HardDrives'
 import { ShieldWarningIcon } from '@phosphor-icons/react/dist/csr/ShieldWarning'
 import { SwatchesIcon } from '@phosphor-icons/react/dist/csr/Swatches'
 import type { LinkProps } from '@tanstack/react-router'
@@ -132,6 +133,14 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     icon: ListChecksIcon,
     group: 'operate',
     roles: ['ROLE_ADMIN'],
+  },
+  {
+    to: '/storage-governance',
+    label: '存储治理',
+    keywords: ['storage', 'cunchu', '存储', '容量', '磁盘', '保留策略', '清理', 'TTL'],
+    icon: HardDrivesIcon,
+    group: 'operate',
+    roles: ['ROLE_ADMIN', 'ROLE_OPS'],
   },
   {
     to: '/settings',
