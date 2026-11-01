@@ -438,6 +438,26 @@ describe('dq page · realtime', () => {
 })
 
 describe('dq page · refusal', () => {
+  it('a recheck lifts the refusal only when both reads succeed in it: the workbench read before the refusal does not count [E-Q7-27]', async () => {
+    const user = userEvent.setup()
+    serveDq({
+      role: 'ops',
+      workbench: [captured, () => broken(503), captured],
+      autonomy: [() => refused(403), () => ok(dataOf('dq/autonomy.captured'))],
+    })
+    await renderDq()
+    expect(await screen.findByText('当前账号无权查看质量隔离数据')).toBeInTheDocument()
+    // The autonomy check reads again but the workbench fails: the first workbench read proves nothing.
+    await user.click(screen.getByRole('button', { name: '重新检查权限' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '重新检查权限' })).toBeEnabled()
+    })
+    expect(screen.getByText('当前账号无权查看质量隔离数据')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '处置状态' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重新检查权限' }))
+    expect(await verdict()).toHaveTextContent('需要确认事件')
+  })
+
   it('hides everything, subscribes to nothing, writes nothing and is not polled while refused; a later failure keeps it refused; a read restores it [E-Q7-17] [E-Q7-23] [E-Q7-24] [E-Q7-25] [E-Q7-26] [E-Q7-27] [E-Q7-28] [E-Q7-30]', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const user = userEvent.setup()

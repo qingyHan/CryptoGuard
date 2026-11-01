@@ -178,6 +178,21 @@ describe('storage · overview and risk', () => {
     expect(RISK_TEXT.healthy).toEqual({ title: '存储风险处于健康区间', label: '正常' })
   })
 
+  it('with monitoring off, an unreadable volume has no usage rather than the zeros the backend sends', () => {
+    const risk = riskFrom(
+      {
+        enabled: false,
+        level: 'HEALTHY',
+        auditReportStatus: 'UNAVAILABLE',
+        volumeUsedBytes: 0,
+        volumeTotalBytes: 0,
+        volumeUsageRate: 0,
+      },
+      undefined,
+    )
+    expect(risk).toMatchObject({ level: 'disabled', usedBytes: undefined, totalBytes: undefined, usageRate: undefined })
+  })
+
   it('reads the latest run when there is one', () => {
     const data = dataOf('storage/overview.captured')
     const overview = overviewFrom({

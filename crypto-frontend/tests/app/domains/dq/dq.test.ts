@@ -217,6 +217,16 @@ describe('dq · pushes', () => {
     expect(new Set(merged.map((row) => row.key)).size).toBe(120)
   })
 
+  it('orders pushed and read rows together by quarantine time, a row without one last', () => {
+    const read = [
+      rowFromRead({ std_symbol: 'BTC-USDT', exchange: 'binance', reason_code: 'SEQ_GAP', quarantined_at: at(30) }),
+      rowFromRead({ std_symbol: 'BTC-USDT', exchange: 'okx', reason_code: 'SEQ_GAP' }),
+    ].filter((row) => row !== undefined)
+    // Pushed before the push link dropped; the read after it holds a newer row.
+    const live = [pushed({ quarantinedAt: at(5) })]
+    expect(mergeRows(read, live).map((row) => row.quarantinedAt)).toEqual([at(30), at(5), undefined])
+  })
+
   it('matches a row to the conditions, the exchange in any case', () => {
     const row = pushed()
     expect(matches(row, { symbol: 'BTC-USDT', exchange: 'BINANCE', reasonCode: 'LATENCY_SPIKE' })).toBe(true)

@@ -61,12 +61,17 @@ test.describe('pair configuration', () => {
     expect(served.writes).toEqual([])
   })
 
-  test('imports chosen candidates after checking each, and keeps the outcome', async ({ page }) => {
+  test('imports chosen candidates after checking each, with a summary of the check, and keeps the outcome', async ({
+    page,
+  }) => {
     const served = await serveSymbolsPage(page)
     await page.goto('/symbol-management?view=candidates')
     await page.getByRole('checkbox', { name: '选择 BNB-BTC' }).check()
     await page.getByRole('button', { name: '导入选中（1）' }).click()
     const dialog = page.getByRole('dialog', { name: '导入候选交易对' })
+    await expect(dialog.getByText('可导入 1，校验中 0，无效 0')).toBeVisible()
+    // The precheck lays out in columns: nothing in the dialog scrolls without something to focus.
+    expect((await axe(page)).violations).toEqual([])
     await dialog.getByRole('button', { name: '导入 1 个' }).click()
     await expect(dialog.getByText('新增 1 个，已存在跳过 1 个，无效 1 个。')).toBeVisible()
     expect(served.writes).toHaveLength(1)

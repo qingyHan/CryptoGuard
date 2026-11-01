@@ -23,6 +23,8 @@ export interface StorageActions {
   following: boolean
   /** The run was followed for the longest the page waits and is still not over. */
   gaveUp: boolean
+  /** Asking about the run was refused: it is no longer followed. */
+  refused: boolean
   run: (dryRun: boolean) => Promise<Outcome<LifecycleJob>>
   savePolicy: (policyId: number, draft: PolicyDraft) => Promise<Outcome<undefined>>
 }
@@ -38,7 +40,7 @@ interface Started {
 /**
  * Clean-up runs and policy changes, one at a time; none while the page is refused. A run the backend
  * reports as still under way is asked about every few seconds until it is over, for at most ten
- * minutes, and not while the page is refused. A write started before a refusal is not trusted. After
+ * minutes, and not while the page is refused; once asking about it is refused, it is no longer asked. A write started before a refusal is not trusted. After
  * every write, and when a followed run is over, the page is read again.
  */
 export function useStorageActions(
@@ -50,8 +52,9 @@ export function useStorageActions(
   const runMutation = useMutation(storageMutations.runJob(platform))
   const saveMutation = useMutation(storageMutations.updatePolicy(platform))
   const [started, setStarted] = useState<Started | undefined>(undefined)
-  // The run that is over, or that the page stopped waiting for: it is no longer asked about.
-  const [settled, setSettled] = useState<{ jobId: string; gaveUp: boolean } | undefined>(undefined)
+  // The run that is over, that the page stopped waiting for, or that it may not ask about: it is no
+  // longer asked about.
+  const [settled, setSettled] = useState<{ jobId: string; end: 'over' | 'gave-up' | 'refused' } | undefined>(undefined)
   const lock = useRef(false)
 
   const jobId = started?.job.jobId ?? ''
@@ -60,13 +63,16 @@ export function useStorageActions(
   const job = started === undefined ? undefined : (followed.data ?? started.job)
   if (waiting && job !== undefined) {
     const askedAt = Math.max(followed.dataUpdatedAt, followed.errorUpdatedAt)
-    if (isFinished(job)) setSettled({ jobId, gaveUp: false })
-    else if (askedAt - started.at > JOB_POLL_LIMIT_MS) setSettled({ jobId, gaveUp: true })
+    if (isFinished(job)) setSettled({ jobId, end: 'over' })
+    else if (followed.isError && isAccessDenied(followed.error)) setSettled({ jobId, end: 'refused' })
+    else if (askedAt - started.at > JOB_POLL_LIMIT_MS) setSettled({ jobId, end: 'gave-up' })
   }
 
-  // A followed run that is over changed what the page shows: read it again.
+  // A followed run that is over changed what the page shows, and a refused one may mean the page is
+  // refused too: read it again.
   useEffect(() => {
-    if (settled !== undefined && !settled.gaveUp) void client.invalidateQueries({ queryKey: storageQueries.all() })
+    if (settled !== undefined && settled.end !== 'gave-up')
+      void client.invalidateQueries({ queryKey: storageQueries.all() })
   }, [client, settled])
 
   const write = async <T>(action: string, apply: () => Promise<T>): Promise<Outcome<T>> => {
@@ -90,7 +96,8 @@ export function useStorageActions(
     busy: runMutation.isPending || saveMutation.isPending,
     job,
     following: waiting && !denied,
-    gaveUp: settled !== undefined && settled.jobId === jobId && settled.gaveUp,
+    gaveUp: settled?.jobId === jobId && settled.end === 'gave-up',
+    refused: settled?.jobId === jobId && settled.end === 'refused',
     run: async (dryRun) => {
       const outcome = await write(dryRun ? '演练' : '清理', () => runMutation.mutateAsync(dryRun))
       if (outcome.ok) {

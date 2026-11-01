@@ -190,17 +190,20 @@ function JobState({
   job,
   following,
   gaveUp,
+  refused,
   dryRun,
 }: {
   job: LifecycleJob
   following: boolean
   gaveUp: boolean
+  refused: boolean
   dryRun: boolean
 }): React.JSX.Element {
   const what = dryRun ? '演练' : '清理'
   let text: string
   if (job.status === 'success') text = dryRun ? '演练完成，未删除任何数据。' : '清理请求已执行，数据库空间由后台回收。'
   else if (job.status === 'failed') text = job.errorSummary ?? '作业未全部完成，请查看错误明细。'
+  else if (refused) text = `当前账号无权查询作业状态，已停止跟踪；结果请在有权限后到「最新作业」查看。`
   else if (gaveUp) text = `已等待 ${MINUTES} 分钟仍未结束，请稍后在「最新作业」查看结果。`
   else if (following) text = `${what}进行中，每 ${String(JOB_POLL_MS / 1000)} 秒查询一次作业状态…`
   else text = `尚未获得${what}结束的确认，请在「最新作业」查看。`
@@ -238,7 +241,7 @@ function CleanupFlow({
   }
   const job = actions.job
   const previewPassed = step === 'preview' && job !== undefined && job.status === 'success'
-  const settled = job === undefined || isFinished(job) || actions.gaveUp
+  const settled = job === undefined || isFinished(job) || actions.gaveUp || actions.refused
 
   return (
     <div className="flex flex-col gap-4 px-5 pt-4 pb-5">
@@ -273,7 +276,7 @@ function CleanupFlow({
       )}
       {step === 'preview' && job !== undefined && (
         <>
-          <JobState job={job} following={actions.following} gaveUp={actions.gaveUp} dryRun />
+          <JobState job={job} following={actions.following} gaveUp={actions.gaveUp} refused={actions.refused} dryRun />
           <p className="text-xs text-text-3">后端的演练只确认各层可以执行，暂不返回预计删除的行数。</p>
         </>
       )}
@@ -298,7 +301,13 @@ function CleanupFlow({
         </>
       )}
       {step === 'result' && job !== undefined && (
-        <JobState job={job} following={actions.following} gaveUp={actions.gaveUp} dryRun={false} />
+        <JobState
+          job={job}
+          following={actions.following}
+          gaveUp={actions.gaveUp}
+          refused={actions.refused}
+          dryRun={false}
+        />
       )}
       {failure !== undefined && <p className="text-sm text-critical-fg">{failure}</p>}
       <div className="flex justify-end gap-2">

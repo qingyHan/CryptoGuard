@@ -67,7 +67,7 @@ export function StoragePage({ platform, address, onAddress }: StoragePageProps):
   const policies = storage.denied ? undefined : storage.policies.data
   const trend = storage.denied ? undefined : storage.trend.data
   const job = storage.denied ? undefined : latestOf(actions.job, overview?.latestJob)
-  const running = job?.status === 'running' && !actions.gaveUp
+  const running = job?.status === 'running' && !actions.gaveUp && !actions.refused
   const fetching = storage.overview.isFetching || storage.trend.isFetching || storage.policies.isFetching
   const enabled = (policies ?? []).filter((policy) => policy.enabled)
   const readAt = Math.min(storage.overview.dataUpdatedAt, storage.policies.dataUpdatedAt)

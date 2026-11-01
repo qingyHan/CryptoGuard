@@ -197,6 +197,14 @@ describe('symbols page · reading', () => {
     expect(screen.getByRole('link', { name: '交易对管理' })).toBeInTheDocument()
   })
 
+  it('says the configured count follows the list’s conditions when there are any', async () => {
+    serveSymbols()
+    await renderSymbols('/symbol-management?q=BTC')
+    await configuredTable()
+    const funnel = screen.getByRole('navigation', { name: '交易对漏斗' })
+    expect(funnel).toHaveTextContent('符合当前筛选的已配置交易对')
+  })
+
   it('sends a plain account to the overview, and does not list the page for it [E-Y7-34] [E-Y7-32→M75]', async () => {
     serveSymbols({ role: 'user' })
     const { router } = await renderRoute({ history: ['/symbol-management'] })
@@ -386,6 +394,71 @@ describe('symbols page · adding a pair', () => {
 })
 
 describe('symbols page · refusal', () => {
+  it('says nothing of a save that answers after the page was refused [E-Y7-35→M75]', async () => {
+    const user = userEvent.setup()
+    const slow = deferred()
+    const calls = serveSymbols({
+      page: [answer('symbols/page.captured'), () => refused(403), answer('symbols/page.captured')],
+      validate: () => respondWith('symbols/valid.ok'),
+      create: [
+        async () => {
+          await slow.promise
+          return respondWith('symbols/added.ok')
+        },
+      ],
+    })
+    const { queryClient } = await renderSymbols()
+    await user.click(screen.getByRole('button', { name: '新增交易对' }))
+    const dialog = await screen.findByRole('dialog', { name: '新增交易对' })
+    await user.selectOptions(within(dialog).getByRole('combobox', { name: '从映射中心候选填入' }), 'BNB-BTC')
+    await user.click(within(dialog).getByRole('button', { name: '添加' }))
+    await waitFor(() => {
+      expect(calls.writes).toHaveLength(1)
+    })
+    // The page is read again while the save is out, and refused.
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['symbols'] })
+    })
+    expect(await screen.findByText('当前账号无权管理交易对')).toBeInTheDocument()
+    await act(async () => {
+      slow.release()
+      await slow.promise
+    })
+    await user.click(screen.getByRole('button', { name: '重新检查权限' }))
+    expect(await configuredTable()).toBeInTheDocument()
+    expect(screen.queryByText('已添加 BNB-BTC')).not.toBeInTheDocument()
+  })
+
+  it('a list read answering after another read’s refusal does not lift it, nor does a check refused again [E-Y7-12] [E-Y7-14]', async () => {
+    const user = userEvent.setup()
+    const late = deferred()
+    serveSymbols({
+      page: [
+        async () => {
+          await late.promise
+          return respondWith('symbols/page.captured')
+        },
+        answer('symbols/page.captured'),
+      ],
+      candidates: [() => refused(403), () => refused(403), answer('symbols/candidates.captured')],
+    })
+    await renderSymbols()
+    expect(await screen.findByText('当前账号无权管理交易对')).toBeInTheDocument()
+    await act(async () => {
+      late.release()
+      await late.promise
+    })
+    expect(screen.getByText('当前账号无权管理交易对')).toBeInTheDocument()
+    // The list reads in the check, but the candidates are refused again in it.
+    await user.click(screen.getByRole('button', { name: '重新检查权限' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '重新检查权限' })).toBeEnabled()
+    })
+    expect(screen.getByText('当前账号无权管理交易对')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重新检查权限' }))
+    expect(await configuredTable()).toBeInTheDocument()
+  })
+
   it('hides everything and writes nothing while refused; a failed recheck keeps it refused; a read of the list restores it [E-Y7-12] [E-Y7-13] [E-Y7-14] [E-Y7-16] [E-Y7-36] [E-Y7-35→M75]', async () => {
     const user = userEvent.setup()
     const calls = serveSymbols({ page: [() => refused(403), offline, answer('symbols/page.captured')] })

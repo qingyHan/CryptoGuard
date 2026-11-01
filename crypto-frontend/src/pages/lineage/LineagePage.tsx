@@ -57,9 +57,12 @@ const figure = (value: number | undefined): string => (value === undefined ? '�
 function SummaryStrip({
   summary,
   failed,
+  age,
 }: {
   summary: LineageSummary | undefined
   failed: boolean
+  /** How old the counts are, when their latest refresh failed. */
+  age: string
 }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-2">
@@ -82,15 +85,20 @@ function SummaryStrip({
       {summary === undefined ? (
         failed && <p className="text-xs text-text-3">后端汇总暂不可用。</p>
       ) : (
-        <ul aria-label="各状态节点数" className="flex flex-wrap gap-1.5">
-          {summary.statusCounts.map((each) => (
-            <li key={each.status}>
-              <Tag tone={TAG_TONE[statusTone(each.status)]}>
-                {statusText(each.status)} {each.count}
-              </Tag>
-            </li>
-          ))}
-        </ul>
+        <>
+          {failed && (
+            <p className="text-xs text-warning-fg">汇总刷新失败，以上是 {age}读到的计数，可能与当前节点不一致。</p>
+          )}
+          <ul aria-label="各状态节点数" className="flex flex-wrap gap-1.5">
+            {summary.statusCounts.map((each) => (
+              <li key={each.status}>
+                <Tag tone={TAG_TONE[statusTone(each.status)]}>
+                  {statusText(each.status)} {each.count}
+                </Tag>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   )
@@ -347,7 +355,11 @@ export function LineagePage({ platform, address, onAddress }: LineagePageProps):
               </Button>
             </Notice>
           )}
-          <SummaryStrip summary={lineage.summary.data} failed={lineage.summary.isError} />
+          <SummaryStrip
+            summary={lineage.summary.data}
+            failed={lineage.summary.isError}
+            age={formatAge(lineage.summary.dataUpdatedAt, now)}
+          />
           <RiskStrip nodes={nodes} selected={view.node} now={now} onSelect={select} />
           <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
             <Panel title="链路拓扑" question="按层从左到右；选中节点高亮它的整条上下游" primary>

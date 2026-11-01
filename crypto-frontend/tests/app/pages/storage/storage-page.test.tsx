@@ -650,6 +650,32 @@ describe('storage page · clean-up', () => {
     expect(calls.runs).toHaveLength(2)
   })
 
+  it('stops asking about a run once asking is refused, and says why', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) })
+    const calls = serveStorage({
+      run: [answer('storage/preview.ok'), answer('storage/run.running')],
+      job: [() => refused()],
+    })
+    await renderStorage()
+    const flow = await startCleanup(user)
+    await user.click(await within(flow).findByRole('button', { name: '下一步' }))
+    await user.type(within(flow).getByRole('textbox', { name: '请输入「清理」以确认' }), '清理')
+    await user.click(within(flow).getByRole('button', { name: '执行清理' }))
+    await within(flow).findByText(/清理进行中/)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_500)
+    })
+    expect(await within(flow).findByText(/当前账号无权查询作业状态，已停止跟踪/)).toBeInTheDocument()
+    expect(calls.jobs.length).toBeGreaterThan(0)
+    const asked = calls.jobs.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000)
+    })
+    expect(calls.jobs).toHaveLength(asked)
+    expect(within(flow).getByRole('button', { name: '完成' })).toBeInTheDocument()
+  })
+
   it('stops asking after ten minutes and says where to look', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) })

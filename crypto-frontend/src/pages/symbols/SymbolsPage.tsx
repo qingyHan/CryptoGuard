@@ -85,6 +85,7 @@ export function SymbolsPage({ platform, address, onAddress }: SymbolsPageProps):
     onAddress(symbolSearchOf({ ...view, ...next }))
   }
   const recheck = (): void => {
+    reads.check()
     void reads.page.refetch()
     void reads.collectable.refetch()
     void reads.missing.refetch()
@@ -111,7 +112,16 @@ export function SymbolsPage({ platform, address, onAddress }: SymbolsPageProps):
   const missing = reads.missing.data
   const funnel: { view: SymbolView | undefined; label: string; value: string; note: string }[] = [
     { view: 'candidates', label: '映射中心候选', value: countText(missing?.length), note: '未入池，可导入' },
-    { view: 'configured', label: '已入池', value: countText(reads.page.data?.total), note: '已配置的交易对' },
+    {
+      view: 'configured',
+      label: '已入池',
+      value: countText(reads.page.data?.total),
+      // The count is the list's, so it follows the list's conditions; say so when there are any.
+      note:
+        view.configured.keyword === undefined && view.configured.status === undefined
+          ? '已配置的交易对'
+          : '符合当前筛选的已配置交易对',
+    },
     { view: undefined, label: '采集中', value: countText(reads.collectable.data), note: '已启用且开启采集' },
   ]
 

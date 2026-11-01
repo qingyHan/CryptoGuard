@@ -5,7 +5,8 @@
  * measure (no Kafka log directory or Lakehouse path configured) is unknown, not zero.
  *
  * The volume risk is the backend's: with risk monitoring switched off it still says HEALTHY, so the
- * page reads that as switched off; a level it does not know, or a volume it cannot read, is unknown.
+ * page reads that as switched off; a level it does not know, or a volume it cannot read, is unknown. A
+ * volume it cannot read has no usage even when monitoring is off.
  */
 import { booleanIn, countIn, isRecord, numberIn, recordAt, textIn, type Fields } from '@/shared/lib/fields'
 
@@ -66,12 +67,14 @@ const budgetIn = (fields: Fields, name: string): number | undefined => {
 export function riskFrom(fields: Fields, volumeBytes: number | undefined): StorageRisk {
   const backendLevel = LEVELS[textIn(fields, 'level')?.toUpperCase() ?? ''] ?? 'unknown'
   const level: RiskLevel = booleanIn(fields, 'enabled') === false ? 'disabled' : backendLevel
-  const unknown = level === 'unknown'
+  const auditStatus = textIn(fields, 'auditReportStatus')?.toUpperCase() ?? 'UNKNOWN'
+  // An unreadable volume has no usage, whatever the level: with monitoring off the backend still says
+  // HEALTHY then and sends zeros, which are not a measurement.
+  const unknown = level === 'unknown' || auditStatus === 'UNAVAILABLE'
   return {
     level,
     reason: textIn(fields, 'reason'),
-    auditStatus: textIn(fields, 'auditReportStatus')?.toUpperCase() ?? 'UNKNOWN',
-    // An unreadable volume has no usage: what the backend sends then is not a measurement.
+    auditStatus,
     usedBytes: unknown ? undefined : (countIn(fields, 'volumeUsedBytes', 'dockerWslUsedBytes') ?? volumeBytes),
     totalBytes: unknown ? undefined : countIn(fields, 'volumeTotalBytes', 'dockerWslTotalBytes'),
     usageRate: unknown ? undefined : shareIn(fields, 'volumeUsageRate', 'dockerWslUsageRate'),

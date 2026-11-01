@@ -177,6 +177,24 @@ describe('lineage page · reading', () => {
     expect(Number(svg?.getAttribute('width'))).toBe(width)
   })
 
+  it('steps from a fitted scale to the next step, not past it', async () => {
+    const user = userEvent.setup()
+    serveLineage()
+    await renderLineage()
+    const figure = await drawing()
+    const svg = figure.querySelector('svg')
+    const full = Number(svg?.getAttribute('width'))
+    // jsdom lays nothing out: give the frame a width that fits the drawing at 60%.
+    Object.defineProperty(figure, 'clientWidth', { value: Math.ceil(full * 0.6) + 1, configurable: true })
+    await user.click(screen.getByRole('button', { name: '适应宽度' }))
+    expect(screen.getByRole('status', { name: '缩放比例' })).toHaveTextContent('60%')
+    await user.click(screen.getByRole('button', { name: '放大' }))
+    expect(screen.getByRole('status', { name: '缩放比例' })).toHaveTextContent('75%')
+    await user.click(screen.getByRole('button', { name: '适应宽度' }))
+    await user.click(screen.getByRole('button', { name: '缩小' }))
+    expect(screen.getByRole('status', { name: '缩放比例' })).toHaveTextContent('50%')
+  })
+
   it('fades what the filters leave out, keeping every node in place', async () => {
     const user = userEvent.setup()
     const { router } = await (async () => {
@@ -261,6 +279,17 @@ describe('lineage page · failures', () => {
     expect(await screen.findByText('刷新失败')).toBeInTheDocument()
     expect(screen.getByText(/读到的节点状态，可能已经变化/)).toBeInTheDocument()
     expect((await drawing()).querySelectorAll('foreignObject')).toHaveLength(3)
+  })
+
+  it('marks the counts as old when their refresh failed', async () => {
+    const user = userEvent.setup()
+    serveLineage({ summary: [ok(SUMMARY), () => broken()] })
+    await renderLineage()
+    await drawing()
+    expect(screen.queryByText(/汇总刷新失败/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '刷新' }))
+    expect(await screen.findByText(/汇总刷新失败，以上是 .*读到的计数/)).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: '各状态节点数' })).toHaveTextContent('运行中 1')
   })
 
   it('drops a selection whose node is gone after a refresh [E-L7-16]', async () => {

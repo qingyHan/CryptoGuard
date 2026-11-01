@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useState, type RefObject } from 'react'
 
 import {
   dqQueries,
@@ -18,7 +18,7 @@ import {
   type QuarantineRow,
   type SuspectSnapshot,
 } from '@/domains/dq'
-import { useRefusal } from '@/shared/lib/errors'
+import { usePageRefusal, useRefusal } from '@/shared/lib/errors'
 import { isRecord } from '@/shared/lib/fields'
 import type { Platform } from '@/shared/lib/platform'
 import { topics, useRealtimeHub, useRealtimeStatus, useRealtimeTopic, type RealtimeStatus } from '@/shared/lib/realtime'
@@ -51,6 +51,8 @@ export interface DqView {
   link: DqLink
   /** When the page was last refused; a write sent before it is not trusted. */
   deniedAt: RefObject<number | undefined>
+  /** Marks the start of the reader's check, as the reads are asked again. */
+  check: () => void
 }
 
 interface Pushed {
@@ -70,7 +72,7 @@ const PATCH_LIMIT = 50
 /**
  * The workbench's reads and pushes. The workbench and the autonomy check are read together; a refusal of
  * either refuses the page, which then reads nothing on a timer, subscribes to nothing and keeps nothing
- * pushed, until a read succeeds again. The suspects are refused on their own and only hide their own
+ * pushed, until a check the reader starts after it reads both again. The suspects are refused on their own and only hide their own
  * section. Pushes are kept apart from the reads and laid over them: rows by their key, incident updates
  * field by field when they arrived after the read was asked for.
  */
@@ -81,21 +83,8 @@ export function useDq(platform: Platform, query: DqQuery, source: string | undef
   const [paused, setPaused] = useState(false)
   const workbench = useQuery(dqQueries.workbench(platform, query, paused))
   const autonomy = useQuery(dqQueries.autonomy(platform, paused))
-  const workbenchDenied = useRefusal(workbench)
-  const autonomyDenied = useRefusal(autonomy)
-  const denied = workbenchDenied || autonomyDenied
+  const { denied, deniedAt, lastRefusal: lastDeniedAt, check } = usePageRefusal([workbench, autonomy])
   if (denied !== paused) setPaused(denied)
-
-  // When the page was last refused: a read or a write from before then is not shown.
-  const refusedAt = denied
-    ? Math.max(workbenchDenied ? workbench.errorUpdatedAt : 0, autonomyDenied ? autonomy.errorUpdatedAt : 0)
-    : undefined
-  const [lastDeniedAt, setLastDeniedAt] = useState<number | undefined>(undefined)
-  if (refusedAt !== undefined && refusedAt !== lastDeniedAt) setLastDeniedAt(refusedAt)
-  const deniedAt = useRef<number | undefined>(undefined)
-  useEffect(() => {
-    deniedAt.current = lastDeniedAt
-  }, [lastDeniedAt])
 
   const [suspectsPaused, setSuspectsPaused] = useState(false)
   const suspects = useQuery({
@@ -174,5 +163,6 @@ export function useDq(platform: Platform, query: DqQuery, source: string | undef
       lastEventAt: denied ? undefined : lastEventAt,
     },
     deniedAt,
+    check,
   }
 }

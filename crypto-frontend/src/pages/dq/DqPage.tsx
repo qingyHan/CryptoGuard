@@ -191,6 +191,7 @@ export function DqPage({ platform, address, onAddress }: DqPageProps): React.JSX
     go({ query: next })
   }
   const recheck = (): void => {
+    dq.check()
     void dq.workbench.refetch()
     void dq.autonomy.refetch()
     if (!dq.denied && !dq.suspectsDenied) void dq.suspects.refetch()

@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import type { RefObject } from 'react'
 
 import {
   symbolQueries,
@@ -10,7 +10,7 @@ import {
   type SymbolPage,
   type SymbolView,
 } from '@/domains/symbols'
-import { isAccessDenied } from '@/shared/lib/errors'
+import { usePageRefusal } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 
 export interface SymbolsView {
@@ -25,17 +25,15 @@ export interface SymbolsView {
   denied: boolean
   /** When the page was last refused; a write sent before it is not trusted. */
   deniedAt: RefObject<number | undefined>
+  /** Marks the start of the reader's check, as the reads are asked again. */
+  check: () => void
 }
-
-/** When a read was refused, if its latest attempt was. */
-const refusedAt = (read: UseQueryResult): number | undefined =>
-  read.isError && isAccessDenied(read.error) ? read.errorUpdatedAt : undefined
 
 /**
  * The page's reads. The configured pairs and the funnel's counts are read for both views; candidates
  * and quote currencies only while the candidates are shown. A refusal of any of them refuses the whole
- * page — every pair-configuration endpoint has the same rule — and only a successful read of the
- * configured pairs after it lifts the refusal: the others say nothing about the account on their own.
+ * page — every pair-configuration endpoint has the same rule. Only a check the reader starts after
+ * it lifts the refusal, once the configured pairs are read in it and nothing in it is refused again.
  */
 export function useSymbols(
   platform: Platform,
@@ -60,17 +58,7 @@ export function useSymbols(
   })
   const quoteCurrencies = useQuery({ ...symbolQueries.quoteCurrencies(platform), enabled: view === 'candidates' })
 
-  const latestRefusal = Math.max(
-    ...[page, collectable, missing, candidates, quoteCurrencies].map((read) => refusedAt(read) ?? 0),
-  )
-  const [refusal, setRefusal] = useState<number | undefined>(undefined)
-  if (latestRefusal > 0 && latestRefusal !== refusal && (refusal === undefined || latestRefusal > refusal))
-    setRefusal(latestRefusal)
-  const denied = refusal !== undefined && page.dataUpdatedAt <= refusal
-  const deniedAt = useRef<number | undefined>(undefined)
-  useEffect(() => {
-    deniedAt.current = refusal
-  }, [refusal])
+  const { denied, deniedAt, check } = usePageRefusal([page, collectable, missing, candidates, quoteCurrencies], [page])
 
-  return { page, collectable, missing, candidates, quoteCurrencies, denied, deniedAt }
+  return { page, collectable, missing, candidates, quoteCurrencies, denied, deniedAt, check }
 }

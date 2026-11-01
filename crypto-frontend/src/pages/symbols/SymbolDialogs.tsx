@@ -334,10 +334,16 @@ function ImportFlow({
       </div>
     )
   }
+  const checked = (state: 'valid' | 'checking' | 'invalid'): number =>
+    chosen.filter((candidate) => checks.get(candidate.symbol)?.state === state).length
   return (
     <div className="flex flex-col gap-4 px-5 pt-4 pb-5">
       <p className="text-sm text-text-2">逐个向映射中心校验所选的 {chosen.length} 个交易对，只导入校验通过的。</p>
-      <ul aria-label="导入预检" className="flex max-h-72 flex-col gap-1 overflow-y-auto text-sm">
+      <output className="text-sm text-text-1">
+        可导入 {checked('valid')}，校验中 {checked('checking')}，无效 {checked('invalid')}
+      </output>
+      {/* Laid out in columns rather than scrolled: a scrolled list would hold nothing to focus. */}
+      <ul aria-label="导入预检" className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
         {chosen.map((candidate) => {
           const status = checks.get(candidate.symbol)
           return (

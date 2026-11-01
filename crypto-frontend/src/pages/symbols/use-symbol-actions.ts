@@ -111,12 +111,16 @@ export function useSymbolActions(platform: Platform, deniedAt: RefObject<number 
     busy: [create, update, remove, removeMany, validate, importMany, sync].some((each) => each.isPending),
     switching,
     candidateSwitching,
-    save: (id, draft) =>
-      run(id === undefined ? '添加' : '保存', async () => {
+    save: async (id, draft) => {
+      const outcome = await run(id === undefined ? '添加' : '保存', async () => {
         await (id === undefined ? create.mutateAsync(draft) : update.mutateAsync({ id, draft }))
-        setNotice({ tone: 'ok', text: id === undefined ? `已添加 ${draft.symbol.trim().toUpperCase()}` : '已保存' })
         return undefined
-      }),
+      })
+      // Said only once the answer is trusted: a save across a refusal says nothing.
+      if (outcome.ok)
+        setNotice({ tone: 'ok', text: id === undefined ? `已添加 ${draft.symbol.trim().toUpperCase()}` : '已保存' })
+      return outcome
+    },
     validate: async (symbol, quoteCurrency) => {
       try {
         await validate.mutateAsync({ symbol, quoteCurrency })

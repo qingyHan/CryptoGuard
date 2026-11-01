@@ -61,9 +61,9 @@ export function LineageCanvas({ nodes, edges, address, onSelect }: LineageCanvas
     impact === undefined || key === selected || impact.upstream.has(key) || impact.downstream.has(key)
   const nameOf = new Map(nodes.map((node) => [node.key, node.name]))
   const matching = new Set(nodes.filter((node) => matches(node, address)).map((node) => node.key))
-  const step = (by: number): void => {
-    const index = SCALES.findIndex((each) => each >= scale)
-    const next = SCALES[Math.min(SCALES.length - 1, Math.max(0, (index === -1 ? SCALES.length - 1 : index) + by))]
+  // The next step up or down from where the drawing is, which after 「适应宽度」 may lie between steps.
+  const step = (direction: 'in' | 'out'): void => {
+    const next = direction === 'in' ? SCALES.find((each) => each > scale) : SCALES.findLast((each) => each < scale)
     if (next !== undefined) setScale(next)
   }
   const fit = (): void => {
@@ -80,7 +80,7 @@ export function LineageCanvas({ nodes, edges, address, onSelect }: LineageCanvas
           aria-label="缩小"
           disabled={scale <= SCALES[0]}
           onClick={() => {
-            step(-1)
+            step('out')
           }}
         >
           −
@@ -94,7 +94,7 @@ export function LineageCanvas({ nodes, edges, address, onSelect }: LineageCanvas
           aria-label="放大"
           disabled={scale >= 1.5}
           onClick={() => {
-            step(1)
+            step('in')
           }}
         >
           +

@@ -134,10 +134,16 @@ export function requestParams(query: DqQuery): Readonly<Record<string, string>> 
   return params
 }
 
-/** Pushed rows (newest first) over read ones: a pushed copy replaces the read row of the same key; at most `ROW_LIMIT`. */
+/**
+ * Pushed rows with read ones, newest quarantine first (a row without a time last): a pushed copy replaces
+ * the read row of the same key, and a row read after a gap in the pushes still sorts by its own time;
+ * at most `ROW_LIMIT`.
+ */
 export function mergeRows(read: readonly QuarantineRow[], pushed: readonly QuarantineRow[]): QuarantineRow[] {
   const keys = new Set(pushed.map((row) => row.key))
-  return [...pushed, ...read.filter((row) => !keys.has(row.key))].slice(0, ROW_LIMIT)
+  return [...pushed, ...read.filter((row) => !keys.has(row.key))]
+    .toSorted((a, b) => (b.quarantinedAt ?? Number.NEGATIVE_INFINITY) - (a.quarantinedAt ?? Number.NEGATIVE_INFINITY))
+    .slice(0, ROW_LIMIT)
 }
 
 /** A pushed row on top of those pushed before it, each key once, at most `ROW_LIMIT`. */

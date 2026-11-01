@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import type { RefObject } from 'react'
 
 import {
   storageQueries,
@@ -8,7 +8,7 @@ import {
   type TrendDays,
   type TrendPoint,
 } from '@/domains/storage'
-import { isAccessDenied } from '@/shared/lib/errors'
+import { isAccessDenied, usePageRefusal } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 
 export interface StorageView {
@@ -26,9 +26,6 @@ export interface StorageView {
   refresh: () => void
 }
 
-const refusedAt = (read: UseQueryResult): number | undefined =>
-  read.isError && isAccessDenied(read.error) ? read.errorUpdatedAt : undefined
-
 /**
  * The page's three reads. A refusal of any refuses the page (the backend has one rule for all of storage
  * governance), and only a refresh started after it in which all three succeed lifts the refusal: one
@@ -41,27 +38,7 @@ export function useStorage(platform: Platform, days: TrendDays): StorageView {
   const policies = useQuery(storageQueries.policies(platform))
   const reads = [overview, trend, policies]
 
-  // A refusal is lifted only by a check started after it in which every read succeeds: a read that
-  // succeeded in the same round as the refusal, or a later one that failed, proves nothing.
-  const [refusal, setRefusal] = useState<number | undefined>(undefined)
-  const [checkAt, setCheckAt] = useState<number | undefined>(undefined)
-  const latestRefusal = Math.max(...reads.map((read) => refusedAt(read) ?? 0))
-  if (latestRefusal > 0 && (refusal === undefined || latestRefusal > refusal)) setRefusal(latestRefusal)
-  const lifted =
-    refusal !== undefined &&
-    checkAt !== undefined &&
-    checkAt > refusal &&
-    reads.every((read) => !read.isError && read.dataUpdatedAt >= checkAt)
-  if (lifted) {
-    setRefusal(undefined)
-    setCheckAt(undefined)
-  }
-  const denied = refusal !== undefined && !lifted
-  // The latest refusal, kept after it is lifted: a write that was under way across it is still not trusted.
-  const deniedAt = useRef<number | undefined>(undefined)
-  useEffect(() => {
-    if (refusal !== undefined) deniedAt.current = refusal
-  }, [refusal])
+  const { denied, deniedAt, check } = usePageRefusal(reads)
 
   const named: readonly [string, UseQueryResult][] = [
     ['容量概览', overview],
@@ -78,7 +55,7 @@ export function useStorage(platform: Platform, days: TrendDays): StorageView {
     allFailed: !denied && failed.length === named.length,
     deniedAt,
     refresh: () => {
-      if (refusal !== undefined) setCheckAt(Date.now())
+      check()
       for (const read of reads) void read.refetch()
     },
   }
