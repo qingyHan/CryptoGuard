@@ -430,6 +430,23 @@ describe('storage page · refusal', () => {
     expect(calls.runs).toEqual([])
   })
 
+  it('reads that succeeded alongside the refusal do not count towards lifting it', async () => {
+    const user = userEvent.setup()
+    serveStorage({
+      trend: [() => refused(), answer('storage/trend.captured')],
+      overview: [answer('storage/overview.captured'), () => broken(), answer('storage/overview.captured')],
+    })
+    await renderStorage()
+    await user.click(await screen.findByRole('button', { name: '重新检查权限' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '重新检查权限' })).toBeEnabled()
+    })
+    // The trend reads now but the overview failed: the first round's overview proves nothing.
+    expect(screen.getByText('当前账号无权查看存储治理数据')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重新检查权限' }))
+    expect(await capacity()).toBeInTheDocument()
+  })
+
   it('a check that fails on the network keeps the refusal and can be tried again [E-G7-01]', async () => {
     const user = userEvent.setup()
     serveStorage({ overview: [() => refused(), () => offline()] })

@@ -58,7 +58,7 @@ describe('navigationFor', () => {
     expect(labels(navigationFor(adminOnly, ['ROLE_USER']))).toEqual({ groups: [], footer: ['设置'] })
   })
 
-  it('lists only pages that exist: the dashboard, the market, the arbitrage, the alerts, the investigation, the analysis, the models, the strategies, the backtests, the paper trading, the quality quarantine, the pair configuration, the storage governance, the settings page and the design walkthrough [A-S7-26]', () => {
+  it('lists only pages that exist: the dashboard, the market, the arbitrage, the alerts, the investigation, the analysis, the models, the strategies, the backtests, the paper trading, the quality quarantine, the pair configuration, the storage governance, the data lineage, the settings page and the design walkthrough [A-S7-26]', () => {
     expect(NAVIGATION.map((item) => [item.to, item.group])).toEqual([
       ['/dashboard', 'observe'],
       ['/market', 'observe'],
@@ -73,6 +73,7 @@ describe('navigationFor', () => {
       ['/dq-quarantine', 'operate'],
       ['/symbol-management', 'operate'],
       ['/storage-governance', 'operate'],
+      ['/data-lineage', 'operate'],
       ['/settings', 'footer'],
       ['/design', 'palette'],
     ])
@@ -96,6 +97,8 @@ describe('navigationFor · storage governance', () => {
     expect(operate(['ROLE_ADMIN'])).toContain('/storage-governance')
     expect(operate(['ROLE_USER', 'ROLE_OPS'])).toContain('/storage-governance')
     expect(operate(['ROLE_USER'])).not.toContain('/storage-governance')
+    // The lineage is open to every signed-in account.
+    expect(operate(['ROLE_USER'])).toContain('/data-lineage')
   })
 })
 

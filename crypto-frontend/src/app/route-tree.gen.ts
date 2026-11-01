@@ -19,6 +19,7 @@ import { Route as WorkspaceArbitrageRouteImport } from './../routes/_workspace/a
 import { Route as WorkspaceBacktestRouteImport } from './../routes/_workspace/backtest'
 import { Route as WorkspaceCopilotRouteImport } from './../routes/_workspace/copilot'
 import { Route as WorkspaceDashboardRouteImport } from './../routes/_workspace/dashboard'
+import { Route as WorkspaceDataLineageRouteImport } from './../routes/_workspace/data-lineage'
 import { Route as WorkspaceDesignRouteImport } from './../routes/_workspace/design'
 import { Route as WorkspaceDqQuarantineRouteImport } from './../routes/_workspace/dq-quarantine'
 import { Route as WorkspaceMarketRouteImport } from './../routes/_workspace/market'
@@ -76,6 +77,11 @@ const WorkspaceCopilotRoute = WorkspaceCopilotRouteImport.update({
 const WorkspaceDashboardRoute = WorkspaceDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
+const WorkspaceDataLineageRoute = WorkspaceDataLineageRouteImport.update({
+  id: '/data-lineage',
+  path: '/data-lineage',
   getParentRoute: () => WorkspaceRoute,
 } as any)
 const WorkspaceDesignRoute = WorkspaceDesignRouteImport.update({
@@ -136,6 +142,7 @@ export interface FileRoutesByFullPath {
   '/backtest': typeof WorkspaceBacktestRoute
   '/copilot': typeof WorkspaceCopilotRoute
   '/dashboard': typeof WorkspaceDashboardRoute
+  '/data-lineage': typeof WorkspaceDataLineageRoute
   '/design': typeof WorkspaceDesignRoute
   '/dq-quarantine': typeof WorkspaceDqQuarantineRoute
   '/market': typeof WorkspaceMarketRoute
@@ -155,6 +162,7 @@ export interface FileRoutesByTo {
   '/backtest': typeof WorkspaceBacktestRoute
   '/copilot': typeof WorkspaceCopilotRoute
   '/dashboard': typeof WorkspaceDashboardRoute
+  '/data-lineage': typeof WorkspaceDataLineageRoute
   '/design': typeof WorkspaceDesignRoute
   '/dq-quarantine': typeof WorkspaceDqQuarantineRoute
   '/market': typeof WorkspaceMarketRoute
@@ -177,6 +185,7 @@ export interface FileRoutesById {
   '/_workspace/backtest': typeof WorkspaceBacktestRoute
   '/_workspace/copilot': typeof WorkspaceCopilotRoute
   '/_workspace/dashboard': typeof WorkspaceDashboardRoute
+  '/_workspace/data-lineage': typeof WorkspaceDataLineageRoute
   '/_workspace/design': typeof WorkspaceDesignRoute
   '/_workspace/dq-quarantine': typeof WorkspaceDqQuarantineRoute
   '/_workspace/market': typeof WorkspaceMarketRoute
@@ -200,6 +209,7 @@ export interface FileRouteTypes {
     | '/backtest'
     | '/copilot'
     | '/dashboard'
+    | '/data-lineage'
     | '/design'
     | '/dq-quarantine'
     | '/market'
@@ -219,6 +229,7 @@ export interface FileRouteTypes {
     | '/backtest'
     | '/copilot'
     | '/dashboard'
+    | '/data-lineage'
     | '/design'
     | '/dq-quarantine'
     | '/market'
@@ -240,6 +251,7 @@ export interface FileRouteTypes {
     | '/_workspace/backtest'
     | '/_workspace/copilot'
     | '/_workspace/dashboard'
+    | '/_workspace/data-lineage'
     | '/_workspace/design'
     | '/_workspace/dq-quarantine'
     | '/_workspace/market'
@@ -330,6 +342,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceDashboardRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/data-lineage': {
+      id: '/_workspace/data-lineage'
+      path: '/data-lineage'
+      fullPath: '/data-lineage'
+      preLoaderRoute: typeof WorkspaceDataLineageRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
     '/_workspace/design': {
       id: '/_workspace/design'
       path: '/design'
@@ -403,6 +422,7 @@ interface WorkspaceRouteChildren {
   WorkspaceBacktestRoute: typeof WorkspaceBacktestRoute
   WorkspaceCopilotRoute: typeof WorkspaceCopilotRoute
   WorkspaceDashboardRoute: typeof WorkspaceDashboardRoute
+  WorkspaceDataLineageRoute: typeof WorkspaceDataLineageRoute
   WorkspaceDesignRoute: typeof WorkspaceDesignRoute
   WorkspaceDqQuarantineRoute: typeof WorkspaceDqQuarantineRoute
   WorkspaceMarketRoute: typeof WorkspaceMarketRoute
@@ -422,6 +442,7 @@ const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceBacktestRoute: WorkspaceBacktestRoute,
   WorkspaceCopilotRoute: WorkspaceCopilotRoute,
   WorkspaceDashboardRoute: WorkspaceDashboardRoute,
+  WorkspaceDataLineageRoute: WorkspaceDataLineageRoute,
   WorkspaceDesignRoute: WorkspaceDesignRoute,
   WorkspaceDqQuarantineRoute: WorkspaceDqQuarantineRoute,
   WorkspaceMarketRoute: WorkspaceMarketRoute,

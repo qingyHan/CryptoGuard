@@ -16,6 +16,7 @@ import { SlidersHorizontalIcon } from '@phosphor-icons/react/dist/csr/SlidersHor
 import { SparkleIcon } from '@phosphor-icons/react/dist/csr/Sparkle'
 import { ListChecksIcon } from '@phosphor-icons/react/dist/csr/ListChecks'
 import { HardDrivesIcon } from '@phosphor-icons/react/dist/csr/HardDrives'
+import { TreeStructureIcon } from '@phosphor-icons/react/dist/csr/TreeStructure'
 import { ShieldWarningIcon } from '@phosphor-icons/react/dist/csr/ShieldWarning'
 import { SwatchesIcon } from '@phosphor-icons/react/dist/csr/Swatches'
 import type { LinkProps } from '@tanstack/react-router'
@@ -141,6 +142,13 @@ export const NAVIGATION: readonly NavigationEntry[] = [
     icon: HardDrivesIcon,
     group: 'operate',
     roles: ['ROLE_ADMIN', 'ROLE_OPS'],
+  },
+  {
+    to: '/data-lineage',
+    label: '数据血缘',
+    keywords: ['lineage', 'xueyuan', '血缘', '链路', '拓扑', '上下游', '影响面'],
+    icon: TreeStructureIcon,
+    group: 'operate',
   },
   {
     to: '/settings',

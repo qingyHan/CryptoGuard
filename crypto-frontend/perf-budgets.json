@@ -25,6 +25,7 @@
     "_workspace/paper-trading.tsx": 220,
     "_workspace/dq-quarantine.tsx": 220,
     "_workspace/symbol-management.tsx": 220,
-    "_workspace/storage-governance.tsx": 220
+    "_workspace/storage-governance.tsx": 220,
+    "_workspace/data-lineage.tsx": 220
   }
 }

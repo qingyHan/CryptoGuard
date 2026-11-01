@@ -10,6 +10,11 @@
       "method": "GET",
       "path": "/monitor/dq/remediation",
       "reason": "运行总览显示当前自动处置（动作、范围、到期）；理由同上（B 清单缺陷 8.2）。"
+    },
+    {
+      "method": "GET",
+      "path": "/lineage/summary",
+      "reason": "数据血缘的汇总直接采用后端口径（节点、运行、风险与各状态计数），不再由前端按另一套规则重算；基线前后端口径不一（E 清单数据血缘缺陷 L1，09 M77）。"
     }
   ]
 }

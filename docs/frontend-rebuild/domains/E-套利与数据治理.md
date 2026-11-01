@@ -625,41 +625,41 @@
 > 2026-10-27 为 B5 拆为原子条目并编号（内容不增不减，出处保留在每条末尾）。文末「跨域 E2E 行为」中属于本页的条目并入本节，并注明出处。
 
 - **E-L7-01** 节点失败：`error`+`retryable`+告警（`views/DataLineage.test.js`）。
-- **E-L7-02** 节点失败后重试成功且为空 → `empty`、`errorCode=null`（同上）。
+- **E-L7-02** 节点失败后重试成功且为空 → `empty`、`errorCode=null`（同上）。 有意变更 → 09 M77：没有 errorCode 字段：重试读到空节点时显示「当前没有可展示的数据血缘节点」，失败说明消失。
 - **E-L7-03** 数字 `0` 为合法 id：拓扑与桑基边一致（同上；`lineageLayout.test.js`）。
 - **E-L7-04** 点击 id 为 `0` 的节点后 `selectedNode==='0'`（同上）。
-- **E-L7-05** 桑基点击同名节点切换取消聚焦（同上）。
-- **E-L7-06** 桑基图不继承拓扑缩放（`zoom:1`、宽 100%）（同上）。
-- **E-L7-07** 桑基标签宽度随容器收缩（<70），末列标签宽固定 80（同上）。
+- **E-L7-05** 桑基点击同名节点切换取消聚焦（同上）。 有意变更 → 09 M77：移除桑基图；再次点按已选中的节点（图中或清单中）取消选中。
+- **E-L7-06** 桑基图不继承拓扑缩放（`zoom:1`、宽 100%）（同上）。 有意变更 → 09 M77：移除桑基图；拓扑图按自身尺寸缩放（SVG 宽高与 viewBox），不使用 CSS zoom。
+- **E-L7-07** 桑基标签宽度随容器收缩（<70），末列标签宽固定 80（同上）。 有意变更 → 09 M77：移除桑基图；节点名称在节点内截断，完整名称在悬停提示与详情中。
 - **E-L7-08** 任一接口 401/403（含 `response.status`）→ denied：`data=null`、`retryable=false`、清空节点/链路/聚焦/清单、隐藏工作区与汇总、显示占位（同上）。
 - **E-L7-09** 权限拒绝之后一次全成功 → `success`（同上）。
-- **E-L7-10** E2E：nodes/links × 业务 403/HTTP 403 全覆盖；denied 时“展开节点清单”禁用、无 a11y 违规（`tests/e2e/data-lineage.spec.js`）。
+- **E-L7-10** E2E：nodes/links × 业务 403/HTTP 403 全覆盖；denied 时“展开节点清单”禁用、无 a11y 违规（`tests/e2e/data-lineage.spec.js`）。 有意变更 → 09 M77：被拒时节点清单不显示（而非禁用按钮）；nodes / links × 业务 403 / HTTP 403 全覆盖，无障碍审计通过。
 - **E-L7-11** E2E：用 503 重试仍保持 denied，且按钮不再 loading（同上）。
 - **E-L7-12** E2E：恢复后选中态与侧栏被清除、清单按钮可用、无页面报错（同上）。
 - **E-L7-13** 部分刷新不得恢复被拒内容（节点 403 后，节点成功但链路失败仍 denied）（`views/DataLineage.test.js`）。
 - **E-L7-14** 较新的 denied 之后，旧请求晚到的成功不得复活（同上）。
 - **E-L7-15** 旧请求（成功/失败）不覆盖新结果且不记日志（同上）。
 - **E-L7-16** 选中节点在刷新后消失 → 清除聚焦（同上）。
-- **E-L7-17** 链路失败：`degraded`、`retryable`、`errorCode='lineage_links_unavailable'`、节点保留、`links=[]`（同上）。
-- **E-L7-18** 链路失败：`loadWarning` 含“仅展示节点运行状态”，记录 `devError('加载数据血缘链路失败:', error)`（同上）。
+- **E-L7-17** 链路失败：`degraded`、`retryable`、`errorCode='lineage_links_unavailable'`、节点保留、`links=[]`（同上）。 有意变更 → 09 M77：没有 degraded / errorCode：链路失败时显示「血缘链路暂不可用」与「当前仅展示节点运行状态，图中没有链路。」，节点保留，可「重试链路」；曾读到的链路在失败后保留并注明时间。
+- **E-L7-18** 链路失败：`loadWarning` 含“仅展示节点运行状态”，记录 `devError('加载数据血缘链路失败:', error)`（同上）。 有意变更 → 09 M77：说明文字保留「仅展示节点运行状态」；不输出控制台日志。
 - **E-L7-19** 链路恢复后 `success`（同上）。
 - **E-L7-20** 卸载后不提交挂起结果、不记日志（同上）。
-- **E-L7-21** 汇总：三节点（RUNNING/DEGRADED/STALE）→ `{total:3, healthy:1, degraded:1, risky:1}`（同上）。
+- **E-L7-21** 汇总：三节点（RUNNING/DEGRADED/STALE）→ `{total:3, healthy:1, degraded:1, risky:1}`（同上）。 有意变更 → 09 M77：汇总改用后端 `/lineage/summary` 口径（节点、运行、风险、其他与各状态计数），不再由前端重算健康 / 退化 / 风险。
 - **E-L7-22** 风险条含“dws_kline_1m · 退化”“WebSocket Push · 数据滞后”（同上）。
-- **E-L7-23** 拓扑 SVG 存在且 `role=group`（同上）。
+- **E-L7-23** 拓扑 SVG 存在且 `role=group`（同上）。 有意变更 → 09 M77：拓扑图是名为「数据血缘拓扑图」的 figure（SVG 内节点为按钮），不再是 role=group。
 - **E-L7-24** 节点清单默认收起，展开后 3 个芯片；点击芯片出现选中说明（同上）。
-- **E-L7-25** 切换桑基后选中节点边框宽 4；再次点击桑基节点取消说明（同上）。
+- **E-L7-25** 切换桑基后选中节点边框宽 4；再次点击桑基节点取消说明（同上）。 有意变更 → 09 M77：移除桑基图；选中节点以选中环与上下游高亮表达。
 - **E-L7-26** 服务端文本转义：节点名含 `<img …>` 不生成 `img` 元素，tooltip 输出 `&lt;img`（同上）。
-- **E-L7-27** 链路端点可混用 id 与 name：`{source:'source-id', target:'ODS Trades'}` → 拓扑边 `source-id → ods-id`，桑基边 `Binance → ODS Trades`（同上）。
+- **E-L7-27** 链路端点可混用 id 与 name：`{source:'source-id', target:'ODS Trades'}` → 拓扑边 `source-id → ods-id`，桑基边 `Binance → ODS Trades`（同上）。 有意变更 → 09 M77：混用 id 与 name 仍支持；但名称或 id 同时匹配多个节点时显示「血缘数据有重名节点，无法确定链路端点」并列出名称，不再静默以后者覆盖。
 - **E-L7-28** 布局：悬空引用被忽略（`lineageLayout.test.js`）。
-- **E-L7-29** 布局：path 字符串如 §3（同上）。
-- **E-L7-30** 布局：桑基深度按依赖而非 layer（`job→topic` 得 depth `[0,1]`），孤立节点计数（同上）。
-- **E-L7-31** 布局：出现回边 → `cyclic=true`（同上）。
+- **E-L7-29** 布局：path 字符串如 §3（同上）。 有意变更 → 09 M77：新布局：列按层，列内按邻居重心排序，链路为源右缘到目标左缘的三次贝塞尔，同列或回指从右缘出入；不再复刻基线的路径字符串与底部导轨。
+- **E-L7-30** 布局：桑基深度按依赖而非 layer（`job→topic` 得 depth `[0,1]`），孤立节点计数（同上）。 有意变更 → 09 M77：移除桑基图（深度按依赖计算的结构图）；拓扑图列按后端 layer，列内顺序按依赖重心。
+- **E-L7-31** 布局：出现回边 → `cyclic=true`（同上）。 有意变更 → 09 M77：移除桑基图；含环的链路照常绘制（回指链路从右缘出入），不再因环停止绘制。
 - **E-L7-32** E2E T01：加载即调用 nodes 与 links（`tests/e2e/data-lineage.spec.js`）。
 - **E-L7-33** E2E T02/T03：拓扑 SVG 可见，节点“Binance/OKX”可见（同上）。
-- **E-L7-34** E2E T04/T05：拓扑与桑基互相切换（桑基为 canvas）（同上）。
-- **E-L7-35** E2E T06：双 500 → `data-state=error`、无 SVG，点“重试”后 `success`（同上）。
-- **E-L7-36** 暗色主题：`.summary-card` 背景等于 `--color-bg-elevated`；图中 `path[marker-end]`、`.topology-node` 数量>0，画布宽高>0（`governance-workbenches-theme.spec.js`）。
+- **E-L7-34** E2E T04/T05：拓扑与桑基互相切换（桑基为 canvas）（同上）。 有意变更 → 09 M77：没有拓扑 / 桑基切换；选中节点即显示其整条上下游与详情。
+- **E-L7-35** E2E T06：双 500 → `data-state=error`、无 SVG，点“重试”后 `success`（同上）。 有意变更 → 09 M77：没有 data-state：节点与链路都失败时显示可重试的「血缘节点读取失败」，重试成功后显示拓扑。
+- **E-L7-36** 暗色主题：`.summary-card` 背景等于 `--color-bg-elevated`；图中 `path[marker-end]`、`.topology-node` 数量>0，画布宽高>0（`governance-workbenches-theme.spec.js`）。 有意变更 → 09 M77：没有 .summary-card / .topology-node：暗色主题下「链路拓扑」面板位于抬升表面；图中节点（foreignObject）与带箭头的链路数量与数据一致，画布宽高大于 0。
 - **E-L7-37** 可访问性：数据血缘页亮/暗主题通过 WCAG A/AA 自动审计（tests/e2e/accessibility.spec.js:72-86）。（自 A 清单 A-W7-49 移入）
 - **E-L7-38** 角色规则：`data-lineage` 无角色要求（router/index.test.js:46-73）。（自 A 清单 A-S7-28 移入，经交易对管理 §7 拆出）
 

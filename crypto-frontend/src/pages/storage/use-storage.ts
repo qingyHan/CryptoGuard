@@ -31,9 +31,9 @@ const refusedAt = (read: UseQueryResult): number | undefined =>
 
 /**
  * The page's three reads. A refusal of any refuses the page (the backend has one rule for all of storage
- * governance), and only a refresh in which all three succeed after it lifts the refusal: one read
- * succeeding says nothing about the others. Other failures leave the rest of the page standing, with the
- * failed parts named.
+ * governance), and only a refresh started after it in which all three succeed lifts the refusal: one
+ * read succeeding says nothing about the others. Other failures leave the rest of the page standing, with
+ * the failed parts named.
  */
 export function useStorage(platform: Platform, days: TrendDays): StorageView {
   const overview = useQuery(storageQueries.overview(platform))
@@ -41,13 +41,26 @@ export function useStorage(platform: Platform, days: TrendDays): StorageView {
   const policies = useQuery(storageQueries.policies(platform))
   const reads = [overview, trend, policies]
 
-  const latestRefusal = Math.max(...reads.map((read) => refusedAt(read) ?? 0))
+  // A refusal is lifted only by a check started after it in which every read succeeds: a read that
+  // succeeded in the same round as the refusal, or a later one that failed, proves nothing.
   const [refusal, setRefusal] = useState<number | undefined>(undefined)
+  const [checkAt, setCheckAt] = useState<number | undefined>(undefined)
+  const latestRefusal = Math.max(...reads.map((read) => refusedAt(read) ?? 0))
   if (latestRefusal > 0 && (refusal === undefined || latestRefusal > refusal)) setRefusal(latestRefusal)
-  const denied = refusal !== undefined && reads.some((read) => read.dataUpdatedAt <= refusal)
+  const lifted =
+    refusal !== undefined &&
+    checkAt !== undefined &&
+    checkAt > refusal &&
+    reads.every((read) => !read.isError && read.dataUpdatedAt >= checkAt)
+  if (lifted) {
+    setRefusal(undefined)
+    setCheckAt(undefined)
+  }
+  const denied = refusal !== undefined && !lifted
+  // The latest refusal, kept after it is lifted: a write that was under way across it is still not trusted.
   const deniedAt = useRef<number | undefined>(undefined)
   useEffect(() => {
-    deniedAt.current = refusal
+    if (refusal !== undefined) deniedAt.current = refusal
   }, [refusal])
 
   const named: readonly [string, UseQueryResult][] = [
@@ -65,6 +78,7 @@ export function useStorage(platform: Platform, days: TrendDays): StorageView {
     allFailed: !denied && failed.length === named.length,
     deniedAt,
     refresh: () => {
+      if (refusal !== undefined) setCheckAt(Date.now())
       for (const read of reads) void read.refetch()
     },
   }
