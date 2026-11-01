@@ -167,6 +167,32 @@ describe('lineage · reading', () => {
   })
 })
 
+describe('lineage · edges of the answer', () => {
+  it('names a node known only by id after its id', () => {
+    expect(nodesFrom([{ id: 7 }])[0]).toMatchObject({ key: '7', name: '7' })
+  })
+
+  it('names every conflicting identity, in order', () => {
+    expect(graphOf([node('b'), node('b'), node('a'), node('a')], [])).toEqual({ kind: 'conflict', names: ['a', 'b'] })
+  })
+
+  it('leaves out a status count that is not a whole number', () => {
+    expect(summaryFrom({ statusCounts: { RUNNING: 2, odd: 'x', stale: 1.5, idle: -1 } }).statusCounts).toEqual([
+      { status: 'RUNNING', count: 2 },
+    ])
+  })
+
+  it('puts a node never seen before one seen, and keeps exact ties as they are', () => {
+    const order = riskFirst([
+      node('seen', { status: 'STALE', lastSeenAt: 5 }),
+      node('never', { status: 'STALE' }),
+      node('twin', { status: 'FAILED', lastSeenAt: 1 }),
+      node('twin', { status: 'FAILED', lastSeenAt: 1 }),
+    ])
+    expect(order.map((each) => each.name)).toEqual(['twin', 'twin', 'never', 'seen'])
+  })
+})
+
 describe('lineage · states', () => {
   it('ranks states as the backend does and counts as risk exactly what it counts', () => {
     expect(['FAILED', 'STALE', 'DEGRADED', 'IDLE', 'INFERRED', 'RUNNING'].map(severityOf)).toEqual([5, 4, 3, 2, 1, 0])
