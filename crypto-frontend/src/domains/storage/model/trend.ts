@@ -63,7 +63,7 @@ export type Exhaustion =
   | { kind: 'unknown' }
 
 /**
- * When the volume reaches `totalBytes` at the rate its samples grow (least squares over time).
+ * When the volume reaches `totalBytes` at the rate its samples rise (least squares over time).
  * Undefined capacity or fewer than two samples: unknown.
  */
 export function exhaustionOf(points: readonly TrendPoint[], totalBytes: number | undefined): Exhaustion {
