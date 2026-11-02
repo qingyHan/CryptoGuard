@@ -157,14 +157,31 @@ export function sourcesHealthOf(data: unknown): SourcesHealth {
   }
 }
 
-/** GET /monitor/dq. Coverage, when missing, is what the backend derives it from: 1 − missing rate. */
+/**
+ * GET /monitor/dq. Coverage, when missing, is what the backend derives it from: 1 − missing rate.
+ *
+ * With no scores in Redis (the collector stopped for two minutes) the backend sends an average of 0 and,
+ * from the absent rates, 0 missing and 0 outliers, hence full coverage: nothing was measured. A score of
+ * 0 is read as unknown, and with it rates of exactly 0, so the page does not show a perfect run.
+ */
 export function qualitySnapshotOf(data: unknown): QualitySnapshot {
   const body = recordOf(data, 'data quality')
+  const score = shareAt(body, 'avgScore')
   const missingRate = shareAt(body, 'missingRate')
+  const outlierRate = shareAt(body, 'outlierRate')
+  const unmeasured = (score === undefined || score === 0) && missingRate === 0 && outlierRate === 0
+  if (unmeasured)
+    return {
+      avgScore: undefined,
+      missingRate: undefined,
+      outlierRate: undefined,
+      coverage: undefined,
+      at: instantAt(body, 'timestamp'),
+    }
   return {
-    avgScore: shareAt(body, 'avgScore'),
+    avgScore: score === 0 ? undefined : score,
     missingRate,
-    outlierRate: shareAt(body, 'outlierRate'),
+    outlierRate,
     coverage: shareAt(body, 'coverage') ?? (missingRate === undefined ? undefined : 1 - missingRate),
     at: instantAt(body, 'timestamp'),
   }
@@ -182,7 +199,9 @@ export function trendOf(field: 'avg_score' | 'global_coverage'): (data: unknown)
         if (!isRecord(row)) return []
         const at = utcInstantOf(row['ts'])
         const value = shareAt(row, field)
-        return at === undefined || value === undefined ? [] : [{ at, value }]
+        // A minute without scores is written with an average of 0: a gap, not a measured zero.
+        const unmeasured = field === 'avg_score' && value === 0
+        return at === undefined || value === undefined || unmeasured ? [] : [{ at, value }]
       })
       .toSorted((a, b) => a.at - b.at)
   }

@@ -155,6 +155,35 @@ describe('data quality', () => {
     })
   })
 
+  it('reads the backend’s nothing-measured answer (score 0, rates 0) as unknown, not a perfect run', () => {
+    expect(
+      qualitySnapshotOf({ avgScore: 0, missingRate: 0, outlierRate: 0, coverage: 1, timestamp: 1_760_753_100_000 }),
+    ).toEqual({
+      avgScore: undefined,
+      missingRate: undefined,
+      outlierRate: undefined,
+      coverage: undefined,
+      at: 1_760_753_100_000,
+    })
+    // Rates that were measured stay; only the score of 0 is unknown.
+    expect(qualitySnapshotOf({ avgScore: 0, missingRate: 0.2, outlierRate: 0 })).toMatchObject({
+      avgScore: undefined,
+      missingRate: 0.2,
+      coverage: 0.8,
+    })
+  })
+
+  it('leaves minutes without scores (an average of 0) out of the quality trend as a gap', () => {
+    expect(
+      trendOf('avg_score')([
+        { ts: '2026-10-18T02:00:00', avg_score: 0.98 },
+        { ts: '2026-10-18T02:01:00', avg_score: 0 },
+      ]),
+    ).toEqual([{ at: Date.parse('2026-10-18T02:00:00Z'), value: 0.98 }])
+    // Coverage of 0 is a real reading.
+    expect(trendOf('global_coverage')([{ ts: '2026-10-18T02:00:00', global_coverage: 0 }])).toHaveLength(1)
+  })
+
   it('reads a trend newest first into points oldest first, as UTC minutes [B-D7-04]', () => {
     const points = trendOf('avg_score')(dataOf('monitor/dq-trend.ok'))
     expect(points.map((point) => point.at)).toEqual(

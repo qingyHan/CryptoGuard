@@ -50,6 +50,8 @@ export function useAlertActions(platform: Platform): AlertActions {
       client.invalidateQueries({ queryKey: alertQueries.workspace() }),
       client.invalidateQueries({ queryKey: alertQueries.unreadCount(platform).queryKey }),
       client.invalidateQueries({ queryKey: alertQueries.backlog(platform).queryKey }),
+      // The overview's latest alerts show read and handled alerts too.
+      client.invalidateQueries({ queryKey: alertQueries.allLatest() }),
     ])
   }
 

@@ -30,6 +30,13 @@ export interface DashboardPageProps {
 }
 
 /**
+ * What a read brings for the verdict: nothing when its latest attempt failed. What an earlier read
+ * brought may no longer hold, and the verdict must not say all is well on it.
+ */
+const current = <T,>(view: { data: T | undefined; failed: boolean }): T | undefined =>
+  view.failed ? undefined : view.data
+
+/**
  * The operations dashboard: is the system and the market trustworthy now, and is there anything to
  * handle first. Every source is read on its own; one that fails is named and the rest stay on screen.
  * The coin and candle width of the price chart live in the address, so a view can be linked to.
@@ -57,11 +64,11 @@ export function DashboardPage({
   }
 
   const verdict = verdictOf({
-    pipeline: data.pipeline.data,
-    incident: data.incident.data,
-    quality: data.quality.data,
-    sources: data.sources.data,
-    backlog: data.backlog.data,
+    pipeline: current(data.pipeline),
+    incident: current(data.incident),
+    quality: current(data.quality),
+    sources: current(data.sources),
+    backlog: current(data.backlog),
   })
 
   return (

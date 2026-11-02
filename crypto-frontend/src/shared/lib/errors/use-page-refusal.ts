@@ -32,7 +32,10 @@ const refusedAt = (read: ReadState): number => (read.isError && isAccessDenied(r
 export function usePageRefusal(reads: readonly ReadState[], liftedBy: readonly ReadState[] = reads): PageRefusal {
   const [refusal, setRefusal] = useState<number | undefined>(undefined)
   const [checkAt, setCheckAt] = useState<number | undefined>(undefined)
-  const latest = Math.max(0, ...reads.map(refusedAt))
+  // Refusals up to here were lifted. A read that is not asked again (one that is off while its view is
+  // not shown) keeps its old refusal; it must not refuse the page anew.
+  const [clearedThrough, setClearedThrough] = useState(0)
+  const latest = Math.max(0, ...reads.map(refusedAt).filter((at) => at > clearedThrough))
   if (latest > 0 && (refusal === undefined || latest > refusal)) setRefusal(latest)
   const lifted =
     refusal !== undefined &&
@@ -43,6 +46,7 @@ export function usePageRefusal(reads: readonly ReadState[], liftedBy: readonly R
   if (lifted) {
     setRefusal(undefined)
     setCheckAt(undefined)
+    setClearedThrough(refusal)
   }
   const [lastRefusal, setLastRefusal] = useState<number | undefined>(undefined)
   if (refusal !== undefined && refusal !== lastRefusal) setLastRefusal(refusal)

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it } from 'vitest'
 
+import { analysisQueries } from '@/domains/analysis'
 import { analysisCapture, envelopeOf } from '@test/fixtures/analysis'
 import { installViewport } from '@test/intersection'
 import { respondWith } from '@test/msw/samples'
@@ -131,6 +132,22 @@ describe('deep analysis', () => {
       await within(band).findByRole('link', { name: '模型：回滚到冠军模型，在用 rule-baseline' }),
     ).toBeInTheDocument()
     expect(await within(band).findByRole('link', { name: /^数据可信度：可信，质量分/ })).toBeInTheDocument()
+  })
+
+  it('does not conclude from a read that failed: a refused risk read is unknown, not the old gate', async () => {
+    serveAnalysis()
+    const { queryClient, platform } = await renderAnalysis()
+    const band = screen.getByRole('list', { name: '结论' })
+    expect(await within(band).findByRole('link', { name: '风控：阻断，门禁 警告' })).toBeInTheDocument()
+    server.use(
+      http.get('/api/analysis/risk/decision', () =>
+        HttpResponse.json({ code: 403, message: 'Access Denied', success: false }, { status: 403 }),
+      ),
+    )
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: analysisQueries.riskDecision(platform, 'BTC-USDT').queryKey })
+    })
+    expect(await within(band).findByRole('link', { name: '风控：未读取，门禁未知' })).toBeInTheDocument()
   })
 
   it('shows the whole risk decision with its gate in words and colour, not a pass it was not told [D-A7-14]', async () => {

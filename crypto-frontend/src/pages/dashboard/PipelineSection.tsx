@@ -342,7 +342,7 @@ export function PipelineSection({
           )
         })}
       </ol>
-      <p aria-label="端到端延迟" className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-text-3">
+      <p className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-text-3">
         <span>端到端延迟（95 分位）</span>
         {latency === undefined ? (
           <span>{latencyFailed ? '暂不可用' : '读取中…'}</span>
@@ -351,12 +351,13 @@ export function PipelineSection({
             <span>
               交易所 → 融合价 <span className="text-text-1 tabular">{latencyText(latency.toFusedP95Ms)}</span>
             </span>
-            <span title="由应答的这一个 API 实例统计，只含它最近处理的预警">
+            <span>
               交易所 → 预警 <span className="text-text-1 tabular">{latencyText(latency.toAlertP95Ms)}</span>
               {latency.alertSamples !== undefined &&
                 latency.alertSamples > 0 &&
-                `（本实例最近 ${String(latency.alertSamples)} 条）`}
+                `（只含应答的 API 实例最近 ${String(latency.alertSamples)} 条预警）`}
             </span>
+            {latencyFailed && <span className="text-warning-fg">刷新失败，以上为此前读到的数值</span>}
           </>
         )}
       </p>

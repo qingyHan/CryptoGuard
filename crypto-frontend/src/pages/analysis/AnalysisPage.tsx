@@ -10,6 +10,7 @@ import { CopilotLaunchButton } from '@/domains/cognition'
 import { COINS, marketQueries } from '@/domains/market'
 import { monitorQueries, type HealthTone } from '@/domains/monitor'
 import { hasAnyRole, sessionQueries } from '@/domains/session'
+import { viewOf } from '@/shared/lib/errors'
 import { useSeen } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
 import { PageHeader, Panel, ReadPanel, SegmentedControl, Select } from '@/shared/ui'
@@ -141,6 +142,10 @@ export interface AnalysisPageProps {
   onAddress: (next: AnalysisAddress) => void
 }
 
+/** What a read brings for the conclusion: nothing when its latest attempt failed. */
+const current = <T,>(read: { data: T | undefined; isError: boolean }): T | undefined =>
+  read.isError ? undefined : read.data
+
 /**
  * Deep analysis of one pair: do the timeframes, the model and risk agree, and can the data be trusted.
  * The conclusion comes first; risk is the main panel. Every panel reads, fails and is retried on its
@@ -172,13 +177,15 @@ export function AnalysisPage({ platform, address, onAddress }: AnalysisPageProps
   const drift = useQuery({ ...analysisQueries.drift(platform, symbol), enabled: modelSeen })
   const outcomes = useQuery({ ...analysisQueries.outcomes(platform, symbol), enabled: modelSeen })
 
+  // A criterion whose latest read failed or was refused is unknown: an earlier answer may no longer
+  // hold, and one the account may not read is not shown at all.
   const criteria = conclusionOf({
-    confluence: confluence.data,
-    risk: risk.data,
-    governance: governance.data,
-    incident: incident.data,
-    quality: quality.data,
-    sources: sources.data,
+    confluence: current(confluence),
+    risk: current(risk),
+    governance: current(governance),
+    incident: current(incident),
+    quality: current(quality),
+    sources: current(sources),
   })
 
   return (
@@ -296,7 +303,7 @@ export function AnalysisPage({ platform, address, onAddress }: AnalysisPageProps
             symbol={symbol}
             correlated={correlated}
             compare={compare}
-            report={report.data}
+            report={viewOf(report).data}
           />
         </div>
       </Expandable>

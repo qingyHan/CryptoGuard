@@ -59,7 +59,8 @@ function summaryOf(row: unknown): AlertSummary | undefined {
     triggeredAt: instantOf(row['triggerTime']),
     price: typeof price === 'number' && Number.isFinite(price) && price > 0 ? price : undefined,
     message,
-    unread: row['isRead'] === false,
+    // Unread unless the backend says it was read, as the workspace reads it (an absent flag is unread).
+    unread: row['isRead'] !== true,
   }
 }
 

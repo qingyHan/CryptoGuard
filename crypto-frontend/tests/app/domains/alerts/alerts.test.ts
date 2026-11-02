@@ -83,7 +83,7 @@ describe('latest alerts', () => {
     ])
   })
 
-  it('leaves out rows it cannot read and keeps unknown fields unknown', () => {
+  it('leaves out rows it cannot read and keeps unknown fields unknown; no read flag is unread', () => {
     expect(
       alertPageOf({
         records: [
@@ -101,7 +101,8 @@ describe('latest alerts', () => {
         triggeredAt: undefined,
         price: undefined,
         message: '无类型',
-        unread: false,
+        // No read flag: unread, as the baseline marks rows whose `isRead` is falsy, and as the workspace reads it.
+        unread: true,
       },
     ])
     expect(() => alertPageOf({ data: [] })).toThrow(TypeError)

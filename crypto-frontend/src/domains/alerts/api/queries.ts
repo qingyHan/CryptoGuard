@@ -30,7 +30,9 @@ const alertKeys = {
   all: ['alerts'] as const,
   unreadCount: () => [...alertKeys.all, 'unread-count'] as const,
   backlog: () => [...alertKeys.all, 'backlog'] as const,
-  latest: (size: number) => [...alertKeys.all, 'latest', size] as const,
+  latest: (size: number) => [...alertKeys.allLatest(), size] as const,
+  /** The latest alerts, whatever their number: what a write changes for the overview. */
+  allLatest: () => [...alertKeys.all, 'latest'] as const,
   /** Everything the workspace lists: a write invalidates it all at once. */
   workspace: () => [...alertKeys.all, 'workspace'] as const,
   records: (query: AlertQuery) => [...alertKeys.workspace(), 'records', query] as const,
@@ -114,6 +116,7 @@ export const alertQueries = {
   unreadCount: unreadCountQuery,
   backlog: backlogQuery,
   latest: latestQuery,
+  allLatest: alertKeys.allLatest,
   workspace: alertKeys.workspace,
   records: recordsQuery,
   counts: countsQuery,

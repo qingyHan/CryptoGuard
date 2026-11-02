@@ -240,22 +240,22 @@ describe('dashboard · each source on its own', () => {
   it('shows the end-to-end latency, an unmeasured figure as such and the alert figure’s scope', async () => {
     serveDashboard()
     await renderDashboard()
-    const line = await screen.findByLabelText('端到端延迟')
+    const line = (await screen.findByText('端到端延迟（95 分位）')).parentElement
     await waitFor(() => {
       expect(line).toHaveTextContent('交易所 → 融合价 850 ms')
     })
-    expect(line).toHaveTextContent('交易所 → 预警 1.2 s（本实例最近 37 条）')
+    expect(line).toHaveTextContent('交易所 → 预警 1.2 s（只含应答的 API 实例最近 37 条预警）')
   })
 
   it('says a latency the backend has not measured is not collected, not instant', async () => {
     serveDashboard({ latency: 'monitor/latency.unmeasured' })
     await renderDashboard()
-    const line = await screen.findByLabelText('端到端延迟')
+    const line = (await screen.findByText('端到端延迟（95 分位）')).parentElement
     await waitFor(() => {
       expect(line).toHaveTextContent('交易所 → 融合价 未采集')
     })
     expect(line).toHaveTextContent('交易所 → 预警 未采集')
-    expect(line).not.toHaveTextContent('本实例最近')
+    expect(line).not.toHaveTextContent('最近')
   })
 
   it('says the whole page is unavailable only when every source failed, and reads again on retry [B-D7-11]', async () => {
