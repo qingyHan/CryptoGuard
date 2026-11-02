@@ -57,6 +57,7 @@ describe('loginReasonMessage (behaviour 17)', () => {
     ['session-changed', '其他标签页的登录状态已变更，本页已清空旧会话，请重新登录。'],
     ['signed-out', '你已退出登录。'],
     ['expired', '登录已过期，请重新登录。'],
+    ['unavailable', '暂时连不上服务，无法确认登录状态。服务恢复后刷新页面即可继续，也可以重新登录。'],
   ] as const)('explains why the user is asked to sign in for reason %s', (reason, message) => {
     expect(loginReasonMessage(reason)).toBe(message)
   })

@@ -156,6 +156,27 @@ describe('AuthPage · sign-in · form (behaviour 14)', () => {
     expect(screen.getByText('请输入密码')).toBeInTheDocument()
   })
 
+  it('says the service could not be reached when a page could not renew the sign-in, and nothing when it was refused', async () => {
+    server.use(
+      http.post('/api/auth/refresh', () => HttpResponse.json({ code: 503, message: 'unavailable' }, { status: 503 })),
+    )
+    const first = await renderRoute({ history: ['/alerts'] })
+    await waitFor(() => {
+      expect(first.router.state.location.pathname).toBe('/login')
+    })
+    expect(first.router.state.location.search).toMatchObject({ redirect: '/alerts', reason: 'unavailable' })
+    expect(await screen.findByText(/暂时连不上服务，无法确认登录状态/)).toBeInTheDocument()
+    first.unmount()
+
+    server.use(http.post('/api/auth/refresh', () => respondWith('auth/refresh.rejected')))
+    const second = await renderRoute({ history: ['/alerts'] })
+    await waitFor(() => {
+      expect(second.router.state.location.pathname).toBe('/login')
+    })
+    expect(second.router.state.location.search).not.toHaveProperty('reason')
+    expect(screen.queryByText(/暂时连不上服务/)).not.toBeInTheDocument()
+  })
+
   it('validates both fields on submit and sends nothing while they are empty', async () => {
     const user = userEvent.setup()
     const { bodies } = serveLogin(() => respondWith('auth/login.ok'))
