@@ -18,7 +18,7 @@ import {
 import { COINS, marketQueries } from '@/domains/market'
 import { sessionQueries } from '@/domains/session'
 import { useNow } from '@/shared/lib/clock'
-import { ApiError, failureText } from '@/shared/lib/errors'
+import { ApiError, failureText, useRefusal } from '@/shared/lib/errors'
 import { formatAge, formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import {
@@ -194,7 +194,9 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
   const [creating, setCreating] = useState(false)
   const [debugging, setDebugging] = useState(false)
   const [confirmDebug, setConfirmDebug] = useState(false)
-  const snapshot = paper.read.data?.accountId === accountId ? paper.read.data : undefined
+  // A refusal hides the account, and keeps it hidden through later failures until a read succeeds.
+  const refused = useRefusal(paper.read)
+  const snapshot = !refused && paper.read.data?.accountId === accountId ? paper.read.data : undefined
 
   // Each account the reader opens is remembered in this browser, the newest first.
   const userId = profile?.userId
@@ -282,7 +284,14 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
         </Panel>
       ) : snapshot === undefined ? (
         <Panel title="模拟盘绩效">
-          {paper.read.isError ? (
+          {refused ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-sm text-text-2">当前账号无权查看该账户，喂数与刷新都不可用。</p>
+              <Button size="sm" disabled={paper.read.isFetching} onClick={() => void paper.read.refetch()}>
+                重新检查权限
+              </Button>
+            </div>
+          ) : paper.read.isError ? (
             paper.read.error instanceof ApiError && paper.read.error.kind === 'not-found' ? (
               <p className="text-sm text-text-2">
                 找不到账户 {accountId.slice(0, 12)}：它不存在，或不属于当前账号。可以新建一个账户。
@@ -304,6 +313,20 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
         </Panel>
       ) : (
         <div className="grid items-start gap-6 xl:grid-cols-[22rem_minmax(0,1fr)]">
+          {paper.read.isError && (
+            <p className="flex flex-wrap items-center gap-2 text-sm text-warning-fg xl:col-span-2">
+              最近一次读取失败，显示的是 {formatAge(paper.read.dataUpdatedAt, now)}读到的账户。
+              {failureText(paper.read.error)}
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={paper.read.isFetching}
+                onClick={() => void paper.read.refetch()}
+              >
+                重试
+              </Button>
+            </p>
+          )}
           <div className="flex flex-col gap-4">
             <Panel title="实时喂数状态" primary tools={<AccountCode accountId={snapshot.accountId} />}>
               <div className="flex flex-col gap-4">

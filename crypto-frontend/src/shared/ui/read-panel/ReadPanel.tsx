@@ -1,7 +1,7 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
-import { isAccessDenied } from '@/shared/lib/errors'
+import { useRefusal } from '@/shared/lib/errors'
 import { useNow } from '@/shared/lib/clock'
 import { formatAge } from '@/shared/lib/format'
 import { Button } from '../button'
@@ -22,7 +22,8 @@ export interface ReadPanelProps<T> {
 
 /**
  * A panel of one read: it loads, fails and is retried on its own. A failed refresh keeps what an
- * earlier read brought and says how old it is; data the account may not read is not shown.
+ * earlier read brought and says how old it is; data the account may not read is not shown, and stays
+ * hidden through later failures until a read succeeds.
  */
 export function ReadPanel<T>({
   id,
@@ -34,7 +35,9 @@ export function ReadPanel<T>({
   children,
 }: ReadPanelProps<T>): React.JSX.Element {
   const now = useNow()
-  const denied = read.isError && isAccessDenied(read.error)
+  // A refusal outlasts later failures of other kinds: what was read before it stays hidden until a
+  // read succeeds again.
+  const denied = useRefusal(read)
   const data = denied ? undefined : read.data
   const retry = (): void => {
     void read.refetch()

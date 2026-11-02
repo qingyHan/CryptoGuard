@@ -250,7 +250,7 @@ export function DqPage({ platform, address, onAddress }: DqPageProps): React.JSX
         }
       />
       {!dq.denied && (
-        <p aria-label="数据时效" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
           <FreshnessStamp freshness={link.fresh ? 'fresh' : 'polling'} age={link.text} />
           <span>
             最近读取 {read === undefined || dq.rowsPending ? '—' : formatAge(dq.workbench.dataUpdatedAt, now)}

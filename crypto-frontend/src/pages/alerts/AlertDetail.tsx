@@ -10,7 +10,7 @@ import {
   type AlertBrief,
   type AlertRecord,
 } from '@/domains/alerts'
-import { viewOf } from '@/shared/lib/errors'
+import { useView } from '@/shared/lib/errors'
 import { formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import { Button, Caveat, KeyValueList, Markdown, Notice, SeverityMark, Tag } from '@/shared/ui'
@@ -126,7 +126,7 @@ export function AlertDetail({
   onRemove,
   onClose,
 }: AlertDetailProps): React.JSX.Element {
-  const read = viewOf(useQuery(alertQueries.record(platform, recordId)))
+  const read = useView(useQuery(alertQueries.record(platform, recordId)))
   if (read.denied) return <Notice tone="warning">当前账号无权查看这条预警。</Notice>
   const record = read.data ?? snapshot
   if (record === undefined) {

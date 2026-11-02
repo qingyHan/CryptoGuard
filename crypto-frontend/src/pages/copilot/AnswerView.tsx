@@ -17,7 +17,7 @@ import {
 } from '@/domains/cognition'
 import { TimeSeriesChart, type ChartSeries } from '@/shared/charts'
 import { formatNumber, formatPercent } from '@/shared/lib/format'
-import { Caveat, Markdown, Tag } from '@/shared/ui'
+import { Caveat, Markdown, ScrollArea, Tag } from '@/shared/ui'
 
 import { ReplayCharts } from './LocalResult'
 
@@ -173,7 +173,7 @@ function TradesView({ data, symbol }: { data: unknown; symbol: string | undefine
         <rect width={reading.buyShare * 100} height={4} className="fill-up" />
         <rect x={reading.buyShare * 100} width={(1 - reading.buyShare) * 100} height={4} className="fill-down" />
       </svg>
-      <div className="max-h-56 overflow-auto">
+      <ScrollArea label="逐笔成交" className="max-h-56 overflow-auto">
         <table className="w-full text-xs tabular">
           <thead className="text-left text-text-3">
             <tr>
@@ -198,7 +198,7 @@ function TradesView({ data, symbol }: { data: unknown; symbol: string | undefine
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       {reading.skipped > 0 && <p className="text-xs text-text-3">{reading.skipped} 笔缺少价格或数量，未计入。</p>}
     </div>
   )
@@ -261,7 +261,9 @@ function OnchainView({ data }: { data: unknown }): React.JSX.Element {
 
 function DataView({ data }: { data: unknown }): React.JSX.Element {
   return (
-    <pre className="max-h-64 overflow-auto rounded-control bg-ink-2 p-2 text-xs">{JSON.stringify(data, null, 2)}</pre>
+    <ScrollArea preformatted label="原始数据" className="max-h-64 overflow-auto rounded-control bg-ink-2 p-2 text-xs">
+      {JSON.stringify(data, null, 2)}
+    </ScrollArea>
   )
 }
 

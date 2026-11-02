@@ -6,7 +6,7 @@ import { ApiError, failureText } from '@/shared/lib/errors'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import { useMediaQuery } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
-import { Button, Caveat, ErrorState, Notice, Panel, Table } from '@/shared/ui'
+import { Button, Caveat, ErrorState, Notice, Panel, ScrollArea, Table } from '@/shared/ui'
 
 const TIME = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -95,7 +95,7 @@ function RunCompare({ platform, runs }: { platform: Platform; runs: readonly Rec
       <h3 className="text-sm font-semibold text-text-1">
         运行对比：{runs.map((run) => short(run.runId)).join(' vs ')}
       </h3>
-      <div className="overflow-x-auto">
+      <ScrollArea label="运行对比" className="overflow-x-auto">
         <table className="w-full text-sm tabular">
           <caption className="sr-only">运行对比</caption>
           <thead className="text-left text-xs text-text-3">
@@ -137,7 +137,7 @@ function RunCompare({ platform, runs }: { platform: Platform; runs: readonly Rec
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       {series.length > 0 && (
         <TimeSeriesChart
           label="对比运行的收益率曲线"

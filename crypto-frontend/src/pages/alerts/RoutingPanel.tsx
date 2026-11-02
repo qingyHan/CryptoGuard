@@ -12,7 +12,7 @@ import {
   SEVERITY_TEXT,
   type NotificationRule,
 } from '@/domains/alerts'
-import { isAccessDenied, viewOf } from '@/shared/lib/errors'
+import { isAccessDenied, useView } from '@/shared/lib/errors'
 import { formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import { Button, ConfirmDialog, Notice, SeverityMark, StatStrip, Table, Tag } from '@/shared/ui'
@@ -33,7 +33,7 @@ const deniedText = (error: unknown, otherwise: string): string =>
 
 function RulesSection({ platform }: { platform: Platform }): React.JSX.Element {
   const client = useQueryClient()
-  const rules = viewOf(useQuery(alertQueries.rules(platform)))
+  const rules = useView(useQuery(alertQueries.rules(platform)))
   const save = useMutation(alertMutations.saveRule(platform))
   const remove = useMutation(alertMutations.removeRule(platform))
   const [editing, setEditing] = useState<NotificationRule | 'new' | undefined>(undefined)
@@ -171,7 +171,7 @@ function RulesSection({ platform }: { platform: Platform }): React.JSX.Element {
 export function RoutingPanel({ platform }: { platform: Platform }): React.JSX.Element {
   const client = useQueryClient()
   const query = useQuery(alertQueries.overview(platform))
-  const overview = viewOf(query)
+  const overview = useView(query)
   const state = routingStateOf({
     denied: overview.denied,
     failed: overview.failed,

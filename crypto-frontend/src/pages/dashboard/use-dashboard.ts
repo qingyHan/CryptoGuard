@@ -19,7 +19,7 @@ import {
   type SourcesHealth,
   type TrendPoint,
 } from '@/domains/monitor'
-import { isAccessDenied, viewOf, type View } from '@/shared/lib/errors'
+import { isAccessDenied, useView, type View } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 import { useRealtimeHub, useRealtimeLive } from '@/shared/lib/realtime'
 
@@ -117,19 +117,19 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
   return {
     btc,
     eth,
-    candles: viewOf(candles),
-    tickers: tickers.data,
-    backlog: viewOf(backlog),
-    unread: viewOf(unread),
-    latest: viewOf(latest),
-    pipeline: viewOf(pipeline),
-    latency: viewOf(latency),
-    sources: viewOf(sources),
-    quality: viewOf(quality),
-    incident: viewOf(incident),
-    remediation: viewOf(remediation),
-    qualityTrend: viewOf(qualityTrend),
-    coverageTrend: viewOf(coverageTrend),
+    candles: useView(candles),
+    tickers: useView(tickers).data,
+    backlog: useView(backlog),
+    unread: useView(unread),
+    latest: useView(latest),
+    pipeline: useView(pipeline),
+    latency: useView(latency),
+    sources: useView(sources),
+    quality: useView(quality),
+    incident: useView(incident),
+    remediation: useView(remediation),
+    qualityTrend: useView(qualityTrend),
+    coverageTrend: useView(coverageTrend),
     failures,
     allFailed,
     /** Reads everything again: the page's retry after a total failure. The quotes ask again on their own. */

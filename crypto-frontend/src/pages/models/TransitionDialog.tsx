@@ -67,7 +67,8 @@ export function TransitionDialog({ platform, transition, onClose, onDone }: Tran
     <Dialog
       open={transition !== undefined}
       onOpenChange={(open) => {
-        if (!open) onClose()
+        // Not while the transition is under way: its answer would close the next one opened.
+        if (!open && !mutation.isPending) onClose()
       }}
       title={`${verb}模型制品`}
       width="md"
@@ -101,7 +102,7 @@ export function TransitionDialog({ platform, transition, onClose, onDone }: Tran
           </label>
           {mutation.isError && <p className="text-sm text-critical-fg">{failureOf(mutation.error)}</p>}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button type="button" variant="ghost" disabled={mutation.isPending} onClick={onClose}>
               取消
             </Button>
             <Button type="submit" variant="primary" disabled={trimmed === '' || mutation.isPending}>

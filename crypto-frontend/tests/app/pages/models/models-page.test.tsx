@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -207,6 +207,37 @@ describe('model governance page', () => {
     await user.click(within(dialog).getByRole('button', { name: '确认审批' }))
     expect(await within(dialog).findByText(/未执行：model registry action approve requires status/)).toBeInTheDocument()
     expect(screen.queryByText('已审批')).not.toBeInTheDocument()
+  })
+
+  it('cannot be closed while the change is under way, so its answer cannot close another', async () => {
+    const user = userEvent.setup()
+    serveModels({ admin: true, withCandidate: true })
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    server.use(
+      http.post('/api/analysis/model/registry/:action', async () => {
+        await gate
+        return new HttpResponse(null, { status: 403 })
+      }),
+    )
+    await renderModels()
+    const registry = await screen.findByRole('region', { name: '模型 Registry' })
+    await user.click(await within(registry).findByRole('button', { name: '审批' }))
+    const dialog = await screen.findByRole('dialog', { name: '审批模型制品' })
+    await user.type(within(dialog).getByRole('textbox', { name: /原因/ }), '复核')
+    await user.click(within(dialog).getByRole('button', { name: '确认审批' }))
+    expect(await within(dialog).findByRole('button', { name: '正在审批…' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: '取消' })).toBeDisabled()
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('dialog', { name: '审批模型制品' })).toBeInTheDocument()
+    await act(async () => {
+      release?.()
+      await gate
+    })
+    expect(await within(dialog).findByText('当前账号没有模型治理的写权限（仅 ADMIN / OPS）。')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled()
   })
 
   it('sorts the scorecards by hit rate on request', async () => {

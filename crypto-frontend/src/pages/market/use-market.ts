@@ -9,7 +9,7 @@ import {
   type Watchlist,
 } from '@/domains/market'
 import { monitorQueries, type SourcesHealth } from '@/domains/monitor'
-import { viewOf, type View } from '@/shared/lib/errors'
+import { useView, type View } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 import { useRealtimeHub, useRealtimeLive } from '@/shared/lib/realtime'
 
@@ -25,7 +25,7 @@ export function useMarketLists(platform: Platform): MarketLists {
   const live = useRealtimeLive(useRealtimeHub())
   const watchlist = useQuery(marketQueries.watchlist(platform))
   const tickers = useQuery(marketQueries.tickers(platform, live))
-  return { live, watchlist: viewOf(watchlist), tickers: viewOf(tickers) }
+  return { live, watchlist: useView(watchlist), tickers: useView(tickers) }
 }
 
 export interface PairReads {
@@ -45,8 +45,8 @@ export function usePairReads(platform: Platform, symbol: string, live: boolean):
   const funding = useQuery(marketQueries.funding(platform, symbol))
   return {
     quote,
-    sources: viewOf(sources),
-    funding: viewOf(funding),
+    sources: useView(sources),
+    funding: useView(funding),
     retryFunding: () => {
       void funding.refetch()
     },

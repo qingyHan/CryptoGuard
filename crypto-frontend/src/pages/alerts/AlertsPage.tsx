@@ -18,7 +18,7 @@ import {
 import { CopilotLaunchButton, useLaunchCopilot } from '@/domains/cognition'
 import { marketQueries } from '@/domains/market'
 import { hasAnyRole, sessionQueries } from '@/domains/session'
-import { isAccessDenied, viewOf } from '@/shared/lib/errors'
+import { isAccessDenied, useView } from '@/shared/lib/errors'
 import { formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import { Button, ConfirmDialog, DockTopic, EmptyState, ErrorState, Notice, PageHeader, Tabs } from '@/shared/ui'
@@ -97,8 +97,8 @@ export function AlertsPage({ platform, address, onAddress }: AlertsPageProps): R
   const symbols = watchlist?.available.map((pair) => pair.symbol) ?? []
 
   const recordsQuery = useQuery({ ...alertQueries.records(platform, query), enabled: tab === 'alerts' })
-  const records = viewOf(recordsQuery)
-  const counts = viewOf(useQuery({ ...alertQueries.counts(platform, query), enabled: tab === 'alerts' }))
+  const records = useView(recordsQuery)
+  const counts = useView(useQuery({ ...alertQueries.counts(platform, query), enabled: tab === 'alerts' }))
   const feed = useAlertFeed(platform)
   const actions = useAlertActions(platform)
   const [pending, setPending] = useState<Pending | undefined>(undefined)
@@ -179,7 +179,7 @@ export function AlertsPage({ platform, address, onAddress }: AlertsPageProps): R
         })}
       </nav>
       <AlertFilters query={query} symbols={symbols} onQuery={setQuery} />
-      {feed.fresh > 0 && (
+      {feed.fresh > 0 && !records.denied && (
         <output className="flex items-center gap-3 rounded-control border border-brand/40 bg-brand/8 px-3.5 py-2 text-sm text-text-1">
           有 {feed.fresh} 条新预警
           <Button size="sm" variant="ghost" onClick={() => void refreshList()}>
@@ -243,6 +243,23 @@ export function AlertsPage({ platform, address, onAddress }: AlertsPageProps): R
             读取中…
           </p>
         )
+      ) : rows.length === 0 && pages !== undefined && total !== undefined && total > 0 && query.page > pages ? (
+        // Past the last page (after the last rows of a page were handled, or from an old address): the
+        // alerts are elsewhere, not gone.
+        <EmptyState
+          title="本页已无记录"
+          action={
+            <Button
+              onClick={() => {
+                setQuery({ ...query, page: pages })
+              }}
+            >
+              返回第 {pages} 页
+            </Button>
+          }
+        >
+          共 {formatNumber(total, 0)} 条，在前 {pages} 页。
+        </EmptyState>
       ) : rows.length === 0 ? (
         hasConditions(query) ? (
           <EmptyState

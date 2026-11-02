@@ -30,6 +30,7 @@ import {
   Notice,
   PageHeader,
   ReadPanel,
+  ScrollArea,
   SegmentedControl,
   Select,
   Tag,
@@ -173,7 +174,7 @@ function ScoreTable({ title, rows }: { title: string; rows: readonly ScoreRow[] 
     </th>
   )
   return (
-    <div className="overflow-x-auto">
+    <ScrollArea label={title} className="overflow-x-auto">
       <table className="w-full text-xs tabular [&_th]:whitespace-nowrap">
         <caption className="pb-1 text-left text-sm font-medium text-text-1">{title}</caption>
         <thead className="text-left text-text-3">
@@ -225,7 +226,7 @@ function ScoreTable({ title, rows }: { title: string; rows: readonly ScoreRow[] 
           )}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   )
 }
 
@@ -307,7 +308,7 @@ function RegistryView({
           ))}
         </ul>
       )}
-      <div className="overflow-x-auto">
+      <ScrollArea label="模型条目" className="overflow-x-auto">
         <table className="w-full text-xs [&_th]:whitespace-nowrap">
           <caption className="pb-1 text-left text-sm font-medium text-text-1">模型条目</caption>
           <thead className="text-left text-text-3">
@@ -366,8 +367,8 @@ function RegistryView({
             })}
           </tbody>
         </table>
-      </div>
-      <div className="overflow-x-auto">
+      </ScrollArea>
+      <ScrollArea label="审计记录" className="overflow-x-auto">
         <table className="w-full text-xs [&_th]:whitespace-nowrap">
           <caption className="pb-1 text-left text-sm font-medium text-text-1">审计记录</caption>
           <thead className="text-left text-text-3">
@@ -394,7 +395,7 @@ function RegistryView({
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       {!operator && <p className="text-xs text-text-3">审批、晋升与回滚仅 ADMIN / OPS 可用。</p>}
     </div>
   )

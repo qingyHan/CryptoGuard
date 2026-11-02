@@ -8,7 +8,7 @@ import {
   type SourceQuality,
 } from '@/domains/analysis'
 import type { Platform } from '@/shared/lib/platform'
-import { Caveat, ReadPanel } from '@/shared/ui'
+import { Caveat, ReadPanel, ScrollArea } from '@/shared/ui'
 
 import { bpsText, countText, numberText, percentText, shareText, timeText, UNKNOWN } from './format'
 
@@ -201,7 +201,7 @@ function QualityView({ quality }: { quality: DecisionQuality }): React.JSX.Eleme
         / {scope.lookbackHours === undefined || scope.lookbackHours === 'ALL' ? '全部历史' : `${scope.lookbackHours}h`}{' '}
         / {scope.anchor === 'OUTCOME_EVALUATED_AT_MS' ? '完成时间' : '触发时间'}
       </p>
-      <div className="overflow-x-auto">
+      <ScrollArea label="决策质量" className="overflow-x-auto">
         <table className="w-full text-sm">
           <caption className="sr-only">决策质量：来源 × 指标</caption>
           <tbody>
@@ -224,7 +224,7 @@ function QualityView({ quality }: { quality: DecisionQuality }): React.JSX.Eleme
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       <FixedHorizonLine quality={quality} />
       {quality.sources.length > 0 && <SourceRows sources={quality.sources} />}
     </div>

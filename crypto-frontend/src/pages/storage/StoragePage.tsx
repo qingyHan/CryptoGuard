@@ -104,7 +104,7 @@ export function StoragePage({ platform, address, onAddress }: StoragePageProps):
         }
       />
       {!storage.denied && (
-        <p aria-label="数据时效" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
           <span>最近读取 {readAt === 0 ? '—' : formatAge(readAt, now)}</span>
           <span>不自动刷新：后端每 5 分钟采样一次，清理或修改策略后自动重读</span>
         </p>

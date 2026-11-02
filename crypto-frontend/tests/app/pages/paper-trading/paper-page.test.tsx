@@ -408,6 +408,43 @@ describe('paper trading page · feeding', () => {
     expect(within(debug).getByRole('textbox', { name: '收盘价' })).toHaveValue('102.051')
   })
 
+  it('dates an account whose refresh failed, and hides one that was refused until a read succeeds', async () => {
+    const user = userEvent.setup()
+    const answers = [
+      () => answer('paper/fed.realtime'),
+      () => HttpResponse.json({ code: 500, message: '服务器内部错误', success: false }, { status: 500 }),
+      () => HttpResponse.json({ code: 403, message: 'Access Denied', success: false }, { status: 403 }),
+      () => HttpResponse.json({ code: 502, message: 'Bad Gateway', success: false }, { status: 502 }),
+      () => answer('paper/fed.realtime'),
+    ]
+    let reads = 0
+    servePaper({
+      accounts: {
+        [ACCOUNT]: () => {
+          const next = answers[Math.min(reads, answers.length - 1)] ?? answers[0]
+          reads += 1
+          return next === undefined ? answer('paper/fed.realtime') : next()
+        },
+      },
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await status()
+    await user.click(screen.getByRole('button', { name: '刷新（只读）' }))
+    expect(await screen.findByText(/最近一次读取失败，显示的是 .*读到的账户/)).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '实时喂数状态' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '刷新（只读）' }))
+    expect(await screen.findByText('当前账号无权查看该账户，喂数与刷新都不可用。')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '实时喂数状态' })).not.toBeInTheDocument()
+    // A gateway failure says nothing about the account: still refused.
+    await user.click(screen.getByRole('button', { name: '重新检查权限' }))
+    await waitFor(() => {
+      expect(reads).toBe(4)
+    })
+    expect(screen.getByText('当前账号无权查看该账户，喂数与刷新都不可用。')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重新检查权限' }))
+    expect(await status()).toBeInTheDocument()
+  })
+
   it('says an account that could not be read as such, with a retry', async () => {
     servePaper({
       accounts: {

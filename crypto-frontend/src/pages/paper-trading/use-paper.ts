@@ -81,6 +81,8 @@ export function usePaper(platform: Platform, accountId: string | undefined): Pap
     if (signal === undefined || accountId === undefined || before === undefined || busy) return
     const interval = before.interval ?? '1m'
     const at = Date.now()
+    // A periodic read already out could answer after the feed and put the account back as it was.
+    await client.cancelQueries({ queryKey: executionQueries.paperKey(accountId) })
     try {
       const after = await feedMutation.mutateAsync(
         kind === 'realtime' || bar === undefined

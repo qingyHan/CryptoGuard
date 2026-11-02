@@ -189,13 +189,13 @@ describe('dq page · reading', () => {
     expect(await screen.findByText('刷新失败')).toBeInTheDocument()
     expect(screen.getByText(/实时事件不代表汇总已更新/)).toBeInTheDocument()
     expect(within(await rowsTable()).getAllByRole('row')).toHaveLength(4)
-    const readLine = screen.getByLabelText('数据时效')
-    const before = readLine.textContent
+    // A push does not count as a read: the time of the last read stays as it was.
+    const readAt = screen.getByText(/^最近读取/).textContent
     act(() => {
       realtime.deliver('/topic/dq-quarantine', pushedRow())
     })
     expect(within(await rowsTable()).getAllByRole('row')).toHaveLength(5)
-    expect(within(readLine).getByText(/最近读取/)).toHaveTextContent(before?.match(/最近读取 [^最]*/)?.[0].trim() ?? '')
+    expect(screen.getByText(/^最近读取/)).toHaveTextContent(readAt ?? '')
 
     await user.click(screen.getByRole('button', { name: '重试' }))
     await waitFor(() => {
@@ -471,7 +471,7 @@ describe('dq page · refusal', () => {
     expect(screen.queryByRole('table', { name: '隔离明细' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '筛选条件' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '人工接管' })).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('数据时效')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^最近读取/)).not.toBeInTheDocument()
     expect(realtime.subscribed()).not.toContain('/topic/dq-quarantine')
     expect(realtime.deliver('/topic/dq-quarantine/incident', { status: 'ALERT' })).toBe(false)
 

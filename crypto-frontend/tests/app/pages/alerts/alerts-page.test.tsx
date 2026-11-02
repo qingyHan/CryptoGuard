@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { alertQueries } from '@/domains/alerts'
 import { sample, type SampleName } from '@test/fixtures/samples'
 import { totalPageBody } from '@test/fixtures/alert-totals'
 import { respondWith } from '@test/msw/samples'
@@ -269,6 +270,52 @@ describe('alerts workspace · the list', () => {
 
     expect(await screen.findByText('当前账号无权查看预警。')).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: '预警列表' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a refused list hidden through a later failure of another kind, until a read succeeds', async () => {
+    serveAlerts({
+      pages: [
+        'alerts/page.open',
+        () => HttpResponse.json({ code: 403, message: 'Forbidden' }, { status: 403 }),
+        () => HttpResponse.json({ code: 502, message: 'Bad Gateway' }, { status: 502 }),
+        'alerts/page.open',
+      ],
+    })
+    const { queryClient } = await renderAlerts()
+    expect(await within(await screen.findByRole('list', { name: '预警列表' })).findAllByRole('listitem')).toHaveLength(
+      3,
+    )
+    const reread = async (): Promise<void> => {
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: alertQueries.workspace() })
+      })
+    }
+    await reread()
+    expect(await screen.findByText('当前账号无权查看预警。')).toBeInTheDocument()
+    // A gateway failure says nothing about the account: the list read before the refusal stays hidden.
+    await reread()
+    await waitFor(() => {
+      expect(screen.getByText('当前账号无权查看预警。')).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('list', { name: '预警列表' })).not.toBeInTheDocument()
+    await reread()
+    expect(await screen.findByRole('list', { name: '预警列表' })).toBeInTheDocument()
+  })
+
+  it('past the last page, says the alerts are on earlier pages and goes back, not that there are none', async () => {
+    const user = userEvent.setup()
+    const calls = serveAlerts({
+      pages: [() => answerWith('alerts/page.open', (data) => ({ ...data, records: [], total: 3 })), 'alerts/page.open'],
+    })
+    const { router } = await renderAlerts('/alerts?page=5')
+    expect(await screen.findByText('本页已无记录')).toBeInTheDocument()
+    expect(screen.queryByText(/没有.*的预警/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '返回第 1 页' }))
+    await waitFor(() => {
+      expect(calls.lists.at(-1)?.get('current')).toBe('1')
+    })
+    // Page 1 is the default and is left out of the address.
+    expect(router.state.location.search).not.toHaveProperty('page')
   })
 
   it('shows the table on wide screens, the unread rows marked in words', async () => {

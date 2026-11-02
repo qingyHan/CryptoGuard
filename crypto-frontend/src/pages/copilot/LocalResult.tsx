@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { utcSecondText, type Replay, type RuleTrial } from '@/domains/cognition'
 import { TimeSeriesChart, type ChartMarker, type ChartSeries } from '@/shared/charts'
 import { formatNumber } from '@/shared/lib/format'
-import { KeyValueList, Markdown, Tag } from '@/shared/ui'
+import { KeyValueList, Markdown, ScrollArea, Tag } from '@/shared/ui'
 
 import type { Message } from './conversation'
 
@@ -138,9 +138,13 @@ export function LocalResult({ message, running }: { message: LocalMessage; runni
           {message.compiled !== undefined && (
             <details className="text-xs">
               <summary className="cursor-pointer text-text-2">编译后的 CEP 规则</summary>
-              <pre className="mt-1 max-h-64 overflow-auto rounded-control bg-ink-2 p-2 whitespace-pre-wrap">
+              <ScrollArea
+                preformatted
+                label="编译后的 CEP 规则"
+                className="mt-1 max-h-64 overflow-auto rounded-control bg-ink-2 p-2 whitespace-pre-wrap"
+              >
                 {message.compiled}
-              </pre>
+              </ScrollArea>
             </details>
           )}
           {message.trial !== undefined && <RuleTrialReport trial={message.trial} />}

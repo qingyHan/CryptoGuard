@@ -3,7 +3,7 @@ import { useState } from 'react'
 
 import { analysisQueries, LEVEL_HOURS, type ModelSignals, type PivotLevels } from '@/domains/analysis'
 import { focusWindowOf, marketQueries, type Candle, type CandleInterval, type FocusWindow } from '@/domains/market'
-import { viewOf, type View } from '@/shared/lib/errors'
+import { useView, type View } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 import { readChartOverlay, saveChartOverlay, type ChartOverlay } from '@/shared/lib/storage'
 
@@ -57,12 +57,12 @@ export function useChartReads(
   const candles = window === undefined ? live : past
   return {
     window,
-    candles: viewOf(candles),
+    candles: useView(candles),
     retry: () => {
       void candles.refetch()
     },
-    signals: viewOf(signals),
-    levels: viewOf(levels),
+    signals: useView(signals),
+    levels: useView(levels),
     levelHours,
     shown,
     show: (overlay, next) => {

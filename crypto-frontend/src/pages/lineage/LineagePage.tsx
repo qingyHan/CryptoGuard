@@ -300,7 +300,7 @@ export function LineagePage({ platform, address, onAddress }: LineagePageProps):
         }
       />
       {!lineage.denied && (
-        <p aria-label="数据时效" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
           <span>最近读取 {readAt === 0 ? '—' : formatAge(readAt, now)}</span>
           <span>页面显示时每 {MINUTE} 分钟自动刷新</span>
         </p>

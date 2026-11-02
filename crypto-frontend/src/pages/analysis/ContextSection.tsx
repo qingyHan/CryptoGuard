@@ -12,7 +12,7 @@ import { marketQueries } from '@/domains/market'
 import { TimeSeriesChart, type ChartSeries, type ChartTone } from '@/shared/charts'
 import { isAccessDenied } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
-import { Caveat, KeyValueList, ReadPanel, Tag } from '@/shared/ui'
+import { Caveat, KeyValueList, ReadPanel, ScrollArea, Tag } from '@/shared/ui'
 
 import { countText, numberText, shareText, timeText, UNKNOWN, usdText } from './format'
 
@@ -48,7 +48,7 @@ function CorrelationView({ correlation }: { correlation: Correlation }): React.J
   const { labels, matrix } = correlation
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-x-auto">
+      <ScrollArea label="相关系数矩阵" className="overflow-x-auto">
         <table className="text-xs tabular">
           <caption className="sr-only">皮尔逊相关系数，24 小时</caption>
           <thead>
@@ -81,7 +81,7 @@ function CorrelationView({ correlation }: { correlation: Correlation }): React.J
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       <p className="text-xs text-text-3">
         基于 24 小时价格变动的皮尔逊相关系数；蓝色为正相关、橙色为负相关，颜色越深相关越强（|r| ≥ 0.8 强，≥ 0.5 中）。
       </p>

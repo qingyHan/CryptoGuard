@@ -1,5 +1,5 @@
 import { ANSWER_FEEDBACK_TEXT, toolText, type AgentReply, type AnswerFeedback } from '@/domains/cognition'
-import { Markdown, Tag } from '@/shared/ui'
+import { Markdown, ScrollArea, Tag } from '@/shared/ui'
 
 import { AnswerView } from './AnswerView'
 
@@ -38,9 +38,13 @@ function Steps({ reply, live }: { reply: AgentReply; live: boolean }): React.JSX
             {step.thought !== undefined && <span className="text-text-2">{step.thought}</span>}
             {step.input !== undefined && <span className="font-mono break-all text-text-3">输入 {step.input}</span>}
             {step.observation !== undefined && (
-              <pre className="max-h-40 overflow-auto rounded-control bg-ink-2 p-2 whitespace-pre-wrap">
+              <ScrollArea
+                preformatted
+                label="工具返回"
+                className="max-h-40 overflow-auto rounded-control bg-ink-2 p-2 whitespace-pre-wrap"
+              >
                 {step.observation}
-              </pre>
+              </ScrollArea>
             )}
           </li>
         ))}

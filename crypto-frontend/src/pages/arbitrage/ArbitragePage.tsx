@@ -120,7 +120,7 @@ export function ArbitragePage({ platform, address, onAddress }: ArbitragePagePro
           </>
         }
       />
-      <p aria-label="数据时效" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
         <FreshnessStamp
           freshness={view.live ? 'fresh' : 'polling'}
           age={view.live ? '实时推送已连接，每 60 秒核对一次汇总' : '实时推送未连接，每 30 秒读取一次'}
