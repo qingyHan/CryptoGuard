@@ -20,7 +20,7 @@
 
 ## 事实基线
 
-- Vue 基线提交：`b45fea30`（与 `.migration-backup/vue-baseline/` 一致）。
+- Vue 基线提交：`b45fea30`（用 `git show b45fea30:crypto-frontend/<路径>` 读取）。
 - 前端调用后端：138 个 REST 调用 + 1 个 SSE 流（`/api/cognition/chat/stream`），全部能在后端 Controller 中找到对应端点；后端公开端点 179 个，另有 15 个 `/internal` 端点供认知侧车调用。
 - 表格：基线共 25 个 `el-table`、165 列。
 - 实时：后端推送目的地与订阅 ACL 见 `WebSocketPushService` / `WebSocketConfig`；租户范围仅允许 `alerts`、`alert-brief`、`arbitrage`。

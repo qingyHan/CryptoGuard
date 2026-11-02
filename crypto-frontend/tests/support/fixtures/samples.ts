@@ -506,17 +506,6 @@ const SAMPLES = {
       timestamp: '2026-10-18T02:05:00Z',
     },
   },
-  'analysis/signals.none': {
-    source: ANALYSIS_CAPTURE,
-    status: 200,
-    headers: traced('trace-signals-none'),
-    body: {
-      code: 200,
-      message: 'Success',
-      data: { symbol: 'BTC-USDT', timeframe: '1h', effectiveModel: 'rule-baseline', items: [] },
-      timestamp: '2026-10-18T02:05:00Z',
-    },
-  },
   'analysis/levels.ok': {
     source: ANALYSIS_CAPTURE,
     status: 200,
@@ -2407,28 +2396,6 @@ const SAMPLES = {
     status: 200,
     headers: traced('trace-backtest-recent-empty'),
     body: { code: 200, message: 'Success', data: [], timestamp: '2026-10-23T10:19:37.481359824Z', success: true },
-  },
-  'backtests/refused.too-long': {
-    source: BACKTEST_CAPTURE,
-    status: 400,
-    headers: traced('trace-backtest-too-long'),
-    body: {
-      code: 40001,
-      message: 'backtest time range cannot exceed 31 days',
-      timestamp: '2026-10-23T10:19:37.668088952Z',
-      success: false,
-    },
-  },
-  'backtests/refused.no-data': {
-    source: BACKTEST_CAPTURE,
-    status: 400,
-    headers: traced('trace-backtest-no-data'),
-    body: {
-      code: 40001,
-      message: 'No historical data found for the specified period',
-      timestamp: '2026-10-23T10:19:37.715094791Z',
-      success: false,
-    },
   },
   'backtests/refused.insufficient': {
     source: BACKTEST_CAPTURE,
