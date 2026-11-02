@@ -380,7 +380,7 @@ describe('dq · commands', () => {
       ticketId: '请填写工单号',
     })
     expect(overrideErrors(draft({ action: 'suppress' }))).toEqual({ symbols: '请至少列出一个要抑制的交易对' })
-    expect(overrideErrors(draft({ holdMinutes: Number.NaN })).holdMinutes).toBeDefined()
+    expect(overrideErrors(draft({ holdMinutes: Number.NaN })).holdMinutes).toBe('保持时长须为 1–360 分钟的整数')
   })
 
   it('holds an acknowledgement for at most 240 minutes, as the backend does, with the ticket optional', () => {

@@ -373,8 +373,10 @@ const STORAGE_SOURCE =
 const LINEAGE_CAPTURE =
   'crypto-api-service DataLineageController (capture 2026-10-27 on the local compose stack, as a signed-in user)'
 
+const LATENCY_CAPTURE =
+  'crypto-api-service MonitorController.latency (capture 2026-11-02 on the local compose stack, as a signed-in user)'
 const LATENCY_SOURCE =
-  'crypto-api-service MonitorController.latency (source, not a capture: values set for tests; the backend sends 0 for an unmeasured fused latency and null before the instance has seen an alert)'
+  'crypto-api-service MonitorController.latency (source, not a capture: the unmeasured state cannot be produced on demand; the backend sends 0 for an unmeasured fused latency and null before the instance has seen an alert)'
 
 const SAMPLES = {
   'auth/login.ok': {
@@ -738,20 +740,20 @@ const SAMPLES = {
     body: pipelineOverview(7),
   },
   'monitor/latency.ok': {
-    source: LATENCY_SOURCE,
+    source: LATENCY_CAPTURE,
     status: 200,
     headers: traced('trace-latency'),
     body: {
       code: 200,
       message: 'Success',
       data: {
-        sourceToFusedP95Ms: 850,
-        sourceToAlertP95Ms: 1240,
-        sourceToAlertSampleCount: 37,
+        sourceToAlertP95Ms: 16980,
         sourceToAlertScope: 'api_instance_last_512_alerts',
-        timestamp: 1793260800000,
+        sourceToAlertSampleCount: 6,
+        sourceToFusedP95Ms: 4051,
+        timestamp: 1793604269236,
       },
-      timestamp: '2026-11-01T08:00:00Z',
+      timestamp: '2026-11-02T07:24:29.236706401Z',
       success: true,
     },
   },

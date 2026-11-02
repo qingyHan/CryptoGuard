@@ -213,7 +213,7 @@ describe('lineage page · reading', () => {
     expect(router.state.location.search).toEqual({})
   })
 
-  it('lists every node, folded at first; a node chosen there is selected [E-L7-24]', async () => {
+  it('lists every node, folded at first; a node chosen there is selected, and cleared when chosen again [E-L7-24] [E-L7-05→M77]', async () => {
     const user = userEvent.setup()
     serveLineage()
     await renderLineage()
@@ -225,6 +225,9 @@ describe('lineage page · reading', () => {
     expect(within(list).getAllByRole('button')).toHaveLength(3)
     await user.click(within(list).getByRole('button', { name: /^Binance/ }))
     expect(within(detail()).getByRole('heading', { name: 'Binance' })).toBeInTheDocument()
+    // Pressed again in the list, it is no longer selected, as in the drawing.
+    await user.click(within(list).getByRole('button', { name: /^Binance/ }))
+    expect(within(detail()).getByText(/点选图中的节点/)).toBeInTheDocument()
   })
 
   it('refuses a lineage where a name matches two nodes, naming it, rather than joining links to either [E-L7-27→M77]', async () => {

@@ -369,7 +369,7 @@ describe('the investigation page', () => {
     expect(within(conversationArea()).getByRole('button', { name: '发送' })).toBeDisabled()
   })
 
-  it('while history is read the composer says so and cannot send; stopping is offered only while a turn runs [C-C7-40→M59] [C-C7-39]', async () => {
+  it('while history is read the composer says so and cannot send; stopping is offered only while a turn runs, and sessions are locked with the reason said [C-C7-40→M59] [C-C7-39] [C-C7-20→M59]', async () => {
     const user = userEvent.setup()
     serveCopilot()
     let release: (() => void) | undefined
@@ -406,7 +406,10 @@ describe('the investigation page', () => {
     expect(within(history()).getByRole('button', { name: '开始新对话' })).toBeDisabled()
     expect(within(history()).getByRole('button', { name: /^概述 ETH 行情/ })).toBeDisabled()
     expect(within(history()).getByRole('button', { name: '删除会话 概述 ETH 行情' })).toBeDisabled()
+    expect(within(history()).getByText('研判进行中，结束或停止后才能切换、新建或删除会话')).toBeInTheDocument()
     await user.click(within(area).getByRole('button', { name: '停止接收' }))
+    expect(await within(history()).findByRole('button', { name: '开始新对话' })).toBeEnabled()
+    expect(within(history()).queryByText('研判进行中，结束或停止后才能切换、新建或删除会话')).not.toBeInTheDocument()
   })
 
   it('checking a turn the server refused keeps the question and says the server saved nothing', async () => {

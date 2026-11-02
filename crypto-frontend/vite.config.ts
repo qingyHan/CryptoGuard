@@ -151,7 +151,7 @@ export default defineConfig({
         'src/domains/*/model/**': { lines: 95, statements: 95, functions: 95, branches: 90, perFile: true },
         'src/shared/lib/**': { lines: 90, statements: 90, functions: 90, branches: 85, perFile: true },
         'src/shared/ui/**': { lines: 90, statements: 90, functions: 90, branches: 85, perFile: true },
-        'scripts/{lib/*,checks/red-line-rules,checks/ast-red-line-rules,checks/ast-scope,checks/queries-exports,checks/semantic-marks,checks/class-candidates,checks/class-lists,checks/test-tampering,checks/named-colours,checks/test-results,checks/palette,checks/palette-audit,checks/colour-science,checks/e2e-assertions,contracts/endpoint-*,contracts/topic-reconcile,perf/bundle-budget}.ts':
+        'scripts/{lib/*,checks/red-line-rules,checks/ast-red-line-rules,checks/ast-scope,checks/queries-exports,checks/semantic-marks,checks/class-candidates,checks/class-lists,checks/test-tampering,checks/named-colours,checks/test-results,checks/palette,checks/palette-audit,checks/colour-science,checks/e2e-assertions,contracts/behaviour-map,contracts/endpoint-*,contracts/topic-reconcile,perf/bundle-budget}.ts':
           {
             lines: 90,
             statements: 90,

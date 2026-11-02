@@ -242,9 +242,9 @@ describe('dashboard · each source on its own', () => {
     await renderDashboard()
     const line = (await screen.findByText('端到端延迟（95 分位）')).parentElement
     await waitFor(() => {
-      expect(line).toHaveTextContent('交易所 → 融合价 850 ms')
+      expect(line).toHaveTextContent('交易所 → 融合价 4.1 s')
     })
-    expect(line).toHaveTextContent('交易所 → 预警 1.2 s（只含应答的 API 实例最近 37 条预警）')
+    expect(line).toHaveTextContent('交易所 → 预警 17.0 s（只含应答的 API 实例最近 6 条预警）')
   })
 
   it('says a latency the backend has not measured is not collected, not instant', async () => {

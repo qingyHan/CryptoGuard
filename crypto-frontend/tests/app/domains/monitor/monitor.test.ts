@@ -435,9 +435,9 @@ describe('service readings · sources apart from the infrastructure', () => {
 describe('pipeline latency', () => {
   it('reads both figures and the alert figure’s sample count', () => {
     expect(latencyFrom(dataOf('monitor/latency.ok'))).toEqual({
-      toFusedP95Ms: 850,
-      toAlertP95Ms: 1240,
-      alertSamples: 37,
+      toFusedP95Ms: 4051,
+      toAlertP95Ms: 16_980,
+      alertSamples: 6,
     })
   })
 

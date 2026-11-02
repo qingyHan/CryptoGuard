@@ -425,7 +425,7 @@ describe('the conversation’s saved sessions', () => {
     expect(turns[0]?.turn).toMatchObject({ sessionId: 'session-saved', symbol: 'ETH-USDT', message: '继续问' })
   })
 
-  it('while a turn runs, opening, starting and deleting sessions are refused (their controls are disabled) [C-C7-20→M59]', async () => {
+  it('while a turn runs, opening, starting and deleting sessions are refused (their controls are disabled)', async () => {
     const { conversation, turns, histories, deletions } = fakeServer()
     conversation.setDraft('问')
     conversation.send()

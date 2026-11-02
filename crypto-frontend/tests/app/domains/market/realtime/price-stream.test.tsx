@@ -90,7 +90,7 @@ async function renderQuotes() {
   )
   await waitFor(() => {
     expect(btc.result.current.quote?.price).toBe(67_412.5)
-    expect(eth.result.current.quote).toBeDefined()
+    expect(eth.result.current.quote?.price).toBe(3486.72)
   })
   const snapshot = (symbol: string) =>
     queryClient.getQueryData(marketQueries.fusedPrice(platform, symbol, true).queryKey)

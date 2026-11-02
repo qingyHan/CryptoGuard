@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { digitsFor } from '@/pages/market/figures'
 import type { SampleName } from '@test/fixtures/samples'
 import { server } from '@test/msw/server'
 import { respondWith } from '@test/msw/samples'
@@ -539,7 +540,7 @@ describe('market · reading and refreshing', () => {
 const chartPanel = (): HTMLElement => screen.getByRole('region', { name: 'K 线' })
 const momentStatus = (): HTMLElement => within(chartPanel()).getByRole('status')
 
-describe('market · signals and levels on the chart [B-M7-09] [B-M7-10]', () => {
+describe('market · signals and levels on the chart [B-M7-09]', () => {
   it('marks each buy and sell on the candle that holds it, leaving out those outside the chart', async () => {
     const calls = serveMarket()
     await renderMarket('/market?interval=1m')
@@ -605,6 +606,33 @@ describe('market · signals and levels on the chart [B-M7-09] [B-M7-10]', () => 
     expect(await within(chartPanel()).findByText('模型信号读取失败，稍后会自动重试。')).toBeInTheDocument()
     expect(within(chartPanel()).getByRole('switch', { name: '信号 (0)' })).toBeInTheDocument()
     expect(await within(chartPanel()).findByRole('figure', { name: 'BTC 1 分钟 K 线' })).toBeInTheDocument()
+  })
+})
+
+describe('market · the chart’s figures [B-M7-10→M80]', () => {
+  it('writes prices by their size, and keeps the signals switch usable when there are none', async () => {
+    serveMarket({
+      signals: () =>
+        HttpResponse.json({
+          code: 200,
+          message: 'Success',
+          data: { symbol: 'BTC-USDT', timeframe: '1m', effectiveModel: 'rule-baseline', items: [] },
+        }),
+    })
+    await renderMarket('/market?interval=1m')
+    const chart = await within(chartPanel()).findByRole('figure', { name: 'BTC 1 分钟 K 线' })
+    // Two decimals from 1 up: the latest close of the captured candles.
+    expect(chart).toHaveTextContent(/最新收盘 \d{1,3}(,\d{3})*\.\d{2}(?!\d)/)
+    const toggle = await within(chartPanel()).findByRole('switch', { name: '信号 (0)' })
+    expect(within(chartPanel()).queryByText(/模型信号读取失败/)).not.toBeInTheDocument()
+    expect(toggle).toBeEnabled()
+    const wasOn = toggle.matches(':checked')
+    await userEvent.click(toggle)
+    expect(toggle.matches(':checked')).toBe(!wasOn)
+  })
+
+  it('takes more decimals the smaller the price', () => {
+    expect([40_150, 1, 0.123_457, 0.01, 0.000_512].map(digitsFor)).toEqual([2, 2, 4, 4, 6])
   })
 })
 

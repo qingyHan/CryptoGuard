@@ -247,10 +247,13 @@ export function createSession(options: SessionOptions): Session {
   // BroadcastChannel.postMessage takes no target origin (that is window.postMessage), so the lint rule
   // asking for one is off for this module in .oxlintrc.json.
   const broadcast = (message: Message): void => {
+    // The marker first: a tab that hears the message and then reads the marker finds the new one, and
+    // does not follow the same change again when it is next shown.
+    if (marker !== null) {
+      seenMarker = newMarker(message.type)
+      marker.write(seenMarker)
+    }
     channel?.postMessage(message)
-    if (marker === null) return
-    seenMarker = newMarker(message.type)
-    marker.write(seenMarker)
   }
 
   /** After the identity changed under a renewal, what the tab holds now is the answer. */
