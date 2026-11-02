@@ -1,0 +1,29 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsbuildinfo/node.json",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "vite.config.ts",
+    "playwright.config.ts",
+    "playwright.visual.config.ts",
+    "knip.config.ts",
+    "scripts",
+    "tests/scripts",
+    "tests/e2e",
+    "tests/visual",
+    // The backend samples are shared by the component tests and the end-to-end tests.
+    "tests/support/fixtures/samples.ts",
+    "tests/support/fixtures/alert-totals.ts",
+    "tests/support/fixtures/chat-stream.ts",
+    "tests/support/fixtures/analysis.ts",
+    // Inlined into index.html by vite.config.ts.
+    "src/shared/lib/storage/appearance.ts",
+    // Read by the realtime topic contract check.
+    "src/shared/lib/realtime/topics.ts"
+  ]
+}

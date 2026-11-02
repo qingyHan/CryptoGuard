@@ -1,10 +1,9 @@
 {
   "semi": false,
   "singleQuote": true,
-  "trailingComma": "none",
-  "printWidth": 100,
-  "tabWidth": 2,
-  "arrowParens": "always",
-  "endOfLine": "lf",
-  "vueIndentScriptAndStyle": false
+  "printWidth": 120,
+  "trailingComma": "all",
+  "plugins": ["prettier-plugin-tailwindcss"],
+  "tailwindStylesheet": "./src/shared/styles/base.css",
+  "tailwindFunctions": ["cva", "cn"]
 }

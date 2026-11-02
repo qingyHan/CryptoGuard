@@ -1,0 +1,702 @@
+{
+  "description": "Every backend endpoint called by the Vue baseline frontend. The rebuild must declare each one.",
+  "baselineCommit": "b45fea30",
+  "count": 139,
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/admin/lifecycle/jobs/{}",
+      "source": "src/api/storageAdmin.js"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/lifecycle/jobs/run",
+      "source": "src/api/storageAdmin.js"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/lifecycle/policies",
+      "source": "src/api/storageAdmin.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/admin/lifecycle/policies/{}",
+      "source": "src/api/storageAdmin.js"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/settings/ai",
+      "source": "src/api/aiConfiguration.js"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/storage/overview",
+      "source": "src/api/storageAdmin.js"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/storage/usage/trend",
+      "source": "src/api/storageAdmin.js"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/symbols/catalog",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/symbols/sync",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/symbols/validate",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/system/consoles",
+      "source": "src/api/systemConsoles.js"
+    },
+    {
+      "method": "GET",
+      "path": "/alerts",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/alerts/{}",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "GET",
+      "path": "/alerts/{}",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/alerts/{}/read",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/alerts/{}/resolve",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/alerts/batch",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/alerts/batch-read",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/alerts/expired",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/alerts/notifications/{}/read",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "GET",
+      "path": "/alerts/notifications/overview",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "POST",
+      "path": "/alerts/notifications/retry-failed",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "GET",
+      "path": "/alerts/notifications/rules",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "POST",
+      "path": "/alerts/notifications/rules",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/alerts/notifications/rules/{}",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "GET",
+      "path": "/alerts/statistics",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "GET",
+      "path": "/alerts/unread/count",
+      "source": "src/api/alert.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/anomaly/{}",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/attribution/{}",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/backtest/runs/recent",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/correlation",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/dq/quarantine",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/factors",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/indicators/{}",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/levels/{}",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/model/drift",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/model/governance",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/model/outcomes",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "POST",
+      "path": "/analysis/model/registry/approve",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "POST",
+      "path": "/analysis/model/registry/promote",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "POST",
+      "path": "/analysis/model/registry/rollback",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/model/scorecard",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/model/signals",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/onchain/exchange-flow",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/overview",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/quality-report",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/report/{}",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/risk/decision",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/sentiment/{}",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/timeframe/confluence",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/trend/{}",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/volatility/{}",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/arbitrage/opportunities",
+      "source": "src/api/arbitrage.js"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/login",
+      "source": "src/api/auth.js"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/logout",
+      "source": "src/api/auth.js"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/me",
+      "source": "src/api/auth.js"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/refresh",
+      "source": "src/api/auth.js"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/register",
+      "source": "src/api/auth.js"
+    },
+    {
+      "method": "POST",
+      "path": "/backtests/runs",
+      "source": "src/api/backtest.js"
+    },
+    {
+      "method": "GET",
+      "path": "/backtests/runs/{}",
+      "source": "src/api/backtest.js"
+    },
+    {
+      "method": "GET",
+      "path": "/backtests/runs/{}/equity",
+      "source": "src/api/backtest.js"
+    },
+    {
+      "method": "POST",
+      "path": "/backtests/runs/{}/paper-trading-account",
+      "source": "src/api/backtest.js"
+    },
+    {
+      "method": "GET",
+      "path": "/backtests/runs/{}/trades",
+      "source": "src/api/backtest.js"
+    },
+    {
+      "method": "GET",
+      "path": "/backtests/strategies",
+      "source": "src/api/backtest.js"
+    },
+    {
+      "method": "POST",
+      "path": "/cognition/cep/compile",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "POST",
+      "path": "/cognition/cep/dryrun",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "POST",
+      "path": "/cognition/chat",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "GET",
+      "path": "/cognition/chat/sessions",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/cognition/chat/sessions/{}",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "GET",
+      "path": "/cognition/chat/sessions/{}/messages",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "POST",
+      "path": "/cognition/chat/stream",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "POST",
+      "path": "/cognition/feedback",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "GET",
+      "path": "/cognition/kpi",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "POST",
+      "path": "/cognition/kpi/event",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "POST",
+      "path": "/cognition/sandbox/replay",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "GET",
+      "path": "/cognition/why/{}",
+      "source": "src/api/cognition.js"
+    },
+    {
+      "method": "GET",
+      "path": "/lineage/links",
+      "source": "src/api/dataLineage.js"
+    },
+    {
+      "method": "GET",
+      "path": "/lineage/nodes",
+      "source": "src/api/dataLineage.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/24h/{}",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/data",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/funding-rates/{}",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/kline",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/kline/{}",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/list",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/overview",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/price",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/price/{}",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/spread",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/market/symbols",
+      "source": "src/api/market.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/clickhouse/stats",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/dq",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/dq/autonomy",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "POST",
+      "path": "/monitor/dq/incident/ack",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "POST",
+      "path": "/monitor/dq/remediation/manual",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "POST",
+      "path": "/monitor/dq/remediation/manual/release",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/dq/suspect",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/dq/trend",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/flink/jobs",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/kafka/stats",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/latency",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/overview",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/pipeline",
+      "source": "src/api/analysis.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/redis/stats",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/release-gate",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/sources",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/sources/trend",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/throughput",
+      "source": "src/api/monitor.js"
+    },
+    {
+      "method": "POST",
+      "path": "/paper-trading/accounts",
+      "source": "src/api/paperTrading.js"
+    },
+    {
+      "method": "GET",
+      "path": "/paper-trading/accounts/{}",
+      "source": "src/api/paperTrading.js"
+    },
+    {
+      "method": "POST",
+      "path": "/paper-trading/accounts/{}/bars",
+      "source": "src/api/paperTrading.js"
+    },
+    {
+      "method": "POST",
+      "path": "/paper-trading/accounts/{}/feed/realtime",
+      "source": "src/api/paperTrading.js"
+    },
+    {
+      "method": "GET",
+      "path": "/paper-trading/accounts/{}/performance",
+      "source": "src/api/paperTrading.js"
+    },
+    {
+      "method": "GET",
+      "path": "/paper-trading/accounts/{}/trades",
+      "source": "src/api/paperTrading.js"
+    },
+    {
+      "method": "GET",
+      "path": "/strategies",
+      "source": "src/api/strategy.js"
+    },
+    {
+      "method": "POST",
+      "path": "/strategies",
+      "source": "src/api/strategy.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/strategies/{}",
+      "source": "src/api/strategy.js"
+    },
+    {
+      "method": "GET",
+      "path": "/strategies/{}",
+      "source": "src/api/strategy.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/strategies/{}",
+      "source": "src/api/strategy.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/strategies/{}/toggle",
+      "source": "src/api/strategy.js"
+    },
+    {
+      "method": "GET",
+      "path": "/strategies/statistics",
+      "source": "src/api/strategy.js"
+    },
+    {
+      "method": "POST",
+      "path": "/strategies/validate",
+      "source": "src/api/strategy.js"
+    },
+    {
+      "method": "POST",
+      "path": "/symbol-config",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/symbol-config/{}",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "GET",
+      "path": "/symbol-config/{}",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/symbol-config/{}",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "PATCH",
+      "path": "/symbol-config/{}/toggle",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "GET",
+      "path": "/symbol-config/active",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/symbol-config/batch",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "POST",
+      "path": "/symbol-config/batch-import",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "GET",
+      "path": "/symbol-config/candidates",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "PATCH",
+      "path": "/symbol-config/candidates/{}/status",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "GET",
+      "path": "/symbol-config/collectable",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "GET",
+      "path": "/symbol-config/page",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "GET",
+      "path": "/symbol-config/quote-currencies",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "POST",
+      "path": "/symbol-config/validate",
+      "source": "src/api/symbolConfig.js"
+    },
+    {
+      "method": "POST",
+      "path": "/user/preferences/symbols/custom",
+      "source": "src/api/userPreference.js"
+    },
+    {
+      "method": "GET",
+      "path": "/user/preferences/symbols/quote-currencies",
+      "source": "src/api/userPreference.js"
+    },
+    {
+      "method": "GET",
+      "path": "/user/symbols",
+      "source": "src/api/userPreference.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/user/symbols",
+      "source": "src/api/userPreference.js"
+    }
+  ]
+}

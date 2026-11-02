@@ -1,0 +1,20 @@
+{
+  "description": "Backend endpoints the rebuild calls that the Vue baseline did not. Each entry needs a reason.",
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/monitor/dq/incident",
+      "reason": "运行总览的数据质量区显示事件态、生命周期与是否需要人工确认；基线面板有这些字段却从未接线，恒显示看似正常的默认值（B 清单缺陷 8.2，09 记录）。"
+    },
+    {
+      "method": "GET",
+      "path": "/monitor/dq/remediation",
+      "reason": "运行总览显示当前自动处置（动作、范围、到期）；理由同上（B 清单缺陷 8.2）。"
+    },
+    {
+      "method": "GET",
+      "path": "/lineage/summary",
+      "reason": "数据血缘的汇总直接采用后端口径（节点、运行、风险与各状态计数），不再由前端按另一套规则重算；基线前后端口径不一（E 清单数据血缘缺陷 L1，09 M77）。"
+    }
+  ]
+}

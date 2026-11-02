@@ -1,0 +1,98 @@
+import { AxeBuilder } from '@axe-core/playwright'
+import { expect, type Page } from '@playwright/test'
+
+import { test } from './fixtures'
+import { fulfillWith, serveAlerts, serveWorkspaceShell } from './samples'
+
+const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+
+async function serve(page: Page): Promise<{ lists: string[]; events: unknown[] }> {
+  await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
+  await serveWorkspaceShell(page)
+  return serveAlerts(page)
+}
+
+test.describe('alerts', () => {
+  test('keeps its conditions in the address, so a reload shows the same list', async ({ page }) => {
+    const calls = await serve(page)
+    await page.goto('/alerts')
+    const table = page.getByRole('table', { name: '预警列表' })
+    await expect(table.getByRole('row')).toHaveCount(4)
+
+    await page.getByRole('combobox', { name: '严重度' }).selectOption({ label: '高' })
+    await expect(page).toHaveURL(/severity=high/)
+    await page.reload()
+
+    await expect(page.getByRole('combobox', { name: '严重度' })).toHaveValue('high')
+    await expect(page.getByRole('button', { name: '清除条件：严重度 高' })).toBeVisible()
+    expect(calls.lists.at(-1)).toContain('severity=HIGH')
+  })
+
+  test('opens an alert’s detail in the dock beside the list, with its brief', async ({ page }) => {
+    await serve(page)
+    await page.goto('/alerts?alert=15')
+
+    const dock = page.getByRole('complementary', { name: '证据坞' })
+    await expect(dock.getByRole('button', { name: '预警详情' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(dock.getByRole('region', { name: '自动简报' })).toContainText('历史命中率61.0%')
+    await expect(page.getByRole('table', { name: '预警列表' })).toBeVisible()
+
+    await dock.getByRole('button', { name: '关闭详情' }).click()
+    await expect(page).not.toHaveURL(/alert=15/)
+  })
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`shows the Why report in the dock, recording the view, and meets WCAG 2.1 AA in the ${theme} theme`, async ({
+      page,
+    }) => {
+      const calls = await serve(page)
+      await page.goto('/alerts?alert=15&view=why')
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+
+      const report = page.getByRole('article', { name: '预警 alert-1792491908099-27847aba 的追因报告' })
+      await expect(report.getByRole('region', { name: '结论' })).toContainText('主要由现货买盘推动')
+      await expect(report.getByRole('region', { name: '证据' })).toContainText('证据收集：1 路不可用或状态未知')
+      await expect.poll(() => calls.events.length).toBeGreaterThan(0)
+      expect((await axe(page)).violations).toEqual([])
+
+      await report.getByRole('button', { name: '证据业务时间' }).click()
+      await expect(report.getByRole('region', { name: '证据业务时间' })).toBeVisible()
+      expect((await axe(page)).violations).toEqual([])
+    })
+  }
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`meets WCAG 2.1 AA with the list, the detail and the routing tab in the ${theme} theme`, async ({ page }) => {
+      await serve(page)
+      await page.goto('/alerts?alert=15')
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await expect(page.getByRole('region', { name: '自动简报' })).toBeVisible()
+      expect((await axe(page)).violations).toEqual([])
+
+      await page.getByRole('tab', { name: '通知路由' }).click()
+      await expect(page.getByText('最近投递成功')).toBeVisible()
+      expect((await axe(page)).violations).toEqual([])
+    })
+  }
+
+  test('shows the Why report on a phone without anything running off its side [C-C7-85→M58]', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await serve(page)
+    await page.goto('/alerts?alert=15&view=why')
+
+    const report = page.getByRole('article', { name: '预警 alert-1792491908099-27847aba 的追因报告' })
+    await expect(report.getByRole('region', { name: '证据' })).toBeVisible()
+    expect(await report.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  })
+
+  test('fits a phone without scrolling sideways, listing the alerts as cards', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await serve(page)
+    await page.goto('/alerts')
+
+    await expect(page.getByRole('list', { name: '预警列表' }).getByRole('listitem')).toHaveCount(3)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+    expect((await axe(page)).violations).toEqual([])
+  })
+})

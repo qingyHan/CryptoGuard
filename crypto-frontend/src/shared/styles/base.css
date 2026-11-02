@@ -1,0 +1,266 @@
+/*
+ * Utilities are generated from shipped code only. Tailwind otherwise scans the whole project, and the
+ * class names quoted in tests and gate fixtures (scripts/, *.test.tsx) would ship as real CSS.
+ */
+@import 'tailwindcss' source(none);
+@source '../../';
+@source '../../../index.html';
+/* `table` is the Markdown renderer's element key and tag name (shared/ui/markdown), not a class. */
+@source not inline('table');
+@import './tokens.css';
+
+@theme {
+  /*
+   * Remove Tailwind's default scales so only design tokens can be used for colour, type, radius and
+   * elevation: the stock utilities simply do not generate. Must precede the mappings.
+   */
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --text-shadow-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+}
+
+/* Themes switch by redefining the --cg-* variables (tokens.css); components never branch on theme. */
+
+@theme inline {
+  --color-ink-0: var(--cg-ink-0);
+  --color-ink-1: var(--cg-ink-1);
+  --color-ink-2: var(--cg-ink-2);
+  --color-rule: var(--cg-rule);
+  --color-rule-strong: var(--cg-rule-strong);
+  --color-text-1: var(--cg-text-1);
+  --color-text-2: var(--cg-text-2);
+  --color-text-3: var(--cg-text-3);
+  --color-brand: var(--cg-brand);
+  --color-on-brand: var(--cg-on-brand);
+  --color-accent: var(--cg-accent);
+  --color-on-accent: var(--cg-on-accent);
+
+  --color-critical: var(--cg-critical);
+  --color-high: var(--cg-high);
+  --color-warning: var(--cg-warning);
+  --color-info: var(--cg-info);
+  --color-consensus: var(--cg-consensus);
+  --color-drift: var(--cg-drift);
+  --color-quarantine: var(--cg-quarantine);
+  --color-up: var(--cg-up);
+  --color-down: var(--cg-down);
+
+  --color-tint-brand: var(--cg-tint-brand);
+  --color-tint-consensus: var(--cg-tint-consensus);
+  --color-tint-warning: var(--cg-tint-warning);
+  --color-tint-high: var(--cg-tint-high);
+  --color-tint-critical: var(--cg-tint-critical);
+  --color-tint-quarantine: var(--cg-tint-quarantine);
+  --color-tint-info: var(--cg-tint-info);
+  --color-tint-up: var(--cg-tint-up);
+  --color-tint-down: var(--cg-tint-down);
+
+  --color-critical-fg: var(--cg-critical-fg);
+  --color-high-fg: var(--cg-high-fg);
+  --color-warning-fg: var(--cg-warning-fg);
+  --color-info-fg: var(--cg-info-fg);
+  --color-consensus-fg: var(--cg-consensus-fg);
+  --color-drift-fg: var(--cg-drift-fg);
+  --color-quarantine-fg: var(--cg-quarantine-fg);
+  --color-up-fg: var(--cg-up-fg);
+  --color-down-fg: var(--cg-down-fg);
+
+  --color-on-critical: var(--cg-on-critical);
+  --color-on-high: var(--cg-on-high);
+  --color-on-warning: var(--cg-on-warning);
+  --color-on-info: var(--cg-on-info);
+  --color-on-consensus: var(--cg-on-consensus);
+  --color-on-drift: var(--cg-on-drift);
+  --color-on-quarantine: var(--cg-on-quarantine);
+  --color-on-up: var(--cg-on-up);
+  --color-on-down: var(--cg-on-down);
+
+  --color-scrim: var(--cg-scrim);
+
+  /* Panels are set apart by surface colour and a soft lift, not outlines; overlays float higher. */
+  --shadow-panel: 0 1px 2px 0 var(--cg-shadow-colour), 0 12px 28px -18px var(--cg-shadow-colour);
+  --shadow-overlay: 0 1px 0 0 var(--cg-rule), 0 12px 32px -8px var(--cg-shadow-colour);
+  --shadow-lift: 0 10px 24px -10px var(--cg-shadow-colour);
+}
+
+@theme {
+  /* Latin and numerals: Times New Roman. Chinese body text: 楷体 (KaiTi), whose glyphs stay full and even at
+     interface sizes; titles and large bold text: 华文新魏. These are the reader's own fonts (licensed, not
+     ours to serve); without them the stack falls back to 华文楷体 (macOS) and then a serif. 楷体_GB2312 was
+     tried first and dropped: on screen its strokes thin out and its made-up bold smears. */
+  --font-sans: 'Times New Roman', Times, 'KaiTi', '楷体', 'STKaiti', '华文楷体', serif;
+  --font-display: 'Times New Roman', Times, '华文新魏', 'STXinwei', 'KaiTi', '楷体', 'STKaiti', '华文楷体', serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
+
+  --text-2xs: 12px;
+  --text-2xs--line-height: 1.45;
+  --text-xs: 13px;
+  --text-xs--line-height: 1.5;
+  --text-sm: 14px;
+  --text-sm--line-height: 1.45;
+  --text-base: 15px;
+  --text-base--line-height: 1.55;
+  --text-md: 17px;
+  --text-md--line-height: 1.45;
+  --text-lg: 20px;
+  --text-lg--line-height: 1.3;
+  --text-xl: 28px;
+  --text-xl--line-height: 1.2;
+  --text-readout: 40px;
+  --text-readout--line-height: 1.05;
+  /* The one statement on the sign-in scene: scales with the window between 32 and 56px. */
+  --text-display: clamp(2rem, 4.4vw, 3.5rem);
+  --text-display--line-height: 1.12;
+
+  --radius-cell: 2px;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --radius-overlay: 12px;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* A coin turning in when the selected symbol changes. */
+  --animate-coin-in: coin-in 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  /* The coin at rest: a slow float, so the instrument reads as live. */
+  --animate-coin-float: coin-float 6s ease-in-out infinite;
+  /* Data moving along a pipeline connector; the page sets the duration from the real rate. */
+  --animate-pipeline-flow: pipeline-flow 1s linear infinite;
+  /* A reading flash (04 §8): the coloured layer under a changed number fades out. */
+  --animate-reading-flash: reading-flash 600ms ease-out both;
+  /* A page on its way: a short bar crossing the top bar's lower edge. */
+  --animate-page-loading: page-loading 1.2s ease-in-out infinite;
+
+  @keyframes coin-in {
+    from {
+      opacity: 0;
+      transform: perspective(480px) rotateY(80deg) scale(0.9);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes coin-float {
+    0%,
+    100% {
+      transform: translateY(-4px);
+    }
+    50% {
+      transform: translateY(4px);
+    }
+  }
+
+  @keyframes pipeline-flow {
+    from {
+      stroke-dashoffset: 16;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes page-loading {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(250%);
+    }
+  }
+
+  @keyframes reading-flash {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+}
+
+@layer base {
+  /* The root font size stays at the user's setting (16px by default) so rem spacing keeps its 4px grid
+     and browser zoom / font-size preferences scale everything; the 14px body size is set on body. */
+  html {
+    background: var(--cg-ink-0);
+    color: var(--cg-text-1);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Titles, and bold text from 17px up, take the display face, 华文新魏. It comes in one weight and is
+     heavy already: the browser's made-up bold would smear it, so none is drawn (Times New Roman keeps its
+     real bold). Smaller bold text stays in Kai, emboldened, so bold still tells unread from read. */
+  :where(h1, h2, h3, :is(.font-semibold, .font-bold):is(.text-md, .text-lg, .text-xl, .text-readout, .text-display)) {
+    font-family: var(--font-display);
+    font-synthesis-weight: none;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--cg-brand);
+    outline-offset: 2px;
+  }
+
+  /* Check boxes, radios and the like in the brand colour, not the browser's own blue. */
+  :where(input[type='checkbox'], input[type='radio'], progress) {
+    accent-color: var(--cg-accent);
+  }
+
+  /* Whatever can be pressed shows the hand; Tailwind's reset leaves buttons with the arrow. */
+  :where(
+    button:not(:disabled),
+    [role='button']:not([aria-disabled='true']),
+    [role='tab'],
+    [role='option'],
+    [role='switch'],
+    summary,
+    select:not(:disabled),
+    input:is([type='checkbox'], [type='radio']):not(:disabled),
+    label:has(> input:is([type='checkbox'], [type='radio']):not(:disabled))
+  ) {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background: var(--cg-selection);
+  }
+}
+
+/* Styles for the compact density preference (data-density="compact" on <html>), e.g. `compact:h-7`. */
+@custom-variant compact (&:where([data-density='compact'] *));
+
+/* The look of every typed-in field (inputs, text areas): the same as the select's and TextField's. */
+@utility field {
+  @apply rounded-control border border-rule-strong bg-ink-1 text-sm text-text-1 transition-colors duration-150 ease-out placeholder:text-text-3 hover:border-text-3 focus:outline-none focus-visible:border-brand disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

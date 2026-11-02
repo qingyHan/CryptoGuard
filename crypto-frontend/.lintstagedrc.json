@@ -1,5 +1,7 @@
 {
-  "_comment": "仅对暂存区文件运行 prettier+eslint，提交速度与质量兼顾",
-  "*.{vue,js,jsx,ts,tsx}": ["prettier --write", "eslint --fix --max-warnings 0"],
-  "*.{json,md,yml,yaml}": ["prettier --write"]
+  "*.{ts,tsx}": [
+    "oxlint --type-aware --deny-warnings --disable-nested-config --report-unused-disable-directives-severity=error",
+    "prettier --check"
+  ],
+  "*.{css,json,md}": ["prettier --check"]
 }

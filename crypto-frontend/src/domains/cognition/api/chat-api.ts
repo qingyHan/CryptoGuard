@@ -1,0 +1,190 @@
+/**
+ * One turn of the investigation. It is read as server-sent events; only when the stream could not start
+ * because the service failed (HTTP 5xx before any frame) is the same request — same request id — sent
+ * once more as a JSON reply. Once the server answered with a stream it may have claimed and started the
+ * turn, so nothing after that is retried: a replay could run the turn twice or be refused as a conflict.
+ */
+import { ApiError, type HttpClient } from '@/shared/lib/http'
+
+import type { AgentReply } from '../model/reply'
+import {
+  advance,
+  conclude,
+  eventOf,
+  ProtocolError,
+  splitFrames,
+  streamStart,
+  StreamFaultError,
+  type StreamState,
+} from '../model/stream-protocol'
+import { TurnFailure, type ChatTurn } from '../model/turn'
+import { agentReplyOf } from './dto'
+import { cognitionEndpoints } from './endpoints'
+
+/** The whole turn, stream included, ends after this long. */
+const TURN_TIMEOUT_MS = 120_000
+
+const textOf = (value: string | null): string | undefined => (value === null || value === '' ? undefined : value)
+
+/** `Retry-After` in seconds (the backend sends seconds, never a date). */
+function retryAfterOf(response: Response): number | undefined {
+  const value = Number(response.headers.get('Retry-After'))
+  return Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+/** The backend's message in a JSON error body, if it has one. */
+async function serverMessageOf(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = JSON.parse(await response.text())
+    return typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string'
+      ? body.message
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The turn ends with the caller's signal or after TURN_TIMEOUT_MS, whichever comes first. */
+function turnSignal(signal: AbortSignal): { signal: AbortSignal; timedOut: () => boolean; release: () => void } {
+  const controller = new AbortController()
+  let expired = false
+  const timer = setTimeout(() => {
+    expired = true
+    controller.abort()
+  }, TURN_TIMEOUT_MS)
+  const follow = (): void => {
+    controller.abort()
+  }
+  if (signal.aborted) controller.abort()
+  signal.addEventListener('abort', follow)
+  return {
+    signal: controller.signal,
+    timedOut: () => expired,
+    release: () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', follow)
+    },
+  }
+}
+
+/** Reads the stream to its end, telling `onEvent` of each event; resolves with the final payload. */
+async function readStream(
+  body: ReadableStream<Uint8Array>,
+  turn: ChatTurn,
+  ended: () => string | undefined,
+): Promise<{ final: Readonly<Record<string, unknown>>; answer: string }> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let state: StreamState = streamStart(turn.sessionId)
+  let buffer = ''
+  const take = (frame: string): void => {
+    const event = eventOf(frame)
+    if (event === undefined) return
+    const step = advance(state, event)
+    state = step.state
+    if (step.notify) turn.onEvent(event)
+  }
+  // One chunk after another: each read waits for the previous one's frames to be checked.
+  const pump = async (): Promise<void> => {
+    const chunk = await reader.read()
+    if (chunk.done) return
+    const split = splitFrames(buffer + decoder.decode(chunk.value, { stream: true }))
+    buffer = split.rest
+    for (const frame of split.frames) take(frame)
+    await pump()
+  }
+  try {
+    await pump()
+    const tail = buffer + decoder.decode()
+    if (tail.trim() !== '') take(tail)
+    return conclude(state)
+  } catch (error) {
+    await reader.cancel(ended() ?? (error instanceof Error ? error.message : 'chat_stream_failed')).catch(() => {
+      // The stream is gone already; nothing else to release.
+    })
+    throw error
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+/** The turn as a stream; a TurnFailure says why it has no answer, and whether a JSON retry is safe. */
+async function streamTurn(http: HttpClient, turn: ChatTurn): Promise<AgentReply | 'retry-as-json'> {
+  const limit = turnSignal(turn.signal)
+  const ended = (): string | undefined =>
+    turn.signal.aborted ? 'chat_stream_aborted' : limit.timedOut() ? 'chat_stream_timeout' : undefined
+  try {
+    let response: Response
+    try {
+      response = await http.open(cognitionEndpoints.chatStream, {
+        body: { sessionId: turn.sessionId, symbol: turn.symbol, message: turn.message, requestId: turn.requestId },
+        signal: limit.signal,
+        accept: 'text/event-stream',
+      })
+    } catch (error) {
+      const reason = ended()
+      if (reason === 'chat_stream_aborted') throw new TurnFailure({ kind: 'stopped', reason }, { cause: error })
+      // The authentication layer refused it, renewed token and all: nothing ran, the session is over.
+      if (error instanceof ApiError && error.kind === 'unauthorized') {
+        throw new TurnFailure({ kind: 'refused', reason: 'unauthorized', status: 401 }, { cause: error })
+      }
+      // Never answered: the request may or may not have reached the server, so it is not sent again.
+      throw new TurnFailure(
+        {
+          kind: 'interrupted',
+          reason: reason ?? 'network',
+        },
+        { cause: error },
+      )
+    }
+
+    if (!response.ok) {
+      const reason = textOf(response.headers.get('X-Cognition-Error')) ?? `http_${String(response.status)}`
+      const retryAfterSeconds = retryAfterOf(response)
+      const serverMessage = await serverMessageOf(response)
+      if (response.status >= 500) return 'retry-as-json'
+      throw new TurnFailure({ kind: 'refused', reason, status: response.status, retryAfterSeconds, serverMessage })
+    }
+    if (response.body === null) throw new TurnFailure({ kind: 'interrupted', reason: 'missing_done' })
+
+    try {
+      const { final, answer } = await readStream(response.body, turn, ended)
+      return agentReplyOf(final, answer)
+    } catch (error) {
+      const reason = ended()
+      if (reason === 'chat_stream_aborted') throw new TurnFailure({ kind: 'stopped', reason }, { cause: error })
+      if (error instanceof StreamFaultError) {
+        throw new TurnFailure({ kind: 'failed', reason: error.fault.reason }, { cause: error })
+      }
+      const cause =
+        error instanceof ProtocolError ? error.reason : error instanceof TypeError ? 'invalid_final' : 'network'
+      throw new TurnFailure({ kind: 'interrupted', reason: reason ?? cause }, { cause: error })
+    }
+  } finally {
+    limit.release()
+  }
+}
+
+/** One turn of the investigation: streamed, or once as JSON when the stream could not start (5xx). */
+export async function askAgent(http: HttpClient, turn: ChatTurn): Promise<AgentReply> {
+  const streamed = await streamTurn(http, turn)
+  if (streamed !== 'retry-as-json') return streamed
+  try {
+    return await http.send(cognitionEndpoints.chat, {
+      body: { sessionId: turn.sessionId, symbol: turn.symbol, message: turn.message, requestId: turn.requestId },
+      signal: turn.signal,
+      timeoutMs: TURN_TIMEOUT_MS,
+      parse: (data) => agentReplyOf(data),
+    })
+  } catch (error) {
+    if (turn.signal.aborted) throw new TurnFailure({ kind: 'stopped', reason: 'chat_stream_aborted' }, { cause: error })
+    throw new TurnFailure(
+      {
+        kind: 'unavailable',
+        reason: error instanceof ApiError ? error.kind : 'network',
+        serverMessage: error instanceof ApiError ? error.serverMessage : undefined,
+      },
+      { cause: error },
+    )
+  }
+}

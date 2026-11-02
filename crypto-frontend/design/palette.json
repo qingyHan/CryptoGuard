@@ -1,0 +1,163 @@
+{
+  "description": "Audited colour palette of the 「校准」 design language — the single source of truth for colour. src/shared/styles/tokens.css must match it (npm run check:tokens) and every value must pass the contrast and colour-vision audit (npm run check:palette). Change this file first, then tokens.css.",
+  "themes": {
+    "dark": {
+      "surface": {
+        "ink0": "#171716",
+        "ink1": "#1F1F1D",
+        "ink2": "#292927",
+        "rule": "#33332F"
+      },
+      "text": {
+        "text1": "#ECE7DC",
+        "text2": "#C3BDB1",
+        "text3": "#9B9589",
+        "brand": "#94B6CF"
+      },
+      "control": {
+        "ruleStrong": "#7A756B",
+        "onBrand": "#14181C",
+        "accent": "#6E97B6",
+        "onAccent": "#10161B"
+      },
+      "mark": {
+        "critical": "#D4505F",
+        "high": "#DE9650",
+        "warning": "#E4CB6A",
+        "info": "#9AA5AD",
+        "consensus": "#5CBDC0",
+        "drift": "#E4CB6A",
+        "quarantine": "#9A5DB8",
+        "up": "#5CBDC0",
+        "down": "#D45D6B",
+        "upCvd": "#7EAEE8",
+        "downCvd": "#E59A50",
+        "brand": "#94B6CF"
+      },
+      "fg": {
+        "critical": "#E68089",
+        "high": "#E7AA72",
+        "warning": "#EAD58A",
+        "info": "#B1BAC1",
+        "consensus": "#82CACD",
+        "quarantine": "#C79BDB",
+        "up": "#82CACD",
+        "down": "#E6878F",
+        "drift": "#EAD58A",
+        "upCvd": "#9EC2EE",
+        "downCvd": "#ECB07A"
+      },
+      "onMark": {
+        "critical": "#1C0D0F",
+        "high": "#1E1209",
+        "warning": "#1D1808",
+        "info": "#121517",
+        "consensus": "#0A1A1B",
+        "drift": "#1D1808",
+        "quarantine": "#FFFFFF",
+        "up": "#0A1A1B",
+        "down": "#1C0D0F",
+        "upCvd": "#0B1420",
+        "downCvd": "#1E1209"
+      },
+      "badgeAlpha": 0.16
+    },
+    "light": {
+      "surface": {
+        "ink0": "#F8F6F1",
+        "ink1": "#FEFDFB",
+        "ink2": "#F1EEE7",
+        "rule": "#E6E2D9"
+      },
+      "text": {
+        "text1": "#24211C",
+        "text2": "#4B463E",
+        "text3": "#6B655B",
+        "brand": "#2F5874"
+      },
+      "control": {
+        "ruleStrong": "#8A8377",
+        "onBrand": "#FFFFFF",
+        "accent": "#2F5874",
+        "onAccent": "#FFFFFF"
+      },
+      "mark": {
+        "critical": "#B23A48",
+        "high": "#BF6E36",
+        "warning": "#C9A227",
+        "info": "#758591",
+        "consensus": "#277D80",
+        "drift": "#C9A227",
+        "quarantine": "#56297A",
+        "up": "#277D80",
+        "down": "#B23A48",
+        "upCvd": "#2F69B3",
+        "downCvd": "#C8692A",
+        "brand": "#2F5874"
+      },
+      "fg": {
+        "critical": "#9A2D3B",
+        "high": "#8C4A1C",
+        "warning": "#765A10",
+        "info": "#4F5F6C",
+        "consensus": "#1F6668",
+        "quarantine": "#56297A",
+        "up": "#1F6668",
+        "down": "#9A2D3B",
+        "drift": "#765A10",
+        "upCvd": "#255A9C",
+        "downCvd": "#934A1A"
+      },
+      "onMark": {
+        "critical": "#FFFFFF",
+        "high": "#24130A",
+        "warning": "#24200C",
+        "info": "#121517",
+        "consensus": "#FFFFFF",
+        "drift": "#24200C",
+        "quarantine": "#FFFFFF",
+        "up": "#FFFFFF",
+        "down": "#FFFFFF",
+        "upCvd": "#FFFFFF",
+        "downCvd": "#24130A"
+      },
+      "badgeAlpha": 0.12
+    }
+  },
+  "rules": {
+    "minTextContrast": 4.5,
+    "minControlContrast": 3,
+    "minGraphicContrast": 3,
+    "graphicContrastAccepted": [
+      [
+        "light",
+        "warning",
+        "仅限有可见边界或伴随文字的面积填充（徽标底、色条、柱）；刻线、细线、状态点与文字一律用 -fg 档（红线 semantic-lines-use-fg）"
+      ],
+      [
+        "light",
+        "drift",
+        "仅限有可见边界或伴随文字的面积填充（徽标底、色条、柱）；刻线、细线、状态点与文字一律用 -fg 档（红线 semantic-lines-use-fg）"
+      ]
+    ],
+    "separableSets": {
+      "severity": {
+        "keys": ["critical", "high", "warning", "info"],
+        "minDelta": 9.5
+      },
+      "trust": {
+        "keys": ["consensus", "drift", "quarantine"],
+        "minDelta": 15
+      },
+      "directionCvd": {
+        "keys": ["upCvd", "downCvd"],
+        "minDelta": 20
+      }
+    },
+    "acceptedWithRedundantEncoding": [
+      ["up", "down", "涨跌永远带箭头与正负号"],
+      ["critical", "down", "不进入同一组件；严重度永远带文字或图标"],
+      ["quarantine", "brand", "隔离点使用空心刻线或斜纹"]
+    ]
+  }
+}

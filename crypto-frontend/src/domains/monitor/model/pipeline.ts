@@ -1,0 +1,77 @@
+/**
+ * The data pipeline as the monitoring overview describes it: Kafka takes the trades in, Flink derives
+ * from them, ClickHouse stores the results. Each stage reports its own status; a stage the overview
+ * leaves out, or describes in a way that cannot be read, is `unknown` rather than assumed healthy.
+ */
+
+/**
+ * - ok: running.
+ * - starting: not producing yet (just started, or no data observed).
+ * - degraded: running but stale, disconnected, stopped or partly failing.
+ * - failed: the stage reports an error.
+ * - unknown: no readable status.
+ */
+export type StageHealth = 'ok' | 'starting' | 'degraded' | 'failed' | 'unknown'
+
+/** The backend's stage statuses (DataFlowMonitorService) as a health. */
+export function stageHealthOf(status: string | undefined): StageHealth {
+  switch (status?.toUpperCase() ?? '') {
+    case 'RUNNING':
+    case 'HEALTHY':
+      return 'ok'
+    case 'STARTING':
+      return 'starting'
+    case 'DEGRADED':
+    case 'DISCONNECTED':
+    case 'STOPPED':
+      return 'degraded'
+    case 'ERROR':
+    case 'FAILED':
+      return 'failed'
+    default:
+      return 'unknown'
+  }
+}
+
+export interface KafkaStage {
+  health: StageHealth
+  /** Messages taken in per second, across the topics. */
+  ratePerSecond: number | undefined
+  /** Messages waiting for a consumer. */
+  lag: number | undefined
+  /** When the last message arrived (epoch ms). */
+  lastMessageAt: number | undefined
+}
+
+export interface FlinkStage {
+  health: StageHealth
+  ratePerSecond: number | undefined
+  /** The jobs the platform needs, and which of them are running. */
+  requiredJobs: readonly string[]
+  runningRequiredJobs: readonly string[]
+  failedJobs: number | undefined
+  restartingJobs: number | undefined
+  /** When the last checkpoint completed (epoch ms). */
+  lastCheckpointAt: number | undefined
+}
+
+export interface ClickHouseStage {
+  health: StageHealth
+  writesPerSecond: number | undefined
+  recordsWritten: number | undefined
+  lastWriteAt: number | undefined
+}
+
+export interface PipelineOverview {
+  /** When the backend made the overview (epoch ms). */
+  at: number | undefined
+  /** The backend's own verdict over all stages. */
+  health: StageHealth
+  kafka: KafkaStage | undefined
+  flink: FlinkStage | undefined
+  clickhouse: ClickHouseStage | undefined
+}
+
+/** Required Flink jobs that are not running, in the order the backend lists them. */
+export const missingJobs = (flink: FlinkStage): string[] =>
+  flink.requiredJobs.filter((job) => !flink.runningRequiredJobs.includes(job))

@@ -1,9 +1,8 @@
-# Prettier 忽略列表
 dist
-node_modules
 coverage
-.vite-cache
-**/*.snap
-public
-*.min.*
 playwright-report
+test-results
+src/app/route-tree.gen.ts
+package-lock.json
+docs
+test-reports

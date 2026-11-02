@@ -1,0 +1,33 @@
+export {
+  BACKTEST_STRATEGIES,
+  backtestAddressOf,
+  backtestProblems,
+  DATA_MODES,
+  diffText,
+  INTERVALS,
+  MAX_COMPARED,
+  newBacktestDraft,
+  strategyOf,
+  type BacktestDraft,
+  type BacktestField,
+  type BacktestSearch,
+  type CatalogueEntry,
+  type CreatedRun,
+  type RecentRun,
+} from './backtest'
+export { drawdownOf, fillCounts, returnOf } from './result'
+export {
+  advanced,
+  holdingOf,
+  newPaperDraft,
+  PAPER_INTERVALS,
+  PAPER_STRATEGIES,
+  paperAccountOf,
+  paperFigures,
+  paperProblems,
+  paperSignalEvent,
+  type BarSignal,
+  type PaperDraft,
+  type PaperField,
+  type PaperSnapshot,
+} from './paper'
