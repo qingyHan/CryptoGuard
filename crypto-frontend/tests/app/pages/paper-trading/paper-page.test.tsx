@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import 'vitest-canvas-mock'
 
 import { sample, type SampleName } from '@test/fixtures/samples'
@@ -12,10 +12,6 @@ import { renderRoute } from '@test/render-route'
 beforeAll(async () => {
   await Promise.all([import('@/app/shell'), import('@/pages/paper-trading'), import('@/shared/ui/dialog/dialog-impl')])
 }, 30_000)
-
-afterEach(() => {
-  localStorage.clear()
-})
 
 const ACCOUNT = 'e404eb26a93440fda2b49766920efd92'
 const FROM_BACKTEST = 'd9f9508c66234b12967fc72d0bf971b9'
@@ -44,19 +40,41 @@ type Answer = () => Response | Promise<Response>
 interface Serve {
   /** By account id; an account not listed is not found. */
   accounts?: Readonly<Record<string, Answer>>
+  /** The reader's accounts. */
+  list?: Answer
   realtime?: Answer
   bar?: Answer
   start?: Answer
+  stop?: Answer
+  remove?: Answer
 }
+
+const renamed = (row: unknown, accountId: string): unknown => (isJson(row) ? { ...row, accountId } : row)
+
+/** The captured list with its two rows renamed to the given accounts: the first running, the second stopped. */
+const listOf = (first: string, second: string) => (): Response =>
+  answer('paper/accounts', (data) => {
+    const records: readonly unknown[] = Array.isArray(data['records']) ? data['records'] : []
+    return { ...data, records: [renamed(records[0], first), renamed(records[1], second)] }
+  })
+
+/** An account sample answered for `accountId`. */
+const as =
+  (name: SampleName, accountId: string): Answer =>
+  () =>
+    answer(name, (data) => ({ ...data, accountId }))
 
 /** Serves the page and records every request it makes to paper trading, with the usage events. */
 function servePaper({
   accounts = { [ACCOUNT]: () => answer('paper/fed.realtime') },
+  list = () => answer('paper/accounts'),
   realtime = () => answer('paper/fed.ignored'),
   bar = () => answer('paper/fed.buy'),
   start = () => answer('paper/started'),
+  stop = as('paper/stopped', ACCOUNT),
+  remove = () => respondWith('paper/deleted'),
 }: Serve = {}) {
-  const calls = { requests: [] as string[], bodies: [] as unknown[], events: [] as Json[] }
+  const calls = { requests: [] as string[], bodies: [] as unknown[], events: [] as Json[], lists: 0 }
   const note = async (request: Request): Promise<void> => {
     const url = new URL(request.url)
     calls.requests.push(`${request.method} ${url.pathname}`)
@@ -71,6 +89,18 @@ function servePaper({
       const body: unknown = await request.json()
       if (isJson(body)) calls.events.push(body)
       return HttpResponse.json({ code: 200, message: 'Success', data: null })
+    }),
+    http.get('/api/paper-trading/accounts', () => {
+      calls.lists += 1
+      return list()
+    }),
+    http.post('/api/paper-trading/accounts/:accountId/stop', async ({ request }) => {
+      await note(request)
+      return stop()
+    }),
+    http.delete('/api/paper-trading/accounts/:accountId', async ({ request }) => {
+      await note(request)
+      return remove()
     }),
     http.get('/api/paper-trading/accounts/:accountId', async ({ request, params }) => {
       await note(request)
@@ -187,25 +217,124 @@ describe('paper trading page · opening', () => {
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('年化收益率未提供')
   })
 
-  it('remembers each account opened in this browser and switches between them', async () => {
+  it('lists the reader’s accounts from the backend, marks the stopped one, and switches between them (FR-17)', async () => {
     const user = userEvent.setup()
     servePaper({
+      list: listOf(FROM_BACKTEST, ACCOUNT),
       accounts: { [ACCOUNT]: () => answer('paper/fed.realtime'), [FROM_BACKTEST]: () => answer('paper/from-backtest') },
     })
-    const { router } = await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
-    await status()
-    await act(async () => {
-      await router.navigate({ to: '/paper-trading', search: { accountId: FROM_BACKTEST } })
-    })
+    const { router } = await renderPaper(`/paper-trading?accountId=${FROM_BACKTEST}`)
     await screen.findByRole('complementary', { name: '来源回测' })
-    const switcher = screen.getByRole('combobox', { name: '本浏览器打开过的账户' })
+    const switcher = screen.getByRole('combobox', { name: '我的账户' })
     await waitFor(() => {
       expect(within(switcher).getAllByRole('option')).toHaveLength(3)
     })
+    expect(within(switcher).getAllByRole('option')[1]).not.toHaveTextContent(/已停止/)
+    expect(within(switcher).getAllByRole('option')[2]).toHaveTextContent(/已停止/)
     await user.selectOptions(switcher, ACCOUNT)
     await waitFor(() => {
       expect(router.state.location.search).toMatchObject({ accountId: ACCOUNT })
     })
+    expect(screen.queryByText(/本浏览器/)).not.toBeInTheDocument()
+  })
+
+  it('names an account in the address that is not in the list, and says when the list could not be read (FR-17)', async () => {
+    const calls = servePaper({
+      list: () => HttpResponse.json({ code: 500, message: 'boom', success: false }, { status: 500 }),
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await status()
+    expect(await screen.findByText(/账户列表读取失败：服务内部错误/)).toBeInTheDocument()
+    const switcher = screen.getByRole('combobox', { name: '我的账户' })
+    expect(within(switcher).getByRole('option', { name: /不在我的账户中/ })).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => {
+      expect(calls.lists).toBe(2)
+    })
+  })
+
+  it('shows a stopped account read-only: no feed, no debug write, no stop (FR-17)', async () => {
+    const calls = servePaper({ accounts: { [ACCOUNT]: as('paper/stopped', ACCOUNT) } })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    const panel = await status()
+    expect(within(panel).getByText('已停止')).toBeInTheDocument()
+    expect(within(panel).getByText(/账户已停止：只读，不再接受喂数/)).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '拉取最新实时 Bar' })).toBeDisabled()
+    expect(within(panel).queryByRole('button', { name: '写入调试 Bar…' })).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: '停止账户…' })).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '删除账户…' })).toBeEnabled()
+    expect(screen.queryByText(/后端约每 60 秒自动推进一次/)).not.toBeInTheDocument()
+    expect(calls.requests).toEqual([`GET /api/paper-trading/accounts/${ACCOUNT}`])
+  })
+})
+
+describe('paper trading page · stopping and deleting', () => {
+  it('stops an account after saying what it means, then shows it read-only and reads the list again (FR-17)', async () => {
+    const user = userEvent.setup()
+    const calls = servePaper()
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '停止账户…' }))
+    const confirm = await screen.findByRole('alertdialog', { name: '停止账户' })
+    expect(confirm).toHaveTextContent('停止后账户只读')
+    await user.click(within(confirm).getByRole('button', { name: '停止账户' }))
+    // Said once where the feed outcome goes, and once in the panel as the account's state.
+    expect(await screen.findAllByText(/^账户已停止：只读/)).toHaveLength(2)
+    const panel = await status()
+    await waitFor(() => {
+      expect(within(panel).getByRole('button', { name: '拉取最新实时 Bar' })).toBeDisabled()
+    })
+    expect(calls.requests).toContain(`POST /api/paper-trading/accounts/${ACCOUNT}/stop`)
+    await waitFor(() => {
+      expect(calls.lists).toBe(2)
+    })
+  })
+
+  it('says why a stop failed and leaves the account as it was', async () => {
+    const user = userEvent.setup()
+    servePaper({ stop: () => respondWith('paper/missing') })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '停止账户…' }))
+    await user.click(
+      within(await screen.findByRole('alertdialog', { name: '停止账户' })).getByRole('button', { name: '停止账户' }),
+    )
+    expect(await screen.findByText(/^停止失败：服务没有这项数据。账户保持原样。/)).toBeInTheDocument()
+    expect(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' })).toBeEnabled()
+  })
+
+  it('deletes an account after saying it cannot be undone, then leaves it and reads the list again (FR-17)', async () => {
+    const user = userEvent.setup()
+    const calls = servePaper()
+    const { router } = await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '删除账户…' }))
+    const confirm = await screen.findByRole('alertdialog', { name: '删除账户' })
+    expect(confirm).toHaveTextContent('删除不能撤销')
+    await user.click(within(confirm).getByRole('button', { name: '删除账户' }))
+    await waitFor(() => {
+      expect(router.state.location.search.accountId).toBeUndefined()
+    })
+    expect(await screen.findByText(/还没有打开账户/)).toBeInTheDocument()
+    expect(calls.requests).toContain(`DELETE /api/paper-trading/accounts/${ACCOUNT}`)
+    await waitFor(() => {
+      expect(calls.lists).toBe(2)
+    })
+  })
+
+  it('reads an account again when a feed is refused because it was stopped elsewhere (FR-17)', async () => {
+    const user = userEvent.setup()
+    let stopped = false
+    const calls = servePaper({
+      accounts: { [ACCOUNT]: () => (stopped ? as('paper/stopped', ACCOUNT)() : answer('paper/fed.realtime')) },
+      realtime: () => {
+        stopped = true
+        return respondWith('paper/fed.stopped')
+      },
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    expect(await screen.findByText(/^拉取实时 Bar失败：/)).toBeInTheDocument()
+    expect(await screen.findByText(/^账户已停止：只读，不再接受喂数/)).toBeInTheDocument()
+    expect(calls.requests.filter((each) => each === `GET /api/paper-trading/accounts/${ACCOUNT}`)).toHaveLength(2)
+    expect(calls.events).toEqual([])
   })
 })
 

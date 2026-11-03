@@ -15,6 +15,21 @@
       "method": "GET",
       "path": "/lineage/summary",
       "reason": "数据血缘的汇总直接采用后端口径（节点、运行、风险与各状态计数），不再由前端按另一套规则重算；基线前后端口径不一（E 清单数据血缘缺陷 L1，09 M77）。"
+    },
+    {
+      "method": "GET",
+      "path": "/paper-trading/accounts",
+      "reason": "模拟盘账户切换器改读后端账户列表（当前用户、未删除、按更新时间倒序），删除本浏览器 localStorage 记账户的临时做法（FR-17，09 M85）。"
+    },
+    {
+      "method": "POST",
+      "path": "/paper-trading/accounts/{}/stop",
+      "reason": "停止模拟盘账户：之后只读，喂数返回 409，后端不再自动推进（FR-17，09 M85）。"
+    },
+    {
+      "method": "DELETE",
+      "path": "/paper-trading/accounts/{}",
+      "reason": "软删除模拟盘账户：之后对列表、详情与喂数都不可见（FR-17，09 M85）。"
     }
   ]
 }

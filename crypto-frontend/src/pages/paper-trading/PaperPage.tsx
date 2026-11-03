@@ -3,9 +3,10 @@ import { InfoIcon } from '@phosphor-icons/react/dist/csr/Info'
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 
 import {
+  executionQueries,
   holdingOf,
   newPaperDraft,
   paperAccountOf,
@@ -15,18 +16,12 @@ import {
   type PaperSnapshot,
 } from '@/domains/execution'
 import { COINS, marketQueries } from '@/domains/market'
-import { sessionQueries } from '@/domains/session'
 import { useNow } from '@/shared/lib/clock'
 import { ApiError, failureText, useRefusal } from '@/shared/lib/errors'
 import { formatAge, formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import {
-  paperAccountsSnapshot,
-  readPaperAccounts,
-  rememberPaperAccount,
-  subscribePaperAccounts,
-} from '@/shared/lib/storage'
-import {
+  Badge,
   Button,
   ConfirmDialog,
   Delta,
@@ -179,41 +174,40 @@ function DebugForm({
 
 /**
  * Paper trading: how an account runs on live bars, what it holds, and how it has done. The account is
- * in the address and remembered in this browser (the backend lists none). What the backend cannot do is
- * said where it matters: no strategy signal, and bars it ignores without a word. The return and final
- * capital are the backend's: measured on the account's own initial cash and on the equity while holding.
+ * in the address; the reader picks it from the accounts the backend lists for them. A stopped account
+ * is read-only, and a deleted one leaves the list. What the backend cannot do is said where it matters:
+ * no strategy signal, and bars it ignores without a word. The return and final capital are the
+ * backend's: measured on the account's own initial cash and on the equity while holding.
  */
 export function PaperPage({ platform, address, onAddress }: PaperPageProps): React.JSX.Element {
   const navigate = useNavigate()
   const now = useNow()
   const accountId = paperAccountOf(address.accountId)
   const paper = usePaper(platform, accountId)
-  const profile = useQuery(sessionQueries.me(platform)).data
+  const accounts = useQuery(executionQueries.paperAccounts(platform))
   const watchlist = useQuery(marketQueries.watchlist(platform))
   const [creating, setCreating] = useState(false)
   const [debugging, setDebugging] = useState(false)
   const [confirmDebug, setConfirmDebug] = useState(false)
+  const [confirmStop, setConfirmStop] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   // A refusal hides the account, and keeps it hidden through later failures until a read succeeds.
   const refused = useRefusal(paper.read)
   const snapshot = !refused && paper.read.data?.accountId === accountId ? paper.read.data : undefined
 
-  // Each account the reader opens is remembered in this browser, the newest first.
-  const userId = profile?.userId
-  const seenId = snapshot?.accountId
-  const seenSymbol = snapshot?.symbol
-  const seenStrategy = snapshot?.strategyType
-  useEffect(() => {
-    if (seenId === undefined) return
-    rememberPaperAccount(userId, { accountId: seenId, symbol: seenSymbol, strategy: seenStrategy, at: Date.now() })
-  }, [userId, seenId, seenSymbol, seenStrategy])
-
-  // The list is read again whenever the stored text changes.
-  const stored = useSyncExternalStore(subscribePaperAccounts, () => paperAccountsSnapshot(userId))
-  const remembered = stored === '' ? [] : readPaperAccounts(userId)
+  const rows = accounts.data?.rows ?? []
+  const listed = accounts.data?.total
   const pairs = watchlist.data?.available.map((pair) => pair.symbol) ?? COINS.map((coin) => coin.symbol)
   const [initial, setInitial] = useState<PaperDraft>(() => newPaperDraft())
   const holding = snapshot === undefined ? undefined : holdingOf(snapshot.result, snapshot.initialCash)
-  const auto = snapshot?.feedMode === 'REALTIME'
+  const stopped = snapshot?.status === 'stopped'
+  const auto = snapshot?.feedMode === 'REALTIME' && !stopped
+
+  const remove = async (): Promise<void> => {
+    if (!(await paper.remove())) return
+    setDebugging(false)
+    onAddress({ accountId: undefined })
+  }
 
   const start = async (draft: PaperDraft): Promise<void> => {
     const started: PaperSnapshot | undefined = await paper.start(draft)
@@ -247,7 +241,7 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
 
       <section aria-label="账户" className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1.5 text-sm text-text-2">
-          本浏览器打开过的账户
+          我的账户
           <Select
             className="min-w-56"
             value={accountId ?? ''}
@@ -257,21 +251,37 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
               onAddress({ accountId: event.target.value === '' ? undefined : event.target.value })
             }}
           >
-            <option value="">{remembered.length === 0 ? '还没有' : '选择账户'}</option>
-            {[
-              ...remembered,
-              ...(accountId !== undefined && !remembered.some((each) => each.accountId === accountId)
-                ? [{ accountId, symbol: undefined, strategy: undefined, at: 0 }]
-                : []),
-            ].map((each) => (
+            <option value="">
+              {accounts.data === undefined ? '选择账户' : rows.length === 0 ? '还没有' : '选择账户'}
+            </option>
+            {rows.map((each) => (
               <option key={each.accountId} value={each.accountId}>
-                {each.accountId.slice(0, 12)} · {each.symbol ?? '—'} · {each.strategy ?? '—'}
-                {each.at > 0 ? ` · ${SHORT_TIME.format(each.at)}` : ''}
+                {each.accountId.slice(0, 12)} · {each.symbol ?? '—'} · {each.strategyType ?? '—'}
+                {each.status === 'stopped' ? ' · 已停止' : ''}
+                {each.updatedAt === undefined ? '' : ` · ${SHORT_TIME.format(each.updatedAt)}`}
               </option>
             ))}
+            {accountId !== undefined && !rows.some((each) => each.accountId === accountId) && (
+              <option value={accountId}>{accountId.slice(0, 12)} · 不在我的账户中</option>
+            )}
           </Select>
         </label>
-        <p className="text-xs text-text-3">后端没有账户列表，这里只有在本浏览器打开过的账户（最多 20 个）。</p>
+        {accounts.isError ? (
+          <p className="flex flex-wrap items-center gap-2 text-xs text-warning-fg">
+            账户列表读取失败：{failureText(accounts.error)}。仍可按地址打开账户。
+            <Button size="sm" variant="ghost" disabled={accounts.isFetching} onClick={() => void accounts.refetch()}>
+              重试
+            </Button>
+          </p>
+        ) : accounts.data === undefined ? (
+          <p aria-busy="true" className="text-xs text-text-3">
+            账户列表读取中…
+          </p>
+        ) : listed !== undefined && listed > rows.length ? (
+          <p className="text-xs text-text-3">
+            共 {listed} 个账户，这里列出最近更新的 {rows.length} 个；其余可按地址打开。
+          </p>
+        ) : null}
       </section>
 
       {accountId === undefined ? (
@@ -326,8 +336,18 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
             </p>
           )}
           <div className="flex flex-col gap-4">
-            <Panel title="实时喂数状态" primary tools={<AccountCode accountId={snapshot.accountId} />}>
+            <Panel
+              title="实时喂数状态"
+              primary
+              tools={
+                <span className="inline-flex items-center gap-2">
+                  {stopped && <Badge>已停止</Badge>}
+                  <AccountCode accountId={snapshot.accountId} />
+                </span>
+              }
+            >
               <div className="flex flex-col gap-4">
+                {stopped && <p className="text-sm text-text-2">账户已停止：只读，不再接受喂数，后端也不再自动推进。</p>}
                 <KeyValueList
                   items={[
                     { key: '交易对 · 策略标签', value: `${snapshot.symbol ?? '—'} · ${snapshot.strategyType ?? '—'}` },
@@ -362,10 +382,10 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                   <Button size="sm" disabled={paper.read.isFetching} onClick={() => void paper.read.refetch()}>
                     刷新（只读）
                   </Button>
-                  <Button size="sm" variant="primary" disabled={paper.busy} onClick={paper.feedRealtime}>
+                  <Button size="sm" variant="primary" disabled={paper.busy || stopped} onClick={paper.feedRealtime}>
                     拉取最新实时 Bar
                   </Button>
-                  {!debugging && (
+                  {!debugging && !stopped && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -378,6 +398,28 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                       写入调试 Bar…
                     </Button>
                   )}
+                  {!stopped && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={paper.busy}
+                      onClick={() => {
+                        setConfirmStop(true)
+                      }}
+                    >
+                      停止账户…
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={paper.busy}
+                    onClick={() => {
+                      setConfirmDelete(true)
+                    }}
+                  >
+                    删除账户…
+                  </Button>
                 </div>
                 {paper.outcome !== undefined && (
                   <output
@@ -386,7 +428,7 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                     {paper.outcome.text}
                   </output>
                 )}
-                {debugging && (
+                {debugging && !stopped && (
                   <section aria-label="调试写入" className="flex flex-col gap-2 border-t border-rule pt-3">
                     <p className="text-xs text-text-3">
                       Bar 时间取点击时刻；写入后账户只认手动 Bar，之后时间更早的实时 Bar 会被跳过。
@@ -484,6 +526,29 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
         onConfirm={() => {
           setConfirmDebug(false)
           setDebugging(true)
+        }}
+      />
+      <ConfirmDialog
+        open={confirmStop}
+        onOpenChange={setConfirmStop}
+        title="停止账户"
+        description="停止后账户只读：不再接受喂数，后端也不再自动推进；绩效与成交保留可查。停止不能撤销。"
+        confirmLabel="停止账户"
+        onConfirm={() => {
+          setConfirmStop(false)
+          setDebugging(false)
+          paper.stop()
+        }}
+      />
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title="删除账户"
+        description="删除后账户从列表中移除，按地址也无法再打开；从同一回测也不能再建账户。删除不能撤销。"
+        confirmLabel="删除账户"
+        onConfirm={() => {
+          setConfirmDelete(false)
+          void remove()
         }}
       />
     </div>

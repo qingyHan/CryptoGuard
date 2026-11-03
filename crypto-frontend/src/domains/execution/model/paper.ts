@@ -1,10 +1,10 @@
 /**
  * Paper trading: an account the trading engine moves bar by bar on live prices (or bars written by
  * hand to debug), never sending an order. The backend's limits are said, not hidden: its engine
- * computes no strategy signal (live bars always HOLD, so the strategy is a label); before the first bar
- * its total return is computed against 10,000 whatever the capital; while it holds, its total return
- * and final capital count only cash; and a bar no newer than the last one is ignored without a word —
- * the answer then carries the same `lastBarTimestamp` and no feed fields.
+ * computes no strategy signal (live bars always HOLD, so the strategy is a label); and a bar no newer
+ * than the last one is ignored without a word — the answer then carries the same `lastBarTimestamp` and
+ * no feed fields. The backend lists the reader's accounts; a stopped account is read-only (a feed is
+ * refused with 409) and a deleted one is gone from every read.
  */
 import { isRecord, momentIn, numberIn, recordAt, textIn } from '@/shared/lib/fields'
 
@@ -16,10 +16,21 @@ interface PaperSource {
   codeVersion: string | undefined
 }
 
+/** Running takes bars; stopped is read-only. A deleted account is never answered. */
+type PaperStatus = 'running' | 'stopped'
+
+const STATUSES: Readonly<Record<string, PaperStatus>> = { RUNNING: 'running', STOPPED: 'stopped' }
+
+const statusIn = (fields: Readonly<Record<string, unknown>>): PaperStatus | undefined => {
+  const text = textIn(fields, 'status')
+  return text === undefined ? undefined : STATUSES[text]
+}
+
 export interface PaperSnapshot {
   accountId: string
   symbol: string | undefined
   strategyType: string | undefined
+  status: PaperStatus | undefined
   /** Never sends an order (always true). */
   advisoryOnly: boolean | undefined
   initialCash: number | undefined
@@ -48,6 +59,7 @@ export function paperSnapshotFrom(data: unknown): PaperSnapshot {
     accountId,
     symbol: textIn(data, 'symbol'),
     strategyType: textIn(data, 'strategyType'),
+    status: statusIn(data),
     advisoryOnly: typeof data['advisoryOnly'] === 'boolean' ? data['advisoryOnly'] : undefined,
     initialCash: numberIn(data, 'initialCash'),
     result: resultFrom(recordAt(data, 'result')),
@@ -64,6 +76,62 @@ export function paperSnapshotFrom(data: unknown): PaperSnapshot {
         ? undefined
         : { runId, dataVersion: textIn(data, 'sourceDataVersion'), codeVersion: textIn(data, 'sourceCodeVersion') },
   }
+}
+
+/** One of the reader's accounts, as the list answers it: what to pick it by, not its fills. */
+interface PaperAccountRow {
+  accountId: string
+  symbol: string | undefined
+  strategyType: string | undefined
+  status: PaperStatus | undefined
+  feedMode: string | undefined
+  interval: string | undefined
+  initialCash: number | undefined
+  finalCapital: number | undefined
+  /** Percent, on the account's own initial cash. */
+  totalReturnPct: number | undefined
+  lastBarAt: number | undefined
+  createdAt: number | undefined
+  updatedAt: number | undefined
+}
+
+export interface PaperAccountPage {
+  rows: PaperAccountRow[]
+  /** How many accounts the reader has in all; more than the rows when the page is full. */
+  total: number | undefined
+}
+
+/** `GET /paper-trading/accounts`: a page of the reader's accounts, newest first; a row without an id is left out. */
+export function paperAccountsFrom(data: unknown): PaperAccountPage {
+  if (!isRecord(data) || !Array.isArray(data['records'])) throw new TypeError('模拟盘账户列表响应格式无效')
+  const rows = data['records'].flatMap((row: unknown): PaperAccountRow[] => {
+    const accountId = isRecord(row) ? textIn(row, 'accountId') : undefined
+    if (!isRecord(row) || accountId === undefined) return []
+    return [
+      {
+        accountId,
+        symbol: textIn(row, 'symbol'),
+        strategyType: textIn(row, 'strategyType'),
+        status: statusIn(row),
+        feedMode: textIn(row, 'feedMode'),
+        interval: textIn(row, 'interval'),
+        initialCash: numberIn(row, 'initialCash'),
+        finalCapital: numberIn(row, 'finalCapital'),
+        totalReturnPct: numberIn(row, 'totalReturn'),
+        lastBarAt: momentIn(row, 'lastBarTimestamp'),
+        createdAt: momentIn(row, 'createdAt'),
+        updatedAt: momentIn(row, 'updatedAt'),
+      },
+    ]
+  })
+  const total = numberIn(data, 'total')
+  return { rows, total: total !== undefined && Number.isSafeInteger(total) && total >= 0 ? total : undefined }
+}
+
+/** `DELETE /paper-trading/accounts/{id}` answers with no data; anything else is not the expected answer. */
+export function paperDeletedOf(data: unknown): undefined {
+  if (data !== null && data !== undefined) throw new TypeError('删除模拟盘账户的响应格式无效')
+  return undefined
 }
 
 /**

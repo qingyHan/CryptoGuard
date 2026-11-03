@@ -6,7 +6,16 @@ import type { Platform } from '@/shared/lib/platform'
 import type { BacktestDraft } from '../model/backtest'
 import type { DebugBar, PaperDraft, PaperSnapshot } from '../model/paper'
 import { createRun, fetchCatalogue, fetchRecentRuns, fetchRun } from './backtest-api'
-import { feedDebugBar, feedRealtimeBar, fetchPaperAccount, paperFromRun, startPaperAccount } from './paper-api'
+import {
+  deletePaperAccount,
+  feedDebugBar,
+  feedRealtimeBar,
+  fetchPaperAccount,
+  fetchPaperAccounts,
+  paperFromRun,
+  startPaperAccount,
+  stopPaperAccount,
+} from './paper-api'
 import { AUTO_ACCOUNT_REFRESH_MS } from './refresh-policy'
 
 const executionKeys = {
@@ -15,6 +24,7 @@ const executionKeys = {
   run: (runId: string) => [...executionKeys.all, 'run', runId] as const,
   recentRuns: () => [...executionKeys.all, 'recent-runs'] as const,
   paper: (accountId: string) => [...executionKeys.all, 'paper', accountId] as const,
+  paperAccounts: () => [...executionKeys.all, 'paper-accounts'] as const,
 }
 
 /** The strategies the engine runs; read once. */
@@ -55,6 +65,14 @@ const paperQuery = (platform: Platform, accountId: string) =>
     retry: false,
   })
 
+/** The reader's accounts; read when the page opens and again after a start, a stop or a delete. */
+const paperAccountsQuery = (platform: Platform) =>
+  queryOptions({
+    queryKey: executionKeys.paperAccounts(),
+    queryFn: ({ signal }) => fetchPaperAccounts(clientOf(platform.transport), signal),
+    retry: false,
+  })
+
 export const executionQueries = {
   catalogue: catalogueQuery,
   run: runQuery,
@@ -62,6 +80,8 @@ export const executionQueries = {
   recentRunsKey: executionKeys.recentRuns,
   paper: paperQuery,
   paperKey: executionKeys.paper,
+  paperAccounts: paperAccountsQuery,
+  paperAccountsKey: executionKeys.paperAccounts,
 }
 
 /** Runs a backtest; the page passes the signal that ends the wait when it is left. */
@@ -90,9 +110,17 @@ const feedMutation = (platform: Platform) =>
         : feedDebugBar(clientOf(platform.transport), feed.accountId, feed.bar, feed.interval, feed.at, feed.signal),
   })
 
+const stopPaperMutation = (platform: Platform) =>
+  mutationOptions({ mutationFn: (accountId: string) => stopPaperAccount(clientOf(platform.transport), accountId) })
+
+const deletePaperMutation = (platform: Platform) =>
+  mutationOptions({ mutationFn: (accountId: string) => deletePaperAccount(clientOf(platform.transport), accountId) })
+
 export const executionMutations = {
   createRun: createRunMutation,
   startPaper: startPaperMutation,
+  stopPaper: stopPaperMutation,
+  deletePaper: deletePaperMutation,
   paperFromRun: paperFromRunMutation,
   feed: feedMutation,
 }

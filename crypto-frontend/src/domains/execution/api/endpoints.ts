@@ -16,7 +16,13 @@ export const backtestEndpoints = {
 
 /** Paper trading endpoints (backend PaperTradingController). */
 export const paperEndpoints = {
+  /** The reader's accounts (not deleted), newest first; `size` 1–100. */
+  list: endpoint('GET', '/paper-trading/accounts'),
   start: endpoint('POST', '/paper-trading/accounts'),
+  /** Makes the account read-only: feeds are refused (409) and the backend stops moving it. */
+  stop: endpoint('POST', '/paper-trading/accounts/{accountId}/stop'),
+  /** Removes the account from every read; its fills are kept by the backend. */
+  remove: endpoint('DELETE', '/paper-trading/accounts/{accountId}'),
   account: endpoint('GET', '/paper-trading/accounts/{accountId}'),
   /** Feeds the account the newest live bar of its interval. */
   feedRealtime: endpoint('POST', '/paper-trading/accounts/{accountId}/feed/realtime'),

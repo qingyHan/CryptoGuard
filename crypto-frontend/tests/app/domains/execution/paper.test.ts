@@ -8,14 +8,21 @@ import {
   paperProblems,
   paperSignalEvent,
 } from '@/domains/execution'
-import { debugBarBody, paperSnapshotFrom, paperStartBody } from '@/domains/execution/model/paper'
+import {
+  debugBarBody,
+  paperAccountsFrom,
+  paperDeletedOf,
+  paperSnapshotFrom,
+  paperStartBody,
+} from '@/domains/execution/model/paper'
 import { sample, type SampleName } from '@test/fixtures/samples'
 
-const snapshotOf = (name: SampleName) => {
+const dataOf = (name: SampleName): unknown => {
   const { body } = sample(name)
   if (typeof body !== 'object' || body === null || !('data' in body)) throw new TypeError(`${name} has no data.`)
-  return paperSnapshotFrom(body.data)
+  return body.data
 }
+const snapshotOf = (name: SampleName) => paperSnapshotFrom(dataOf(name))
 
 /** An equity point holding `position` beside `cash`. */
 const point = (at: number, cash: number | undefined, position: number) => ({
@@ -81,6 +88,45 @@ describe('paper trading · reading an account', () => {
     // A newer bar with the feed fields is a move.
     expect(advanced(started, { ...ignored, signalSource: 'MANUAL', dataSource: 'MANUAL' })).toBe(true)
     expect(advanced(started, { ...ignored, dataSource: 'REALTIME_KLINE' })).toBe(true)
+  })
+})
+
+describe('paper trading · the reader’s accounts (FR-17)', () => {
+  it('reads a page of the list as the backend answers it, newest first', () => {
+    const page = paperAccountsFrom(dataOf('paper/accounts'))
+    expect(page.total).toBe(7)
+    expect(page.rows).toHaveLength(2)
+    expect(page.rows[0]).toMatchObject({
+      symbol: 'BTC-USDT',
+      status: 'running',
+      feedMode: 'REALTIME',
+      initialCash: 20_000,
+      finalCapital: 20_000,
+      totalReturnPct: 0,
+      lastBarAt: 1_793_715_900_000,
+      createdAt: 1_793_716_051_000,
+    })
+    // Never fed: no feed mode and no bar, left unknown rather than made up.
+    expect(page.rows[1]).toMatchObject({ status: 'stopped', feedMode: undefined, lastBarAt: undefined })
+  })
+
+  it('leaves out a row without an id and an unknown status, and refuses what is not a page', () => {
+    expect(
+      paperAccountsFrom({ total: 2, records: [{ symbol: 'BTC-USDT' }, { accountId: 'a', status: 'DELETED' }] }).rows,
+    ).toEqual([expect.objectContaining({ accountId: 'a', status: undefined })])
+    expect(paperAccountsFrom({ records: [], total: -1 }).total).toBeUndefined()
+    expect(() => paperAccountsFrom([])).toThrow(TypeError)
+    expect(() => paperAccountsFrom({ total: 0 })).toThrow(TypeError)
+  })
+
+  it('reads the status of an account, and a delete that answers no data', () => {
+    expect(snapshotOf('paper/stopped').status).toBe('stopped')
+    expect(snapshotOf('paper/fed.realtime').status).toBe('running')
+    const { body } = sample('paper/deleted')
+    expect(paperDeletedOf(typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined)).toBe(
+      undefined,
+    )
+    expect(() => paperDeletedOf({})).toThrow(TypeError)
   })
 })
 

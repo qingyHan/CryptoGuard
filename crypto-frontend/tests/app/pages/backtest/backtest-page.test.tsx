@@ -125,6 +125,7 @@ function serveBacktest({
       calls.toPaper.push({ runId: String(params['runId']), body: await request.text() })
       return toPaper()
     }),
+    http.get('/api/paper-trading/accounts', () => respondWith('paper/accounts')),
     http.get('/api/paper-trading/accounts/:accountId', () => respondWith('paper/from-backtest')),
     http.get('/api/analysis/backtest/runs/recent', ({ request }) => {
       calls.recent.push(new URL(request.url).searchParams)
