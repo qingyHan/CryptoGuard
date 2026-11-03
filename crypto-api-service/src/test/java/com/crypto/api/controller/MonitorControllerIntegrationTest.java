@@ -41,6 +41,7 @@ import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -613,6 +614,50 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.exchange").value("BYBIT"))
                 .andExpect(jsonPath("$.data.operator").value("ops-amy"))
                 .andExpect(jsonPath("$.data.ticketId").value("INC-42"));
+    }
+
+    @Test
+    @WithMockUser(username = "ops-amy", roles = "OPS")
+    void manualOverrideOperatorIsTheAuthenticatedUserNotTheRequestBody() throws Exception {
+        // FR-29：审计里的操作人曾直接取自请求体，可被伪造
+        org.mockito.ArgumentCaptor<DqIncidentMonitorService.DqManualOverrideCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(DqIncidentMonitorService.DqManualOverrideCommand.class);
+        when(dqIncidentMonitorService.applyManualOverride(captor.capture())).thenReturn(
+                DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("test"));
+
+        mockMvc.perform(post("/api/monitor/dq/remediation/manual")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"operator":"someone-else","note":"containment","ticketId":"INC-1",
+                                 "exchange":"okx","suppressedSymbols":["SOL-USDT"],"holdMs":60000}
+                                """))
+                .andExpect(status().isOk());
+
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().operator()).isEqualTo("ops-amy");
+    }
+
+    @Test
+    @WithMockUser(username = "ops-amy", roles = "OPS")
+    void dqWriteRequestsWithoutRequiredFieldsAreRejected() throws Exception {
+        // FR-46：原因、工单、整所暂停的交易所曾可为空，由服务端回落为占位值
+        String[][] cases = {
+                {"/api/monitor/dq/remediation/manual", "{\"ticketId\":\"INC-1\",\"suppressedSymbols\":[\"BTC-USDT\"]}"},
+                {"/api/monitor/dq/remediation/manual", "{\"note\":\"x\",\"suppressedSymbols\":[\"BTC-USDT\"]}"},
+                {"/api/monitor/dq/remediation/manual", "{\"note\":\"x\",\"ticketId\":\"INC-1\",\"pauseExchange\":true}"},
+                {"/api/monitor/dq/remediation/manual", "{\"note\":\"x\",\"ticketId\":\"INC-1\"}"},
+                {"/api/monitor/dq/remediation/manual/release", "{}"},
+                {"/api/monitor/dq/incident/ack", "{\"note\":\"   \"}"},
+                {"/api/monitor/dq/incident/ack", "{\"note\":\"" + "x".repeat(201) + "\"}"},
+        };
+        for (String[] item : cases) {
+            mockMvc.perform(post(item[0]).contentType(MediaType.APPLICATION_JSON).content(item[1]))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(post("/api/monitor/dq/incident/ack")).andExpect(status().isBadRequest());
+
+        verify(dqIncidentMonitorService, never()).applyManualOverride(any());
+        verify(dqIncidentMonitorService, never()).releaseManualOverride(any());
+        verify(dqIncidentMonitorService, never()).acknowledgeIncident(any());
     }
 
     @Test

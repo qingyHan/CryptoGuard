@@ -1,6 +1,7 @@
 package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
+import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.DqAutonomyMonitorService;
 import com.crypto.api.service.DqIncidentMonitorService;
@@ -13,6 +14,11 @@ import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.SymbolUtils;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -205,28 +211,28 @@ public class MonitorController {
 
     @PostMapping("/dq/remediation/manual")
     public ApiResponse<DqIncidentMonitorService.DqManualOverrideSnapshot> applyDqManualOverride(
-            @RequestBody(required = false) DqManualOverrideRequest request) {
+            @Valid @RequestBody DqManualOverrideRequest request) {
         DqIncidentMonitorService.DqManualOverrideSnapshot snapshot = dqIncidentMonitorService.applyManualOverride(
                 new DqIncidentMonitorService.DqManualOverrideCommand(
-                        request == null ? "" : request.operator(),
-                        request == null ? "" : request.note(),
-                        request == null ? "" : request.ticketId(),
-                        request == null ? "" : request.exchange(),
-                        request == null ? List.of() : request.suppressedSymbols(),
-                        request != null && request.forceLoadShedding(),
-                        request != null && request.pauseExchange(),
-                        request == null || request.holdMs() == null ? 0L : request.holdMs()));
+                        authenticatedOperator(),
+                        request.note(),
+                        request.ticketId(),
+                        request.exchange(),
+                        request.suppressedSymbols() == null ? List.of() : request.suppressedSymbols(),
+                        request.forceLoadShedding(),
+                        request.pauseExchange(),
+                        request.holdMs() == null ? 0L : request.holdMs()));
         return ApiResponse.success("DQ manual override applied", snapshot);
     }
 
     @PostMapping("/dq/remediation/manual/release")
     public ApiResponse<DqIncidentMonitorService.DqManualOverrideSnapshot> releaseDqManualOverride(
-            @RequestBody(required = false) DqManualReleaseRequest request) {
+            @Valid @RequestBody DqManualReleaseRequest request) {
         DqIncidentMonitorService.DqManualOverrideSnapshot snapshot = dqIncidentMonitorService.releaseManualOverride(
                 new DqIncidentMonitorService.DqManualReleaseCommand(
-                        request == null ? "" : request.operator(),
-                        request == null ? "" : request.note(),
-                        request == null ? "" : request.ticketId()));
+                        authenticatedOperator(),
+                        request.note(),
+                        request.ticketId()));
         return ApiResponse.success("DQ manual override released", snapshot);
     }
 
@@ -249,13 +255,13 @@ public class MonitorController {
 
     @PostMapping("/dq/incident/ack")
     public ApiResponse<DqIncidentMonitorService.DqIncidentAcknowledgement> acknowledgeDqIncident(
-            @RequestBody(required = false) DqIncidentAckRequest request) {
+            @Valid @RequestBody DqIncidentAckRequest request) {
         DqIncidentMonitorService.DqIncidentAcknowledgement acknowledgement = dqIncidentMonitorService.acknowledgeIncident(
                 new DqIncidentMonitorService.DqIncidentAckCommand(
-                        request == null ? "" : request.operator(),
-                        request == null ? "" : request.note(),
-                        request == null ? "" : request.ticketId(),
-                        request == null || request.holdMs() == null ? 0L : request.holdMs()));
+                        authenticatedOperator(),
+                        request.note(),
+                        request.ticketId(),
+                        request.holdMs() == null ? 0L : request.holdMs()));
         return ApiResponse.success("DQ incident acknowledged", acknowledgement);
     }
 
@@ -286,27 +292,46 @@ public class MonitorController {
         return ApiResponse.success(rows);
     }
 
-    private record DqManualOverrideRequest(
-            String operator,
-            String note,
-            String ticketId,
-            String exchange,
-            List<String> suppressedSymbols,
+    /**
+     * DQ 写操作的操作人取自认证主体（FR-29），请求体不再携带 operator；
+     * 原因必填，人工接管必须带工单（FR-46）。
+     */
+    private static String authenticatedOperator() {
+        String operator = CurrentUserContext.usernameOrDefault(null);
+        if (operator == null) {
+            throw new IllegalStateException("DQ write requires an authenticated operator");
+        }
+        return operator;
+    }
+
+    record DqManualOverrideRequest(
+            @NotBlank @Size(max = 200) String note,
+            @NotBlank @Size(max = 64) String ticketId,
+            @Size(max = 32) String exchange,
+            @Size(max = 50) List<@NotBlank @Size(max = 32) String> suppressedSymbols,
             boolean forceLoadShedding,
             boolean pauseExchange,
-            Long holdMs) {
+            @Positive Long holdMs) {
+
+        @AssertTrue(message = "pauseExchange requires exchange")
+        boolean isExchangeGivenWhenPausing() {
+            return !pauseExchange || (exchange != null && !exchange.isBlank());
+        }
+
+        @AssertTrue(message = "manual override must pause an exchange, shed load or suppress at least one symbol")
+        boolean isActionSpecified() {
+            return pauseExchange || forceLoadShedding || (suppressedSymbols != null && !suppressedSymbols.isEmpty());
+        }
     }
 
-    private record DqManualReleaseRequest(
-            String operator,
-            String note,
-            String ticketId) {
+    record DqManualReleaseRequest(
+            @NotBlank @Size(max = 200) String note,
+            @Size(max = 64) String ticketId) {
     }
 
-    private record DqIncidentAckRequest(
-            String operator,
-            String note,
-            String ticketId,
-            Long holdMs) {
+    record DqIncidentAckRequest(
+            @NotBlank @Size(max = 200) String note,
+            @Size(max = 64) String ticketId,
+            @Positive Long holdMs) {
     }
 }
