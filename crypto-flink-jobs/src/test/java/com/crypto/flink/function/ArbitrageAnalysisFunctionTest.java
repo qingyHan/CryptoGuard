@@ -107,6 +107,11 @@ class ArbitrageAnalysisFunctionTest {
         Assertions.assertEquals(0.25, alert.getChangePercent().doubleValue(), 1e-6);
         Assertions.assertEquals(0.0025, ((Number) alert.getMetadata().get("netSpread")).doubleValue(), 1e-9);
         Assertions.assertEquals(0.005, ((Number) alert.getMetadata().get("grossSpread")).doubleValue(), 1e-9);
+        // API 推送（AlertNotificationDispatcher）与工作台读取这些键（FR-38）：百分数口径
+        Assertions.assertEquals(0.25, ((Number) alert.getMetadata().get("netSpreadPct")).doubleValue(), 1e-9);
+        Assertions.assertEquals(0.5, ((Number) alert.getMetadata().get("grossSpreadPct")).doubleValue(), 1e-9);
+        Assertions.assertEquals("OKX", alert.getMetadata().get("minExchange"));
+        Assertions.assertEquals("BINANCE", alert.getMetadata().get("maxExchange"));
         harness.close();
     }
 

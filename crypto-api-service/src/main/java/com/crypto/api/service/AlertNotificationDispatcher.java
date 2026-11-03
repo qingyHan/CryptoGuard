@@ -176,7 +176,8 @@ public class AlertNotificationDispatcher {
                 .lowExchange(String.valueOf(lowExchange))
                 .lowPrice(toBigDecimal(alertRecord.getMetadata().get("minPrice")))
                 .spread(toBigDecimal(alertRecord.getMetadata().get("spread")))
-                .spreadPct(toPercentValueAsRatio(alertRecord.getMetadata().get("spreadPct")))
+                // 套利分析写入的是净价差百分数 netSpreadPct（已扣往返成本）；推送的 spreadPct 是比例（FR-38）。
+                .spreadPct(toPercentValueAsRatio(alertRecord.getMetadata().get("netSpreadPct")))
                 .durationMs(toNullableLong(alertRecord.getMetadata().get("durationMs")))
                 .exchangeCount(toNullableInt(alertRecord.getMetadata().get("exchangeCount")))
                 .sourceType("mainline_alert")
@@ -220,19 +221,20 @@ public class AlertNotificationDispatcher {
             return java.math.BigDecimal.valueOf(number.doubleValue());
         }
         if (value == null) {
-            return java.math.BigDecimal.ZERO;
+            return null;
         }
         try {
             return new java.math.BigDecimal(String.valueOf(value));
-        } catch (Exception ex) {
-            return java.math.BigDecimal.ZERO;
+        } catch (NumberFormatException ex) {
+            return null;
         }
     }
 
+    /** 百分数转比例；缺失或无法解析时为 null（价差未知），不以 0 代替。 */
     private java.math.BigDecimal toPercentValueAsRatio(Object value) {
         java.math.BigDecimal percentValue = toBigDecimal(value);
-        if (percentValue.compareTo(java.math.BigDecimal.ZERO) == 0) {
-            return java.math.BigDecimal.ZERO;
+        if (percentValue == null) {
+            return null;
         }
         return percentValue.divide(
                 java.math.BigDecimal.valueOf(100L),

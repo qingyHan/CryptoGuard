@@ -73,6 +73,53 @@ class AlertNotificationDispatcherTest {
     }
 
     @Test
+    void sharedArbitragePushCarriesTheNetSpreadThePipelineWrites() {
+        // FR-38：套利分析写 netSpreadPct/grossSpreadPct（百分数），推送曾读不存在的 spreadPct，价差恒为 0
+        Map<String, Object> metadata = new java.util.HashMap<>();
+        metadata.put("minExchange", "okx");
+        metadata.put("maxExchange", "binance");
+        metadata.put("minPrice", 100.0);
+        metadata.put("maxPrice", 100.4);
+        metadata.put("spread", 0.4);
+        metadata.put("grossSpreadPct", 0.4);
+        metadata.put("netSpreadPct", 0.12);
+        AlertRecord alert = AlertRecord.builder().id(6L).tenantId(1L)
+                .alertType(AlertType.ARBITRAGE_OPPORTUNITY).symbol("BTC-USDT").metadata(metadata).build();
+        AlertNotificationDelivery task = task("ALERT_BROADCAST");
+        task.setNotificationType("ALERT_EVENT");
+        task.setPayloadJson(JsonUtil.toJson(alert));
+        when(mapper.updateById(task)).thenReturn(1);
+        org.mockito.ArgumentCaptor<com.crypto.common.entity.ArbitrageAlertEvent> pushed =
+                org.mockito.ArgumentCaptor.forClass(com.crypto.common.entity.ArbitrageAlertEvent.class);
+
+        dispatcher(noon).deliver(task);
+
+        verify(realtime).pushArbitrage(pushed.capture());
+        assertEquals(0, new java.math.BigDecimal("0.0012").compareTo(pushed.getValue().getSpreadPct()));
+        assertEquals(0, new java.math.BigDecimal("100.4").compareTo(pushed.getValue().getHighPrice()));
+    }
+
+    @Test
+    void arbitragePushWithoutSpreadFiguresSendsUnknownNotZero() {
+        AlertRecord alert = AlertRecord.builder().id(7L).tenantId(1L)
+                .alertType(AlertType.ARBITRAGE_OPPORTUNITY).symbol("BTC-USDT")
+                .metadata(Map.of("minExchange", "okx", "maxExchange", "binance")).build();
+        AlertNotificationDelivery task = task("ALERT_BROADCAST");
+        task.setNotificationType("ALERT_EVENT");
+        task.setPayloadJson(JsonUtil.toJson(alert));
+        when(mapper.updateById(task)).thenReturn(1);
+        org.mockito.ArgumentCaptor<com.crypto.common.entity.ArbitrageAlertEvent> pushed =
+                org.mockito.ArgumentCaptor.forClass(com.crypto.common.entity.ArbitrageAlertEvent.class);
+
+        dispatcher(noon).deliver(task);
+
+        verify(realtime).pushArbitrage(pushed.capture());
+        org.junit.jupiter.api.Assertions.assertNull(pushed.getValue().getSpreadPct());
+        org.junit.jupiter.api.Assertions.assertNull(pushed.getValue().getHighPrice());
+        org.junit.jupiter.api.Assertions.assertNull(pushed.getValue().getSpread());
+    }
+
+    @Test
     void privateArbitrageCannotEscapeToSharedWorkbench() {
         AlertRecord alert = AlertRecord.builder().id(5L).userId(42L).tenantId(1L)
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY).symbol("BTC-USDT")
