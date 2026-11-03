@@ -101,9 +101,12 @@ export function symbolsOf(text: string): { symbols: string[]; unreadable: string
   return { symbols: [...symbols], unreadable }
 }
 
-export function overrideBody(draft: OverrideDraft, operator: string): Readonly<Record<string, unknown>> {
+/**
+ * The request bodies. The backend records the signed-in user as the operator, so none is sent; it
+ * checks the same required fields as here and refuses a write without them.
+ */
+export function overrideBody(draft: OverrideDraft): Readonly<Record<string, unknown>> {
   return {
-    operator,
     note: draft.note.trim(),
     ticketId: draft.ticketId.trim(),
     exchange: draft.exchange?.toUpperCase() ?? '',
@@ -114,14 +117,12 @@ export function overrideBody(draft: OverrideDraft, operator: string): Readonly<R
   }
 }
 
-export const releaseBody = (draft: ReleaseDraft, operator: string): Readonly<Record<string, unknown>> => ({
-  operator,
+export const releaseBody = (draft: ReleaseDraft): Readonly<Record<string, unknown>> => ({
   note: draft.note.trim(),
   ticketId: draft.ticketId.trim(),
 })
 
-export const acknowledgeBody = (draft: AcknowledgeDraft, operator: string): Readonly<Record<string, unknown>> => ({
-  operator,
+export const acknowledgeBody = (draft: AcknowledgeDraft): Readonly<Record<string, unknown>> => ({
   note: draft.note.trim(),
   ticketId: draft.ticketId.trim(),
   holdMs: draft.holdMinutes * 60_000,

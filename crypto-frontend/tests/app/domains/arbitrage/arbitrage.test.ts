@@ -260,19 +260,19 @@ describe('arbitrage · pushed opportunities', () => {
     expect(other === undefined ? undefined : netOf(other)).toBeCloseTo(0.6)
   })
 
-  it('reads a main-pipeline push as carrying no spread: the backend sends 0 there [E-A7-08→M68]', () => {
-    // The backend reads a field the pipeline never writes and sends 0 (the pipeline alerts only above 0).
+  it('reads a main-pipeline push’s net spread, and one without a spread as carrying none [E-A7-08→M68]', () => {
+    // FR-38: the backend pushes the net spread the pipeline writes; an alert without one has no spreadPct.
+    const fixed = opportunityFromPush(push({ sourceType: 'mainline_alert', spreadPct: 0.0042 }))
+    expect(fixed).toMatchObject({ sourceType: 'mainline_alert', basis: 'NET', spreadMissing: false, live: true })
+    expect(fixed === undefined ? undefined : netOf(fixed)).toBeCloseTo(0.42)
     const mainline = opportunityFromPush(
-      push({ sourceType: 'mainline_alert', sourceLabel: '主链实时套利预警', spreadPct: 0 }),
+      push({ sourceType: 'mainline_alert', sourceLabel: '主链实时套利预警', spreadPct: undefined }),
     )
     expect(mainline).toMatchObject({ sourceType: 'mainline_alert', basis: 'NET', spreadMissing: true, live: true })
     expect(mainline?.spreadPct).toBeUndefined()
     expect(mainline === undefined ? undefined : netOf(mainline)).toBeUndefined()
-    // Should the backend send the net spread one day, it is read as such.
-    const fixed = opportunityFromPush(push({ sourceType: 'mainline_alert', spreadPct: 0.0042 }))
-    expect(fixed?.spreadMissing).toBe(false)
-    expect(fixed === undefined ? undefined : netOf(fixed)).toBeCloseTo(0.42)
-    // A 0 from the independent job is a real 0.
+    // A pushed 0 is a real 0 now, whichever the source.
+    expect(opportunityFromPush(push({ sourceType: 'mainline_alert', spreadPct: 0 }))?.spreadMissing).toBe(false)
     expect(opportunityFromPush(push({ spreadPct: 0 }))?.spreadMissing).toBe(false)
   })
 
@@ -290,7 +290,7 @@ describe('arbitrage · pushed opportunities', () => {
         highExchange: 'binance',
         detectedAt: Date.parse('2026-10-23T09:50:00Z'),
         sourceType: 'mainline_alert',
-        spreadPct: 0,
+        spreadPct: undefined,
       }),
     )
     if (pushed === undefined) throw new TypeError('push')

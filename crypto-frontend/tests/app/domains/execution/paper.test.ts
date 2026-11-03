@@ -5,7 +5,6 @@ import {
   holdingOf,
   newPaperDraft,
   paperAccountOf,
-  paperFigures,
   paperProblems,
   paperSignalEvent,
 } from '@/domains/execution'
@@ -85,27 +84,23 @@ describe('paper trading · reading an account', () => {
   })
 })
 
-describe('paper trading · figures the backend gets wrong', () => {
-  it('shows no return before the first bar, whatever the backend computed against 10,000', () => {
+describe('paper trading · figures', () => {
+  it('reads the backend’s return on the account’s own cash before the first bar (FR-19)', () => {
     const started = snapshotOf('paper/started')
-    expect(started.result.totalReturnPct).toBe(400)
-    expect(paperFigures(started)).toMatchObject({ totalReturnPct: undefined, finalCapital: undefined })
-    expect(paperFigures(started)?.note).toContain('尚无 Bar')
+    expect(started.result).toMatchObject({ totalReturnPct: 0, finalCapital: 50_000, annualizedReturnPct: undefined })
   })
 
-  it('counts the value held while holding: the backend counts cash only', () => {
+  it('reads the backend’s return and final capital on the equity while holding (FR-20)', () => {
     const holding = snapshotOf('paper/fed.holding')
-    expect(holding.result).toMatchObject({ totalReturnPct: -95, finalCapital: 2500 })
-    const figures = paperFigures(holding)
-    expect(figures?.totalReturnPct).toBeCloseTo(0.7876, 3)
-    expect(figures?.finalCapital).toBeCloseTo(50_393.82, 2)
-    expect(figures?.note).toContain('持仓中')
+    expect(holding.result.totalReturnPct).toBeCloseTo(0.7876, 3)
+    expect(holding.result.finalCapital).toBeCloseTo(50_393.82, 2)
+    // Under a day nothing is annualized.
+    expect(holding.result.annualizedReturnPct).toBeUndefined()
     const held = holdingOf(holding.result, holding.initialCash)
     expect(held?.value).toBeCloseTo(47_893.82, 2)
     expect(held?.cash).toBe(2500)
     // The cash the buy took, its fee included (price × quantity alone is 47,452.50).
     expect(held?.cost).toBeCloseTo(47_500, 6)
-    expect(paperFigures(snapshotOf('paper/fed.buy'))).toBeUndefined()
     expect(holdingOf(snapshotOf('paper/fed.buy').result, 50_000)).toBeUndefined()
   })
 
@@ -235,7 +230,7 @@ describe('paper trading · what is sent', () => {
       signal: null,
       dataSource: null,
       lastBarTimestamp: null,
-      resultTotalReturnPct: 400,
+      resultTotalReturnPct: 0,
     })
   })
 

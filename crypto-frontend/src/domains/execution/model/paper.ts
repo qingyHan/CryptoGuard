@@ -8,7 +8,7 @@
  */
 import { isRecord, momentIn, numberIn, recordAt, textIn } from '@/shared/lib/fields'
 
-import { resultFrom, returnOf, type RunResult } from './result'
+import { resultFrom, type RunResult } from './result'
 
 interface PaperSource {
   runId: string
@@ -109,39 +109,6 @@ export function holdingOf(result: RunResult, initialCash: number | undefined): H
     previous = point.cash
   }
   return { value: last.position, cash: last.cash, equity: last.equity, cost }
-}
-
-export interface PaperFigures {
-  totalReturnPct: number | undefined
-  finalCapital: number | undefined
-  /** The backend's annualized return rests on the same wrong figures: not shown. */
-  annualizedReturnPct: undefined
-  note: string
-}
-
-/**
- * The account's return and total value as the page shows them, where the backend's are known wrong:
- * before the first bar there is none to show; while holding, both come from the equity (cash and the
- * value held). Undefined when the backend's figures stand.
- */
-export function paperFigures(snapshot: PaperSnapshot): PaperFigures | undefined {
-  const last = snapshot.result.equity.at(-1)
-  if (last === undefined) {
-    return {
-      totalReturnPct: undefined,
-      finalCapital: undefined,
-      annualizedReturnPct: undefined,
-      note: '尚无 Bar：后端在第一根 Bar 之前按 10,000 为基数计算收益（含年化），与账户的初始资金无关，所以这里不显示。',
-    }
-  }
-  if (holdingOf(snapshot.result, snapshot.initialCash) === undefined) return undefined
-  const initial = snapshot.initialCash ?? snapshot.result.equity[0]?.equity
-  return {
-    totalReturnPct: initial === undefined ? undefined : returnOf(last.equity, initial),
-    finalCapital: last.equity,
-    annualizedReturnPct: undefined,
-    note: '持仓中：后端的总收益与最终资金只计现金，这里按权益（现金 + 持仓市值）计算；后端的年化收益同样只计现金，不显示。',
-  }
 }
 
 /** The strategies an account can be labelled with; the engine runs none of them. */

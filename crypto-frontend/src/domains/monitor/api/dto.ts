@@ -92,24 +92,17 @@ function flinkOf(value: unknown): FlinkStage | undefined {
   }
 }
 
-/** The backend calls ClickHouse healthy exactly when its last write is under this old. */
-const CLICKHOUSE_FRESH_MS = 120_000
-
 /**
- * The ClickHouse stage. With no write time at all the backend sends the moment it computed the stage
- * instead, and calls the stage not running; a real write that recent would have made it running. So a
- * stage that is not running with a write under two minutes before the overview has no known write.
+ * The ClickHouse stage. Without any write time the backend sends none and calls the stage unknown; a
+ * last write over two minutes old makes it degraded.
  */
-function clickHouseOf(value: unknown, at: number | undefined): ClickHouseStage | undefined {
+function clickHouseOf(value: unknown): ClickHouseStage | undefined {
   if (!isRecord(value)) return undefined
-  const health = stageHealthOf(stringAt(value, 'status'))
-  const written = instantAt(value, 'lastWriteTime')
-  const filledIn = health !== 'ok' && written !== undefined && at !== undefined && at - written < CLICKHOUSE_FRESH_MS
   return {
-    health,
+    health: stageHealthOf(stringAt(value, 'status')),
     writesPerSecond: numberAt(value, 'writesPerSecond'),
     recordsWritten: countAt(value, 'recordsWritten'),
-    lastWriteAt: filledIn ? undefined : written,
+    lastWriteAt: instantAt(value, 'lastWriteTime'),
   }
 }
 
@@ -122,7 +115,7 @@ export function pipelineOverviewOf(data: unknown): PipelineOverview {
     health: stageHealthOf(stringAt(body, 'status')),
     kafka: kafkaOf(body['kafka']),
     flink: flinkOf(body['flink']),
-    clickhouse: clickHouseOf(body['clickhouse'], at),
+    clickhouse: clickHouseOf(body['clickhouse']),
   }
 }
 
@@ -158,30 +151,17 @@ export function sourcesHealthOf(data: unknown): SourcesHealth {
 }
 
 /**
- * GET /monitor/dq. Coverage, when missing, is what the backend derives it from: 1 − missing rate.
- *
- * With no scores in Redis (the collector stopped for two minutes) the backend sends an average of 0 and,
- * from the absent rates, 0 missing and 0 outliers, hence full coverage: nothing was measured. A score of
- * 0 is read as unknown, and with it rates of exactly 0, so the page does not show a perfect run.
+ * GET /monitor/dq. With no scores in Redis (the collector stopped for two minutes) the backend sends
+ * no average and `measured: false`; a rate it has no reading for is absent, and so is the coverage
+ * derived from it (1 − missing rate).
  */
 export function qualitySnapshotOf(data: unknown): QualitySnapshot {
   const body = recordOf(data, 'data quality')
-  const score = shareAt(body, 'avgScore')
   const missingRate = shareAt(body, 'missingRate')
-  const outlierRate = shareAt(body, 'outlierRate')
-  const unmeasured = (score === undefined || score === 0) && missingRate === 0 && outlierRate === 0
-  if (unmeasured)
-    return {
-      avgScore: undefined,
-      missingRate: undefined,
-      outlierRate: undefined,
-      coverage: undefined,
-      at: instantAt(body, 'timestamp'),
-    }
   return {
-    avgScore: score === 0 ? undefined : score,
+    avgScore: shareAt(body, 'avgScore'),
     missingRate,
-    outlierRate,
+    outlierRate: shareAt(body, 'outlierRate'),
     coverage: shareAt(body, 'coverage') ?? (missingRate === undefined ? undefined : 1 - missingRate),
     at: instantAt(body, 'timestamp'),
   }
@@ -199,9 +179,8 @@ export function trendOf(field: 'avg_score' | 'global_coverage'): (data: unknown)
         if (!isRecord(row)) return []
         const at = utcInstantOf(row['ts'])
         const value = shareAt(row, field)
-        // A minute without scores is written with an average of 0: a gap, not a measured zero.
-        const unmeasured = field === 'avg_score' && value === 0
-        return at === undefined || value === undefined || unmeasured ? [] : [{ at, value }]
+        // A minute without scores has no row: it shows as a gap.
+        return at === undefined || value === undefined ? [] : [{ at, value }]
       })
       .toSorted((a, b) => a.at - b.at)
   }

@@ -17,7 +17,7 @@ import { sample, type SampleName } from '@test/fixtures/samples'
 
 /** The `data` of an enveloped sample, or the whole body of a bare one. */
 /** An overview whose ClickHouse stage has `status` and `lastWriteTime`, taken at a fixed moment. */
-const overviewWith = (status: string, lastWriteTime: number): unknown => ({
+const overviewWith = (status: string, lastWriteTime: number | null): unknown => ({
   timestamp: 1_760_753_100_000,
   status: 'DEGRADED',
   clickhouse: { status, writesPerSecond: 0, recordsWritten: 0, lastWriteTime },
@@ -58,14 +58,15 @@ describe('pipeline overview', () => {
     ])
   })
 
-  it('reads no write time where the backend filled in its own clock for a missing one', () => {
-    // Not running, with a write moments before the overview: the backend's stand-in for none.
-    expect(pipelineOverviewOf(overviewWith('STARTING', 1_760_753_099_990)).clickhouse?.lastWriteAt).toBeUndefined()
-    // Not running, with a real write long ago: that write stands.
-    expect(pipelineOverviewOf(overviewWith('STARTING', 1_760_752_000_000)).clickhouse?.lastWriteAt).toBe(
-      1_760_752_000_000,
-    )
-    // Running: a recent write is real.
+  it('reads the write time the backend sends, and none when it sends none (FR-06)', () => {
+    // Without any write the backend sends no time and calls the stage unknown.
+    const none = pipelineOverviewOf(overviewWith('UNKNOWN', null)).clickhouse
+    expect(none?.lastWriteAt).toBeUndefined()
+    expect(none?.health).toBe('unknown')
+    // Writes that stopped over two minutes ago: degraded, and the last write stands.
+    const stale = pipelineOverviewOf(overviewWith('DEGRADED', 1_760_752_000_000)).clickhouse
+    expect(stale?.lastWriteAt).toBe(1_760_752_000_000)
+    expect(stale?.health).toBe('degraded')
     expect(pipelineOverviewOf(overviewWith('RUNNING', 1_760_753_099_990)).clickhouse?.lastWriteAt).toBe(
       1_760_753_099_990,
     )
@@ -155,31 +156,32 @@ describe('data quality', () => {
     })
   })
 
-  it('reads the backend’s nothing-measured answer (score 0, rates 0) as unknown, not a perfect run', () => {
-    expect(
-      qualitySnapshotOf({ avgScore: 0, missingRate: 0, outlierRate: 0, coverage: 1, timestamp: 1_760_753_100_000 }),
-    ).toEqual({
+  it('reads the backend’s nothing-measured answer as unknown, not a perfect run (FR-48)', () => {
+    expect(qualitySnapshotOf(dataOf('monitor/dq.unmeasured'))).toEqual({
       avgScore: undefined,
       missingRate: undefined,
       outlierRate: undefined,
       coverage: undefined,
-      at: 1_760_753_100_000,
+      at: 1_793_700_000_000,
     })
-    // Rates that were measured stay; only the score of 0 is unknown.
+    // A measured score of 0 is a reading now: the backend sends none when nothing was measured.
     expect(qualitySnapshotOf({ avgScore: 0, missingRate: 0.2, outlierRate: 0 })).toMatchObject({
-      avgScore: undefined,
+      avgScore: 0,
       missingRate: 0.2,
       coverage: 0.8,
     })
   })
 
-  it('leaves minutes without scores (an average of 0) out of the quality trend as a gap', () => {
+  it('reads every row of the quality trend: minutes without scores have no row (FR-48)', () => {
     expect(
       trendOf('avg_score')([
         { ts: '2026-10-18T02:00:00', avg_score: 0.98 },
-        { ts: '2026-10-18T02:01:00', avg_score: 0 },
+        { ts: '2026-10-18T02:02:00', avg_score: 0 },
       ]),
-    ).toEqual([{ at: Date.parse('2026-10-18T02:00:00Z'), value: 0.98 }])
+    ).toEqual([
+      { at: Date.parse('2026-10-18T02:00:00Z'), value: 0.98 },
+      { at: Date.parse('2026-10-18T02:02:00Z'), value: 0 },
+    ])
     // Coverage of 0 is a real reading.
     expect(trendOf('global_coverage')([{ ts: '2026-10-18T02:00:00', global_coverage: 0 }])).toHaveLength(1)
   })
@@ -441,13 +443,14 @@ describe('pipeline latency', () => {
     })
   })
 
-  it('reads the backend’s 0 for the fused figure, and its null for the alert one, as unknown', () => {
+  it('reads the backend’s missing figures as unknown, and a measured 0 as 0 (FR-49)', () => {
     expect(latencyFrom(dataOf('monitor/latency.unmeasured'))).toEqual({
       toFusedP95Ms: undefined,
       toAlertP95Ms: undefined,
       alertSamples: 0,
     })
     expect(latencyFrom({ sourceToAlertP95Ms: -1 }).toAlertP95Ms).toBeUndefined()
+    expect(latencyFrom({ sourceToFusedP95Ms: 0 }).toFusedP95Ms).toBe(0)
     expect(() => latencyFrom([])).toThrow(TypeError)
   })
 

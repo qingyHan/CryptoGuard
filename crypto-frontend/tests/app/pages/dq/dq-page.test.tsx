@@ -660,7 +660,8 @@ describe('dq page · operators', () => {
     expect(served.writes).toEqual([
       {
         path: '/api/monitor/dq/incident/ack',
-        body: { operator: 'analyst', note: '已接手覆盖率问题', ticketId: '', holdMs: 1_800_000 },
+        // The backend records the signed-in user as the operator (FR-29): none is sent.
+        body: { note: '已接手覆盖率问题', ticketId: '', holdMs: 1_800_000 },
       },
     ])
     expect(screen.getAllByText('已确认当前事件')).toHaveLength(1)
@@ -720,7 +721,6 @@ describe('dq page · operators', () => {
     })
     expect(served.writes).toHaveLength(1)
     expect(served.writes[0]?.body).toEqual({
-      operator: 'analyst',
       note: 'okx feed corrupt',
       ticketId: 'INC-50',
       exchange: 'OKX',
@@ -762,7 +762,7 @@ describe('dq page · operators', () => {
     })
     expect(served.writes[0]).toEqual({
       path: '/api/monitor/dq/remediation/manual/release',
-      body: { operator: 'analyst', note: 'feed recovered', ticketId: '' },
+      body: { note: 'feed recovered', ticketId: '' },
     })
     expect(await screen.findByText('已释放人工接管')).toBeInTheDocument()
   })

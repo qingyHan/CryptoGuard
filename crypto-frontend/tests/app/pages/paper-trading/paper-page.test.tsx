@@ -155,7 +155,7 @@ describe('paper trading page · opening', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows no return before the first bar, and the value held while holding', async () => {
+  it('shows the backend’s return on the account’s own cash, and on the equity while holding (FR-19, FR-20)', async () => {
     servePaper({
       accounts: {
         a: () => answer('paper/started', (data) => ({ ...data, accountId: 'a' })),
@@ -163,9 +163,12 @@ describe('paper trading page · opening', () => {
       },
     })
     const { router } = await renderPaper('/paper-trading?accountId=a')
-    await screen.findByText(/尚无 Bar：后端在第一根 Bar 之前按 10,000 为基数计算收益/)
-    expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('总收益率未提供')
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('最终资金$50,000.00')
+    })
+    expect(screen.getByRole('region', { name: '收益' })).not.toHaveTextContent('总收益率未提供')
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('年化收益率未提供')
+    expect(screen.queryByText(/尚无 Bar/)).not.toBeInTheDocument()
 
     await act(async () => {
       await router.navigate({ to: '/paper-trading', search: { accountId: ACCOUNT } })
@@ -175,7 +178,7 @@ describe('paper trading page · opening', () => {
     expect(holding).toHaveTextContent('现金$2,500.00')
     expect(holding).toHaveTextContent('持仓成本（含手续费）$47,500.00')
     expect(holding).toHaveTextContent('浮动盈亏▲ +393.82 USD')
-    expect(screen.getByText(/持仓中：后端的总收益与最终资金只计现金/)).toBeInTheDocument()
+    expect(screen.queryByText(/只计现金/)).not.toBeInTheDocument()
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('总收益率▲ +0.79%')
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('最终资金$50,393.82')
     expect(screen.getByRole('region', { name: '交易质量' })).toHaveTextContent('胜率无平仓回合')

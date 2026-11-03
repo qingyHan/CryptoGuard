@@ -237,7 +237,7 @@ const SERVER_ERROR = 'crypto-api-service GlobalExceptionHandler.handleException 
 const traced = (traceId: string): Readonly<Record<string, string>> => ({ 'X-Trace-Id': traceId })
 
 const PAPER_CAPTURE =
-  'capture: crypto-api-service PaperTradingController on the local compose stack, 2026-10-23 (one account of 50,000 USDT: start, two live feeds, a manual BUY, the next bar, a stale bar)'
+  'capture: crypto-api-service PaperTradingController on the local compose stack, 2026-10-23 (one account of 50,000 USDT: start, two live feeds, a manual BUY, the next bar, a stale bar); metrics re-captured 2026-11-03 after FR-19/FR-20 with the same requests: the fills and the equity are as before, the return and final capital now rest on the account’s own cash and its equity, and under a day nothing is annualized (null, omitted)'
 
 const BACKTEST_CAPTURE =
   'capture: crypto-api-service BacktestController / BacktestRunController / AnalysisAdvancedController on the local compose stack, 2026-10-23 (MACD on BTC-USDT 1m, 2026-10-20 to 10-22)'
@@ -376,7 +376,9 @@ const LINEAGE_CAPTURE =
 const LATENCY_CAPTURE =
   'crypto-api-service MonitorController.latency (capture 2026-11-02 on the local compose stack, as a signed-in user)'
 const LATENCY_SOURCE =
-  'crypto-api-service MonitorController.latency (source, not a capture: the unmeasured state cannot be produced on demand; the backend sends 0 for an unmeasured fused latency and null before the instance has seen an alert)'
+  'crypto-api-service MonitorController.latency (source, not a capture: the unmeasured state cannot be produced on demand; since FR-49 the unmeasured fused latency is null, which the JSON omits, and the alert figure is null before the instance has seen an alert)'
+const DQ_UNMEASURED_SOURCE =
+  'crypto-api-service MonitorController.dq (source, not a capture: no scores in Redis; since FR-48 the average, rates and coverage are null, which the JSON omits, and measured is false)'
 
 const SAMPLES = {
   'auth/login.ok': {
@@ -754,8 +756,6 @@ const SAMPLES = {
       code: 200,
       message: 'Success',
       data: {
-        sourceToFusedP95Ms: 0,
-        sourceToAlertP95Ms: null,
         sourceToAlertSampleCount: 0,
         sourceToAlertScope: 'api_instance_last_512_alerts',
         timestamp: 1793260800000,
@@ -866,6 +866,18 @@ const SAMPLES = {
       message: 'Success',
       data: { coverage: 1, avgScore: 0.975, outlierRate: 0, missingRate: 0, timestamp: 1_760_753_100_000 },
       timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'monitor/dq.unmeasured': {
+    source: DQ_UNMEASURED_SOURCE,
+    status: 200,
+    headers: traced('trace-dq-unmeasured'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: { measured: false, timestamp: 1_793_700_000_000 },
+      timestamp: '2026-11-03T08:00:00Z',
+      success: true,
     },
   },
   'monitor/dq-trend.ok': {
@@ -2424,8 +2436,7 @@ const SAMPLES = {
         initialCash: 50000,
         result: {
           strategyName: 'Paper Trading - MANUAL',
-          totalReturn: 400,
-          annualizedReturn: 400,
+          totalReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2438,7 +2449,6 @@ const SAMPLES = {
           equityCurve: [],
           finalCapital: 50000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },
@@ -2466,7 +2476,6 @@ const SAMPLES = {
         result: {
           strategyName: 'Paper Trading - MANUAL',
           totalReturn: 0,
-          annualizedReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2479,7 +2488,6 @@ const SAMPLES = {
           equityCurve: [{ timestamp: 1792750740000, equity: 50000, cash: 50000, position: 0 }],
           finalCapital: 50000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },
@@ -2513,7 +2521,6 @@ const SAMPLES = {
         result: {
           strategyName: 'Paper Trading - MANUAL',
           totalReturn: 0,
-          annualizedReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2526,7 +2533,6 @@ const SAMPLES = {
           equityCurve: [{ timestamp: 1792750740000, equity: 50000, cash: 50000, position: 0 }],
           finalCapital: 50000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },
@@ -2555,7 +2561,6 @@ const SAMPLES = {
         result: {
           strategyName: 'Paper Trading - MANUAL',
           totalReturn: 0,
-          annualizedReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2571,7 +2576,6 @@ const SAMPLES = {
           ],
           finalCapital: 50000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },
@@ -2604,10 +2608,9 @@ const SAMPLES = {
         initialCash: 50000,
         result: {
           strategyName: 'Paper Trading - MANUAL',
-          totalReturn: -95,
-          annualizedReturn: -100,
+          totalReturn: 0.787643,
           maxDrawdown: 0,
-          sharpeRatio: 615.564821138393,
+          sharpeRatio: 1025.2719055411571,
           totalTrades: 0,
           winningTrades: 0,
           losingTrades: 0,
@@ -2622,9 +2625,8 @@ const SAMPLES = {
             { timestamp: 1792750846452, equity: 50000, cash: 50000, position: 0 },
             { timestamp: 1792750906452, equity: 50393.82159554, cash: 2500, position: 47893.82159554 },
           ],
-          finalCapital: 2500,
+          finalCapital: 50393.82159554,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 47.45254745254745,
           totalSlippage: 23.726273726273725,
         },
@@ -2658,7 +2660,6 @@ const SAMPLES = {
         result: {
           strategyName: 'Paper Trading - MACD',
           totalReturn: 0,
-          annualizedReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2671,7 +2672,6 @@ const SAMPLES = {
           equityCurve: [],
           finalCapital: 10000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },

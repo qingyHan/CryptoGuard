@@ -355,7 +355,7 @@ describe('arbitrage page · pushes', () => {
     expect(realtime.subscribed()).not.toContain('/topic/tenant/1/arbitrage')
   })
 
-  it('reads again for a main-pipeline push, which carries no spread, and keeps the read spread meanwhile [E-A7-08→M68] [E-A7-27→M68]', async () => {
+  it('reads again for a main-pipeline push without a spread, and keeps the read spread meanwhile [E-A7-08→M68] [E-A7-27→M68]', async () => {
     const reads = serveArbitrage()
     const { realtime } = await renderArbitrage()
     await table()
@@ -367,7 +367,7 @@ describe('arbitrage page · pushes', () => {
     })
     const before = reads.length
     act(() => {
-      // The backend sends 0 for a main-pipeline push: the read BTC-USDT row, and one not read yet.
+      // A main-pipeline alert written without its spread has none in the push (FR-38): the read BTC-USDT row, and one not read yet.
       realtime.deliver(
         '/topic/arbitrage',
         pushed({
@@ -377,10 +377,10 @@ describe('arbitrage page · pushes', () => {
           highExchange: 'binance',
           sourceType: 'mainline_alert',
           sourceLabel: '主链实时套利预警',
-          spreadPct: 0,
+          spreadPct: undefined,
         }),
       )
-      realtime.deliver('/topic/arbitrage', pushed({ sourceType: 'mainline_alert', spreadPct: 0 }))
+      realtime.deliver('/topic/arbitrage', pushed({ sourceType: 'mainline_alert', spreadPct: undefined }))
     })
     const rows = within(await table()).getAllByRole('row')
     expect(rows).toHaveLength(6)

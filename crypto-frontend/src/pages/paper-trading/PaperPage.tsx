@@ -9,7 +9,6 @@ import {
   holdingOf,
   newPaperDraft,
   paperAccountOf,
-  paperFigures,
   ResultView,
   type BarSignal,
   type PaperDraft,
@@ -181,8 +180,8 @@ function DebugForm({
 /**
  * Paper trading: how an account runs on live bars, what it holds, and how it has done. The account is
  * in the address and remembered in this browser (the backend lists none). What the backend cannot do is
- * said where it matters: no strategy signal, the first-bar return, cash-only figures while holding, and
- * bars it ignores without a word.
+ * said where it matters: no strategy signal, and bars it ignores without a word. The return and final
+ * capital are the backend's: measured on the account's own initial cash and on the equity while holding.
  */
 export function PaperPage({ platform, address, onAddress }: PaperPageProps): React.JSX.Element {
   const navigate = useNavigate()
@@ -215,7 +214,6 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
   const [initial, setInitial] = useState<PaperDraft>(() => newPaperDraft())
   const holding = snapshot === undefined ? undefined : holdingOf(snapshot.result, snapshot.initialCash)
   const auto = snapshot?.feedMode === 'REALTIME'
-  const figures = snapshot === undefined ? undefined : paperFigures(snapshot)
 
   const start = async (draft: PaperDraft): Promise<void> => {
     const started: PaperSnapshot | undefined = await paper.start(draft)
@@ -439,7 +437,6 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
               result={snapshot.result}
               initialCash={snapshot.initialCash}
               openPosition="仍持有的仓位未平，不计入回合"
-              {...(figures === undefined ? {} : { overrides: figures })}
               caveat={
                 holding === undefined ? undefined : (
                   <section aria-label="当前持仓" className="rounded-control bg-ink-2 px-4 py-3">

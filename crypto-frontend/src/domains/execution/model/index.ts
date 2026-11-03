@@ -23,7 +23,6 @@ export {
   PAPER_INTERVALS,
   PAPER_STRATEGIES,
   paperAccountOf,
-  paperFigures,
   paperProblems,
   paperSignalEvent,
   type BarSignal,
