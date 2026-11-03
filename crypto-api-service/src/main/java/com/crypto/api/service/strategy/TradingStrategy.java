@@ -48,4 +48,15 @@ public interface TradingStrategy {
      * @throws IllegalArgumentException 当 {@code klines} 数量不足时
      */
     BacktestResult run(List<KlineData> klines, BacktestParams params);
+
+    /**
+     * 计算最后一根 K 线的信号：与 {@link #run} 同一套预热与逐根循环，因此在同一 K 线序列上与回测
+     * 在该根给出的信号相同（模拟盘按此计算策略信号，FR-18）。
+     *
+     * @throws IllegalArgumentException K 线不足 {@link #requiredBars} 根，或最后一根没有收盘价
+     */
+    AbstractTradingStrategy.SignalResult latestSignal(List<KlineData> klines, BacktestParams params);
+
+    /** 让最后一根 K 线得到信号所需的最少 K 线数（含预热，随策略参数变化）。 */
+    int requiredBars(BacktestParams params);
 }

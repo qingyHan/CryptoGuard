@@ -12,6 +12,7 @@ import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
  * 交易策略抽象基类
@@ -43,29 +44,54 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
         }
 
         BacktestTradingEngine engine = new BacktestTradingEngine(getStrategyName(), params);
-        onBeforeLoop(klines, params);
+        // 信号本 bar 登记、下一根 bar 开盘成交（engine.onBar 统一处理）。
+        // HOLD 也透传给引擎以重置边沿——与 BacktestService 各回测路径口径统一。
+        replay(klines, params, (current, sr) -> engine.onBar(
+                DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime()), current.getOpen(), current.getClose(),
+                sr == null ? HOLD : sr.signal(),
+                sr == null ? "HOLD" : sr.label()));
 
+        engine.closePosition(klines.get(klines.size() - 1).getClose());
+        applyMetrics(engine);
+        return engine.getResult();
+    }
+
+    @Override
+    public SignalResult latestSignal(List<KlineData> klines, BacktestParams params) {
+        int required = requiredBars(params);
+        if (klines == null || klines.size() < required) {
+            throw new IllegalArgumentException(
+                    "Insufficient data for " + getStrategyName() +
+                    " signal (need >= " + required + " bars, got " +
+                    (klines == null ? 0 : klines.size()) + ")");
+        }
+        KlineData last = klines.get(klines.size() - 1);
+        if (last == null || last.getClose() == null) {
+            throw new IllegalArgumentException("latest bar has no close price");
+        }
+        SignalResult[] latest = new SignalResult[1];
+        replay(klines, params, (current, sr) -> latest[0] = sr == null ? SignalResult.hold() : sr);
+        return latest[0];
+    }
+
+    /** 起始下标那根是第一根得到信号的 K 线，因此需要起始下标 + 1 根。 */
+    @Override
+    public int requiredBars(BacktestParams params) {
+        return getStartIndex(params) + 1;
+    }
+
+    /** 回测与最新信号共用的逐根循环：同一预热、同一跳过规则、同一状态推进顺序。 */
+    private void replay(List<KlineData> klines, BacktestParams params, BiConsumer<KlineData, SignalResult> onSignal) {
+        onBeforeLoop(klines, params);
         for (int i = getStartIndex(params); i < klines.size(); i++) {
             KlineData current = klines.get(i);
             if (current == null || current.getClose() == null) {
                 continue;
             }
-            BigDecimal price = current.getClose();
-            long ts = DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime());
-
             SignalResult sr = computeSignal(klines, i);
-            // 信号本 bar 登记、下一根 bar 开盘成交（engine.onBar 统一处理）。
-            // HOLD 也透传给引擎以重置边沿——与 BacktestService 各回测路径口径统一。
-            engine.onBar(ts, current.getOpen(), price,
-                    sr == null ? HOLD : sr.signal(),
-                    sr == null ? "HOLD" : sr.label());
-
+            onSignal.accept(current, sr);
             onAfterBar(i, sr);
         }
-
-        engine.closePosition(klines.get(klines.size() - 1).getClose());
-        applyMetrics(engine);
-        return engine.getResult();
     }
 
     /**

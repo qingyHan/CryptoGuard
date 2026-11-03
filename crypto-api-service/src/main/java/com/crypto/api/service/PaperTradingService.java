@@ -105,7 +105,7 @@ public class PaperTradingService {
         PaperTradingEngine engine = persistenceService.loadEngineForUpdate(accountId);
         String interval = resolveInterval(request, engine);
         PaperTradingBarRequest bar = realtimeFeedSource.latestBar(
-                engine.getSymbol(), interval, request, engine.getStrategyType());
+                engine.getSymbol(), interval, request, engine.getStrategyType(), engine.getParams());
         PaperTradingSnapshot snapshot = engine.onBar(bar);
         persistenceService.saveSnapshot(snapshot);
         return snapshot;
@@ -159,6 +159,11 @@ public class PaperTradingService {
         String strategyType = request.getStrategyType() == null || request.getStrategyType().isBlank()
                 ? "MANUAL"
                 : request.getStrategyType().trim().toUpperCase(java.util.Locale.ROOT);
+        // 只接受引擎能运行的策略：未知类型此前会被当作只有标签的账户，喂数永远观望
+        if (!"MANUAL".equals(strategyType) && !realtimeFeedSource.supportsStrategy(strategyType)) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
+                    "unsupported paper trading strategy: " + strategyType);
+        }
         return BacktestParams.builder()
                 .symbol(request.getSymbol())
                 .strategyType(strategyType)

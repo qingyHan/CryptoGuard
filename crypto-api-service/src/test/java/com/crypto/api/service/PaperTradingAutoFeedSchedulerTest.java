@@ -98,7 +98,7 @@ class PaperTradingAutoFeedSchedulerTest {
         PaperTradingEngine engine = engineWithLastBar("acc-idem", 2_000L);
         when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-idem"));
         when(persistenceService.loadEngineSystemForUpdate("acc-idem")).thenReturn(engine);
-        when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString()))
+        when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString(), any()))
                 .thenReturn(realtimeKlineBar(2_000L));
 
         scheduler.runAutoFeedInternal();
@@ -117,7 +117,7 @@ class PaperTradingAutoFeedSchedulerTest {
         when(persistenceService.loadEngineSystemForUpdate("acc-tick")).thenReturn(engine);
         PaperTradingBarRequest tickerBar = realtimeKlineBar(9_000L);
         tickerBar.setDataSource("FUSED_TICKER");
-        when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString()))
+        when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString(), any()))
                 .thenReturn(tickerBar);
 
         scheduler.runAutoFeedInternal();
@@ -134,7 +134,7 @@ class PaperTradingAutoFeedSchedulerTest {
         PaperTradingEngine engine = engineWithLastBar("acc-feed", 2_000L);
         when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-feed"));
         when(persistenceService.loadEngineSystemForUpdate("acc-feed")).thenReturn(engine);
-        when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), isNull(), eq("MANUAL")))
+        when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), isNull(), eq("MANUAL"), any()))
                 .thenReturn(realtimeKlineBar(3_000L));
 
         scheduler.runAutoFeedInternal();
@@ -177,7 +177,7 @@ class PaperTradingAutoFeedSchedulerTest {
                 .thenThrow(new IllegalStateException("corrupted state"));
         PaperTradingEngine good = engineWithLastBar("acc-good", 2_000L);
         when(persistenceService.loadEngineSystemForUpdate("acc-good")).thenReturn(good);
-        when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString()))
+        when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString(), any()))
                 .thenReturn(realtimeKlineBar(3_000L));
 
         scheduler.runAutoFeedInternal();

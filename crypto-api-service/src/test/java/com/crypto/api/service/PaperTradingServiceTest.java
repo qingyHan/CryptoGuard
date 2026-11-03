@@ -45,7 +45,7 @@ class PaperTradingServiceTest {
         PaperTradingEngine engine = PaperTradingEngine.start(
                 "paper-realtime", "BTC-USDT", "MACD", params());
         when(persistenceService.loadEngineForUpdate("paper-realtime")).thenReturn(engine);
-        when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), any(), eq("MACD")))
+        when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), any(), eq("MACD"), any()))
                 .thenReturn(PaperTradingBarRequest.builder()
                         .timestamp(1_000L)
                         .open(new BigDecimal("100"))
@@ -193,6 +193,34 @@ class PaperTradingServiceTest {
         assertThat(service.stop("a")).isSameAs(stopped);
         service.delete("a");
         verify(persistenceService).changeStatus("a", "DELETED");
+    }
+
+    @Test
+    @DisplayName("FR-18 新建账户只接受 MANUAL 与引擎能计算的策略，其余 400")
+    void start_rejectsStrategiesTheEngineCannotRun() {
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+        when(realtimeFeedSource.supportsStrategy("FOO")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.start(com.crypto.api.dto.PaperTradingStartRequest.builder()
+                        .symbol("BTC-USDT").strategyType("foo").initialCash(new BigDecimal("1000")).build()))
+                .isInstanceOf(com.crypto.api.exception.BusinessException.class)
+                .extracting(ex -> ((com.crypto.api.exception.BusinessException) ex).getHttpStatus().value())
+                .isEqualTo(400);
+        verify(persistenceService, never()).saveSnapshot(any());
+    }
+
+    @Test
+    @DisplayName("FR-18 新建策略账户：类型归一为大写")
+    void start_acceptsRegisteredStrategy() {
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+        when(realtimeFeedSource.supportsStrategy("MACD")).thenReturn(true);
+
+        PaperTradingSnapshot snapshot = service.start(com.crypto.api.dto.PaperTradingStartRequest.builder()
+                .symbol("BTC-USDT").strategyType("macd").initialCash(new BigDecimal("1000")).build());
+
+        assertThat(snapshot.getStrategyType()).isEqualTo("MACD");
     }
 
     private BacktestParams params() {
