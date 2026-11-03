@@ -403,24 +403,9 @@ public class AnalysisAdvancedController {
         long neutralCount = items.stream()
                 .filter(item -> "NEUTRAL".equalsIgnoreCase(String.valueOf(item.get("outcome"))))
                 .count();
-        double avgReturnBps = items.stream()
-                .map(item -> toDouble(item.get("return_bps")))
-                .filter(value -> value > -999999)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
-        double avgAlignedReturnBps = items.stream()
-                .map(item -> toDouble(item.get("aligned_return_bps")))
-                .filter(value -> value > -999999)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
-        double avgMaxAdverseExcursionBps = items.stream()
-                .map(item -> toDouble(item.get("max_adverse_excursion_bps")))
-                .filter(value -> value > -999999)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
+        Double avgReturnBps = averageOf(items, "return_bps");
+        Double avgAlignedReturnBps = averageOf(items, "aligned_return_bps");
+        Double avgMaxAdverseExcursionBps = averageOf(items, "max_adverse_excursion_bps");
         int sampleCount = items.size();
         long observedOutcomeCount = items.stream()
                 .filter(this::hasObservedOutcome)
@@ -436,17 +421,20 @@ public class AnalysisAdvancedController {
         data.put("recommendation", recommendation);
         data.put("gate", gate);
         data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
-        data.put("horizonMinutes", horizonMinutes == null ? 0 : horizonMinutes);
+        data.put("horizonMinutes", horizonMinutes);
         data.put("hitCount", hitCount);
         data.put("missCount", missCount);
         data.put("neutralCount", neutralCount);
-        data.put("hitRate", items.isEmpty() ? 0.0 : (double) hitCount / items.size() * 100);
+        // 没有样本时命中率与覆盖率未知（null），不能以 0 代替（FR-05）。
+        data.put("hitRate", items.isEmpty() ? null : (double) hitCount / items.size() * 100);
         data.put("avgReturnBps", avgReturnBps);
         data.put("avgAlignedReturnBps", avgAlignedReturnBps);
         data.put("avgMaxAdverseExcursionBps", avgMaxAdverseExcursionBps);
         data.put("sampleCount", sampleCount);
         data.put("observedOutcomeCount", observedOutcomeCount);
-        data.put("outcomeCoverage", sampleCount == 0 ? 0.0 : (double) observedOutcomeCount / sampleCount * 100);
+        data.put("outcomeCoverage", sampleCount == 0 ? null : (double) observedOutcomeCount / sampleCount * 100);
+        // ads_signal_outcome_eval_1m 只保存按真实成交价评估的结果（entry/exit_price），不含合成样本，
+        // 合成暴露按数据源定义恒为 0，是事实值而非缺测兜底。
         data.put("syntheticExposure", 0.0d);
         data.put("metricScope", "OBSERVED_OUTCOME");
         data.put("provenance", "CLICKHOUSE_ADS_SIGNAL_OUTCOME_EVAL_1M");
@@ -940,6 +928,16 @@ public class AnalysisAdvancedController {
 
     private String stringValue(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    /** 指定字段在样本中的平均值；没有任何可解析的值时返回 null（未知），不以 0 代替。 */
+    private Double averageOf(List<Map<String, Object>> items, String field) {
+        java.util.OptionalDouble average = items.stream()
+                .map(item -> toDouble(item.get(field)))
+                .filter(value -> value > -999999)
+                .mapToDouble(Double::doubleValue)
+                .average();
+        return average.isPresent() ? average.getAsDouble() : null;
     }
 
     private boolean hasObservedOutcome(Map<String, Object> item) {

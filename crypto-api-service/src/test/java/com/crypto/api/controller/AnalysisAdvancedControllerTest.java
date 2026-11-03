@@ -22,6 +22,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
@@ -161,6 +162,38 @@ class AnalysisAdvancedControllerTest {
         assertInstanceOf(DqIncidentMonitorService.DqIncidentSnapshot.class, data.get("incident"));
         assertInstanceOf(DqIncidentMonitorService.DqRemediationPlan.class, data.get("remediation"));
         assertInstanceOf(List.class, data.get("remediationHistory"));
+    }
+
+    @Test
+    void modelOutcomesWithoutSamplesReportUnknownInsteadOfZero() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                analysisService, mock(BacktestRunStore.class), mock(BacktestRunPersistenceService.class),
+                mock(ClickHouseRepository.class), mock(DqIncidentMonitorService.class),
+                mock(ModelOutcomeRecommendationService.class), modelGateMonitorService);
+        when(analysisService.getModelSignalOutcomes("BTC-USDT", "nope", null, 120)).thenReturn(List.of());
+        when(modelGateMonitorService.getCurrentOrEvaluateGate(org.mockito.ArgumentMatchers.eq("BTC-USDT"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(
+                new ModelGateMonitorService.ModelGateSnapshot(
+                        "BTC-USDT", 24, "stat-v1", "dl-v1", "NO_DATA", "", "stat-v1",
+                        "NO_DATA", "HOLD_BASELINE", false, 0L, null, null,
+                        List.of("no-scorecard-data"), Map.of(), 1_713_600_000_000L));
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of());
+
+        Map<String, Object> data = controller.modelOutcomes("BTC-USDT", "nope", null, 120).getData();
+
+        assertEquals(0, data.get("sampleCount"));
+        // FR-05：没有样本时命中率、平均收益、覆盖率都未知，不能写成 0
+        assertNull(data.get("hitRate"));
+        assertNull(data.get("avgReturnBps"));
+        assertNull(data.get("avgAlignedReturnBps"));
+        assertNull(data.get("avgMaxAdverseExcursionBps"));
+        assertNull(data.get("outcomeCoverage"));
+        assertNull(data.get("horizonMinutes"));
+        ModelGateMonitorService.ModelGateSnapshot gate = (ModelGateMonitorService.ModelGateSnapshot) data.get("gate");
+        assertNull(gate.hitRate());
+        assertNull(gate.avgAlignedReturnBps());
     }
 
     @Test

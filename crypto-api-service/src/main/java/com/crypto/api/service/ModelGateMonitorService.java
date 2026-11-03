@@ -310,8 +310,9 @@ public class ModelGateMonitorService {
         }
 
         long sampleCount = toLong(best.get("sample_count"));
-        double hitRate = toDouble(best.get("hit_rate"));
-        double avgAlignedReturnBps = toDouble(best.get("avg_aligned_return_bps"));
+        // 无样本时命中率与平均收益未知，不以 0 代替（FR-05）。
+        Double hitRate = sampleCount > 0 ? toDouble(best.get("hit_rate")) : null;
+        Double avgAlignedReturnBps = sampleCount > 0 ? toDouble(best.get("avg_aligned_return_bps")) : null;
         long updatedAt = System.currentTimeMillis();
 
         return new ModelGateSnapshot(
@@ -600,8 +601,8 @@ public class ModelGateMonitorService {
             String gateAction,
             boolean switchAllowed,
             long sampleCount,
-            double hitRate,
-            double avgAlignedReturnBps,
+            Double hitRate,
+            Double avgAlignedReturnBps,
             List<String> reasons,
             Map<String, Object> best,
             long updatedAt) {
@@ -619,8 +620,8 @@ public class ModelGateMonitorService {
                     "HOLD_BASELINE",
                     false,
                     0L,
-                    0.0d,
-                    0.0d,
+                    null,
+                    null,
                     List.of("no-scorecard-data"),
                     Map.of(),
                     System.currentTimeMillis());
