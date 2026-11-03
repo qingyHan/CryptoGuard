@@ -15,6 +15,35 @@ class PaperTradingEngineTest {
     private static final BigDecimal INITIAL_CASH = new BigDecimal("10000");
 
     @Test
+    @DisplayName("FR-19：刚开户、没有任何 bar 时收益为 0，期末资金等于实际初始资金（不回落到 10000）")
+    void freshAccountReportsZeroReturnOnItsOwnInitialCash() {
+        BacktestParams params = noFeeNoSlippage();
+        params.setInitialCash(new BigDecimal("50000"));
+        PaperTradingEngine engine = PaperTradingEngine.start("paper-fr19", "BTC-USDT", "MANUAL", params);
+
+        PaperTradingSnapshot snapshot = engine.snapshot();
+
+        assertThat(snapshot.getResult().getTotalReturn()).isEqualTo(0.0);
+        assertThat(snapshot.getResult().getFinalCapital()).isEqualTo(50_000.0);
+    }
+
+    @Test
+    @DisplayName("FR-20：持仓期间收益与期末资金按权益（现金 + 持仓按最新收盘估值）计算")
+    void openPositionIsMarkedToMarket() {
+        BacktestParams params = noFeeNoSlippage();
+        params.setInitialCash(new BigDecimal("50000"));
+        params.setPositionSize(new BigDecimal("0.5"));
+        PaperTradingEngine engine = PaperTradingEngine.start("paper-fr20", "BTC-USDT", "MANUAL", params);
+
+        engine.onBar(bar(1_000L, "100", "100", "BUY"));
+        PaperTradingSnapshot snapshot = engine.onBar(bar(2_000L, "100", "110", "HOLD"));
+
+        // 100 开盘买入 250 单位（25000），收盘 110：权益 = 25000 现金 + 27500 持仓 = 52500
+        assertThat(snapshot.getResult().getFinalCapital()).isEqualTo(52_500.0);
+        assertThat(snapshot.getResult().getTotalReturn()).isEqualTo(5.0);
+    }
+
+    @Test
     @DisplayName("实时 BUY 信号只登记，下一根 bar 开盘价成交")
     void onBar_shouldReuseNextBarOpenExecution() {
         PaperTradingEngine engine = PaperTradingEngine.start(

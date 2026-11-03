@@ -102,7 +102,7 @@ class PaperTradingEngineParityTest {
     /** 直喂路径补齐与封装层 snapshot() 相同的指标计算步骤，保证比较口径一致 */
     private BacktestResult finalizedResult(BacktestTradingEngine engine) {
         BacktestResult result = engine.getResult();
-        BacktestMetricsCalculator.apply(result, engine.getCash(),
+        BacktestMetricsCalculator.apply(result, engine.getInitialCash(), engine.getMarkedEquity(),
                 engine.getTotalFees(), engine.getTotalSlippage());
         return result;
     }

@@ -144,6 +144,19 @@ public class BacktestTradingEngine {
         return result;
     }
 
+    public BigDecimal getInitialCash() {
+        return initialCash;
+    }
+
+    /**
+     * 期末权益：资金曲线末点（现金 + 持仓按该 bar 收盘价估值）；尚无 bar 时即当前现金。
+     * 模拟盘持仓期间据此计算收益，回测强制平仓后与现金相等。
+     */
+    public BigDecimal getMarkedEquity() {
+        List<EquityPoint> curve = result.getEquityCurve();
+        return curve.isEmpty() ? cash : curve.get(curve.size() - 1).getEquity();
+    }
+
     public BigDecimal getCash() {
         return cash;
     }

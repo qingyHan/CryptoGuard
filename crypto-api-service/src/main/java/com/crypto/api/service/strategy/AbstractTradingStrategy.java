@@ -179,7 +179,7 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
     // ── Metrics ──────────────────────────────────────────────────────────────
 
     protected void applyMetrics(BacktestTradingEngine engine) {
-        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getInitialCash(), engine.getMarkedEquity(),
                 engine.getTotalFees(), engine.getTotalSlippage());
 
         // 修复：SLF4J 仅支持 {} 占位符，{:.2f}/{:.4f} 会导致参数错位；改用 {} + 预格式化

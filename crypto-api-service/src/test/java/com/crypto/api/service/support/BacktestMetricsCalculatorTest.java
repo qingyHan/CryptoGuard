@@ -19,6 +19,7 @@ class BacktestMetricsCalculatorTest {
 
         BacktestMetricsCalculator.apply(
                 result,
+                new BigDecimal("10000"),
                 new BigDecimal("10120"),
                 BigDecimal.ZERO,
                 BigDecimal.ZERO);
@@ -34,11 +35,34 @@ class BacktestMetricsCalculatorTest {
 
         BacktestMetricsCalculator.apply(
                 result,
+                new BigDecimal("10000"),
                 new BigDecimal("10200"),
                 BigDecimal.ZERO,
                 BigDecimal.ZERO);
 
         assertThat(result.getProfitFactor()).isEqualTo(3.0);
+    }
+
+    @Test
+    void returnUsesTheGivenInitialCashEvenWhenTheEquityCurveIsEmpty() {
+        BacktestResult result = BacktestResult.builder().trades(List.of()).equityCurve(new java.util.ArrayList<>()).build();
+
+        BacktestMetricsCalculator.apply(
+                result, new BigDecimal("50000"), new BigDecimal("50000"), BigDecimal.ZERO, BigDecimal.ZERO);
+
+        assertThat(result.getTotalReturn()).isEqualTo(0.0);
+        assertThat(result.getFinalCapital()).isEqualTo(50_000.0);
+    }
+
+    @Test
+    void returnIsMeasuredOnFinalEquityNotCash() {
+        BacktestResult result = resultWithTrades(List.of());
+
+        BacktestMetricsCalculator.apply(
+                result, new BigDecimal("10000"), new BigDecimal("10500"), BigDecimal.ZERO, BigDecimal.ZERO);
+
+        assertThat(result.getTotalReturn()).isEqualTo(5.0);
+        assertThat(result.getFinalCapital()).isEqualTo(10_500.0);
     }
 
     private BacktestResult resultWithTrades(List<Trade> trades) {

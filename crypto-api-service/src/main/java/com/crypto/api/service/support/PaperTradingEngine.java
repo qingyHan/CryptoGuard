@@ -74,7 +74,7 @@ public class PaperTradingEngine {
 
     public PaperTradingSnapshot snapshot() {
         BacktestResult result = tradingEngine.getResult();
-        BacktestMetricsCalculator.apply(result, tradingEngine.getCash(),
+        BacktestMetricsCalculator.apply(result, tradingEngine.getInitialCash(), tradingEngine.getMarkedEquity(),
                 tradingEngine.getTotalFees(), tradingEngine.getTotalSlippage());
         return PaperTradingSnapshot.builder()
                 .accountId(accountId)

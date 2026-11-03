@@ -34,21 +34,22 @@ public final class BacktestMetricsCalculator {
     private BacktestMetricsCalculator() {
     }
 
-    public static void apply(BacktestResult result, BigDecimal finalCash,
+    /**
+     * @param initialCash 账户/回测的初始资金（由调用方显式给出，不从资金曲线推断）
+     * @param finalEquity 期末权益 = 现金 + 持仓按最新价估值；回测平仓后等于现金
+     */
+    public static void apply(BacktestResult result, BigDecimal initialCash, BigDecimal finalEquity,
             BigDecimal totalFees, BigDecimal totalSlippage) {
-        BigDecimal initialCash = result.getEquityCurve().isEmpty()
-                ? BigDecimal.ZERO
-                : result.getEquityCurve().get(0).getEquity();
-        if (initialCash.compareTo(BigDecimal.ZERO) <= 0) {
-            initialCash = BigDecimal.valueOf(10000);
+        if (initialCash == null || initialCash.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("initialCash must be positive");
         }
         final BigDecimal initialCashFinal = initialCash;
 
-        BigDecimal totalReturn = finalCash.subtract(initialCash)
+        BigDecimal totalReturn = finalEquity.subtract(initialCash)
                 .divide(initialCash, 8, RoundingMode.HALF_UP)
                 .multiply(BigDecimal.valueOf(100));
         result.setTotalReturn(totalReturn.doubleValue());
-        result.setFinalCapital(finalCash.doubleValue());
+        result.setFinalCapital(finalEquity.doubleValue());
 
         long sellCount = result.getTrades().stream().filter(t -> "SELL".equalsIgnoreCase(t.getType())).count();
         result.setTotalTrades((int) sellCount);

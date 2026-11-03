@@ -72,7 +72,7 @@ public class BacktestService {
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
-        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getInitialCash(), engine.getMarkedEquity(),
                 engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -132,7 +132,7 @@ public class BacktestService {
         }
 
         engine.closePosition(series.get(series.size() - 1).getClose());
-        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getInitialCash(), engine.getMarkedEquity(),
                 engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -171,7 +171,7 @@ public class BacktestService {
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
-        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getInitialCash(), engine.getMarkedEquity(),
                 engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -243,7 +243,7 @@ public class BacktestService {
         }
 
         engine.closePosition(series.get(series.size() - 1).getClose());
-        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getInitialCash(), engine.getMarkedEquity(),
                 engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -294,7 +294,7 @@ public class BacktestService {
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
-        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getInitialCash(), engine.getMarkedEquity(),
                 engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -348,7 +348,7 @@ public class BacktestService {
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
-        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getInitialCash(), engine.getMarkedEquity(),
                 engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
