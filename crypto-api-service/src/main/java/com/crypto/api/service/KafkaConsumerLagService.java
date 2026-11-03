@@ -8,6 +8,7 @@ import org.apache.kafka.clients.admin.ListOffsetsResult;
 import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.stereotype.Service;
 
@@ -53,6 +54,7 @@ public class KafkaConsumerLagService {
     private final AtomicReference<LagSnapshot> cache = new AtomicReference<>();
     private final Admin admin;
 
+    @Autowired
     public KafkaConsumerLagService(KafkaProperties kafkaProperties) {
         Admin created = Admin.create(kafkaProperties.buildAdminProperties(null));
         this.admin = created;

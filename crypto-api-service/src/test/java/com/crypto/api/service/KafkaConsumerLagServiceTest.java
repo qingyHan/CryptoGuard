@@ -37,6 +37,18 @@ class KafkaConsumerLagServiceTest {
     }
 
     @Test
+    void springCanConstructTheServiceFromKafkaProperties() {
+        // 两个构造器时 Spring 需要明确的注入构造器；单测直接 new 发现不了（真实栈启动失败过）
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withBean(org.springframework.boot.autoconfigure.kafka.KafkaProperties.class)
+                .withBean(KafkaConsumerLagService.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(KafkaConsumerLagService.class);
+                });
+    }
+
+    @Test
     void lagIsLatestMinusCommittedPerGroup() {
         KafkaConsumerLagService service = new KafkaConsumerLagService(reader(new AtomicInteger()), () -> 1_000L);
 
