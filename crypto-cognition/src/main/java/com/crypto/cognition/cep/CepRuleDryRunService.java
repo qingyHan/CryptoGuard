@@ -115,7 +115,7 @@ public class CepRuleDryRunService {
             String table = INTERVAL_TABLES.get(interval);
             String sql = "SELECT std_symbol AS symbol, open_time, open, high, low, close, volume " +
                     "FROM " + table + " " +
-                    "WHERE std_symbol = ? AND open_time >= ? AND open_time <= ? " +
+                    "WHERE std_symbol = ? AND open_time >= toDateTime(?, 'UTC') AND open_time <= toDateTime(?, 'UTC') " +
                     "ORDER BY open_time ASC";
 
             log.info("从 ClickHouse 加载 30 天历史 K 线, SQL: {}, symbol={}, start={}, end={}",
@@ -124,14 +124,15 @@ public class CepRuleDryRunService {
             List<SimKline> klines = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
                 SimKline k = new SimKline();
                 k.setSymbol(rs.getString("symbol"));
-                k.setOpenTime(com.crypto.common.utils.DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("open_time")));
+                // ClickHouse DateTime 存的是 UTC 墙钟；按 LocalDateTime 读取，避免 JVM 默认时区参与换算。
+                k.setOpenTime(rs.getObject("open_time", LocalDateTime.class));
                 k.setOpen(rs.getBigDecimal("open"));
                 k.setHigh(rs.getBigDecimal("high"));
                 k.setLow(rs.getBigDecimal("low"));
                 k.setClose(rs.getBigDecimal("close"));
                 k.setVolume(rs.getBigDecimal("volume"));
                 return k;
-            }, symbol, DateTimeUtil.toUtcTimestamp(startTime), DateTimeUtil.toUtcTimestamp(endTime));
+            }, symbol, DateTimeUtil.format(startTime), DateTimeUtil.format(endTime));
 
             log.info("ClickHouse 历史数据加载完毕，共 {} 条 K 线。", klines.size());
 
