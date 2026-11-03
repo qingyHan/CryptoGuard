@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.MediaType;
@@ -39,6 +40,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -155,6 +157,51 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").value(false))
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.stale").value(true))
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.lastSeenAgeMs").value(-1));
+    }
+
+    @Test
+    @WithMockUser
+    @SuppressWarnings("unchecked")
+    void dqWithoutMeasurementsReportsUnknownInsteadOfAPerfectScore() throws Exception {
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(stringRedisTemplate.opsForHash()).thenReturn(hash);
+        when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of());
+
+        // FR-48：采集端两分钟无评分时，均值、缺失率、异常率、覆盖率都未知
+        mockMvc.perform(get("/api/monitor/dq"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.measured").value(false))
+                .andExpect(jsonPath("$.data.avgScore").doesNotExist())
+                .andExpect(jsonPath("$.data.missingRate").doesNotExist())
+                .andExpect(jsonPath("$.data.outlierRate").doesNotExist())
+                .andExpect(jsonPath("$.data.coverage").doesNotExist());
+    }
+
+    @Test
+    @WithMockUser
+    @SuppressWarnings("unchecked")
+    void dqWithMeasurementsReportsThem() throws Exception {
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(stringRedisTemplate.opsForHash()).thenReturn(hash);
+        when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of("a", "0.8", "b", "0.6"));
+        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.DQ_MISSING_RATE)).thenReturn("0.1");
+        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.DQ_OUTLIER_RATE)).thenReturn("0");
+
+        mockMvc.perform(get("/api/monitor/dq"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.measured").value(true))
+                .andExpect(jsonPath("$.data.avgScore").value(0.7))
+                .andExpect(jsonPath("$.data.outlierRate").value(0.0))
+                .andExpect(jsonPath("$.data.coverage").value(0.9));
+    }
+
+    @Test
+    @WithMockUser
+    void latencyWithoutMeasurementReportsUnknownInsteadOfZero() throws Exception {
+        // FR-49：源→融合 p95 的 Redis 键不存在时为未知，不是 0 ms
+        mockMvc.perform(get("/api/monitor/latency"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sourceToFusedP95Ms").doesNotExist());
     }
 
     @Test

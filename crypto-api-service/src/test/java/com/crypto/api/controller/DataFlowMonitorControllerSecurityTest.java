@@ -50,6 +50,9 @@ class DataFlowMonitorControllerSecurityTest {
     private FlinkMonitorService flinkMonitorService;
 
     @MockitoBean
+    private com.crypto.api.service.KafkaConsumerLagService kafkaConsumerLagService;
+
+    @MockitoBean
     private KafkaTopicMonitorService kafkaTopicMonitorService;
 
     @MockitoBean

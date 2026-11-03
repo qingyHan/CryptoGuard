@@ -187,6 +187,23 @@ class MonitoringUtilsTest {
         assertEquals("1.00 GB", MonitoringUtils.formatBytes(1024L * 1024 * 1024));
     }
 
+    // ========== toNullableLong / toNullableDouble ==========
+
+    @Test
+    @DisplayName("toNullable*: 未写入或无法解析的监控读数是未知（null），不是 0")
+    void nullableReadsKeepUnknownDistinctFromZero() {
+        assertNull(MonitoringUtils.toNullableLong(null));
+        assertNull(MonitoringUtils.toNullableLong(" "));
+        assertNull(MonitoringUtils.toNullableLong("abc"));
+        assertEquals(0L, MonitoringUtils.toNullableLong("0"));
+        assertEquals(42L, MonitoringUtils.toNullableLong(42));
+        assertNull(MonitoringUtils.toNullableDouble(null));
+        assertNull(MonitoringUtils.toNullableDouble("NaN"));
+        assertNull(MonitoringUtils.toNullableDouble("x"));
+        assertEquals(0.0, MonitoringUtils.toNullableDouble("0"));
+        assertEquals(0.25, MonitoringUtils.toNullableDouble("0.25"));
+    }
+
     // ========== formatDuration ==========
 
     @Test

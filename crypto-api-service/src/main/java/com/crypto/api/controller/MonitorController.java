@@ -68,7 +68,9 @@ public class MonitorController {
     @GetMapping("/latency")
     public ApiResponse<Map<String, Object>> latency() {
         Map<String, Object> data = new HashMap<>();
-        data.put("sourceToFusedP95Ms", MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:latency:source_to_fused:p95")));
+        // 键不存在（采集端两分钟内无融合样本）时为未知，不能报成 0 ms（FR-49）。
+        data.put("sourceToFusedP95Ms",
+                MonitoringUtils.toNullableLong(redisTemplate.opsForValue().get("monitor:latency:source_to_fused:p95")));
         data.put("sourceToAlertP95Ms",
                 alertLatencyMetricsService == null ? null : alertLatencyMetricsService.p95Millis());
         data.put("sourceToAlertSampleCount",
@@ -90,15 +92,12 @@ public class MonitorController {
     @GetMapping("/dq")
     public ApiResponse<Map<String, Object>> dq() {
         Map<String, Object> data = new HashMap<>();
-        double avgScore = averageDqScore();
-        double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_MISSING_RATE));
-        double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
-        double coverage = 1.0 - missingRate;
-        if (coverage < 0) {
-            coverage = 0.0;
-        } else if (coverage > 1.0) {
-            coverage = 1.0;
-        }
+        // 采集端两分钟无评分时均值未知；缺失率/异常率键不存在时同样未知。均不以 0 代替（FR-48）。
+        Double avgScore = averageDqScore();
+        Double missingRate = MonitoringUtils.toNullableDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_MISSING_RATE));
+        Double outlierRate = MonitoringUtils.toNullableDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
+        Double coverage = missingRate == null ? null : Math.max(0.0, Math.min(1.0, 1.0 - missingRate));
+        data.put("measured", avgScore != null);
         data.put("avgScore", avgScore);
         data.put("missingRate", missingRate);
         data.put("outlierRate", outlierRate);
@@ -107,16 +106,17 @@ public class MonitorController {
         return ApiResponse.success(data);
     }
 
-    private double averageDqScore() {
+    private Double averageDqScore() {
         Map<Object, Object> scores = redisTemplate.opsForHash().entries(RedisKeys.DQ_AVG_SCORE);
         if (scores == null || scores.isEmpty()) {
-            return 0.0;
+            return null;
         }
-        return scores.values().stream()
-                .map(String::valueOf)
-                .mapToDouble(MonitoringUtils::toDouble)
-                .average()
-                .orElse(0.0);
+        java.util.OptionalDouble average = scores.values().stream()
+                .map(MonitoringUtils::toNullableDouble)
+                .filter(java.util.Objects::nonNull)
+                .mapToDouble(Double::doubleValue)
+                .average();
+        return average.isPresent() ? average.getAsDouble() : null;
     }
 
     @GetMapping("/dq/trend")
