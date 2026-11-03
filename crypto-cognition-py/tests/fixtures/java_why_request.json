@@ -1,0 +1,27 @@
+{
+  "trigger": {
+    "eventId": "alert-1792479428032-ecad7f01",
+    "eventType": "VOLUME_ANOMALY",
+    "severity": "MEDIUM",
+    "symbol": "BNB-USDT",
+    "triggerTime": "2026-11-02T08:11:12.931Z",
+    "message": "[BNB 交易量异常检测] BNB-USDT最近1分钟成交量为基准均值的3.07倍 (阈值: 3.00倍)",
+    "payloadJson": "{}",
+    "provenance": "DERIVED"
+  },
+  "rankedNodes": [
+    {
+      "graphId": "graph-alert-1792479428032-ecad7f01",
+      "nodeId": "trigger-alert-1792479428032-ecad7f01",
+      "nodeType": "MARKET_EVENT",
+      "payload": "{}",
+      "relevanceScore": 1.0,
+      "provenance": "DERIVED",
+      "createdAt": "2026-11-02T08:11:13Z"
+    }
+  ],
+  "collectionStatus": {
+    "KLINE_SNAPSHOT": "RETURNED"
+  },
+  "correlationId": "why-alert-1792479428032-ecad7f01"
+}

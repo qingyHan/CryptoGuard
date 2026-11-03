@@ -1,7 +1,11 @@
 package com.crypto.api.cognition.outbound;
 
+import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.JsonSerializer;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializerProvider;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -25,6 +29,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.Map;
 import java.util.TreeMap;
@@ -85,7 +92,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
             @Value("${cognition.py.outbound-token:}") String internalToken,
             @Value("${cognition.py.principal-signing-secret:}") String principalSigningSecret,
             MeterRegistry meterRegistry) {
-        this.objectMapper = objectMapper;
+        this.objectMapper = sidecarWireMapper(objectMapper);
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.enabled = enabled;
         this.timeout = Duration.ofMillis(Math.max(1000, timeoutMs));
@@ -113,6 +120,30 @@ public class CognitionPyClient implements CognitionSidecarGateway {
             String internalToken, String principalSigningSecret, MeterRegistry meterRegistry) {
         this(objectMapper, baseUrl, enabled, timeoutMs, 180_000L, internalToken,
                 principalSigningSecret, meterRegistry);
+    }
+
+    /**
+     * 侧车线上格式：Java 端的 {@code LocalDateTime} 一律表示 UTC 时刻，发出时必须带 {@code Z}。
+     *
+     * <p>侧车的 Pydantic 契约拒绝不带时区的时间（{@code contracts.py normalize_utc}），Spring 默认的
+     * {@code LocalDateTime} 序列化不带偏移量，曾导致 Why 主路径恒为 422 并降级为模板（N-02）。
+     * 只在本客户端的副本上注册，避免改变 REST 响应的全局格式。</p>
+     */
+    private static ObjectMapper sidecarWireMapper(ObjectMapper base) {
+        SimpleModule utc = new SimpleModule("cognition-sidecar-utc");
+        utc.addSerializer(LocalDateTime.class, new JsonSerializer<>() {
+            @Override
+            public void serialize(LocalDateTime value, JsonGenerator gen, SerializerProvider serializers)
+                    throws IOException {
+                gen.writeString(value.atOffset(ZoneOffset.UTC).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+            }
+        });
+        return base.copy().registerModule(utc);
+    }
+
+    /** 发往侧车的请求体所用的 ObjectMapper（包内可见，供线上格式契约测试使用）。 */
+    ObjectMapper wireObjectMapper() {
+        return objectMapper;
     }
 
     public boolean isEnabled() {
