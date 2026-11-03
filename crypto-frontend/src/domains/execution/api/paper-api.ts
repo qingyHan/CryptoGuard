@@ -40,7 +40,10 @@ export function fetchPaperAccount(http: HttpClient, accountId: string, signal: A
   return http.send(paperEndpoints.account, { signal, params: { accountId }, parse: paperSnapshotFrom })
 }
 
-/** Moves the account to the newest live bar of `interval`; the backend decides the signal (always HOLD). */
+/**
+ * Moves the account to the newest live bar of `interval`; the backend decides the signal: the account's strategy on
+ * the recent bars, or HOLD for a manual account.
+ */
 export function feedRealtimeBar(
   http: HttpClient,
   accountId: string,

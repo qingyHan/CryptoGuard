@@ -1,7 +1,8 @@
 /**
  * Paper trading: an account the trading engine moves bar by bar on live prices (or bars written by
- * hand to debug), never sending an order. The backend's limits are said, not hidden: its engine
- * computes no strategy signal (live bars always HOLD, so the strategy is a label); and a bar no newer
+ * hand to debug), never sending an order. On a live bar the backend computes the account's strategy
+ * signal on the recent bars, with the same implementation as a backtest; a manual account holds unless a
+ * bar is written by hand. The backend's limits are said, not hidden: a bar no newer
  * than the last one is ignored without a word — the answer then carries the same `lastBarTimestamp` and
  * no feed fields. The backend lists the reader's accounts; a stopped account is read-only (a feed is
  * refused with 409) and a deleted one is gone from every read.
@@ -179,11 +180,13 @@ export function holdingOf(result: RunResult, initialCash: number | undefined): H
   return { value: last.position, cash: last.cash, equity: last.equity, cost }
 }
 
-/** The strategies an account can be labelled with; the engine runs none of them. */
+/** The strategies an account can run: the backend computes their signals; a manual account trades only bars written by hand. */
 export const PAPER_STRATEGIES = [
   { id: 'MANUAL', label: '手动信号' },
-  { id: 'MACD', label: 'MACD（仅标签）' },
-  { id: 'RSI', label: 'RSI（仅标签）' },
+  { id: 'MACD', label: 'MACD' },
+  { id: 'RSI', label: 'RSI' },
+  { id: 'BOLLINGER', label: '布林带' },
+  { id: 'KDJ', label: 'KDJ' },
 ] as const
 
 export const PAPER_INTERVALS = ['1m', '5m', '15m'] as const

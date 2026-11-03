@@ -75,6 +75,12 @@ function freshnessText(ms: number | undefined): string {
   return `${String(Math.round(ms / 60_000))} 分钟`
 }
 
+/** Signal sources the backend sets for a strategy account; others are shown as they come. */
+const SOURCE_TEXT: Readonly<Record<string, string>> = {
+  STRATEGY: '策略（按最近 K 线计算）',
+  STRATEGY_UNAVAILABLE: '策略信号不可用：K 线不足或没有 K 线，本 Bar 观望',
+}
+
 const MODE_TEXT: Readonly<Record<string, string>> = {
   REALTIME: '实时模式（后端约每 60 秒推进）',
   MANUAL_DEBUG: '调试模式（只认手动写入）',
@@ -236,7 +242,8 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
         }
       />
       <Notice tone="neutral" icon={<InfoIcon size={16} />} title="只读模拟">
-        不会发送真实交易指令。模拟盘引擎不计算策略信号：自动与实时喂数的信号恒为观望，账户不会自动交易；只有调试模式手动写入的买卖会成交。
+        不会发送真实交易指令。策略账户的信号由后端按账户策略在最近 K
+        线上计算（与回测同一实现）；手动信号账户在实时喂数时观望，只有调试模式手动写入的买卖会成交。
       </Notice>
 
       <section aria-label="账户" className="flex flex-wrap items-end gap-3">
@@ -368,7 +375,13 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                     },
                     { key: '数据新鲜度', value: `${freshnessText(snapshot.freshnessMs)}（喂入时）` },
                     { key: '信号', value: snapshot.signal ?? '—' },
-                    { key: '信号来源', value: snapshot.signalSource ?? '—' },
+                    {
+                      key: '信号来源',
+                      value:
+                        snapshot.signalSource === undefined
+                          ? '—'
+                          : (SOURCE_TEXT[snapshot.signalSource] ?? snapshot.signalSource),
+                    },
                     { key: '行情来源', value: snapshot.dataSource ?? '—' },
                   ]}
                 />

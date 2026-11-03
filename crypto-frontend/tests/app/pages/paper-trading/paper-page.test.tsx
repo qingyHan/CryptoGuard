@@ -143,7 +143,11 @@ describe('paper trading page · opening', () => {
     const calls = servePaper()
     await renderPaper()
     expect(screen.getByText(/还没有打开账户/)).toBeInTheDocument()
-    expect(screen.getByText(/不会发送真实交易指令。模拟盘引擎不计算策略信号/)).toBeInTheDocument()
+    // FR-18: the backend computes a strategy account's signal, so the page no longer says it does not.
+    expect(
+      screen.getByText(/不会发送真实交易指令。策略账户的信号由后端按账户策略在最近 K 线上计算/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/不计算策略信号/)).not.toBeInTheDocument()
     expect(screen.queryByText(/正在读取账户/)).not.toBeInTheDocument()
     expect(calls.requests).toEqual([])
   })
@@ -265,6 +269,32 @@ describe('paper trading page · opening', () => {
     expect(within(panel).getByRole('button', { name: '删除账户…' })).toBeEnabled()
     expect(screen.queryByText(/后端约每 60 秒自动推进一次/)).not.toBeInTheDocument()
     expect(calls.requests).toEqual([`GET /api/paper-trading/accounts/${ACCOUNT}`])
+  })
+})
+
+describe('paper trading page · strategy signals', () => {
+  it('says a strategy account’s signal is the strategy’s own, on the recent bars (FR-18)', async () => {
+    servePaper({ accounts: { [ACCOUNT]: as('paper/fed.strategy', ACCOUNT) } })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    const panel = await status()
+    expect(panel).toHaveTextContent('策略（按最近 K 线计算）')
+    expect(panel).toHaveTextContent('BTC-USDT · MACD')
+  })
+
+  it('says when a strategy account had too few bars for a signal and held (FR-18)', async () => {
+    servePaper({
+      accounts: {
+        [ACCOUNT]: () =>
+          answer('paper/fed.strategy', (data) => ({
+            ...data,
+            accountId: ACCOUNT,
+            signal: 'HOLD',
+            signalSource: 'STRATEGY_UNAVAILABLE',
+          })),
+      },
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    expect(await status()).toHaveTextContent('策略信号不可用：K 线不足或没有 K 线，本 Bar 观望')
   })
 })
 

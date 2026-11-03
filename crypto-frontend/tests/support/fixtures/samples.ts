@@ -238,6 +238,8 @@ const traced = (traceId: string): Readonly<Record<string, string>> => ({ 'X-Trac
 
 const FR17_CAPTURE =
   'capture: crypto-api-service PaperTradingController on the local compose stack, 2026-11-03, after FR-17 (two accounts of 20,000 USDT: one fed once, one stopped and then fed (409); the list read two a page; the stopped one deleted)'
+const FR18_CAPTURE =
+  'capture: crypto-api-service PaperTradingController on the local compose stack, 2026-11-03, after FR-18 (a MACD account of 20,000 USDT fed the newest live 1m bar while the request asked for SELL; a second account asked for BUY and got the same SELL: the signal is the strategy’s own, on the recent bars)'
 const PAPER_CAPTURE =
   'capture: crypto-api-service PaperTradingController on the local compose stack, 2026-10-23 (one account of 50,000 USDT: start, two live feeds, a manual BUY, the next bar, a stale bar); metrics re-captured 2026-11-03 after FR-19/FR-20 with the same requests: the fills and the equity are as before, the return and final capital now rest on the account’s own cash and its equity, and under a day nothing is annualized (null, omitted)'
 
@@ -2795,6 +2797,58 @@ const SAMPLES = {
       code: 200,
       message: 'Success',
       timestamp: '2026-11-03T14:27:32.262644657Z',
+      success: true,
+    },
+  },
+  'paper/fed.strategy': {
+    source: FR18_CAPTURE,
+    status: 200,
+    headers: traced('trace-paper-fed-strategy'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        accountId: 'cab07cd018ca429cbe35887fa5933009',
+        symbol: 'BTC-USDT',
+        strategyType: 'MACD',
+        status: 'RUNNING',
+        advisoryOnly: true,
+        initialCash: 20000,
+        result: {
+          strategyName: 'Paper Trading - MACD',
+          totalReturn: 0.0,
+          maxDrawdown: 0.0,
+          sharpeRatio: 0.0,
+          totalTrades: 0,
+          winningTrades: 0,
+          losingTrades: 0,
+          winRate: 0.0,
+          avgProfit: 0.0,
+          avgLoss: 0.0,
+          trades: [],
+          equityCurve: [
+            {
+              timestamp: 1793718060000,
+              equity: 20000.0,
+              cash: 20000,
+              position: 0.0,
+            },
+          ],
+          finalCapital: 20000.0,
+          sortinoRatio: 0.0,
+          totalFees: 0.0,
+          totalSlippage: 0.0,
+        },
+        updatedAt: 1793718168059,
+        feedMode: 'REALTIME',
+        interval: '1m',
+        lastBarTimestamp: 1793718060000,
+        signal: 'SELL',
+        signalSource: 'STRATEGY',
+        dataSource: 'REALTIME_KLINE',
+        dataFreshnessMs: 108054,
+      },
+      timestamp: '2026-11-03T15:02:48.116472098Z',
       success: true,
     },
   },
