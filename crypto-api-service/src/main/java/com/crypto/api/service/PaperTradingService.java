@@ -2,11 +2,15 @@ package com.crypto.api.service;
 
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.dto.PageResult;
 import com.crypto.api.dto.PaperTradingBarRequest;
 import com.crypto.api.dto.PaperTradingRealtimeFeedRequest;
 import com.crypto.api.dto.PaperTradingStartRequest;
 import com.crypto.api.dto.Trade;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
+import com.crypto.api.service.support.PaperTradingAccountSummary;
 import com.crypto.api.service.support.PaperTradingEngine;
 import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.api.service.support.PaperTradingRealtimeFeedSource;
@@ -48,13 +52,17 @@ public class PaperTradingService {
     public PaperTradingSnapshot startFromBacktestRun(String runId) {
         PaperTradingSnapshot existing = persistenceService.findAccessibleSnapshotBySourceRun(runId);
         if (existing != null) {
+            // 每个回测在每个归属下只建一个账户（唯一键）；它被删除后不能再交回，也不能再建
+            if (PaperTradingPersistenceService.STATUS_DELETED.equals(existing.getStatus())) {
+                throw new BusinessException(BizCode.RESOURCE_CONFLICT,
+                        "the paper trading account created from this backtest run was deleted");
+            }
             return existing;
         }
         BacktestRunPersistenceService.BacktestRunSource source =
                 backtestRunPersistenceService.loadAccessibleSuccessfulSource(runId);
         if (source == null) {
-            throw new com.crypto.api.exception.BusinessException(
-                    com.crypto.api.exception.BizCode.BACKTEST_RUN_NOT_FOUND,
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND,
                     "persisted backtest run not found or inaccessible");
         }
         PaperTradingSnapshot snapshot = startRealtimeAccountFromSource(source);
@@ -101,6 +109,18 @@ public class PaperTradingService {
         PaperTradingSnapshot snapshot = engine.onBar(bar);
         persistenceService.saveSnapshot(snapshot);
         return snapshot;
+    }
+
+    public PageResult<PaperTradingAccountSummary> listAccounts(long current, long size) {
+        return persistenceService.listAccessibleAccounts(current, size);
+    }
+
+    public PaperTradingSnapshot stop(String accountId) {
+        return persistenceService.changeStatus(accountId, PaperTradingPersistenceService.STATUS_STOPPED);
+    }
+
+    public void delete(String accountId) {
+        persistenceService.changeStatus(accountId, PaperTradingPersistenceService.STATUS_DELETED);
     }
 
     public PaperTradingSnapshot get(String accountId) {

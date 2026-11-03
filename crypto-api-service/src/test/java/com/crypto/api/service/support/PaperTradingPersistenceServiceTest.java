@@ -2,6 +2,15 @@ package com.crypto.api.service.support;
 
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.PaperTradingBarRequest;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.dto.PageResult;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.entity.PaperTradingPosition;
 import com.crypto.api.entity.PaperTradingTrade;
 import com.crypto.api.repository.PaperTradingPositionMapper;
@@ -16,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
@@ -26,6 +36,8 @@ import java.lang.reflect.Method;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,6 +57,11 @@ class PaperTradingPersistenceServiceTest {
 
     @BeforeEach
     void setUp() {
+        // Lambda 条件的 SQL 片段需要实体元数据；运行时由 MyBatis-Plus 自动初始化
+        if (TableInfoHelper.getTableInfo(PaperTradingPosition.class) == null) {
+            TableInfoHelper.initTableInfo(
+                    new MapperBuilderAssistant(new MybatisConfiguration(), ""), PaperTradingPosition.class);
+        }
         objectMapper = new ObjectMapper();
         service = new PaperTradingPersistenceService(positionMapper, tradeMapper, objectMapper);
         setupUserContext(7L, 42L);
@@ -307,6 +324,229 @@ class PaperTradingPersistenceServiceTest {
         assertThat(restored.getSymbol()).isEqualTo("BTC-USDT");
     }
 
+    @Test
+    @DisplayName("FR-17 账户列表只含当前租户、当前用户（及无主）且未删除的账户，按更新时间倒序分页")
+    @SuppressWarnings("unchecked")
+    void listAccessibleAccounts_scopesToCallerAndHidesDeleted() throws Exception {
+        PaperTradingEngine engine = PaperTradingEngine.start("paper-list", "BTC-USDT", "MANUAL", params());
+        PaperTradingSnapshot snapshot = engine.onBar(bar(1_000L, "100", "100", "HOLD"));
+        Page<PaperTradingPosition> page = new Page<>(2, 5, 6);
+        page.setRecords(List.of(PaperTradingPosition.builder()
+                .accountId("paper-list")
+                .symbol("BTC-USDT")
+                .strategyType("MANUAL")
+                .status("STOPPED")
+                .initialCash(new BigDecimal("10000"))
+                .tradeCount(0)
+                .feedMode("REALTIME")
+                .interval("1m")
+                .lastBarTimestamp(1_000L)
+                .resultJson(objectMapper.writeValueAsString(snapshot.getResult()))
+                .createdAt(java.time.LocalDateTime.of(2026, 11, 3, 8, 0))
+                .build()));
+        ArgumentCaptor<Page<PaperTradingPosition>> pageCaptor = ArgumentCaptor.forClass(Page.class);
+        ArgumentCaptor<Wrapper<PaperTradingPosition>> wrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        when(positionMapper.selectPage(pageCaptor.capture(), wrapperCaptor.capture())).thenReturn(page);
+
+        PageResult<PaperTradingAccountSummary> result = service.listAccessibleAccounts(2, 5);
+
+        assertThat(pageCaptor.getValue().getCurrent()).isEqualTo(2);
+        assertThat(pageCaptor.getValue().getSize()).isEqualTo(5);
+        LambdaQueryWrapper<PaperTradingPosition> wrapper =
+                (LambdaQueryWrapper<PaperTradingPosition>) wrapperCaptor.getValue();
+        String sql = wrapper.getSqlSegment();
+        assertThat(sql).contains("tenant_id =", "user_id IS NULL", "user_id =", "status <>",
+                "ORDER BY updated_at DESC");
+        assertThat(wrapper.getParamNameValuePairs().values()).contains(42L, 7L, "DELETED");
+        assertThat(result.getTotal()).isEqualTo(6);
+        assertThat(result.getCurrent()).isEqualTo(2);
+        PaperTradingAccountSummary row = result.getRecords().get(0);
+        assertThat(row.getAccountId()).isEqualTo("paper-list");
+        assertThat(row.getStatus()).isEqualTo("STOPPED");
+        assertThat(row.getFinalCapital()).isEqualTo(10000.0);
+        assertThat(row.getCreatedAt()).isEqualTo(1_793_692_800_000L);
+        assertThat(row.getUpdatedAt()).as("没有更新时间就不报，不拿当前时间顶替").isNull();
+    }
+
+    @Test
+    @DisplayName("FR-17 管理员的账户列表同样只列自己的账户（按 id 打开他人账户仍可）")
+    @SuppressWarnings("unchecked")
+    void listAccessibleAccounts_adminListsOwnAccounts() {
+        setupUserContext(9L, 42L, "ROLE_ADMIN");
+        ArgumentCaptor<Wrapper<PaperTradingPosition>> wrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        when(positionMapper.selectPage(any(), wrapperCaptor.capture())).thenReturn(new Page<>(1, 20, 0));
+
+        service.listAccessibleAccounts(1, 20);
+
+        LambdaQueryWrapper<PaperTradingPosition> wrapper =
+                (LambdaQueryWrapper<PaperTradingPosition>) wrapperCaptor.getValue();
+        assertThat(wrapper.getSqlSegment()).contains("user_id =");
+        assertThat(wrapper.getParamNameValuePairs().values()).contains(9L);
+    }
+
+    @Test
+    @DisplayName("FR-17 分页参数越界直接拒绝，不悄悄改成默认值")
+    void listAccessibleAccounts_rejectsOutOfRangePaging() {
+        assertThatThrownBy(() -> service.listAccessibleAccounts(0, 20))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.listAccessibleAccounts(1, 0))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.listAccessibleAccounts(1, 101))
+                .isInstanceOf(BusinessException.class);
+        verify(positionMapper, never()).selectPage(any(), any());
+    }
+
+    @Test
+    @DisplayName("FR-17 已删除账户对详情、成交不可见")
+    @SuppressWarnings("unchecked")
+    void accessibleLookups_hideDeletedAccounts() {
+        ArgumentCaptor<Wrapper<PaperTradingPosition>> wrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        when(positionMapper.selectOne(wrapperCaptor.capture())).thenReturn(null);
+
+        assertThatThrownBy(() -> service.loadSnapshot("paper-gone"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getBizCode())
+                .isEqualTo(BizCode.BACKTEST_RUN_NOT_FOUND.getCode());
+
+        LambdaQueryWrapper<PaperTradingPosition> wrapper =
+                (LambdaQueryWrapper<PaperTradingPosition>) wrapperCaptor.getValue();
+        assertThat(wrapper.getSqlSegment()).contains("status <>");
+        assertThat(wrapper.getParamNameValuePairs().values()).contains("DELETED");
+    }
+
+    @Test
+    @DisplayName("FR-17 已停止账户不再接受喂数（409），请求路径与调度路径一致")
+    void loadEngineForUpdate_stoppedAccountIsConflict() throws Exception {
+        when(positionMapper.selectOne(any())).thenReturn(position("paper-stopped", "STOPPED"));
+
+        assertThatThrownBy(() -> service.loadEngineForUpdate("paper-stopped"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException business = (BusinessException) ex;
+                    assertThat(business.getBizCode()).isEqualTo(BizCode.PAPER_ACCOUNT_STOPPED.getCode());
+                    assertThat(business.getHttpStatus().value()).isEqualTo(409);
+                });
+        assertThatThrownBy(() -> service.loadEngineSystemForUpdate("paper-stopped"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getBizCode())
+                .isEqualTo(BizCode.PAPER_ACCOUNT_STOPPED.getCode());
+    }
+
+    @Test
+    @DisplayName("FR-17 调度系统路径也看不到已删除账户")
+    void loadEngineSystemForUpdate_deletedAccountIsNotFound() throws Exception {
+        when(positionMapper.selectOne(any())).thenReturn(position("paper-deleted", "DELETED"));
+
+        assertThatThrownBy(() -> service.loadEngineSystemForUpdate("paper-deleted"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getBizCode())
+                .isEqualTo(BizCode.BACKTEST_RUN_NOT_FOUND.getCode());
+    }
+
+    @Test
+    @DisplayName("FR-17 停止：加锁读取后把状态改为 STOPPED；重复停止幂等")
+    @SuppressWarnings("unchecked")
+    void changeStatus_stopsUnderRowLock() throws Exception {
+        ArgumentCaptor<Wrapper<PaperTradingPosition>> wrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        when(positionMapper.selectOne(wrapperCaptor.capture())).thenReturn(position("paper-run", "RUNNING"));
+
+        PaperTradingSnapshot stopped = service.changeStatus("paper-run", PaperTradingPersistenceService.STATUS_STOPPED);
+
+        assertThat(stopped.getStatus()).isEqualTo("STOPPED");
+        LambdaQueryWrapper<PaperTradingPosition> wrapper =
+                (LambdaQueryWrapper<PaperTradingPosition>) wrapperCaptor.getValue();
+        assertThat(wrapper.getSqlSegment()).contains("FOR UPDATE", "tenant_id =");
+        ArgumentCaptor<PaperTradingPosition> updated = ArgumentCaptor.forClass(PaperTradingPosition.class);
+        verify(positionMapper).updateById(updated.capture());
+        assertThat(updated.getValue().getStatus()).isEqualTo("STOPPED");
+    }
+
+    @Test
+    @DisplayName("FR-17 删除为软删除：状态改为 DELETED，成交与来源保留")
+    void changeStatus_softDeletes() throws Exception {
+        when(positionMapper.selectOne(any())).thenReturn(position("paper-stop", "STOPPED"));
+
+        service.changeStatus("paper-stop", PaperTradingPersistenceService.STATUS_DELETED);
+
+        ArgumentCaptor<PaperTradingPosition> updated = ArgumentCaptor.forClass(PaperTradingPosition.class);
+        verify(positionMapper).updateById(updated.capture());
+        assertThat(updated.getValue().getStatus()).isEqualTo("DELETED");
+        verify(positionMapper, never()).deleteById(any(PaperTradingPosition.class));
+        verify(tradeMapper, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("FR-17 状态变更找不到账户（含已删除、他人账户）为 404")
+    void changeStatus_missingAccountIsNotFound() {
+        when(positionMapper.selectOne(any())).thenReturn(null);
+
+        assertThatThrownBy(() -> service.changeStatus("paper-none", PaperTradingPersistenceService.STATUS_STOPPED))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getBizCode())
+                .isEqualTo(BizCode.BACKTEST_RUN_NOT_FOUND.getCode());
+        verify(positionMapper, never()).updateById(any(PaperTradingPosition.class));
+    }
+
+    @Test
+    @DisplayName("FR-17 保存快照不改写既有状态（引擎快照恒为 RUNNING）")
+    void saveSnapshot_keepsPersistedStatus() {
+        PaperTradingSnapshot snapshot = PaperTradingEngine.start(
+                "paper-keep", "BTC-USDT", "MANUAL", params()).snapshot();
+        when(positionMapper.selectOne(any())).thenReturn(PaperTradingPosition.builder()
+                .id(77L)
+                .accountId("paper-keep")
+                .status("STOPPED")
+                .tradeCount(0)
+                .build());
+
+        service.saveSnapshot(snapshot);
+
+        ArgumentCaptor<PaperTradingPosition> captor = ArgumentCaptor.forClass(PaperTradingPosition.class);
+        verify(positionMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo("STOPPED");
+    }
+
+    @Test
+    @DisplayName("FR-17 自动喂数候选只取运行中的账户")
+    @SuppressWarnings("unchecked")
+    void listRealtimeFeedCandidates_onlyRunningAccounts() {
+        ArgumentCaptor<Wrapper<PaperTradingPosition>> wrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        when(positionMapper.selectList(wrapperCaptor.capture())).thenReturn(List.of());
+
+        service.listRealtimeFeedCandidates(5);
+
+        LambdaQueryWrapper<PaperTradingPosition> wrapper =
+                (LambdaQueryWrapper<PaperTradingPosition>) wrapperCaptor.getValue();
+        assertThat(wrapper.getSqlSegment()).contains("status =");
+        assertThat(wrapper.getParamNameValuePairs().values()).contains("RUNNING");
+    }
+
+    @Test
+    @DisplayName("FR-17 快照没有更新时间时不报，不拿当前时间顶替")
+    void loadSnapshot_missingUpdatedAtIsNull() throws Exception {
+        when(positionMapper.selectOne(any())).thenReturn(position("paper-no-time", "RUNNING"));
+
+        assertThat(service.loadSnapshot("paper-no-time").getUpdatedAt()).isNull();
+    }
+
+    private PaperTradingPosition position(String accountId, String status) throws Exception {
+        PaperTradingEngine engine = PaperTradingEngine.start(accountId, "BTC-USDT", "MANUAL", params());
+        return PaperTradingPosition.builder()
+                .id(5L)
+                .accountId(accountId)
+                .tenantId(42L)
+                .userId(7L)
+                .symbol("BTC-USDT")
+                .strategyType("MANUAL")
+                .status(status)
+                .initialCash(new BigDecimal("10000"))
+                .tradeCount(0)
+                .paramsJson(objectMapper.writeValueAsString(params()))
+                .engineStateJson(objectMapper.writeValueAsString(engine.snapshotState()))
+                .resultJson(objectMapper.writeValueAsString(engine.snapshot().getResult()))
+                .build();
+    }
+
     private BacktestParams params() {
         return BacktestParams.builder()
                 .symbol("BTC-USDT")
@@ -331,10 +571,14 @@ class PaperTradingPersistenceServiceTest {
     }
 
     private void setupUserContext(Long userId, Long tenantId) {
+        setupUserContext(userId, tenantId, "ROLE_USER");
+    }
+
+    private void setupUserContext(Long userId, Long tenantId, String role) {
         AuthContext authCtx = new AuthContext();
         authCtx.setTenantId(tenantId);
         authCtx.setUserId(userId);
-        authCtx.setRoles(List.of("ROLE_USER"));
+        authCtx.setRoles(List.of(role));
         UsernamePasswordAuthenticationToken auth =
                 new UsernamePasswordAuthenticationToken("user", null, List.of());
         auth.setDetails(authCtx);

@@ -23,7 +23,8 @@ public class PaperTradingSnapshot {
     private boolean advisoryOnly;
     private BigDecimal initialCash;
     private BacktestResult result;
-    private long updatedAt;
+    /** 最近一次更新（epoch 毫秒）；库里没有时为 null。 */
+    private Long updatedAt;
     private String feedMode;
     private String interval;
     private Long lastBarTimestamp;

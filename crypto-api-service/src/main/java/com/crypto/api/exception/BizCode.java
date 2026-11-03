@@ -37,6 +37,8 @@ public enum BizCode {
     BACKTEST_DATA_TOO_LARGE (40004, HttpStatus.BAD_REQUEST),
     /** 回测结果超过持久化列容量，不能以截断或丢弃结果的方式完成 */
     BACKTEST_RESULT_TOO_LARGE (40005, HttpStatus.BAD_REQUEST),
+    /** 模拟盘账户已停止，不再接受喂数 */
+    PAPER_ACCOUNT_STOPPED (40006, HttpStatus.CONFLICT),
 
     // Collector / Flink
     COLLECTOR_UNAVAILABLE (50001, HttpStatus.SERVICE_UNAVAILABLE),
