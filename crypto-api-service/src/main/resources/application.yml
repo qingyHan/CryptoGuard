@@ -195,6 +195,11 @@ crypto:
   arbitrage:
     mainline-alert-enabled: ${MAINLINE_ARBITRAGE_ALERT_ENABLED:true}
     merge-time-tolerance-seconds: ${ARBITRAGE_MERGE_TIME_TOLERANCE_SECONDS:60}
+  backtest:
+    # 同步回测的数据量预算；超过即拒绝（BACKTEST_DATA_TOO_LARGE），不做静默截断。
+    tick-max-rows: ${BACKTEST_TICK_MAX_ROWS:100000}
+    trade-max-rows: ${BACKTEST_TRADE_MAX_ROWS:300000}
+    kline-max-rows: ${BACKTEST_KLINE_MAX_ROWS:100000}
 cognition:
   py:
     # 普通 JSON/响应头建立超时与 SSE 帧间空闲超时分离；流超时必须覆盖主/备 LLM 最坏静默窗口。

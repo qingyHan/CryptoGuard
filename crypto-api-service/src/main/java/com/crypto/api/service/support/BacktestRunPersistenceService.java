@@ -1,6 +1,8 @@
 package com.crypto.api.service.support;
 
 import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.entity.BacktestRun;
 import com.crypto.api.entity.BacktestRunTag;
@@ -9,11 +11,13 @@ import com.crypto.api.repository.BacktestRunTagMapper;
 import com.crypto.api.port.outbound.BuildIdentityProvider;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.utils.DateTimeUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -30,6 +34,9 @@ import java.util.Map;
 @Slf4j
 @Service
 public class BacktestRunPersistenceService {
+
+    /** {@code backtest_runs.result_json} 为 MEDIUMTEXT，最大 16,777,215 字节 */
+    static final int RESULT_JSON_MAX_BYTES = 16_777_215;
 
     private final BacktestRunMapper backtestRunMapper;
     private final BacktestRunTagMapper backtestRunTagMapper;
@@ -68,7 +75,7 @@ public class BacktestRunPersistenceService {
         BigDecimal finalCash = BigDecimal.valueOf(result.getFinalCapital());
         String paramsSnapshot = buildParamsSnapshot(params);
         String dataSnapshot = buildDataSnapshot(params, dataMeta);
-        String resultSnapshot = schemaSupport.isResultJsonColumnAvailable() ? safeToJson(result) : null;
+        String resultSnapshot = schemaSupport.isResultJsonColumnAvailable() ? resultJson(result) : null;
         String codeVersion = buildIdentityProvider.getCodeVersion();
         String buildTime = buildIdentityProvider.getBuildTime();
         String paramsHash = computeParamsHash(paramsSnapshot, dataSnapshot, codeVersion);
@@ -363,13 +370,35 @@ public class BacktestRunPersistenceService {
         return safeToJson(snapshot);
     }
 
+    /**
+     * 序列化回测结果并检查是否放得进 {@code backtest_runs.result_json}（MEDIUMTEXT）。
+     *
+     * <p>超出时明确拒绝：截断会写入不可解析的 JSON，丢弃则让「已完成」的运行读不到成交与权益。</p>
+     */
+    private String resultJson(BacktestResult result) {
+        if (result == null) return null;
+        String json;
+        try {
+            json = objectMapper.writeValueAsString(result);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Backtest result serialization failed", e);
+        }
+        int bytes = json.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > RESULT_JSON_MAX_BYTES) {
+            throw new BusinessException(BizCode.BACKTEST_RESULT_TOO_LARGE,
+                    "回测结果过大（" + bytes / (1024 * 1024) + " MB），超过可保存的上限 16 MB。请缩短时间范围后重试。");
+        }
+        return json;
+    }
+
     private String safeToJson(Object obj) {
         if (obj == null) return null;
         try {
             return objectMapper.writeValueAsString(obj);
-        } catch (Exception e) {
-            log.warn("JSON serialization failed: {}", e.getMessage());
-            return obj.toString();
+        } catch (JsonProcessingException e) {
+            // 快照是复现与授权读取的依据，不能用 toString() 冒充 JSON 写库。
+            throw new IllegalStateException("Backtest snapshot serialization failed: "
+                    + obj.getClass().getSimpleName(), e);
         }
     }
 

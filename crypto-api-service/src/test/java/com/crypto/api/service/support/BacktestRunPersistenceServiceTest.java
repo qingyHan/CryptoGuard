@@ -21,12 +21,18 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
 
+import com.crypto.api.dto.EquityPoint;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import org.mockito.quality.Strictness;
@@ -74,6 +80,45 @@ class BacktestRunPersistenceServiceTest {
     }
 
     // ─── persistRun ────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("persistRun: 结果 JSON 超过 result_json 列容量 → 明确拒绝，不写库（N-01）")
+    void persistRun_resultTooLarge_rejectedBeforeInsert() {
+        List<EquityPoint> curve = new ArrayList<>();
+        for (int i = 0; i < 260_000; i++) {
+            curve.add(EquityPoint.builder()
+                    .timestamp(1_700_000_000_000L + i)
+                    .equity(new BigDecimal("10000.12345678"))
+                    .cash(new BigDecimal("10000.12345678"))
+                    .position(new BigDecimal("0.00000000"))
+                    .build());
+        }
+        BacktestResult huge = minimalResult();
+        huge.setEquityCurve(curve);
+
+        assertThatThrownBy(() -> service.persistRun("run-huge", minimalParams(), huge, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getBizCode())
+                        .isEqualTo(BizCode.BACKTEST_RESULT_TOO_LARGE.getCode()));
+        verify(backtestRunMapper, never()).insert(any(BacktestRun.class));
+    }
+
+    @Test
+    @DisplayName("persistRun: 结果序列化失败 → 抛出异常，不把 toString() 当 JSON 写库")
+    void persistRun_serializationFailure_propagates() throws Exception {
+        ObjectMapper failing = mock(ObjectMapper.class);
+        when(failing.writeValueAsString(any())).thenThrow(
+                new com.fasterxml.jackson.core.JsonGenerationException(
+                        "boom", (com.fasterxml.jackson.core.JsonGenerator) null));
+        var field = BacktestRunPersistenceService.class.getDeclaredField("objectMapper");
+        field.setAccessible(true);
+        field.set(service, failing);
+
+        assertThatThrownBy(() -> service.persistRun("run-bad-json", minimalParams(), minimalResult(), null))
+                .isInstanceOf(IllegalStateException.class);
+        verify(backtestRunMapper, never()).insert(any(BacktestRun.class));
+    }
+
 
     @Test
     @DisplayName("persistRun: 正常路径 → BacktestRunMapper.insert 被调用一次")

@@ -33,6 +33,10 @@ public enum BizCode {
     BACKTEST_PARAM_INVALID (40001, HttpStatus.BAD_REQUEST),
     BACKTEST_RUN_NOT_FOUND (40002, HttpStatus.NOT_FOUND),
     BACKTEST_RUN_FORBIDDEN (40003, HttpStatus.FORBIDDEN),
+    /** 回测区间内的数据量超过可安全执行的上限，调用方需缩小区间或换用聚合粒度 */
+    BACKTEST_DATA_TOO_LARGE (40004, HttpStatus.BAD_REQUEST),
+    /** 回测结果超过持久化列容量，不能以截断或丢弃结果的方式完成 */
+    BACKTEST_RESULT_TOO_LARGE (40005, HttpStatus.BAD_REQUEST),
 
     // Collector / Flink
     COLLECTOR_UNAVAILABLE (50001, HttpStatus.SERVICE_UNAVAILABLE),

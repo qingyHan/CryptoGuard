@@ -1,6 +1,9 @@
 package com.crypto.api.service.support;
 
+import com.crypto.api.config.BacktestLimitsProperties;
 import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestDataMeta;
 import com.crypto.common.entity.KlineData;
@@ -36,15 +39,17 @@ import java.util.List;
 @Service
 public class BacktestDataService {
 
-    private static final int MAX_BACKTEST_ROWS = 1_000_000;
 
     private final ClickHouseRepository clickHouseRepository;
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final BacktestLimitsProperties limits;
 
     public BacktestDataService(ClickHouseRepository clickHouseRepository,
-            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            BacktestLimitsProperties limits) {
         this.clickHouseRepository = clickHouseRepository;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.limits = limits;
     }
 
     // ── Public API ────────────────────────────────────────────────────────────
@@ -71,10 +76,12 @@ public class BacktestDataService {
         dataMeta.interval   = interval;
 
         if ("TRADE".equalsIgnoreCase(dataSource)) {
-            List<TradeTick> ticks = loadHistoricalTrades(params);
+            boolean tick = "TICK".equalsIgnoreCase(engineMode);
+            List<TradeTick> ticks = loadHistoricalTrades(params,
+                    tick ? limits.getTickMaxRows() : limits.getTradeMaxRows(), tick ? "TICK" : "成交聚合");
             dataMeta.rawCount = ticks.size();
             List<KlineData> bars;
-            if ("TICK".equalsIgnoreCase(engineMode)) {
+            if (tick) {
                 dataMeta.interval = "tick";
                 bars = convertTicksToBars(ticks, params.getSymbol());
             } else {
@@ -90,7 +97,10 @@ public class BacktestDataService {
                 interval,
                 DateTimeUtil.timestampToUtcDateTime(params.getStartTime()),
                 DateTimeUtil.timestampToUtcDateTime(params.getEndTime()),
-                MAX_BACKTEST_ROWS);
+                limits.getKlineMaxRows() + 1);
+        if (bars.size() > limits.getKlineMaxRows()) {
+            throw tooLarge("K 线", "根", limits.getKlineMaxRows(), null);
+        }
         bars = new ArrayList<>(bars);
         bars.sort(java.util.Comparator.comparing(KlineData::getOpenTime));
 
@@ -120,20 +130,38 @@ public class BacktestDataService {
 
     // ── Private implementation ────────────────────────────────────────────────
 
-    private List<TradeTick> loadHistoricalTrades(BacktestParams params) {
+    private List<TradeTick> loadHistoricalTrades(BacktestParams params, int maxRows, String modeLabel) {
         String dbSymbol = normalizeSymbol(params.getSymbol());
         String startStr = DateTimeUtil.timestampToUtcString(params.getStartTime());
         String endStr   = DateTimeUtil.timestampToUtcString(params.getEndTime());
-        String sql = "SELECT event_time, price, quantity FROM trade_details " +
-                "WHERE symbol = ? AND event_time >= ? AND event_time <= ? " +
-                "ORDER BY event_time ASC LIMIT " + MAX_BACKTEST_ROWS;
-        return clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
-            LocalDateTime eventTime = com.crypto.common.utils.DateTimeUtil
-                    .dateToUtcDateTime(rs.getTimestamp("event_time"));
+        String where = "WHERE symbol = ? AND event_time >= ? AND event_time <= ? ";
+        // 先计数再载入：超预算时在占用任何内存之前拒绝，避免整段成交进入堆后才失败。
+        Long total = clickHouseJdbcTemplate.queryForObject(
+                "SELECT count() FROM trade_details " + where, Long.class, dbSymbol, startStr, endStr);
+        if (total != null && total > maxRows) {
+            throw tooLarge(modeLabel + "成交", "笔", maxRows, total);
+        }
+        // 计数与载入之间仍可能有新成交写入，多取一行用于识别，不做静默截断。
+        String sql = "SELECT event_time, price, quantity FROM trade_details " + where +
+                "ORDER BY event_time ASC LIMIT " + (maxRows + 1);
+        List<TradeTick> ticks = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
+            // ClickHouse 存 UTC 墙钟，按 LocalDateTime 读取，避免 JVM 默认时区参与换算。
+            LocalDateTime eventTime = rs.getObject("event_time", LocalDateTime.class);
             BigDecimal price = rs.getBigDecimal("price");
             BigDecimal qty   = rs.getBigDecimal("quantity");
             return new TradeTick(eventTime, price, qty);
         }, dbSymbol, startStr, endStr);
+        if (ticks.size() > maxRows) {
+            throw tooLarge(modeLabel + "成交", "笔", maxRows, null);
+        }
+        return ticks;
+    }
+
+    private static BusinessException tooLarge(String what, String unit, int limit, Long actual) {
+        String actualText = actual == null ? "超过" + limit + unit : "共 " + actual + " " + unit;
+        return new BusinessException(BizCode.BACKTEST_DATA_TOO_LARGE,
+                "回测数据量超过上限：该区间的" + what + actualText + "，上限为 " + limit + " " + unit
+                        + "。请缩短时间范围，或改用更粗的 K 线周期。");
     }
 
     private List<KlineData> aggregateTradesToBars(List<TradeTick> ticks, String symbol, String interval) {
