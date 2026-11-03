@@ -55,6 +55,43 @@ class BacktestMetricsCalculatorTest {
     }
 
     @Test
+    void lessThanADayIsNotAnnualizedInsteadOfOverflowingToInfinity() {
+        // 真实栈：模拟盘持仓 1 分钟、收益 +0.79% 时年化为 Infinity，Jackson 写出非法 JSON 记号
+        BacktestResult result = BacktestResult.builder()
+                .trades(List.of())
+                .equityCurve(new java.util.ArrayList<>(List.of(
+                        EquityPoint.builder().timestamp(0L).equity(new BigDecimal("50000")).build(),
+                        EquityPoint.builder().timestamp(60_000L).equity(new BigDecimal("50393.82")).build())))
+                .maxDrawdown(1.0)
+                .build();
+
+        BacktestMetricsCalculator.apply(
+                result, new BigDecimal("50000"), new BigDecimal("50393.82"), BigDecimal.ZERO, BigDecimal.ZERO);
+
+        assertThat(result.getAnnualizedReturn()).isNull();
+        assertThat(result.getCalmarRatio()).isNull();
+        assertThat(result.getTotalReturn()).isCloseTo(0.787640, org.assertj.core.data.Offset.offset(1e-6));
+    }
+
+    @Test
+    void aMonthIsAnnualizedToAFiniteFigure() {
+        long day = 86_400_000L;
+        BacktestResult result = BacktestResult.builder()
+                .trades(List.of())
+                .equityCurve(new java.util.ArrayList<>(List.of(
+                        EquityPoint.builder().timestamp(0L).equity(new BigDecimal("10000")).build(),
+                        EquityPoint.builder().timestamp(30 * day).equity(new BigDecimal("10100")).build())))
+                .build();
+
+        BacktestMetricsCalculator.apply(
+                result, new BigDecimal("10000"), new BigDecimal("10100"), BigDecimal.ZERO, BigDecimal.ZERO);
+
+        assertThat(result.getAnnualizedReturn()).isNotNull();
+        assertThat(Double.isFinite(result.getAnnualizedReturn())).isTrue();
+        assertThat(result.getAnnualizedReturn()).isGreaterThan(1.0);
+    }
+
+    @Test
     void returnIsMeasuredOnFinalEquityNotCash() {
         BacktestResult result = resultWithTrades(List.of());
 
