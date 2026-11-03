@@ -11,6 +11,7 @@ services:
   kafka:
     image: confluentinc/cp-kafka:7.8.0
     container_name: crypto-kafka
+    restart: unless-stopped
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:19092:9092"
       - "${HOST_BIND_IP:-127.0.0.1}:29092:29092"
@@ -77,6 +78,7 @@ services:
   mysql:
     image: mysql:8.0
     container_name: crypto-mysql
+    restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
@@ -144,6 +146,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: crypto-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_DB: crypto_analysis
       POSTGRES_USER: postgres
@@ -195,6 +198,7 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:24.11
     container_name: crypto-clickhouse
+    restart: unless-stopped
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-crypto_data}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
@@ -254,6 +258,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: crypto-redis
+    restart: unless-stopped
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-17379}:6379"
     command:
@@ -483,6 +488,8 @@ services:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink:/opt/flink/scripts:ro
       - ./docker/flink/rules:/opt/flink/rules:ro
+      # 提交器读取 checkpoint 卷以便补提交时从最近的 checkpoint 恢复，并写入作业登记表（N-05）
+      - flink-checkpoints:/opt/flink/checkpoints
     networks:
       - crypto-network
     depends_on:

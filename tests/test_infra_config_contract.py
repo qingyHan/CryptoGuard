@@ -1240,3 +1240,20 @@ def test_mysql_mapped_entities_exist_in_the_schema_source_of_truth():
     ]
 
     assert not missing, "MyBatis 实体缺少 MySQL 初始化表：\n" + "\n".join(missing)
+
+
+def test_long_running_compose_services_restart_after_docker_restart() -> None:
+    """N-05：Docker 重启后只有声明了重启策略的容器会回来。
+
+    数据层（kafka、mysql、redis、clickhouse、postgres）曾不声明 restart，Docker Desktop 重启后
+    一直停着，API 因依赖不可达崩溃循环、Flink 作业全部 FAILED。一次性初始化服务显式写 "no"。
+    """
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    missing = sorted(
+        name
+        for name, service in services.items()
+        if service.get("restart") not in {"unless-stopped", "always", "no"}
+    )
+    assert missing == []
+    for name in ("kafka", "mysql", "redis", "clickhouse", "postgres"):
+        assert services[name]["restart"] == "unless-stopped", name
