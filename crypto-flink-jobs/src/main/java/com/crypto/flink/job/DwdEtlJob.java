@@ -251,6 +251,10 @@ public class DwdEtlJob {
         if (event.getTradeId() != null) {
             return exchange + "|" + symbol + "|id:" + event.getTradeId();
         }
+        // 非数字成交编号（如 Bybit）同样是来源内唯一标识，优先于内容合成键（C-02）。
+        if (event.getSourceTradeId() != null && !event.getSourceTradeId().isBlank()) {
+            return exchange + "|" + symbol + "|sid:" + event.getSourceTradeId().trim();
+        }
         return String.join(
                 "|",
                 exchange,

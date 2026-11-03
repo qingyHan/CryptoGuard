@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -308,6 +309,18 @@ class DwdEtlJobTest {
         assertEquals(
                 DwdEtlJob.deduplicationKey(first),
                 DwdEtlJob.deduplicationKey(sameBusinessTrade));
+    }
+
+    @Test
+    void nonNumericSourceTradeIdsKeepDistinctTradesApart() {
+        // C-02：Bybit 成交编号非数字（tradeId 为空、sourceTradeId 有值）。同毫秒同价同量同向的两笔不同成交
+        // 曾落到同一个合成键，第二笔被当作重复丢弃。
+        TradeEvent first = validTradeEvent().sourceExchange("BYBIT").tradeId(null).sourceTradeId("a1b2-0001").build();
+        TradeEvent second = validTradeEvent().sourceExchange("BYBIT").tradeId(null).sourceTradeId("a1b2-0002").build();
+        TradeEvent replayOfFirst = validTradeEvent().sourceExchange("bybit ").tradeId(null).sourceTradeId(" a1b2-0001").build();
+
+        assertNotEquals(DwdEtlJob.deduplicationKey(first), DwdEtlJob.deduplicationKey(second));
+        assertEquals(DwdEtlJob.deduplicationKey(first), DwdEtlJob.deduplicationKey(replayOfFirst));
     }
 
     private List<TradeEvent> extractTradeEvents(ConcurrentLinkedQueue<Object> output) {
