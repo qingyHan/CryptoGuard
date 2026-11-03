@@ -600,6 +600,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("activeBybitSymbols", activeBybitSymbols);
         status.put("dqRemediation", currentDqRemediation.toMap());
         status.put("messagesProcessed", tradeEventProcessor.getMessageCount().get());
+        status.put("lastKafkaAckAt", tradeEventProcessor.getLastKafkaAckAtMs());
+        status.put("kafkaSendFailures", tradeEventProcessor.getKafkaSendFailureCount());
         status.put("ingressQueueDepth", tradeEventProcessor.getIngressQueueDepth());
         status.put("ingressQueueCapacity", tradeEventProcessor.getIngressQueueCapacity());
         status.put("ingressPressureRatio", tradeEventProcessor.getIngressPressureRatio());

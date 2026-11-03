@@ -1,7 +1,10 @@
 package com.crypto.collector.controller;
 
+import com.crypto.collector.service.CollectorReadiness;
 import com.crypto.collector.service.DataCollectorService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -59,6 +62,25 @@ public class CollectorHealthController {
         health.put("timestamp", System.currentTimeMillis());
 
         return health;
+    }
+
+    /**
+     * 就绪探针：采集真正落到 Kafka 时返回 200，否则 503（判定见 {@link CollectorReadiness}）。
+     * GET /collector/ready
+     */
+    @GetMapping("/ready")
+    public ResponseEntity<Map<String, Object>> ready() {
+        Map<String, Object> status = dataCollectorService.getConnectionStatus();
+        long now = System.currentTimeMillis();
+        CollectorReadiness.Result result = CollectorReadiness.evaluate(
+                status, String.valueOf(status.getOrDefault("leadershipInstanceId", "")), now);
+        Map<String, Object> body = new HashMap<>();
+        body.put("ready", result.ready());
+        body.put("reason", result.reason());
+        body.put("leadershipStatus", status.getOrDefault("leadershipStatus", "UNKNOWN"));
+        body.put("lastKafkaAckAt", status.getOrDefault("lastKafkaAckAt", 0L));
+        body.put("timestamp", now);
+        return ResponseEntity.status(result.ready() ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE).body(body);
     }
 
     /**

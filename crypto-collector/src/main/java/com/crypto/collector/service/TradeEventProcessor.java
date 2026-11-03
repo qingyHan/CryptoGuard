@@ -65,6 +65,8 @@ public class TradeEventProcessor {
     private final AtomicLong redisFailureCounter     = new AtomicLong(0);
     /** Kafka 生产失败累计；可由 CollectorMonitorDaemon 暴露到 Prometheus。 */
     private final AtomicLong kafkaSendFailureCount   = new AtomicLong(0);
+    /** 最近一次 Kafka broker 确认写入的时间（ms），0 表示从未成功；就绪探针据此判断采集是否真正落到 Kafka。 */
+    private final AtomicLong lastKafkaAckAtMs        = new AtomicLong(0);
 
     /**
      * 采集出口事件时间滞后：Kafka 发送时刻 − 交易所事件时间。
@@ -454,6 +456,7 @@ public class TradeEventProcessor {
                     } else {
                         long count = messageCount.incrementAndGet();
                         long now   = System.currentTimeMillis();
+                        lastKafkaAckAtMs.set(now);
                         onMessageSentCallback.accept(count, now);
                     }
                 });
@@ -542,6 +545,10 @@ public class TradeEventProcessor {
         }
         String message = failure.getMessage().replaceAll("[\\r\\n\\t]+", " ").trim();
         return message.length() <= 500 ? message : message.substring(0, 500);
+    }
+
+    public long getLastKafkaAckAtMs() {
+        return lastKafkaAckAtMs.get();
     }
 
     public long getKafkaSendFailureCount() {
