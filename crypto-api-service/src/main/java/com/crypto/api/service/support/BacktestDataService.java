@@ -134,16 +134,18 @@ public class BacktestDataService {
         String dbSymbol = normalizeSymbol(params.getSymbol());
         String startStr = DateTimeUtil.timestampToUtcString(params.getStartTime());
         String endStr   = DateTimeUtil.timestampToUtcString(params.getEndTime());
-        String where = "WHERE symbol = ? AND event_time >= ? AND event_time <= ? ";
+        // 读 DWD（ReplacingMergeTree 按 event_id 去重，FINAL 保证读到去重后的结果）。legacy trade_details
+        // 是普通 MergeTree，Flink at-least-once 重放的重复行会让回测重复成交（C-07）。
+        String where = "FROM dwd_trade_norm FINAL WHERE std_symbol = ? AND event_time >= ? AND event_time <= ? ";
         // 先计数再载入：超预算时在占用任何内存之前拒绝，避免整段成交进入堆后才失败。
         Long total = clickHouseJdbcTemplate.queryForObject(
-                "SELECT count() FROM trade_details " + where, Long.class, dbSymbol, startStr, endStr);
+                "SELECT count() " + where, Long.class, dbSymbol, startStr, endStr);
         if (total != null && total > maxRows) {
             throw tooLarge(modeLabel + "成交", "笔", maxRows, total);
         }
         // 计数与载入之间仍可能有新成交写入，多取一行用于识别，不做静默截断。
-        String sql = "SELECT event_time, price, quantity FROM trade_details " + where +
-                "ORDER BY event_time ASC LIMIT " + (maxRows + 1);
+        String sql = "SELECT event_time, price, qty AS quantity " + where +
+                "ORDER BY event_time ASC, exchange ASC, event_id ASC LIMIT " + (maxRows + 1);
         List<TradeTick> ticks = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
             // ClickHouse 存 UTC 墙钟，按 LocalDateTime 读取，避免 JVM 默认时区参与换算。
             LocalDateTime eventTime = rs.getObject("event_time", LocalDateTime.class);

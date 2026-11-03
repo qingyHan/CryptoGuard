@@ -124,6 +124,26 @@ class BacktestDataServiceTest {
     }
 
     @Test
+    void tradeDataIsReadFromTheDeduplicatedDwdLayer() {
+        BacktestDataService service = new BacktestDataService(clickHouseRepository, clickHouseJdbcTemplate, limits);
+        BacktestParams params = BacktestParams.builder()
+                .symbol("BTC-USDT").engineMode("TICK").dataSource("TRADE")
+                .startTime(1_700_000_000_000L).endTime(1_700_086_400_000L)
+                .build();
+        when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class), any(), any(), any())).thenReturn(0L);
+
+        service.loadHistoricalKlines(params, new BacktestDataMeta());
+
+        // C-07：legacy trade_details 是普通 MergeTree，重放的重复行会让回测重复成交
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(clickHouseJdbcTemplate).query(sql.capture(),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<Object>>any(),
+                any(), any(), any());
+        assertTrue(sql.getValue().contains("FROM dwd_trade_norm FINAL"));
+        assertTrue(sql.getValue().contains("ORDER BY event_time ASC, exchange ASC, event_id ASC"));
+    }
+
+    @Test
     void tradeBarModeUsesTheLargerAggregationBudget() {
         BacktestDataService service = new BacktestDataService(clickHouseRepository, clickHouseJdbcTemplate, limits);
         BacktestParams params = BacktestParams.builder()
