@@ -82,6 +82,21 @@ class BacktestRunPersistenceServiceTest {
     // ─── persistRun ────────────────────────────────────────────────────────
 
     @Test
+    @DisplayName("listRecentRuns: 数据库故障上抛，不伪装成「没有运行记录」（FR-14）")
+    void listRecentRuns_databaseFailurePropagates() {
+        // Lambda 条件构造需要实体元数据；单测中手动初始化（运行时由 MyBatis-Plus 自动完成）
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                BacktestRun.class);
+        when(backtestRunMapper.selectList(any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("mysql down"));
+
+        assertThatThrownBy(() -> service.listRecentRuns(10))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
     @DisplayName("persistRun: 结果 JSON 超过 result_json 列容量 → 明确拒绝，不写库（N-01）")
     void persistRun_resultTooLarge_rejectedBeforeInsert() {
         List<EquityPoint> curve = new ArrayList<>();
