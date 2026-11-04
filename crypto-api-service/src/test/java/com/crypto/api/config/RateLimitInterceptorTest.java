@@ -13,6 +13,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.test.util.ReflectionTestUtils;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -199,6 +201,45 @@ class RateLimitInterceptorTest {
         // Should allow the first request but keep local protection active.
         boolean allowed = interceptor.preHandle(request, response, new Object());
         assertTrue(allowed);
+    }
+
+    @SuppressWarnings("null")
+    @Test
+    void redisOutageIsNotWaitedOnByEveryRequest() throws Exception {
+        // N-10：此前 Redis 不可用时每个请求都先等满 Redis 命令超时（实测约 3 s）再走本地降级或拒绝
+        long[] now = {5_000_000L};
+        ReflectionTestUtils.setField(interceptor, "clock", (java.util.function.LongSupplier) () -> now[0]);
+        when(redisTemplate.execute(
+                ArgumentMatchers.<RedisScript<Long>>any(),
+                ArgumentMatchers.<List<String>>any(),
+                any(String.class)))
+                .thenThrow(new RuntimeException("Redis connection refused"));
+
+        for (int i = 0; i < 3; i++) {
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/market/price");
+            request.setRemoteAddr("127.0.0.1");
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            assertTrue(interceptor.preHandle(request, response, new Object()), "GENERAL 仍按本地计数放行");
+            assertEquals(String.valueOf(120 - (i + 1)), response.getHeader("X-RateLimit-Remaining"));
+        }
+        MockHttpServletRequest login = new MockHttpServletRequest("POST", "/api/auth/login");
+        login.setRemoteAddr("203.0.113.10");
+        MockHttpServletResponse refused = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(login, refused, new Object()));
+        assertEquals(503, refused.getStatus(), "受保护层级照旧 fail-closed");
+        verify(redisTemplate, times(1)).execute(
+                ArgumentMatchers.<RedisScript<Long>>any(),
+                ArgumentMatchers.<List<String>>any(),
+                any(String.class));
+
+        now[0] += RateLimitInterceptor.REDIS_BACKOFF_MS + 1;
+        MockHttpServletRequest later = new MockHttpServletRequest("GET", "/api/market/price");
+        later.setRemoteAddr("127.0.0.1");
+        interceptor.preHandle(later, new MockHttpServletResponse(), new Object());
+        verify(redisTemplate, times(2)).execute(
+                ArgumentMatchers.<RedisScript<Long>>any(),
+                ArgumentMatchers.<List<String>>any(),
+                any(String.class));
     }
 
     @SuppressWarnings("null")

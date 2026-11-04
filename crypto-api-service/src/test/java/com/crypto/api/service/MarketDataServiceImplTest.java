@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
@@ -31,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -122,6 +125,43 @@ class MarketDataServiceImplTest {
 
         assertNull(marketDataService.getRealtimePrice("BTC-USDT").getUpdateTime());
         assertNull(marketDataService.getFusedTicker("BTC-USDT").get("timestamp"));
+    }
+
+    @Test
+    void redisOutageFallsBackToTheLatestKlineWithoutWaitingOnRedisAgain() {
+        // N-10：此前 Redis 不可用时一次行情读依次访问 Redis 多次，每次等满超时（实测公开行情 15 s 后 504）
+        when(stringValueOperations.get(anyString())).thenThrow(new RedisConnectionFailureException("redis down"));
+        when(clickHouseRepository.queryLatestCanonicalKline(anyString(), eq("1m")))
+                .thenReturn(kline("BTC-USDT", "1m", "60000", "61000"));
+
+        MarketDataDTO.PriceData btc = marketDataService.getRealtimePrice("BTC-USDT");
+        MarketDataDTO.PriceData eth = marketDataService.getRealtimePrice("ETH-USDT");
+
+        assertEquals(MarketDataDTO.QuoteOrigin.HISTORICAL_KLINE, btc.getQuoteOrigin(), "降级来源如实标注");
+        assertEquals(0, new BigDecimal("61000").compareTo(btc.getPrice()));
+        assertEquals(MarketDataDTO.QuoteOrigin.HISTORICAL_KLINE, eth.getQuoteOrigin());
+        assertEquals(MarketDataDTO.QuoteOrigin.HISTORICAL_KLINE,
+                marketDataService.getFusedTicker("SOL-USDT").get("quoteOrigin"));
+        verify(stringValueOperations, times(1)).get(anyString());
+        verify(stringValueOperations, never()).set(anyString(), anyString(), anyLong(), any(TimeUnit.class));
+    }
+
+    @Test
+    void redisIsTriedAgainOnceTheBackoffHasPassed() {
+        long[] now = {1_000_000L};
+        ReflectionTestUtils.setField(marketDataService, "clock", (java.util.function.LongSupplier) () -> now[0]);
+        when(stringValueOperations.get(anyString()))
+                .thenThrow(new RedisConnectionFailureException("redis down"))
+                .thenReturn(null);
+        when(clickHouseRepository.queryLatestCanonicalKline(anyString(), eq("1m")))
+                .thenReturn(kline("BTC-USDT", "1m", "60000", "61000"));
+
+        marketDataService.getRealtimePrice("BTC-USDT");
+        now[0] += MarketDataServiceImpl.REDIS_BACKOFF_MS + 1;
+        marketDataService.getRealtimePrice("ETH-USDT");
+
+        // 退避过后重新访问 Redis（这次正常回答 null，于是走完 Redis 的各个键）
+        verify(stringValueOperations, org.mockito.Mockito.atLeast(2)).get(anyString());
     }
 
     @Test

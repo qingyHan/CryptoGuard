@@ -49,6 +49,14 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private final ConcurrentHashMap<String, LocalWindowCounter> localFallbackCounters = new ConcurrentHashMap<>();
 
     /**
+     * N-10：共享计数器失败后，这段时间内不再访问 Redis，直接按不可用处理（GENERAL 用本地计数，
+     * AUTH/HEAVY 照旧拒绝）；此前每个请求都要先等满 Redis 命令超时。
+     */
+    static final long REDIS_BACKOFF_MS = 15_000L;
+    private java.util.function.LongSupplier clock = System::currentTimeMillis;
+    private volatile long redisUnavailableUntil;
+
+    /**
      * Lua 脚本：原子 INCR + TTL 设置（仅首次设置过期时间）。
      * <p>返回当前计数值。</p>
      */
@@ -101,8 +109,17 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
         long count;
         try {
-            Long result = redisTemplate.execute(RATE_LIMIT_SCRIPT,
-                    List.of(redisKey), String.valueOf(WINDOW_SECONDS));
+            if (clock.getAsLong() < redisUnavailableUntil) {
+                throw new IllegalStateException("rate_limit_counter_backing_off");
+            }
+            Long result;
+            try {
+                result = redisTemplate.execute(RATE_LIMIT_SCRIPT,
+                        List.of(redisKey), String.valueOf(WINDOW_SECONDS));
+            } catch (RuntimeException e) {
+                redisUnavailableUntil = clock.getAsLong() + REDIS_BACKOFF_MS;
+                throw e;
+            }
             if (result == null) {
                 throw new IllegalStateException("rate_limit_counter_unavailable");
             }
