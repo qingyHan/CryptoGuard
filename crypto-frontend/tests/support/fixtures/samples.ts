@@ -257,11 +257,11 @@ const STRATEGY_CHECK_CAPTURE =
   'capture: crypto-api-service StrategyController on the local compose stack, 2026-11-04 after FR-09/10/39 (the test user; DOGE-USDT is outside the collected pool; the PRICE_ALERT row for the toggle was put in the table for the capture and removed after it, since such a strategy can no longer be saved)'
 
 const ARBITRAGE_CAPTURE =
-  'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-23 (no opportunity in 168 hours; the running image writes 0 for the empty averages and no latest_detected_at)'
+  'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-23 (no opportunity in 168 hours; no latest_detected_at); the spread figures as a 2026-11-04 recapture after FR-23 answers an empty window: none at all'
 const ARBITRAGE_LIVE_CAPTURE =
-  'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-25, a throwaway user; the independent job submitted by hand at a 0.02% threshold so real exchange prices produce opportunities (the running image predates spread_basis and confidence)'
+  'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-25, a throwaway user; the independent job submitted by hand at a 0.02% threshold so real exchange prices produce opportunities (the running image predates spread_basis and confidence); the leaders’ and summary’s spreads renamed to gross_* after FR-23, since every item is the independent job’s (gross), and the pairs’ gross averages added from the items'
 const ARBITRAGE_SOURCE =
-  'crypto-api-service ArbitrageController (normalizeSourceItems, mergeItems, buildSummary) + ClickHouseArbitrageRepository.queryArbitrageAlerts + AlertServiceImpl.toArbitrageWorkbenchItem (source, not a capture: the local stack had no opportunity, 09 M63)'
+  'crypto-api-service ArbitrageController (normalizeSourceItems, mergeItems, buildSummary) + ClickHouseArbitrageRepository.queryArbitrageAlerts + AlertServiceImpl.toArbitrageWorkbenchItem (source, not a capture: the local stack had no opportunity, 09 M63); summary and leaders per basis as buildSummary/putSpreadStats give them after FR-23, leaders reordered by count, net then gross peak'
 
 const analyst = {
   userId: 7,
@@ -1626,8 +1626,6 @@ const SAMPLES = {
           raw_event_count: 0,
           alerts_last_24h: 0,
           active_symbols: 0,
-          avg_spread_pct: 0,
-          max_spread_pct: 0,
           recent_hours: 24,
         },
         topRoutes: [],
@@ -1667,8 +1665,8 @@ const SAMPLES = {
           raw_event_count: 5,
           alerts_last_24h: 5,
           active_symbols: 2,
-          avg_spread_pct: 0.024921199999999998,
-          max_spread_pct: 0.029786,
+          gross_avg_spread_pct: 0.024921199999999998,
+          gross_max_spread_pct: 0.029786,
           latest_detected_at: '2026-10-25T14:32:28',
           recent_hours: 24,
         },
@@ -1676,24 +1674,24 @@ const SAMPLES = {
           {
             route: 'bybit -> okx',
             alert_count: 3,
-            avg_spread_pct: 0.024829,
-            max_spread_pct: 0.029777,
+            gross_avg_spread_pct: 0.024829,
+            gross_max_spread_pct: 0.029777,
             low_exchange: 'bybit',
             high_exchange: 'okx',
           },
           {
             route: 'bybit -> binance',
             alert_count: 1,
-            avg_spread_pct: 0.029786,
-            max_spread_pct: 0.029786,
+            gross_avg_spread_pct: 0.029786,
+            gross_max_spread_pct: 0.029786,
             low_exchange: 'bybit',
             high_exchange: 'binance',
           },
           {
             route: 'okx -> binance',
             alert_count: 1,
-            avg_spread_pct: 0.020333,
-            max_spread_pct: 0.020333,
+            gross_avg_spread_pct: 0.020333,
+            gross_max_spread_pct: 0.020333,
             low_exchange: 'okx',
             high_exchange: 'binance',
           },
@@ -1703,12 +1701,14 @@ const SAMPLES = {
           {
             symbol: 'BNB-USDT',
             alert_count: 3,
-            max_spread_pct: 0.023037,
+            gross_avg_spread_pct: 0.021681,
+            gross_max_spread_pct: 0.023037,
           },
           {
             symbol: 'SOL-USDT',
             alert_count: 2,
-            max_spread_pct: 0.029786,
+            gross_avg_spread_pct: 0.0297815,
+            gross_max_spread_pct: 0.029786,
           },
         ],
         minSpreadPct: 0,
@@ -1860,47 +1860,49 @@ const SAMPLES = {
           raw_event_count: 5,
           alerts_last_24h: 4,
           active_symbols: 4,
-          avg_spread_pct: 0.38,
-          max_spread_pct: 0.6,
+          gross_avg_spread_pct: 0.36666666666666664,
+          gross_max_spread_pct: 0.6,
+          net_avg_spread_pct: 0.42,
+          net_max_spread_pct: 0.42,
           latest_detected_at: '2026-10-23T09:58:00',
           recent_hours: 24,
         },
         topSymbols: [
-          { symbol: 'ETH-USDT', alert_count: 1, max_spread_pct: 0.6 },
-          { symbol: 'BTC-USDT', alert_count: 1, max_spread_pct: 0.42 },
-          { symbol: 'SOL-USDT', alert_count: 1, max_spread_pct: 0.3 },
-          { symbol: 'BNB-USDT', alert_count: 1, max_spread_pct: 0.2 },
+          { symbol: 'BTC-USDT', alert_count: 1, net_avg_spread_pct: 0.42, net_max_spread_pct: 0.42 },
+          { symbol: 'ETH-USDT', alert_count: 1, gross_avg_spread_pct: 0.6, gross_max_spread_pct: 0.6 },
+          { symbol: 'SOL-USDT', alert_count: 1, gross_avg_spread_pct: 0.3, gross_max_spread_pct: 0.3 },
+          { symbol: 'BNB-USDT', alert_count: 1, gross_avg_spread_pct: 0.2, gross_max_spread_pct: 0.2 },
         ],
         topRoutes: [
           {
-            route: 'bybit -> okx',
-            alert_count: 1,
-            avg_spread_pct: 0.6,
-            max_spread_pct: 0.6,
-            low_exchange: 'bybit',
-            high_exchange: 'okx',
-          },
-          {
             route: 'okx -> binance',
             alert_count: 1,
-            avg_spread_pct: 0.42,
-            max_spread_pct: 0.42,
+            net_avg_spread_pct: 0.42,
+            net_max_spread_pct: 0.42,
             low_exchange: 'okx',
             high_exchange: 'binance',
           },
           {
+            route: 'bybit -> okx',
+            alert_count: 1,
+            gross_avg_spread_pct: 0.6,
+            gross_max_spread_pct: 0.6,
+            low_exchange: 'bybit',
+            high_exchange: 'okx',
+          },
+          {
             route: 'binance -> bybit',
             alert_count: 1,
-            avg_spread_pct: 0.3,
-            max_spread_pct: 0.3,
+            gross_avg_spread_pct: 0.3,
+            gross_max_spread_pct: 0.3,
             low_exchange: 'binance',
             high_exchange: 'bybit',
           },
           {
             route: 'okx -> bybit',
             alert_count: 1,
-            avg_spread_pct: 0.2,
-            max_spread_pct: 0.2,
+            gross_avg_spread_pct: 0.2,
+            gross_max_spread_pct: 0.2,
             low_exchange: 'okx',
             high_exchange: 'bybit',
           },

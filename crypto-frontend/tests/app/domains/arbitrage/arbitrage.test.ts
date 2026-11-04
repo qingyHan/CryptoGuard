@@ -100,25 +100,42 @@ describe('arbitrage · reading a window', () => {
       live: false,
     })
     expect(snapshot.items[2]?.sources.map((source) => source.type)).toEqual(['independent_job', 'mainline_alert'])
-    expect(snapshot.routes[0]).toEqual({ route: { low: 'bybit', high: 'okx' }, count: 1, avgPct: 0.6, maxPct: 0.6 })
-    expect(snapshot.symbols[0]).toEqual({ symbol: 'ETH-USDT', count: 1, maxPct: 0.6 })
+    // Each basis apart: the mainline route is net only, the independent job's gross only [FR-23→M93].
+    expect(snapshot.routes[0]).toEqual({
+      route: { low: 'okx', high: 'binance' },
+      count: 1,
+      gross: { avgPct: undefined, maxPct: undefined },
+      net: { avgPct: 0.42, maxPct: 0.42 },
+    })
+    expect(snapshot.routes[1]).toEqual({
+      route: { low: 'bybit', high: 'okx' },
+      count: 1,
+      gross: { avgPct: 0.6, maxPct: 0.6 },
+      net: { avgPct: undefined, maxPct: undefined },
+    })
+    expect(snapshot.symbols[1]).toEqual({
+      symbol: 'ETH-USDT',
+      count: 1,
+      gross: { avgPct: 0.6, maxPct: 0.6 },
+      net: { avgPct: undefined, maxPct: undefined },
+    })
     expect(snapshot.independent).toEqual({ enabled: true, count: 3, recent: true })
     expect(snapshot.summary).toEqual({
       total: 4,
       last24h: 4,
       activeSymbols: 4,
-      mixedAvgPct: 0.38,
-      mixedMaxPct: 0.6,
+      gross: { avgPct: 0.36666666666666664, maxPct: 0.6 },
+      net: { avgPct: 0.42, maxPct: 0.42 },
       latestAt: Date.parse('2026-10-23T09:58:00Z'),
     })
   })
 
-  it('reads the averages of an empty window as unknown, whether the backend writes 0 or null', () => {
+  it('reads the spreads of an empty window as unknown, whether the backend leaves them out or writes null [FR-23→M93]', () => {
     const empty = snapshotFrom(dataOf('arbitrage/opportunities.empty'))
     expect(empty.summary).toMatchObject({
       total: 0,
-      mixedAvgPct: undefined,
-      mixedMaxPct: undefined,
+      gross: { avgPct: undefined, maxPct: undefined },
+      net: { avgPct: undefined, maxPct: undefined },
       latestAt: undefined,
     })
     expect(empty.independent).toEqual({ enabled: false, count: 0, recent: false })
@@ -126,9 +143,13 @@ describe('arbitrage · reading a window', () => {
       items: [],
       topRoutes: [],
       topSymbols: [],
-      summary: { total_alerts: 0, avg_spread_pct: null, max_spread_pct: null, latest_detected_at: null },
+      summary: { total_alerts: 0, net_avg_spread_pct: null, net_max_spread_pct: null, latest_detected_at: null },
     })
-    expect(written.summary).toMatchObject({ total: 0, mixedAvgPct: undefined, mixedMaxPct: undefined })
+    expect(written.summary).toMatchObject({
+      total: 0,
+      gross: { avgPct: undefined, maxPct: undefined },
+      net: { avgPct: undefined, maxPct: undefined },
+    })
     expect(written.independent).toEqual({ enabled: undefined, count: undefined, recent: undefined })
   })
 
@@ -144,9 +165,21 @@ describe('arbitrage · reading a window', () => {
     expect(snapshot.items).toHaveLength(1)
     expect(snapshot.items[0]).toMatchObject({ symbol: 'BTC-USDT', route: { low: 'OKX', high: 'Binance' } })
     expect(snapshot.routes).toEqual([
-      { route: { low: 'OKX', high: 'Binance' }, count: undefined, avgPct: undefined, maxPct: undefined },
+      {
+        route: { low: 'OKX', high: 'Binance' },
+        count: undefined,
+        gross: { avgPct: undefined, maxPct: undefined },
+        net: { avgPct: undefined, maxPct: undefined },
+      },
     ])
-    expect(snapshot.symbols).toEqual([{ symbol: 'ETH-USDT', count: undefined, maxPct: undefined }])
+    expect(snapshot.symbols).toEqual([
+      {
+        symbol: 'ETH-USDT',
+        count: undefined,
+        gross: { avgPct: undefined, maxPct: undefined },
+        net: { avgPct: undefined, maxPct: undefined },
+      },
+    ])
   })
 
   it('reads a confidence outside 0–1 and a route without both ends as unknown', () => {

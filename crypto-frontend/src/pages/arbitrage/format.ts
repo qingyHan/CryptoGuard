@@ -1,8 +1,20 @@
 /** How the arbitrage page writes its figures; an unknown figure is said as such, never as zero. */
+import type { SpreadStats } from '@/domains/arbitrage'
 import { formatNumber } from '@/shared/lib/format'
 
 /** A value already in percent: `0.42` → `0.42%`; unknown → 「—」; 0 stays `0.00%`. */
 export const pctText = (value: number | undefined): string => (value === undefined ? '—' : `${formatNumber(value, 2)}%`)
+
+/**
+ * One basis's spreads from the backend, in words: 「净价差 均值 0.42% · 峰值 0.60%」 (or the largest alone);
+ * undefined when that basis had no sample, so it is left out rather than written as a dash.
+ */
+export function spreadWords(label: '净价差' | '毛价差', stats: SpreadStats, average: boolean): string | undefined {
+  if (stats.maxPct === undefined && stats.avgPct === undefined) return undefined
+  return average
+    ? `${label} 均值 ${pctText(stats.avgPct)} · 峰值 ${pctText(stats.maxPct)}`
+    : `${label}峰值 ${pctText(stats.maxPct)}`
+}
 
 /** A price in US dollars with 2 to 6 decimals; unknown → 「—」. */
 export function priceText(value: number | undefined): string {
