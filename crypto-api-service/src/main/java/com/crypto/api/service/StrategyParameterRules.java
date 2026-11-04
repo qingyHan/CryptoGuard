@@ -82,7 +82,7 @@ public final class StrategyParameterRules {
         String normalized = normalize(type);
         if (NOT_EXECUTED.contains(normalized)) {
             return List.of(new Problem("strategyType", "UNSUPPORTED_TYPE",
-                    "策略类型 " + normalized + " 引擎不执行，不能保存为新策略"));
+                    "策略类型 " + normalized + " 引擎不执行，不能保存；已有的这类策略可以停用或删除"));
         }
         List<Rule> rules = EXECUTED.get(normalized);
         if (rules == null) {
