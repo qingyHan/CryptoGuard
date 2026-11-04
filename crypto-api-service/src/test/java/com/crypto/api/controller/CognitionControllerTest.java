@@ -489,6 +489,71 @@ class CognitionControllerTest {
         verifyNoInteractions(whyEngineService);
     }
 
+    private ApiResponse<WhyResponse> whyFor(WhyResponse whyResponse) {
+        AlertRecord record = AlertRecord.builder().id(321L).alertId("alert-321").alertType(AlertType.PRICE_SPIKE)
+                .symbol("BTC-USDT").triggerTime(LocalDateTime.now()).message("m").metadata(new HashMap<>()).build();
+        when(alertService.getAlertById(321L)).thenReturn(record);
+        when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
+        return controller.getWhyAnalysis("321");
+    }
+
+    @Test
+    void whyFallbackIsNamedOnTheEnvelope() {
+        // FR-37：此前降级只写在 data 的蛇形字段 execution_path / degraded_reason，信封 source 恒空
+        ApiResponse<WhyResponse> response = whyFor(WhyResponse.builder().summary("模板总结")
+                .executionPath("DETERMINISTIC_FALLBACK").degradedReason("Python sidecar returned invalid response").build());
+
+        assertEquals("DETERMINISTIC_FALLBACK", response.getSource());
+        assertEquals("Python sidecar returned invalid response", response.getFallbackReason());
+        assertEquals("DETERMINISTIC_FALLBACK", response.getData().getExecutionPath(), "data 内的原字段保留一个版本");
+    }
+
+    @Test
+    void whyFromTheSidecarSaysSoWithoutAReason() {
+        ApiResponse<WhyResponse> response = whyFor(WhyResponse.builder().summary("模型总结")
+                .executionPath("SIDECAR").build());
+
+        assertEquals("SIDECAR", response.getSource());
+        assertNull(response.getFallbackReason());
+    }
+
+    @Test
+    void chatTemplateFallbackIsNamedOnTheEnvelope() throws Exception {
+        // FR-37：此前对话降级只在 data.isTemplateFallback（驼峰），与 Why 口径不同
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断");
+        request.setRequestId("request-fr37-1");
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any())).thenReturn(objectMapper.readTree(
+                "{\"answer\":\"模板\",\"isTemplateFallback\":true,\"fallbackReason\":\"llm_not_configured\"}"));
+
+        var body = controller.runChatSession(request).getBody();
+
+        assertNotNull(body);
+        assertEquals("DETERMINISTIC_FALLBACK", body.getSource());
+        assertEquals("llm_not_configured", body.getFallbackReason());
+        assertTrue(body.getData().path("isTemplateFallback").asBoolean(), "data 内的原字段保留一个版本");
+    }
+
+    @Test
+    void chatFromTheModelSaysSidecarAndAnAnswerWithoutTheFlagSaysNothing() throws Exception {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断");
+        request.setRequestId("request-fr37-2");
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any()))
+                .thenReturn(objectMapper.readTree("{\"answer\":\"模型\",\"isTemplateFallback\":false}"))
+                .thenReturn(objectMapper.readTree("{\"answer\":\"旧版 sidecar\"}"));
+
+        var sidecar = controller.runChatSession(request).getBody();
+        assertNotNull(sidecar);
+        assertEquals("SIDECAR", sidecar.getSource());
+        assertNull(sidecar.getFallbackReason());
+
+        // 不知道是否降级时不猜
+        var unknown = controller.runChatSession(request).getBody();
+        assertNotNull(unknown);
+        assertNoFallbackMetadata(unknown);
+    }
+
     @Test
     void compileCepRuleShouldExposeJavaFallbackMetadata() {
         CognitionController.CepCompileRequest request = new CognitionController.CepCompileRequest();

@@ -72,6 +72,10 @@ import com.crypto.cognition.report.MonthlyReviewService;
 @SuppressWarnings("deprecation") // 路由所有权表仍需引用待退役的 Java 降级实现。
 public class CognitionController {
 
+    /** 认知响应信封的 source（FR-37）：由 Sidecar 生成，或确定性降级。 */
+    static final String SOURCE_SIDECAR = "SIDECAR";
+    static final String SOURCE_FALLBACK = "DETERMINISTIC_FALLBACK";
+
     private static final int CHAT_MESSAGE_MAX_LENGTH = 8_000;
     private static final int KPI_EVENT_EXTRA_MAX_LENGTH = 16_384;
 
@@ -187,7 +191,14 @@ public class CognitionController {
             }
         }
 
-        return ApiResponse.success(whyResponse);
+        ApiResponse<WhyResponse> response = ApiResponse.success(whyResponse);
+        if (whyResponse != null && whyResponse.getExecutionPath() != null) {
+            // FR-37：降级口径统一在信封；data 内的 execution_path / degraded_reason 保留一个版本
+            boolean fallback = SOURCE_FALLBACK.equals(whyResponse.getExecutionPath());
+            response.withFallbackMetadata(whyResponse.getExecutionPath(),
+                    fallback ? whyResponse.getDegradedReason() : null);
+        }
+        return response;
     }
 
     /**
@@ -344,6 +355,7 @@ public class CognitionController {
         if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null
                 && response.getBody().getData() != null) {
             recordServerAgentResponse(request, response.getBody().getData());
+            markChatSource(response.getBody());
         }
         return response;
     }
@@ -544,6 +556,24 @@ public class CognitionController {
         return exception.getReason() != null
                 ? exception.getReason()
                 : "cognition_request_rejected";
+    }
+
+    /**
+     * FR-37：对话是否降级为模板写在信封（与 Why 同一口径）；data 内的 isTemplateFallback 保留一个版本。
+     * Sidecar 没有给出该标记时不猜。
+     */
+    private static void markChatSource(ApiResponse<JsonNode> body) {
+        JsonNode data = body.getData().has("data") ? body.getData().get("data") : body.getData();
+        JsonNode flag = data.path("isTemplateFallback");
+        if (!flag.isBoolean()) {
+            return;
+        }
+        if (flag.booleanValue()) {
+            JsonNode reason = data.path("fallbackReason");
+            body.withFallbackMetadata(SOURCE_FALLBACK, reason.isTextual() ? reason.textValue() : null);
+        } else {
+            body.withFallbackMetadata(SOURCE_SIDECAR, null);
+        }
     }
 
     /** 仅将服务端已接收的 Sidecar 响应写入 Agent 质量事实。 */
