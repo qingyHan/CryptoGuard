@@ -117,6 +117,24 @@ class AlertBriefServiceTest {
     }
 
     @Test
+    void briefStaysStoredAndCountedWhenItsPushFails() throws Exception {
+        // FR-34：推送失败不能被当作「生成失败」：简报已入库（详情可读），使用事件照常记录
+        AlertBriefService service = new AlertBriefService(
+                cognitionPyClient, alertRecordMapper, webSocketPushService, kpiEventService, Runnable::run);
+        AlertRecord alert = buildAlert();
+        when(cognitionPyClient.generateBrief(any())).thenReturn(Map.of("alertId", "alert-brief-1", "summary", "s"));
+        when(alertRecordMapper.selectById(alert.getId())).thenReturn(AlertRecordPO.fromDTO(alert));
+        when(alertRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
+        org.mockito.Mockito.doThrow(new IllegalStateException("alert_brief_broker_publish_failed"))
+                .when(webSocketPushService).pushAlertBrief(any(), any(), any());
+
+        service.submitBriefGeneration(alert);
+
+        verify(alertRecordMapper).update(org.mockito.ArgumentMatchers.isNull(), any());
+        verify(kpiEventService).recordEvent(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void submitBriefGenerationShouldPersistCompleteEvidenceRefsInMetadata() throws Exception {
         AlertBriefService service = new AlertBriefService(
                 cognitionPyClient, alertRecordMapper, webSocketPushService, kpiEventService, Runnable::run);

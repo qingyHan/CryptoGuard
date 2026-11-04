@@ -34,7 +34,9 @@ public record AlertRealtimeView(
         Integer dedupCount,
         Instant firstSeenAt,
         Instant lastSeenAt,
-        String routingChannel) {
+        String routingChannel,
+        /** 触发该告警的策略（FR-11）；非策略告警为 null。 */
+        Long strategyId) {
 
     public static AlertRealtimeView from(AlertRecord alert) {
         if (alert == null) {
@@ -58,7 +60,8 @@ public record AlertRealtimeView(
                 alert.getDedupCount(),
                 toInstant(alert.getFirstSeenAt()),
                 toInstant(alert.getLastSeenAt()),
-                alert.getRoutingChannel());
+                alert.getRoutingChannel(),
+                alert.getStrategyId());
     }
 
     private static Instant toInstant(java.time.LocalDateTime value) {
