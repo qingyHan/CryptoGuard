@@ -328,6 +328,27 @@ class AnalysisAdvancedControllerTest {
         assertInstanceOf(List.class, data.get("items"));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"4h", "1d", "1M", "bogus"})
+    void modelSignalsRefuseATimeframeTheyDoNotServeInsteadOfAnsweringWith1m(String timeframe) {
+        // FR-24：此前不支持的 timeframe 被静默改成 1m，前端在 4 小时、日线图上标的是 1 分钟信号
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                analysisService, mock(BacktestRunStore.class), mock(BacktestRunPersistenceService.class),
+                mock(ClickHouseRepository.class), mock(DqIncidentMonitorService.class),
+                mock(ModelOutcomeRecommendationService.class), modelGateMonitorService);
+
+        BusinessException refused = assertThrows(BusinessException.class,
+                () -> controller.modelSignals("BTC-USDT", null, timeframe, 120));
+
+        assertEquals(400, refused.getHttpStatus().value());
+        assertEquals(true, refused.getMessage().contains(timeframe) && refused.getMessage().contains("1h"),
+                refused.getMessage());
+        verify(analysisService, never()).getActiveModelSignals(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+        verify(modelGateMonitorService, never()).getCurrentOrEvaluateGate(any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
     @Test
     void modelOutcomeScorecardShouldExposeBestCandidateAndItems() {
         AnalysisService analysisService = mock(AnalysisService.class);

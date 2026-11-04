@@ -339,11 +339,11 @@ public class AnalysisAdvancedController {
             @RequestParam(required = false) String model,
             @RequestParam(required = false) String timeframe,
             @RequestParam(defaultValue = "120") int limit) {
+        String effectiveTimeframe = normalizeTimeframe(timeframe);
         Map<String, Object> recommendation = resolveModelRecommendation(symbol, model, 72);
         ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, 72);
         String effectiveModel = resolveEffectiveModel(model, recommendation, gate);
         boolean activeWritePath = model == null || model.isBlank();
-        String effectiveTimeframe = normalizeTimeframe(timeframe);
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", symbol);
         data.put("timeframe", effectiveTimeframe);
@@ -951,15 +951,20 @@ public class AnalysisAdvancedController {
         return item != null && !stringValue(item.get("outcome")).isBlank();
     }
 
+    /** 模型信号只按这些周期生成（特征快照的周期，见 ModelProperties.featureTimeframes）；不传为 1m。 */
+    private static final List<String> SIGNAL_TIMEFRAMES = List.of("1m", "5m", "15m", "1h");
+
     private String normalizeTimeframe(String timeframe) {
         if (timeframe == null || timeframe.isBlank()) {
             return "1m";
         }
         String value = timeframe.trim();
-        return switch (value) {
-            case "1m", "5m", "15m", "1h" -> value;
-            default -> "1m";
-        };
+        if (!SIGNAL_TIMEFRAMES.contains(value)) {
+            // FR-24：此前静默改成 1m，调用方拿到的是另一个周期的信号
+            throw BusinessException.badRequest("不支持的 timeframe：" + value + "，模型信号只有 "
+                    + String.join("、", SIGNAL_TIMEFRAMES));
+        }
+        return value;
     }
 
     private boolean isBlank(String value) {
