@@ -115,3 +115,39 @@ async def test_cep_compiler_rejects_unknown_ir_fields(monkeypatch):
 
     with pytest.raises(ValueError, match="顶层字段"):
         await CepRuleCompiler().compile("BTC 高于 2", "BTCUSDT")
+
+
+@pytest.mark.asyncio
+async def test_cep_compiler_falls_back_when_the_llm_answers_non_json(monkeypatch, caplog):
+    """C-08：模型回答不是 JSON 时走确定性编译并记下原因，不当作用户输入错误（400）。"""
+    import json
+
+    async def prose(**_kwargs):
+        class Response:
+            content = "当然可以！这条规则的意思是成交量放大 3 倍……"
+
+        return Response()
+
+    monkeypatch.setattr("crypto_cognition_sidecar.cep.compiler.complete_llm", prose)
+
+    with caplog.at_level("WARNING"):
+        res = await CepRuleCompiler().compile("When volume spikes 3x in 5m notify me", "BTCUSDT")
+
+    data = json.loads(res)
+    assert data["steps"][0]["conditionType"] == "VOLUME_ANOMALY"
+    assert data["windowSizeMinutes"] == 5
+    assert any("not JSON" in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_cep_compiler_non_json_answer_with_an_unparseable_rule_is_still_refused(monkeypatch):
+    async def prose(**_kwargs):
+        class Response:
+            content = "I cannot help with that."
+
+        return Response()
+
+    monkeypatch.setattr("crypto_cognition_sidecar.cep.compiler.complete_llm", prose)
+
+    with pytest.raises(ValueError):
+        await CepRuleCompiler().compile("make it good", "BTCUSDT")

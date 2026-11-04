@@ -136,6 +136,17 @@ class CepRuleCompiler:
             root = self._compile_deterministic(natural_language, default_symbol)
             self._validate_rule(root)
             return json.dumps(root, ensure_ascii=False)
+        except json.JSONDecodeError as e:
+            # C-08：模型回答不是 JSON 是模型的问题，不是用户输入错误；JSONDecodeError 是 ValueError 的子类，
+            # 必须在下面的 ValueError 分支之前接住，否则会被当作 400 返回。改走确定性编译，无法识别时照样拒绝。
+            logger.warning(
+                "CEP compiler LLM answer is not JSON, using the deterministic compiler: position=%d, length=%d",
+                e.pos,
+                len(raw_json),
+            )
+            root = self._compile_deterministic(natural_language, default_symbol)
+            self._validate_rule(root)
+            return json.dumps(root, ensure_ascii=False)
         except ValueError as e:
             raise e
         except Exception as e:
