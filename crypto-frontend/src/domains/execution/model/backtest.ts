@@ -222,7 +222,7 @@ export function backtestProblems(draft: BacktestDraft): Partial<Record<BacktestF
   return problems
 }
 
-/** The body of `POST /backtests/runs` (`BacktestParams`): times in epoch ms, shares as fractions. */
+/** The body of `POST /backtests/jobs` (`BacktestParams`): times in epoch ms, shares as fractions. */
 export function backtestBody(draft: BacktestDraft): Readonly<Record<string, unknown>> {
   const strategy = strategyOf(draft.strategy)
   const typed = draft.parameters[draft.strategy] ?? {}

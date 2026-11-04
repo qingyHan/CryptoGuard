@@ -395,7 +395,8 @@ describe('backtest page · running', () => {
     const gate = deferred()
     const calls = serveBacktest({
       polls: [
-        jobAnswer('backtests/job.running'),
+        // Started just now: the time shown is counted from the job's own start, not from the capture.
+        () => jobAnswer('backtests/job.running', { startedAt: Date.now() })(),
         async () => {
           await gate.promise
           return succeeded()
