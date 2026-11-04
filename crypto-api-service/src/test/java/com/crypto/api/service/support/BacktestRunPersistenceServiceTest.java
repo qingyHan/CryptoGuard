@@ -82,6 +82,20 @@ class BacktestRunPersistenceServiceTest {
     // ─── persistRun ────────────────────────────────────────────────────────
 
     @Test
+    @DisplayName("canAccessRun: 数据库故障上抛，不伪装成「找不到运行」（N-18）")
+    void canAccessRun_databaseFailurePropagates() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                BacktestRun.class);
+        when(backtestRunMapper.selectOne(any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("mysql down"));
+
+        assertThatThrownBy(() -> service.canAccessRun("0123456789abcdef0123456789abcdef"))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
     @DisplayName("listRecentRuns: 数据库故障上抛，不伪装成「没有运行记录」（FR-14）")
     void listRecentRuns_databaseFailurePropagates() {
         // Lambda 条件构造需要实体元数据；单测中手动初始化（运行时由 MyBatis-Plus 自动完成）
@@ -257,14 +271,6 @@ class BacktestRunPersistenceServiceTest {
     }
 
     // ─── canAccessRun ────────────────────────────────────────────────────────
-
-    @Test
-    @DisplayName("canAccessRun: mapper 抛异常 → 返回 false（静默降级）")
-    void canAccessRun_mapperThrows_returnsFalse() {
-        when(backtestRunMapper.selectOne(any())).thenThrow(new RuntimeException("DB down"));
-
-        assertThat(service.canAccessRun("run-XYZ")).isFalse();
-    }
 
     @Test
     @DisplayName("canAccessRun: mapper 返回 null → 返回 false")

@@ -12,7 +12,6 @@ import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestData
 import com.crypto.common.entity.KlineData;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,10 +52,16 @@ public class BacktestRunExecutor {
     }
 
     /**
-     * 校验不依赖数据的参数（时间范围、策略类型），并补上默认值。提交任务时先调用，参数有误立即 400，
-     * 不必排队后才失败。
+     * 校验不依赖数据的参数（必填项、时间范围、策略类型与策略参数）。提交任务时先调用，参数有误立即 400，
+     * 不必排队后才失败；不补默认值（FR-12）。
      */
     public void validate(BacktestParams params) {
+        if (params.getInitialCash() == null) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "initialCash is required");
+        }
+        if (params.getStrategyType() == null || params.getStrategyType().isBlank()) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "strategyType is required");
+        }
         // 单字段校验交给 BacktestParams 上的 jakarta.validation 注解 + @Valid 处理；
         // 这里只保留跨字段约束（start < end），避免与 DTO 声明重复。
         if (params.getStartTime() >= params.getEndTime()) {
@@ -73,16 +78,18 @@ public class BacktestRunExecutor {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
                     "backtest time range cannot exceed 31 days");
         }
-        if (params.getInitialCash() == null) {
-            params.setInitialCash(BigDecimal.valueOf(10000));
-        }
-        String strategyType = params.getStrategyType() == null ? "MACD" : params.getStrategyType().toUpperCase();
+        String strategyType = params.getStrategyType().trim().toUpperCase(java.util.Locale.ROOT);
         params.setStrategyType(strategyType);
         if (!strategyRegistry.supports(strategyType)) {
             throw new BusinessException(
                     BizCode.BACKTEST_PARAM_INVALID,
                     "Unknown strategy type '" + strategyType + "'. Supported: "
                             + strategyRegistry.supportedTypes());
+        }
+        try {
+            strategyRegistry.resolve(strategyType).validateParams(params);
+        } catch (IllegalArgumentException invalid) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, invalid.getMessage());
         }
     }
 

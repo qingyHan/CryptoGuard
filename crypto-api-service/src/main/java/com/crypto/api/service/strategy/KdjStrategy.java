@@ -55,6 +55,13 @@ public class KdjStrategy extends AbstractTradingStrategy {
     }
 
     @Override
+    protected void validateOtherParams(BacktestParams params) {
+        requireOrderedThresholds(
+                doubleParam(params, "oversoldThreshold", "oversold", DEFAULT_OVERSOLD, 0.0, 100.0),
+                doubleParam(params, "overboughtThreshold", "overbought", DEFAULT_OVERBOUGHT, 0.0, 100.0));
+    }
+
+    @Override
     protected void onBeforeLoop(List<KlineData> klines, BacktestParams params) {
         // 重置状态（单例 Bean 在多次回测间需要复位）
         prevK = 50.0;
@@ -62,13 +69,10 @@ public class KdjStrategy extends AbstractTradingStrategy {
         period = intParam(params, "kdjPeriod", "period", DEFAULT_PERIOD, 2, 200);
         double resolvedOversold = doubleParam(params, "oversoldThreshold", "oversold", DEFAULT_OVERSOLD, 0.0, 100.0);
         double resolvedOverbought = doubleParam(params, "overboughtThreshold", "overbought", DEFAULT_OVERBOUGHT, 0.0, 100.0);
-        if (resolvedOversold >= resolvedOverbought) {
-            oversoldThreshold = DEFAULT_OVERSOLD;
-            overboughtThreshold = DEFAULT_OVERBOUGHT;
-        } else {
-            oversoldThreshold = resolvedOversold;
-            overboughtThreshold = resolvedOverbought;
-        }
+        // FR-12：阈值颠倒时拒绝，不再悄悄换回默认阈值
+        requireOrderedThresholds(resolvedOversold, resolvedOverbought);
+        oversoldThreshold = resolvedOversold;
+        overboughtThreshold = resolvedOverbought;
     }
 
     @Override

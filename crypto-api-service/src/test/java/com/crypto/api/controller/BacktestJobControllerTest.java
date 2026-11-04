@@ -95,7 +95,7 @@ class BacktestJobControllerTest {
                         .with(user())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"symbol":"BTC-USDT","strategyType":"MACD","interval":"1m",
+                                {"symbol":"BTC-USDT","strategyType":"MACD","interval":"1m","initialCash":10000,
                                  "startTime":1793779200000,"endTime":1793782800000}
                                 """))
                 .andExpect(status().isOk())

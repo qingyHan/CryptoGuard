@@ -69,9 +69,8 @@ public class BacktestRunPersistenceService {
         Long userId = CurrentUserContext.userIdOrNull();
         LocalDateTime start = toDateTime(params.getStartTime());
         LocalDateTime end = toDateTime(params.getEndTime());
-        BigDecimal initialCash = params.getInitialCash() == null
-                ? BigDecimal.valueOf(10000)
-                : params.getInitialCash();
+        // 执行前已校验必填（FR-12）；这里不再以 10000 顶替
+        BigDecimal initialCash = java.util.Objects.requireNonNull(params.getInitialCash(), "initialCash");
         BigDecimal finalCash = BigDecimal.valueOf(result.getFinalCapital());
         String paramsSnapshot = buildParamsSnapshot(params);
         String dataSnapshot = buildDataSnapshot(params, dataMeta);
@@ -132,19 +131,16 @@ public class BacktestRunPersistenceService {
     /**
      * 校验当前用户是否有权限访问指定的回测运行
      */
+    /** 数据库故障时上抛（N-18：此前返回 false，故障显示成「找不到运行」）。 */
     public boolean canAccessRun(String runId) {
-        try {
-            Long tenantId = CurrentUserContext.tenantIdOrDefault();
-            Long userId = CurrentUserContext.userIdOrNull();
-            var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
-            wrapper.eq(BacktestRun::getRunId, runId).eq(BacktestRun::getTenantId, tenantId);
-            if (!CurrentUserContext.isAdmin()) {
-                wrapper.and(qw -> qw.isNull(BacktestRun::getUserId).or().eq(BacktestRun::getUserId, userId));
-            }
-            return backtestRunMapper.selectOne(wrapper) != null;
-        } catch (Exception ex) {
-            return false;
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long userId = CurrentUserContext.userIdOrNull();
+        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
+        wrapper.eq(BacktestRun::getRunId, runId).eq(BacktestRun::getTenantId, tenantId);
+        if (!CurrentUserContext.isAdmin()) {
+            wrapper.and(qw -> qw.isNull(BacktestRun::getUserId).or().eq(BacktestRun::getUserId, userId));
         }
+        return backtestRunMapper.selectOne(wrapper) != null;
     }
 
     /**

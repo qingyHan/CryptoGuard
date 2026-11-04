@@ -148,6 +148,10 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
         return intParam(params, key, null, defaultValue, minValue, maxValue);
     }
 
+    /**
+     * 读取整数参数：缺省用默认值；无法解析、不是整数或越界时抛出 {@link IllegalArgumentException}
+     * 并指明参数（FR-12：此前一律悄悄换成默认值，跑出的不是用户要的回测）。
+     */
     protected int intParam(
             BacktestParams params,
             String primaryKey,
@@ -155,30 +159,38 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
             int defaultValue,
             int minValue,
             int maxValue) {
-        Object rawValue = strategyParams(params).get(primaryKey);
-        if (rawValue == null && aliasKey != null) {
-            rawValue = strategyParams(params).get(aliasKey);
-        }
-        if (rawValue == null) {
+        String key = suppliedKey(params, primaryKey, aliasKey);
+        if (key == null) {
             return defaultValue;
         }
+        Object rawValue = strategyParams(params).get(key);
+        int parsed;
         try {
-            int parsed = rawValue instanceof Number number
-                    ? number.intValue()
-                    : Integer.parseInt(String.valueOf(rawValue).trim());
-            if (parsed < minValue || parsed > maxValue) {
-                return defaultValue;
+            if (rawValue instanceof Number number) {
+                double value = number.doubleValue();
+                if (!Double.isFinite(value) || value != Math.rint(value)) {
+                    throw new NumberFormatException();
+                }
+                parsed = Math.toIntExact((long) value);
+            } else {
+                parsed = Integer.parseInt(String.valueOf(rawValue).trim());
             }
-            return parsed;
-        } catch (Exception ex) {
-            return defaultValue;
+        } catch (NumberFormatException | ArithmeticException ex) {
+            throw new IllegalArgumentException(
+                    "strategy parameter '" + key + "' must be a whole number, got '" + rawValue + "'");
         }
+        if (parsed < minValue || parsed > maxValue) {
+            throw new IllegalArgumentException("strategy parameter '" + key + "' must be between " + minValue
+                    + " and " + maxValue + ", got " + parsed);
+        }
+        return parsed;
     }
 
     protected double doubleParam(BacktestParams params, String key, double defaultValue, double minValue, double maxValue) {
         return doubleParam(params, key, null, defaultValue, minValue, maxValue);
     }
 
+    /** 读取小数参数：规则同 {@link #intParam}；NaN 与无穷大视为无法解析。 */
     protected double doubleParam(
             BacktestParams params,
             String primaryKey,
@@ -186,24 +198,56 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
             double defaultValue,
             double minValue,
             double maxValue) {
-        Object rawValue = strategyParams(params).get(primaryKey);
-        if (rawValue == null && aliasKey != null) {
-            rawValue = strategyParams(params).get(aliasKey);
-        }
-        if (rawValue == null) {
+        String key = suppliedKey(params, primaryKey, aliasKey);
+        if (key == null) {
             return defaultValue;
         }
+        Object rawValue = strategyParams(params).get(key);
+        double parsed;
         try {
-            double parsed = rawValue instanceof Number number
+            parsed = rawValue instanceof Number number
                     ? number.doubleValue()
                     : Double.parseDouble(String.valueOf(rawValue).trim());
-            if (!Double.isFinite(parsed) || parsed < minValue || parsed > maxValue) {
-                return defaultValue;
-            }
-            return parsed;
-        } catch (Exception ex) {
-            return defaultValue;
+        } catch (NumberFormatException ex) {
+            parsed = Double.NaN;
         }
+        if (!Double.isFinite(parsed)) {
+            throw new IllegalArgumentException(
+                    "strategy parameter '" + key + "' must be a number, got '" + rawValue + "'");
+        }
+        if (parsed < minValue || parsed > maxValue) {
+            throw new IllegalArgumentException("strategy parameter '" + key + "' must be between " + minValue
+                    + " and " + maxValue + ", got " + parsed);
+        }
+        return parsed;
+    }
+
+    /** 实际提供的键（主键优先，其次别名）；都没有为 null。 */
+    private String suppliedKey(BacktestParams params, String primaryKey, String aliasKey) {
+        Map<String, Object> supplied = strategyParams(params);
+        if (supplied.get(primaryKey) != null) {
+            return primaryKey;
+        }
+        return aliasKey != null && supplied.get(aliasKey) != null ? aliasKey : null;
+    }
+
+    /** 超卖线须低于超买线（RSI、KDJ）。 */
+    protected static void requireOrderedThresholds(double oversold, double overbought) {
+        if (oversold >= overbought) {
+            throw new IllegalArgumentException("strategy parameter 'oversoldThreshold' (" + oversold
+                    + ") must be below 'overboughtThreshold' (" + overbought + ")");
+        }
+    }
+
+    @Override
+    public void validateParams(BacktestParams params) {
+        getMinDataPoints(params);
+        validateOtherParams(params);
+    }
+
+    /** 预热数以外的参数（阈值、倍数）的校验；默认没有。 */
+    protected void validateOtherParams(BacktestParams params) {
+        // 只有预热参数的策略（MACD）无需额外校验
     }
 
     // ── Metrics ──────────────────────────────────────────────────────────────

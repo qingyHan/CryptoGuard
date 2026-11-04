@@ -129,6 +129,7 @@ class BacktestRunControllerIntegrationTest {
     void createRunShouldReturnHttp400WhenHistoricalDataIsMissing() throws Exception {
         // 策略类型在载入数据前校验（FR-13 任务提交即校验）；此处策略有效，才走到「没有历史数据」
         when(strategyRegistry.supports("MACD")).thenReturn(true);
+        when(strategyRegistry.resolve("MACD")).thenReturn(new com.crypto.api.service.strategy.MacdStrategy());
         when(backtestDataService.loadHistoricalKlines(any(BacktestParams.class), any())).thenReturn(List.of());
 
         mockMvc.perform(post("/api/backtests/runs")
@@ -137,6 +138,7 @@ class BacktestRunControllerIntegrationTest {
                         .content("""
                                 {
                                   "symbol":"BTC-USDT",
+                                  "strategyType":"MACD",
                                   "startTime":1713830400000,
                                   "endTime":1713834000000,
                                   "initialCash":10000
@@ -151,6 +153,7 @@ class BacktestRunControllerIntegrationTest {
     void createRunShouldAlsoServeUnversionedBacktestsFacade() throws Exception {
         // 策略类型在载入数据前校验（FR-13 任务提交即校验）；此处策略有效，才走到「没有历史数据」
         when(strategyRegistry.supports("MACD")).thenReturn(true);
+        when(strategyRegistry.resolve("MACD")).thenReturn(new com.crypto.api.service.strategy.MacdStrategy());
         when(backtestDataService.loadHistoricalKlines(any(BacktestParams.class), any())).thenReturn(List.of());
 
         mockMvc.perform(post("/api/backtests/runs")
@@ -159,6 +162,7 @@ class BacktestRunControllerIntegrationTest {
                         .content("""
                                 {
                                   "symbol":"BTC-USDT",
+                                  "strategyType":"MACD",
                                   "startTime":1713830400000,
                                   "endTime":1713834000000,
                                   "initialCash":10000
@@ -202,6 +206,26 @@ class BacktestRunControllerIntegrationTest {
                 .andExpect(jsonPath("$.code").value(40001))
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Unknown strategy type")));
         // 未知策略在载入数据前就被拒绝，不白跑一次 ClickHouse 查询
+        org.mockito.Mockito.verify(backtestDataService, org.mockito.Mockito.never())
+                .loadHistoricalKlines(any(BacktestParams.class), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "{\"symbol\":\"BTC-USDT\",\"strategyType\":\"MACD\",\"startTime\":1713830400000,\"endTime\":1713834000000}",
+            "{\"symbol\":\"BTC-USDT\",\"startTime\":1713830400000,\"endTime\":1713834000000,\"initialCash\":10000}",
+            "{\"symbol\":\"BTC-USDT\",\"strategyType\":\" \",\"startTime\":1713830400000,\"endTime\":1713834000000,\"initialCash\":10000}"
+    })
+    void createRunShouldRequireInitialCashAndStrategyType(String body) throws Exception {
+        // FR-12：缺省时曾悄悄取 10000 与 MACD，跑出一个不是用户要的回测。策略一律可用、数据为空：
+        // 若缺省值被悄悄补上，请求会走到载入数据
+        when(strategyRegistry.supports(any())).thenReturn(true);
+        when(backtestDataService.loadHistoricalKlines(any(BacktestParams.class), any())).thenReturn(List.of());
+        mockMvc.perform(post("/api/backtests/runs")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
         org.mockito.Mockito.verify(backtestDataService, org.mockito.Mockito.never())
                 .loadHistoricalKlines(any(BacktestParams.class), any());
     }

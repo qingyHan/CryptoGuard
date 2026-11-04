@@ -48,12 +48,14 @@ public class BacktestParams implements Serializable {
     /**
      * 初始资金
      */
+    @jakarta.validation.constraints.NotNull(message = "初始资金不能为空")
     @DecimalMin(value = "0", inclusive = false, message = "初始资金必须大于0")
     private BigDecimal initialCash;
 
     /**
      * 策略类型: MACD, RSI, 等
      */
+    @jakarta.validation.constraints.NotBlank(message = "策略类型不能为空")
     private String strategyType;
 
     /**

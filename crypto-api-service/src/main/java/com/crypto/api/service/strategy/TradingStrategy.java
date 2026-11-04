@@ -57,6 +57,12 @@ public interface TradingStrategy {
      */
     AbstractTradingStrategy.SignalResult latestSignal(List<KlineData> klines, BacktestParams params);
 
+    /**
+     * 校验策略参数（FR-12）：越界、无法解析或相互矛盾时抛出 {@link IllegalArgumentException} 并指明参数。
+     * 提交回测（含任务）时在载入数据之前调用。
+     */
+    void validateParams(BacktestParams params);
+
     /** 让最后一根 K 线得到信号所需的最少 K 线数（含预热，随策略参数变化）。 */
     int requiredBars(BacktestParams params);
 }

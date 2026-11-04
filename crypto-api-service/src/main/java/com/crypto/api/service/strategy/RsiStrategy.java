@@ -52,18 +52,22 @@ public class RsiStrategy extends AbstractTradingStrategy {
     }
 
     @Override
+    protected void validateOtherParams(BacktestParams params) {
+        requireOrderedThresholds(
+                doubleParam(params, "oversoldThreshold", "oversold", DEFAULT_OVERSOLD, 0.0, 100.0),
+                doubleParam(params, "overboughtThreshold", "overbought", DEFAULT_OVERBOUGHT, 0.0, 100.0));
+    }
+
+    @Override
     protected void onBeforeLoop(List<KlineData> klines, BacktestParams params) {
         period = intParam(params, "rsiPeriod", "period", DEFAULT_PERIOD, 2, 100);
         smooth = 1.0 / period;
         double resolvedOversold = doubleParam(params, "oversoldThreshold", "oversold", DEFAULT_OVERSOLD, 0.0, 100.0);
         double resolvedOverbought = doubleParam(params, "overboughtThreshold", "overbought", DEFAULT_OVERBOUGHT, 0.0, 100.0);
-        if (resolvedOversold >= resolvedOverbought) {
-            oversoldThreshold = DEFAULT_OVERSOLD;
-            overboughtThreshold = DEFAULT_OVERBOUGHT;
-        } else {
-            oversoldThreshold = resolvedOversold;
-            overboughtThreshold = resolvedOverbought;
-        }
+        // FR-12：阈值颠倒时拒绝，不再悄悄换回默认阈值
+        requireOrderedThresholds(resolvedOversold, resolvedOverbought);
+        oversoldThreshold = resolvedOversold;
+        overboughtThreshold = resolvedOverbought;
         // 用前 PERIOD 根变化量的简单均值初始化 avgGain / avgLoss
         double sumGain = 0, sumLoss = 0;
         for (int i = 1; i <= period; i++) {

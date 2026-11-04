@@ -135,6 +135,14 @@ public class PaperTradingService {
         return persistenceService.listTrades(accountId);
     }
 
+    /** FR-12：没有初始资金时拒绝，不以 10000 顶替。 */
+    private static BigDecimal requireInitialCash(BigDecimal initialCash, String reason) {
+        if (initialCash == null) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, reason);
+        }
+        return initialCash;
+    }
+
     private BacktestParams copyRealtimeParams(BacktestParams source) {
         long now = DateTimeUtil.nowUtcInstant().toEpochMilli();
         return BacktestParams.builder()
@@ -143,7 +151,7 @@ public class PaperTradingService {
                 .interval(normalizeInterval(source.getInterval()))
                 .startTime(now)
                 .endTime(now)
-                .initialCash(source.getInitialCash() == null ? BigDecimal.valueOf(10000) : source.getInitialCash())
+                .initialCash(requireInitialCash(source.getInitialCash(), "the source backtest run has no initial cash"))
                 .feeRate(source.getFeeRate())
                 .slippageBps(source.getSlippageBps())
                 .positionSize(source.getPositionSize())
@@ -153,9 +161,7 @@ public class PaperTradingService {
 
     private BacktestParams toParams(PaperTradingStartRequest request) {
         long now = DateTimeUtil.nowUtcInstant().toEpochMilli();
-        BigDecimal initialCash = request.getInitialCash() == null
-                ? BigDecimal.valueOf(10000)
-                : request.getInitialCash();
+        BigDecimal initialCash = requireInitialCash(request.getInitialCash(), "initialCash is required");
         String strategyType = request.getStrategyType() == null || request.getStrategyType().isBlank()
                 ? "MANUAL"
                 : request.getStrategyType().trim().toUpperCase(java.util.Locale.ROOT);
