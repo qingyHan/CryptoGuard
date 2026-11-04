@@ -13,9 +13,18 @@ const FAILURE_TEXT: Readonly<Record<ApiErrorKind, string>> = {
   contract: '返回的数据无法识别',
 }
 
+/**
+ * The backend's code for «the token revocation store is down» (503, FR-50): the session is kept and
+ * the request can be tried again; it is not a sign-in that ended.
+ */
+const AUTH_BACKEND_UNAVAILABLE = 20_003
+
 /** Why a read failed, in a few words fit for a status line; never the backend's own message. */
-export const failureText = (error: unknown): string =>
-  error instanceof ApiError ? FAILURE_TEXT[error.kind] : '读取失败'
+export const failureText = (error: unknown): string => {
+  if (!(error instanceof ApiError)) return '读取失败'
+  if (error.code === AUTH_BACKEND_UNAVAILABLE) return '认证服务暂不可用，登录仍保留，稍后会自动重试'
+  return FAILURE_TEXT[error.kind]
+}
 
 const BUSINESS_STATUSES: ReadonlySet<number> = new Set([200, 400, 409, 422])
 
