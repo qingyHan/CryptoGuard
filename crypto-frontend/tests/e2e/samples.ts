@@ -191,16 +191,28 @@ export async function serveStrategies(target: Pick<Page, 'route'>): Promise<{ wr
 }
 
 /**
- * Answers the backtest page: the captured catalogue, a run answered with the captured id and result,
- * and the captured recent runs; records each run's body.
+ * Answers the backtest page: the captured catalogue, a submitted job that made the run of the captured
+ * result, and the captured recent runs; records each submitted body.
  */
 export async function serveBacktest(target: Pick<Page, 'route'>): Promise<{ runs: unknown[] }> {
   const calls = { runs: [] as unknown[] }
   await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
   await target.route('**/api/backtests/strategies', (route) => fulfillWith(route, 'backtests/strategies.ok'))
-  await target.route('**/api/backtests/runs', async (route) => {
+  await target.route('**/api/backtests/jobs', async (route) => {
     calls.runs.push(route.request().postDataJSON())
-    await fulfillWith(route, 'backtests/created')
+    await fulfillWith(route, 'backtests/job.queued')
+  })
+  // The job, done: under the captured job's id, pointing at the run the captured result answers for.
+  await target.route('**/api/backtests/jobs/*', async (route) => {
+    const { body } = sample('backtests/job.succeeded')
+    const data = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
+    await route.fulfill({
+      json: {
+        code: 200,
+        message: 'Success',
+        data: typeof data === 'object' && data !== null ? { ...data, runId: 'ec38359978774842b42aed75f317fb72' } : data,
+      },
+    })
   })
   await target.route('**/api/backtests/runs/*', (route) => fulfillWith(route, 'backtests/result.ok'))
   await target.route('**/api/analysis/backtest/runs/recent?*', (route) => fulfillWith(route, 'backtests/recent.ok'))
@@ -228,6 +240,7 @@ export async function servePaper(target: Pick<Page, 'route'>): Promise<{ handOff
     })
   })
   await target.route('**/api/paper-trading/accounts/*', (route) => fulfillWith(route, 'paper/from-backtest'))
+  await target.route('**/api/paper-trading/accounts?*', (route) => fulfillWith(route, 'paper/accounts'))
   await target.route('**/api/backtests/runs/*/paper-trading-account', async (route) => {
     calls.handOffs.push(route.request().postData())
     await fulfillWith(route, 'paper/from-backtest')

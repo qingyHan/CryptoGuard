@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import 'vitest-canvas-mock'
 
-import { sample } from '@test/fixtures/samples'
+import { sample, type SampleName } from '@test/fixtures/samples'
 import { respondWith } from '@test/msw/samples'
 import { server } from '@test/msw/server'
 import { renderRoute } from '@test/render-route'
@@ -32,6 +32,22 @@ afterEach(() => {
 
 const RUN = 'ec38359978774842b42aed75f317fb72'
 const OTHER = 'be968100b8ca4b9d9a0a3a3a3a3a3a3a'
+const JOB = '0a1b2c3d4e5f60718293a4b5c6d7e8f9'
+
+/** A captured job's answer for the job this page submitted, with `change` applied. */
+const jobAnswer =
+  (name: SampleName, change: Readonly<Record<string, unknown>> = {}): Answer =>
+  () => {
+    const { body } = sample(name)
+    const data = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
+    return HttpResponse.json({
+      code: 200,
+      message: 'Success',
+      data: { ...(typeof data === 'object' ? data : {}), jobId: JOB, ...change },
+    })
+  }
+/** The job that made the run the result samples answer for. */
+const succeeded = jobAnswer('backtests/job.succeeded', { runId: RUN })
 
 /** A promise the test resolves when it chooses. */
 function deferred(): { promise: Promise<void>; release: () => void } {
@@ -51,7 +67,11 @@ type Answer = () => Response | Promise<Response>
 
 interface Serve {
   catalogue?: Answer
-  create?: Answer
+  /** The answer to a submitted backtest. */
+  submit?: Answer
+  /** The answers to each read of the job, the last one repeated. */
+  polls?: Answer[]
+  cancel?: Answer
   recent?: Answer[]
   toPaper?: Answer
 }
@@ -95,15 +115,19 @@ const recentWithTwo = (): Response =>
     ],
   })
 
-/** Serves the page and records every run's body, every result read and every history read. */
+/** Serves the page and records every submitted body, job read, cancel, result read and history read. */
 function serveBacktest({
   catalogue = () => respondWith('backtests/strategies.ok'),
-  create = () => respondWith('backtests/created'),
+  submit = jobAnswer('backtests/job.queued'),
+  polls = [succeeded],
+  cancel = jobAnswer('backtests/job.cancel'),
   recent = [() => recentWithTwo()],
   toPaper = () => respondWith('paper/from-backtest'),
 }: Serve = {}) {
   const calls = {
     runs: [] as unknown[],
+    polls: [] as string[],
+    cancels: [] as string[],
     results: [] as string[],
     recent: [] as URLSearchParams[],
     toPaper: [] as { runId: string; body: string }[],
@@ -111,9 +135,19 @@ function serveBacktest({
   server.use(
     http.post('/api/auth/refresh', () => respondWith('auth/refresh.ok')),
     http.get('/api/backtests/strategies', () => catalogue()),
-    http.post('/api/backtests/runs', async ({ request }) => {
+    http.post('/api/backtests/jobs', async ({ request }) => {
       calls.runs.push(await request.json())
-      return create()
+      return submit()
+    }),
+    http.get('/api/backtests/jobs/:jobId', ({ params }) => {
+      calls.polls.push(String(params['jobId']))
+      const answer = polls[Math.min(calls.polls.length - 1, polls.length - 1)]
+      if (answer === undefined) throw new TypeError('No answer.')
+      return answer()
+    }),
+    http.delete('/api/backtests/jobs/:jobId', ({ params }) => {
+      calls.cancels.push(String(params['jobId']))
+      return cancel()
     }),
     http.get('/api/backtests/runs/:runId', ({ params }) => {
       calls.results.push(String(params['runId']))
@@ -163,7 +197,7 @@ describe('backtest page · running', () => {
     expect(calls.runs).toEqual([])
   })
 
-  it('runs the settings as written, then reads the run’s result and opens it in the address [D-B7-01] [D-B7-02→M66] [D-B7-05] [D-B7-30]', async () => {
+  it('submits the settings as written, reads the job until it made its run, then opens that run [D-B7-01] [D-B7-02→M66] [D-B7-05→M87] [D-B7-30]', async () => {
     const user = userEvent.setup()
     const calls = serveBacktest()
     const { router } = await renderBacktest()
@@ -186,11 +220,14 @@ describe('backtest page · running', () => {
     await waitFor(() => {
       expect(router.state.location.search).toMatchObject({ run: RUN })
     })
+    expect(calls.polls).toEqual([JOB])
     expect(calls.results).toEqual([RUN])
     expect(screen.getByText('Run ec383599')).toBeInTheDocument()
     expect(screen.getByText('亏损')).toBeInTheDocument()
+    // How the run's data was read comes with the job that made it.
     expect(screen.getByText('数据版本')).toBeInTheDocument()
-    expect(screen.getByText('22bb18953d2149bc')).toBeInTheDocument()
+    expect(screen.getByText('13b0fd8ddcd47975')).toBeInTheDocument()
+    expect(screen.getByText('KLINE · BAR')).toBeInTheDocument()
     // The history is read again and points the new run out.
     await waitFor(() => {
       expect(calls.recent).toHaveLength(2)
@@ -252,7 +289,8 @@ describe('backtest page · running', () => {
     serveBacktest()
     await renderBacktest()
     await user.click(screen.getByRole('button', { name: '开始回测' }))
-    await screen.findByRole('heading', { name: '回测结果统计' })
+    // The panel's heading is there before any run; the run's code is there once it is open.
+    await screen.findByText('Run ec383599')
     const cash = within(form()).getByRole('textbox', { name: '初始资金（USDT）' })
     await user.clear(cash)
     await user.type(cash, '50000')
@@ -271,75 +309,184 @@ describe('backtest page · running', () => {
     expect(calls.runs).toEqual([])
   })
 
-  it('says why the backend refused a run, in its words, and reads no result [D-B7-24→M66] [D-B7-12]', async () => {
+  it('says why the backend refused a run, in its words, and reads no result [D-B7-24→M66] [D-B7-12→M87]', async () => {
     const user = userEvent.setup()
-    const calls = serveBacktest({ create: () => respondWith('backtests/refused.insufficient') })
+    const calls = serveBacktest({ polls: [jobAnswer('backtests/job.failed.few-bars')] })
     await renderBacktest()
     await user.click(screen.getByRole('button', { name: '开始回测' }))
     expect(
       await screen.findByText(
-        /数据不足：这个策略至少需要 34 根 K 线，所选区间只读到 1 根。可加长区间或换用更短的周期。（Insufficient data for MACD Cross Strategy backtest \(need >= 34 bars, got 1\)）/,
+        /数据不足：这个策略至少需要 34 根 K 线，所选区间只读到 20 根。可加长区间或换用更短的周期。（Insufficient data for MACD Cross Strategy backtest \(need >= 34 bars, got 20\)）/,
       ),
     ).toBeInTheDocument()
     expect(screen.getByText('回测没有完成')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '开始回测' })).toBeEnabled()
     expect(calls.results).toEqual([])
   })
 
-  it('reads no result when the run never answered, or answered without an id [D-B7-06] [D-B7-07] [D-B7-26]', async () => {
+  it('says a period without data plainly, from the job’s reason (FR-13)', async () => {
     const user = userEvent.setup()
-    const calls = serveBacktest({ create: () => HttpResponse.json({ code: 200, message: 'Success', data: {} }) })
+    serveBacktest({ polls: [jobAnswer('backtests/job.failed.no-data')] })
     await renderBacktest()
     await user.click(screen.getByRole('button', { name: '开始回测' }))
-    expect(await screen.findByText(/后端的回答里没有可用的运行 ID，没有结果可读。/)).toBeInTheDocument()
+    expect(await screen.findByText(/所选区间没有历史数据。/)).toBeInTheDocument()
+  })
+
+  it('says why the backend did not take a run: its words for the settings, its limit on runs at once (FR-13)', async () => {
+    const user = userEvent.setup()
+    const calls = serveBacktest({ submit: () => respondWith('backtests/job.refused.range') })
+    await renderBacktest()
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    expect(await screen.findByText(/回测没有提交/)).toBeInTheDocument()
+    expect(screen.getByText(/invalid time range: start must be < end/)).toBeInTheDocument()
+
+    server.use(http.post('/api/backtests/jobs', () => respondWith('backtests/job.refused.limit')))
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    expect(await screen.findByText(/进行中的回测已达上限，等已有的回测结束后再提交。/)).toBeInTheDocument()
+    expect(calls.polls).toEqual([])
+  })
+
+  it('says a job its worker lost, and an internal failure, without the backend’s details (FR-13)', async () => {
+    const user = userEvent.setup()
+    serveBacktest({
+      polls: [
+        jobAnswer('backtests/job.failed.no-data', {
+          errorCode: 10_004,
+          errorMessage: 'backtest worker was lost (service restarted or stopped)',
+        }),
+      ],
+    })
+    await renderBacktest()
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    expect(
+      await screen.findByText(/回测执行中断：服务重启或停止，这次回测没有完成。可以重新运行。/),
+    ).toBeInTheDocument()
+  })
+
+  it('reads no job and no result when the submit never answered, or answered without an id [D-B7-06→M87] [D-B7-07→M87] [D-B7-26→M87]', async () => {
+    const user = userEvent.setup()
+    const calls = serveBacktest({ submit: () => HttpResponse.json({ code: 200, message: 'Success', data: {} }) })
+    await renderBacktest()
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    expect(await screen.findByText(/后端的回答里没有可用的任务 ID，无法跟踪这次回测。/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '开始回测' })).toBeEnabled()
 
-    server.use(http.post('/api/backtests/runs', () => HttpResponse.error()))
+    server.use(http.post('/api/backtests/jobs', () => HttpResponse.error()))
     await user.click(screen.getByRole('button', { name: '开始回测' }))
     expect(await screen.findByText(/网络不可达/)).toBeInTheDocument()
+    expect(calls.polls).toEqual([])
     expect(calls.results).toEqual([])
   })
 
   it('refuses the run as the envelope says, even with data in it [D-B7-10] [D-B7-11] [D-B7-13]', async () => {
     const user = userEvent.setup()
     const calls = serveBacktest({
-      create: () => HttpResponse.json({ code: 403, message: 'Access Denied', data: { runId: RUN } }),
+      submit: () => HttpResponse.json({ code: 403, message: 'Access Denied', data: { jobId: JOB, status: 'QUEUED' } }),
     })
     await renderBacktest()
     await user.click(screen.getByRole('button', { name: '开始回测' }))
     expect(await screen.findByText(/无权访问/)).toBeInTheDocument()
+    expect(calls.polls).toEqual([])
     expect(calls.results).toEqual([])
   })
 
-  it('runs one at a time and says how long it has been waiting [D-B7-25→M66]', async () => {
+  it('runs one at a time, says which step the job is at and how long it has run [D-B7-25→M66]', async () => {
     const user = userEvent.setup()
     const gate = deferred()
     const calls = serveBacktest({
-      create: async () => {
-        await gate.promise
-        return respondWith('backtests/created')
-      },
+      polls: [
+        jobAnswer('backtests/job.running'),
+        async () => {
+          await gate.promise
+          return succeeded()
+        },
+      ],
     })
     await renderBacktest()
     await user.click(screen.getByRole('button', { name: '开始回测' }))
     expect(await screen.findByRole('button', { name: '回测运行中…' })).toBeDisabled()
-    // The notice is announced once; the time ticking beside it is not part of it.
-    const notice = screen.getAllByRole('status').find((each) => each.textContent.startsWith('回测运行中'))
-    if (notice === undefined) throw new TypeError('No notice.')
-    expect(notice).toHaveTextContent(/^回测运行中。后端跑完才回答/)
+    // The step is announced as it changes; the time ticking beside it is not part of it.
+    const notice = await screen.findByText(/^回测运行中：正在读取历史数据。离开本页不会取消/)
     expect(notice).not.toHaveTextContent('已用')
-    expect(screen.getByText(/^已用 \d+ 秒$/)).toBeInTheDocument()
+    expect(screen.getByText(/^已用 \d+ (秒|分钟)/)).toBeInTheDocument()
     gate.release()
-    expect(await screen.findByRole('heading', { name: '回测结果统计' })).toBeInTheDocument()
+    expect(await screen.findByText('Run ec383599', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(calls.runs).toHaveLength(1)
+    expect(calls.polls.length).toBeGreaterThanOrEqual(2)
   })
 
-  it('stops waiting when the page is left, and reads no result afterwards [D-B7-27]', async () => {
+  it('cancels a running job when asked, and says it made no run (FR-13)', async () => {
+    const user = userEvent.setup()
+    const calls = serveBacktest({ polls: [jobAnswer('backtests/job.running')] })
+    await renderBacktest()
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    await user.click(await screen.findByRole('button', { name: '取消回测' }))
+    expect(await screen.findByText(/已请求取消，将在下一个检查点停止。/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '取消回测' })).not.toBeInTheDocument()
+    expect(calls.cancels).toEqual([JOB])
+
+    server.use(http.get('/api/backtests/jobs/:jobId', jobAnswer('backtests/job.cancelled')))
+    expect(await screen.findByText(/回测已取消/, {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByText(/没有生成运行记录。/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '开始回测' })).toBeEnabled()
+    expect(calls.results).toEqual([])
+  })
+
+  it('says a cancel came too late once the result is being saved, and opens the run it made (FR-13)', async () => {
+    const user = userEvent.setup()
+    serveBacktest({
+      polls: [jobAnswer('backtests/job.running', { phase: 'PERSISTING' })],
+      cancel: jobAnswer('backtests/job.cancel.late'),
+    })
+    const { router } = await renderBacktest()
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    await user.click(await screen.findByRole('button', { name: '取消回测' }))
+    expect(await screen.findByText(/结果正在保存，已来不及取消，完成后照常可看。/)).toBeInTheDocument()
+    server.use(http.get('/api/backtests/jobs/:jobId', succeeded))
+    await waitFor(
+      () => {
+        expect(router.state.location.search).toMatchObject({ run: RUN })
+      },
+      { timeout: 5000 },
+    )
+  })
+
+  it('says why a cancel was refused, and keeps reading the job (FR-13)', async () => {
+    const user = userEvent.setup()
+    serveBacktest({
+      polls: [jobAnswer('backtests/job.running')],
+      cancel: () => respondWith('backtests/job.finished'),
+    })
+    await renderBacktest()
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    await user.click(await screen.findByRole('button', { name: '取消回测' }))
+    expect(await screen.findByText(/没有取消/)).toBeInTheDocument()
+    expect(screen.getByText(/backtest job has already finished/)).toBeInTheDocument()
+  })
+
+  it('keeps reading a job whose read failed, and says so (FR-13)', async () => {
+    const user = userEvent.setup()
+    serveBacktest({ polls: [jobAnswer('backtests/job.running'), broken, succeeded] })
+    const { router } = await renderBacktest()
+    await user.click(screen.getByRole('button', { name: '开始回测' }))
+    expect(
+      await screen.findByText(/^回测任务状态读取失败：服务内部错误。会继续每 2 秒重读。/, {}, { timeout: 5000 }),
+    ).toBeInTheDocument()
+    await waitFor(
+      () => {
+        expect(router.state.location.search).toMatchObject({ run: RUN })
+      },
+      { timeout: 5000 },
+    )
+  })
+
+  it('stops reading the job when the page is left, and reads no result afterwards [D-B7-27→M87]', async () => {
     const user = userEvent.setup()
     const gate = deferred()
     const calls = serveBacktest({
-      create: async () => {
+      submit: async () => {
         await gate.promise
-        return respondWith('backtests/created')
+        return jobAnswer('backtests/job.queued')()
       },
     })
     const { router } = await renderBacktest()
@@ -352,6 +499,7 @@ describe('backtest page · running', () => {
     await act(async () => {
       await gate.promise
     })
+    expect(calls.polls).toEqual([])
     expect(calls.results).toEqual([])
     expect(router.state.location.pathname).toBe('/settings')
   })
@@ -471,9 +619,9 @@ describe('backtest page · continuing on paper', () => {
         await paperGate.promise
         return respondWith('paper/from-backtest')
       },
-      create: async () => {
+      submit: async () => {
         await runGate.promise
-        return respondWith('backtests/created')
+        return jobAnswer('backtests/job.queued')()
       },
     })
     const { router } = await renderBacktest(`/backtest?run=${RUN}`)
@@ -535,10 +683,12 @@ describe('backtest page · history and comparison', () => {
     const user = userEvent.setup()
     const gate = deferred()
     serveBacktest({
-      create: async () => {
-        await gate.promise
-        return respondWith('backtests/created')
-      },
+      polls: [
+        async () => {
+          await gate.promise
+          return succeeded()
+        },
+      ],
     })
     const { router } = await renderBacktest()
     const table = await history()
@@ -550,8 +700,12 @@ describe('backtest page · history and comparison', () => {
       expect(router.state.location.search).toMatchObject({ compare: `${RUN},${OTHER}` })
     })
     gate.release()
-    await screen.findByRole('heading', { name: '回测结果统计' })
-    expect(router.state.location.search).toMatchObject({ run: RUN, compare: `${RUN},${OTHER}` })
+    await waitFor(
+      () => {
+        expect(router.state.location.search).toMatchObject({ run: RUN, compare: `${RUN},${OTHER}` })
+      },
+      { timeout: 5000 },
+    )
   })
 
   it('compares runs side by side, judging no unknown figure, and unchecks one on a second click [D-B7-41]', async () => {

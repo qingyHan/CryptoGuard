@@ -8,12 +8,14 @@ import {
   backtestAddressOf,
   executionMutations,
   executionQueries,
+  jobActive,
   newBacktestDraft,
   ResultView,
   strategyOf,
   type BacktestDraft,
+  type BacktestJob,
+  type BacktestJobPhase,
   type BacktestSearch,
-  type CreatedRun,
 } from '@/domains/execution'
 import { COINS, marketQueries } from '@/domains/market'
 import { useNow } from '@/shared/lib/clock'
@@ -51,25 +53,44 @@ const outcomeTone = (pct: number): 'neutral' | 'ok' | 'critical' =>
 
 const strategyLabel = (id: string | undefined): string => (id === undefined ? '—' : (strategyOf(id)?.label ?? id))
 
-/** A run started on this page: what was asked for, and the answer once it came. */
+/** A backtest submitted on this page: what was asked for, when, and the job once the backend took it. */
 interface Submitted {
   draft: BacktestDraft
-  startedAt: number
-  created: CreatedRun | undefined
+  submittedAt: number
+  jobId: string | undefined
 }
 
-/** Why a run did not finish, in the backend's words when it gave a reason. */
-function runFailure(error: unknown): string {
-  if (error instanceof ApiError && error.kind === 'timeout')
-    return '等待超过 300 秒仍没有结果；后端可能仍在运行，完成后会出现在运行历史中。'
-  if (error instanceof ApiError && error.kind === 'contract') return '后端的回答里没有可用的运行 ID，没有结果可读。'
-  const said = refusalText(error)
+const PHASE_TEXT: Readonly<Record<BacktestJobPhase, string>> = {
+  queued: '排队中',
+  'loading-data': '正在读取历史数据',
+  'running-strategy': '正在逐根运行策略',
+  persisting: '正在保存结果',
+  done: '已结束',
+}
+
+/** A business reason the backend gave, said for people where it is a known one. */
+function reasonText(said: string): string {
   const bars = /need >= (\d+) bars, got (\d+)/.exec(said)
   if (bars !== null) {
     return `数据不足：这个策略至少需要 ${bars[1] ?? '?'} 根 K 线，所选区间只读到 ${bars[2] ?? '?'} 根。可加长区间或换用更短的周期。（${said}）`
   }
   if (said.includes('No historical data found')) return `所选区间没有历史数据。（${said}）`
   return said
+}
+
+/** Why the backend did not take a backtest. */
+function submitFailure(error: unknown): string {
+  if (error instanceof ApiError && error.kind === 'contract') return '后端的回答里没有可用的任务 ID，无法跟踪这次回测。'
+  if (error instanceof ApiError && error.status === 429) return '进行中的回测已达上限，等已有的回测结束后再提交。'
+  if (error instanceof ApiError && error.code === 40_009) return '回测队列已满，请稍后再提交。'
+  return reasonText(refusalText(error))
+}
+
+/** Why a job ended without a run. */
+function jobFailure(job: BacktestJob): string {
+  if (job.errorCode === 10_004) return '回测执行中断：服务重启或停止，这次回测没有完成。可以重新运行。'
+  if (job.errorCode === 500 || job.errorMessage === undefined) return '回测失败：服务内部错误。'
+  return reasonText(job.errorMessage)
 }
 
 function RunCode({ runId }: { runId: string }): React.JSX.Element {
@@ -105,9 +126,10 @@ function RunCode({ runId }: { runId: string }): React.JSX.Element {
 
 /**
  * Backtesting: how a set of parameters would have done on history, and how it compares with earlier
- * runs. A run is checked here first, then run by the backend to the end before it answers (seconds,
- * or minutes for trades replayed tick by tick); leaving the page stops waiting, not the run. The run
- * open and the runs compared live in the address.
+ * runs. A run is checked here first, then submitted as a job the backend runs on its own; the page reads
+ * the job every two seconds, says which step it is at, can cancel it, and opens the run it made. Leaving
+ * the page stops reading, not the job: it finishes and appears in the history. The run open and the runs
+ * compared live in the address.
  */
 export function BacktestPage({ platform, address, onAddress }: BacktestPageProps): React.JSX.Element {
   const client = useQueryClient()
@@ -119,26 +141,39 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
   const recent = useQuery(executionQueries.recentRuns(platform))
   const historyDenied = useRefusal(recent)
   const result = useQuery({ ...executionQueries.run(platform, run ?? ''), enabled: run !== undefined })
-  const create = useMutation(executionMutations.createRun(platform))
+  const submit = useMutation(executionMutations.submitJob(platform))
+  const cancel = useMutation(executionMutations.cancelJob(platform))
   const toPaper = useMutation(executionMutations.paperFromRun(platform))
   const [draft, setDraft] = useState<BacktestDraft>(() => newBacktestDraft(Date.now()))
   const [submitted, setSubmitted] = useState<Submitted | undefined>(undefined)
-  // The wait for a run in flight, and the page being left: resources to release on unmount, not
-  // values to render. A run has its own wait; leaving ends it and every other answer still awaited.
-  const waiting = useRef<AbortController | undefined>(undefined)
+  const jobId = submitted?.jobId
+  const jobRead = useQuery({ ...executionQueries.job(platform, jobId ?? ''), enabled: jobId !== undefined })
+  const job = jobRead.data?.jobId === jobId ? jobRead.data : undefined
+  const running = submit.isPending || (jobId !== undefined && (job === undefined || jobActive(job)))
+  // The page being left: a resource to release on unmount, not a value to render; answers still awaited
+  // are not followed once it is.
   const leaving = useRef<AbortController | undefined>(undefined)
   useEffect(() => {
     const page = new AbortController()
     leaving.current = page
     return () => {
       page.abort()
-      waiting.current?.abort()
     }
   }, [])
 
+  // A job that made its run opens it, once; the history is read again to list it.
+  const openedRun = useRef<string | undefined>(undefined)
+  const madeRun = job?.status === 'succeeded' ? job.runId : undefined
+  useEffect(() => {
+    if (madeRun === undefined || openedRun.current === madeRun) return
+    openedRun.current = madeRun
+    onAddress((current) => ({ ...current, run: madeRun }))
+    void client.invalidateQueries({ queryKey: executionQueries.recentRunsKey() })
+  }, [madeRun, onAddress, client])
+
   const pairs = watchlist.data?.available.map((pair) => pair.symbol) ?? COINS.map((coin) => coin.symbol)
   const opened = run === undefined ? undefined : recent.data?.find((each) => each.runId === run)
-  const ownRun = submitted?.created?.runId === run ? submitted : undefined
+  const ownRun = submitted !== undefined && madeRun !== undefined && madeRun === run ? submitted : undefined
   const initialCash = ownRun === undefined ? opened?.initialCash : Number(ownRun.draft.initialCash)
 
   // Continues the open run on a paper account; the backend reads the run itself and answers the same
@@ -156,14 +191,24 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
   }
 
   const start = async (next: BacktestDraft): Promise<void> => {
-    const controller = new AbortController()
-    waiting.current = controller
-    setSubmitted({ draft: next, startedAt: Date.now(), created: undefined })
+    if (running) return
+    const signal = leaving.current?.signal
+    setSubmitted({ draft: next, submittedAt: Date.now(), jobId: undefined })
+    cancel.reset()
     try {
-      const created = await create.mutateAsync({ draft: next, signal: controller.signal })
-      setSubmitted({ draft: next, startedAt: Date.now(), created })
-      onAddress((current) => ({ ...current, run: created.runId }))
-      void client.invalidateQueries({ queryKey: executionQueries.recentRunsKey() })
+      const queued = await submit.mutateAsync(next)
+      if (signal?.aborted === true) return
+      setSubmitted({ draft: next, submittedAt: Date.now(), jobId: queued.jobId })
+    } catch {
+      // The failure is shown from the mutation's state.
+    }
+  }
+
+  const stop = async (id: string): Promise<void> => {
+    if (cancel.isPending) return
+    try {
+      const after = await cancel.mutateAsync(id)
+      client.setQueryData(executionQueries.jobKey(id), after)
     } catch {
       // The failure is shown from the mutation's state.
     }
@@ -178,8 +223,8 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
             value: `${ownRun.draft.symbol} · ${ownRun.draft.mode === 'trade-ticks' ? '逐笔' : ownRun.draft.interval}`,
           },
           { key: '区间', value: `${TIME.format(ownRun.draft.start)} – ${TIME.format(ownRun.draft.end)}` },
-          { key: '数据 · 引擎', value: `${ownRun.created?.dataSource ?? '—'} · ${ownRun.created?.engineMode ?? '—'}` },
-          { key: '数据版本', value: ownRun.created?.dataVersion ?? '未提供' },
+          { key: '数据 · 引擎', value: `${job?.dataSource ?? '—'} · ${job?.engineMode ?? '—'}` },
+          { key: '数据版本', value: job?.dataVersion ?? '未提供' },
         ]
       : opened !== undefined
         ? [
@@ -204,14 +249,42 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
             catalogueFailed={catalogue.isError}
             onRetryCatalogue={() => void catalogue.refetch()}
             pairs={pairs}
-            running={create.isPending}
+            running={running}
             onRun={(next) => void start(next)}
           />
-          {create.isPending && submitted !== undefined && (
+          {running && submitted !== undefined && (
             <Notice tone="neutral">
-              {/* Announced once; the time ticking beside it is not. */}
-              <output>回测运行中。后端跑完才回答；离开本页只停止等待，运行完成后会出现在运行历史中。</output>{' '}
-              <span className="tabular">已用 {formatDuration(now - submitted.startedAt)}</span>
+              {/* Announced as the step changes; the time ticking beside it is not. */}
+              <output>
+                {job === undefined
+                  ? '正在提交回测…'
+                  : `回测${job.status === 'queued' ? '已提交，排队中' : `运行中：${job.phase === undefined ? '—' : PHASE_TEXT[job.phase]}`}。离开本页不会取消，完成后会出现在运行历史中。`}
+                {job?.cancelRequested === true &&
+                  (job.phase === 'persisting'
+                    ? '结果正在保存，已来不及取消，完成后照常可看。'
+                    : '已请求取消，将在下一个检查点停止。')}
+              </output>{' '}
+              <span className="tabular">已用 {formatDuration(now - (job?.startedAt ?? submitted.submittedAt))}</span>
+              {job !== undefined && !job.cancelRequested && (
+                <Button size="sm" variant="ghost" disabled={cancel.isPending} onClick={() => void stop(job.jobId)}>
+                  取消回测
+                </Button>
+              )}
+            </Notice>
+          )}
+          {jobRead.isError && jobActive(job ?? jobRead.data) && (
+            <p className="flex flex-wrap items-center gap-2 text-sm text-warning-fg">
+              回测任务状态读取失败：{failureText(jobRead.error)}。会继续每 2 秒重读。
+            </p>
+          )}
+          {cancel.isError && (
+            <Notice tone="warning" icon={<WarningIcon size={16} />} title="没有取消">
+              {refusalText(cancel.error)}
+            </Notice>
+          )}
+          {job?.status === 'cancelled' && (
+            <Notice tone="neutral" title="回测已取消">
+              没有生成运行记录。
             </Notice>
           )}
           {toPaper.isError && (
@@ -219,9 +292,14 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
               {refusalText(toPaper.error)}
             </Notice>
           )}
-          {create.isError && (
+          {submit.isError && (
+            <Notice tone="warning" icon={<WarningIcon size={16} />} title="回测没有提交">
+              {submitFailure(submit.error)}
+            </Notice>
+          )}
+          {job?.status === 'failed' && (
             <Notice tone="warning" icon={<WarningIcon size={16} />} title="回测没有完成">
-              {runFailure(create.error)}
+              {jobFailure(job)}
             </Notice>
           )}
         </div>
@@ -294,7 +372,7 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
         denied={historyDenied}
         open={run}
         compared={compare}
-        fresh={submitted?.created?.runId}
+        fresh={madeRun}
         onOpen={(runId) => {
           onAddress((current) => ({ ...current, run: runId }))
         }}

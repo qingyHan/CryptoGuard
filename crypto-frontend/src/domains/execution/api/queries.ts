@@ -3,9 +3,9 @@ import { mutationOptions, queryOptions } from '@tanstack/react-query'
 import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
-import type { BacktestDraft } from '../model/backtest'
+import { jobActive, type BacktestDraft } from '../model/backtest'
 import type { DebugBar, PaperDraft, PaperSnapshot } from '../model/paper'
-import { createRun, fetchCatalogue, fetchRecentRuns, fetchRun } from './backtest-api'
+import { cancelJob, fetchCatalogue, fetchJob, fetchRecentRuns, fetchRun, submitJob } from './backtest-api'
 import {
   deletePaperAccount,
   feedDebugBar,
@@ -16,13 +16,14 @@ import {
   startPaperAccount,
   stopPaperAccount,
 } from './paper-api'
-import { AUTO_ACCOUNT_REFRESH_MS } from './refresh-policy'
+import { AUTO_ACCOUNT_REFRESH_MS, JOB_POLL_MS } from './refresh-policy'
 
 const executionKeys = {
   all: ['execution'] as const,
   catalogue: () => [...executionKeys.all, 'catalogue'] as const,
   run: (runId: string) => [...executionKeys.all, 'run', runId] as const,
   recentRuns: () => [...executionKeys.all, 'recent-runs'] as const,
+  job: (jobId: string) => [...executionKeys.all, 'job', jobId] as const,
   paper: (accountId: string) => [...executionKeys.all, 'paper', accountId] as const,
   paperAccounts: () => [...executionKeys.all, 'paper-accounts'] as const,
 }
@@ -53,6 +54,15 @@ const recentRunsQuery = (platform: Platform) =>
     retry: false,
   })
 
+/** A backtest job: read every two seconds until it ends, including after a failed read. */
+const jobQuery = (platform: Platform, jobId: string) =>
+  queryOptions({
+    queryKey: executionKeys.job(jobId),
+    queryFn: ({ signal }) => fetchJob(clientOf(platform.transport), jobId, signal),
+    refetchInterval: (query) => (query.state.data === undefined || jobActive(query.state.data) ? JOB_POLL_MS : false),
+    retry: false,
+  })
+
 /**
  * A paper account. Read again every minute while the backend moves it on its own (REALTIME); an
  * account fed only by hand changes only when the page feeds it.
@@ -78,18 +88,19 @@ export const executionQueries = {
   run: runQuery,
   recentRuns: recentRunsQuery,
   recentRunsKey: executionKeys.recentRuns,
+  job: jobQuery,
+  jobKey: executionKeys.job,
   paper: paperQuery,
   paperKey: executionKeys.paper,
   paperAccounts: paperAccountsQuery,
   paperAccountsKey: executionKeys.paperAccounts,
 }
 
-/** Runs a backtest; the page passes the signal that ends the wait when it is left. */
-const createRunMutation = (platform: Platform) =>
-  mutationOptions({
-    mutationFn: ({ draft, signal }: { draft: BacktestDraft; signal: AbortSignal }) =>
-      createRun(clientOf(platform.transport), draft, signal),
-  })
+const submitJobMutation = (platform: Platform) =>
+  mutationOptions({ mutationFn: (draft: BacktestDraft) => submitJob(clientOf(platform.transport), draft) })
+
+const cancelJobMutation = (platform: Platform) =>
+  mutationOptions({ mutationFn: (jobId: string) => cancelJob(clientOf(platform.transport), jobId) })
 
 const startPaperMutation = (platform: Platform) =>
   mutationOptions({ mutationFn: (draft: PaperDraft) => startPaperAccount(clientOf(platform.transport), draft) })
@@ -117,7 +128,8 @@ const deletePaperMutation = (platform: Platform) =>
   mutationOptions({ mutationFn: (accountId: string) => deletePaperAccount(clientOf(platform.transport), accountId) })
 
 export const executionMutations = {
-  createRun: createRunMutation,
+  submitJob: submitJobMutation,
+  cancelJob: cancelJobMutation,
   startPaper: startPaperMutation,
   stopPaper: stopPaperMutation,
   deletePaper: deletePaperMutation,

@@ -5,14 +5,16 @@ export {
   DATA_MODES,
   diffText,
   INTERVALS,
+  jobActive,
   MAX_COMPARED,
   newBacktestDraft,
   strategyOf,
   type BacktestDraft,
   type BacktestField,
+  type BacktestJob,
+  type BacktestJobPhase,
   type BacktestSearch,
   type CatalogueEntry,
-  type CreatedRun,
   type RecentRun,
 } from './backtest'
 export { drawdownOf, fillCounts, returnOf } from './result'

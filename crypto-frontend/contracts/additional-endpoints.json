@@ -30,6 +30,21 @@
       "method": "DELETE",
       "path": "/paper-trading/accounts/{}",
       "reason": "软删除模拟盘账户：之后对列表、详情与喂数都不可见（FR-17，09 M85）。"
+    },
+    {
+      "method": "POST",
+      "path": "/backtests/jobs",
+      "reason": "回测改为后端任务：提交后立即返回任务，不再在一次请求里等到跑完（FR-13，09 M87）。"
+    },
+    {
+      "method": "GET",
+      "path": "/backtests/jobs/{}",
+      "reason": "每 2 秒读任务的状态与阶段，成功后取它产生的 runId（FR-13，09 M87）。"
+    },
+    {
+      "method": "DELETE",
+      "path": "/backtests/jobs/{}",
+      "reason": "取消排队或执行中的回测任务（FR-13，09 M87）。"
     }
   ]
 }

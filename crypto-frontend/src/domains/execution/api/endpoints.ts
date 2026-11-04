@@ -4,8 +4,12 @@ import { endpoint } from '@/shared/lib/http'
 export const backtestEndpoints = {
   /** The strategies the engine runs. */
   strategies: endpoint('GET', '/backtests/strategies'),
-  /** Runs a backtest to the end before answering (up to minutes); answers with the run's id. */
-  createRun: endpoint('POST', '/backtests/runs'),
+  /** Submits a backtest the backend runs on its own; answers at once with the queued job. */
+  submitJob: endpoint('POST', '/backtests/jobs'),
+  /** A job: where it has got to, and the run it made once it succeeded. */
+  job: endpoint('GET', '/backtests/jobs/{jobId}'),
+  /** Cancels a job: a queued one at once, a running one at its next check. */
+  cancelJob: endpoint('DELETE', '/backtests/jobs/{jobId}'),
   /** A run's full result, with every fill and the equity curve. */
   run: endpoint('GET', '/backtests/runs/{runId}'),
   /** The account's most recent runs (`limit` 1–50), newest first. */
