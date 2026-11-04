@@ -100,7 +100,7 @@ describe('arbitrage · reading a window', () => {
       live: false,
     })
     expect(snapshot.items[2]?.sources.map((source) => source.type)).toEqual(['independent_job', 'mainline_alert'])
-    // Each basis apart: the mainline route is net only, the independent job's gross only [FR-23→M93].
+    // Each basis apart: the mainline route is net only, the independent job's gross only.
     expect(snapshot.routes[0]).toEqual({
       route: { low: 'okx', high: 'binance' },
       count: 1,

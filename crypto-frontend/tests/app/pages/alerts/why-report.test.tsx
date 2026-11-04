@@ -173,7 +173,7 @@ describe('Why report · reading', () => {
     expect(document.getElementById('evidence-onchain:SOL:15')?.className).toContain('border-brand')
   })
 
-  // FR-37→M92: the path is on the envelope; the deprecated execution_path left in data is not read.
+  // The path is on the envelope; the deprecated execution_path left in data is not read.
   it('says a figure is not given, not unmeasured, when the report does not name its path [FR-37→M92]', async () => {
     serveWhy({
       why: () => {
