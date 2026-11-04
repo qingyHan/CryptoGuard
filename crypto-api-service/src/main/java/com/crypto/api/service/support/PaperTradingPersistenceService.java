@@ -230,7 +230,10 @@ public class PaperTradingPersistenceService {
             BacktestTradingEngine.State state = objectMapper.readValue(
                     position.getEngineStateJson(), BacktestTradingEngine.State.class);
             return PaperTradingEngine.restore(position.getAccountId(), position.getSymbol(),
-                    position.getStrategyType(), params, state);
+                    position.getStrategyType(), params, state,
+                    new PaperTradingEngine.FeedState(position.getFeedMode(), position.getInterval(),
+                            position.getLastSignal(), position.getSignalSource(), position.getDataSource(),
+                            position.getDataFreshnessMs()));
         } catch (Exception ex) {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
                     "paper trading account state is invalid", ex);
@@ -353,6 +356,9 @@ public class PaperTradingPersistenceService {
                     .sourceCodeVersion(position.getSourceCodeVersion())
                     .engineState(state)
                     .params(params)
+                    .feeRate(params.getFeeRate())
+                    .slippageBps(params.getSlippageBps())
+                    .positionSize(params.getPositionSize())
                     .updatedAt(epochMillisOrNull(position.getUpdatedAt()))
                     .build();
         } catch (Exception ex) {

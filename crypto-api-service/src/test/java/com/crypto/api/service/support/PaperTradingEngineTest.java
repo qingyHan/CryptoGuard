@@ -145,6 +145,58 @@ class PaperTradingEngineTest {
                 .containsExactly(1_000L, 2_000L);
     }
 
+    @Test
+    @DisplayName("FR-22 应答说明这根 Bar 是否被采纳：重复为 DUPLICATE、更早为 STALE，不再静默忽略")
+    void onBar_saysWhetherTheBarWasTaken() {
+        PaperTradingEngine engine = PaperTradingEngine.start(
+                "paper-6", "BTC-USDT", "MANUAL", noFeeNoSlippage());
+
+        PaperTradingSnapshot taken = engine.onBar(bar(2_000L, "100", "100", "HOLD"));
+        PaperTradingSnapshot duplicate = engine.onBar(bar(2_000L, "100", "100", "BUY"));
+        PaperTradingSnapshot stale = engine.onBar(bar(1_000L, "100", "100", "BUY"));
+
+        assertThat(taken.getAccepted()).isTrue();
+        assertThat(taken.getRejectReason()).isNull();
+        assertThat(duplicate.getAccepted()).isFalse();
+        assertThat(duplicate.getRejectReason()).isEqualTo("DUPLICATE");
+        assertThat(stale.getAccepted()).isFalse();
+        assertThat(stale.getRejectReason()).isEqualTo("STALE");
+        assertThat(engine.snapshot().getAccepted()).as("不是喂数应答时不作答").isNull();
+    }
+
+    @Test
+    @DisplayName("FR-41 从持久化恢复后保留喂数元数据，被忽略的 Bar 应答仍带模式与来源")
+    void restore_keepsTheFeedMetadata() {
+        PaperTradingEngine engine = PaperTradingEngine.start("paper-7", "BTC-USDT", "MANUAL", noFeeNoSlippage());
+        engine.onBar(bar(1_000L, "100", "100", "HOLD"));
+
+        PaperTradingEngine restored = PaperTradingEngine.restore("paper-7", "BTC-USDT", "MANUAL",
+                noFeeNoSlippage(), engine.snapshotState(),
+                new PaperTradingEngine.FeedState("REALTIME", "1m", "HOLD", "SYSTEM", "REALTIME_KLINE", 250L));
+        PaperTradingSnapshot ignored = restored.onBar(bar(1_000L, "100", "100", "HOLD"));
+
+        assertThat(ignored.getAccepted()).isFalse();
+        assertThat(ignored.getFeedMode()).isEqualTo("REALTIME");
+        assertThat(ignored.getSignalSource()).isEqualTo("SYSTEM");
+        assertThat(ignored.getDataSource()).isEqualTo("REALTIME_KLINE");
+        assertThat(ignored.getDataFreshnessMs()).isEqualTo(250L);
+    }
+
+    @Test
+    @DisplayName("FR-21 快照公开账户的手续费率、滑点与仓位比例")
+    void snapshot_exposesTheTradingSettings() {
+        BacktestParams params = noFeeNoSlippage();
+        params.setFeeRate(new BigDecimal("0.001"));
+        params.setSlippageBps(5);
+        params.setPositionSize(new BigDecimal("0.95"));
+
+        PaperTradingSnapshot snapshot = PaperTradingEngine.start("paper-8", "BTC-USDT", "MANUAL", params).snapshot();
+
+        assertThat(snapshot.getFeeRate()).isEqualByComparingTo("0.001");
+        assertThat(snapshot.getSlippageBps()).isEqualTo(5);
+        assertThat(snapshot.getPositionSize()).isEqualByComparingTo("0.95");
+    }
+
     private BacktestParams noFeeNoSlippage() {
         return BacktestParams.builder()
                 .symbol("BTC-USDT")

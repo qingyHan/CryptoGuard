@@ -522,6 +522,29 @@ class PaperTradingPersistenceServiceTest {
     }
 
     @Test
+    @DisplayName("FR-41 恢复引擎时带回库中的喂数元数据；FR-21 读出的快照带交易参数")
+    void restoredEngineAndSnapshotCarryFeedMetadataAndSettings() throws Exception {
+        PaperTradingPosition position = position("paper-meta", "RUNNING");
+        position.setFeedMode("REALTIME");
+        position.setInterval("1m");
+        position.setLastSignal("HOLD");
+        position.setSignalSource("SYSTEM");
+        position.setDataSource("REALTIME_KLINE");
+        position.setDataFreshnessMs(250L);
+        when(positionMapper.selectOne(any())).thenReturn(position);
+
+        PaperTradingSnapshot restored = service.loadEngineForUpdate("paper-meta").snapshot();
+        PaperTradingSnapshot read = service.loadSnapshot("paper-meta");
+
+        assertThat(restored.getFeedMode()).isEqualTo("REALTIME");
+        assertThat(restored.getDataSource()).isEqualTo("REALTIME_KLINE");
+        assertThat(restored.getDataFreshnessMs()).isEqualTo(250L);
+        assertThat(read.getFeeRate()).isEqualByComparingTo("0");
+        assertThat(read.getSlippageBps()).isZero();
+        assertThat(read.getPositionSize()).isEqualByComparingTo("1");
+    }
+
+    @Test
     @DisplayName("FR-17 快照没有更新时间时不报，不拿当前时间顶替")
     void loadSnapshot_missingUpdatedAtIsNull() throws Exception {
         when(positionMapper.selectOne(any())).thenReturn(position("paper-no-time", "RUNNING"));
