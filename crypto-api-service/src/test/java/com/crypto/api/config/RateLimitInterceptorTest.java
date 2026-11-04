@@ -117,6 +117,25 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    void shouldClassifyBacktestJobSubmitAsHeavyButNotItsPolling() throws Exception {
+        // FR-13：提交任务与同步运行同属 HEAVY；按 2 秒轮询任务状态不能被 HEAVY 的每分钟 20 次挡住
+        MockHttpServletRequest submit = new MockHttpServletRequest("POST", "/api/backtests/jobs");
+        submit.setRemoteAddr("10.0.0.21");
+        for (int i = 0; i < 20; i++) {
+            assertTrue(interceptor.preHandle(submit, new MockHttpServletResponse(), new Object()));
+        }
+        MockHttpServletResponse limited = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(submit, limited, new Object()));
+        assertEquals(429, limited.getStatus());
+
+        MockHttpServletRequest poll = new MockHttpServletRequest("GET", "/api/backtests/jobs/0123456789abcdef0123456789abcdef");
+        poll.setRemoteAddr("10.0.0.22");
+        for (int i = 0; i < 30; i++) {
+            assertTrue(interceptor.preHandle(poll, new MockHttpServletResponse(), new Object()));
+        }
+    }
+
+    @Test
     void shouldClassifyCognitionStreamAsHeavyEndpoint() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/cognition/chat/stream");
         request.setRemoteAddr("10.0.0.8");

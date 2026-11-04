@@ -156,6 +156,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             "/api/auth/login", "/api/auth/register", "/api/auth/refresh");
     private static final java.util.List<String> HEAVY_PATTERNS = java.util.List.of(
             "/api/backtests/runs", "/api/backtests/runs/**",
+            // FR-13：只有提交任务属 HEAVY；GET/DELETE /jobs/{id} 是轮询与取消
+            "/api/backtests/jobs",
             "/api/replay/**", "/api/cognition/chat/stream");
 
     private Tier classifyTier(String uri) {
