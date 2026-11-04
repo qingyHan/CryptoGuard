@@ -39,6 +39,14 @@ public enum BizCode {
     BACKTEST_RESULT_TOO_LARGE (40005, HttpStatus.BAD_REQUEST),
     /** 模拟盘账户已停止，不再接受喂数 */
     PAPER_ACCOUNT_STOPPED (40006, HttpStatus.CONFLICT),
+    /** 回测任务不存在或无权访问 */
+    BACKTEST_JOB_NOT_FOUND (40007, HttpStatus.NOT_FOUND),
+    /** 当前用户进行中的回测任务已达上限 */
+    BACKTEST_JOB_LIMIT (40008, HttpStatus.TOO_MANY_REQUESTS),
+    /** 本实例回测队列已满，稍后再提交 */
+    BACKTEST_JOB_QUEUE_FULL (40009, HttpStatus.SERVICE_UNAVAILABLE),
+    /** 回测任务已结束，不能再取消 */
+    BACKTEST_JOB_FINISHED (40010, HttpStatus.CONFLICT),
 
     // Collector / Flink
     COLLECTOR_UNAVAILABLE (50001, HttpStatus.SERVICE_UNAVAILABLE),

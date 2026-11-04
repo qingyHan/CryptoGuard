@@ -17,7 +17,9 @@ import java.util.regex.Pattern;
 @Component("mysqlSchema")
 public class MysqlSchemaHealthIndicator implements HealthIndicator {
 
-    static final long MINIMUM_COMPATIBLE_VERSION = 20260912L;
+    /** API 需要的最低迁移版本：20261104 新增 backtest_jobs（FR-13）。 */
+    static final long MINIMUM_COMPATIBLE_VERSION = 20261104L;
+    static final long MINIMUM_COMPATIBLE_MINOR = 0L;
     private static final Pattern VERSION_PATTERN = Pattern.compile("([0-9]+)(?:\\.([0-9]+))?");
     private static final Pattern MYSQL_DEFINER_PATTERN = Pattern.compile(
             "([A-Za-z0-9_]{1,32})@([A-Za-z0-9_.:%-]{1,255})");
@@ -36,6 +38,11 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
                 SELECT 1 FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'alert_ingestion_receipts'
               ) AS alert_receipt_ready,
+              EXISTS (
+                SELECT 1 FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'backtest_jobs'
+                  AND INDEX_NAME = 'uk_backtest_job_id' AND NON_UNIQUE = 0
+              ) AS backtest_jobs_ready,
               2 = (
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'alert_notification_deliveries'
@@ -191,7 +198,7 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
 
             return Health.up()
                     .withDetail("latestSuccessfulVersion", latestVersion)
-                    .withDetail("contract", "20260912.2-alert-outbox-and-schema-ownership")
+                    .withDetail("contract", "20261104-backtest-jobs")
                     .build();
         } catch (RuntimeException ex) {
             return Health.down()
@@ -213,7 +220,7 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
             long major = Long.parseLong(matcher.group(1));
             long minor = matcher.group(2) == null ? 0L : Long.parseLong(matcher.group(2));
             return major > MINIMUM_COMPATIBLE_VERSION
-                    || (major == MINIMUM_COMPATIBLE_VERSION && minor >= 2L);
+                    || (major == MINIMUM_COMPATIBLE_VERSION && minor >= MINIMUM_COMPATIBLE_MINOR);
         } catch (NumberFormatException ex) {
             return false;
         }

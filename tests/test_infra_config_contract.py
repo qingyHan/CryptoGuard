@@ -534,8 +534,11 @@ def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
     assert "path: /actuator/health/readiness" in api_deployment
     assert "path: /actuator/health/liveness" in api_deployment
     assert "include: readinessState,db,mysqlSchema" in api_application
-    assert "MINIMUM_COMPATIBLE_VERSION = 20260912L" in schema_health
-    assert "minor >= 2L" in schema_health
+    # FR-13：API 需要 V20261104 的 backtest_jobs；低于它的迁移头不得就绪
+    assert "MINIMUM_COMPATIBLE_VERSION = 20261104L" in schema_health
+    assert "MINIMUM_COMPATIBLE_MINOR = 0L" in schema_health
+    assert "minor >= MINIMUM_COMPATIBLE_MINOR" in schema_health
+    assert "backtest_jobs_ready" in schema_health
     assert "alert_outbox_ready" in schema_health
     assert "alert_receipt_ready" in schema_health
     assert "alert_optional_price_ready" in schema_health

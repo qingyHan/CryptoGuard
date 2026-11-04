@@ -46,7 +46,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = BacktestRunController.class)
-@Import({ SecurityConfig.class, BacktestRunControllerIntegrationTest.TestConfig.class, com.crypto.api.config.ClientIpResolver.class })
+@Import({ SecurityConfig.class, BacktestRunControllerIntegrationTest.TestConfig.class, com.crypto.api.config.ClientIpResolver.class,
+        com.crypto.api.service.backtest.BacktestRunExecutor.class })
 @SuppressWarnings("null")
 class BacktestRunControllerIntegrationTest {
 
@@ -126,6 +127,8 @@ class BacktestRunControllerIntegrationTest {
 
     @Test
     void createRunShouldReturnHttp400WhenHistoricalDataIsMissing() throws Exception {
+        // 策略类型在载入数据前校验（FR-13 任务提交即校验）；此处策略有效，才走到「没有历史数据」
+        when(strategyRegistry.supports("MACD")).thenReturn(true);
         when(backtestDataService.loadHistoricalKlines(any(BacktestParams.class), any())).thenReturn(List.of());
 
         mockMvc.perform(post("/api/backtests/runs")
@@ -146,6 +149,8 @@ class BacktestRunControllerIntegrationTest {
 
     @Test
     void createRunShouldAlsoServeUnversionedBacktestsFacade() throws Exception {
+        // 策略类型在载入数据前校验（FR-13 任务提交即校验）；此处策略有效，才走到「没有历史数据」
+        when(strategyRegistry.supports("MACD")).thenReturn(true);
         when(backtestDataService.loadHistoricalKlines(any(BacktestParams.class), any())).thenReturn(List.of());
 
         mockMvc.perform(post("/api/backtests/runs")
@@ -196,6 +201,9 @@ class BacktestRunControllerIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(40001))
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Unknown strategy type")));
+        // 未知策略在载入数据前就被拒绝，不白跑一次 ClickHouse 查询
+        org.mockito.Mockito.verify(backtestDataService, org.mockito.Mockito.never())
+                .loadHistoricalKlines(any(BacktestParams.class), any());
     }
 
     @Test

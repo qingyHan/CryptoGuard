@@ -84,6 +84,10 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
     private void replay(List<KlineData> klines, BacktestParams params, BiConsumer<KlineData, SignalResult> onSignal) {
         onBeforeLoop(klines, params);
         for (int i = getStartIndex(params); i < klines.size(); i++) {
+            // 回测任务被取消时中断执行线程（FR-13）；大区间的逐根循环是主要耗时，在这里停下
+            if (Thread.currentThread().isInterrupted()) {
+                throw new java.util.concurrent.CancellationException("backtest cancelled");
+            }
             KlineData current = klines.get(i);
             if (current == null || current.getClose() == null) {
                 continue;
