@@ -2,7 +2,6 @@ package com.crypto.api.cognition.impl;
 
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.ModelPredictionSource;
-import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
