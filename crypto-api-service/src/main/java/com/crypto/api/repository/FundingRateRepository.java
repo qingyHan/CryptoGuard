@@ -108,15 +108,14 @@ public class FundingRateRepository {
             dateTime(rs, "processed_at"));
 
     private static LocalDateTime dateTime(ResultSet rs, String column) throws SQLException {
-        Timestamp value = rs.getTimestamp(column);
+        LocalDateTime value = com.crypto.api.support.JdbcTimes.utcDateTime(rs, column);
         if (value == null) {
             throw new SQLException("资金费率事实缺少时间列: " + column);
         }
-        return DateTimeUtil.timestampToUtcDateTime(value.getTime());
+        return value;
     }
 
     private static LocalDateTime nullableDateTime(ResultSet rs, String column) throws SQLException {
-        Timestamp value = rs.getTimestamp(column);
-        return value == null ? null : DateTimeUtil.timestampToUtcDateTime(value.getTime());
+        return com.crypto.api.support.JdbcTimes.utcDateTime(rs, column);
     }
 }

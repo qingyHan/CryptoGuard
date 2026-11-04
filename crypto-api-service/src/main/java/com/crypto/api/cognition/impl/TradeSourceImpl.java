@@ -106,8 +106,7 @@ public class TradeSourceImpl implements TradeSource {
 
         @Override
         public TradeEvent mapRow(ResultSet rs, int rowNum) throws SQLException {
-            Timestamp eventTimeTs = rs.getTimestamp("event_time");
-            Long eventTimeMillis = eventTimeTs != null ? eventTimeTs.getTime() : null;
+            Long eventTimeMillis = com.crypto.api.support.JdbcTimes.utcEpochMillis(rs, "event_time");
 
             // 侧边主动买卖解析: side='sell' 代表买方是 Maker (被动成交，主动卖单砸盘)
             String side = rs.getString("side");

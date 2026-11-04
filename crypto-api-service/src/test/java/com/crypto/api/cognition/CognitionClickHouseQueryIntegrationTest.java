@@ -154,4 +154,32 @@ class CognitionClickHouseQueryIntegrationTest {
                 () -> service.replay("BTC-USDT", target.format(DATE_TIME), "0xnot-there"));
         assertTrue(error.getMessage().contains("excluded transfer"));
     }
+
+    @Test
+    @DisplayName("N-17 非 UTC 的 JVM 上，JdbcTimes 读出的仍是库里的 UTC 时间")
+    void utcTimesSurviveANonUtcJvm() {
+        java.util.TimeZone original = java.util.TimeZone.getDefault();
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+        try {
+            jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS n17_times (id UInt8, ts DateTime) ENGINE = MergeTree ORDER BY id");
+            jdbcTemplate.execute("TRUNCATE TABLE n17_times");
+            jdbcTemplate.execute("INSERT INTO n17_times VALUES (1, toDateTime('2026-11-04 08:00:00', 'UTC'))");
+
+            LocalDateTime byName = jdbcTemplate.queryForObject("SELECT ts FROM n17_times WHERE id = 1",
+                    (rs, row) -> com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ts"));
+            LocalDateTime byIndex = jdbcTemplate.queryForObject("SELECT ts FROM n17_times WHERE id = 1",
+                    (rs, row) -> com.crypto.api.support.JdbcTimes.utcDateTime(rs, 1));
+            Long millis = jdbcTemplate.queryForObject("SELECT ts FROM n17_times WHERE id = 1",
+                    (rs, row) -> com.crypto.api.support.JdbcTimes.utcEpochMillis(rs, "ts"));
+
+            assertEquals(LocalDateTime.of(2026, 11, 4, 8, 0), byName);
+            assertEquals(LocalDateTime.of(2026, 11, 4, 8, 0), byIndex);
+            assertEquals(java.time.Instant.parse("2026-11-04T08:00:00Z").toEpochMilli(), millis);
+            org.junit.jupiter.api.Assertions.assertNull(jdbcTemplate.queryForObject(
+                    "SELECT CAST(NULL AS Nullable(DateTime))",
+                    (rs, row) -> com.crypto.api.support.JdbcTimes.utcDateTime(rs, 1)));
+        } finally {
+            java.util.TimeZone.setDefault(original);
+        }
+    }
 }
