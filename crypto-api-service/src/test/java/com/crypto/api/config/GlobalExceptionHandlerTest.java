@@ -69,6 +69,18 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    @DisplayName("N-08 日期时间解析失败 → 400（此前未映射，落到 500），提示无法解析的值")
+    void handleDateTimeParse_returnsBadRequest() {
+        ResponseEntity<ApiResponse<Void>> response = handler.handleDateTimeParse(
+                new java.time.format.DateTimeParseException("Text 'bad' could not be parsed", "bad", 0));
+
+        assertEquals(400, response.getStatusCode().value());
+        var body = Objects.requireNonNull(response.getBody());
+        assertEquals(400, body.getCode());
+        assertTrue(body.getMessage().contains("bad"));
+    }
+
+    @Test
     @DisplayName("参数类型不匹配 → 400，提示参数名和期望类型")
     void handleTypeMismatch_returnsBadRequest() {
         MethodArgumentTypeMismatchException ex = mock(MethodArgumentTypeMismatchException.class);

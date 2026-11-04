@@ -213,6 +213,19 @@ class MarketRealtimeControllerIntegrationTest {
                 .andExpect(jsonPath("$.message").value("price not found for symbol: btcusdt"));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"unsupported", "okx", "binance"})
+    void getKlineShouldRejectSourcesItCannotServe(String source) throws Exception {
+        // N-14：K 线只有融合口径；此前 source 被忽略，okx 还会原样回显，读者以为拿到的是单所 K 线
+        mockMvc.perform(get("/api/market/kline")
+                        .param("symbol", "BTCUSDT")
+                        .param("source", source)
+                        .param("interval", "1m"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("fused")));
+        verify(marketDataService, org.mockito.Mockito.never()).getKlineData(any());
+    }
+
     @Test
     void getKlineShouldNormalizeSourceInResponse() throws Exception {
         when(marketDataService.getKlineData(any())).thenReturn(MarketDataDTO.KlineResponse.builder()
@@ -233,7 +246,7 @@ class MarketRealtimeControllerIntegrationTest {
 
         mockMvc.perform(get("/api/market/kline")
                         .param("symbol", "BTCUSDT")
-                        .param("source", "unsupported")
+                        .param("source", "FUSED")
                         .param("interval", "1m"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))

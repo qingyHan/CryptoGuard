@@ -12,6 +12,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DisplayName("PaperTradingEngine")
 class PaperTradingEngineTest {
 
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("N-07 引擎拒绝非正价格的 Bar（校验之外的防线：内部喂数路径不经过 @Valid）")
+    void engineRejectsNonPositivePrices() {
+        PaperTradingEngine engine = PaperTradingEngine.start("paper-guard", "BTC-USDT", "MANUAL",
+                com.crypto.api.dto.BacktestParams.builder().symbol("BTC-USDT").strategyType("MANUAL")
+                        .startTime(1L).endTime(2L).initialCash(new java.math.BigDecimal("1000")).build());
+        for (String[] prices : new String[][] {{"0", "1"}, {"1", "0"}, {"-1", "1"}}) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> engine.onBar(
+                            com.crypto.api.dto.PaperTradingBarRequest.builder().timestamp(1_000L)
+                                    .open(new java.math.BigDecimal(prices[0])).close(new java.math.BigDecimal(prices[1]))
+                                    .signal("BUY").build()))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        org.assertj.core.api.Assertions.assertThat(engine.snapshot().getResult().getTrades()).isEmpty();
+    }
+
     private static final BigDecimal INITIAL_CASH = new BigDecimal("10000");
 
     @Test

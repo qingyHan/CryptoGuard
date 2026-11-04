@@ -55,6 +55,11 @@ public class PaperTradingEngine {
     }
 
     public PaperTradingSnapshot onBar(PaperTradingBarRequest bar) {
+        // 请求体已按 @Positive 校验；内部喂数路径（实时、调度）不经过校验，这里再守一道
+        if (bar.getOpen() == null || bar.getOpen().signum() <= 0
+                || bar.getClose() == null || bar.getClose().signum() <= 0) {
+            throw new IllegalArgumentException("paper trading bar prices must be positive");
+        }
         if (isDuplicateOrStale(bar.getTimestamp())) {
             return snapshot();
         }

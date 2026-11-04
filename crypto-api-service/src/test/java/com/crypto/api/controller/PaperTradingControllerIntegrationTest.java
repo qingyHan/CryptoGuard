@@ -231,6 +231,23 @@ class PaperTradingControllerIntegrationTest {
                 .andExpect(jsonPath("$.code").value(com.crypto.api.exception.BizCode.PAPER_ACCOUNT_STOPPED.getCode()));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "{\"timestamp\": 1713830400000, \"open\": 0, \"close\": 101}",
+            "{\"timestamp\": 1713830400000, \"open\": 100, \"close\": -1}",
+            "{\"timestamp\": 1713830400000, \"open\": -5, \"close\": 101}",
+            "{\"timestamp\": 1713830400000, \"close\": 101}"
+    })
+    void barsWithoutPositiveOpenAndCloseAreRejected(String body) throws Exception {
+        // N-07：open 为 0 曾在引擎里除零得 500，负价被接受；open 必填
+        mockMvc.perform(post("/api/paper-trading/accounts/paper-abc/bars")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verify(paperTradingService, org.mockito.Mockito.never()).onBar(any(), any());
+    }
+
     @Test
     void listAccountsRequiresAuthentication() throws Exception {
         mockMvc.perform(get("/api/paper-trading/accounts"))

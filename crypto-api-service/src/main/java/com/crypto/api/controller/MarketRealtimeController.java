@@ -98,7 +98,11 @@ public class MarketRealtimeController {
             @RequestParam(defaultValue = "1m") String interval,
             @RequestParam(defaultValue = "fused") String source,
             @RequestParam(defaultValue = "100") Integer limit) {
-        String normalizedSource = normalizeSource(source);
+        // K 线只有融合口径（N-14）：此前 source 被忽略、okx 等还原样回显，读者以为拿到的是单所 K 线
+        if (!"fused".equalsIgnoreCase(source.trim())) {
+            throw BusinessException.badRequest("kline source must be fused: only fused klines are stored");
+        }
+        String normalizedSource = "fused";
         MarketDataDTO.KlineQueryRequest request = MarketDataDTO.KlineQueryRequest.builder()
                 .symbol(symbol)
                 .interval(interval)
