@@ -253,6 +253,9 @@ const BACKTEST_RESULT_CAPTURE =
 const STRATEGY_CAPTURE =
   'capture: crypto-api-service StrategyController on the local compose stack, 2026-10-23 (a throwaway user; the four seeded strategies)'
 
+const STRATEGY_CHECK_CAPTURE =
+  'capture: crypto-api-service StrategyController on the local compose stack, 2026-11-04 after FR-09/10/39 (the test user; DOGE-USDT is outside the collected pool; the PRICE_ALERT row for the toggle was put in the table for the capture and removed after it, since such a strategy can no longer be saved)'
+
 const ARBITRAGE_CAPTURE =
   'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-23 (no opportunity in 168 hours; the running image writes 0 for the empty averages and no latest_detected_at)'
 const ARBITRAGE_LIVE_CAPTURE =
@@ -2077,26 +2080,65 @@ const SAMPLES = {
     },
   },
   'strategies/validate.ok': {
-    source: STRATEGY_CAPTURE,
+    source: STRATEGY_CHECK_CAPTURE,
     status: 200,
     headers: traced('trace-strategy-validate'),
     body: {
       code: 200,
       message: 'Strategy configuration is valid',
-      data: { valid: true },
-      timestamp: '2026-10-23T10:19:36.818892046Z',
+      data: {
+        valid: true,
+        errors: [],
+      },
+      timestamp: '2026-11-04T12:46:53.820409670Z',
       success: true,
     },
   },
   'strategies/validate.refused': {
-    source: STRATEGY_CAPTURE,
-    status: 400,
+    source: STRATEGY_CHECK_CAPTURE,
+    status: 200,
     headers: traced('trace-strategy-validate-refused'),
     body: {
-      code: 10001,
+      code: 200,
       message: 'Strategy configuration is invalid',
-      timestamp: '2026-10-23T10:19:36.971269455Z',
-      success: false,
+      data: {
+        valid: false,
+        errors: [
+          {
+            field: 'parameters.threshold',
+            code: 'OUT_OF_RANGE',
+            message: 'threshold 须在 0.1 到 50 之间，收到：60',
+          },
+          {
+            field: 'symbols',
+            code: 'NOT_COLLECTABLE',
+            message: '交易对不在可采集范围内：DOGE-USDT',
+          },
+        ],
+      },
+      timestamp: '2026-11-04T12:46:53.854009282Z',
+      success: true,
+    },
+  },
+  'strategies/validate.unsupported': {
+    source: STRATEGY_CHECK_CAPTURE,
+    status: 200,
+    headers: traced('trace-strategy-validate-unsupported'),
+    body: {
+      code: 200,
+      message: 'Strategy configuration is invalid',
+      data: {
+        valid: false,
+        errors: [
+          {
+            field: 'strategyType',
+            code: 'UNSUPPORTED_TYPE',
+            message: '策略类型 VOLATILITY_ALERT 引擎不执行，不能保存；已有的这类策略可以停用或删除',
+          },
+        ],
+      },
+      timestamp: '2026-11-04T12:46:53.881859023Z',
+      success: true,
     },
   },
   'strategies/created': {
@@ -2162,6 +2204,17 @@ const SAMPLES = {
       message: 'Strategy enabled successfully',
       timestamp: '2026-10-23T10:19:37.264425054Z',
       success: true,
+    },
+  },
+  'strategies/toggle.unrun': {
+    source: STRATEGY_CHECK_CAPTURE,
+    status: 409,
+    headers: traced('trace-strategy-toggle-unrun'),
+    body: {
+      code: 10003,
+      message: '策略类型 PRICE_ALERT 引擎不执行，不能启用',
+      timestamp: '2026-11-04T12:46:55.136357955Z',
+      success: false,
     },
   },
   'strategies/deleted': {

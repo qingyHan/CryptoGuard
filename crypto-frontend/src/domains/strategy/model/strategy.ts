@@ -3,7 +3,6 @@
  * it is on. The backend syncs strategies to the Flink engine; how often one fired is counted there.
  */
 import { normalizeSymbol } from '@/domains/market/model'
-import type { ApiError } from '@/shared/lib/errors'
 import { countIn, isRecord, momentIn, numberIn, textIn, type Fields } from '@/shared/lib/fields'
 
 export interface Strategy {
@@ -101,10 +100,38 @@ export function statisticsOf(strategies: readonly Strategy[]): {
   return { total: strategies.length, enabled: strategies.filter((each) => each.enabled).length, byType }
 }
 
-/** The backend found the strategy invalid before saving it; it does not say which part. */
+/** One thing the backend's check found wrong: the field (`parameters.<key>` for a parameter), a code, and why. */
+export interface StrategyProblem {
+  field: string
+  code: string
+  message: string
+}
+
+function problemOf(raw: unknown): StrategyProblem {
+  const field = isRecord(raw) ? textIn(raw, 'field') : undefined
+  const code = isRecord(raw) ? textIn(raw, 'code') : undefined
+  const message = isRecord(raw) ? textIn(raw, 'message') : undefined
+  if (field === undefined || code === undefined || message === undefined)
+    throw new TypeError('A validation problem lacks its field, code or message.')
+  return { field, code, message }
+}
+
+/** The backend's check of a strategy: the problems it found, none when it is valid. */
+export function problemsOf(data: unknown): readonly StrategyProblem[] {
+  if (!isRecord(data) || typeof data['valid'] !== 'boolean' || !Array.isArray(data['errors']))
+    throw new TypeError('The validation answered without valid and errors.')
+  const problems = data['errors'].map(problemOf)
+  if (data['valid'] !== (problems.length === 0)) throw new TypeError('The validation contradicts its own problems.')
+  return problems
+}
+
+/** The backend found the strategy invalid before saving it, and said why. */
 export class StrategyRefused extends Error {
-  constructor(options: { cause: ApiError }) {
-    super('The backend found the strategy invalid.', options)
+  readonly problems: readonly StrategyProblem[]
+
+  constructor(problems: readonly StrategyProblem[]) {
+    super('The backend found the strategy invalid.')
     this.name = 'StrategyRefused'
+    this.problems = problems
   }
 }

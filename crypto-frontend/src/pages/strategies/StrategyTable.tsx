@@ -62,22 +62,20 @@ function StateCell({
   failure: string | undefined
   onToggle: StrategyTableProps['onToggle']
 }): React.JSX.Element {
-  // A type the engine does not run can be switched off, not on.
-  const unrun = !typeOf(strategy.type).executes
+  // Whether a type may be switched on is the backend's to say; its refusal shows under the switch.
   return (
     <span className="inline-flex flex-col items-start gap-0.5">
       <span className="inline-flex items-center gap-2">
         <Switch
           label={`启用 ${strategy.name}`}
           checked={strategy.enabled}
-          disabled={switching || (unrun && !strategy.enabled)}
+          disabled={switching}
           onChange={(enabled) => {
             onToggle(strategy, enabled)
           }}
         />
         <span className="text-xs text-text-2">{switching ? '应用中…' : strategy.enabled ? '已启用' : '已停用'}</span>
       </span>
-      {unrun && <span className="text-xs whitespace-normal text-text-3">后端不执行此类型</span>}
       {failure !== undefined && (
         <span role="alert" className="text-xs whitespace-normal text-critical-fg">
           {failure}

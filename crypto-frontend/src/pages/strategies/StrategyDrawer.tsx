@@ -32,13 +32,10 @@ export interface StrategyDrawerProps {
   onSaved: (saved: Strategy, created: boolean) => void
 }
 
-/** Why the save failed, in words; the backend's check names no field, so the page says what it checked. */
+/** Why the save failed, in the backend's words: its check names each problem it found. */
 function failureWords(error: unknown): { title: string; text: string } {
   if (error instanceof StrategyRefused) {
-    return {
-      title: '后端判定配置无效',
-      text: '后端只返回「配置无效」，没有说明是哪一项；常见原因是交易对不在可采集池中，或类型、参数不被接受。本页已核对：名称、类型、交易对已填写，参数在允许范围内。',
-    }
+    return { title: '后端判定配置无效', text: error.problems.map((problem) => problem.message).join('；') }
   }
   return { title: '保存失败', text: refusalText(error) }
 }
@@ -129,9 +126,9 @@ export function StrategyDrawer({
             </Select>
             {!type.creatable && (
               <span className="text-xs text-text-3">
-                {type.executes
+                {type.editable
                   ? '这是旧版本的类型：后端按对应的新类型执行，参数可以修改；类型不能更改。'
-                  : '这是旧版本的类型：后端不执行它，参数不能在这里修改，保存时原样保留；不能启用。'}
+                  : '这是旧版本的类型：参数不能在这里修改，保存时原样提交，由后端判断是否接受。'}
               </span>
             )}
           </label>
@@ -224,8 +221,6 @@ export function StrategyDrawer({
             label="启用"
             showLabel
             checked={draft.enabled}
-            // A type the engine does not run can be switched off, not on.
-            disabled={!type.executes && !draft.enabled}
             onChange={(enabled) => {
               set({ enabled })
             }}

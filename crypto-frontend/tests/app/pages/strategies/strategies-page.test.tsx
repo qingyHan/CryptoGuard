@@ -339,7 +339,7 @@ describe('strategies page · creating and editing', () => {
     expect(screen.queryByRole('dialog', { name: '新建策略' })).not.toBeInTheDocument()
   })
 
-  it('says the backend found the strategy invalid without pretending to know which part, and saves nothing', async () => {
+  it('shows each problem the backend’s check found, in its words, and saves nothing [FR-09→M91]', async () => {
     const user = userEvent.setup()
     const { writes } = serveStrategies({ validate: () => respondWith('strategies/validate.refused') })
     await renderStrategies()
@@ -350,7 +350,11 @@ describe('strategies page · creating and editing', () => {
     await user.click(within(drawer).getByRole('switch', { name: '全部交易对' }))
     await user.click(within(drawer).getByRole('button', { name: '创建' }))
     expect(await within(drawer).findByText('后端判定配置无效')).toBeInTheDocument()
-    expect(within(drawer).getByText(/后端只返回「配置无效」，没有说明是哪一项/)).toBeInTheDocument()
+    expect(
+      within(drawer).getByText('threshold 须在 0.1 到 50 之间，收到：60；交易对不在可采集范围内：DOGE-USDT', {
+        exact: false,
+      }),
+    ).toBeInTheDocument()
     expect(writes.map((write) => write.path)).toEqual(['/api/strategies/validate'])
     expect(writes[0]?.body).toMatchObject({ symbols: '*' })
   })
@@ -381,9 +385,10 @@ describe('strategies page · creating and editing', () => {
     })
   })
 
-  it('shows a type the engine does not run read-only, saves its parameters as they are, and lets it be switched off only', async () => {
+  it('shows a type the engine does not run read-only, submits it as stored, and shows why the backend refuses it [FR-39→M91]', async () => {
     const user = userEvent.setup()
     const { writes } = serveStrategies({
+      validate: () => respondWith('strategies/validate.unsupported'),
       lists: [
         () =>
           listWith((rows) => [
@@ -404,27 +409,32 @@ describe('strategies page · creating and editing', () => {
     expect(legacy).toHaveTextContent('波动率预警（旧类型）')
     expect(legacy).toHaveTextContent('全部交易对')
     expect(legacy).toHaveTextContent('window 30')
-    expect(legacy).toHaveTextContent('后端不执行此类型')
     // On, it can be switched off.
     expect(within(legacy).getByRole('switch', { name: '启用 旧波动率' })).toBeEnabled()
     await user.click(within(legacy).getByRole('button', { name: '编辑 旧波动率' }))
     const drawer = await screen.findByRole('dialog', { name: '编辑策略：旧波动率' })
     expect(within(drawer).getByRole('combobox', { name: /^策略类型/ })).toBeDisabled()
     expect(
-      within(drawer).getByText('这是旧版本的类型：后端不执行它，参数不能在这里修改，保存时原样保留；不能启用。'),
+      within(drawer).getByText('这是旧版本的类型：参数不能在这里修改，保存时原样提交，由后端判断是否接受。'),
     ).toBeInTheDocument()
     await user.click(within(drawer).getByRole('button', { name: '保存' }))
-    await screen.findByText(/已保存/)
-    expect(writes.at(-1)?.body).toMatchObject({
+    expect(
+      await within(drawer).findByText('策略类型 VOLATILITY_ALERT 引擎不执行，不能保存；已有的这类策略可以停用或删除', {
+        exact: false,
+      }),
+    ).toBeInTheDocument()
+    expect(writes.map((write) => write.path)).toEqual(['/api/strategies/validate'])
+    expect(writes[0]?.body).toMatchObject({
       strategyType: 'VOLATILITY_ALERT',
       symbols: '*',
       parameters: { window: 30 },
     })
   })
 
-  it('cannot switch on a type the engine does not run', async () => {
+  it('switching on a type the engine does not run shows the backend’s refusal and switches back [FR-39→M91]', async () => {
     const user = userEvent.setup()
-    serveStrategies({
+    const { writes } = serveStrategies({
+      toggle: () => respondWith('strategies/toggle.unrun'),
       lists: [
         () =>
           listWith((rows) => [
@@ -442,10 +452,13 @@ describe('strategies page · creating and editing', () => {
     })
     await renderStrategies()
     const legacy = await row('旧价格')
-    expect(within(legacy).getByRole('switch', { name: '启用 旧价格' })).toBeDisabled()
-    await user.click(within(legacy).getByRole('button', { name: '编辑 旧价格' }))
-    const drawer = await screen.findByRole('dialog', { name: '编辑策略：旧价格' })
-    expect(within(drawer).getByRole('switch', { name: '启用' })).toBeDisabled()
+    const toggle = within(legacy).getByRole('switch', { name: '启用 旧价格' })
+    await user.click(toggle)
+    expect(await within(legacy).findByRole('alert')).toHaveTextContent(
+      '启用失败：策略类型 PRICE_ALERT 引擎不执行，不能启用',
+    )
+    expect(toggle).not.toBeChecked()
+    expect(writes).toMatchObject([{ method: 'PUT', path: '/api/strategies/9/toggle', search: '?enabled=true' }])
   })
 
   it('edits an older type the engine runs as its twin, with the twin’s parameters, and keeps its type', async () => {
@@ -469,7 +482,6 @@ describe('strategies page · creating and editing', () => {
     await renderStrategies()
     const legacy = await row('旧巨鲸')
     expect(legacy).toHaveTextContent('最小金额 200,000 USDT')
-    expect(legacy).not.toHaveTextContent('后端不执行此类型')
     await user.click(within(legacy).getByRole('button', { name: '编辑 旧巨鲸' }))
     const drawer = await screen.findByRole('dialog', { name: '编辑策略：旧巨鲸' })
     expect(within(drawer).getByRole('combobox', { name: /^策略类型/ })).toBeDisabled()
