@@ -136,6 +136,17 @@ public class GlobalExceptionHandler {
     /**
      * 业务异常（BizCode 携带 HTTP 状态码）
      */
+    /** 令牌吊销存储不可用（FR-50）：503，前端据此保留会话、显示服务故障并重试。 */
+    @ExceptionHandler(com.crypto.api.security.RevocationStoreUnavailableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleRevocationStoreUnavailable(
+            com.crypto.api.security.RevocationStoreUnavailableException e) {
+        log.warn("令牌吊销存储不可用 type={}", exceptionType(e));
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(org.springframework.http.HttpHeaders.RETRY_AFTER, "5")
+                .body(ApiResponse.error(com.crypto.api.exception.BizCode.AUTH_BACKEND_UNAVAILABLE.getCode(),
+                        "Authentication backend unavailable"));
+    }
+
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException e) {
         int statusCode = e.getHttpStatus() != null ? e.getHttpStatus().value() : 500;

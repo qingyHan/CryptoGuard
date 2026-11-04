@@ -13,6 +13,7 @@ import org.springframework.security.web.context.RequestAttributeSecurityContextR
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
@@ -73,6 +74,29 @@ class JwtAuthenticationFilterTest {
                 .getAuthentication().getName());
         assertNull(request.getSession(false));
         assertNull(repository.loadDeferredContext(new MockHttpServletRequest()).get().getAuthentication());
+    }
+
+    @Test
+    void unavailableRevocationStoreIsServiceUnavailableNotAnonymous() throws Exception {
+        // FR-50：无法确认令牌未被吊销时，不放行（不是 200），也不按匿名继续（不是 401、前端不清会话）
+        String token = "signed-token";
+        Claims claims = mock(Claims.class);
+        when(tokenProvider.parseClaims(token)).thenReturn(claims);
+        when(claims.get(JwtTokenProvider.CLAIM_TOKEN_TYPE, String.class))
+                .thenReturn(JwtTokenProvider.TOKEN_TYPE_ACCESS);
+        when(claims.getId()).thenReturn("jti-1");
+        when(revocationService.isRevoked("jti-1"))
+                .thenThrow(new RevocationStoreUnavailableException("redis down", null));
+        MockFilterChain chain = new MockFilterChain();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilterInternal(requestWithBearer(token), response, chain);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("5", response.getHeader("Retry-After"));
+        assertTrue(response.getContentAsString().contains("\"code\":20003"));
+        assertNull(chain.getRequest(), "不得继续进入授权链（否则成了匿名请求）");
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
     }
 
     @Test

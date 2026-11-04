@@ -24,6 +24,8 @@ public enum BizCode {
     // Auth
     UNAUTHENTICATED     (20001, HttpStatus.UNAUTHORIZED),
     ACCESS_DENIED       (20002, HttpStatus.FORBIDDEN),
+    /** 令牌吊销存储不可用：无法确认令牌有效，按 fail-closed 拒绝，但不是「未登录」 */
+    AUTH_BACKEND_UNAVAILABLE (20003, HttpStatus.SERVICE_UNAVAILABLE),
 
     // Market / Symbol
     SYMBOL_NOT_FOUND    (30001, HttpStatus.NOT_FOUND),

@@ -8,7 +8,9 @@ import com.crypto.api.entity.User;
 import com.crypto.api.repository.RefreshTokenMapper;
 import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.UserMapper;
+import com.crypto.api.security.JwtRevocationService;
 import com.crypto.api.security.JwtTokenProvider;
+import com.crypto.api.security.RevocationStoreUnavailableException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -238,10 +240,83 @@ class AuthServiceTest {
         verify(refreshTokenMapper, times(1)).selectOne(any());
     }
 
+    // =========== 吊销存储不可用（FR-50） ===========
+
+    @Test
+    void login_revocationStoreDown_issuesNoTokens() {
+        JwtRevocationService revocation = mock(JwtRevocationService.class);
+        AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+        LoginRequest req = new LoginRequest();
+        req.setUsername("admin");
+        req.setPassword("pass123");
+        when(authManager.authenticate(any())).thenReturn(mock(Authentication.class));
+        when(userMapper.selectOne(any())).thenReturn(buildUser(1L, "admin"));
+        doThrow(new RevocationStoreUnavailableException("redis down", null)).when(revocation).requireAvailable();
+
+        assertThrows(RevocationStoreUnavailableException.class, () -> service.login(req));
+        verify(jwtTokenProvider, never()).createAccessToken(any());
+        verify(refreshTokenMapper, never()).insert(any());
+    }
+
+    @Test
+    void login_wrongPassword_staysUnauthorizedEvenWhenStoreIsDown() {
+        JwtRevocationService revocation = mock(JwtRevocationService.class);
+        AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+        LoginRequest req = new LoginRequest();
+        req.setUsername("admin");
+        req.setPassword("wrong");
+        when(authManager.authenticate(any())).thenThrow(new BadCredentialsException("bad"));
+
+        assertThrows(BadCredentialsException.class, () -> service.login(req));
+        verify(revocation, never()).requireAvailable();
+    }
+
+    @Test
+    void refresh_revocationStoreDown_keepsTheOldRefreshTokenUsable() {
+        JwtRevocationService revocation = mock(JwtRevocationService.class);
+        AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+        String oldToken = "old-refresh-token";
+        when(jwtTokenProvider.validateToken(oldToken)).thenReturn(true);
+        when(jwtTokenProvider.getTokenType(oldToken)).thenReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH);
+        when(jwtTokenProvider.getUserId(oldToken)).thenReturn(1L);
+        when(refreshTokenMapper.selectOne(any())).thenReturn(RefreshToken.builder()
+                .id(10L).userId(1L).token("hash").expiresAt(LocalDateTime.now().plusDays(1)).revoked(0).build());
+        when(userMapper.selectById(1L)).thenReturn(buildUser(1L, "admin"));
+        doThrow(new RevocationStoreUnavailableException("redis down", null)).when(revocation).requireAvailable();
+
+        assertThrows(RevocationStoreUnavailableException.class, () -> service.refresh(oldToken));
+        // 旧 refresh 令牌没有被作废：存储恢复后仍可刷新，不必重新登录
+        verify(refreshTokenMapper, never()).update(isNull(), any());
+        verify(jwtTokenProvider, never()).createAccessToken(any());
+    }
+
     // =========== logout() ===========
-    // Note: logout() uses LambdaUpdateWrapper which requires MyBatis-Plus entity cache.
-    // This cannot be tested in a pure unit test environment.
-    // Covered by integration tests.
+
+    @Test
+    void logout_revocationStoreDown_stillEndsTheRefreshTokenAndSaysTheAccessTokenWasNotRevoked() {
+        // LambdaUpdateWrapper 需要实体元数据；单测中手动初始化（运行时由 MyBatis-Plus 自动完成）
+        if (com.baomidou.mybatisplus.core.metadata.TableInfoHelper.getTableInfo(RefreshToken.class) == null) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                    new org.apache.ibatis.builder.MapperBuilderAssistant(
+                            new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                    RefreshToken.class);
+        }
+        JwtRevocationService revocation = mock(JwtRevocationService.class);
+        AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+        when(jwtTokenProvider.validateToken(anyString())).thenReturn(true);
+        when(jwtTokenProvider.getJti(anyString())).thenReturn("jti-1");
+        when(jwtTokenProvider.getExpiration(anyString())).thenReturn(LocalDateTime.now().plusHours(1));
+        doThrow(new RevocationStoreUnavailableException("redis down", null)).when(revocation).revoke(any(), any());
+
+        // FR-50：吊销写不进去时不再静默成功；refresh 令牌在库中照常作废，两个令牌都尝试吊销
+        assertThrows(RevocationStoreUnavailableException.class, () -> service.logout("refresh", "access"));
+        verify(refreshTokenMapper).update(isNull(), any());
+        verify(revocation, times(2)).revoke(any(), any());
+    }
 
     // =========== Helper ===========
 

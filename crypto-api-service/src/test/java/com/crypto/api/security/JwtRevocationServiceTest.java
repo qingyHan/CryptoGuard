@@ -15,6 +15,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -40,12 +42,14 @@ class JwtRevocationServiceTest {
     private ValueOperations<String, String> valueOperations;
 
     private MeterRegistry meterRegistry;
+    private org.springframework.context.ApplicationEventPublisher events;
     private JwtRevocationService service;
 
     @BeforeEach
     void setUp() {
         meterRegistry = new SimpleMeterRegistry();
-        service = new JwtRevocationService(redisTemplate, meterRegistry);
+        events = org.mockito.Mockito.mock(org.springframework.context.ApplicationEventPublisher.class);
+        service = new JwtRevocationService(redisTemplate, meterRegistry, events);
     }
 
     private double counter(String name) {
@@ -54,26 +58,64 @@ class JwtRevocationServiceTest {
     }
 
     @Test
-    @DisplayName("Redis 不可用时默认拒绝并记录检查失败")
+    @DisplayName("Redis 不可用时默认拒绝：抛出「存储不可用」（不放行、也不当作未登录），并记录检查失败（FR-50）")
     void checkFailureIncrementsFailOpenCounter() {
         when(redisTemplate.hasKey(anyString())).thenThrow(new RuntimeException("redis down"));
 
-        assertTrue(service.isRevoked("jti-1"), "默认 fail-closed：Redis 不可用时拒绝");
+        assertThrows(RevocationStoreUnavailableException.class, () -> service.isRevoked("jti-1"),
+                "默认 fail-closed：Redis 不可用时既不返回「未吊销」，也不伪装成「已吊销/未登录」");
         assertEquals(1.0, counter("jwt.revocation.check.failures"),
                 "Redis 检查失败必须有指标能被告警捕获");
     }
 
     @Test
-    @DisplayName("撤销写入失败必须累加指标——用户以为登出了，实际 token 仍有效")
+    @DisplayName("撤销写入失败必须累加指标并如实上抛——用户以为登出了，实际 token 仍有效（FR-50）")
     void revokeFailureIncrementsWriteFailureCounter() {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         doThrow(new RuntimeException("redis down"))
                 .when(valueOperations).set(anyString(), anyString(), any(java.time.Duration.class));
 
-        service.revoke("jti-2", LocalDateTime.now(ZoneOffset.UTC).plusHours(1));
+        assertThrows(RevocationStoreUnavailableException.class,
+                () -> service.revoke("jti-2", LocalDateTime.now(ZoneOffset.UTC).plusHours(1)));
 
         assertEquals(1.0, counter("jwt.revocation.write.failures"),
                 "写入失败意味着撤销没生效，必须可观测");
+    }
+
+    @Test
+    @DisplayName("吊销写入成功后通知本实例断开该令牌的 WebSocket 会话；写入失败时不通知（N-06）")
+    void revokePublishesTheRevocationOnlyOnceRecorded() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+
+        service.revoke("jti-5", LocalDateTime.now(ZoneOffset.UTC).plusHours(1));
+        org.mockito.Mockito.verify(events).publishEvent(new TokenRevokedEvent("jti-5"));
+
+        doThrow(new RuntimeException("redis down"))
+                .when(valueOperations).set(anyString(), anyString(), any(java.time.Duration.class));
+        assertThrows(RevocationStoreUnavailableException.class,
+                () -> service.revoke("jti-6", LocalDateTime.now(ZoneOffset.UTC).plusHours(1)));
+        org.mockito.Mockito.verify(events, org.mockito.Mockito.never()).publishEvent(new TokenRevokedEvent("jti-6"));
+    }
+
+    @Test
+    @DisplayName("签发前探测：存储不可用时拒绝签发，可用时放行（FR-50）")
+    void requireAvailableProbesTheStore() {
+        when(redisTemplate.hasKey(anyString())).thenReturn(false);
+        assertDoesNotThrow(service::requireAvailable);
+
+        when(redisTemplate.hasKey(anyString())).thenThrow(new RuntimeException("redis down"));
+        assertThrows(RevocationStoreUnavailableException.class, service::requireAvailable);
+    }
+
+    @Test
+    @DisplayName("只有显式开启 fail-open 时才放行，且仍记录检查失败")
+    void failOpenOnlyWhenConfigured() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "failOpenOnRedisError", true);
+        when(redisTemplate.hasKey(anyString())).thenThrow(new RuntimeException("redis down"));
+
+        assertFalse(service.isRevoked("jti-4"));
+        assertDoesNotThrow(service::requireAvailable);
+        assertEquals(2.0, counter("jwt.revocation.check.failures"));
     }
 
     @Test

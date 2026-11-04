@@ -20,9 +20,9 @@ import java.time.ZoneOffset;
  *
  * <h2>降级方向：默认 fail-closed</h2>
  * <p>
- * Redis 不可用时本服务默认拒绝认证（{@link #isRevoked} 返回 {@code true}），
- * 避免已撤销 token 在故障窗口继续访问。若业务明确接受可用性优先的安全窗口，
- * 可通过配置显式开启 fail-open，且必须配套告警和变更审批。
+ * Redis 不可用时本服务默认拒绝认证：{@link #isRevoked} 抛出 {@link RevocationStoreUnavailableException}，
+ * 由调用方返回 503 {@code AUTH_BACKEND_UNAVAILABLE}——令牌既不被放行，也不被当作「未登录」（FR-50）。
+ * 若业务明确接受可用性优先的安全窗口，可通过配置显式开启 fail-open，且必须配套告警和变更审批。
  * </p>
  * <p>
  * 代价是存在一个"撤销静默失效"的安全窗口，因此两条降级路径都必须可观测：
@@ -42,6 +42,7 @@ public class JwtRevocationService {
     private static final String KEY_PREFIX = "jwt:revoked:";
 
     private final StringRedisTemplate redisTemplate;
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final Counter writeFailureCounter;
     private final Counter checkFailureCounter;
 
@@ -49,8 +50,10 @@ public class JwtRevocationService {
     @org.springframework.beans.factory.annotation.Value("${crypto.security.jwt-revocation.fail-open-on-redis-error:false}")
     private boolean failOpenOnRedisError;
 
-    public JwtRevocationService(StringRedisTemplate redisTemplate, MeterRegistry meterRegistry) {
+    public JwtRevocationService(StringRedisTemplate redisTemplate, MeterRegistry meterRegistry,
+            org.springframework.context.ApplicationEventPublisher events) {
         this.redisTemplate = redisTemplate;
+        this.events = events;
         this.writeFailureCounter = Counter.builder("jwt.revocation.write.failures")
                 .description("撤销写入 Redis 失败次数；撤销未生效，token 仍可用")
                 .register(meterRegistry);
@@ -79,13 +82,19 @@ public class JwtRevocationService {
         try {
             redisTemplate.opsForValue().set(KEY_PREFIX + jti, "1", Duration.ofSeconds(ttlSeconds));
         } catch (Exception e) {
-            // 撤销没写进去 = 用户以为登出了但 token 仍然有效，必须可观测。
+            // 撤销没写进去 = 用户以为登出了但 token 仍然有效：必须可观测，并让调用方如实告知（不再静默成功）。
             writeFailureCounter.increment();
             log.warn("Failed to revoke jti (token remains valid), errorType={}", e.getClass().getSimpleName());
+            throw new RevocationStoreUnavailableException("token revocation could not be recorded", e);
         }
+        // 写入成功后通知本实例：用该令牌建立的 WebSocket 会话立即断开（N-06）
+        events.publishEvent(new TokenRevokedEvent(jti));
     }
 
-    /** 返回 true 表示该 jti 在黑名单中或撤销服务不可用（默认 fail-closed）。 */
+    /**
+     * 返回该 jti 是否在黑名单中。撤销存储不可用时默认抛出 {@link RevocationStoreUnavailableException}
+     * （fail-closed）；只有显式开启 fail-open 时才返回 false 放行。
+     */
     public boolean isRevoked(String jti) {
         if (jti == null || jti.isBlank()) {
             return false;
@@ -94,11 +103,29 @@ public class JwtRevocationService {
             Boolean has = redisTemplate.hasKey(KEY_PREFIX + jti);
             return Boolean.TRUE.equals(has);
         } catch (Exception e) {
-            checkFailureCounter.increment();
-            boolean revoked = !failOpenOnRedisError;
-            log.error("Revocation check failed, failing {} (revoked tokens may pass only when explicitly configured), errorType={}",
-                    revoked ? "closed" : "open", e.getClass().getSimpleName());
-            return revoked;
+            return unavailable(e);
         }
+    }
+
+    /**
+     * 签发令牌前确认撤销存储可用（login、refresh）：存储不可用时签发的令牌无法通过任何一次认证，
+     * 签了只会让客户端以为登录成功。fail-open 配置下不拦截。
+     */
+    public void requireAvailable() {
+        try {
+            redisTemplate.hasKey(KEY_PREFIX + "availability-probe");
+        } catch (Exception e) {
+            unavailable(e);
+        }
+    }
+
+    private boolean unavailable(Exception e) {
+        checkFailureCounter.increment();
+        log.error("Revocation store unavailable, failing {} (revoked tokens may pass only when explicitly configured), errorType={}",
+                failOpenOnRedisError ? "open" : "closed", e.getClass().getSimpleName());
+        if (failOpenOnRedisError) {
+            return false;
+        }
+        throw new RevocationStoreUnavailableException("token revocation store unavailable", e);
     }
 }
