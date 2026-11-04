@@ -135,6 +135,22 @@ class RateLimitInterceptorTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/cognition/cep/compile", "/api/cognition/cep/dryrun",
+            "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions"})
+    void shouldClassifyLlmCostEndpointsAsHeavy(String path) throws Exception {
+        // N-11：这些端点会调用大模型或跑重查询，此前只受普通限流
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
+        request.setRemoteAddr("10.0.1." + Math.abs(path.hashCode() % 200));
+        for (int i = 0; i < 20; i++) {
+            assertTrue(interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
+        }
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(429, response.getStatus());
+    }
+
     @Test
     void shouldClassifyCognitionStreamAsHeavyEndpoint() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/cognition/chat/stream");

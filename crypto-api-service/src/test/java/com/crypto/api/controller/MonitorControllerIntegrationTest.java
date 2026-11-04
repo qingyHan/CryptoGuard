@@ -556,7 +556,8 @@ class MonitorControllerIntegrationTest {
     }
 
     @Test
-    @WithMockUser
+    // 处置历史含操作人等运维信息，N-11 起只给 ADMIN / OPS；普通用户被拒由 dqOperatorRecordsAreForbiddenToRegularUsers 覆盖
+    @WithMockUser(roles = "OPS")
     void dqRemediationHistoryShouldExposeRecentChanges() throws Exception {
         when(dqIncidentMonitorService.getRecentRemediationAudits(10)).thenReturn(List.of(
                 Map.of(
@@ -690,5 +691,34 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.operator").value("ops-amy"))
                 .andExpect(jsonPath("$.data.ticketId").value("INC-43"))
                 .andExpect(jsonPath("$.data.incidentStatus").value("ALERT"));
+    }
+
+    // ─── N-11：DQ 处置与确认的历史（含操作人、工单、备注）只给 ADMIN / OPS ──────
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/monitor/dq/remediation/history", "/api/monitor/dq/remediation/manual/history",
+            "/api/monitor/dq/incident/ack/history", "/api/monitor/dq/incident/lifecycle/history",
+            "/api/monitor/dq/remediation/manual", "/api/monitor/dq/incident/ack"})
+    @WithMockUser
+    void dqOperatorRecordsAreForbiddenToRegularUsers(String path) throws Exception {
+        mockMvc.perform(get(path)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void dqOperatorRecordsAreOpenToOperators() throws Exception {
+        org.mockito.Mockito.when(dqIncidentMonitorService.getRecentAcknowledgementAudits(20))
+                .thenReturn(java.util.List.of());
+        mockMvc.perform(get("/api/monitor/dq/incident/ack/history")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .user("ops").roles("OPS")))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser
+    void dqIncidentStateStaysReadableForRegularUsers() throws Exception {
+        // 运行总览的事件态与处置计划普通用户在用，不含运维信息
+        mockMvc.perform(get("/api/monitor/dq/remediation")).andExpect(status().isOk());
     }
 }

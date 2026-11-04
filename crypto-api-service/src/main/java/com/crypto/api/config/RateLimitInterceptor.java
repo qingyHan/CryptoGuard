@@ -158,7 +158,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             "/api/backtests/runs", "/api/backtests/runs/**",
             // FR-13：只有提交任务属 HEAVY；GET/DELETE /jobs/{id} 是轮询与取消
             "/api/backtests/jobs",
-            "/api/replay/**", "/api/cognition/chat/stream");
+            "/api/replay/**", "/api/cognition/chat/stream",
+            // N-11：调用大模型或跑重查询的认知端点
+            "/api/cognition/cep/**", "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions");
 
     private Tier classifyTier(String uri) {
         for (String p : AUTH_PATTERNS) {

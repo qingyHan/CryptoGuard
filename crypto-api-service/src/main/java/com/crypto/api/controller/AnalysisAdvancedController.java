@@ -661,6 +661,13 @@ public class AnalysisAdvancedController {
         data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
         data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
         data.put("lifecycleHistory", dqIncidentMonitorService.getRecentIncidentLifecycleAudits(10));
+        if (!com.crypto.api.security.CurrentUserContext.isAdmin() && !com.crypto.api.security.CurrentUserContext.isOps()) {
+            // 运维信息只给 ADMIN / OPS（FR-28、N-11）
+            for (String section : List.of("remediationHistory", "manualOverride", "manualOverrideHistory",
+                    "acknowledgement", "acknowledgementHistory", "lifecycleHistory")) {
+                data.put(section, com.crypto.api.service.DqOperatorDetails.withoutOperatorDetails(data.get(section)));
+            }
+        }
         data.put("items", items);
         return ApiResponse.success(data);
     }
