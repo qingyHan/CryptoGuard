@@ -66,6 +66,24 @@ public class StrategyServiceImpl implements StrategyService {
         return PageResult.of(resultPage);
     }
 
+    /** 不分页列表的硬上限：超过时拒绝，而不是只给一部分（FR-47）。 */
+    public static final int UNPAGED_LIMIT = 1000;
+
+    @Override
+    public List<StrategyConfig> listAllStrategies() {
+        LambdaQueryWrapper<StrategyConfig> counted = new LambdaQueryWrapper<>();
+        applyTenantFilter(counted);
+        long total = strategyConfigMapper.selectCount(counted);
+        if (total > UNPAGED_LIMIT) {
+            throw BusinessException.badRequest("策略共 " + total + " 条，超过不分页上限 " + UNPAGED_LIMIT
+                    + " 条，请带 current 与 size 分页读取");
+        }
+        LambdaQueryWrapper<StrategyConfig> listed = new LambdaQueryWrapper<>();
+        applyTenantFilter(listed);
+        listed.orderByDesc(StrategyConfig::getCreatedAt);
+        return strategyConfigMapper.selectList(listed);
+    }
+
     @Override
     public List<StrategyConfig> getStrategiesByType(String strategyType) {
         QueryWrapper<StrategyConfig> wrapper = new QueryWrapper<>();

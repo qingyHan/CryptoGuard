@@ -167,6 +167,19 @@ class StrategyControllerIntegrationTest {
 
     @Test
     @WithMockUser
+    void unpagedListAnswersEveryStrategyAsAList() throws Exception {
+        when(strategyService.listAllStrategies()).thenReturn(java.util.stream.LongStream.rangeClosed(1, 101)
+                .mapToObj(id -> StrategyConfig.builder().id(id).strategyName("s" + id).strategyType("PRICE_SPIKE")
+                        .symbols("*").enabled(false).parameters(Map.of()).build())
+                .toList());
+
+        mockMvc.perform(get("/api/strategies"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(101));
+    }
+
+    @Test
+    @WithMockUser
     void toggleStrategyShouldReturn404WhenStrategyMissing() throws Exception {
         when(strategyService.toggleStrategyEnabled(eq(7L), eq(Boolean.FALSE))).thenReturn(false);
 

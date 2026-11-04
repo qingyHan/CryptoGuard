@@ -23,6 +23,11 @@ public interface StrategyService {
     PageResult<StrategyConfig> queryStrategies(Long current, Long size);
 
     /**
+     * 当前用户可见的全部策略（FR-47：此前经分页取，被截到 100 条）。超过不分页上限时以 400 拒绝并提示分页。
+     */
+    List<StrategyConfig> listAllStrategies();
+
+    /**
      * 根据类型查询策略
      *
      * @param strategyType 策略类型

@@ -39,7 +39,7 @@ public class StrategyController {
      * 支持分页查询和全量查询两种模式：
      * <ul>
      * <li>提供分页参数：返回分页结果，用于列表页面</li>
-     * <li>不提供分页参数：返回所有策略，用于下拉列表等场景</li>
+     * <li>不提供分页参数：返回所有策略，用于下拉列表等场景；超过上限时 400，提示分页（FR-47）</li>
      * </ul>
      * <p>
      * 示例请求：
@@ -61,7 +61,7 @@ public class StrategyController {
 
         // 如果没有分页参数，返回所有策略（兼容前端下拉列表等场景）
         if (current == null && size == null) {
-            List<StrategyConfig> allStrategies = strategyService.queryStrategies(1L, 1000L).getRecords();
+            List<StrategyConfig> allStrategies = strategyService.listAllStrategies();
             return ApiResponse.success(toStrategyConfigViewList(allStrategies));
         }
 

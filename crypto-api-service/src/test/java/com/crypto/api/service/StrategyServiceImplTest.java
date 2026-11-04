@@ -84,6 +84,29 @@ class StrategyServiceImplTest {
     }
 
     @Test
+    void unpagedListReturnsEveryStrategyUpToTheCap() {
+        // FR-47：此前不分页时调用 queryStrategies(1, 1000)，而分页把 size 截到 100，第 101 条起静默丢失
+        List<StrategyConfig> all = java.util.stream.LongStream.rangeClosed(1, 150)
+                .mapToObj(id -> StrategyConfig.builder().id(id).build()).toList();
+        when(strategyConfigMapper.selectCount(any())).thenReturn(150L);
+        when(strategyConfigMapper.selectList(any())).thenReturn(all);
+
+        Assertions.assertEquals(150, strategyService.listAllStrategies().size());
+    }
+
+    @Test
+    void unpagedListAboveTheCapIsRefusedWithAWayOut() {
+        when(strategyConfigMapper.selectCount(any())).thenReturn((long) StrategyServiceImpl.UNPAGED_LIMIT + 1);
+
+        BusinessException refused = Assertions.assertThrows(BusinessException.class,
+                () -> strategyService.listAllStrategies());
+        Assertions.assertEquals(400, refused.getHttpStatus().value());
+        Assertions.assertTrue(refused.getMessage().contains("current") && refused.getMessage().contains("size"),
+                refused.getMessage());
+        verify(strategyConfigMapper, never()).selectList(any());
+    }
+
+    @Test
     void createStrategyShouldNormalizeAndDeduplicateSymbols() {
         mockCollectableSymbols();
         when(strategyConfigMapper.insert(any(StrategyConfig.class))).thenAnswer(invocation -> {
