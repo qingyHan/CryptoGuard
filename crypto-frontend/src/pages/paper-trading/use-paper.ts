@@ -48,8 +48,7 @@ export interface Paper {
 /**
  * One paper account and what can be done to it. Writes never overlap. A feed's answer is applied only
  * to the account it was made for and only while the page is open; it says whether the account moved
- * on (the backend ignores a bar no newer than the last without saying so), and the usage event is sent
- * only when it did.
+ * on (the backend says whether it took the bar, and why not), and the usage event is sent only when it did.
  */
 export function usePaper(platform: Platform, accountId: string | undefined): Paper {
   const client = useQueryClient()
@@ -99,18 +98,18 @@ export function usePaper(platform: Platform, accountId: string | undefined): Pap
           : { kind: 'debug', accountId, interval, bar, at, signal },
       )
       if (signal.aborted || shown.current !== accountId) return
-      if (!advanced(before, after)) {
-        // The answer to an ignored bar leaves out the feed fields (mode, signal, sources): it is not
-        // written over what was known; the account is read again instead.
-        void client.invalidateQueries({ queryKey: executionQueries.paperKey(accountId) })
+      client.setQueryData(executionQueries.paperKey(accountId), after)
+      if (!advanced(after)) {
         setOutcome({
           accountId,
           tone: 'neutral',
-          text: '没有新 Bar：后端忽略了不晚于最新一根的 Bar，账户没有变化。',
+          text:
+            after.rejectReason === 'stale'
+              ? '这根 Bar 早于账户的最新一根，后端没有采纳，账户没有变化。'
+              : '没有新 Bar：后端已有同一时刻的 Bar，账户没有变化。',
         })
         return
       }
-      client.setQueryData(executionQueries.paperKey(accountId), after)
       setOutcome({
         accountId,
         tone: 'brand',

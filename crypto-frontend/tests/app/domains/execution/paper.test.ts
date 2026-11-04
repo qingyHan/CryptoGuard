@@ -64,30 +64,25 @@ describe('paper trading · reading an account', () => {
     }
   })
 
-  it('tells a feed that moved the account on from one the backend ignored', () => {
-    const started = snapshotOf('paper/started')
+  it('tells a feed that moved the account on from one the backend did not take, as the backend says (FR-22)', () => {
     const fed = snapshotOf('paper/fed.realtime')
     const ignored = snapshotOf('paper/fed.ignored')
-    expect(advanced(started, fed)).toBe(true)
-    expect(advanced(fed, ignored)).toBe(false)
-    expect(ignored.feedMode).toBeUndefined()
-    expect(advanced(fed, snapshotOf('paper/fed.buy'))).toBe(true)
-    expect(advanced(undefined, started)).toBe(false)
+    expect(advanced(fed)).toBe(true)
+    expect(advanced(snapshotOf('paper/fed.buy'))).toBe(true)
+    expect(advanced(ignored)).toBe(false)
+    expect(ignored).toMatchObject({ accepted: false, rejectReason: 'duplicate' })
+    // Since FR-41 the answer to an ignored bar keeps the last taken bar's feed fields; they no longer tell.
+    expect(ignored.feedMode).toBe('REALTIME')
+    // A read of the account is not a feed's answer.
+    expect(advanced(snapshotOf('paper/started'))).toBe(false)
+    expect(snapshotOf('paper/started').accepted).toBeUndefined()
   })
 
-  it('does not take an ignored feed for a move when what was known is older than the account', () => {
-    const started = snapshotOf('paper/started')
-    const ignored = snapshotOf('paper/fed.ignored')
-    // Known: the account before its first bar (another tab fed it since). The ignored answer carries
-    // the account's newer bar but none of the feed fields.
-    expect(ignored.lastBarAt).toBeDefined()
-    expect(ignored.signalSource).toBeUndefined()
-    expect(ignored.dataSource).toBeUndefined()
-    expect(advanced(started, ignored)).toBe(false)
-    expect(advanced(undefined, ignored)).toBe(false)
-    // A newer bar with the feed fields is a move.
-    expect(advanced(started, { ...ignored, signalSource: 'MANUAL', dataSource: 'MANUAL' })).toBe(true)
-    expect(advanced(started, { ...ignored, dataSource: 'REALTIME_KLINE' })).toBe(true)
+  it('reads the account’s settings, and a reason it does not know as none (FR-21, FR-22)', () => {
+    expect(snapshotOf('paper/started')).toMatchObject({ feeRate: 0.001, slippageBps: 5, positionSize: 0.95 })
+    expect(snapshotOf('paper/from-backtest').feeRate).toBeUndefined()
+    expect(paperSnapshotFrom({ accountId: 'a', accepted: false, rejectReason: 'LATE' }).rejectReason).toBeUndefined()
+    expect(paperSnapshotFrom({ accountId: 'a', accepted: false, rejectReason: 'STALE' }).rejectReason).toBe('stale')
   })
 })
 

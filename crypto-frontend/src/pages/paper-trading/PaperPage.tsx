@@ -81,6 +81,14 @@ const SOURCE_TEXT: Readonly<Record<string, string>> = {
   STRATEGY_UNAVAILABLE: '策略信号不可用：K 线不足或没有 K 线，本 Bar 观望',
 }
 
+/** The account's settings as the backend answers them; one it leaves out is said to be missing. */
+function settingsText(snapshot: PaperSnapshot): string {
+  const fee = snapshot.feeRate === undefined ? '未提供' : `${formatNumber(snapshot.feeRate * 100)}%`
+  const slippage = snapshot.slippageBps === undefined ? '未提供' : `${String(snapshot.slippageBps)} bps`
+  const position = snapshot.positionSize === undefined ? '未提供' : `${formatNumber(snapshot.positionSize * 100)}%`
+  return `${fee} · ${slippage} · ${position}`
+}
+
 const MODE_TEXT: Readonly<Record<string, string>> = {
   REALTIME: '实时模式（后端约每 60 秒推进）',
   MANUAL_DEBUG: '调试模式（只认手动写入）',
@@ -366,6 +374,7 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                           : (MODE_TEXT[snapshot.feedMode] ?? snapshot.feedMode),
                     },
                     { key: '周期', value: snapshot.interval ?? '—' },
+                    { key: '手续费率 · 滑点 · 仓位', value: settingsText(snapshot) },
                     {
                       key: '最新 Bar',
                       value:
@@ -469,7 +478,6 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                   数据版本 {snapshot.source.dataVersion ?? 'UNKNOWN'} · 代码版本{' '}
                   {snapshot.source.codeVersion ?? '未提供'}
                 </p>
-                <p className="text-xs text-text-3">来源回测的手续费率、滑点与仓位比例没有随账户返回。</p>
                 <p role="note" className="text-xs text-text-2">
                   仅模拟；历史回测不代表未来表现；不会发送真实交易指令。
                 </p>

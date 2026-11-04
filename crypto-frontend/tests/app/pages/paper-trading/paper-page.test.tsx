@@ -173,7 +173,9 @@ describe('paper trading page · opening', () => {
     expect(source).toHaveTextContent('来源回测 ec3835997877')
     expect(source).toHaveTextContent('数据版本 22bb18953d2149bc')
     expect(source).toHaveTextContent('仅模拟；历史回测不代表未来表现；不会发送真实交易指令。')
-    expect(source).toHaveTextContent('来源回测的手续费率、滑点与仓位比例没有随账户返回。')
+    // FR-21：账户的交易参数随账户返回，显示在状态里；这个样本采于 FR-21 之前，没有这些字段
+    expect(source).not.toHaveTextContent('没有随账户返回')
+    expect(await status()).toHaveTextContent('手续费率 · 滑点 · 仓位未提供 · 未提供 · 未提供')
     await user.click(screen.getByRole('button', { name: '新建账户' }))
     const form = await screen.findByRole('dialog', { name: '新建模拟盘账户' })
     expect(within(form).getByRole('combobox', { name: '策略标签' })).toHaveValue('MACD')
@@ -448,29 +450,37 @@ describe('paper trading page · feeding', () => {
     expect(await status()).toHaveTextContent('行情来源REALTIME_KLINE')
   })
 
-  it('says a bar the backend ignored left the account as it was, and reports nothing', async () => {
+  it('says a bar the backend did not take left the account as it was, and reports nothing (FR-22)', async () => {
     const user = userEvent.setup()
     const calls = servePaper()
     await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
     await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
-    expect(await screen.findByText('没有新 Bar：后端忽略了不晚于最新一根的 Bar，账户没有变化。')).toBeInTheDocument()
+    expect(await screen.findByText('没有新 Bar：后端已有同一时刻的 Bar，账户没有变化。')).toBeInTheDocument()
     expect(calls.events).toEqual([])
-    // The ignored answer leaves out the feed fields: what was known stays, and the account is read again.
+    // The answer says it was not taken and is the account as it is (FR-41 keeps its feed fields): it is
+    // shown as is, with no read again.
     expect(await status()).toHaveTextContent('实时模式（后端约每 60 秒推进）')
     expect(await status()).toHaveTextContent('行情来源REALTIME_KLINE')
-    await waitFor(() => {
-      expect(calls.requests.filter((request) => request.startsWith('GET'))).toHaveLength(2)
-    })
+    expect(await status()).toHaveTextContent('手续费率 · 滑点 · 仓位0.10% · 5 bps · 95.00%')
+    expect(calls.requests.filter((request) => request.startsWith('GET'))).toHaveLength(1)
+  })
+
+  it('says a bar earlier than the account’s newest was not taken (FR-22)', async () => {
+    const user = userEvent.setup()
+    servePaper({ realtime: () => answer('paper/fed.ignored', (data) => ({ ...data, rejectReason: 'STALE' })) })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    expect(await screen.findByText('这根 Bar 早于账户的最新一根，后端没有采纳，账户没有变化。')).toBeInTheDocument()
   })
 
   it('does not take an ignored bar for a move when the page knew the account from before its newest bar', async () => {
     const user = userEvent.setup()
-    // The page read the account before any bar; another tab fed it since. The ignored answer carries
-    // that newer bar, without the feed fields.
+    // The page read the account before any bar; another tab fed it since. The answer carries that newer
+    // bar and its feed fields, but says it did not take this one (FR-22): not a move.
     const calls = servePaper({ accounts: { [ACCOUNT]: () => answer('paper/started') } })
     await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
     await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
-    expect(await screen.findByText('没有新 Bar：后端忽略了不晚于最新一根的 Bar，账户没有变化。')).toBeInTheDocument()
+    expect(await screen.findByText('没有新 Bar：后端已有同一时刻的 Bar，账户没有变化。')).toBeInTheDocument()
     expect(screen.queryByText(/^已推进到/)).not.toBeInTheDocument()
     expect(calls.events).toEqual([])
   })

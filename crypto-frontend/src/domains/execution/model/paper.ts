@@ -2,9 +2,8 @@
  * Paper trading: an account the trading engine moves bar by bar on live prices (or bars written by
  * hand to debug), never sending an order. On a live bar the backend computes the account's strategy
  * signal on the recent bars, with the same implementation as a backtest; a manual account holds unless a
- * bar is written by hand. The backend's limits are said, not hidden: a bar no newer
- * than the last one is ignored without a word — the answer then carries the same `lastBarTimestamp` and
- * no feed fields. The backend lists the reader's accounts; a stopped account is read-only (a feed is
+ * bar is written by hand. A feed's answer says whether the bar
+ * was taken: one at the same moment as the newest is a duplicate, an earlier one is stale. The backend lists the reader's accounts; a stopped account is read-only (a feed is
  * refused with 409) and a deleted one is gone from every read.
  */
 import { isRecord, momentIn, numberIn, recordAt, textIn } from '@/shared/lib/fields'
@@ -49,7 +48,17 @@ export interface PaperSnapshot {
   freshnessMs: number | undefined
   /** The backtest it continues, when it was made from one. */
   source: PaperSource | undefined
+  /** On a feed's answer: whether the bar was taken; undefined on a read of the account. */
+  accepted: boolean | undefined
+  /** Why a bar was not taken. */
+  rejectReason: 'duplicate' | 'stale' | undefined
+  /** The account's settings: the fee as a fraction, the slippage in bps, the share of cash a buy uses. */
+  feeRate: number | undefined
+  slippageBps: number | undefined
+  positionSize: number | undefined
 }
+
+const REJECT_REASONS: Readonly<Record<string, 'duplicate' | 'stale'>> = { DUPLICATE: 'duplicate', STALE: 'stale' }
 
 /** A paper account as the backend answers it; one without an id is not one. */
 export function paperSnapshotFrom(data: unknown): PaperSnapshot {
@@ -76,6 +85,11 @@ export function paperSnapshotFrom(data: unknown): PaperSnapshot {
       runId === undefined
         ? undefined
         : { runId, dataVersion: textIn(data, 'sourceDataVersion'), codeVersion: textIn(data, 'sourceCodeVersion') },
+    accepted: typeof data['accepted'] === 'boolean' ? data['accepted'] : undefined,
+    rejectReason: REJECT_REASONS[textIn(data, 'rejectReason') ?? ''],
+    feeRate: numberIn(data, 'feeRate'),
+    slippageBps: numberIn(data, 'slippageBps'),
+    positionSize: numberIn(data, 'positionSize'),
   }
 }
 
@@ -135,17 +149,8 @@ export function paperDeletedOf(data: unknown): undefined {
   return undefined
 }
 
-/**
- * Whether a feed moved the account on: the answer carries the feed's own fields and a bar newer than
- * the one known. The backend sets the feed fields (mode, signal, sources) only on a bar it took, and
- * leaves them out of the answer to an ignored one; a bar newer than the known one alone is not enough,
- * since what is known may be older than the account (another tab, the 60-second reread).
- */
-export function advanced(before: PaperSnapshot | undefined, after: PaperSnapshot): boolean {
-  if (after.lastBarAt === undefined) return false
-  if (after.signalSource === undefined && after.dataSource === undefined) return false
-  return before?.lastBarAt === undefined || after.lastBarAt > before.lastBarAt
-}
+/** Whether a feed moved the account on: the backend says so on every feed's answer (FR-22). */
+export const advanced = (after: PaperSnapshot): boolean => after.accepted === true
 
 export interface Holding {
   /** The market value of what is held, at the last bar's close. */
