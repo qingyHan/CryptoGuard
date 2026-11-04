@@ -280,9 +280,9 @@ const WORKSPACE_CAPTURE =
 const BRIEF_SOURCE =
   'captured record 2026-10-21 with metadata.brief and metadata.explanation in the shapes of crypto-cognition-py BriefResponse and AlertBriefService (source, not a capture: no brief was generated locally)'
 const WHY_CAPTURE =
-  'capture: crypto-api-service CognitionController.getWhyAnalysis on the local compose stack, 2026-10-21, sidecar down (deterministic fallback; K-line payload trimmed to 3 rows)'
+  'capture: crypto-api-service CognitionController.getWhyAnalysis on the local compose stack, 2026-10-21, sidecar down (deterministic fallback; K-line payload trimmed to 3 rows); the envelope’s source and fallbackReason added as a 2026-11-04 capture after FR-37 gives them (same sidecar-down fallback, same reason)'
 const WHY_SOURCE =
-  'crypto-cognition WhyResponse / EvidenceNode shapes with payloads as the sidecar tools write them, for alert 15 (source, not a capture: the local sidecar had no language model)'
+  'crypto-cognition WhyResponse / EvidenceNode shapes with payloads as the sidecar tools write them, for alert 15 (source, not a capture: the local sidecar had no language model); the envelope’s source: SIDECAR as CognitionController fills it after FR-37'
 const RULE_SOURCE = 'crypto-api-service AlertNotificationRoutingService.saveNotificationRule (source, not a capture)'
 
 /** Seven required Flink jobs, as the overview lists them; `running` of them are running. */
@@ -1360,6 +1360,8 @@ const SAMPLES = {
     body: {
       code: 200,
       message: 'Success',
+      source: 'DETERMINISTIC_FALLBACK',
+      fallbackReason: 'Python sidecar failure: CognitionPyException',
       data: {
         summary:
           '[本地规则摘要] 本次收到以下待核验节点，不据此判断市场原因、相关性或信号冲突：触发事件记录（派生数据）[trigger-alert-1792480646268-22514184]、模型推理预测（派生数据）[prediction-SOL-USDT-alert-1792480646268-22514184]、K线窗口（来源标记为观测）[kline-SOL-USDT-alert-1792480646268-22514184]、量化技术特征（派生数据）[feature-SOL-USDT-alert-1792480646268-22514184]。',
@@ -1437,6 +1439,7 @@ const SAMPLES = {
     body: {
       code: 200,
       message: 'Success',
+      source: 'SIDECAR',
       data: {
         summary:
           'SOL 5 分钟上涨 3.42% 主要由现货买盘推动[kline-SOL-USDT-15]，链上同期有大额流出[onchain:SOL:15]；盘口数据为合成[orderbook-SOL-15]，不作依据。历史上相似形态多为短暂冲高[case-2026-09-01-SOL]。另引用了一个不在图中的节点[ghost-node]。',

@@ -279,6 +279,27 @@ describe('askAgent · refusals and the one fallback', () => {
     })
   })
 
+  it('takes from the envelope whether the JSON answer is a template fallback, and why [FR-37→M92]', async () => {
+    server.use(
+      http.post(STREAM, () => new HttpResponse(null, { status: 503 })),
+      http.post(CHAT, () =>
+        HttpResponse.json({
+          code: 200,
+          message: 'Success',
+          source: 'DETERMINISTIC_FALLBACK',
+          fallbackReason: 'llm_not_configured',
+          data: { sessionId: SESSION, answer: '模板回答', isTemplateFallback: false },
+        }),
+      ),
+    )
+    const { client } = setup()
+
+    expect(await askAgent(client, turnOf())).toMatchObject({
+      templateFallback: true,
+      fallbackReason: 'llm_not_configured',
+    })
+  })
+
   it('reports the service unavailable when the JSON fallback fails as well', async () => {
     server.use(
       http.post(STREAM, () => new HttpResponse(null, { status: 503 })),
