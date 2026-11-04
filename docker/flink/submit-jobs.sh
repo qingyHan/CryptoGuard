@@ -28,6 +28,9 @@ CROSS_SOURCE_MIN_RELATIVE_SCALE="${CROSS_SOURCE_MIN_RELATIVE_SCALE:-0.005}"
 CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS="${CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS:-180}"
 DQ_DIAGNOSE_API_URL="${DQ_DIAGNOSE_API_URL:-http://crypto-api:8080/api/internal/dq/diagnose}"
 DQ_DIAGNOSE_API_TOKEN="${DQ_DIAGNOSE_API_TOKEN:-${JAVA_API_INTERNAL_TOKEN:-}}"
+# C-10：密钥不作为程序参数传给作业（程序参数会作为 GlobalJobParameters 出现在 Flink 的作业配置页），
+# 作业 main 在本容器内执行，经环境变量读取；CLICKHOUSE_PASSWORD 由容器环境提供。
+export DQ_DIAGNOSE_API_TOKEN
 ARBITRAGE_SOURCE_TOPIC="${ARBITRAGE_SOURCE_TOPIC:-${DWD_TRADE_TOPIC}}"
 FLINK_INCLUDE_ARBITRAGE_JOB="$(printf '%s' "${FLINK_INCLUDE_ARBITRAGE_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
 DEPTH_SOURCE_TOPIC="${DEPTH_SOURCE_TOPIC:-crypto-depth}"
@@ -367,7 +370,6 @@ submit_all_jobs_once() {
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --trade.source.topic "${KLINE_SOURCE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
     --parallelism "${KLINE_AGGREGATION_PARALLELISM}" \
@@ -390,7 +392,6 @@ submit_all_jobs_once() {
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --kline.source.topic "${FEATURE_KLINE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --parallelism "${FEATURE_SNAPSHOT_PARALLELISM}" \
     --feature.timeframes "${FEATURE_TIMEFRAMES}" \
     --feature.lookback.bars "${FEATURE_LOOKBACK_BARS}" \
@@ -411,7 +412,6 @@ submit_all_jobs_once() {
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --trade.source.topic "${RAW_TRADE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --parallelism "${TRADE_INGEST_PARALLELISM}" \
     --state.backend "${FLINK_STATE_BACKEND}" \
     --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
@@ -431,7 +431,6 @@ submit_all_jobs_once() {
     --trade.output.topic "${DWD_TRADE_TOPIC}" \
     --trade.quarantine.topic "${DQ_QUARANTINE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
     --parallelism "${DWD_ETL_PARALLELISM}" \
@@ -451,10 +450,8 @@ submit_all_jobs_once() {
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
     --diagnose.api.url "${DQ_DIAGNOSE_API_URL}" \
-    --diagnose.api.token "${DQ_DIAGNOSE_API_TOKEN}" \
     --trade.quarantine.topic "${DQ_QUARANTINE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --parallelism "${DQ_DIAGNOSTIC_PARALLELISM}" \
     --state.backend "${FLINK_STATE_BACKEND}" \
     --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
@@ -491,7 +488,6 @@ submit_all_jobs_once() {
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
     --trade.source.topic "${DWD_TRADE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
     --deviation.sigma.threshold "${CROSS_SOURCE_SIGMA_THRESHOLD}" \
@@ -528,7 +524,6 @@ submit_all_jobs_once() {
       --alert.depth-drop.critical "${DEPTH_ALERT_DROP_CRITICAL}" \
       --alert.min.samples "${DEPTH_ALERT_MIN_SAMPLES}" \
       --clickhouse.url "${CLICKHOUSE_URL}" \
-      --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
       --redis.host "${REDIS_HOST}" \
       --redis.port "${REDIS_PORT}" \
       --parallelism "${DEPTH_LIQUIDITY_PARALLELISM}" \
@@ -552,7 +547,6 @@ submit_all_jobs_once() {
       --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
       --trade.source.topic "${ARBITRAGE_SOURCE_TOPIC}" \
       --clickhouse.url "${CLICKHOUSE_URL}" \
-      --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
       --redis.host "${REDIS_HOST}" \
       --redis.port "${REDIS_PORT}" \
       --arbitrage.spread.threshold 0.003 \

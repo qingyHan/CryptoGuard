@@ -69,7 +69,9 @@ public class DqDiagnosticJob {
         String diagnoseApiUrl = params.get(
                 "diagnose.api.url",
                 "http://crypto-api:8080/api/internal/dq/diagnose");
-        String diagnoseApiToken = params.get("diagnose.api.token", "");
+        // C-10：令牌经环境变量传入，不出现在程序参数与作业配置页
+        String diagnoseApiToken = FlinkJobParameterUtils.resolveString(
+                params, "diagnose.api.token", null, "DQ_DIAGNOSE_API_TOKEN", "");
         boolean debugPrintEnabled = params.getBoolean("debug.print.enabled", false);
 
         log.info("DqDiagnosticJob 正在启动: kafkaServers={}, diagnoseApiUrl={}", kafkaServers, diagnoseApiUrl);

@@ -1260,3 +1260,17 @@ def test_long_running_compose_services_restart_after_docker_restart() -> None:
     assert missing == []
     for name in ("kafka", "mysql", "redis", "clickhouse", "postgres"):
         assert services[name]["restart"] == "unless-stopped", name
+
+
+def test_flink_job_secrets_are_not_passed_as_program_arguments():
+    """C-10：程序参数会作为 GlobalJobParameters 出现在 Flink /jobs/{id}/config，密钥只能经环境变量传入。"""
+    submitter = (ROOT / "docker" / "flink" / "submit-jobs.sh").read_text(encoding="utf-8")
+    assert "--clickhouse.password" not in submitter
+    assert "--diagnose.api.token" not in submitter
+    # 作业 main 在提交容器内执行，System.getenv 只看得到导出的变量
+    assert re.search(r"^export DQ_DIAGNOSE_API_TOKEN\b", submitter, re.M)
+    diagnostic_job = (
+        ROOT / "crypto-flink-jobs" / "src" / "main" / "java" / "com" / "crypto" / "flink" / "job"
+        / "DqDiagnosticJob.java"
+    ).read_text(encoding="utf-8")
+    assert '"DQ_DIAGNOSE_API_TOKEN"' in diagnostic_job
