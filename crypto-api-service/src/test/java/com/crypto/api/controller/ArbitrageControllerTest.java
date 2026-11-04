@@ -57,19 +57,52 @@ class ArbitrageControllerTest {
                 Map.of("symbol", "SOL-USDT", "route", "E -> F", "spread_pct", false)));
         Map<String, Object> data = controller.opportunities(null, null, null, 24, 120).getData();
         Map<?, ?> summary = (Map<?, ?>) data.get("summary");
-        assertEquals(1.0d, summary.get("avg_spread_pct"));
-        assertEquals(2.0d, summary.get("max_spread_pct"));
+        // 样本都来自独立作业（毛价差口径，FR-23）
+        assertEquals(1.0d, summary.get("gross_avg_spread_pct"));
+        assertEquals(2.0d, summary.get("gross_max_spread_pct"));
+        assertNull(summary.get("net_avg_spread_pct"));
         List<?> routes = (List<?>) data.get("topRoutes");
-        assertEquals(1.0d, ((Map<?, ?>) routes.getFirst()).get("avg_spread_pct"));
-        assertNull(((Map<?, ?>) routes.getLast()).get("max_spread_pct"));
+        assertEquals(1.0d, ((Map<?, ?>) routes.getFirst()).get("gross_avg_spread_pct"));
+        assertNull(((Map<?, ?>) routes.getLast()).get("gross_max_spread_pct"));
         List<?> symbols = (List<?>) data.get("topSymbols");
-        assertNull(((Map<?, ?>) symbols.getLast()).get("max_spread_pct"));
+        assertNull(((Map<?, ?>) symbols.getLast()).get("gross_max_spread_pct"));
 
         when(service.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of());
         summary = (Map<?, ?>) controller.opportunities(null, null, null, 24, 120).getData().get("summary");
-        assertNull(summary.get("avg_spread_pct"));
-        assertNull(summary.get("max_spread_pct"));
+        assertNull(summary.get("gross_avg_spread_pct"));
+        assertNull(summary.get("gross_max_spread_pct"));
+        assertNull(summary.get("net_avg_spread_pct"));
+        assertNull(summary.get("net_max_spread_pct"));
         assertEquals(0, summary.get("total_alerts"));
+    }
+
+    @Test
+    void grossAndNetSpreadsAreAggregatedApart() {
+        // FR-23：此前 avg/max 把独立作业的毛价差与主链的净价差放在一起平均
+        AnalysisService service = mock(AnalysisService.class);
+        ArbitrageController controller = new ArbitrageController(service);
+        when(service.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of(
+                Map.of("symbol", "BTC-USDT", "route", "A -> B", "spread_pct", 0.8d,
+                        "detected_at", LocalDateTime.of(2026, 10, 3, 1, 0)),
+                Map.of("symbol", "BTC-USDT", "route", "A -> B", "spread_pct", 0.4d,
+                        "detected_at", LocalDateTime.of(2026, 10, 3, 2, 0))));
+        when(service.getMainlineArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of(
+                Map.of("symbol", "ETH-USDT", "route", "C -> D", "spread_pct", 0.1d,
+                        "detected_at", LocalDateTime.of(2026, 10, 3, 5, 0))));
+
+        Map<String, Object> data = controller.opportunities(null, null, null, 24, 120).getData();
+
+        Map<?, ?> summary = (Map<?, ?>) data.get("summary");
+        assertEquals(0.6d, (Double) summary.get("gross_avg_spread_pct"), 1e-9);
+        assertEquals(0.8d, summary.get("gross_max_spread_pct"));
+        assertEquals(0.1d, summary.get("net_avg_spread_pct"));
+        assertEquals(0.1d, summary.get("net_max_spread_pct"));
+        assertTrue(!summary.containsKey("avg_spread_pct") && !summary.containsKey("max_spread_pct"),
+                "混合口径的字段不再返回");
+        Map<?, ?> netRoute = ((List<?>) data.get("topRoutes")).stream().map(Map.class::cast)
+                .filter(row -> "C -> D".equals(row.get("route"))).findFirst().orElseThrow();
+        assertEquals(0.1d, netRoute.get("net_max_spread_pct"));
+        assertNull(netRoute.get("gross_max_spread_pct"));
     }
 
     @Test

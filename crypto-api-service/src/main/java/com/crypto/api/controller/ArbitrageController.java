@@ -240,11 +240,31 @@ public class ArbitrageController {
         return result;
     }
 
+    /**
+     * FR-23：毛价差（独立作业）与净价差（主链）不能放在一起平均或比大小，按口径分别给出均值与最大值；
+     * 某一口径没有样本时为 null。
+     */
+    private void putSpreadStats(Map<String, Object> row, List<Map<String, Object>> items) {
+        for (String basis : List.of("GROSS", "NET")) {
+            List<Double> spreads = items.stream()
+                    .filter(item -> basis.equals(item.get("spread_basis")))
+                    .map(item -> toDouble(item.get("spread_pct")))
+                    .filter(Objects::nonNull)
+                    .toList();
+            String prefix = basis.toLowerCase(java.util.Locale.ROOT);
+            row.put(prefix + "_avg_spread_pct", spreads.isEmpty()
+                    ? null : spreads.stream().mapToDouble(Double::doubleValue).average().getAsDouble());
+            row.put(prefix + "_max_spread_pct", spreads.stream().max(Double::compareTo).orElse(null));
+        }
+    }
+
+    /** 排行的次序：先看次数，再看净价差峰值，再看毛价差峰值。 */
+    private final Comparator<Map<String, Object>> byActivity = Comparator
+            .comparing((Map<String, Object> row) -> toLong(row.get("alert_count")), Comparator.reverseOrder())
+            .thenComparing(row -> toDouble(row.get("net_max_spread_pct")), Comparator.nullsLast(Comparator.reverseOrder()))
+            .thenComparing(row -> toDouble(row.get("gross_max_spread_pct")), Comparator.nullsLast(Comparator.reverseOrder()));
+
     private Map<String, Object> buildSummary(List<Map<String, Object>> items, int recentHours, int rawEventCount) {
-        List<Double> spreads = items.stream()
-                .map(item -> toDouble(item.get("spread_pct")))
-                .filter(Objects::nonNull)
-                .toList();
         LocalDateTime last24hCutoff = DateTimeUtil.nowUtc().minusHours(24);
         long alertsLast24h = items.stream()
                 .map(item -> normalizeDetectedAt(item.get("detected_at")))
@@ -260,8 +280,7 @@ public class ArbitrageController {
                 .filter(symbol -> !symbol.isBlank())
                 .distinct()
                 .count());
-        summary.put("avg_spread_pct", spreads.isEmpty() ? null : spreads.stream().mapToDouble(Double::doubleValue).average().getAsDouble());
-        summary.put("max_spread_pct", spreads.stream().max(Double::compareTo).orElse(null));
+        putSpreadStats(summary, items);
         summary.put("latest_detected_at", items.isEmpty() ? null : items.getFirst().get("detected_at"));
         summary.put("recent_hours", recentHours);
         return summary;
@@ -276,20 +295,13 @@ public class ArbitrageController {
                         Collectors.toList()))
                 .entrySet().stream()
                 .map(entry -> {
-                    Double maxSpreadPct = entry.getValue().stream()
-                            .map(item -> toDouble(item.get("spread_pct")))
-                            .filter(Objects::nonNull)
-                            .max(Double::compareTo)
-                            .orElse(null);
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("symbol", entry.getKey());
                     row.put("alert_count", entry.getValue().size());
-                    row.put("max_spread_pct", maxSpreadPct);
+                    putSpreadStats(row, entry.getValue());
                     return row;
                 })
-                .sorted(Comparator
-                        .comparing((Map<String, Object> row) -> toLong(row.get("alert_count")), Comparator.reverseOrder())
-                        .thenComparing(row -> toDouble(row.get("max_spread_pct")), Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(byActivity)
                 .limit(limit)
                 .toList();
     }
@@ -303,23 +315,16 @@ public class ArbitrageController {
                         Collectors.toList()))
                 .entrySet().stream()
                 .map(entry -> {
-                    List<Double> spreads = entry.getValue().stream()
-                            .map(item -> toDouble(item.get("spread_pct")))
-                            .filter(Objects::nonNull)
-                            .toList();
                     Map<String, Object> sample = entry.getValue().getFirst();
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("route", entry.getKey());
                     row.put("alert_count", entry.getValue().size());
-                    row.put("avg_spread_pct", spreads.isEmpty() ? null : spreads.stream().mapToDouble(Double::doubleValue).average().getAsDouble());
-                    row.put("max_spread_pct", spreads.stream().max(Double::compareTo).orElse(null));
+                    putSpreadStats(row, entry.getValue());
                     row.put("low_exchange", sample.get("low_exchange"));
                     row.put("high_exchange", sample.get("high_exchange"));
                     return row;
                 })
-                .sorted(Comparator
-                        .comparing((Map<String, Object> row) -> toLong(row.get("alert_count")), Comparator.reverseOrder())
-                        .thenComparing(row -> toDouble(row.get("max_spread_pct")), Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(byActivity)
                 .limit(limit)
                 .toList();
     }
