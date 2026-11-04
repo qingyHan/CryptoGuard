@@ -4,7 +4,9 @@ import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.repository.StrategyConfigMapper;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.impl.StrategyServiceImpl;
+import com.crypto.common.exception.DataValidationException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -40,13 +43,44 @@ class StrategyServiceImplTest {
     void validateStrategyShouldRejectUnknownSymbol() {
         mockCollectableSymbols();
         StrategyDTO dto = baseStrategy("DOGE-USDT");
-        Assertions.assertFalse(strategyService.validateStrategy(dto));
+        List<StrategyParameterRules.Problem> problems = strategyService.checkStrategy(dto);
+        Assertions.assertEquals(List.of("symbols"), problems.stream().map(StrategyParameterRules.Problem::field).toList());
+        Assertions.assertEquals("NOT_COLLECTABLE", problems.get(0).code());
     }
 
     @Test
     void validateStrategyShouldAllowWildcardSymbol() {
         StrategyDTO dto = baseStrategy("*");
-        Assertions.assertTrue(strategyService.validateStrategy(dto));
+        Assertions.assertTrue(strategyService.checkStrategy(dto).isEmpty());
+    }
+
+    @Test
+    void createStrategyIsRefusedWithTheProblemsNamed() {
+        // FR-09：此前只说「Invalid strategy configuration」，看不出哪一项错
+        StrategyDTO dto = baseStrategy("*");
+        dto.setParameters(Map.of("threshold", 500, "timeWindow", 60));
+        DataValidationException refused = Assertions.assertThrows(
+                DataValidationException.class, () -> strategyService.createStrategy(dto));
+        Assertions.assertTrue(refused.getMessage().contains("parameters.threshold"), refused.getMessage());
+        verify(strategyConfigMapper, never()).insert(any(StrategyConfig.class));
+    }
+
+    @Test
+    void enablingATypeTheEngineDoesNotRunIsAConflictButDisablingIsAllowed() {
+        // FR-39：已存在的旧类型策略不能启用（引擎不执行，启用后永不触发）；停用不受影响
+        StrategyConfig legacy = new StrategyConfig();
+        legacy.setId(9L);
+        legacy.setStrategyType("VOLATILITY_ALERT");
+        legacy.setTenantId(1L);
+        when(strategyConfigMapper.selectById(9L)).thenReturn(legacy);
+
+        BusinessException refused = Assertions.assertThrows(
+                BusinessException.class, () -> strategyService.toggleStrategyEnabled(9L, true));
+        Assertions.assertEquals(409, refused.getHttpStatus().value());
+        Assertions.assertTrue(refused.getMessage().contains("VOLATILITY_ALERT"), refused.getMessage());
+
+        when(strategyConfigMapper.updateById(any(StrategyConfig.class))).thenReturn(1);
+        Assertions.assertTrue(strategyService.toggleStrategyEnabled(9L, false));
     }
 
     @Test

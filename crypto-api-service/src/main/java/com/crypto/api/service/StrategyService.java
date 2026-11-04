@@ -119,10 +119,10 @@ public interface StrategyService {
     Long countEnabled();
 
     /**
-     * 验证策略配置
+     * 检查策略配置（FR-09）：名称、类型、交易对与按类型的参数规则（{@link StrategyParameterRules}）。
      *
      * @param strategyDTO 策略DTO
-     * @return 验证结果
+     * @return 全部问题；空表示可以保存
      */
-    boolean validateStrategy(StrategyDTO strategyDTO);
+    List<StrategyParameterRules.Problem> checkStrategy(StrategyDTO strategyDTO);
 }

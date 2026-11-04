@@ -5,6 +5,7 @@ import com.crypto.api.config.SecurityConfig;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.service.StrategyParameterRules;
 import com.crypto.api.service.StrategyService;
 import com.crypto.common.exception.DataValidationException;
 import jakarta.servlet.FilterChain;
@@ -112,6 +113,56 @@ class StrategyControllerIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(10001))
                 .andExpect(jsonPath("$.message").value("Invalid strategy configuration"));
+    }
+
+    @Test
+    @WithMockUser
+    void validateAnswersEachProblemWithFieldCodeAndMessage() throws Exception {
+        // FR-09：此前不合格只回 400「Strategy configuration is invalid」
+        when(strategyService.checkStrategy(any())).thenReturn(java.util.List.of(
+                new StrategyParameterRules.Problem("parameters.threshold", "OUT_OF_RANGE", "threshold 须在 0.1 到 50 之间"),
+                new StrategyParameterRules.Problem("symbols", "NOT_COLLECTABLE", "交易对不在可采集范围内")));
+
+        mockMvc.perform(post("/api/strategies/validate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"strategyName":"x","strategyType":"PRICE_SPIKE","symbols":"DOGE-USDT",
+                                 "parameters":{"threshold":500,"timeWindow":60}}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.valid").value(false))
+                .andExpect(jsonPath("$.data.errors[0].field").value("parameters.threshold"))
+                .andExpect(jsonPath("$.data.errors[0].code").value("OUT_OF_RANGE"))
+                .andExpect(jsonPath("$.data.errors[0].message").value("threshold 须在 0.1 到 50 之间"))
+                .andExpect(jsonPath("$.data.errors[1].field").value("symbols"));
+    }
+
+    @Test
+    @WithMockUser
+    void validateAnswersValidWithNoErrors() throws Exception {
+        when(strategyService.checkStrategy(any())).thenReturn(java.util.List.of());
+
+        mockMvc.perform(post("/api/strategies/validate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"strategyName":"x","strategyType":"PRICE_SPIKE","symbols":"*",
+                                 "parameters":{"threshold":5,"timeWindow":60}}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.valid").value(true))
+                .andExpect(jsonPath("$.data.errors").isEmpty());
+    }
+
+    @Test
+    @WithMockUser
+    void enablingATypeTheEngineDoesNotRunAnswers409() throws Exception {
+        when(strategyService.toggleStrategyEnabled(eq(9L), eq(Boolean.TRUE))).thenThrow(
+                com.crypto.api.exception.BusinessException.conflict("策略类型 VOLATILITY_ALERT 引擎不执行，不能启用"));
+
+        mockMvc.perform(put("/api/strategies/9/toggle")
+                        .param("enabled", "true"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("策略类型 VOLATILITY_ALERT 引擎不执行，不能启用"));
     }
 
     @Test

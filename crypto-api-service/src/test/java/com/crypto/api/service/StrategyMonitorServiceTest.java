@@ -189,6 +189,37 @@ class StrategyMonitorServiceTest {
     }
 
     @Test
+    void monitorStrategiesShouldNotRunAStrategyWhoseParametersBreakTheRules() {
+        // FR-10：此前越界的 minAmount 被 Math.max(1, x) 改写后照常执行，缺参数时换成默认值执行
+        StringRedisTemplate redisTemplate = mockRedisTemplateWithValueOps();
+        StrategyService strategyService = mock(StrategyService.class);
+        AlertService alertService = mock(AlertService.class);
+        StrategyConfig belowRange = StrategyConfig.builder()
+                .id(13L).strategyName("legacy tiny whale").strategyType("WHALE_TRADE").symbols("ETH-USDT")
+                .parameters(Map.of("minAmount", 100.0)).tenantId(1L).build();
+        StrategyConfig missing = StrategyConfig.builder()
+                .id(14L).strategyName("legacy no params").strategyType("WHALE_ALERT").symbols("ETH-USDT")
+                .parameters(Map.of("threshold", 5)).tenantId(1L).build();
+        when(strategyService.listEnabledStrategiesForMonitoring()).thenReturn(List.of(belowRange, missing));
+        when(marketDataService.getRealtimePrice("ETH-USDT")).thenReturn(MarketDataDTO.PriceData.builder()
+                .symbol("ETH-USDT")
+                .price(new BigDecimal("3200"))
+                .build());
+        when(marketDataService.getKlineData(any(MarketDataDTO.KlineQueryRequest.class)))
+                .thenReturn(MarketDataDTO.KlineResponse.builder()
+                        .symbol("ETH-USDT")
+                        .interval("1m")
+                        .data(List.of(kline("100", "320000")))
+                        .count(1)
+                        .build());
+
+        StrategyMonitorService service = newService(redisTemplate, strategyService, alertService);
+        service.monitorStrategies();
+
+        verify(alertService, never()).saveAlert(any(AlertRecord.class));
+    }
+
+    @Test
     void monitorStrategiesShouldSkipBlankStrategyTypeWithoutNoisyFailure() {
         StringRedisTemplate redisTemplate = mockRedisTemplateWithValueOps();
         StrategyService strategyService = mock(StrategyService.class);

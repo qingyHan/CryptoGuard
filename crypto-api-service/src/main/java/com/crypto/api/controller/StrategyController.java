@@ -6,6 +6,7 @@ import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.dto.StrategyConfigView;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.service.StrategyParameterRules;
 import com.crypto.api.service.StrategyService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -286,6 +287,7 @@ public class StrategyController {
      * 验证策略配置
      * <p>
      * 验证策略配置的有效性，包括参数格式、数值范围、必填字段等。
+     * 不合格同样是 200：{@code {valid:false, errors:[{field, code, message}]}}（FR-09），保存接口才以 400 拒绝。
      * <p>
      * 示例请求：{@code POST /api/strategies/validate}
      * <p>
@@ -298,15 +300,14 @@ public class StrategyController {
     public ApiResponse<Map<String, Object>> validateStrategy(@Valid @RequestBody StrategyDTO strategyDTO) {
         log.debug("验证策略配置：名称={}", strategyDTO.getStrategyName());
 
-        boolean valid = strategyService.validateStrategy(strategyDTO);
+        List<StrategyParameterRules.Problem> errors = strategyService.checkStrategy(strategyDTO);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("valid", valid);
+        result.put("valid", errors.isEmpty());
+        result.put("errors", errors);
 
-        if (valid) {
-            return ApiResponse.success("Strategy configuration is valid", result);
-        }
-        throw BusinessException.badRequest("Strategy configuration is invalid");
+        return ApiResponse.success(
+                errors.isEmpty() ? "Strategy configuration is valid" : "Strategy configuration is invalid", result);
     }
 
     private PageResult<StrategyConfigView> toStrategyConfigViewPage(PageResult<StrategyConfig> page) {

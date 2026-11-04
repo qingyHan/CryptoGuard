@@ -7,7 +7,6 @@ import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
-import com.crypto.common.constants.SystemConstants;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -183,9 +182,14 @@ public class StrategyMonitorService {
         }
         strategyType = strategyType.trim().toUpperCase(Locale.ROOT);
 
-        if (params == null) {
+        // FR-10：与校验共用参数规则；缺失或越界的旧配置不再换成默认值执行
+        Optional<StrategyParameterRules.Values> checked = StrategyParameterRules.values(strategyType, params);
+        if (checked.isEmpty()) {
+            log.warn("策略参数不合规则或类型不执行，跳过: strategyId={}, type={}, problems={}",
+                    strategy.getId(), strategyType, StrategyParameterRules.check(strategyType, params));
             return;
         }
+        StrategyParameterRules.Values values = checked.get();
         
         // 获取策略适用的币种
         List<String> symbols = getStrategySymbols(strategy);
@@ -200,21 +204,21 @@ public class StrategyMonitorService {
             
             switch (strategyType) {
                 case "PRICE_SPIKE":
-                    alert = checkPriceSpike(strategy, symbol, currentPrice, params);
+                    alert = checkPriceSpike(strategy, symbol, currentPrice, values);
                     break;
                 case "PRICE_DROP":
-                    alert = checkPriceDrop(strategy, symbol, currentPrice, params);
+                    alert = checkPriceDrop(strategy, symbol, currentPrice, values);
                     break;
                 case "VOLUME_ANOMALY":
                 case "VOLUME_ALERT":
-                    alert = checkVolumeAnomaly(strategy, symbol, currentPrice, params);
+                    alert = checkVolumeAnomaly(strategy, symbol, currentPrice, values);
                     break;
                 case "WHALE_TRADE":
                 case "WHALE_ALERT":
-                    alert = checkWhaleTrade(strategy, symbol, currentPrice, params);
+                    alert = checkWhaleTrade(strategy, symbol, currentPrice, values);
                     break;
                 default:
-                    log.debug("Unknown strategy type: {}", strategyType);
+                    throw new IllegalStateException("参数规则放行了引擎不执行的类型: " + strategyType);
             }
             
             if (alert != null) {
@@ -250,9 +254,9 @@ public class StrategyMonitorService {
      * @return 如果触发预警，返回AlertRecord对象；否则返回null
      */
     private AlertRecord checkPriceSpike(StrategyConfig strategy, String symbol, 
-                                        BigDecimal currentPrice, Map<String, Object> params) {
-        double threshold = getDoubleParam(params, "threshold", 5.0);
-        int timeWindow = getIntParam(params, "timeWindow", 60); // 分钟
+                                        BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        double threshold = params.decimal("threshold");
+        int timeWindow = params.whole("timeWindow"); // 分钟
         
         // 检查冷却期
         String cooldownKey = strategy.getId() + "_" + symbol + "_SPIKE";
@@ -301,9 +305,9 @@ public class StrategyMonitorService {
      * 检测价格暴跌策略
      */
     private AlertRecord checkPriceDrop(StrategyConfig strategy, String symbol, 
-                                       BigDecimal currentPrice, Map<String, Object> params) {
-        double threshold = getDoubleParam(params, "threshold", 3.0);
-        int timeWindow = getIntParam(params, "timeWindow", 30); // 分钟
+                                       BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        double threshold = params.decimal("threshold");
+        int timeWindow = params.whole("timeWindow"); // 分钟
         
         // 检查冷却期
         String cooldownKey = strategy.getId() + "_" + symbol + "_DROP";
@@ -355,10 +359,9 @@ public class StrategyMonitorService {
      * VOLUME_ANOMALY 只存在于前端而后台不执行。
      */
     private AlertRecord checkVolumeAnomaly(StrategyConfig strategy, String symbol,
-                                           BigDecimal currentPrice, Map<String, Object> params) {
-        double multiplier = getDoubleParam(params, "multiplier",
-                SystemConstants.AlertThresholds.VOLUME_MULTIPLIER_THRESHOLD.doubleValue());
-        int baseWindowHours = Math.max(1, getIntParam(params, "baseWindow", 24));
+                                           BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        double multiplier = params.decimal("multiplier");
+        int baseWindowHours = params.whole("baseWindow");
         int limit = Math.min(1000, Math.max(3, baseWindowHours * 60 + 1));
 
         List<MarketDataDTO.KlineData> klines = fetchRecentMinuteKlines(symbol, limit);
@@ -418,10 +421,8 @@ public class StrategyMonitorService {
      * 代理指标；更细粒度的逐笔巨鲸识别由 Flink/交易流侧继续承担。
      */
     private AlertRecord checkWhaleTrade(StrategyConfig strategy, String symbol,
-                                        BigDecimal currentPrice, Map<String, Object> params) {
-        double configuredAmount = getDoubleParam(params, "minAmount",
-                SystemConstants.AlertThresholds.WHALE_TRADE_THRESHOLD.doubleValue());
-        BigDecimal minAmount = BigDecimal.valueOf(Math.max(1.0d, configuredAmount));
+                                        BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        BigDecimal minAmount = BigDecimal.valueOf(params.decimal("minAmount"));
 
         List<MarketDataDTO.KlineData> klines = fetchRecentMinuteKlines(symbol, 1);
         if (klines.isEmpty()) {
@@ -775,42 +776,6 @@ public class StrategyMonitorService {
                     COOLDOWN_MINUTES, java.util.concurrent.TimeUnit.MINUTES);
         } catch (Exception e) {
             log.warn("Redis cooldown set failed for {}: {}", key, e.getMessage());
-        }
-    }
-
-    /**
-     * 获取double参数
-     */
-    private double getDoubleParam(Map<String, Object> params, String key, double defaultValue) {
-        Object value = params.get(key);
-        if (value == null) {
-            return defaultValue;
-        }
-        if (value instanceof Number) {
-            return ((Number) value).doubleValue();
-        }
-        try {
-            return Double.parseDouble(value.toString());
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
-    }
-
-    /**
-     * 获取int参数
-     */
-    private int getIntParam(Map<String, Object> params, String key, int defaultValue) {
-        Object value = params.get(key);
-        if (value == null) {
-            return defaultValue;
-        }
-        if (value instanceof Number) {
-            return ((Number) value).intValue();
-        }
-        try {
-            return Integer.parseInt(value.toString());
-        } catch (NumberFormatException e) {
-            return defaultValue;
         }
     }
 

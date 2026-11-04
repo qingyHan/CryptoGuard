@@ -6,7 +6,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.StrategyConfig;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.StrategyConfigMapper;
+import com.crypto.api.service.StrategyParameterRules;
 import com.crypto.api.service.SymbolConfigService;
 import com.crypto.api.service.StrategyService;
 import com.crypto.api.security.CurrentUserContext;
@@ -102,14 +104,7 @@ public class StrategyServiceImpl implements StrategyService {
     @Override
     @Transactional
     public StrategyConfig createStrategy(StrategyDTO strategyDTO) {
-        // 验证策略配置
-        if (!validateStrategy(strategyDTO)) {
-            throw new DataValidationException("Invalid strategy configuration");
-        }
-        String normalizedSymbols = normalizeAndValidateSymbols(strategyDTO.getSymbols());
-        if (normalizedSymbols == null) {
-            throw new DataValidationException("Invalid symbols: " + strategyDTO.getSymbols());
-        }
+        String normalizedSymbols = requireValid(strategyDTO);
 
         // enabled 字段：DTO 已声明为 Boolean，直接使用
         Boolean enabled = strategyDTO.getEnabled() != null ? strategyDTO.getEnabled() : false;
@@ -156,14 +151,7 @@ public class StrategyServiceImpl implements StrategyService {
             throw new DataValidationException("Strategy not accessible: id=" + id);
         }
 
-        // 验证策略配置
-        if (!validateStrategy(strategyDTO)) {
-            throw new DataValidationException("Invalid strategy configuration");
-        }
-        String normalizedSymbols = normalizeAndValidateSymbols(strategyDTO.getSymbols());
-        if (normalizedSymbols == null) {
-            throw new DataValidationException("Invalid symbols: " + strategyDTO.getSymbols());
-        }
+        String normalizedSymbols = requireValid(strategyDTO);
 
         // 更新字段
         existing.setStrategyName(strategyDTO.getStrategyName());
@@ -211,6 +199,10 @@ public class StrategyServiceImpl implements StrategyService {
         }
         if (!isAuthorized(existing)) {
             return false;
+        }
+        if (Boolean.TRUE.equals(enabled) && !StrategyParameterRules.executes(existing.getStrategyType())) {
+            // FR-39：引擎不执行的旧类型，启用后永不触发
+            throw BusinessException.conflict("策略类型 " + existing.getStrategyType() + " 引擎不执行，不能启用");
         }
         StrategyConfig config = new StrategyConfig();
         config.setId(id);
@@ -272,50 +264,34 @@ public class StrategyServiceImpl implements StrategyService {
     }
 
     @Override
-    public boolean validateStrategy(StrategyDTO strategyDTO) {
-        if (strategyDTO == null) {
-            log.warn("Strategy DTO is null");
-            return false;
+    public List<StrategyParameterRules.Problem> checkStrategy(StrategyDTO strategyDTO) {
+        List<StrategyParameterRules.Problem> problems = new ArrayList<>();
+        if (strategyDTO.getStrategyName() == null || strategyDTO.getStrategyName().isBlank()) {
+            problems.add(new StrategyParameterRules.Problem("strategyName", "REQUIRED", "策略名称必填"));
         }
+        if (strategyDTO.getStrategyType() == null || strategyDTO.getStrategyType().isBlank()) {
+            problems.add(new StrategyParameterRules.Problem("strategyType", "REQUIRED", "策略类型必填"));
+        } else {
+            problems.addAll(StrategyParameterRules.check(strategyDTO.getStrategyType(), strategyDTO.getParameters()));
+        }
+        if (strategyDTO.getSymbols() == null || strategyDTO.getSymbols().isBlank()) {
+            problems.add(new StrategyParameterRules.Problem("symbols", "REQUIRED", "交易对必填"));
+        } else if (normalizeAndValidateSymbols(strategyDTO.getSymbols()) == null) {
+            problems.add(new StrategyParameterRules.Problem("symbols", "NOT_COLLECTABLE",
+                    "交易对不在可采集范围内：" + strategyDTO.getSymbols()));
+        }
+        return problems;
+    }
 
-        if (strategyDTO.getStrategyName() == null || strategyDTO.getStrategyName().trim().isEmpty()) {
-            log.warn("Strategy name is required");
-            return false;
+    /** 不合格时以全部问题拒绝（FR-09：此前只说「Invalid strategy configuration」）；合格时返回规范化的交易对。 */
+    private String requireValid(StrategyDTO strategyDTO) {
+        List<StrategyParameterRules.Problem> problems = checkStrategy(strategyDTO);
+        if (!problems.isEmpty()) {
+            throw new DataValidationException("Invalid strategy configuration: " + problems.stream()
+                    .map(problem -> problem.field() + " " + problem.message())
+                    .collect(java.util.stream.Collectors.joining("；")));
         }
-
-        if (strategyDTO.getStrategyType() == null || strategyDTO.getStrategyType().trim().isEmpty()) {
-            log.warn("Strategy type is required");
-            return false;
-        }
-
-        // 验证策略类型 - 支持前端使用的类型
-        String type = strategyDTO.getStrategyType();
-        // 支持的类型：前端类型和后端类型
-        boolean isValidType = type.equals("PRICE_SPIKE") || type.equals("PRICE_DROP") 
-                || type.equals("PRICE_ALERT") || type.equals("VOLUME_ANOMALY")
-                || type.equals("VOLUME_ALERT") || type.equals("WHALE_TRADE")
-                || type.equals("WHALE_ALERT") || type.equals("VOLATILITY_ALERT");
-        
-        if (!isValidType) {
-            log.warn("Invalid strategy type: {}", type);
-            return false;
-        }
-
-        if (strategyDTO.getSymbols() == null || strategyDTO.getSymbols().trim().isEmpty()) {
-            log.warn("Symbols are required");
-            return false;
-        }
-        if (normalizeAndValidateSymbols(strategyDTO.getSymbols()) == null) {
-            log.warn("Invalid symbols, not in collectable pool: {}", strategyDTO.getSymbols());
-            return false;
-        }
-
-        if (strategyDTO.getParameters() == null || strategyDTO.getParameters().isEmpty()) {
-            log.warn("Parameters are required");
-            return false;
-        }
-
-        return true;
+        return normalizeAndValidateSymbols(strategyDTO.getSymbols());
     }
 
     private void applyTenantFilter(QueryWrapper<StrategyConfig> wrapper) {
