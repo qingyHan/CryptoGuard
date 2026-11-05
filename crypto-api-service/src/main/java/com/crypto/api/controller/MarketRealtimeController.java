@@ -71,6 +71,10 @@ public class MarketRealtimeController {
                     ? recomputeConfidence(selectedSources, sourcePrices, sourceDq)
                     : fusedDetail.get("confidence"));
             enrichSourceSelection(data, selectedSources, sourcePrices);
+            // FR-25：本次融合使用的剔除与偏离阈值；旧快照与 K 线降级没有时不给
+            if (fusedDetail.get("thresholds") != null) {
+                data.put("thresholds", fusedDetail.get("thresholds"));
+            }
         } else {
             MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol, normalizedSource);
             if (priceData == null) {

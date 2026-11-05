@@ -105,6 +105,23 @@ class MarketRealtimeControllerIntegrationTest {
     }
 
     @Test
+    void getPricePassesOnTheFusionThresholdsAndLeavesThemOutWhenTheSnapshotHasNone() throws Exception {
+        // FR-25：融合快照带的阈值要到达前端读的 /market/price
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "fusedPrice", new BigDecimal("63000"),
+                "thresholds", Map.of("exclusionTrust", new BigDecimal("0.2"), "deviationSigma", new BigDecimal("3.0"))));
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.thresholds.exclusionTrust").value(0.2))
+                .andExpect(jsonPath("$.data.thresholds.deviationSigma").value(3.0));
+
+        when(marketDataService.getFusedTicker("ETH-USDT")).thenReturn(Map.of(
+                "stdSymbol", "ETH-USDT", "fusedPrice", new BigDecimal("3000")));
+        mockMvc.perform(get("/api/market/price").param("symbol", "ETH-USDT"))
+                .andExpect(jsonPath("$.data.thresholds").doesNotExist());
+    }
+
+    @Test
     void historicalFallbackDisclosesOriginWithoutInventingConfidence() throws Exception {
         when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
                 "stdSymbol", "BTC-USDT", "fusedPrice", new BigDecimal("100"),
