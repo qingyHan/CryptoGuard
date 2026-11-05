@@ -226,7 +226,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         }
     }
 
-    /** 实时订阅按公共、租户、用户和管理员范围校验。 */
+    /**
+     * 实时订阅按公共、租户、用户和管理员范围校验。公共主题只列 WebSocketPushService 实际发送的
+     * （FR-33：/topic/market、/topic/dq、/topic/notification、/topic/heartbeat 无发布者，已移出）。
+     */
     private boolean isDestinationAllowed(String dest, java.security.Principal user) {
         if (dest.startsWith("/topic/tenant/")) {
             return isTenantDestinationAllowed(dest, user);
@@ -242,12 +245,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
             return topicMatches(dest, "/topic/alerts")
                     || topicMatches(dest, "/topic/alert-brief")
                     || topicMatches(dest, "/topic/price")
-                    || topicMatches(dest, "/topic/market")
                     || topicMatches(dest, "/topic/arbitrage")
-                    || topicMatches(dest, "/topic/dq")
                     || topicMatches(dest, "/topic/dq-quarantine")
-                    || topicMatches(dest, "/topic/notification")
-                    || topicMatches(dest, "/topic/heartbeat")
                     // /topic/system：系统级广播（WebSocketPushService 推送），此前 ACL 漏配
                     // 导致客户端订阅被拒 → STOMP ERROR 帧拆毁整条实时连接。
                     || topicMatches(dest, "/topic/system")

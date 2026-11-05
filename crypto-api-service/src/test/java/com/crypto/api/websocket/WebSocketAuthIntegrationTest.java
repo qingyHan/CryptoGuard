@@ -148,6 +148,17 @@ class WebSocketAuthIntegrationTest {
         Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/topic/market", "/topic/market/BTC-USDT", "/topic/dq", "/topic/notification",
+            "/topic/heartbeat"})
+    void shouldRejectTopicsNothingPublishesTo(String destination) throws Exception {
+        // FR-33：这些主题在白名单里，但 WebSocketPushService 从不向它们发送；订阅者永远收不到数据
+        TestSessionHandler handler = new TestSessionHandler();
+        StompSession session = connect(buildAccessToken(), handler);
+        session.subscribe(destination, handler);
+        Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
     @Test
     void shouldRejectClientInjectionIntoBrokerTopics() throws Exception {
         TestSessionHandler handler = new TestSessionHandler();
