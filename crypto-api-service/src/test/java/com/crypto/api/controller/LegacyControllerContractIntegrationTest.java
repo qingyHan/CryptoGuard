@@ -241,6 +241,41 @@ class LegacyControllerContractIntegrationTest {
 
     @Test
     @WithMockUser
+    void alertBatchResolveResolvesEachAndSaysWhichWereNot() throws Exception {
+        // FR-03：此前没有批量解除，前端逐条 PUT /alerts/{id}/resolve（并发 4）
+        when(alertService.resolveAlert(1L)).thenReturn(true);
+        when(alertService.resolveAlert(2L)).thenReturn(false);
+        when(alertService.resolveAlert(3L)).thenReturn(true);
+
+        mockMvc.perform(put("/api/alerts/batch-resolve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[1, 2, 3]"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.success").value(2))
+                .andExpect(jsonPath("$.data.results[0].id").value(1))
+                .andExpect(jsonPath("$.data.results[0].outcome").value("RESOLVED"))
+                .andExpect(jsonPath("$.data.results[1].outcome").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.data.results[2].outcome").value("RESOLVED"));
+    }
+
+    @Test
+    @WithMockUser
+    void alertBatchResolveRefusesAnEmptyOrOversizedBatchOrABadId() throws Exception {
+        mockMvc.perform(put("/api/alerts/batch-resolve").contentType(MediaType.APPLICATION_JSON).content("[]"))
+                .andExpect(status().isBadRequest());
+        String tooMany = java.util.stream.IntStream.rangeClosed(1, 201).mapToObj(String::valueOf)
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+        mockMvc.perform(put("/api/alerts/batch-resolve").contentType(MediaType.APPLICATION_JSON).content(tooMany))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("单次最多解除 200 条预警"));
+        mockMvc.perform(put("/api/alerts/batch-resolve").contentType(MediaType.APPLICATION_JSON).content("[1, 0]"))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verify(alertService, org.mockito.Mockito.never()).resolveAlert(any());
+    }
+
+    @Test
+    @WithMockUser
     void alertBatchDeleteShouldRejectEmptyArrayWith400() throws Exception {
         mockMvc.perform(delete("/api/alerts/batch")
                         .contentType(MediaType.APPLICATION_JSON)
