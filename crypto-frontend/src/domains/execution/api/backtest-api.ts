@@ -11,6 +11,7 @@ import {
   type RecentRun,
 } from '../model/backtest'
 import { resultFrom, type RunResult } from '../model/result'
+import { runTagsFrom, type RunTag } from '../model/run-tags'
 import { backtestEndpoints } from './endpoints'
 import { RECENT_RUNS } from './refresh-policy'
 
@@ -33,6 +34,10 @@ export function cancelJob(http: HttpClient, jobId: string): Promise<BacktestJob>
 
 export function fetchRun(http: HttpClient, runId: string, signal: AbortSignal): Promise<RunResult> {
   return http.send(backtestEndpoints.run, { signal, params: { runId }, parse: resultFrom })
+}
+
+export function fetchRunTags(http: HttpClient, runId: string, signal: AbortSignal): Promise<readonly RunTag[]> {
+  return http.send(backtestEndpoints.runTags, { signal, params: { runId }, parse: (data) => runTagsFrom(runId, data) })
 }
 
 export function fetchRecentRuns(http: HttpClient, signal: AbortSignal): Promise<RecentRun[]> {

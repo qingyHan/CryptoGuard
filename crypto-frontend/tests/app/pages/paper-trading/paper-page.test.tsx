@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import 'vitest-canvas-mock'
 
 import { sample, type SampleName } from '@test/fixtures/samples'
-import { respondWith } from '@test/msw/samples'
+import { respondWith, runTagsFor } from '@test/msw/samples'
 import { server } from '@test/msw/server'
 import { renderRoute } from '@test/render-route'
 
@@ -102,6 +102,7 @@ function servePaper({
       await note(request)
       return remove()
     }),
+    http.get('/api/backtests/runs/:runId/tags', ({ params }) => runTagsFor(String(params['runId']))),
     http.get('/api/paper-trading/accounts/:accountId', async ({ request, params }) => {
       await note(request)
       const found = accounts[String(params['accountId'])]
@@ -173,6 +174,7 @@ describe('paper trading page · opening', () => {
     expect(source).toHaveTextContent('来源回测 ec3835997877')
     expect(source).toHaveTextContent('数据版本 22bb18953d2149bc')
     expect(source).toHaveTextContent('仅模拟；历史回测不代表未来表现；不会发送真实交易指令。')
+    expect(await within(source).findByRole('region', { name: '运行标签' })).toHaveTextContent('参数哈希')
     // FR-21：账户的交易参数随账户返回，显示在状态里；这个样本采于 FR-21 之前，没有这些字段
     expect(source).not.toHaveTextContent('没有随账户返回')
     expect(await status()).toHaveTextContent('手续费率 · 滑点 · 仓位未提供 · 未提供 · 未提供')

@@ -12,6 +12,7 @@ export const backtestEndpoints = {
   cancelJob: endpoint('DELETE', '/backtests/jobs/{jobId}'),
   /** A run's full result, with every fill and the equity curve. */
   run: endpoint('GET', '/backtests/runs/{runId}'),
+  runTags: endpoint('GET', '/backtests/runs/{runId}/tags'),
   /** The account's most recent runs (`limit` 1–50), newest first. */
   recentRuns: endpoint('GET', '/analysis/backtest/runs/recent'),
   /** Makes (or finds) the paper account that continues a stored run; the backend reads the run itself. */

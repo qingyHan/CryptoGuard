@@ -58,6 +58,8 @@ export interface FusedSnapshot {
   connectedSourceCount?: unknown
   selectedSourceCount?: unknown
   sourceWeights?: unknown
+  /** The thresholds the collector fused with (FR-25): `exclusionTrust`, the deviation penalty's. */
+  thresholds?: unknown
 }
 
 /**

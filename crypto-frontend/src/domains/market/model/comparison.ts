@@ -93,11 +93,16 @@ export function detailOf(snapshot: FusedSnapshot): SnapshotDetail {
     weights: decimalsOf(snapshot.sourceWeights),
     trust: decimalsOf(snapshot.sourceTrust),
     rollingTrust: new Map(entriesOf(snapshot.sourceRollingTrust).map(([name, raw]) => [name, rollingTrustOf(raw)])),
+    exclusionTrust: exclusionTrustOf(snapshot.thresholds),
   }
 }
 
-/** The combined trust at or below which the engine drops a source (FusionPriceEngine). */
-const EXCLUSION_TRUST = 0.2
+/** The exclusion threshold the snapshot was fused with, 0–1. */
+function exclusionTrustOf(thresholds: unknown): number | undefined {
+  const value = new Map(entriesOf(thresholds)).get('exclusionTrust')
+  const number = decimalOf(value)
+  return number !== undefined && number >= 0 && number <= 1 ? number : undefined
+}
 
 export interface SourceComparisonRow {
   /** As the backend names it: `binance`, `okx`, … */
@@ -141,9 +146,10 @@ export function comparisonOf(quote: FusedQuote, detail: SnapshotDetail | undefin
     const trust = detail?.trust.get(name) ?? source?.trust
     const rollingTrust = detail?.rollingTrust.get(name)
     if (source === undefined) {
+      const threshold = detail?.exclusionTrust
       const excludedBecause =
-        trust !== undefined && trust <= EXCLUSION_TRUST
-          ? `综合信任 ${trust.toFixed(2)}，不高于 ${String(EXCLUSION_TRUST)}，未参与融合`
+        trust !== undefined && threshold !== undefined && trust <= threshold
+          ? `综合信任 ${trust.toFixed(2)}，不高于 ${String(threshold)}，未参与融合`
           : '这次快照没有它的报价'
       return {
         name,

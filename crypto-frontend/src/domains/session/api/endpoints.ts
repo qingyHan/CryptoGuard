@@ -7,4 +7,5 @@ export const sessionEndpoints = {
   me: endpoint('GET', '/auth/me'),
   /** Revokes the refresh token (cookie) and, when sent, the access token's id; clears the cookie. */
   logout: endpoint('POST', '/auth/logout'),
+  logoutAll: endpoint('POST', '/auth/logout-all'),
 }

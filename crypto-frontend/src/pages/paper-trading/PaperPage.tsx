@@ -14,6 +14,7 @@ import {
   type BarSignal,
   type PaperDraft,
   type PaperSnapshot,
+  RunTagList,
 } from '@/domains/execution'
 import { COINS, marketQueries } from '@/domains/market'
 import { useNow } from '@/shared/lib/clock'
@@ -478,6 +479,7 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                   数据版本 {snapshot.source.dataVersion ?? 'UNKNOWN'} · 代码版本{' '}
                   {snapshot.source.codeVersion ?? '未提供'}
                 </p>
+                <RunTagList platform={platform} runId={snapshot.source.runId} />
                 <p role="note" className="text-xs text-text-2">
                   仅模拟；历史回测不代表未来表现；不会发送真实交易指令。
                 </p>

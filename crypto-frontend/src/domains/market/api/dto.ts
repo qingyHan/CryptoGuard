@@ -32,6 +32,7 @@ export function fusedSnapshotOf(data: unknown): FusedSnapshot {
     connectedSourceCount: field('connectedSourceCount'),
     selectedSourceCount: field('selectedSourceCount'),
     sourceWeights: field('sourceWeights'),
+    thresholds: field('thresholds'),
   }
 }
 

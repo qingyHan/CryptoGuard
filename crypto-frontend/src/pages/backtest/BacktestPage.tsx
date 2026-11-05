@@ -16,6 +16,7 @@ import {
   type BacktestJob,
   type BacktestJobPhase,
   type BacktestSearch,
+  RunTagList,
 } from '@/domains/execution'
 import { COINS, marketQueries } from '@/domains/market'
 import { useNow } from '@/shared/lib/clock'
@@ -360,7 +361,12 @@ export function BacktestPage({ platform, address, onAddress }: BacktestPageProps
                   </Button>
                 </span>
               }
-              caveat={settings === undefined ? undefined : <KeyValueList items={settings} />}
+              caveat={
+                <div className="flex flex-col gap-3">
+                  {settings !== undefined && <KeyValueList items={settings} />}
+                  <RunTagList platform={platform} runId={run} />
+                </div>
+              }
             />
           )}
         </div>

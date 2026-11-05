@@ -5,7 +5,7 @@ import type { Platform } from '@/shared/lib/platform'
 
 import { jobActive, type BacktestDraft } from '../model/backtest'
 import type { DebugBar, PaperDraft, PaperSnapshot } from '../model/paper'
-import { cancelJob, fetchCatalogue, fetchJob, fetchRecentRuns, fetchRun, submitJob } from './backtest-api'
+import { cancelJob, fetchCatalogue, fetchJob, fetchRecentRuns, fetchRun, fetchRunTags, submitJob } from './backtest-api'
 import {
   deletePaperAccount,
   feedDebugBar,
@@ -22,6 +22,7 @@ const executionKeys = {
   all: ['execution'] as const,
   catalogue: () => [...executionKeys.all, 'catalogue'] as const,
   run: (runId: string) => [...executionKeys.all, 'run', runId] as const,
+  runTags: (runId: string) => [...executionKeys.all, 'run-tags', runId] as const,
   recentRuns: () => [...executionKeys.all, 'recent-runs'] as const,
   job: (jobId: string) => [...executionKeys.all, 'job', jobId] as const,
   paper: (accountId: string) => [...executionKeys.all, 'paper', accountId] as const,
@@ -42,6 +43,15 @@ const runQuery = (platform: Platform, runId: string) =>
   queryOptions({
     queryKey: executionKeys.run(runId),
     queryFn: ({ signal }) => fetchRun(clientOf(platform.transport), runId, signal),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  })
+
+/** A run's tags: written once with the run, so read once. */
+const runTagsQuery = (platform: Platform, runId: string) =>
+  queryOptions({
+    queryKey: executionKeys.runTags(runId),
+    queryFn: ({ signal }) => fetchRunTags(clientOf(platform.transport), runId, signal),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   })
@@ -86,6 +96,7 @@ const paperAccountsQuery = (platform: Platform) =>
 export const executionQueries = {
   catalogue: catalogueQuery,
   run: runQuery,
+  runTags: runTagsQuery,
   recentRuns: recentRunsQuery,
   recentRunsKey: executionKeys.recentRuns,
   job: jobQuery,

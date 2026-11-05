@@ -1,5 +1,5 @@
 export { sessionMutations, sessionQueries } from './api/queries'
-export { SignOutDialog } from './ui'
+export { SignOutDialog, SignOutEverywhere } from './ui'
 export {
   DEFAULT_DESTINATION,
   LoginFailure,

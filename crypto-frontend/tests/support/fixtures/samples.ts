@@ -18,7 +18,7 @@ const AUTH_CONTROLLER =
   'crypto-api-service AuthController + AuthTokenResponse/AuthUserProfile + ApiResponse (source, not a capture)'
 const EXCEPTION_HANDLER = 'crypto-api-service GlobalExceptionHandler.handleAuthentication (source, not a capture)'
 const MARKET_PRICE =
-  'crypto-api-service MarketRealtimeController.getPrice (source=fused) + collector FusionPriceEngine snapshot (source, not a capture)'
+  'crypto-api-service MarketRealtimeController.getPrice (source=fused) + collector FusionPriceEngine snapshot (source, not a capture); thresholds as a 2026-11-05 local-stack read of /market/price gives them after FR-25'
 const ALERT_CONTROLLER = 'crypto-api-service AlertController.getUnreadCount + ApiResponse (source, not a capture)'
 
 /** A rolling-trust snapshot as the collector writes it (FusionPriceEngine.RollingTrust). */
@@ -37,6 +37,7 @@ const rolling = (score: number) => ({
  */
 const btcSnapshot = {
   source: 'fused',
+  thresholds: { exclusionTrust: 0.2, deviationPenaltyPerSigma: 0.25, deviationMaxPenalty: 0.8, deviationSigma: 3.0 },
   symbol: 'BTC-USDT',
   price: 67412.5,
   quoteOrigin: 'FUSED_SNAPSHOT',
@@ -256,6 +257,9 @@ const STRATEGY_CAPTURE =
 const STRATEGY_CHECK_CAPTURE =
   'capture: crypto-api-service StrategyController on the local compose stack, 2026-11-04 after FR-09/10/39 (the test user; DOGE-USDT is outside the collected pool; the PRICE_ALERT row for the toggle was put in the table for the capture and removed after it, since such a strategy can no longer be saved)'
 
+const B6_CAPTURE =
+  'capture: crypto-api-service on the local compose stack, 2026-11-05, the test user, after the batch-6 backend fixes (FR-03 batch resolve of two of its alerts and an id that does not exist, FR-15 run tags, FR-04 drift thresholds, FR-24 a 4h signal read, FR-26 logout-all from a second login)'
+
 const ARBITRAGE_CAPTURE =
   'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-23 (no opportunity in 168 hours; no latest_detected_at); the spread figures as a 2026-11-04 recapture after FR-23 answers an empty window: none at all'
 const ARBITRAGE_LIVE_CAPTURE =
@@ -442,6 +446,19 @@ const SAMPLES = {
     status: 200,
     headers: traced('trace-logout-ok'),
     body: { code: 200, message: 'logout success', timestamp: '2026-10-18T02:10:00Z' },
+  },
+  'auth/logout-all.ok': {
+    source: B6_CAPTURE,
+    status: 200,
+    headers: traced('trace-logout-all-ok'),
+    body: { code: 200, message: 'logout-all success', timestamp: '2026-11-05T05:43:15.466694852Z', success: true },
+  },
+  'auth/logout-all.unavailable': {
+    source:
+      'capture: POST /auth/logout-all on the local compose stack, 2026-11-05, with Redis stopped (the revocation store is unreachable, so the filter answers before the controller; FR-50)',
+    status: 503,
+    headers: { ...traced('trace-logout-all-unavailable'), 'Retry-After': '5' },
+    body: { code: 20003, message: 'Authentication backend unavailable', success: false },
   },
   'auth/logout.failed': {
     source: SERVER_ERROR,
@@ -694,6 +711,63 @@ const SAMPLES = {
     status: 404,
     headers: traced('trace-price-missing'),
     body: { code: 30001, message: 'price not found for symbol: SOL-USDT', timestamp: '2026-10-18T02:05:00Z' },
+  },
+  'backtests/run-tags': {
+    source: B6_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-run-tags'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        runId: '9af8206cc406493c96afbfd4d1db578b',
+        tags: {
+          build_time: '2026-11-04T05:34:17.734Z',
+          code_version: '1.0.0',
+          data_count: '1501',
+          data_end: '2026-11-04T05:35:59',
+          data_source: 'KLINE',
+          data_start: '2026-10-20T06:53',
+          data_version: 'a5fc346ba7011d83',
+          engine_mode: 'BAR',
+          fee_rate: '0.001',
+          params_hash: '6010feae196e78a1',
+          position_size: '0.95',
+          slippage_bps: '5',
+        },
+      },
+      timestamp: '2026-11-05T05:43:14.022528577Z',
+      success: true,
+    },
+  },
+  'alerts/batch-resolved': {
+    source: B6_CAPTURE,
+    status: 200,
+    headers: traced('trace-alerts-batch-resolved'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        total: 3,
+        success: 2,
+        results: [
+          {
+            id: 1,
+            outcome: 'RESOLVED',
+          },
+          {
+            id: 2,
+            outcome: 'RESOLVED',
+          },
+          {
+            id: 999999999,
+            outcome: 'NOT_FOUND',
+          },
+        ],
+      },
+      timestamp: '2026-11-05T05:43:13.627091488Z',
+      success: true,
+    },
   },
   'alerts/unread-count.ok': {
     source: ALERT_CONTROLLER,

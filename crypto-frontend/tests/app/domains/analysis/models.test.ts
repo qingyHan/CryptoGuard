@@ -4,6 +4,7 @@ import { confluenceFrom, riskFlagText } from '@/domains/analysis/model/confluenc
 import { attributionFrom, correlationFrom, exchangeFlowFrom } from '@/domains/analysis/model/context'
 import {
   driftFrom,
+  driftReportFrom,
   governanceDecisionFrom,
   modelItemsOf,
   outcomesFrom,
@@ -212,6 +213,18 @@ describe('the model responses', () => {
       [0.7, 'ALERT'],
       [0, 'STABLE'],
     ])
+  })
+
+  it('reads the thresholds the drift states were judged by, and none when the backend does not give both [FR-04→M96]', () => {
+    expect(driftReportFrom({ items: [], thresholds: { warn: 1.5, alert: 2.5, windowMinutes: 60 } }).thresholds).toEqual(
+      {
+        warn: 1.5,
+        alert: 2.5,
+        windowMinutes: 60,
+      },
+    )
+    expect(driftReportFrom({ items: [], thresholds: { warn: 1.5 } }).thresholds).toBeUndefined()
+    expect(driftReportFrom({ items: [] }).thresholds).toBeUndefined()
   })
 
   it('reads outcome rates as shares and the window from the rows, not the summary’s 0', () => {

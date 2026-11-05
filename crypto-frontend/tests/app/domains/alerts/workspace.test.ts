@@ -384,7 +384,7 @@ describe('the workspace API', () => {
     server.use(
       http.get('/api/alerts', () => HttpResponse.json({ code: 403, message: 'Forbidden' }, { status: 403 })),
       http.delete('/api/alerts/expired', () => HttpResponse.json({ code: 403, message: 'Forbidden' }, { status: 403 })),
-      http.put('/api/alerts/4/resolve', () =>
+      http.put('/api/alerts/batch-resolve', () =>
         HttpResponse.json({ code: 401, message: 'Unauthorized' }, { status: 401 }),
       ),
     )
@@ -392,18 +392,35 @@ describe('the workspace API', () => {
     await expect(read).rejects.toBeInstanceOf(ApiError)
     await expect(read).rejects.toMatchObject({ status: 403 })
     await expect(purgeExpiredAlerts(client())).rejects.toMatchObject({ kind: 'forbidden', status: 403 })
-    await expect(resolveAlerts(client(), [4])).resolves.toEqual({ requested: 1, succeeded: 0 })
+    // A batch resolve refused as a whole is a failure, not a batch of zero.
+    await expect(resolveAlerts(client(), [4])).rejects.toMatchObject({ kind: 'unauthorized', status: 401 })
   })
 
-  it('resolves a batch one by one, counting what the backend accepted', async () => {
+  it('resolves a batch with the backend’s batch resolve, counting what it resolved [FR-03→M95]', async () => {
+    const bodies: unknown[] = []
     server.use(
-      http.put('/api/alerts/:id/resolve', ({ params }) =>
-        params['id'] === '5'
-          ? HttpResponse.json({ code: 404, message: '预警不存在' }, { status: 404 })
-          : HttpResponse.json({ code: 200, data: null }),
-      ),
+      http.put('/api/alerts/batch-resolve', async ({ request }) => {
+        bodies.push(await request.json())
+        return respondWith('alerts/batch-resolved')
+      }),
     )
-    await expect(resolveAlerts(client(), [1, 2, 3, 4, 5, 6])).resolves.toEqual({ requested: 6, succeeded: 5 })
+    await expect(resolveAlerts(client(), [1, 2, 999999999])).resolves.toEqual({ requested: 3, succeeded: 2 })
+    expect(bodies).toEqual([[1, 2, 999999999]])
+  })
+
+  it('splits a selection above 200 into requests of at most 200 [FR-03→M95]', async () => {
+    const sizes: number[] = []
+    server.use(
+      http.put('/api/alerts/batch-resolve', async ({ request }) => {
+        const body: unknown = await request.json()
+        const ids = Array.isArray(body) ? body : []
+        sizes.push(ids.length)
+        return HttpResponse.json({ code: 200, data: { total: ids.length, success: ids.length, results: [] } })
+      }),
+    )
+    const ids = Array.from({ length: 450 }, (_, index) => index + 1)
+    await expect(resolveAlerts(client(), ids)).resolves.toEqual({ requested: 450, succeeded: 450 })
+    expect(sizes).toEqual([200, 200, 50])
   })
 
   it('trusts a batch report only when it covers what was asked [C-A7-08]', () => {

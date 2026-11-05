@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import 'vitest-canvas-mock'
 
 import { sample, type SampleName } from '@test/fixtures/samples'
-import { respondWith } from '@test/msw/samples'
+import { respondWith, runTagsFor } from '@test/msw/samples'
 import { server } from '@test/msw/server'
 import { renderRoute } from '@test/render-route'
 
@@ -155,6 +155,7 @@ function serveBacktest({
         ? respondWith('backtests/result.ok')
         : respondWith('backtests/result.missing')
     }),
+    http.get('/api/backtests/runs/:runId/tags', ({ params }) => runTagsFor(String(params['runId']))),
     http.post('/api/backtests/runs/:runId/paper-trading-account', async ({ request, params }) => {
       calls.toPaper.push({ runId: String(params['runId']), body: await request.text() })
       return toPaper()
@@ -250,6 +251,31 @@ describe('backtest page · running', () => {
     expect(screen.getByText('8 条成交，4 个平仓回合')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '收益曲线' })).toBeInTheDocument()
     expect(within(screen.getByRole('table', { name: '成交记录' })).getAllByRole('row')).toHaveLength(9)
+  })
+
+  it('shows what the run was made from, as the backend tagged it [FR-15→M98]', async () => {
+    serveBacktest()
+    await renderBacktest(`/backtest?run=${RUN}`)
+    const tags = await screen.findByRole('region', { name: '运行标签' })
+    expect(await within(tags).findByText('数据版本')).toBeInTheDocument()
+    expect(tags).toHaveTextContent('参数哈希')
+    expect(tags).toHaveTextContent('代码版本1.0.0')
+    expect(tags).toHaveTextContent('手续费率0.001')
+  })
+
+  it('says when a run’s tags cannot be read, without hiding the result [FR-15→M98]', async () => {
+    serveBacktest()
+    server.use(
+      http.get('/api/backtests/runs/:runId/tags', () =>
+        HttpResponse.json({ code: 503, message: '数据服务暂不可用，请稍后重试' }, { status: 503 }),
+      ),
+    )
+    await renderBacktest(`/backtest?run=${RUN}`)
+    const tags = await screen.findByRole('region', { name: '运行标签' })
+    await waitFor(() => {
+      expect(tags).toHaveTextContent('运行标签读取失败：服务内部错误')
+    })
+    expect(screen.getByRole('region', { name: '收益' })).toBeInTheDocument()
   })
 
   it('calls a return that shows as 0.00% flat, and has no profit factor without a closed round', async () => {

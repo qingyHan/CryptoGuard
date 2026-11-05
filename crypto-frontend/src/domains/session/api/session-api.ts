@@ -62,6 +62,14 @@ export function logout(http: HttpClient): Promise<void> {
   return http.send(sessionEndpoints.logout, { parse: () => undefined })
 }
 
+/**
+ * Ends every session of the user at the backend (FR-26): every refresh token, and every access token
+ * issued so far, including this tab's. The response carries no data.
+ */
+export function logoutEverywhere(http: HttpClient): Promise<void> {
+  return http.send(sessionEndpoints.logoutAll, { parse: () => undefined })
+}
+
 /** How each request failure reads on the sign-in page. */
 const FAILURE_OF: Readonly<Record<ApiErrorKind, LoginFailureKind>> = {
   unauthorized: 'rejected',

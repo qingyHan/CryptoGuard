@@ -14,6 +14,7 @@ export const alertEndpoints = {
   remove: endpoint('DELETE', '/alerts/{id}'),
   /** Acknowledges the alerts whose record ids are in the body. */
   batchRead: endpoint('PUT', '/alerts/batch-read'),
+  batchResolve: endpoint('PUT', '/alerts/batch-resolve'),
   batchRemove: endpoint('DELETE', '/alerts/batch'),
   /** Deletes every record created more than `days` ago (ADMIN and OPS only). */
   purgeExpired: endpoint('DELETE', '/alerts/expired'),
