@@ -144,6 +144,20 @@ public class BacktestRunPersistenceService {
     }
 
     /**
+     * 一次运行的标签（数据版本、参数哈希、代码版本、费率……），按键排序（FR-15）。调用方先校验访问权；
+     * 数据库故障上抛，不当作「没有标签」。
+     */
+    public Map<String, String> loadRunTags(String runId) {
+        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRunTag>();
+        wrapper.eq(BacktestRunTag::getRunId, runId).orderByAsc(BacktestRunTag::getTagKey);
+        Map<String, String> tags = new java.util.LinkedHashMap<>();
+        for (BacktestRunTag tag : backtestRunTagMapper.selectList(wrapper)) {
+            tags.put(tag.getTagKey(), tag.getTagValue());
+        }
+        return tags;
+    }
+
+    /**
      * 查询当前用户最近的回测运行摘要列表。
      *
      * <p>仅返回轻量字段（不含 resultJson/paramsJson），用于历史列表和多 Run 对比选择。</p>

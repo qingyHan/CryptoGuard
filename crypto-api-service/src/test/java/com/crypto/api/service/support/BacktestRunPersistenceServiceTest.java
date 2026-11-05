@@ -74,6 +74,22 @@ class BacktestRunPersistenceServiceTest {
         setupUserContext(42L, 7L, false);
     }
 
+    @Test
+    @DisplayName("FR-15：标签按键读出；数据库故障上抛")
+    void loadRunTagsReadsEveryTagByKeyAndDoesNotHideAFailure() {
+        when(backtestRunTagMapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(java.util.List.of(
+                com.crypto.api.entity.BacktestRunTag.builder().runId("1234567890abcdef1234567890abcdef").tagKey("code_version").tagValue("v1.0").build(),
+                com.crypto.api.entity.BacktestRunTag.builder().runId("1234567890abcdef1234567890abcdef").tagKey("data_version").tagValue("dv-7").build()));
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                java.util.Map.of("code_version", "v1.0", "data_version", "dv-7"), service.loadRunTags("1234567890abcdef1234567890abcdef"));
+
+        when(backtestRunTagMapper.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessResourceFailureException.class,
+                () -> service.loadRunTags("1234567890abcdef1234567890abcdef"));
+    }
+
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();

@@ -231,6 +231,36 @@ class BacktestRunControllerIntegrationTest {
     }
 
     @Test
+    @org.springframework.security.test.context.support.WithMockUser
+    void runTagsAnswerTheStoredTagsOfAnAccessibleRun() throws Exception {
+        // FR-15：标签（数据版本、参数哈希、代码版本……）已写入 backtest_run_tags，此前没有读取端点
+        when(persistenceService.canAccessRun("1234567890abcdef1234567890abcdef")).thenReturn(true);
+        java.util.Map<String, String> tags = new java.util.LinkedHashMap<>();
+        tags.put("code_version", "v1.0");
+        tags.put("data_version", "dv-7");
+        tags.put("params_hash", "ab12");
+        when(persistenceService.loadRunTags("1234567890abcdef1234567890abcdef")).thenReturn(tags);
+
+        mockMvc.perform(get("/api/backtests/runs/1234567890abcdef1234567890abcdef/tags"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.runId").value("1234567890abcdef1234567890abcdef"))
+                .andExpect(jsonPath("$.data.tags.data_version").value("dv-7"))
+                .andExpect(jsonPath("$.data.tags.params_hash").value("ab12"));
+    }
+
+    @Test
+    @org.springframework.security.test.context.support.WithMockUser
+    void runTagsOfARunThatCannotBeSeenAreNotFound() throws Exception {
+        when(persistenceService.canAccessRun("1234567890abcdef1234567890abcdef")).thenReturn(false);
+
+        mockMvc.perform(get("/api/backtests/runs/1234567890abcdef1234567890abcdef/tags"))
+                .andExpect(status().isNotFound());
+        org.mockito.Mockito.verify(persistenceService, org.mockito.Mockito.never()).loadRunTags(org.mockito.ArgumentMatchers.any());
+        mockMvc.perform(get("/api/backtests/runs/not-valid/tags"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void getRunShouldReturnHttp400ForInvalidRunIdFormat() throws Exception {
         mockMvc.perform(get("/api/backtests/runs/not-valid")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER")))

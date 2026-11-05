@@ -124,6 +124,21 @@ public class BacktestRunController {
         return ApiResponse.success(result.getEquityCurve());
     }
 
+    /** 运行标签（FR-15）：只读，与运行同样的访问规则。 */
+    @GetMapping("/runs/{runId}/tags")
+    public ApiResponse<Map<String, Object>> getRunTags(@PathVariable String runId) {
+        if (!RUN_ID_PATTERN.matcher(runId).matches()) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid runId format");
+        }
+        if (!persistenceService.canAccessRun(runId)) {
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "run not found");
+        }
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("runId", runId);
+        data.put("tags", persistenceService.loadRunTags(runId));
+        return ApiResponse.success(data);
+    }
+
     @PostMapping("/runs/{runId}/paper-trading-account")
     public ApiResponse<com.crypto.api.service.support.PaperTradingSnapshot> createPaperTradingAccount(
             @PathVariable String runId) {
