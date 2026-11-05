@@ -230,6 +230,32 @@ class LegacyControllerContractIntegrationTest {
     }
 
     @Test
+    void logoutAllRequiresASignedInUser() throws Exception {
+        // FR-26
+        mockMvc.perform(post("/api/auth/logout-all")).andExpect(status().isUnauthorized());
+        org.mockito.Mockito.verify(authService, org.mockito.Mockito.never()).logoutAll(any());
+    }
+
+    @Test
+    void logoutAllEndsTheSignedInUsersSessionsAndClearsTheCookie() throws Exception {
+        com.crypto.api.security.AuthContext context = com.crypto.api.security.AuthContext.builder()
+                .userId(42L).tenantId(1L).username("alice").roles(java.util.List.of("ROLE_USER")).build();
+        org.springframework.security.authentication.UsernamePasswordAuthenticationToken authentication =
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        "alice", null, java.util.List.of(
+                                new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER")));
+        authentication.setDetails(context);
+
+        mockMvc.perform(post("/api/auth/logout-all")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .authentication(authentication)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie().maxAge(
+                        "crypto_refresh_token", 0));
+        org.mockito.Mockito.verify(authService).logoutAll(42L);
+    }
+
+    @Test
     @WithMockUser
     void alertBatchReadShouldRejectNullBodyWith400() throws Exception {
         mockMvc.perform(put("/api/alerts/batch-read")

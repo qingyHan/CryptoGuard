@@ -318,6 +318,45 @@ class AuthServiceTest {
         verify(revocation, times(2)).revoke(any(), any());
     }
 
+    @Test
+    void logoutAll_endsEveryRefreshTokenOfTheUserAndEveryAccessTokenIssuedSoFar() {
+        // FR-26
+        initRefreshTokenTableInfo();
+        JwtRevocationService revocation = mock(JwtRevocationService.class);
+        AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+        when(jwtTokenProvider.getRefreshTokenTtlSeconds()).thenReturn(604_800L);
+
+        service.logoutAll(42L);
+
+        verify(refreshTokenMapper).update(isNull(), any());
+        verify(revocation).revokeAllForUser(org.mockito.ArgumentMatchers.eq(42L), any(java.time.Instant.class),
+                org.mockito.ArgumentMatchers.eq(java.time.Duration.ofSeconds(604_800L)));
+    }
+
+    @Test
+    void logoutAll_revocationStoreDown_stillEndsTheRefreshTokensAndSaysSo() {
+        initRefreshTokenTableInfo();
+        JwtRevocationService revocation = mock(JwtRevocationService.class);
+        AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+        when(jwtTokenProvider.getRefreshTokenTtlSeconds()).thenReturn(604_800L);
+        doThrow(new RevocationStoreUnavailableException("redis down", null))
+                .when(revocation).revokeAllForUser(any(), any(), any());
+
+        assertThrows(RevocationStoreUnavailableException.class, () -> service.logoutAll(42L));
+        verify(refreshTokenMapper).update(isNull(), any());
+    }
+
+    private static void initRefreshTokenTableInfo() {
+        if (com.baomidou.mybatisplus.core.metadata.TableInfoHelper.getTableInfo(RefreshToken.class) == null) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                    new org.apache.ibatis.builder.MapperBuilderAssistant(
+                            new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                    RefreshToken.class);
+        }
+    }
+
     // =========== Helper ===========
 
     private User buildUser(Long id, String username) {

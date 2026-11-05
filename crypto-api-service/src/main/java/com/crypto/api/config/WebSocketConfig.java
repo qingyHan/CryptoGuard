@@ -140,7 +140,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                                  && JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(jwtTokenProvider.getTokenType(token))
                                  && jwtTokenProvider.getJti(token) != null
                                  && !jwtTokenProvider.getJti(token).isBlank()
-                                 && !revocationService.isRevoked(jwtTokenProvider.getJti(token))) {
+                                 && !revocationService.isRevoked(jwtTokenProvider.getJti(token))
+                                 && !revocationService.isRevokedForUser(jwtTokenProvider.getUserId(token),
+                                         jwtTokenProvider.parseClaims(token).getIssuedAt())) {
                              String username = jwtTokenProvider.getUsername(token);
                              List<String> roles = jwtTokenProvider.getRoles(token).stream()
                                      .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase())
@@ -162,8 +164,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                              if (accessor.getSessionAttributes() != null) {
                                  accessor.getSessionAttributes().put(JTI_ATTRIBUTE, jti);
                              }
+                             java.util.Date issuedAt = jwtTokenProvider.parseClaims(token).getIssuedAt();
                              sessionRegistry.authenticated(accessor.getSessionId(), jti,
-                                     jwtTokenProvider.getExpiration(token).toInstant(java.time.ZoneOffset.UTC).toEpochMilli());
+                                     jwtTokenProvider.getExpiration(token).toInstant(java.time.ZoneOffset.UTC).toEpochMilli(),
+                                     jwtTokenProvider.getUserId(token),
+                                     issuedAt == null ? null : issuedAt.toInstant().getEpochSecond());
                             log.debug("WebSocket STOMP CONNECT 鉴权成功: user={}", username);
                         } else {
                             log.warn("WebSocket STOMP CONNECT 鉴权失败: invalid JWT token");
@@ -215,7 +220,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
             return true;
         }
         try {
-            return revocationService.isRevoked(value);
+            return revocationService.isRevoked(value) || sessionRegistry.revokedForUser(accessor.getSessionId());
         } catch (com.crypto.api.security.RevocationStoreUnavailableException unavailable) {
             return true;
         }

@@ -40,6 +40,8 @@ import java.time.ZoneOffset;
 public class JwtRevocationService {
 
     private static final String KEY_PREFIX = "jwt:revoked:";
+    /** 用户级吊销水位（FR-26）：值为秒级时间戳，该用户在此（含）之前签发的令牌全部失效。 */
+    private static final String USER_KEY_PREFIX = "jwt:revoked:user:";
 
     private final StringRedisTemplate redisTemplate;
     private final org.springframework.context.ApplicationEventPublisher events;
@@ -89,6 +91,43 @@ public class JwtRevocationService {
         }
         // 写入成功后通知本实例：用该令牌建立的 WebSocket 会话立即断开（N-06）
         events.publishEvent(new TokenRevokedEvent(jti));
+    }
+
+    /**
+     * 登出所有设备（FR-26）：记下用户级水位，{@code cutoff} 及之前签发的令牌全部失效。{@code ttl} 取最长令牌寿命
+     * （此前签发的令牌最迟那时过期，水位随之不再需要）。写不进时如实上抛，并且不通知断开会话。
+     */
+    public void revokeAllForUser(Long userId, java.time.Instant cutoff, Duration ttl) {
+        long cutoffSecond = cutoff.getEpochSecond();
+        try {
+            redisTemplate.opsForValue().set(USER_KEY_PREFIX + userId, String.valueOf(cutoffSecond), ttl);
+        } catch (Exception e) {
+            writeFailureCounter.increment();
+            log.warn("Failed to record user-wide revocation (tokens remain valid), errorType={}",
+                    e.getClass().getSimpleName());
+            throw new RevocationStoreUnavailableException("user-wide revocation could not be recorded", e);
+        }
+        events.publishEvent(new UserTokensRevokedEvent(userId, cutoffSecond));
+    }
+
+    /**
+     * 该用户的令牌是否因「登出所有设备」失效：签发时间不晚于水位（同一秒按失效）。有水位而令牌没有签发时间时
+     * 按失效处理；存储不可用时与 {@link #isRevoked} 相同，默认 fail-closed。
+     */
+    public boolean isRevokedForUser(Long userId, java.util.Date issuedAt) {
+        if (userId == null) {
+            return false;
+        }
+        String cutoff;
+        try {
+            cutoff = redisTemplate.opsForValue().get(USER_KEY_PREFIX + userId);
+        } catch (Exception e) {
+            return unavailable(e);
+        }
+        if (cutoff == null) {
+            return false;
+        }
+        return issuedAt == null || issuedAt.toInstant().getEpochSecond() <= Long.parseLong(cutoff);
     }
 
     /**

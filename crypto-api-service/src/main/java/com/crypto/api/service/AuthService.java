@@ -301,6 +301,25 @@ public class AuthService {
     }
 
     /** 吊销一个令牌；撤销存储不可用时记下异常继续（其余作废照做），由调用方最后抛出。 */
+    /**
+     * 登出所有设备（FR-26）：作废该用户全部 refresh 令牌，并记下用户级吊销水位，此前签发的 access 令牌全部失效、
+     * 已建立的 WebSocket 会话断开。水位写不进时 refresh 令牌照常作废（不回滚），再以 503 如实告知。
+     */
+    @Transactional(noRollbackFor = RevocationStoreUnavailableException.class)
+    public void logoutAll(Long userId) {
+        if (jwtRevocationService == null) {
+            throw new IllegalStateException("token revocation service is not configured");
+        }
+        LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
+        wrapper.eq(RefreshToken::getUserId, userId)
+                .eq(RefreshToken::getRevoked, 0)
+                .set(RefreshToken::getRevoked, 1)
+                .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
+        refreshTokenMapper.update(null, wrapper);
+        jwtRevocationService.revokeAllForUser(userId, java.time.Instant.now(),
+                java.time.Duration.ofSeconds(jwtTokenProvider.getRefreshTokenTtlSeconds()));
+    }
+
     private RevocationStoreUnavailableException revokeJwtRecording(String token,
             RevocationStoreUnavailableException earlier) {
         try {

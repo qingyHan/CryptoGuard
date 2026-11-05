@@ -83,6 +83,43 @@ class JwtRevocationServiceTest {
     }
 
     @Test
+    @DisplayName("FR-26：登出所有设备记下用户级水位，水位及之前签发的令牌全部失效，之后签发的不受影响")
+    void userWatermarkEndsEveryTokenIssuedUpToIt() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        java.time.Instant cutoff = java.time.Instant.parse("2026-11-05T08:00:00Z");
+
+        service.revokeAllForUser(42L, cutoff, java.time.Duration.ofDays(7));
+
+        org.mockito.Mockito.verify(valueOperations).set("jwt:revoked:user:42",
+                String.valueOf(cutoff.getEpochSecond()), java.time.Duration.ofDays(7));
+        org.mockito.Mockito.verify(events).publishEvent(new UserTokensRevokedEvent(42L, cutoff.getEpochSecond()));
+
+        when(valueOperations.get("jwt:revoked:user:42")).thenReturn(String.valueOf(cutoff.getEpochSecond()));
+        assertTrue(service.isRevokedForUser(42L, java.util.Date.from(cutoff.minusSeconds(60))), "之前签发：失效");
+        assertTrue(service.isRevokedForUser(42L, java.util.Date.from(cutoff)), "同一秒签发：失效（宁可多吊销）");
+        assertFalse(service.isRevokedForUser(42L, java.util.Date.from(cutoff.plusSeconds(1))), "之后签发：有效");
+        assertTrue(service.isRevokedForUser(42L, null), "有水位而令牌没有签发时间：按失效处理");
+
+        when(valueOperations.get("jwt:revoked:user:7")).thenReturn(null);
+        assertFalse(service.isRevokedForUser(7L, null), "没有水位：不受影响");
+    }
+
+    @Test
+    @DisplayName("FR-26：水位读不到时 fail-closed，写不进时如实上抛且不通知")
+    void userWatermarkFailsClosed() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(anyString())).thenThrow(new RuntimeException("redis down"));
+        assertThrows(RevocationStoreUnavailableException.class,
+                () -> service.isRevokedForUser(42L, new java.util.Date()));
+
+        doThrow(new RuntimeException("redis down"))
+                .when(valueOperations).set(anyString(), anyString(), any(java.time.Duration.class));
+        assertThrows(RevocationStoreUnavailableException.class,
+                () -> service.revokeAllForUser(42L, java.time.Instant.now(), java.time.Duration.ofDays(7)));
+        org.mockito.Mockito.verify(events, org.mockito.Mockito.never()).publishEvent(any(UserTokensRevokedEvent.class));
+    }
+
+    @Test
     @DisplayName("吊销写入成功后通知本实例断开该令牌的 WebSocket 会话；写入失败时不通知（N-06）")
     void revokePublishesTheRevocationOnlyOnceRecorded() {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);

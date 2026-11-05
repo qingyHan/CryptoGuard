@@ -110,7 +110,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/user/preferences/**").authenticated()
                         .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()
                         .requestMatchers("/api/backtests/**", "/api/cognition/**").authenticated()
-                        .requestMatchers("/api/auth/me").authenticated()
+                        .requestMatchers("/api/auth/me", "/api/auth/logout-all").authenticated()
                         .anyRequest().authenticated();
                 })
                 .exceptionHandling(ex -> ex

@@ -44,6 +44,44 @@ class WebSocketSessionRegistryTest {
     }
 
     @Test
+    @DisplayName("FR-26：登出所有设备时断开该用户在水位及之前建立的会话，之后签发的令牌与其他用户不受影响")
+    void signingOutEverywhereClosesThatUsersEarlierSessions() throws Exception {
+        WebSocketSession earlier = mock(WebSocketSession.class);
+        when(earlier.getId()).thenReturn("s-1");
+        registry.opened(earlier);
+        registry.authenticated("s-1", "jti-a", 2_000_000L, 42L, 100L);
+        WebSocketSession later = mock(WebSocketSession.class);
+        when(later.getId()).thenReturn("s-2");
+        registry.opened(later);
+        registry.authenticated("s-2", "jti-b", 2_000_000L, 42L, 201L);
+        WebSocketSession someoneElse = mock(WebSocketSession.class);
+        when(someoneElse.getId()).thenReturn("s-3");
+        registry.opened(someoneElse);
+        registry.authenticated("s-3", "jti-c", 2_000_000L, 7L, 100L);
+
+        registry.onUserRevoked(new com.crypto.api.security.UserTokensRevokedEvent(42L, 200L));
+
+        verify(earlier).close(WebSocketSessionRegistry.TOKEN_ENDED);
+        verify(later, never()).close(org.mockito.ArgumentMatchers.any());
+        verify(someoneElse, never()).close(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    @DisplayName("FR-26：巡检按用户水位断开（覆盖在其他实例上的登出所有设备）")
+    void sweepClosesSessionsBelowTheUsersWatermark() throws Exception {
+        WebSocketSession session = mock(WebSocketSession.class);
+        when(session.getId()).thenReturn("s-1");
+        registry.opened(session);
+        registry.authenticated("s-1", "jti-a", 2_000_000L, 42L, 100L);
+        when(revocation.isRevoked("jti-a")).thenReturn(false);
+        when(revocation.isRevokedForUser(42L, new java.util.Date(100_000L))).thenReturn(true);
+
+        registry.sweep();
+
+        verify(session).close(WebSocketSessionRegistry.TOKEN_ENDED);
+    }
+
+    @Test
     @DisplayName("巡检断开过期或在别处被吊销的会话")
     void sweepClosesExpiredAndRevokedSessions() throws Exception {
         WebSocketSession expired = session("s-1", "jti-a", 999_999L);

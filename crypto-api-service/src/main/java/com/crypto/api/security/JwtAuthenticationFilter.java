@@ -83,6 +83,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             String username = claims.getSubject();
             Long userId = getLongClaim(claims, JwtTokenProvider.CLAIM_USER_ID);
+            // FR-26：签发早于该用户「登出所有设备」的令牌不再接受
+            if (revocationService.isRevokedForUser(userId, claims.getIssuedAt())) {
+                return;
+            }
             User currentUser = userMapper == null || userId == null ? null : userMapper.selectById(userId);
             if (userMapper != null && (currentUser == null || !Integer.valueOf(1).equals(currentUser.getStatus()))) {
                 return;

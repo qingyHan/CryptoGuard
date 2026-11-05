@@ -77,6 +77,27 @@ class JwtAuthenticationFilterTest {
     }
 
     @Test
+    void aTokenIssuedBeforeTheUserSignedOutEverywhereIsNotAccepted() throws Exception {
+        // FR-26：jti 未在黑名单，但签发早于该用户「登出所有设备」的水位
+        String token = "signed-token";
+        Claims claims = mock(Claims.class);
+        java.util.Date issuedAt = new java.util.Date(1_700_000_000_000L);
+        when(tokenProvider.parseClaims(token)).thenReturn(claims);
+        when(claims.get(JwtTokenProvider.CLAIM_TOKEN_TYPE, String.class))
+                .thenReturn(JwtTokenProvider.TOKEN_TYPE_ACCESS);
+        when(claims.getId()).thenReturn("jti-9");
+        when(claims.getIssuedAt()).thenReturn(issuedAt);
+        when(claims.getSubject()).thenReturn("alice");
+        when(claims.get(JwtTokenProvider.CLAIM_USER_ID)).thenReturn(42L);
+        when(revocationService.isRevoked("jti-9")).thenReturn(false);
+        when(revocationService.isRevokedForUser(42L, issuedAt)).thenReturn(true);
+
+        filter.doFilterInternal(requestWithBearer(token), new MockHttpServletResponse(), new MockFilterChain());
+
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    @Test
     void unavailableRevocationStoreIsServiceUnavailableNotAnonymous() throws Exception {
         // FR-50：无法确认令牌未被吊销时，不放行（不是 200），也不按匿名继续（不是 401、前端不清会话）
         String token = "signed-token";

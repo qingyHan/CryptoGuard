@@ -29,7 +29,8 @@ public class WebSocketSessionRegistry {
 
     static final CloseStatus TOKEN_ENDED = CloseStatus.POLICY_VIOLATION.withReason("token revoked or expired");
 
-    private record Tracked(WebSocketSession session, String jti, long expiresAtMs) {
+    /** {@code userId} 与 {@code issuedAtSecond} 用于用户级吊销水位（FR-26）；不知道时为 null。 */
+    private record Tracked(WebSocketSession session, String jti, long expiresAtMs, Long userId, Long issuedAtSecond) {
     }
 
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
@@ -53,9 +54,14 @@ public class WebSocketSessionRegistry {
 
     /** STOMP CONNECT 鉴权通过后，记下该会话所用令牌。 */
     public void authenticated(String sessionId, String jti, long expiresAtMs) {
+        authenticated(sessionId, jti, expiresAtMs, null, null);
+    }
+
+    /** 同上，并记下令牌的用户与签发时间（秒），以便按「登出所有设备」断开（FR-26）。 */
+    public void authenticated(String sessionId, String jti, long expiresAtMs, Long userId, Long issuedAtSecond) {
         WebSocketSession session = sessions.get(sessionId);
         if (session != null) {
-            authenticated.put(sessionId, new Tracked(session, jti, expiresAtMs));
+            authenticated.put(sessionId, new Tracked(session, jti, expiresAtMs, userId, issuedAtSecond));
         }
     }
 
@@ -78,6 +84,15 @@ public class WebSocketSessionRegistry {
                 .forEach(this::close);
     }
 
+    @EventListener
+    public void onUserRevoked(com.crypto.api.security.UserTokensRevokedEvent event) {
+        authenticated.values().stream()
+                .filter(tracked -> event.userId().equals(tracked.userId())
+                        && (tracked.issuedAtSecond() == null || tracked.issuedAtSecond() <= event.cutoffEpochSecond()))
+                .toList()
+                .forEach(this::close);
+    }
+
     /** 断开令牌已过期或已被吊销的会话。 */
     @Scheduled(fixedDelayString = "${crypto.websocket.session-sweep-interval-ms:15000}")
     public void sweep() {
@@ -88,7 +103,7 @@ public class WebSocketSessionRegistry {
                 continue;
             }
             try {
-                if (revocationService.isRevoked(tracked.jti())) {
+                if (revocationService.isRevoked(tracked.jti()) || revokedForUser(tracked)) {
                     close(tracked);
                 }
             } catch (RevocationStoreUnavailableException unavailable) {
@@ -96,6 +111,17 @@ public class WebSocketSessionRegistry {
                 return;
             }
         }
+    }
+
+    private boolean revokedForUser(Tracked tracked) {
+        return tracked.userId() != null && revocationService.isRevokedForUser(tracked.userId(),
+                tracked.issuedAtSecond() == null ? null : new java.util.Date(tracked.issuedAtSecond() * 1000L));
+    }
+
+    /** 会话所用令牌已因「登出所有设备」失效（FR-26）；存储不可用时上抛，由调用方决定。 */
+    public boolean revokedForUser(String sessionId) {
+        Tracked tracked = authenticated.get(sessionId);
+        return tracked != null && revokedForUser(tracked);
     }
 
     int size() {

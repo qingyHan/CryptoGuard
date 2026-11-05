@@ -91,6 +91,18 @@ public class AuthController {
         return ApiResponse.success("logout success", null);
     }
 
+    /** 登出所有设备（FR-26）：需已登录；该用户此前的全部会话失效，本设备的 refresh Cookie 一并清除。 */
+    @PostMapping("/logout-all")
+    public ApiResponse<Void> logoutAll(HttpServletResponse httpResponse) {
+        Long userId = com.crypto.api.security.CurrentUserContext.userIdOrNull();
+        if (userId == null) {
+            throw com.crypto.api.exception.BusinessException.unauthenticated("缺少有效登录用户上下文");
+        }
+        authService.logoutAll(userId);
+        clearRefreshCookie(httpResponse);
+        return ApiResponse.success("logout-all success", null);
+    }
+
     @GetMapping("/me")
     public ApiResponse<AuthUserProfile> me() {
         AuthUserProfile profile = authService.currentUser();
