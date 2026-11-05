@@ -233,6 +233,30 @@ class FusionPriceEngineTest {
     }
 
     @Test
+    void fusedPayloadSaysTheThresholdsItWasFusedWith() {
+        // FR-25：剔除与偏离惩罚的阈值只在采集端配置里，前端只能写死 0.2、3σ
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(JsonUtil.toJson(Map.of(
+                "price", new BigDecimal("100"), "dqScore", new BigDecimal("1.0"))));
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(null);
+        when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
+        stubRollingTrust("okx", null);
+        when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(3);
+        when(sourceHealthService.coverageRatio(anyInt(), eq(3))).thenCallRealMethod();
+
+        engine.updateFusedMarketState("BTC-USDT");
+
+        ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
+        verify(valueOperations).set(eq("market:fused:BTC-USDT"), payloadCaptor.capture(), eq(2L), eq(TimeUnit.MINUTES));
+        Object thresholds = JsonUtil.fromJsonToMap(payloadCaptor.getValue()).get("thresholds");
+        assertTrue(thresholds instanceof Map<?, ?>, "融合事实应带上本次使用的阈值");
+        Map<?, ?> values = (Map<?, ?>) thresholds;
+        assertEquals(0, new BigDecimal("0.2").compareTo(new BigDecimal(values.get("exclusionTrust").toString())));
+        assertEquals(0, new BigDecimal("3.0").compareTo(new BigDecimal(values.get("deviationSigma").toString())));
+        assertEquals(0, new BigDecimal("0.25").compareTo(new BigDecimal(values.get("deviationPenaltyPerSigma").toString())));
+        assertEquals(0, new BigDecimal("0.80").compareTo(new BigDecimal(values.get("deviationMaxPenalty").toString())));
+    }
+
+    @Test
     void updateFusedMarketStateShouldPublishPerSourceDqInFusedPayload() {
         Map<String, Object> okxQuote = Map.of(
                 "price", new BigDecimal("100"),

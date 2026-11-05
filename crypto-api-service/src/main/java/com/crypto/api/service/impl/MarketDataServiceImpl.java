@@ -648,6 +648,11 @@ public class MarketDataServiceImpl implements MarketDataService {
             payload.put("sourceEventTimes", map.getOrDefault("sourceEventTimes", Map.of()));
             payload.put("confidence", toBigDecimal(map.get("confidence")));
             payload.put("timestamp", toSnapshotInstant(map.get("timestamp")));
+            // FR-25：采集端融合时使用的阈值；旧快照没有时不给
+            Map<String, Object> thresholds = normalizeDecimalMap(map.get("thresholds"));
+            if (!thresholds.isEmpty()) {
+                payload.put("thresholds", thresholds);
+            }
             return payload;
         }
         MarketDataDTO.PriceData priceData = getRealtimePrice(normalizedSymbol, "fused");

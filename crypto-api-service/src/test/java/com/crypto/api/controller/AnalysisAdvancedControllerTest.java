@@ -350,6 +350,30 @@ class AnalysisAdvancedControllerTest {
     }
 
     @Test
+    void modelDriftSaysTheThresholdsItsStatesAreJudgedBy() {
+        // FR-04：漂移状态按配置的阈值判定，阈值此前不随响应返回
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        com.crypto.api.config.ModelProperties properties = new com.crypto.api.config.ModelProperties();
+        properties.getDrift().setWarnThreshold(1.2);
+        properties.getDrift().setAlertThreshold(2.0);
+        properties.getDrift().setWindowMinutes(90);
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                analysisService, mock(BacktestRunStore.class), mock(BacktestRunPersistenceService.class),
+                mock(ClickHouseRepository.class), null, mock(DqIncidentMonitorService.class),
+                mock(ModelOutcomeRecommendationService.class), modelGateMonitorService, properties);
+        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 72)).thenReturn(
+                new ModelGateMonitorService.ModelGateSnapshot(
+                        "BTC-USDT", 72, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
+                        "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
+                        List.of(), Map.of(), 1_713_600_000_000L));
+
+        Map<String, Object> data = controller.modelDrift("BTC-USDT", null, 48).getData();
+
+        assertEquals(Map.of("warn", 1.2, "alert", 2.0, "windowMinutes", 90), data.get("thresholds"));
+    }
+
+    @Test
     void modelOutcomeScorecardShouldExposeBestCandidateAndItems() {
         AnalysisService analysisService = mock(AnalysisService.class);
         BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
@@ -729,7 +753,7 @@ class AnalysisAdvancedControllerTest {
         AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 onChainAnalyticsRepository, dqIncidentMonitorService,
-                modelOutcomeRecommendationService, modelGateMonitorService);
+                modelOutcomeRecommendationService, modelGateMonitorService, new com.crypto.api.config.ModelProperties());
         when(onChainAnalyticsRepository.queryExchangeFlowSummary("BTC-USDT", 72)).thenReturn(Map.of(
                 "std_symbol", "BTC-USDT",
                 "netflow_usd", 1_250_000.0d,

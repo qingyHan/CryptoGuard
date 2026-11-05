@@ -119,6 +119,19 @@ class MarketDataServiceImplTest {
     }
 
     @Test
+    void fusedTickerPassesOnTheThresholdsTheFusionUsed() {
+        // FR-25
+        when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", 63000, "timestamp", "2026-04-16T12:00:00Z",
+                        "thresholds", Map.of("exclusionTrust", 0.2, "deviationSigma", 3.0,
+                                "deviationPenaltyPerSigma", 0.25, "deviationMaxPenalty", 0.8))));
+
+        assertEquals(Map.of("exclusionTrust", new BigDecimal("0.2"), "deviationSigma", new BigDecimal("3.0"),
+                        "deviationPenaltyPerSigma", new BigDecimal("0.25"), "deviationMaxPenalty", new BigDecimal("0.8")),
+                marketDataService.getFusedTicker("BTC-USDT").get("thresholds"));
+    }
+
+    @Test
     void priceOnlyFallbackDoesNotInventATimestamp() {
         when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT"))).thenReturn(null);
         when(stringValueOperations.get(RedisKeys.buildMarketFusedPriceKey("BTC-USDT"))).thenReturn("63000");

@@ -4,6 +4,7 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.Trade;
 import com.crypto.api.exception.BizCode;
+import com.crypto.api.config.ModelProperties;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
@@ -51,6 +52,7 @@ public class AnalysisAdvancedController {
     private final DqIncidentMonitorService dqIncidentMonitorService;
     private final ModelOutcomeRecommendationService modelOutcomeRecommendationService;
     private final ModelGateMonitorService modelGateMonitorService;
+    private final ModelProperties modelProperties;
 
     @Autowired(required = false)
     private ModelTrainingGovernanceService modelTrainingGovernanceService;
@@ -63,7 +65,9 @@ public class AnalysisAdvancedController {
             OnChainAnalyticsRepository onChainAnalyticsRepository,
             DqIncidentMonitorService dqIncidentMonitorService,
             ModelOutcomeRecommendationService modelOutcomeRecommendationService,
-            ModelGateMonitorService modelGateMonitorService) {
+            ModelGateMonitorService modelGateMonitorService,
+            ModelProperties modelProperties) {
+        this.modelProperties = modelProperties;
         this.analysisService = analysisService;
         this.backtestRunStore = backtestRunStore;
         this.persistenceService = persistenceService;
@@ -82,7 +86,8 @@ public class AnalysisAdvancedController {
             ModelOutcomeRecommendationService modelOutcomeRecommendationService,
             ModelGateMonitorService modelGateMonitorService) {
         this(analysisService, backtestRunStore, persistenceService, clickHouseRepository, null,
-                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService,
+                new ModelProperties());
     }
 
     @GetMapping("/factors")
@@ -377,6 +382,12 @@ public class AnalysisAdvancedController {
         data.put("gate", gate);
         data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
         data.put("items", analysisService.getModelDrift(symbol, effectiveModel, limit));
+        // FR-04：判定 STABLE / WARNING / ALERT 的阈值，与 RuleBasedSignalScheduler 读同一份配置
+        ModelProperties.DriftThreshold drift = modelProperties.getDrift();
+        data.put("thresholds", Map.of(
+                "warn", drift.getWarnThreshold(),
+                "alert", drift.getAlertThreshold(),
+                "windowMinutes", drift.getWindowMinutes()));
         return ApiResponse.success(data);
     }
 
