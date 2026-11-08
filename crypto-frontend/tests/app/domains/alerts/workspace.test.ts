@@ -479,6 +479,7 @@ describe('notification routing', () => {
       unread: 0,
       total: 17,
       retryBacklog: 0,
+      deadLettered: undefined,
     })
     expect(overview.quietHours).toEqual({ enabled: true, active: true, startHourUtc: 22, endHourUtc: 7 })
     expect(overview.fatiguedSymbols).toEqual(['SOL-USDT', 'BNB-USDT', 'BTC-USDT', 'ETH-USDT'])
@@ -492,6 +493,23 @@ describe('notification routing', () => {
       createdAt: Date.parse('2026-10-20T10:25:08Z'),
     })
     expect(overview.ruleCount).toBe(0)
+  })
+
+  it('reads deliveries given up after the last attempt as such, with their count [C-09→M102]', () => {
+    const data = dataOf('alerts/notifications.overview')
+    if (typeof data !== 'object' || data === null || !('summary' in data) || !('deliveries' in data))
+      throw new TypeError('No overview.')
+    const { summary, deliveries } = data
+    if (typeof summary !== 'object' || !Array.isArray(deliveries)) throw new TypeError('No summary.')
+    const overview = overviewOf({
+      ...data,
+      summary: { ...summary, recentDeadLettered: 1 },
+      deliveries: [
+        { ...deliveries[0], deliveryStatus: 'DEAD_LETTER', routingReason: 'MAX_ATTEMPTS_EXHAUSTED:TIMEOUT' },
+      ],
+    })
+    expect(overview.summary.deadLettered).toBe(1)
+    expect(overview.deliveries[0]).toMatchObject({ status: 'dead-letter', reason: 'MAX_ATTEMPTS_EXHAUSTED:TIMEOUT' })
   })
 
   it('treats null, an empty answer, a 204 and a missing summary as no overview [C-A7-24] [A-R7-27]', () => {
@@ -527,9 +545,19 @@ describe('notification routing', () => {
     expect(routingStateOf({ denied: false, failed: true, hasData: true, loading: true })).toBe('degraded')
     expect(routingStateOf({ denied: false, failed: false, hasData: false, loading: true })).toBe('loading')
     expect(routingStateOf({ denied: false, failed: false, hasData: true, loading: false })).toBe('ready')
-    const summary = { delivered: 1, failed: 0, skipped: 0, pending: 0, unread: 0, total: 1, retryBacklog: 0 }
+    const summary = {
+      delivered: 1,
+      failed: 0,
+      skipped: 0,
+      pending: 0,
+      unread: 0,
+      total: 1,
+      retryBacklog: 0,
+      deadLettered: undefined,
+    }
     expect(routingHealthText('ready', summary)).toBe('投递正常')
     expect(routingHealthText('ready', { ...summary, failed: 1 })).toBe('有失败投递')
+    expect(routingHealthText('ready', { ...summary, deadLettered: 2 })).toBe('有放弃的投递')
     expect(routingHealthText('ready', { ...summary, delivered: 0, pending: 2 })).toBe('等待发送')
     expect(routingHealthText('ready', { ...summary, delivered: 0 })).toBe('暂无投递')
     expect(routingHealthText('degraded', summary)).toBe('历史快照')

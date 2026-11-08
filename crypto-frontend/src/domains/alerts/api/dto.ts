@@ -181,6 +181,7 @@ const DELIVERY_STATUSES: Readonly<Record<string, DeliveryStatus>> = {
   DELIVERED: 'delivered',
   PENDING: 'pending',
   FAILED: 'failed',
+  DEAD_LETTER: 'dead-letter',
   SKIPPED: 'skipped',
   READ: 'read',
 }
@@ -230,6 +231,8 @@ export function overviewOf(data: unknown): NotificationOverview {
       unread: countIn(summary, 'unreadNotifications'),
       total: countIn(summary, 'recentTotal'),
       retryBacklog: countIn(summary, 'retryBacklog'),
+      deadLettered:
+        isRecord(summary) && countOf(summary['recentDeadLettered']) ? summary['recentDeadLettered'] : undefined,
     },
     subscriptions: textList(data['subscriptions']),
     channels: channels.flatMap((item) =>
