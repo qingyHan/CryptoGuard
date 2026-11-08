@@ -1274,3 +1274,37 @@ def test_flink_job_secrets_are_not_passed_as_program_arguments():
         / "DqDiagnosticJob.java"
     ).read_text(encoding="utf-8")
     assert '"DQ_DIAGNOSE_API_TOKEN"' in diagnostic_job
+
+
+def _pipeline_alert(name: str) -> dict:
+    rules = yaml.safe_load((ROOT / "docker/prometheus/rules/pipeline-alerts.yml").read_text(encoding="utf-8"))
+    for group in rules["groups"]:
+        for rule in group["rules"]:
+            if rule.get("alert") == name:
+                return rule
+    raise AssertionError(f"pipeline-alerts.yml 缺少告警 {name}")
+
+
+def test_collector_lag_alert_fires_per_source_with_the_tag_the_collector_records():
+    # N-15：全局 P99 会被其余来源的低延迟平均掉，单个交易所积压看不到
+    processor = (ROOT / "crypto-collector/src/main/java/com/crypto/collector/service/TradeEventProcessor.java").read_text(
+        encoding="utf-8"
+    )
+    assert '"collector.event.time.lag.ms"' in processor
+    assert '.tag("source", key)' in processor
+    rule = _pipeline_alert("CollectorEventTimeLagHigh")
+    assert "sum by (le, source)" in rule["expr"]
+    assert "collector_event_time_lag_ms_bucket" in rule["expr"]
+    assert "{{ $labels.source }}" in rule["annotations"]["summary"]
+
+
+def test_dwd_late_event_ratio_alert_uses_the_metric_names_the_flink_job_registers():
+    job = (ROOT / "crypto-flink-jobs/src/main/java/com/crypto/flink/job/DwdEtlJob.java").read_text(encoding="utf-8")
+    group = re.search(r'DQ_METRIC_GROUP = "([a-z_]+)"', job).group(1)
+    late = re.search(r'DQ_METRIC_LATE_EVENT_TOTAL = "([a-z_]+)"', job).group(1)
+    total = re.search(r'DQ_METRIC_INPUT_TOTAL = "([a-z_]+)"', job).group(1)
+    rule = _pipeline_alert("DwdLateEventRatioHigh")
+    prefix = "flink_taskmanager_job_task_operator_"
+    assert f"{prefix}{group}_{late}" in rule["expr"]
+    assert f"{prefix}{group}_{total}" in rule["expr"]
+    assert "> 0.2" in rule["expr"]

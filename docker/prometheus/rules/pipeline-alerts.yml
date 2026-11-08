@@ -38,14 +38,25 @@ groups:
           description: "Expected at least 7 core Flink jobs to be running."
 
       # ──  端到端事件时间滞后告警 ───────────────────────────
+      # 按来源计算：全局 P99 会被其余交易所的低延迟平均掉，单个交易所积压看不到。
       - alert: CollectorEventTimeLagHigh
-        expr: histogram_quantile(0.99, sum by (le) (rate(collector_event_time_lag_ms_bucket[5m]))) > 10000
+        expr: histogram_quantile(0.99, sum by (le, source) (rate(collector_event_time_lag_ms_bucket[5m]))) > 10000
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "Collector egress event-time lag P99 > 10s"
-          description: "采集出口滞后（Kafka 发送时刻 − 交易所事件时间）持续偏高：交易所连接退化或入口队列积压。"
+          summary: "Collector egress event-time lag P99 > 10s ({{ $labels.source }})"
+          description: "该来源的采集出口滞后（Kafka 发送时刻 − 交易所事件时间）持续偏高：交易所连接退化或入口队列积压。滞后 2s 起 DQ 分数线性下降，120s 归零。"
+
+      # DWD 质量门把事件时间落后于水位线的成交记为 late；比例过高说明上游积压或时钟漂移，窗口聚合会漏数。
+      - alert: DwdLateEventRatioHigh
+        expr: sum(rate(flink_taskmanager_job_task_operator_dwd_quality_gate_late_event_total[5m])) / sum(rate(flink_taskmanager_job_task_operator_dwd_quality_gate_input_total[5m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DWD late-event ratio > 20%"
+          description: "DWD 质量门 late 事件占输入超过 20%：先看 CollectorEventTimeLagHigh 定位积压的来源，再看 Flink 背压。"
 
       - alert: FlinkSourceEventTimeLagHigh
         expr: max by (job_name) (flink_taskmanager_job_task_operator_currentEmitEventTimeLag) > 60000

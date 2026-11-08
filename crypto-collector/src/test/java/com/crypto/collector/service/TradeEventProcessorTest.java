@@ -240,6 +240,33 @@ class TradeEventProcessorTest {
     }
 
     @Test
+    void egressLagIsRecordedPerSourceSoOneLaggingExchangeIsVisible() {
+        // N-15：此前只有一个不带标签的汇总，Binance 单源积压被其余来源的低延迟平均掉，告警看不到
+        processor = newProcessor();
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry registry =
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        processor.setMeterRegistry(registry);
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        TradeEvent okx = event(81L);
+        TradeEvent binance = event(82L);
+        binance.setSourceExchange("binance");
+        binance.setEventTime(System.currentTimeMillis() - 30_000L);
+
+        processor.process(okx);
+        processor.process(binance);
+
+        io.micrometer.core.instrument.DistributionSummary okxLag =
+                registry.get("collector.event.time.lag.ms").tag("source", "okx").summary();
+        io.micrometer.core.instrument.DistributionSummary binanceLag =
+                registry.get("collector.event.time.lag.ms").tag("source", "binance").summary();
+        assertEquals(1L, okxLag.count());
+        assertEquals(1L, binanceLag.count());
+        assertTrue(okxLag.max() < 10_000d);
+        assertTrue(binanceLag.max() >= 30_000d);
+    }
+
+    @Test
     void sourceMarketStateShouldUsePortableJsonAndNumericStrings() {
         processor = newProcessor();
         TradeEvent tradeEvent = event(1L);

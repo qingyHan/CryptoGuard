@@ -74,7 +74,8 @@ class DwdEtlJobTest {
 
         assertNotNull(rejected);
         assertEquals("LOW_DQ_SCORE", rejected.getReasonCode());
-        assertEquals(new BigDecimal("0.4000"), event.getDqScore());
+        // N-15：补算罚分为采集罚分的两倍（2.5s → 0.3059 × 2），不再是阶梯的 0.60
+        assertEquals(new BigDecimal("0.3941"), event.getDqScore());
     }
 
     @Test
