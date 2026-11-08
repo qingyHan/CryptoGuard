@@ -338,15 +338,11 @@ public class StorageGovernanceService {
         if (layer.startsWith("LAKEHOUSE_")) {
             return cleanupLakehouseLayer(layer, ttlDays, dryRun);
         }
-        log.info("Skip unsupported policy layer: {}", layer);
-        return 0L;
+        throw new IllegalStateException("No cleanup target for retention layer " + layer);
     }
 
     private long cleanupMySqlLayer(String layer, int ttlDays, boolean dryRun) {
         LayerTableMapping mapping = mysqlLayerMapping(layer);
-        if (mapping == null) {
-            return 0L;
-        }
         validateIdentifier(mapping.table());
         validateIdentifier(mapping.timeColumn());
         LocalDateTime expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays);
@@ -364,9 +360,6 @@ public class StorageGovernanceService {
 
     private long cleanupClickHouseLayer(String layer, int ttlDays, boolean dryRun) {
         LayerTableMapping mapping = clickHouseLayerMapping(layer);
-        if (mapping == null) {
-            return 0L;
-        }
         validateIdentifier(mapping.table());
         validateIdentifier(mapping.timeColumn());
         String expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays)
@@ -388,7 +381,7 @@ public class StorageGovernanceService {
             case "LAKEHOUSE_ODS" -> properties.getLakehouseOdsPath();
             case "LAKEHOUSE_DWD" -> properties.getLakehouseDwdPath();
             case "LAKEHOUSE_PARQUET" -> properties.getLakehouseParquetPath();
-            default -> null;
+            default -> throw new IllegalStateException("No cleanup target for retention layer " + layer);
         };
         if (root == null || root.isBlank()) {
             return 0L;
@@ -716,33 +709,66 @@ public class StorageGovernanceService {
                 + UUID.randomUUID().toString().substring(0, 8);
     }
 
+    /** 策略层 → 表与时间列；与 data_retention_policies 的种子一一对应（C-13，由 StorageGovernanceServiceTest 守护）。 */
+    private static final Map<String, LayerTableMapping> MYSQL_LAYERS = Map.of(
+            "MYSQL_ALERT_RECORDS", new LayerTableMapping("alert_records", "created_at"),
+            "MYSQL_API_AUDIT_LOGS", new LayerTableMapping("api_audit_logs", "created_at"),
+            "MYSQL_BACKTEST_RUNS", new LayerTableMapping("backtest_runs", "created_at"));
+
+    private static final Map<String, LayerTableMapping> CLICKHOUSE_LAYERS = Map.ofEntries(
+            Map.entry("CLICKHOUSE_TRADE_DETAILS", new LayerTableMapping("trade_details", "event_time")),
+            Map.entry("CLICKHOUSE_KLINE_DATA", new LayerTableMapping("kline_data", "open_time")),
+            Map.entry("CLICKHOUSE_MARKET_STATS", new LayerTableMapping("market_stats", "stat_time")),
+            Map.entry("CLICKHOUSE_ODS_TRADE_RAW", new LayerTableMapping("ods_trade_raw", "event_time")),
+            Map.entry("CLICKHOUSE_DWD_TRADE_NORM", new LayerTableMapping("dwd_trade_norm", "event_time")),
+            Map.entry("CLICKHOUSE_DWS_FUSED_TICKER_1S", new LayerTableMapping("dws_fused_ticker_1s", "ts")),
+            Map.entry("CLICKHOUSE_DWS_KLINE_1M", new LayerTableMapping("dws_kline_1m", "open_time")),
+            Map.entry("CLICKHOUSE_DWS_KLINE_5M", new LayerTableMapping("dws_kline_5m", "open_time")),
+            Map.entry("CLICKHOUSE_DWS_KLINE_15M", new LayerTableMapping("dws_kline_15m", "open_time")),
+            Map.entry("CLICKHOUSE_DWS_KLINE_1H", new LayerTableMapping("dws_kline_1h", "open_time")),
+            Map.entry("CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M", new LayerTableMapping("ads_feature_snapshot_1m", "ts")),
+            Map.entry("CLICKHOUSE_ADS_MODEL_SIGNAL_1M", new LayerTableMapping("ads_model_signal_1m", "ts")),
+            Map.entry("CLICKHOUSE_ADS_MODEL_SIGNAL_ACTIVE_1M", new LayerTableMapping("ads_model_signal_active_1m", "ts")),
+            Map.entry("CLICKHOUSE_ADS_MODEL_DRIFT_1H", new LayerTableMapping("ads_model_drift_1h", "ts")),
+            Map.entry("CLICKHOUSE_ADS_SIGNAL_OUTCOME_EVAL_1M",
+                    new LayerTableMapping("ads_signal_outcome_eval_1m", "signal_ts")),
+            Map.entry("CLICKHOUSE_ADS_DQ_EVENT_QUARANTINE",
+                    new LayerTableMapping("ads_dq_event_quarantine", "quarantined_at")),
+            Map.entry("CLICKHOUSE_ADS_DQ_METRICS_1M", new LayerTableMapping("ads_dq_metrics_1m", "ts")),
+            Map.entry("CLICKHOUSE_ADS_SOURCE_HEALTH_1M", new LayerTableMapping("ads_source_health_1m", "ts")),
+            Map.entry("CLICKHOUSE_ADS_ARBITRAGE_ALERTS", new LayerTableMapping("ads_arbitrage_alerts", "detected_at")));
+
+    private static final java.util.Set<String> LAKEHOUSE_LAYERS =
+            java.util.Set.of("LAKEHOUSE_ODS", "LAKEHOUSE_DWD", "LAKEHOUSE_PARQUET");
+
+    /** 这一层是否有清理目标。 */
+    static boolean cleanable(String layer) {
+        return MYSQL_LAYERS.containsKey(layer) || CLICKHOUSE_LAYERS.containsKey(layer) || LAKEHOUSE_LAYERS.contains(layer);
+    }
+
+    /** 全部有清理目标的层。 */
+    static java.util.Set<String> mappedLayers() {
+        java.util.Set<String> layers = new java.util.TreeSet<>(MYSQL_LAYERS.keySet());
+        layers.addAll(CLICKHOUSE_LAYERS.keySet());
+        layers.addAll(LAKEHOUSE_LAYERS);
+        return layers;
+    }
+
+    /** 启用了却没有清理目标的层是配置错误：任务记失败，不再静默跳过（C-13）。 */
+    private static LayerTableMapping requireMapping(Map<String, LayerTableMapping> layers, String layer) {
+        LayerTableMapping mapping = layers.get(layer);
+        if (mapping == null) {
+            throw new IllegalStateException("No cleanup target for retention layer " + layer);
+        }
+        return mapping;
+    }
+
     private LayerTableMapping mysqlLayerMapping(String layer) {
-        return switch (layer) {
-            case "MYSQL_ALERT_RECORDS" -> new LayerTableMapping("alert_records", "created_at");
-            case "MYSQL_API_AUDIT_LOGS" -> new LayerTableMapping("api_audit_logs", "created_at");
-            case "MYSQL_BACKTEST_RUNS" -> new LayerTableMapping("backtest_runs", "created_at");
-            default -> null;
-        };
+        return requireMapping(MYSQL_LAYERS, layer);
     }
 
     private LayerTableMapping clickHouseLayerMapping(String layer) {
-        return switch (layer) {
-            case "CLICKHOUSE_TRADE_DETAILS" -> new LayerTableMapping("trade_details", "event_time");
-            case "CLICKHOUSE_KLINE_DATA" -> new LayerTableMapping("kline_data", "open_time");
-            case "CLICKHOUSE_ODS_TRADE_RAW" -> new LayerTableMapping("ods_trade_raw", "event_time");
-            case "CLICKHOUSE_DWD_TRADE_NORM" -> new LayerTableMapping("dwd_trade_norm", "event_time");
-            case "CLICKHOUSE_DWS_FUSED_TICKER_1S" -> new LayerTableMapping("dws_fused_ticker_1s", "ts");
-            case "CLICKHOUSE_DWS_KLINE_1M" -> new LayerTableMapping("dws_kline_1m", "open_time");
-            case "CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M" -> new LayerTableMapping("ads_feature_snapshot_1m", "ts");
-            case "CLICKHOUSE_ADS_MODEL_SIGNAL_1M" -> new LayerTableMapping("ads_model_signal_1m", "ts");
-            case "CLICKHOUSE_ADS_MODEL_SIGNAL_ACTIVE_1M" -> new LayerTableMapping("ads_model_signal_active_1m", "ts");
-            case "CLICKHOUSE_ADS_MODEL_DRIFT_1H" -> new LayerTableMapping("ads_model_drift_1h", "ts");
-            case "CLICKHOUSE_ADS_SIGNAL_OUTCOME_EVAL_1M" -> new LayerTableMapping("ads_signal_outcome_eval_1m", "signal_ts");
-            case "CLICKHOUSE_ADS_DQ_EVENT_QUARANTINE" -> new LayerTableMapping("ads_dq_event_quarantine", "quarantined_at");
-            case "CLICKHOUSE_ADS_DQ_METRICS_1M" -> new LayerTableMapping("ads_dq_metrics_1m", "ts");
-            case "CLICKHOUSE_ADS_SOURCE_HEALTH_1M" -> new LayerTableMapping("ads_source_health_1m", "ts");
-            default -> null;
-        };
+        return requireMapping(CLICKHOUSE_LAYERS, layer);
     }
 
     private record LayerTableMapping(String table, String timeColumn) {
