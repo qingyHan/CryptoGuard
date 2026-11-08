@@ -21,6 +21,22 @@ describe('strategy preview [FR-42→M100]', () => {
     expect(previewOf(data()).hitTimes[0]).toBe(Date.parse('2026-11-08T05:04:00Z'))
   })
 
+  it('leaves the basis out when the backend gives none, and refuses data that is not an object or lacks a field', () => {
+    const base = { symbol: 'BTC-USDT', hours: 6, bars: 1, hits: 0, complete: true, hitTimes: [] }
+    expect(previewOf(base).basis).toBeUndefined()
+    for (const broken of [
+      null,
+      'text',
+      [],
+      { ...base, symbol: undefined },
+      { ...base, hours: 'six' },
+      { ...base, bars: -1 },
+    ]) {
+      expect(() => previewOf(broken)).toThrow(TypeError)
+    }
+    expect(() => previewOf({ ...base, hitTimes: 'none' })).toThrow(TypeError)
+  })
+
   it('refuses an answer without its counts, its completeness, or with a time that is not one', () => {
     expect(() => previewOf({ symbol: 'BTC-USDT', hours: 6, bars: 1, complete: true, hitTimes: [] })).toThrow(TypeError)
     expect(() => previewOf({ symbol: 'BTC-USDT', hours: 6, bars: 1, hits: 0, hitTimes: [] })).toThrow(TypeError)
