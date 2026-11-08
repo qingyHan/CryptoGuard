@@ -178,6 +178,54 @@ class CognitionControllerTest {
     }
 
     @Test
+    void chatForwardsTheStructuredContextAndLeavesItOutWhenThereIsNone() throws Exception {
+        // FR-02：此前只转发 message/symbol，侧车不知道是哪条预警、哪些证据节点
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setSessionId("session-context-1");
+        request.setSymbol("SOL-USDT");
+        request.setMessage("这条预警为什么触发");
+        request.setRequestId("request-context-1");
+        request.setKind("ALERT");
+        request.setAlertId("alert-1792480646268-22514184");
+        request.setEvidenceNodeIds(List.of("kline-SOL-USDT-15", "trades-SOL-15"));
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any()))
+                .thenReturn(objectMapper.readTree("{\"sessionId\":\"session-context-1\",\"answer\":\"ok\"}"));
+
+        controller.runChatSession(request);
+        request.setKind(null);
+        request.setAlertId(null);
+        request.setEvidenceNodeIds(null);
+        controller.runChatSession(request);
+
+        ArgumentCaptor<Object> payloads = ArgumentCaptor.forClass(Object.class);
+        verify(cognitionPyClient, times(2)).post(eq("/api/cognition/agent/chat"), payloads.capture());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> withContext = (Map<String, Object>) payloads.getAllValues().get(0);
+        assertEquals(Map.of("kind", "ALERT", "alertId", "alert-1792480646268-22514184",
+                "evidenceNodeIds", List.of("kline-SOL-USDT-15", "trades-SOL-15")), withContext.get("context"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> plain = (Map<String, Object>) payloads.getAllValues().get(1);
+        assertFalse(plain.containsKey("context"));
+    }
+
+    @Test
+    void chatContextIsValidatedBeforeAnythingIsSent() {
+        jakarta.validation.Validator validator = jakarta.validation.Validation.buildDefaultValidatorFactory().getValidator();
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setSessionId("session-context-2");
+        request.setMessage("q");
+        request.setRequestId("request-context-2");
+        assertTrue(validator.validate(request).isEmpty());
+
+        request.setKind("SOMETHING");
+        request.setAlertId("../etc");
+        request.setEvidenceNodeIds(java.util.stream.IntStream.range(0, 21).mapToObj(i -> "n-" + i).toList());
+        assertEquals(java.util.Set.of("kind", "alertId", "evidenceNodeIds"), validator.validate(request).stream()
+                .map(violation -> violation.getPropertyPath().toString())
+                .collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Test
     void chatShouldAttachSignedPrincipalContextWhenConfigured() throws Exception {
         CognitionController.ChatRequest request = new CognitionController.ChatRequest();
         request.setSessionId("session-signed-1");

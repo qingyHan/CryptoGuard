@@ -325,6 +325,33 @@ public class CognitionController {
         private String requestId;
         @Pattern(regexp = "^(agent|facts_only)$")
         private String mode = "agent";
+        /** FR-02：从哪类页面发起（与侧车 ChatContext.kind 同一组取值）。 */
+        @Pattern(regexp = "^(GENERAL|ALERT|MARKET|ARBITRAGE|DATA_QUALITY|OPERATIONS|ANALYSIS)$")
+        private String kind;
+        /** FR-02：针对的预警业务 id。 */
+        @Size(max = 64)
+        @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+        private String alertId;
+        /** FR-02：针对的证据节点，至多 20 个。 */
+        @Size(max = 20)
+        private List<@Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String> evidenceNodeIds;
+    }
+
+    /** 把请求中的结构化上下文按侧车 ChatContext 的字段转出；一项都没有时不带（FR-02）。 */
+    private static void putContext(Map<String, Object> payload, ChatRequest request) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        if (request.getKind() != null) {
+            context.put("kind", request.getKind());
+        }
+        if (request.getAlertId() != null) {
+            context.put("alertId", request.getAlertId());
+        }
+        if (request.getEvidenceNodeIds() != null && !request.getEvidenceNodeIds().isEmpty()) {
+            context.put("evidenceNodeIds", List.copyOf(request.getEvidenceNodeIds()));
+        }
+        if (!context.isEmpty()) {
+            payload.put("context", context);
+        }
     }
 
     /**
@@ -339,12 +366,13 @@ public class CognitionController {
             return ResponseEntity.badRequest().body(ApiResponse.error(400, "对话 requestId 不能为空"));
         }
         Long userId = requireAuthenticatedUserId();
-        Map<String, Object> payload = new HashMap<>(4);
+        Map<String, Object> payload = new HashMap<>(8);
         payload.put("sessionId", request.getSessionId());
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
         payload.put("requestId", request.getRequestId());
         payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
+        putContext(payload, request);
         // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
         CognitionPyClient.PrincipalContext principal = principalContext(
@@ -400,12 +428,13 @@ public class CognitionController {
         if (permit == null) {
             return ResponseEntity.status(429).build();
         }
-        Map<String, Object> payload = new HashMap<>(5);
+        Map<String, Object> payload = new HashMap<>(8);
         payload.put("sessionId", request.getSessionId());
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
         payload.put("requestId", request.getRequestId());
         payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
+        putContext(payload, request);
         // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
         CognitionPyClient.PrincipalContext principal = principalContext(
