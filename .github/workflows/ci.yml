@@ -204,8 +204,8 @@ jobs:
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
 
-      - name: ESLint
-        run: npm run lint:check
+      - name: Lint
+        run: npm run lint
 
       - name: Prettier
         run: npm run format:check
@@ -219,11 +219,11 @@ jobs:
       - name: Production build
         run: npm run build
 
+      - name: Contract gates
+        run: npm run verify:contracts
+
       - name: Full frontend Playwright regression
         run: npm run test:e2e
-        env:
-          FRONTEND_RESPONSIVE_AUDIT: 'true'
-          PLAYWRIGHT_WORKERS: '1'
 
       - name: Preserve frontend browser evidence
         if: always()

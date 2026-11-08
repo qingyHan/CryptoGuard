@@ -25,7 +25,7 @@ public interface BacktestJobStore {
     /** RUNNING 中推进阶段。 */
     boolean markPhase(String jobId, BacktestJob.Phase phase, LocalDateTime at);
 
-    /** RUNNING → SUCCEEDED。 */
+    /** 执行中 → 成功（RUNNING → SUCCEEDED）。 */
     boolean markSucceeded(String jobId, BacktestJob.RunRef run, LocalDateTime at);
 
     /** 进行中 → FAILED。 */

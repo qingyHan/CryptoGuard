@@ -1,28 +1,44 @@
 from pathlib import Path
 import hashlib
 import json
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PUBLIC_ENTRY_E2E_SPECS = {"public-entry-theme.spec.js"}
-SPECIAL_RUNTIME_E2E_SPECS = {"local-demo-login.spec.js", "real-runtime-smoke.spec.js"}
+# C-15 / N-19：前端已由 Vue 重建为 React，e2e 规格改为 tests/e2e/*.spec.ts，统一从 ./fixtures 引入 test；
+# 原先按 *.spec.js 收集的规格已删除（收集结果为空，相关检查形同虚设），下列检查改为断言重建后的结构。
+E2E_DIR = ROOT / "crypto-frontend" / "tests" / "e2e"
+# 不登录即可打开的页面：不伪造会话依赖。
+PUBLIC_ENTRY_E2E_SPECS = {"not-found.spec.ts"}
+
+
+def e2e_specs():
+    specs = sorted(E2E_DIR.glob("*.spec.ts"))
+    assert specs, "未找到 e2e 规格（tests/e2e/*.spec.ts）"
+    return specs
 
 
 def protected_e2e_specs():
-    return [
-        spec
-        for spec in sorted((ROOT / "crypto-frontend" / "tests" / "e2e").glob("*.spec.js"))
-        if spec.name not in PUBLIC_ENTRY_E2E_SPECS | SPECIAL_RUNTIME_E2E_SPECS
-    ]
+    return [spec for spec in e2e_specs() if spec.name not in PUBLIC_ENTRY_E2E_SPECS]
 
 
 def test_frontend_ci_runs_full_playwright_regression():
+    """CI 的前端作业跑完整的 Playwright 回归，并且只调用 package.json 里存在的脚本。
+
+    C-15 / N-19：重建后脚本改名（lint:check 已不存在），原断言 test:e2e 恰为 "playwright test" 也已过时
+    （现为 playwright 加结果核对）；FRONTEND_RESPONSIVE_AUDIT 不再被任何配置读取。改为断言：前端作业调用的
+    每个 npm 脚本都存在，含契约门禁与 e2e，e2e 脚本以 playwright test 开头。
+    """
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     package_json = json.loads((ROOT / "crypto-frontend" / "package.json").read_text(encoding="utf-8"))
+    frontend_job = workflow.split("\n  frontend:\n", 1)[1]
+    frontend_job = re.split(r"\n  [a-z][a-z0-9_-]*:\n", frontend_job, maxsplit=1)[0]
+    scripts = re.findall(r"run: npm run ([A-Za-z0-9:_-]+)", frontend_job)
 
-    assert package_json["scripts"]["test:e2e"] == "playwright test"
-    assert "run: npm run test:e2e\n" in workflow
-    assert "FRONTEND_RESPONSIVE_AUDIT: 'true'" in workflow
+    assert package_json["scripts"]["test:e2e"].startswith("playwright test")
+    assert {"lint", "format:check", "typecheck", "test:unit", "build", "verify:contracts", "test:e2e"} <= set(scripts)
+    missing = [script for script in scripts if script not in package_json["scripts"]]
+    assert not missing, f"CI 调用了不存在的前端脚本：{missing}"
 
 
 def test_ci_runs_repository_governance_tests():
@@ -146,7 +162,8 @@ def test_ci_runs_one_java_reactor_install_with_coverage_and_spotbugs_ratchets():
 def test_ci_enforces_declared_frontend_and_python_static_quality_gates():
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-    assert "npm run lint:check" in workflow
+    # C-15 / N-19：重建后的 lint 脚本名为 lint（lint:check 已不存在，CI 原先在这一步失败）
+    assert "npm run lint\n" in workflow
     assert "npm run format:check" in workflow
     assert "python -m pip install uv==0.12.3" in workflow
     assert "uv sync --frozen --extra dev" in workflow
@@ -179,10 +196,7 @@ def test_jacoco_verify_phase_enforces_module_owned_line_and_branch_floors():
 
 
 def test_core_e2e_specs_mock_auth_refresh_without_backend():
-    core_specs = [
-        ROOT / "crypto-frontend" / "tests" / "e2e" / "dashboard.spec.js",
-        ROOT / "crypto-frontend" / "tests" / "e2e" / "market-kline.spec.js",
-    ]
+    core_specs = [E2E_DIR / "dashboard.spec.ts", E2E_DIR / "market.spec.ts"]
 
     for spec in core_specs:
         content = spec.read_text(encoding="utf-8")
@@ -200,15 +214,18 @@ def test_protected_e2e_specs_mock_auth_refresh_without_backend():
     assert not missing, "E2E specs must mock token refresh for backend-free runs:\n" + "\n".join(missing)
 
 
-def test_protected_e2e_specs_mock_current_user_without_backend():
-    missing = []
-
-    for spec in protected_e2e_specs():
-        content = spec.read_text(encoding="utf-8")
-        if "/api/auth/me" not in content:
-            missing.append(spec.name)
-
-    assert not missing, "E2E specs must mock current-user lookup for backend-free runs:\n" + "\n".join(missing)
+def test_every_e2e_spec_runs_behind_the_fixture_that_refuses_unanswered_api_calls():
+    """重建后会话续期带回当前用户，工作区不再请求 /api/auth/me；「每个规格都伪造当前用户」改为更严格的约束：
+    每个规格都从 ./fixtures 引入 test，其自动 fixture 让任何未被样本应答的 /api 请求判为失败（不依赖后端）。"""
+    fixtures = (E2E_DIR / "fixtures.ts").read_text(encoding="utf-8")
+    assert "API requests that no sample answered" in fixtures
+    assert "{ auto: true }" in fixtures
+    missing = [
+        spec.name
+        for spec in e2e_specs()
+        if "from './fixtures'" not in spec.read_text(encoding="utf-8")
+    ]
+    assert not missing, "E2E specs must import test from ./fixtures:\n" + "\n".join(missing)
 
 
 def test_protected_e2e_specs_isolate_realtime_transport_without_backend():
@@ -216,9 +233,8 @@ def test_protected_e2e_specs_isolate_realtime_transport_without_backend():
 
     for spec in protected_e2e_specs():
         content = spec.read_text(encoding="utf-8")
-        uses_shared_browser_mock = "installBackendFreeBrowserMocks" in content
-        has_explicit_module_mocks = "sockjs-client" in content and "stompjs" in content
-        if not uses_shared_browser_mock and not has_explicit_module_mocks:
+        # 共享的 serveWorkspaceShell 关闭实时连接；个别规格自行 routeWebSocket
+        if "serveWorkspaceShell" not in content and "routeWebSocket" not in content:
             missing.append(spec.name)
 
     assert not missing, "Protected E2E specs must isolate realtime transport for backend-free runs:\n" + "\n".join(missing)
@@ -226,33 +242,23 @@ def test_protected_e2e_specs_isolate_realtime_transport_without_backend():
 
 def test_public_entry_e2e_specs_do_not_fake_protected_session_dependencies():
     for spec_name in PUBLIC_ENTRY_E2E_SPECS:
-        content = (ROOT / "crypto-frontend" / "tests" / "e2e" / spec_name).read_text(encoding="utf-8")
+        content = (E2E_DIR / spec_name).read_text(encoding="utf-8")
         assert "/api/auth/me" not in content
         assert "/api/auth/refresh" not in content
-        assert "installBackendFreeBrowserMocks" not in content
+        assert "serveWorkspaceShell" not in content
 
 
 def test_special_runtime_e2e_specs_keep_their_explicit_execution_boundaries():
-    demo = (ROOT / "crypto-frontend/tests/e2e/local-demo-login.spec.js").read_text(
-        encoding="utf-8"
-    )
-    real = (ROOT / "crypto-frontend/tests/e2e/real-runtime-smoke.spec.js").read_text(
-        encoding="utf-8"
-    )
-
-    assert "进入本地演示" in demo
-    assert "url.pathname.startsWith('/api/')" in demo
-    assert "installBackendFreeBrowserMocks" in demo
-    assert "REAL_RUNTIME_SMOKE !== 'true'" in real
-    assert "REAL_RUNTIME_ADMIN_PASSWORD" in real
-    assert "page.route" not in real
-
+    """C-15：重建后没有「本地演示登录」与「真实运行时冒烟」两类特殊规格（Vue 的 local-demo-login.spec.js、
+    real-runtime-smoke.spec.js 已删除）；边界改为：e2e 目录里只有经共享 fixture 运行、不连真实后端的 .spec.ts，
+    不再残留旧的 .spec.js，也没有规格读取真实运行时的凭据变量。"""
+    assert not list(E2E_DIR.glob("*.spec.js")), "残留 Vue 时期的 e2e 规格"
+    for spec in e2e_specs():
+        content = spec.read_text(encoding="utf-8")
+        assert "REAL_RUNTIME" not in content, spec.name
 
 def test_core_e2e_specs_do_not_keep_versioned_api_alias_mocks():
-    core_specs = [
-        ROOT / "crypto-frontend" / "tests" / "e2e" / "dashboard.spec.js",
-        ROOT / "crypto-frontend" / "tests" / "e2e" / "market-kline.spec.js",
-    ]
+    core_specs = [*e2e_specs(), E2E_DIR / "samples.ts"]
 
     for spec in core_specs:
         content = spec.read_text(encoding="utf-8")
