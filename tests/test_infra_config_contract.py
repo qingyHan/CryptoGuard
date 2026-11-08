@@ -1308,3 +1308,25 @@ def test_dwd_late_event_ratio_alert_uses_the_metric_names_the_flink_job_register
     assert f"{prefix}{group}_{late}" in rule["expr"]
     assert f"{prefix}{group}_{total}" in rule["expr"]
     assert "> 0.2" in rule["expr"]
+
+
+def test_compose_runs_java_services_with_an_explicit_profile_at_info_level():
+    # 此前 compose 未设置 SPRING_PROFILES_ACTIVE，落到 application.yml 的默认 dev，com.crypto 为 DEBUG：
+    # 每条 Redis 价格消息、每笔回测成交都打一行
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    for service in ("crypto-api", "crypto-collector"):
+        environment = compose["services"][service]["environment"]
+        assert environment.get("SPRING_PROFILES_ACTIVE"), service
+        assert environment.get("LOGGING_LEVEL_COM_CRYPTO", "").endswith("INFO}"), service
+
+
+def test_sidecar_audit_write_failures_are_counted_and_alerted():
+    logger = (ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/llm/call_logger.py").read_text(encoding="utf-8")
+    assert "logger.debug(" not in logger
+    assert logger.count("record_llm_call_log_write_failure(") == 2
+    metrics = (ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/observability/metrics.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"cognition_llm_call_log_write_failures"' in metrics
+    rule = _pipeline_alert("LlmCallAuditWriteFailing")
+    assert "cognition_llm_call_log_write_failures_total" in rule["expr"]

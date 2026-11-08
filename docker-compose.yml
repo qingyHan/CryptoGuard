@@ -519,6 +519,10 @@ services:
     restart: unless-stopped
     environment:
       TZ: UTC
+      # 显式指定 profile：本地栈用 dev（明文 Cookie、放开 actuator 供 Prometheus 抓取），但 com.crypto 默认 INFO；
+      # 需要排查时用 LOGGING_LEVEL_COM_CRYPTO=DEBUG 临时调高。
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      LOGGING_LEVEL_COM_CRYPTO: ${LOGGING_LEVEL_COM_CRYPTO:-INFO}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       # Redis配置 - 用于监控统计
       REDIS_HOST: redis
@@ -589,6 +593,10 @@ services:
       - "${HOST_BIND_IP:-127.0.0.1}:18080:8080"
     environment:
       TZ: UTC
+      # 显式指定 profile：本地栈用 dev（明文 Cookie、放开 actuator 供 Prometheus 抓取），但 com.crypto 默认 INFO；
+      # 需要排查时用 LOGGING_LEVEL_COM_CRYPTO=DEBUG 临时调高。
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      LOGGING_LEVEL_COM_CRYPTO: ${LOGGING_LEVEL_COM_CRYPTO:-INFO}
       # MySQL配置
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306

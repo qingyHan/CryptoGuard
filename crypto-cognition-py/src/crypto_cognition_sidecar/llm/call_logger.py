@@ -1,7 +1,8 @@
 """LLM 调用日志记录（结构化 + ClickHouse 入库）。
 
 写入表：cog_llm_call_log（DDL 见 docker/clickhouse/init/schema-00-layered.sql）
-失败时降级为本地结构化日志，不阻断主流程。
+写入失败记 warning 并计数（cognition_llm_call_log_write_failures_total），
+不阻断主流程；结构化 INFO 日志照常输出，审计内容不丢。
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import clickhouse_connect
 
 from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.llm.schemas import LlmPurpose, LlmResponse
+from crypto_cognition_sidecar.observability.metrics import record_llm_call_log_write_failure
 
 logger = logging.getLogger("crypto_cognition_sidecar.llm.call_logger")
 
@@ -69,7 +71,7 @@ class LlmCallLogger:
         return "ok"
 
     async def record(self, resp: LlmResponse, cost_usd: float | None = None) -> None:
-        """异步写入；失败仅 debug 日志。
+        """异步写入；失败记 warning 并计数，不向调用方抛出。
 
         ``cost_usd`` 缺省时按配置价目自动折算，调用方不必逐处传参——
         历史实现依赖调用方传值，而 Gateway 从未传过，导致该列恒为 0。
@@ -114,7 +116,10 @@ class LlmCallLogger:
                 ],
             )
         except Exception as e:
-            logger.debug("LLM call log write failed: %s", e)
+            record_llm_call_log_write_failure("call")
+            logger.warning(
+                "LLM call log write failed correlation_id=%s: %s", resp.correlation_id, e
+            )
         # 结构化日志兜底
         logger.info(
             "llm_call purpose=%s provider=%s model=%s tokens=%d+%d latency=%dms cached=%s fallback=%s cost_usd=%.6f",
@@ -176,7 +181,10 @@ class LlmCallLogger:
                 ],
             )
         except Exception as error:
-            logger.debug("LLM failure log write failed: %s", error)
+            record_llm_call_log_write_failure("failure")
+            logger.warning(
+                "LLM failure log write failed correlation_id=%s: %s", correlation_id, error
+            )
         logger.info(
             "llm_call_failed purpose=%s provider=%s model=%s correlation_id=%s reason=%s",
             purpose.value,

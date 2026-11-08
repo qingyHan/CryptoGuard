@@ -67,6 +67,16 @@ groups:
           summary: "Flink source emit event-time lag > 60s ({{ $labels.job_name }})"
           description: "KafkaSource currentEmitEventTimeLag 持续偏高：作业积压（看 busyTimeMsPerSecond 定位背压算子）或上游断流。"
 
+      # 侧车写 cog_llm_call_log 失败：调用本身不受影响，但成本与审计看板会缺行。
+      - alert: LlmCallAuditWriteFailing
+        expr: sum(increase(cognition_llm_call_log_write_failures_total[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LLM call audit rows are failing to reach ClickHouse"
+          description: "侧车写 cog_llm_call_log 失败（日志里有 warning，含 correlation_id）：检查 ClickHouse 连接与表结构。"
+
       - alert: ApiHttpLatencyP99High
         expr: histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{job="crypto-api"}[5m]))) > 3
         for: 10m
