@@ -97,7 +97,15 @@ export interface ChartOptions {
   range: { min: number; max: number } | undefined
   /** Whether the reader can drag and zoom the time axis. */
   interactive?: boolean
+  /**
+   * New candles show only the latest this many, so each stays readable however long the series; the
+   * earlier ones are a drag away. Without it, or with no more candles than this, they fill the width.
+   */
+  visibleBars?: number | undefined
 }
+
+/** Room after the newest candle, in candles, when only the latest are shown. */
+const ROOM_AFTER_LATEST = 2
 
 const isWholeSecond = (value: number): value is UTCTimestamp => Number.isSafeInteger(value) && value >= 0
 
@@ -315,9 +323,15 @@ export function createChartModel(container: HTMLElement, surface: string, initia
     if (grows) entry.api.update(last)
     else {
       entry.api.setData(points)
-      // New candles (or a marked line) fill the width, however few there are; an extension keeps the
-      // reader's view.
-      if (spec.kind === 'candles' || (spec.kind !== 'volume' && spec.markers !== undefined)) {
+      // New candles (or a marked line) fill the width, however few there are, or show the latest of
+      // many; an extension keeps the reader's view.
+      const { visibleBars } = options
+      if (spec.kind === 'candles' && visibleBars !== undefined && points.length > visibleBars) {
+        chart.timeScale().setVisibleLogicalRange({
+          from: points.length - visibleBars,
+          to: points.length - 1 + ROOM_AFTER_LATEST,
+        })
+      } else if (spec.kind === 'candles' || (spec.kind !== 'volume' && spec.markers !== undefined)) {
         chart.timeScale().fitContent()
       }
     }

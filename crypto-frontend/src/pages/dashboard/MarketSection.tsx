@@ -1,5 +1,5 @@
 import { COINS, exchangeOf, type Candle, type CandleInterval, type FusedQuote, type Ticker } from '@/domains/market'
-import { TimeSeriesChart, type ChartSeries } from '@/shared/charts'
+import { READABLE_CANDLES, TimeSeriesChart, type ChartSeries } from '@/shared/charts'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import { SegmentedControl, ToleranceBand, type BandReading } from '@/shared/ui'
 
@@ -171,17 +171,24 @@ export function MarketSection({
             {candlesFailed ? '价格走势暂不可用，稍后会自动重试' : candles === undefined ? '读取中…' : '该周期暂无 K 线'}
           </p>
         ) : (
-          <TimeSeriesChart
-            label={`${coin.base} 价格走势`}
-            summary={
-              latest === undefined
-                ? ''
-                : `${coin.base} 最近 ${String(candles?.length ?? 0)} 根 K 线，最新收盘 ${formatNumber(latest.close, digitsFor(latest.close))}`
-            }
-            series={series}
-            height={288}
-            valueFormat={(value) => formatNumber(value, digitsFor(value))}
-          />
+          <>
+            <TimeSeriesChart
+              label={`${coin.base} 价格走势`}
+              summary={
+                latest === undefined
+                  ? ''
+                  : `${coin.base} 最近 ${String(candles?.length ?? 0)} 根 K 线，最新收盘 ${formatNumber(latest.close, digitsFor(latest.close))}`
+              }
+              series={series}
+              height={288}
+              interactive
+              visibleBars={READABLE_CANDLES}
+              valueFormat={(value) => formatNumber(value, digitsFor(value))}
+            />
+            {(candles?.length ?? 0) > READABLE_CANDLES && (
+              <p className="text-xs text-text-3">先显示最近 {READABLE_CANDLES} 根，拖动可看更早的，滚轮或双指缩放</p>
+            )}
+          </>
         )}
       </div>
     </section>

@@ -15,7 +15,7 @@ const recorded = vi.hoisted(() => {
     markers: unknown[][]
     lines: { options: unknown; removed: boolean }[]
   }
-  const charts: { options: unknown[]; removed: boolean; series: SeriesRecord[] }[] = []
+  const charts: { options: unknown[]; removed: boolean; series: SeriesRecord[]; views: unknown[] }[] = []
   /** A series definition: adding it to the latest chart records a new series there. */
   const series = (kind: string) => () => {
     const entry: SeriesRecord = { kind, data: [], updates: [], options: [], markers: [], lines: [] }
@@ -68,13 +68,20 @@ vi.mock('lightweight-charts', () => {
     ColorType: { Solid: 'solid' },
     CrosshairMode: { Magnet: 1 },
     createChart: (_container: HTMLElement, options: unknown) => {
-      const chart: (typeof recorded.charts)[number] = { options: [options], removed: false, series: [] }
+      const chart: (typeof recorded.charts)[number] = { options: [options], removed: false, series: [], views: [] }
       recorded.charts.push(chart)
       return {
         addSeries: (definition: keyof typeof kinds) => kinds[definition](),
         removeSeries: () => undefined,
         priceScale: () => ({ applyOptions: () => undefined }),
-        timeScale: () => ({ fitContent: () => undefined }),
+        timeScale: () => ({
+          fitContent: () => {
+            chart.views.push('fit')
+          },
+          setVisibleLogicalRange: (range: unknown) => {
+            chart.views.push(range)
+          },
+        }),
         applyOptions: (next: unknown) => {
           chart.options.push(next)
         },
@@ -90,12 +97,30 @@ const { createChartModel } = await import('@/shared/charts/chart-model')
 
 const options = { valueFormat: (value: number) => value.toFixed(2), range: undefined }
 const minute = (index: number) => Date.parse('2026-10-18T02:00:00Z') + index * 60_000
+const candle = (index: number) => ({ at: minute(index), open: 1, high: 2, low: 0.5, close: 1.5 })
 
 beforeEach(() => {
   recorded.charts.length = 0
 })
 
 describe('chart model', () => {
+  it('shows the latest candles when there are more than fit to read, the earlier ones a drag away', () => {
+    const model = createChartModel(document.createElement('div'), 'ink-1', { ...options, visibleBars: 90 })
+    model.setSeries([
+      { id: 'price', kind: 'candles', points: Array.from({ length: 200 }, (_, index) => candle(index)) },
+    ])
+
+    // The last 90 of 200, with a little room after the newest.
+    expect(recorded.charts[0]?.views).toEqual([{ from: 110, to: 201 }])
+  })
+
+  it('fills the width with the candles when there are no more than it shows', () => {
+    const model = createChartModel(document.createElement('div'), 'ink-1', { ...options, visibleBars: 90 })
+    model.setSeries([{ id: 'price', kind: 'candles', points: Array.from({ length: 40 }, (_, index) => candle(index)) }])
+
+    expect(recorded.charts[0]?.views).toEqual(['fit'])
+  })
+
   it('creates one chart and replaces data the first time, in whole seconds', () => {
     const model = createChartModel(document.createElement('div'), 'ink-1', options)
     model.setSeries([

@@ -7,7 +7,7 @@ import {
   type FusedQuote,
 } from '@/domains/market'
 import { servesSignals } from '@/domains/analysis'
-import { TimeSeriesChart, type ChartMarker, type ChartSeries } from '@/shared/charts'
+import { READABLE_CANDLES, TimeSeriesChart, type ChartMarker, type ChartSeries } from '@/shared/charts'
 import { formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import { Button, SegmentedControl, Switch } from '@/shared/ui'
@@ -263,6 +263,7 @@ export function PriceChart({
           series={series}
           height={420}
           interactive
+          visibleBars={READABLE_CANDLES}
           valueFormat={(value) => formatNumber(value, digitsFor(value))}
         />
       )}
