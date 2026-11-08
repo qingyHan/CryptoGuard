@@ -88,7 +88,8 @@ class AlertDeliveryMysqlIntegrationTest {
         CountDownLatch release = new CountDownLatch(1);
         doAnswer(call -> { entered.countDown(); assertTrue(release.await(10, TimeUnit.SECONDS)); return null; })
                 .when(realtime).pushAlert(any());
-        var dispatcher = new AlertNotificationDispatcher(deliveries, realtime, channel, manager);
+        var dispatcher = new AlertNotificationDispatcher(deliveries, realtime, channel, manager,
+                new com.crypto.api.config.NotificationProperties());
         try (var pool = Executors.newFixedThreadPool(2)) {
             var first = pool.submit(dispatcher::dispatchPending);
             assertTrue(entered.await(10, TimeUnit.SECONDS));

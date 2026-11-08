@@ -162,6 +162,9 @@ public class AlertNotificationRoutingService {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("recentDelivered", delivered);
         summary.put("recentFailed", failed);
+        // C-09：次数用尽、不再重试的投递
+        summary.put("recentDeadLettered", deliveries.stream()
+                .filter(row -> AlertNotificationDispatcher.STATUS_DEAD_LETTER.equals(row.getDeliveryStatus())).count());
         summary.put("recentSkipped", skipped);
         summary.put("recentPending", deliveries.stream()
                 .filter(row -> STATUS_PENDING.equals(row.getDeliveryStatus())).count());

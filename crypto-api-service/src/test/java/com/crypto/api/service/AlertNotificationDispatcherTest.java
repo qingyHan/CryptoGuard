@@ -22,7 +22,7 @@ class AlertNotificationDispatcherTest {
 
     private AlertNotificationDispatcher dispatcher(LocalDateTime now) {
         return new AlertNotificationDispatcher(mapper, realtime, client,
-                mock(PlatformTransactionManager.class), () -> now);
+                mock(PlatformTransactionManager.class), () -> now, 8);
     }
 
     private AlertNotificationDelivery task(String channel) {
@@ -43,6 +43,25 @@ class AlertNotificationDispatcherTest {
         assertEquals("DELIVERED", dispatcher(noon.plusMinutes(1)).deliver(task));
         verify(client, times(2)).sendPayload("WEBHOOK", Map.of("message", "原始通知"), task.getIdempotencyKey());
         assertEquals(2, task.getAttemptCount());
+    }
+
+    @Test
+    void aDeliveryThatKeepsFailingGivesUpAfterTheMaximumAttempts() {
+        // C-09：此前失败投递没有上限，退避封顶 1 小时后永久重试
+        AlertNotificationDelivery task = task("WEBHOOK");
+        task.setAttemptCount(6);
+        when(mapper.updateById(task)).thenReturn(1);
+        when(client.sendPayload(eq("WEBHOOK"), anyMap(), eq(task.getIdempotencyKey())))
+                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.failed("TIMEOUT"));
+
+        assertEquals("FAILED", dispatcher(noon).deliver(task));
+        assertEquals(7, task.getAttemptCount());
+        assertNotNull(task.getNextAttemptAt());
+
+        assertEquals("DEAD_LETTER", dispatcher(noon.plusHours(1)).deliver(task));
+        assertEquals(8, task.getAttemptCount());
+        assertEquals("MAX_ATTEMPTS_EXHAUSTED:TIMEOUT", task.getRoutingReason());
+        assertNull(task.getNextAttemptAt(), "死信不再排入重试");
     }
 
     @Test

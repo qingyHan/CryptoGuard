@@ -26,6 +26,12 @@ public class NotificationProperties {
     private boolean retryEnabled = true;
     private long retryIntervalMs = 300000;
     private int retryBatchLimit = 50;
+    /** C-09：一条投递最多尝试的次数，用尽后进入死信（DEAD_LETTER），不再重试。 */
+    private int maxAttempts = 8;
+    /** C-09：已结束的投递（送达、已读、跳过、死信）保留的天数。 */
+    private int retentionDays = 30;
+    /** C-09：输入事件回执保留的天数（长于 Kafka 重放窗口）。 */
+    private int receiptRetentionDays = 14;
     private Digest digest = new Digest();
 
     public ExternalChannel channel(String name) {

@@ -35,17 +35,27 @@ public class AlertNotificationDispatcher {
     private final AlertNotificationChannelClient channelClient;
     private final TransactionTemplate transaction;
     private final java.util.function.Supplier<LocalDateTime> clock;
+    private final int maxAttempts;
+
+    /** C-09：尝试次数用尽、不再重试的投递。 */
+    public static final String STATUS_DEAD_LETTER = "DEAD_LETTER";
 
     @Autowired
     public AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
             RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
-            PlatformTransactionManager transactionManager) {
-        this(mapper, webSocketPushService, channelClient, transactionManager, DateTimeUtil::nowUtc);
+            PlatformTransactionManager transactionManager, com.crypto.api.config.NotificationProperties properties) {
+        this(mapper, webSocketPushService, channelClient, transactionManager, DateTimeUtil::nowUtc,
+                properties.getMaxAttempts());
     }
 
     AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
             RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
-            PlatformTransactionManager transactionManager, java.util.function.Supplier<LocalDateTime> clock) {
+            PlatformTransactionManager transactionManager, java.util.function.Supplier<LocalDateTime> clock,
+            int maxAttempts) {
+        if (maxAttempts < 1) {
+            throw new IllegalArgumentException("crypto.notification.max-attempts must be at least 1");
+        }
+        this.maxAttempts = maxAttempts;
         this.mapper = mapper;
         this.webSocketPushService = webSocketPushService;
         this.channelClient = channelClient;
@@ -70,6 +80,7 @@ public class AlertNotificationDispatcher {
         int delivered = 0;
         int failed = 0;
         int skipped = 0;
+        int deadLettered = 0;
         for (AlertNotificationDelivery candidate : candidates) {
             try {
                 String outcome = transaction.execute(tx -> {
@@ -79,6 +90,7 @@ public class AlertNotificationDispatcher {
                 });
                 if (STATUS_DELIVERED.equals(outcome)) delivered++;
                 else if (STATUS_FAILED.equals(outcome)) failed++;
+                else if (STATUS_DEAD_LETTER.equals(outcome)) deadLettered++;
                 else skipped++;
             } catch (RuntimeException ex) {
                 // 写回失败必须回滚；原任务保持可领取，而不是被误记为成功。
@@ -88,7 +100,7 @@ public class AlertNotificationDispatcher {
             }
         }
         return Map.of("scanned", candidates.size(), "delivered", delivered,
-                "failed", failed, "skipped", skipped, "retriedAt", clock.get());
+                "failed", failed, "deadLettered", deadLettered, "skipped", skipped, "retriedAt", clock.get());
     }
 
     private QueryWrapper<AlertNotificationDelivery> eligible(Long tenantId, Long userId, String status) {
@@ -143,13 +155,21 @@ public class AlertNotificationDispatcher {
         }
         int count = (row.getAttemptCount() == null ? 0 : row.getAttemptCount()) + 1;
         row.setAttemptCount(count);
-        row.setDeliveryStatus(attempt.status());
-        row.setRoutingReason(attempt.reason());
         row.setDeliveredAt(STATUS_DELIVERED.equals(attempt.status()) ? now : null);
-        row.setNextAttemptAt(now.plusSeconds(Math.min(3600, 30L << Math.min(count - 1, 7))));
+        if (STATUS_FAILED.equals(attempt.status()) && count >= maxAttempts) {
+            // C-09：次数用尽进入死信，保留载荷与最后一次失败原因，不再排入重试
+            row.setDeliveryStatus(STATUS_DEAD_LETTER);
+            row.setRoutingReason("MAX_ATTEMPTS_EXHAUSTED:" + attempt.reason());
+            row.setNextAttemptAt(null);
+            log.warn("通知投递次数用尽，进入死信: id={}, channel={}, attempts={}", row.getId(), row.getChannel(), count);
+        } else {
+            row.setDeliveryStatus(attempt.status());
+            row.setRoutingReason(attempt.reason());
+            row.setNextAttemptAt(now.plusSeconds(Math.min(3600, 30L << Math.min(count - 1, 7))));
+        }
         row.setUpdatedAt(now);
         if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务写回失败");
-        return attempt.status();
+        return row.getDeliveryStatus();
     }
 
     private ArbitrageAlertEvent toArbitrageAlertEvent(AlertRecord alertRecord) {
