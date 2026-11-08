@@ -260,6 +260,9 @@ const STRATEGY_CHECK_CAPTURE =
 const B6_CAPTURE =
   'capture: crypto-api-service on the local compose stack, 2026-11-05, the test user, after the batch-6 backend fixes (FR-03 batch resolve of two of its alerts and an id that does not exist, FR-15 run tags, FR-04 drift thresholds, FR-24 a 4h signal read, FR-26 logout-all from a second login)'
 
+const PREVIEW_CAPTURE =
+  'capture: POST /strategies/preview on the local compose stack, 2026-11-08, a throwaway user, BTC-USDT over 6 hours, about 20 minutes after the collector restarted (so only 17 bars and complete: false)'
+
 const ARBITRAGE_CAPTURE =
   'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-23 (no opportunity in 168 hours; no latest_detected_at); the spread figures as a 2026-11-04 recapture after FR-23 answers an empty window: none at all'
 const ARBITRAGE_LIVE_CAPTURE =
@@ -2218,6 +2221,40 @@ const SAMPLES = {
       },
       timestamp: '2026-11-04T12:46:53.881859023Z',
       success: true,
+    },
+  },
+  'strategies/preview.whale': {
+    source: PREVIEW_CAPTURE,
+    status: 200,
+    headers: traced('trace-strategy-preview-whale'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        symbol: 'BTC-USDT',
+        strategyType: 'WHALE_TRADE',
+        hours: 6,
+        from: '2026-11-07T23:20:00Z',
+        to: '2026-11-08T05:20:00Z',
+        bars: 17,
+        hits: 3,
+        hitTimes: ['2026-11-08T05:04:00Z', '2026-11-08T05:12:00Z', '2026-11-08T05:18:00Z'],
+        complete: false,
+        basis: '1m 收盘价回放，冷却 5 分钟',
+      },
+      timestamp: '2026-11-08T05:20:10.477539522Z',
+      success: true,
+    },
+  },
+  'strategies/preview.refused': {
+    source: PREVIEW_CAPTURE,
+    status: 400,
+    headers: traced('trace-strategy-preview-refused'),
+    body: {
+      code: 10001,
+      message: 'Invalid strategy preview: parameters.threshold threshold 须在 0.1 到 50 之间，收到：500',
+      timestamp: '2026-11-08T05:20:10.506688263Z',
+      success: false,
     },
   },
   'strategies/created': {

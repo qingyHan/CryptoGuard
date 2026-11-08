@@ -4,7 +4,7 @@ import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
 import type { StrategyDraft } from '../model/draft'
-import { fetchStrategies, removeStrategy, saveStrategy, toggleStrategy } from './strategy-api'
+import { fetchStrategies, previewStrategy, removeStrategy, saveStrategy, toggleStrategy } from './strategy-api'
 
 const strategyKeys = {
   all: ['strategies'] as const,
@@ -37,4 +37,15 @@ const toggleMutation = (platform: Platform) =>
   })
 
 /** The page's writes; it reads the list again after each, and switches a row optimistically. */
-export const strategyMutations = { save: saveMutation, remove: removeMutation, toggle: toggleMutation }
+const previewMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationFn: ({ draft, symbol, hours }: { draft: StrategyDraft; symbol: string; hours: number }) =>
+      previewStrategy(clientOf(platform.transport), draft, symbol, hours),
+  })
+
+export const strategyMutations = {
+  save: saveMutation,
+  remove: removeMutation,
+  toggle: toggleMutation,
+  preview: previewMutation,
+}

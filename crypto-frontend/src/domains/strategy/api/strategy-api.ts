@@ -1,6 +1,7 @@
 import type { HttpClient } from '@/shared/lib/http'
 
 import { strategyBody, type StrategyDraft } from '../model/draft'
+import { previewOf, type StrategyPreview } from '../model/preview'
 import { problemsOf, savedStrategyOf, strategiesFrom, StrategyRefused, type Strategy } from '../model/strategy'
 import { strategyEndpoints } from './endpoints'
 
@@ -29,6 +30,17 @@ export async function saveStrategy(
   return draft.id === undefined
     ? http.send(strategyEndpoints.create, { body, parse: savedStrategyOf })
     : http.send(strategyEndpoints.update, { params: { id: draft.id }, body, parse: savedStrategyOf })
+}
+
+/** Replays the draft's type and parameters on one pair over the last `hours` (FR-42). */
+export function previewStrategy(
+  http: HttpClient,
+  draft: StrategyDraft,
+  symbol: string,
+  hours: number,
+): Promise<StrategyPreview> {
+  const { strategyType, parameters } = strategyBody(draft)
+  return http.send(strategyEndpoints.preview, { body: { strategyType, symbol, parameters, hours }, parse: previewOf })
 }
 
 export function removeStrategy(http: HttpClient, id: number): Promise<undefined> {

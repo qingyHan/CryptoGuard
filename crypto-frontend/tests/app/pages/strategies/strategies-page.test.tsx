@@ -297,6 +297,45 @@ describe('strategies page · switching', () => {
 })
 
 describe('strategies page · creating and editing', () => {
+  it('replays the draft on one of its pairs and says how often it would have fired, and that the data was short [FR-42→M100]', async () => {
+    const user = userEvent.setup()
+    serveStrategies()
+    const bodies: unknown[] = []
+    server.use(
+      http.post('/api/strategies/preview', async ({ request }) => {
+        bodies.push(await request.json())
+        return respondWith('strategies/preview.whale')
+      }),
+    )
+    await renderStrategies()
+    await table()
+    await user.click(screen.getByRole('button', { name: '新建策略' }))
+    const drawer = await screen.findByRole('dialog', { name: '新建策略' })
+    await user.selectOptions(within(drawer).getByRole('combobox', { name: '策略类型' }), 'WHALE_TRADE')
+    await user.click(within(drawer).getByRole('switch', { name: '全部交易对' }))
+    const preview = within(drawer).getByRole('region', { name: '预览命中' })
+    await user.click(within(preview).getByRole('button', { name: '回放最近 24 小时' }))
+
+    expect(await within(preview).findByText('BTC-USDT 最近 6 小时会触发 3 次')).toBeInTheDocument()
+    expect(preview).toHaveTextContent('口径：1m 收盘价回放，冷却 5 分钟。')
+    expect(preview).toHaveTextContent('数据不全：只回放到 17 根 1 分钟 K 线（应有 360 根）')
+    expect(bodies[0]).toMatchObject({ strategyType: 'WHALE_TRADE', parameters: { minAmount: 100000 }, hours: 24 })
+  })
+
+  it('says why the backend refused a preview, in its words [FR-42→M100]', async () => {
+    const user = userEvent.setup()
+    serveStrategies()
+    server.use(http.post('/api/strategies/preview', () => respondWith('strategies/preview.refused')))
+    await renderStrategies()
+    await table()
+    await user.click(screen.getByRole('button', { name: '新建策略' }))
+    const drawer = await screen.findByRole('dialog', { name: '新建策略' })
+    await user.click(within(drawer).getByRole('switch', { name: '全部交易对' }))
+    const preview = within(drawer).getByRole('region', { name: '预览命中' })
+    await user.click(within(preview).getByRole('button', { name: '回放最近 24 小时' }))
+    expect(await within(preview).findByRole('alert')).toHaveTextContent(/^预览失败：.*threshold 须在 0\.1 到 50 之间/)
+  })
+
   it('checks the draft here, then with the backend, then creates it with numbers, pairs and its state', async () => {
     const user = userEvent.setup()
     const { writes } = serveStrategies()

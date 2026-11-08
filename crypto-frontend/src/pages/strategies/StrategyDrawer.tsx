@@ -20,6 +20,8 @@ import { refusalText } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 import { Button, Caveat, Dialog, KeyValueList, Notice, Select, Switch, TextField } from '@/shared/ui'
 
+import { StrategyPreview } from './StrategyPreview'
+
 export interface StrategyDrawerProps {
   platform: Platform
   open: boolean
@@ -196,6 +198,10 @@ export function StrategyDrawer({
               <KeyValueList items={Object.entries(draft.parameters).map(([key, value]) => ({ key, value }))} />
             )}
           </fieldset>
+
+          {type.editable && (
+            <StrategyPreview platform={platform} draft={draft} pairs={draft.allSymbols ? choices : draft.symbols} />
+          )}
 
           <label className="flex flex-col gap-1.5 text-sm text-text-2">
             描述（可选）

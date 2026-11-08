@@ -11,4 +11,5 @@ export const strategyEndpoints = {
   toggle: endpoint('PUT', '/strategies/{id}/toggle'),
   /** Checks a strategy without saving it; a refusal does not say which part is wrong. */
   validate: endpoint('POST', '/strategies/validate'),
+  preview: endpoint('POST', '/strategies/preview'),
 }

@@ -60,6 +60,11 @@
       "method": "GET",
       "path": "/backtests/runs/{}/tags",
       "reason": "回测结果与模拟盘的来源回测显示运行标签（数据版本、参数哈希、代码版本、成本参数等），此前写入后无处读取（FR-15，09 M98）。"
+    },
+    {
+      "method": "POST",
+      "path": "/strategies/preview",
+      "reason": "策略抽屉「预览命中」：后端按引擎同一判定与冷却在最近 24 小时的 1m K 线上回放，给出会触发几次（FR-42，09 M100）。"
     }
   ]
 }
