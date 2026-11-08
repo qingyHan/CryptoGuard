@@ -21,6 +21,24 @@ import { TurnFailure, type ChatTurn } from '../model/turn'
 import { agentReplyOf } from './dto'
 import { cognitionEndpoints } from './endpoints'
 
+/** A turn as the backend's chat request takes it: the subject's kind, alert and evidence only when there is one (FR-02). */
+function bodyOf(turn: ChatTurn): Readonly<Record<string, unknown>> {
+  const { context } = turn
+  return {
+    sessionId: turn.sessionId,
+    symbol: turn.symbol,
+    message: turn.message,
+    requestId: turn.requestId,
+    ...(context === undefined
+      ? {}
+      : {
+          kind: context.kind,
+          ...(context.alertId === undefined ? {} : { alertId: context.alertId }),
+          ...(context.evidenceNodeIds.length === 0 ? {} : { evidenceNodeIds: context.evidenceNodeIds }),
+        }),
+  }
+}
+
 /** The whole turn, stream included, ends after this long. */
 const TURN_TIMEOUT_MS = 120_000
 
@@ -117,7 +135,7 @@ async function streamTurn(http: HttpClient, turn: ChatTurn): Promise<AgentReply 
     let response: Response
     try {
       response = await http.open(cognitionEndpoints.chatStream, {
-        body: { sessionId: turn.sessionId, symbol: turn.symbol, message: turn.message, requestId: turn.requestId },
+        body: bodyOf(turn),
         signal: limit.signal,
         accept: 'text/event-stream',
       })
@@ -179,7 +197,7 @@ export async function askAgent(http: HttpClient, turn: ChatTurn): Promise<AgentR
   if (streamed !== 'retry-as-json') return streamed
   try {
     return await http.send(cognitionEndpoints.chat, {
-      body: { sessionId: turn.sessionId, symbol: turn.symbol, message: turn.message, requestId: turn.requestId },
+      body: bodyOf(turn),
       signal: turn.signal,
       timeoutMs: TURN_TIMEOUT_MS,
       // FR-37: once as JSON the envelope says whether the answer is a template fallback; the stream's

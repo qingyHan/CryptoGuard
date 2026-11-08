@@ -300,6 +300,33 @@ describe('askAgent · refusals and the one fallback', () => {
     })
   })
 
+  it('sends the subject’s kind, alert and evidence with the turn, and nothing of a subject it does not have [FR-02→M101]', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.post(STREAM, async ({ request }) => {
+        bodies.push(await request.json())
+        return new HttpResponse(null, { status: 503 })
+      }),
+      http.post(CHAT, async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ code: 200, message: 'Success', data: { sessionId: SESSION, answer: '回答' } })
+      }),
+    )
+    const { client } = setup()
+
+    await askAgent(
+      client,
+      turnOf({ context: { kind: 'ALERT', alertId: 'alert-1', evidenceNodeIds: ['kline-SOL-USDT-15'] } }),
+    )
+    await askAgent(client, turnOf({ context: { kind: 'MARKET', alertId: undefined, evidenceNodeIds: [] } }))
+
+    expect(bodies[0]).toMatchObject({ kind: 'ALERT', alertId: 'alert-1', evidenceNodeIds: ['kline-SOL-USDT-15'] })
+    expect(bodies[1]).toEqual(bodies[0])
+    expect(bodies[2]).toMatchObject({ kind: 'MARKET' })
+    expect(bodies[2]).not.toHaveProperty('alertId')
+    expect(bodies[2]).not.toHaveProperty('evidenceNodeIds')
+  })
+
   it('reports the service unavailable when the JSON fallback fails as well', async () => {
     server.use(
       http.post(STREAM, () => new HttpResponse(null, { status: 503 })),

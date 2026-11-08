@@ -3,8 +3,8 @@
  * an alert, evidence nodes) and a question to start from. The question is only put in the composer —
  * it is never sent on the reader's behalf.
  *
- * The backend's chat request takes only the pair; the rest shows in the conversation's banner and in
- * the question's text.
+ * Each turn sends the pair and the subject (kind, alert, evidence nodes; FR-02) for the investigation
+ * to start from; the label and the moment show in the conversation's banner and in the question's text.
  */
 import { normalizeSymbol } from '@/domains/market/model'
 
