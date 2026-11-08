@@ -216,7 +216,24 @@ export async function serveBacktest(target: Pick<Page, 'route'>): Promise<{ runs
   })
   await target.route('**/api/backtests/runs/*', (route) => fulfillWith(route, 'backtests/result.ok'))
   await target.route('**/api/analysis/backtest/runs/recent?*', (route) => fulfillWith(route, 'backtests/recent.ok'))
+  await serveRunTags(target)
   return calls
+}
+
+/** The captured run tags, answered for the run asked about: the capture is of another run id. */
+async function serveRunTags(target: Pick<Page, 'route'>): Promise<void> {
+  await target.route('**/api/backtests/runs/*/tags', async (route) => {
+    const runId = new URL(route.request().url()).pathname.split('/').at(-2)
+    const { body } = sample('backtests/run-tags')
+    const data = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
+    await route.fulfill({
+      json: {
+        code: 200,
+        message: 'Success',
+        data: typeof data === 'object' && data !== null ? { ...data, runId } : data,
+      },
+    })
+  })
 }
 
 /**
@@ -248,5 +265,6 @@ export async function servePaper(target: Pick<Page, 'route'>): Promise<{ handOff
   await target.route('**/api/cognition/kpi/event', (route) =>
     route.fulfill({ json: { code: 200, message: 'Success', data: null } }),
   )
+  await serveRunTags(target)
   return calls
 }
