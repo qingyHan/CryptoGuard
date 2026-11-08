@@ -56,6 +56,58 @@ class ClickHouseSchemaInitializerTest {
     }
 
     @Test
+    void aStatementThatFailsStopsStartupNamingIt() {
+        // C-12：此前 DDL 失败只记 warn，API 照常启动，读这些表与视图时才出错
+        String sql = """
+                CREATE TABLE IF NOT EXISTS ods_trade_raw (exchange String) ENGINE = MergeTree() ORDER BY exchange;
+                CREATE TABLE IF NOT EXISTS broken (x Nope) ENGINE = MergeTree() ORDER BY x;
+                """;
+        org.mockito.Mockito.doNothing().when(jdbcTemplate).execute(org.mockito.ArgumentMatchers.startsWith(
+                "CREATE TABLE IF NOT EXISTS ods_trade_raw"));
+        org.mockito.Mockito.doThrow(new org.springframework.jdbc.BadSqlGrammarException("ddl", "x",
+                new java.sql.SQLException("Unknown data type Nope"))).when(jdbcTemplate).execute(
+                org.mockito.ArgumentMatchers.startsWith("CREATE TABLE IF NOT EXISTS broken"));
+
+        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
+                jdbcTemplate, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
+
+        IllegalStateException failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                initializer::ensureTables);
+        assertTrue(failure.getMessage().contains("CREATE TABLE IF NOT EXISTS broken"), failure.getMessage());
+    }
+
+    @Test
+    void aTableShapeThatCannotBeReadIsNotTakenForAMissingTable() {
+        // C-12：此前读不到 system.tables 时按「表不存在」处理，跳过规范化迁移后照常启动
+        String sql = """
+                CREATE TABLE IF NOT EXISTS dws_kline_1m (std_symbol String) ENGINE = MergeTree() ORDER BY std_symbol;
+                """;
+        org.mockito.Mockito.when(jdbcTemplate.queryForObject(org.mockito.ArgumentMatchers.contains("system.tables"),
+                org.mockito.ArgumentMatchers.eq(String.class), org.mockito.ArgumentMatchers.any(Object[].class)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("clickhouse down"));
+
+        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
+                jdbcTemplate, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
+
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessResourceFailureException.class,
+                initializer::ensureTables);
+    }
+
+    @Test
+    void readModelViewsAreReplacedInPlaceNeverDroppedOnStartup() {
+        // C-12：此前每次启动先 DROP VIEW ×4 再 CREATE，重启期间 KPI 视图短暂缺失
+        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
+                jdbcTemplate, new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH));
+        List<String> statements = initializer.loadBootstrapStatements();
+
+        assertTrue(statements.stream().noneMatch(sql -> sql.toUpperCase(java.util.Locale.ROOT).startsWith("DROP VIEW")));
+        for (String view : List.of("ads_decision_trace_event", "ads_paper_trading_fixed_horizon_outcome_1m",
+                "ads_decision_quality_fact", "ads_decision_quality_horizon_fact")) {
+            assertTrue(statements.stream().anyMatch(sql -> sql.startsWith("CREATE OR REPLACE VIEW " + view + " AS")), view);
+        }
+    }
+
+    @Test
     void sharedSchemaResourceShouldBeOnClasspath() {
         ClassPathResource resource = new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH);
         assertTrue(resource.exists());
