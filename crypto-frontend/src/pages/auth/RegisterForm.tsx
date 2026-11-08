@@ -8,7 +8,7 @@ import { Button, PasswordField, TextField } from '@/shared/ui'
 type FieldName = 'username' | 'email' | 'password' | 'confirm'
 type Values = Record<FieldName, string>
 
-/** The backend's RegisterRequest rules: username 3–20, password 5–20, email optional but well-formed. */
+/** The backend's RegisterRequest rules: username 3–20, password 8–20 with letters and digits, email optional but well-formed. */
 const RULES: Readonly<Record<FieldName, (values: Values) => string | undefined>> = {
   username: ({ username }) => {
     const trimmed = username.trim()
@@ -21,7 +21,8 @@ const RULES: Readonly<Record<FieldName, (values: Values) => string | undefined>>
   },
   password: ({ password }) => {
     if (password === '') return '请输入密码'
-    return password.length < 5 || password.length > 20 ? '密码需为 5–20 个字符' : undefined
+    if (password.length < 8 || password.length > 20) return '密码需为 8–20 个字符'
+    return /[A-Za-z]/.test(password) && /\d/.test(password) ? undefined : '密码需同时包含字母与数字'
   },
   confirm: ({ password, confirm }) => {
     if (confirm === '') return '请再次输入密码'
