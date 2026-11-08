@@ -1,5 +1,10 @@
 package com.crypto.api.security;
 
+import org.springframework.data.redis.core.script.RedisScript;
+import java.util.List;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
 import com.crypto.api.exception.BusinessException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,18 +48,34 @@ class LoginAttemptLimiterTest {
     }
 
     @Test
-    @DisplayName("上限以下放行；首次失败设置窗口过期，成功登录清零")
+    @DisplayName("上限以下放行；失败计数与窗口过期在一次脚本里写入，成功登录清零")
+    @SuppressWarnings("unchecked")
     void failuresAreCountedInAWindowAndASuccessClearsThem() {
         when(values.get(anyString())).thenReturn(String.valueOf(LoginAttemptLimiter.MAX_FAILURES - 1));
         limiter.requireAllowed("alice");
 
-        when(values.increment(anyString())).thenReturn(1L);
+        // 审查 R-03：此前先 INCR 再单独 EXPIRE，后一步失败时键没有过期，满 10 次的账号被永久锁定。
+        // 计数与过期改为同一次脚本调用，不再分两步写。
+        when(redis.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
         limiter.recordFailure("alice");
-        verify(redis).expire(startsWith("auth:login:fail:"), org.mockito.ArgumentMatchers.eq(LoginAttemptLimiter.WINDOW));
+        verify(redis).execute(any(RedisScript.class), argThat((List<String> keys) ->
+                keys.size() == 1 && keys.get(0).startsWith("auth:login:fail:")),
+                org.mockito.ArgumentMatchers.eq(String.valueOf(LoginAttemptLimiter.WINDOW.toMillis())));
+        verify(values, never()).increment(anyString());
+        verify(redis, never()).expire(anyString(), any(Duration.class));
 
         limiter.reset("ALICE");
         verify(redis).delete(startsWith("auth:login:fail:"));
         assertThat(LoginAttemptLimiter.WINDOW).isEqualTo(Duration.ofMinutes(15));
+    }
+
+    @Test
+    @DisplayName("失败计数写不进存储时如实报存储不可用")
+    @SuppressWarnings("unchecked")
+    void aFailureThatCannotBeRecordedIsReported() {
+        when(redis.execute(any(RedisScript.class), anyList(), any())).thenThrow(new RedisConnectionFailureException("down"));
+
+        assertThatThrownBy(() -> limiter.recordFailure("alice")).isInstanceOf(RevocationStoreUnavailableException.class);
     }
 
     @Test

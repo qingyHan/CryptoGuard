@@ -1,5 +1,8 @@
 package com.crypto.api.security;
 
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
+import java.util.List;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -24,6 +27,13 @@ public class LoginAttemptLimiter {
     static final Duration WINDOW = Duration.ofMinutes(15);
     private static final String KEY_PREFIX = "auth:login:fail:";
 
+    /** 加一，并只在第一次（窗口开始时）设过期：两步在 Redis 里一起完成，不会留下没有过期的计数。 */
+    private static final RedisScript<Long> COUNT_FAILURE = new DefaultRedisScript<>(
+            "local count = redis.call('INCR', KEYS[1]) "
+                    + "if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end "
+                    + "return count",
+            Long.class);
+
     private final StringRedisTemplate redis;
 
     public LoginAttemptLimiter(StringRedisTemplate redis) {
@@ -44,12 +54,8 @@ public class LoginAttemptLimiter {
     }
 
     public void recordFailure(String username) {
-        String key = keyOf(username);
         try {
-            Long count = redis.opsForValue().increment(key);
-            if (count != null && count == 1L) {
-                redis.expire(key, WINDOW);
-            }
+            redis.execute(COUNT_FAILURE, List.of(keyOf(username)), String.valueOf(WINDOW.toMillis()));
         } catch (RuntimeException e) {
             throw new RevocationStoreUnavailableException("login attempt could not be recorded", e);
         }
