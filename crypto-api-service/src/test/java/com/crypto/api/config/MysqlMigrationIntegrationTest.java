@@ -52,9 +52,12 @@ class MysqlMigrationIntegrationTest {
             first.migrate();
             Map<String, MigrationRow> firstHistory = readHistory(mysql);
 
-            assertEquals(10, firstHistory.size());
+            // 12 = 基线 + 其后的版本化迁移；第 7 批新增 C-09（20261108）与 C-13（20261108.1）各一条
+            assertEquals(12, firstHistory.size());
             assertTrue(firstHistory.get("20260917").success());
             assertTrue(firstHistory.get("20261104").success());
+            assertTrue(firstHistory.get("20261108").success());
+            assertTrue(firstHistory.get("20261108.1").success());
             MigrationRow baseline = firstHistory.get("20260810.99");
             assertNotNull(baseline);
             assertEquals("B20260810_99__baseline_schema.sql", baseline.script());
@@ -128,9 +131,11 @@ class MysqlMigrationIntegrationTest {
             flyway(cleanMysql, MIGRATIONS).migrate();
 
             Map<String, MigrationRow> history = readHistory(legacyMysql);
-            assertEquals(13, history.size());
+            assertEquals(15, history.size());
             assertTrue(history.get("20260917").success());
             assertTrue(history.get("20261104").success());
+            assertTrue(history.get("20261108").success());
+            assertTrue(history.get("20261108.1").success());
             assertTrue(history.get("20260807").success());
             assertTrue(history.get("20260808").success());
             assertTrue(history.get("20260809").success());
