@@ -225,9 +225,9 @@ describe('backtest page · running', () => {
     expect(calls.results).toEqual([RUN])
     expect(screen.getByText('Run ec383599')).toBeInTheDocument()
     expect(screen.getByText('亏损')).toBeInTheDocument()
-    // How the run's data was read comes with the job that made it.
-    expect(screen.getByText('数据版本')).toBeInTheDocument()
-    expect(screen.getByText('13b0fd8ddcd47975')).toBeInTheDocument()
+    // How the run's data was read comes with the job that made it. The run's tags carry a 数据版本 of their
+    // own, read separately, so the job's version is found by its value and checked against its label.
+    expect(screen.getByText('13b0fd8ddcd47975').parentElement).toHaveTextContent('数据版本13b0fd8ddcd47975')
     expect(screen.getByText('KLINE · BAR')).toBeInTheDocument()
     // The history is read again and points the new run out.
     await waitFor(() => {
