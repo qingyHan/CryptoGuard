@@ -85,7 +85,6 @@ public class StrategyMonitorService {
     private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
     
     // 冷却期持久化到 Redis，重启不丢失
-    private static final int COOLDOWN_MINUTES = 5;
     private static final long MISSING_PRICE_WARN_INTERVAL_MS = Duration.ofMinutes(1).toMillis();
     private volatile long lastMissingPriceWarnAtMs = 0L;
     
@@ -270,13 +269,11 @@ public class StrategyMonitorService {
             return null;
         }
         
-        // 计算涨幅
-        BigDecimal change = currentPrice.subtract(oldPrice)
-            .divide(oldPrice, 6, RoundingMode.HALF_UP)
-            .multiply(new BigDecimal("100"));
+        // 计算涨幅；判定与策略预览共用（FR-42）
+        BigDecimal change = StrategyTriggers.changePercent(currentPrice, oldPrice);
         
         // 检查是否超过阈值（正向涨幅）
-        if (change.doubleValue() >= threshold) {
+        if (StrategyTriggers.priceSpikes(change, threshold)) {
             setCooldown(cooldownKey);
             
             return AlertRecord.builder()
@@ -321,13 +318,11 @@ public class StrategyMonitorService {
             return null;
         }
         
-        // 计算跌幅
-        BigDecimal change = currentPrice.subtract(oldPrice)
-            .divide(oldPrice, 6, RoundingMode.HALF_UP)
-            .multiply(new BigDecimal("100"));
+        // 计算跌幅；判定与策略预览共用（FR-42）
+        BigDecimal change = StrategyTriggers.changePercent(currentPrice, oldPrice);
         
         // 检查是否超过阈值（负向跌幅）
-        if (change.doubleValue() <= -threshold) {
+        if (StrategyTriggers.priceDrops(change, threshold)) {
             setCooldown(cooldownKey);
             
             return AlertRecord.builder()
@@ -362,7 +357,7 @@ public class StrategyMonitorService {
                                            BigDecimal currentPrice, StrategyParameterRules.Values params) {
         double multiplier = params.decimal("multiplier");
         int baseWindowHours = params.whole("baseWindow");
-        int limit = Math.min(1000, Math.max(3, baseWindowHours * 60 + 1));
+        int limit = StrategyTriggers.volumeBaselineBars(baseWindowHours) + 1;
 
         List<MarketDataDTO.KlineData> klines = fetchRecentMinuteKlines(symbol, limit);
         if (klines.size() < 3) {
@@ -379,13 +374,8 @@ public class StrategyMonitorService {
                 .map(kline -> parsePositiveDecimal(kline.getVolume()))
                 .filter(Objects::nonNull)
                 .toList();
-        BigDecimal averageVolume = average(baselineVolumes);
-        if (averageVolume == null || averageVolume.compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
-        }
-
-        BigDecimal ratio = latestVolume.divide(averageVolume, 6, RoundingMode.HALF_UP);
-        if (ratio.doubleValue() < multiplier) {
+        BigDecimal ratio = StrategyTriggers.volumeRatio(latestVolume, baselineVolumes);
+        if (!StrategyTriggers.volumeAnomalous(ratio, multiplier)) {
             return null;
         }
 
@@ -430,7 +420,7 @@ public class StrategyMonitorService {
         }
 
         BigDecimal quoteAmount = resolveQuoteVolume(klines.get(0), currentPrice);
-        if (quoteAmount == null || quoteAmount.compareTo(minAmount) < 0) {
+        if (!StrategyTriggers.whaleTrade(quoteAmount, minAmount)) {
             return null;
         }
 
@@ -638,17 +628,6 @@ public class StrategyMonitorService {
         return volume.multiply(currentPrice);
     }
 
-    private BigDecimal average(List<BigDecimal> values) {
-        if (values == null || values.isEmpty()) {
-            return null;
-        }
-        BigDecimal sum = BigDecimal.ZERO;
-        for (BigDecimal value : values) {
-            sum = sum.add(value);
-        }
-        return sum.divide(BigDecimal.valueOf(values.size()), 8, RoundingMode.HALF_UP);
-    }
-
     private BigDecimal parsePositiveDecimal(String value) {
         if (value == null || value.isBlank()) {
             return null;
@@ -773,7 +752,7 @@ public class StrategyMonitorService {
         try {
             stringRedisTemplate.opsForValue().set(
                     RedisKeys.buildStrategyCooldownKey(key), "1",
-                    COOLDOWN_MINUTES, java.util.concurrent.TimeUnit.MINUTES);
+                    StrategyTriggers.COOLDOWN.toMinutes(), java.util.concurrent.TimeUnit.MINUTES);
         } catch (Exception e) {
             log.warn("Redis cooldown set failed for {}: {}", key, e.getMessage());
         }

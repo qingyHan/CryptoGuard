@@ -177,7 +177,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             "/api/backtests/jobs",
             "/api/replay/**", "/api/cognition/chat/stream",
             // N-11：调用大模型或跑重查询的认知端点
-            "/api/cognition/cep/**", "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions");
+            "/api/cognition/cep/**", "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions",
+            // FR-42：策略预览按区间回放 K 线
+            "/api/strategies/preview");
 
     private Tier classifyTier(String uri) {
         for (String p : AUTH_PATTERNS) {

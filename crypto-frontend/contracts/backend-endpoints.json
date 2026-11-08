@@ -1,6 +1,6 @@
 {
   "description": "Every /api endpoint of crypto-api-service, read from its controller annotations by EndpointInventoryTest (paths relative to /api, path parameters as {}). Regenerate with UPDATE_ENDPOINT_INVENTORY=true when endpoints change.",
-  "count": 203,
+  "count": 204,
   "endpoints": [
     { "method": "DELETE", "path": "/alerts/batch" },
     { "method": "DELETE", "path": "/alerts/expired" },
@@ -189,6 +189,7 @@
     { "method": "POST", "path": "/paper-trading/accounts/{}/stop" },
     { "method": "POST", "path": "/risk/configs" },
     { "method": "POST", "path": "/strategies" },
+    { "method": "POST", "path": "/strategies/preview" },
     { "method": "POST", "path": "/strategies/validate" },
     { "method": "POST", "path": "/symbol-config" },
     { "method": "POST", "path": "/symbol-config/batch-import" },

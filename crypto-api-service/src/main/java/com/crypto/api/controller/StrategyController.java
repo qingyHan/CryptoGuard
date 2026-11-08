@@ -28,9 +28,44 @@ import java.util.Map;
 public class StrategyController {
 
     private final StrategyService strategyService;
+    private final com.crypto.api.service.StrategyPreviewService strategyPreviewService;
 
-    public StrategyController(StrategyService strategyService) {
+    public StrategyController(StrategyService strategyService,
+            com.crypto.api.service.StrategyPreviewService strategyPreviewService) {
         this.strategyService = strategyService;
+        this.strategyPreviewService = strategyPreviewService;
+    }
+
+    /** 预览请求：类型、一个交易对、参数与回放窗口（小时，默认 24，最多 24）。 */
+    @lombok.Data
+    public static class PreviewRequest {
+        private String strategyType;
+        private String symbol;
+        private Map<String, Object> parameters;
+        private Integer hours;
+    }
+
+    /**
+     * 策略预览（FR-42）：在最近的 1m K 线上按引擎同样的判定与冷却回放，返回会触发几次与何时触发；只读。
+     * 时间以 UTC Instant 返回。参数或窗口不合格为 400。
+     */
+    @PostMapping("/preview")
+    public ApiResponse<Map<String, Object>> previewStrategy(@RequestBody PreviewRequest request) {
+        com.crypto.api.service.StrategyPreviewService.Preview preview = strategyPreviewService.preview(
+                request.getStrategyType(), request.getSymbol(), request.getParameters(),
+                request.getHours() == null ? com.crypto.api.service.StrategyPreviewService.MAX_HOURS : request.getHours());
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("symbol", preview.symbol());
+        data.put("strategyType", preview.strategyType());
+        data.put("hours", preview.hours());
+        data.put("from", com.crypto.common.utils.DateTimeUtil.utcDateTimeToInstant(preview.from()));
+        data.put("to", com.crypto.common.utils.DateTimeUtil.utcDateTimeToInstant(preview.to()));
+        data.put("bars", preview.bars());
+        data.put("hits", preview.hits());
+        data.put("hitTimes", preview.hitTimes().stream().map(com.crypto.common.utils.DateTimeUtil::utcDateTimeToInstant).toList());
+        data.put("complete", preview.complete());
+        data.put("basis", preview.basis());
+        return ApiResponse.success(data);
     }
 
     /**

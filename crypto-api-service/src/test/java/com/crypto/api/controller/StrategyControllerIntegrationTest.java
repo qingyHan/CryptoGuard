@@ -47,6 +47,9 @@ class StrategyControllerIntegrationTest {
     private StrategyService strategyService;
 
     @MockitoBean
+    private com.crypto.api.service.StrategyPreviewService strategyPreviewService;
+
+    @MockitoBean
     private JwtAuthenticationFilter jwtAuthenticationFilter;
 
     @MockitoBean
@@ -176,6 +179,46 @@ class StrategyControllerIntegrationTest {
         mockMvc.perform(get("/api/strategies"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(101));
+    }
+
+    @Test
+    @WithMockUser
+    void previewAnswersHowOftenTheStrategyWouldHaveFired() throws Exception {
+        // FR-42
+        LocalDateTime to = LocalDateTime.of(2026, 11, 5, 12, 0);
+        when(strategyPreviewService.preview(eq("PRICE_SPIKE"), eq("BTC-USDT"), any(), eq(24))).thenReturn(
+                new com.crypto.api.service.StrategyPreviewService.Preview("BTC-USDT", "PRICE_SPIKE", 24,
+                        to.minusHours(24), to, 1440, 3, java.util.List.of(to.minusMinutes(90)), true,
+                        "1m 收盘价回放，冷却 5 分钟"));
+
+        mockMvc.perform(post("/api/strategies/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"strategyType":"PRICE_SPIKE","symbol":"BTC-USDT",
+                                 "parameters":{"threshold":5,"timeWindow":60}}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hits").value(3))
+                .andExpect(jsonPath("$.data.bars").value(1440))
+                .andExpect(jsonPath("$.data.complete").value(true))
+                .andExpect(jsonPath("$.data.hitTimes[0]").value("2026-11-05T10:30:00Z"))
+                .andExpect(jsonPath("$.data.from").value("2026-11-04T12:00:00Z"));
+    }
+
+    @Test
+    @WithMockUser
+    void previewRefusesAnInvalidStrategyWith400() throws Exception {
+        when(strategyPreviewService.preview(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenThrow(new DataValidationException("Invalid strategy preview: parameters.threshold threshold 须在 0.1 到 50 之间"));
+
+        mockMvc.perform(post("/api/strategies/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"strategyType":"PRICE_SPIKE","symbol":"BTC-USDT","hours":6,
+                                 "parameters":{"threshold":500,"timeWindow":60}}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("parameters.threshold")));
     }
 
     @Test

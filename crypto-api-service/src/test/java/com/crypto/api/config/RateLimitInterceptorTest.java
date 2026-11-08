@@ -140,7 +140,7 @@ class RateLimitInterceptorTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
             "/api/cognition/cep/compile", "/api/cognition/cep/dryrun",
-            "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions"})
+            "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions", "/api/strategies/preview"})
     void shouldClassifyLlmCostEndpointsAsHeavy(String path) throws Exception {
         // N-11：这些端点会调用大模型或跑重查询，此前只受普通限流
         MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
