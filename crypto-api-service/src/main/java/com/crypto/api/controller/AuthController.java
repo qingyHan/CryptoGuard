@@ -35,13 +35,16 @@ public class AuthController {
     private static final String DEFAULT_REFRESH_COOKIE_NAME = "crypto_refresh_token";
 
     private final AuthService authService;
+    private final com.crypto.api.security.LoginAttemptLimiter loginAttemptLimiter;
     private final String refreshCookieName;
     private final boolean refreshCookieSecure;
 
     public AuthController(AuthService authService,
+            com.crypto.api.security.LoginAttemptLimiter loginAttemptLimiter,
             @Value("${crypto.auth.refresh-cookie-name:crypto_refresh_token}") String refreshCookieName,
             @Value("${crypto.auth.refresh-cookie-secure:false}") boolean refreshCookieSecure) {
         this.authService = authService;
+        this.loginAttemptLimiter = loginAttemptLimiter;
         this.refreshCookieName = refreshCookieName == null || refreshCookieName.isBlank()
                 ? DEFAULT_REFRESH_COOKIE_NAME : refreshCookieName;
         this.refreshCookieSecure = refreshCookieSecure;
@@ -50,7 +53,16 @@ public class AuthController {
     @PostMapping("/login")
     public ApiResponse<AuthTokenResponse> login(@Valid @RequestBody LoginRequest request,
             HttpServletResponse httpResponse) {
-        AuthTokenResponse tokenResponse = authService.login(request);
+        // C-14：账号维度限流，补在按 IP 的限流之上
+        loginAttemptLimiter.requireAllowed(request.getUsername());
+        AuthTokenResponse tokenResponse;
+        try {
+            tokenResponse = authService.login(request);
+        } catch (org.springframework.security.core.AuthenticationException rejected) {
+            loginAttemptLimiter.recordFailure(request.getUsername());
+            throw rejected;
+        }
+        loginAttemptLimiter.reset(request.getUsername());
         writeRefreshCookie(tokenResponse, httpResponse);
         return ApiResponse.success("登录成功", tokenResponse);
     }

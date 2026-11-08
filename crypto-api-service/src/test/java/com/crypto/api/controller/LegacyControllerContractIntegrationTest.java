@@ -59,6 +59,9 @@ class LegacyControllerContractIntegrationTest {
     private AuthService authService;
 
     @MockitoBean
+    private com.crypto.api.security.LoginAttemptLimiter loginAttemptLimiter;
+
+    @MockitoBean
     private AlertService alertService;
 
     @MockitoBean
@@ -227,6 +230,40 @@ class LegacyControllerContractIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(10001))
                 .andExpect(jsonPath("$.message").value("startTime 格式错误，期望 UTC ISO-8601 或 yyyy-MM-dd HH:mm:ss"));
+    }
+
+    @Test
+    void loginCountsAFailureAgainstTheAccountAndClearsItOnSuccess() throws Exception {
+        // C-14
+        when(authService.login(any())).thenThrow(new BadCredentialsException("Invalid username or password"));
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"alice\",\"password\":\"wrong-pass-1\"}"))
+                .andExpect(status().isUnauthorized());
+        org.mockito.Mockito.verify(loginAttemptLimiter).requireAllowed("alice");
+        org.mockito.Mockito.verify(loginAttemptLimiter).recordFailure("alice");
+        org.mockito.Mockito.verify(loginAttemptLimiter, org.mockito.Mockito.never()).reset(any());
+    }
+
+    @Test
+    void aLockedAccountIsRefusedBeforeItsPasswordIsChecked() throws Exception {
+        org.mockito.Mockito.doThrow(new com.crypto.api.exception.BusinessException(
+                        com.crypto.api.exception.BizCode.LOGIN_TOO_MANY_ATTEMPTS, "该账号登录失败次数过多，请 15 分钟后再试"))
+                .when(loginAttemptLimiter).requireAllowed("alice");
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"alice\",\"password\":\"Secret123\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.message").value("该账号登录失败次数过多，请 15 分钟后再试"));
+        org.mockito.Mockito.verify(authService, org.mockito.Mockito.never()).login(any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"short1", "onlyletters", "12345678"})
+    void registrationRefusesAWeakPassword(String password) throws Exception {
+        // C-14：此前 5 位即可、没有复杂度要求
+        mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"bob123\",\"password\":\"" + password + "\"}"))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verify(authService, org.mockito.Mockito.never()).register(any());
     }
 
     @Test
