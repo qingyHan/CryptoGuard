@@ -20,6 +20,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -87,6 +89,53 @@ class AnalysisAdvancedControllerTest {
 
         assertEquals(40002, exception.getBizCode());
         assertEquals("run not found: missing-run", exception.getMessage());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void qualityReportKeepsOperatorDetailsForOpsOnly() {
+        // 审查 R-01：quality-report 与隔离台汇总给出同样 6 段运维记录，此前对所有登录用户原样返回操作人、备注与工单
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        when(dqIncidentMonitorService.getCurrentAcknowledgement()).thenReturn(new DqIncidentMonitorService.DqIncidentAcknowledgement(
+                true, "ops-ben", "acked", "INC-42", "ALERT", "degraded", 1L, 2L));
+        when(dqIncidentMonitorService.getRecentManualOverrideAudits(10)).thenReturn(List.of(Map.of(
+                "changeType", "ACTIVATED", "operator", "ops-amy", "next", Map.of("note", "n", "ticketId", "INC-1"))));
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                mock(AnalysisService.class), mock(BacktestRunStore.class), mock(BacktestRunPersistenceService.class),
+                mock(ClickHouseRepository.class), dqIncidentMonitorService,
+                mock(ModelOutcomeRecommendationService.class), mock(ModelGateMonitorService.class));
+
+        try {
+            signIn("ROLE_USER");
+            Map<String, Object> asUser = controller.qualityReport(120).getData();
+            assertNotNull(asUser);
+            Map<String, Object> ack = (Map<String, Object>) asUser.get("acknowledgement");
+            assertEquals("ALERT", ack.get("incidentStatus"));
+            assertFalse(ack.containsKey("operator"));
+            assertFalse(ack.containsKey("note"));
+            assertFalse(ack.containsKey("ticketId"));
+            Map<String, Object> audit = ((List<Map<String, Object>>) asUser.get("manualOverrideHistory")).get(0);
+            assertFalse(audit.containsKey("operator"));
+            assertFalse(((Map<String, Object>) audit.get("next")).containsKey("ticketId"));
+
+            signIn("ROLE_OPS");
+            Map<String, Object> asOps = controller.qualityReport(120).getData();
+            assertNotNull(asOps);
+            assertInstanceOf(DqIncidentMonitorService.DqIncidentAcknowledgement.class, asOps.get("acknowledgement"));
+            assertEquals("ops-ben", ((DqIncidentMonitorService.DqIncidentAcknowledgement) asOps.get("acknowledgement")).operator());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    private static void signIn(String role) {
+        com.crypto.api.security.AuthContext context = com.crypto.api.security.AuthContext.builder()
+                .userId(2001L).tenantId(1L).username("tester").roles(List.of(role)).build();
+        org.springframework.security.authentication.UsernamePasswordAuthenticationToken authentication =
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("tester", "N/A",
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(role)));
+        authentication.setDetails(context);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 
     @Test

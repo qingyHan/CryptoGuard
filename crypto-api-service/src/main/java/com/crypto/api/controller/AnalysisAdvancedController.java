@@ -309,6 +309,7 @@ public class AnalysisAdvancedController {
         data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
         data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
         data.put("lifecycleHistory", dqIncidentMonitorService.getRecentIncidentLifecycleAudits(10));
+        withoutOperatorDetailsUnlessOperator(data);
         data.put("timestamp", System.currentTimeMillis());
         return ApiResponse.success(data);
     }
@@ -672,15 +673,23 @@ public class AnalysisAdvancedController {
         data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
         data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
         data.put("lifecycleHistory", dqIncidentMonitorService.getRecentIncidentLifecycleAudits(10));
-        if (!com.crypto.api.security.CurrentUserContext.isAdmin() && !com.crypto.api.security.CurrentUserContext.isOps()) {
-            // 运维信息只给 ADMIN / OPS（FR-28、N-11）
-            for (String section : List.of("remediationHistory", "manualOverride", "manualOverrideHistory",
-                    "acknowledgement", "acknowledgementHistory", "lifecycleHistory")) {
-                data.put(section, com.crypto.api.service.DqOperatorDetails.withoutOperatorDetails(data.get(section)));
-            }
-        }
+        withoutOperatorDetailsUnlessOperator(data);
         data.put("items", items);
         return ApiResponse.success(data);
+    }
+
+    /**
+     * 运维信息（操作人、备注、工单）只给 ADMIN / OPS（FR-28、N-11）。隔离台汇总与质量报告给出同样 6 段运维记录，
+     * 两处都经这里剥离，不再各写一份。
+     */
+    private static void withoutOperatorDetailsUnlessOperator(Map<String, Object> data) {
+        if (com.crypto.api.security.CurrentUserContext.isAdmin() || com.crypto.api.security.CurrentUserContext.isOps()) {
+            return;
+        }
+        for (String section : List.of("remediationHistory", "manualOverride", "manualOverrideHistory",
+                "acknowledgement", "acknowledgementHistory", "lifecycleHistory")) {
+            data.put(section, com.crypto.api.service.DqOperatorDetails.withoutOperatorDetails(data.get(section)));
+        }
     }
 
     private double toDouble(Object value) {
