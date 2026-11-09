@@ -1330,3 +1330,13 @@ def test_sidecar_audit_write_failures_are_counted_and_alerted():
     assert '"cognition_llm_call_log_write_failures"' in metrics
     rule = _pipeline_alert("LlmCallAuditWriteFailing")
     assert "cognition_llm_call_log_write_failures_total" in rule["expr"]
+
+
+def test_concentrated_login_failures_alert_reads_the_counter_the_api_registers():
+    # 审查 R-04：锁定按「账号 + 来源」后，同一账号来自多个来源的失败只告警不锁定，告警必须读到这个计数
+    limiter = (ROOT / "crypto-api-service/src/main/java/com/crypto/api/security/LoginAttemptLimiter.java").read_text(
+        encoding="utf-8"
+    )
+    assert 'Counter.builder("auth.login.account.failure.alerts")' in limiter
+    rule = _pipeline_alert("LoginFailuresConcentratedOnOneAccount")
+    assert "auth_login_account_failure_alerts_total" in rule["expr"]

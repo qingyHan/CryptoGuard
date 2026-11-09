@@ -11,4 +11,9 @@ public class RevocationStoreUnavailableException extends RuntimeException {
     public RevocationStoreUnavailableException(String message, Throwable cause) {
         super(message, cause);
     }
+
+    /** 退避期内的拒绝：本次没有访问存储，没有原始异常（审查 R-02）。 */
+    public RevocationStoreUnavailableException(String message) {
+        super(message);
+    }
 }

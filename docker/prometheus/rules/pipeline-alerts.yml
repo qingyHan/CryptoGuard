@@ -77,6 +77,16 @@ groups:
           summary: "LLM call audit rows are failing to reach ClickHouse"
           description: "侧车写 cog_llm_call_log 失败（日志里有 warning，含 correlation_id）：检查 ClickHouse 连接与表结构。"
 
+      # 同一账号 15 分钟内累计登录失败达到告警线（多个来源对同一账号的尝试）。按来源的锁定挡住单一来源；
+      # 这一条不锁账号，只告警，避免有人用它锁死别人。
+      - alert: LoginFailuresConcentratedOnOneAccount
+        expr: sum(increase(auth_login_account_failure_alerts_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many failed logins on one account from multiple sources"
+          description: "同一账号在 15 分钟内累计登录失败达到告警线（API 日志 WARN 带账号键前缀）：确认是否被撞库，必要时重置该账号密码或封禁来源。"
+
       - alert: ApiHttpLatencyP99High
         expr: histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{job="crypto-api"}[5m]))) > 3
         for: 10m

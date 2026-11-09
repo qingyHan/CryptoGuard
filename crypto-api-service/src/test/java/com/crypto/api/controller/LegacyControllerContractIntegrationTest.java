@@ -239,16 +239,17 @@ class LegacyControllerContractIntegrationTest {
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"alice\",\"password\":\"wrong-pass-1\"}"))
                 .andExpect(status().isUnauthorized());
-        org.mockito.Mockito.verify(loginAttemptLimiter).requireAllowed("alice");
-        org.mockito.Mockito.verify(loginAttemptLimiter).recordFailure("alice");
-        org.mockito.Mockito.verify(loginAttemptLimiter, org.mockito.Mockito.never()).reset(any());
+        // 审查 R-04：按账号与客户端地址计数（MockMvc 的客户端地址为 127.0.0.1）
+        org.mockito.Mockito.verify(loginAttemptLimiter).requireAllowed("alice", "127.0.0.1");
+        org.mockito.Mockito.verify(loginAttemptLimiter).recordFailure("alice", "127.0.0.1");
+        org.mockito.Mockito.verify(loginAttemptLimiter, org.mockito.Mockito.never()).reset(any(), any());
     }
 
     @Test
     void aLockedAccountIsRefusedBeforeItsPasswordIsChecked() throws Exception {
         org.mockito.Mockito.doThrow(new com.crypto.api.exception.BusinessException(
                         com.crypto.api.exception.BizCode.LOGIN_TOO_MANY_ATTEMPTS, "该账号登录失败次数过多，请 15 分钟后再试"))
-                .when(loginAttemptLimiter).requireAllowed("alice");
+                .when(loginAttemptLimiter).requireAllowed("alice", "127.0.0.1");
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"alice\",\"password\":\"Secret123\"}"))
                 .andExpect(status().isTooManyRequests())

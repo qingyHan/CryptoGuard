@@ -44,12 +44,43 @@ class JwtRevocationServiceTest {
     private MeterRegistry meterRegistry;
     private org.springframework.context.ApplicationEventPublisher events;
     private JwtRevocationService service;
+    private final java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+    private RevocationStoreBackoff backoff;
 
     @BeforeEach
     void setUp() {
         meterRegistry = new SimpleMeterRegistry();
         events = org.mockito.Mockito.mock(org.springframework.context.ApplicationEventPublisher.class);
-        service = new JwtRevocationService(redisTemplate, meterRegistry, events);
+        backoff = new RevocationStoreBackoff(now::get);
+        service = new JwtRevocationService(redisTemplate, meterRegistry, events, backoff);
+    }
+
+    @Test
+    @DisplayName("审查 R-02：一次检查失败后，退避期内的检查不再访问存储，直接 fail-closed 并计入检查失败")
+    void aFailedCheckBacksOffInsteadOfWaitingOutEveryTimeout() {
+        when(redisTemplate.hasKey(anyString())).thenThrow(new RuntimeException("redis down"));
+        assertThrows(RevocationStoreUnavailableException.class, () -> service.isRevoked("jti-a"));
+
+        now.addAndGet(RevocationStoreBackoff.BACKOFF_MS - 1);
+        assertThrows(RevocationStoreUnavailableException.class, () -> service.isRevoked("jti-b"));
+        assertThrows(RevocationStoreUnavailableException.class, () -> service.isRevokedForUser(42L, new java.util.Date()));
+        assertThrows(RevocationStoreUnavailableException.class, service::requireAvailable);
+
+        // 只在第一次访问了存储；其余三次都是退避期内的直接拒绝，同样可观测
+        org.mockito.Mockito.verify(redisTemplate, org.mockito.Mockito.times(1)).hasKey(anyString());
+        org.mockito.Mockito.verify(redisTemplate, org.mockito.Mockito.never()).opsForValue();
+        assertEquals(4.0, counter("jwt.revocation.check.failures"));
+    }
+
+    @Test
+    @DisplayName("审查 R-02：退避期过后重新探测，存储恢复即照常检查")
+    void theStoreIsAskedAgainOnceTheBackoffEnds() {
+        when(redisTemplate.hasKey(anyString())).thenThrow(new RuntimeException("redis down")).thenReturn(false);
+        assertThrows(RevocationStoreUnavailableException.class, () -> service.isRevoked("jti-a"));
+
+        now.addAndGet(RevocationStoreBackoff.BACKOFF_MS);
+        assertFalse(service.isRevoked("jti-a"));
+        org.mockito.Mockito.verify(redisTemplate, org.mockito.Mockito.times(2)).hasKey(anyString());
     }
 
     private double counter(String name) {

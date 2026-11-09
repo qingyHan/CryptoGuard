@@ -24,17 +24,24 @@ class LoginAttemptLimiterRedisIntegrationTest {
             factory.afterPropertiesSet();
             try {
                 StringRedisTemplate redis = new StringRedisTemplate(factory);
-                LoginAttemptLimiter limiter = new LoginAttemptLimiter(redis);
+                LoginAttemptLimiter limiter = new LoginAttemptLimiter(redis, new RevocationStoreBackoff(),
+                        new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
 
-                limiter.recordFailure("alice");
+                limiter.recordFailure("alice", "198.51.100.1");
                 String key = redis.keys("auth:login:fail:*").iterator().next();
+                String account = redis.keys("auth:login:account:*").iterator().next();
+                assertThat(redis.opsForValue().get(account)).isEqualTo("1");
+                assertThat(redis.getExpire(account)).isPositive();
                 Long firstTtl = redis.getExpire(key);
                 assertThat(redis.opsForValue().get(key)).isEqualTo("1");
                 assertThat(firstTtl).isBetween(LoginAttemptLimiter.WINDOW.toSeconds() - 5, LoginAttemptLimiter.WINDOW.toSeconds());
 
                 redis.expire(key, java.time.Duration.ofSeconds(100));
-                limiter.recordFailure("ALICE");
+                limiter.recordFailure("ALICE", "198.51.100.1");
                 assertThat(redis.opsForValue().get(key)).isEqualTo("2");
+                limiter.recordFailure("alice", "203.0.113.7");
+                assertThat(redis.keys("auth:login:fail:*")).hasSize(2);
+                assertThat(redis.opsForValue().get(account)).isEqualTo("3");
                 assertThat(redis.getExpire(key)).isLessThanOrEqualTo(100L).isPositive();
             } finally {
                 factory.destroy();

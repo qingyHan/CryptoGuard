@@ -45,6 +45,7 @@ public class JwtRevocationService {
 
     private final StringRedisTemplate redisTemplate;
     private final org.springframework.context.ApplicationEventPublisher events;
+    private final RevocationStoreBackoff backoff;
     private final Counter writeFailureCounter;
     private final Counter checkFailureCounter;
 
@@ -53,9 +54,10 @@ public class JwtRevocationService {
     private boolean failOpenOnRedisError;
 
     public JwtRevocationService(StringRedisTemplate redisTemplate, MeterRegistry meterRegistry,
-            org.springframework.context.ApplicationEventPublisher events) {
+            org.springframework.context.ApplicationEventPublisher events, RevocationStoreBackoff backoff) {
         this.redisTemplate = redisTemplate;
         this.events = events;
+        this.backoff = backoff;
         this.writeFailureCounter = Counter.builder("jwt.revocation.write.failures")
                 .description("撤销写入 Redis 失败次数；撤销未生效，token 仍可用")
                 .register(meterRegistry);
@@ -85,6 +87,7 @@ public class JwtRevocationService {
             redisTemplate.opsForValue().set(KEY_PREFIX + jti, "1", Duration.ofSeconds(ttlSeconds));
         } catch (Exception e) {
             // 撤销没写进去 = 用户以为登出了但 token 仍然有效：必须可观测，并让调用方如实告知（不再静默成功）。
+            backoff.storeFailed();
             writeFailureCounter.increment();
             log.warn("Failed to revoke jti (token remains valid), errorType={}", e.getClass().getSimpleName());
             throw new RevocationStoreUnavailableException("token revocation could not be recorded", e);
@@ -102,6 +105,7 @@ public class JwtRevocationService {
         try {
             redisTemplate.opsForValue().set(USER_KEY_PREFIX + userId, String.valueOf(cutoffSecond), ttl);
         } catch (Exception e) {
+            backoff.storeFailed();
             writeFailureCounter.increment();
             log.warn("Failed to record user-wide revocation (tokens remain valid), errorType={}",
                     e.getClass().getSimpleName());
@@ -117,6 +121,9 @@ public class JwtRevocationService {
     public boolean isRevokedForUser(Long userId, java.util.Date issuedAt) {
         if (userId == null) {
             return false;
+        }
+        if (backoff.inBackoff()) {
+            return refusedDuringBackoff();
         }
         String cutoff;
         try {
@@ -138,6 +145,9 @@ public class JwtRevocationService {
         if (jti == null || jti.isBlank()) {
             return false;
         }
+        if (backoff.inBackoff()) {
+            return refusedDuringBackoff();
+        }
         try {
             Boolean has = redisTemplate.hasKey(KEY_PREFIX + jti);
             return Boolean.TRUE.equals(has);
@@ -151,6 +161,10 @@ public class JwtRevocationService {
      * 签了只会让客户端以为登录成功。fail-open 配置下不拦截。
      */
     public void requireAvailable() {
+        if (backoff.inBackoff()) {
+            refusedDuringBackoff();
+            return;
+        }
         try {
             redisTemplate.hasKey(KEY_PREFIX + "availability-probe");
         } catch (Exception e) {
@@ -158,7 +172,20 @@ public class JwtRevocationService {
         }
     }
 
+    /**
+     * 退避期内（审查 R-02）：不访问存储，结论与刚失败的那次相同。同样计入检查失败；不逐次写 ERROR，
+     * 进入退避的那次失败已经记过。
+     */
+    private boolean refusedDuringBackoff() {
+        checkFailureCounter.increment();
+        if (failOpenOnRedisError) {
+            return false;
+        }
+        throw new RevocationStoreUnavailableException("token revocation store unavailable (backing off)");
+    }
+
     private boolean unavailable(Exception e) {
+        backoff.storeFailed();
         checkFailureCounter.increment();
         log.error("Revocation store unavailable, failing {} (revoked tokens may pass only when explicitly configured), errorType={}",
                 failOpenOnRedisError ? "open" : "closed", e.getClass().getSimpleName());

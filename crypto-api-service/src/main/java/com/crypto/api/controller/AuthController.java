@@ -36,15 +36,18 @@ public class AuthController {
 
     private final AuthService authService;
     private final com.crypto.api.security.LoginAttemptLimiter loginAttemptLimiter;
+    private final com.crypto.api.config.ClientIpResolver clientIpResolver;
     private final String refreshCookieName;
     private final boolean refreshCookieSecure;
 
     public AuthController(AuthService authService,
             com.crypto.api.security.LoginAttemptLimiter loginAttemptLimiter,
+            com.crypto.api.config.ClientIpResolver clientIpResolver,
             @Value("${crypto.auth.refresh-cookie-name:crypto_refresh_token}") String refreshCookieName,
             @Value("${crypto.auth.refresh-cookie-secure:false}") boolean refreshCookieSecure) {
         this.authService = authService;
         this.loginAttemptLimiter = loginAttemptLimiter;
+        this.clientIpResolver = clientIpResolver;
         this.refreshCookieName = refreshCookieName == null || refreshCookieName.isBlank()
                 ? DEFAULT_REFRESH_COOKIE_NAME : refreshCookieName;
         this.refreshCookieSecure = refreshCookieSecure;
@@ -52,17 +55,18 @@ public class AuthController {
 
     @PostMapping("/login")
     public ApiResponse<AuthTokenResponse> login(@Valid @RequestBody LoginRequest request,
-            HttpServletResponse httpResponse) {
-        // C-14：账号维度限流，补在按 IP 的限流之上
-        loginAttemptLimiter.requireAllowed(request.getUsername());
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        // C-14 / 审查 R-04：按账号与来源地址限流，补在按 IP 的请求限流之上
+        String clientIp = clientIpResolver.resolve(httpRequest);
+        loginAttemptLimiter.requireAllowed(request.getUsername(), clientIp);
         AuthTokenResponse tokenResponse;
         try {
             tokenResponse = authService.login(request);
         } catch (org.springframework.security.core.AuthenticationException rejected) {
-            loginAttemptLimiter.recordFailure(request.getUsername());
+            loginAttemptLimiter.recordFailure(request.getUsername(), clientIp);
             throw rejected;
         }
-        loginAttemptLimiter.reset(request.getUsername());
+        loginAttemptLimiter.reset(request.getUsername(), clientIp);
         writeRefreshCookie(tokenResponse, httpResponse);
         return ApiResponse.success("登录成功", tokenResponse);
     }
