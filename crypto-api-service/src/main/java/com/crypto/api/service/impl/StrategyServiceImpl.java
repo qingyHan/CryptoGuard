@@ -222,6 +222,16 @@ public class StrategyServiceImpl implements StrategyService {
             // FR-39：引擎不执行的旧类型，启用后永不触发
             throw BusinessException.conflict("策略类型 " + existing.getStrategyType() + " 引擎不执行，不能启用");
         }
+        if (Boolean.TRUE.equals(enabled)) {
+            // 审查 R-06：参数不合规的旧策略引擎会跳过（FR-10），启用后永不触发；拒绝并点名问题
+            List<StrategyParameterRules.Problem> problems =
+                    StrategyParameterRules.check(existing.getStrategyType(), existing.getParameters());
+            if (!problems.isEmpty()) {
+                throw BusinessException.conflict("参数不合规，不能启用：" + problems.stream()
+                        .map(StrategyParameterRules.Problem::message)
+                        .collect(java.util.stream.Collectors.joining("；")));
+            }
+        }
         StrategyConfig config = new StrategyConfig();
         config.setId(id);
         config.setEnabled(enabled);

@@ -84,6 +84,30 @@ class StrategyServiceImplTest {
     }
 
     @Test
+    void enablingAStrategyWhoseParametersBreakTheRulesIsAConflictNamingTheProblems() {
+        // 审查 R-06（用户决定）：FR-10 之后引擎跳过参数不合规的旧策略，启用接口却照常返回成功，用户看不出它没在运行
+        StrategyConfig legacy = new StrategyConfig();
+        legacy.setId(11L);
+        legacy.setStrategyType("PRICE_SPIKE");
+        legacy.setParameters(Map.of("threshold", 500, "timeWindow", 60));
+        legacy.setTenantId(1L);
+        when(strategyConfigMapper.selectById(11L)).thenReturn(legacy);
+
+        BusinessException refused = Assertions.assertThrows(
+                BusinessException.class, () -> strategyService.toggleStrategyEnabled(11L, true));
+        Assertions.assertEquals(409, refused.getHttpStatus().value());
+        Assertions.assertTrue(refused.getMessage().contains("参数不合规"), refused.getMessage());
+        Assertions.assertTrue(refused.getMessage().contains("threshold"), refused.getMessage());
+        verify(strategyConfigMapper, never()).updateById(any(StrategyConfig.class));
+
+        when(strategyConfigMapper.updateById(any(StrategyConfig.class))).thenReturn(1);
+        Assertions.assertTrue(strategyService.toggleStrategyEnabled(11L, false), "停用不受影响");
+
+        legacy.setParameters(Map.of("threshold", 5, "timeWindow", 60));
+        Assertions.assertTrue(strategyService.toggleStrategyEnabled(11L, true), "参数合规后可以启用");
+    }
+
+    @Test
     void unpagedListReturnsEveryStrategyUpToTheCap() {
         // FR-47：此前不分页时调用 queryStrategies(1, 1000)，而分页把 size 截到 100，第 101 条起静默丢失
         List<StrategyConfig> all = java.util.stream.LongStream.rangeClosed(1, 150)

@@ -168,6 +168,15 @@ public class StrategyMonitorService {
         }
     }
 
+    /** 已报告过的跳过：策略 id 与当时的类型、参数；参数改动后算新的一次。 */
+    private final java.util.Set<String> reportedSkips = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** 这个策略以当前的类型与参数第一次被跳过时为 true。 */
+    boolean firstSkipOf(StrategyConfig strategy) {
+        return reportedSkips.add(strategy.getId() + ":"
+                + java.util.Objects.hash(strategy.getStrategyType(), strategy.getParameters()));
+    }
+
     /**
      * 检测单个策略
      */
@@ -184,8 +193,11 @@ public class StrategyMonitorService {
         // FR-10：与校验共用参数规则；缺失或越界的旧配置不再换成默认值执行
         Optional<StrategyParameterRules.Values> checked = StrategyParameterRules.values(strategyType, params);
         if (checked.isEmpty()) {
-            log.warn("策略参数不合规则或类型不执行，跳过: strategyId={}, type={}, problems={}",
-                    strategy.getId(), strategyType, StrategyParameterRules.check(strategyType, params));
+            // 审查 R-06：同一策略的同一组参数只报一次（此前每 10 秒一条）；列表里已标出「参数不合规，未执行」
+            if (firstSkipOf(strategy)) {
+                log.warn("策略参数不合规则或类型不执行，跳过: strategyId={}, type={}, problems={}",
+                        strategy.getId(), strategyType, StrategyParameterRules.check(strategyType, params));
+            }
             return;
         }
         StrategyParameterRules.Values values = checked.get();

@@ -259,6 +259,22 @@ class StrategyMonitorServiceTest {
         return redisTemplate;
     }
 
+    @Test
+    void aSkippedStrategyIsReportedOnceUntilItsParametersChange() {
+        // 审查 R-06：此前每 10 秒对同一个不合规的策略打一条 WARN
+        StrategyMonitorService service = newService(mockRedisTemplate());
+        StrategyConfig strategy = new StrategyConfig();
+        strategy.setId(7L);
+        strategy.setStrategyType("PRICE_SPIKE");
+        strategy.setParameters(Map.of("threshold", 500, "timeWindow", 60));
+
+        Assertions.assertTrue(service.firstSkipOf(strategy));
+        Assertions.assertFalse(service.firstSkipOf(strategy));
+
+        strategy.setParameters(Map.of("threshold", 900, "timeWindow", 60));
+        Assertions.assertTrue(service.firstSkipOf(strategy), "参数改动后再报一次");
+    }
+
     private StrategyMonitorService newService(StringRedisTemplate redisTemplate) {
         return newService(redisTemplate, mock(StrategyService.class), mock(AlertService.class));
     }
