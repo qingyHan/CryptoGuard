@@ -1060,6 +1060,13 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     assert "SYMBOL_MAPPING_AUTH_URL" not in configmap["data"]
     assert "SYMBOL_MAPPING_AUTH_USERNAME" not in configmap["data"]
     assert ingress["spec"]["ingressClassName"] == "nginx"
+    guard = 'if ($uri ~* "^/api/internal(?:/|$)") {'
+    ingress_snippet = ingress["metadata"]["annotations"][
+        "nginx.ingress.kubernetes.io/configuration-snippet"
+    ]
+    compose_proxy = (ROOT / "docker/nginx/nginx.conf").read_text(encoding="utf-8")
+    for config in (ingress_snippet, compose_proxy):
+        assert re.search(re.escape(guard) + r"\s*return 404;\s*}", config)
 
     collector_policy = next(
         policy for policy in policies if policy["metadata"]["name"] == "allow-collector"

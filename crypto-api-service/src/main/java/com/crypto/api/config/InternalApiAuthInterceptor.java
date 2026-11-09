@@ -178,12 +178,15 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             if (principal == null) {
                 // 内部 token 只证明 sidecar 身份，不能替代最终用户授权。
                 return reject(response, "principal_context_required");
-            } else {
-                if (!setSecurityContext(principal)) {
-                    return reject(response, "principal_user_not_found");
-                }
-                request.setAttribute("cognitionPrincipal", principal);
             }
+            // Alert lookup is a chat tool. Session management does not grant data access.
+            if (!"agent.chat".equals(principal.get("scope"))) {
+                return reject(response, "principal_scope_invalid");
+            }
+            if (!setSecurityContext(principal)) {
+                return reject(response, "principal_user_not_found");
+            }
+            request.setAttribute("cognitionPrincipal", principal);
         } else {
             Map<String, Object> principal = verifyPrincipal(request.getHeader("X-Cognition-Principal"));
             if (principal != null) {

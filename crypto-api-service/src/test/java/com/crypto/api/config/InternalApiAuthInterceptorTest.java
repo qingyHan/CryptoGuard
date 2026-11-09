@@ -1,15 +1,28 @@
 package com.crypto.api.config;
 
+import com.crypto.api.entity.User;
+import com.crypto.api.repository.UserMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class InternalApiAuthInterceptorTest {
 
@@ -68,10 +81,14 @@ class InternalApiAuthInterceptorTest {
     }
 
     @Test
-    void userScopedEndpointRequiresSignedPrincipalInAdditionToServiceToken() throws Exception {
+    void alertCallbacksRequireSignedChatScopeInAdditionToServiceToken() throws Exception {
+        UserMapper users = mock(UserMapper.class);
+        when(users.selectById(7L)).thenReturn(User.builder()
+                .id(7L).tenantId(2L).username("audit-user").status(1).build());
+        var providers = new StaticListableBeanFactory(Map.of("users", users));
         InternalApiAuthInterceptor userInterceptor = new InternalApiAuthInterceptor(
                 "active-java-api-token", "", new ObjectMapper(), null,
-                "principal-secret", "", null, null);
+                "principal-secret", "", providers.getBeanProvider(UserMapper.class), null);
         MockHttpServletRequest request = new MockHttpServletRequest(null, "/api/internal/alerts");
         request.addHeader("X-Internal-Token", "active-java-api-token");
         MockHttpServletResponse response = new MockHttpServletResponse();
@@ -79,6 +96,33 @@ class InternalApiAuthInterceptorTest {
         assertFalse(userInterceptor.preHandle(request, response, new Object()));
         assertEquals(401, response.getStatus());
         assertEquals("{\"error\":\"principal_context_required\"}", response.getContentAsString());
+
+        request.addHeader("X-Cognition-Principal", signedPrincipal("agent.sessions"));
+        response = new MockHttpServletResponse();
+        assertFalse(userInterceptor.preHandle(request, response, new Object()));
+        assertEquals(401, response.getStatus());
+        assertEquals("{\"error\":\"principal_scope_invalid\"}", response.getContentAsString());
+
+        MockHttpServletRequest detail = new MockHttpServletRequest("GET", "/api/internal/alert/17");
+        detail.addHeader("X-Internal-Token", "active-java-api-token");
+        detail.addHeader("X-Cognition-Principal", signedPrincipal("agent.chat"));
+        try {
+            assertTrue(userInterceptor.preHandle(detail, new MockHttpServletResponse(), new Object()));
+            assertEquals("audit-user", SecurityContextHolder.getContext().getAuthentication().getName());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private String signedPrincipal(String scope) throws Exception {
+        long issuedAt = Instant.now().getEpochSecond();
+        Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+        String payload = encoder.encodeToString(new ObjectMapper().writeValueAsBytes(Map.of(
+                "principalType", "USER", "userId", 7, "scope", scope,
+                "requestId", "audit-request", "issuedAt", issuedAt, "expiresAt", issuedAt + 90)));
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec("principal-secret".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return payload + "." + encoder.encodeToString(mac.doFinal(payload.getBytes(StandardCharsets.US_ASCII)));
     }
 
     @Test
