@@ -38,9 +38,24 @@ class DwdEtlJobTest {
     }
 
     @Test
-    void classifyForQuarantineShouldRejectLowDqScore() {
+    void aCollectorScoredTradeThatIsLateButNotStaleStillReachesDwd() {
+        // 审查 R-05（用户决定）：N-15 起采集侧分数随延迟连续下降，0.42 约为延迟 50 秒。此前用例断言它被隔离——
+        // 那时采集侧分数最低 0.7，0.42 只能是人为构造；按新曲线它是迟到但仍有效的成交，应进 K 线，只在融合价里降权。
         TradeEvent event = validTradeEvent()
+                .latencyMs(50_000L)
                 .dqScore(new BigDecimal("0.42"))
+                .build();
+
+        assertNull(DwdEtlJob.classifyForQuarantine(event));
+        assertEquals(new BigDecimal("0.42"), event.getDqScore());
+    }
+
+    @Test
+    void classifyForQuarantineShouldRejectAStaleCollectorScoredTrade() {
+        // 采集侧分数为 0：延迟达到 120 秒（或数据无效），已不能当作实时成交
+        TradeEvent event = validTradeEvent()
+                .latencyMs(130_000L)
+                .dqScore(new BigDecimal("0.0000"))
                 .build();
 
         DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(event);
@@ -48,7 +63,7 @@ class DwdEtlJobTest {
         assertNotNull(rejected);
         assertEquals("LOW_DQ_SCORE", rejected.getReasonCode());
         assertEquals("BTC-USDT", rejected.getStdSymbol());
-        assertTrue(rejected.getReasonDetail().contains("threshold"));
+        assertTrue(rejected.getReasonDetail().contains("stale"));
     }
 
     @Test
