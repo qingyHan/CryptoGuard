@@ -23,6 +23,11 @@ def _utc_now_naive() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+class AgentPrincipalScope(StrEnum):
+    CHAT = "agent.chat"
+    SESSIONS = "agent.sessions"
+
+
 class ChatRole(StrEnum):
     USER = "user"
     ASSISTANT = "assistant"

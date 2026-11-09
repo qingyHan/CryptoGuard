@@ -36,7 +36,7 @@ from crypto_cognition_sidecar.agent.checkpoint import (
     get_agent_checkpoint_manager,
     postgres_lease_verifier,
 )
-from crypto_cognition_sidecar.agent.contracts import ChatContext
+from crypto_cognition_sidecar.agent.contracts import AgentPrincipalScope, ChatContext
 from crypto_cognition_sidecar.agent.session_store import (
     RequestIdConflictError,
     SessionInvalidatedError,
@@ -193,7 +193,7 @@ async def _run_with_lease_guard(awaitable, lease_lost: asyncio.Event):
 def _effective_user_id(
     request: Request | None,
     supplied_user_id: int | None,
-    expected_scope: str,
+    expected_scope: AgentPrincipalScope,
     expected_request_id: str | None = None,
 ) -> int | None:
     context = getattr(request.state, "principal_context", None) if request is not None else None
@@ -202,17 +202,15 @@ def _effective_user_id(
             raise HTTPException(status_code=403, detail="principal_scope_invalid")
         if expected_request_id is not None and context.get("requestId") != expected_request_id:
             raise HTTPException(status_code=403, detail="principal_request_mismatch")
-        if expected_scope in {"agent.chat", "agent.sessions"}:
-            principal_type = context.get("principalType")
-            principal_user_id = context.get("userId")
-            if (
-                principal_type != "USER"
-                or not isinstance(principal_user_id, int)
-                or isinstance(principal_user_id, bool)
-                or principal_user_id <= 0
-            ):
-                raise HTTPException(status_code=403, detail="principal_user_required")
-        return context.get("userId")
+        user_id = context.get("userId")
+        if (
+            context.get("principalType") != "USER"
+            or not isinstance(user_id, int)
+            or isinstance(user_id, bool)
+            or user_id <= 0
+        ):
+            raise HTTPException(status_code=403, detail="principal_user_required")
+        return user_id
     # FastAPI HTTP 请求必须经过 middleware 注入签名主体；仅保留 request=None 的
     # 纯函数测试兼容路径，绝不允许客户端在 dev/test 环境通过 body 伪造 userId。
     if request is not None:
@@ -559,7 +557,7 @@ async def stream_chat(req: AgentChatRequest, request: Request = None) -> Streami
     事件数据刻意保持有界，终态响应复用 JSON 对话合同。该传输不提供回放保证：
     浏览器断开后应加载已持久化会话或提交新 turn，而非尝试 token 回放。
     """
-    user_id = _effective_user_id(request, req.user_id, "agent.chat", req.request_id)
+    user_id = _effective_user_id(request, req.user_id, AgentPrincipalScope.CHAT, req.request_id)
     prepared = await _prepare_persisted_chat(req, user_id)
     store, session_id, _, claim = prepared
     event_queue: asyncio.Queue[tuple[str, dict] | None] = asyncio.Queue(maxsize=32)
@@ -696,7 +694,7 @@ async def run_investigation(req: AgentRunRequest) -> AgentResponse:
 async def chat(req: AgentChatRequest, request: Request = None) -> AgentResponse:  # type: ignore[assignment]
     """有状态多轮对话：执行受限调查工作流，并由 Python 持久化会话/消息/步骤。"""
     try:
-        user_id = _effective_user_id(request, req.user_id, "agent.chat", req.request_id)
+        user_id = _effective_user_id(request, req.user_id, AgentPrincipalScope.CHAT, req.request_id)
         # SSE 断流后的同 requestId JSON 回退可能与流任务的取消清理发生短暂竞态。
         # 有界等待让已完成响应直接重放，或待失败 claim 释放后安全重新认领。
         prepared = await _prepare_persisted_chat(req, user_id, wait_for_in_progress_seconds=5.0)
@@ -718,7 +716,7 @@ _SESSION_ID_PATH = Path(
 async def list_sessions(
     request: Request = None, user_id: int | None = _USER_ID_Q
 ) -> list[ChatSession]:  # type: ignore[assignment]
-    user_id = _effective_user_id(request, user_id, "agent.sessions")
+    user_id = _effective_user_id(request, user_id, AgentPrincipalScope.SESSIONS)
     try:
         rows = await get_session_store().list_sessions(user_id)
     except RuntimeError as exc:
@@ -734,7 +732,7 @@ async def get_session_messages(
     user_id: int | None = _USER_ID_Q,
     request: Request = None,  # type: ignore[assignment]
 ) -> list[StoredChatMessage]:
-    user_id = _effective_user_id(request, user_id, "agent.sessions")
+    user_id = _effective_user_id(request, user_id, AgentPrincipalScope.SESSIONS)
     try:
         rows = await get_session_store().get_messages(session_id, user_id)
     except RuntimeError as exc:
@@ -750,7 +748,7 @@ async def delete_session(
     user_id: int | None = _USER_ID_Q,
     request: Request = None,  # type: ignore[assignment]
 ) -> dict:
-    user_id = _effective_user_id(request, user_id, "agent.sessions")
+    user_id = _effective_user_id(request, user_id, AgentPrincipalScope.SESSIONS)
     try:
         deleted = await get_session_store().delete_session(session_id, user_id)
     except SessionTurnConflictError as exc:

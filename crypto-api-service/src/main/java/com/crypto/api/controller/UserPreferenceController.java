@@ -51,15 +51,11 @@ public class UserPreferenceController {
             throw BusinessException.unauthenticated("Unauthorized");
         }
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        try {
-            List<String> selected = userSymbolPreferenceService.replaceUserSymbols(
-                    tenantId,
-                    userId,
-                    req == null ? List.of() : req.getSymbols());
-            return ApiResponse.success(Map.of("selectedSymbols", selected));
-        } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        List<String> selected = userSymbolPreferenceService.replaceUserSymbols(
+                tenantId,
+                userId,
+                req == null ? List.of() : req.getSymbols());
+        return ApiResponse.success(Map.of("selectedSymbols", selected));
     }
 
     @PostMapping("/symbols/custom")
@@ -72,15 +68,11 @@ public class UserPreferenceController {
             throw BusinessException.badRequest("symbol 不能为空");
         }
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        try {
-            return ApiResponse.success(userSymbolPreferenceService.addCustomSymbol(
-                    tenantId,
-                    userId,
-                    req.getSymbol(),
-                    req.getQuoteCurrency()));
-        } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(userSymbolPreferenceService.addCustomSymbol(
+                tenantId,
+                userId,
+                req.getSymbol(),
+                req.getQuoteCurrency()));
     }
 
     @GetMapping("/symbols/quote-currencies")

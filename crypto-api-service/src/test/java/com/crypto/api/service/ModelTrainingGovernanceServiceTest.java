@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.entity.ModelShadowComparisonEntity;
 import com.crypto.api.entity.ModelTrainingRunEntity;
@@ -133,9 +135,9 @@ class ModelTrainingGovernanceServiceTest {
                 service.startTrainingAtRepositoryRoot(request, "ops", root)));
         assertTrue(entered.await(5, TimeUnit.SECONDS));
 
-        IllegalStateException conflict = assertThrows(IllegalStateException.class,
+        BusinessException conflict = assertThrows(BusinessException.class,
                 () -> service.startTrainingAtRepositoryRoot(request, "ops", root));
-        assertEquals("another controlled training run is already active", conflict.getMessage());
+        assertEquals(BizCode.RESOURCE_CONFLICT.getCode(), conflict.getBizCode());
 
         release.countDown();
         worker.join(5_000);

@@ -270,18 +270,19 @@ class GlobalExceptionHandlerTest {
                 handler.handleIllegalArgument(new IllegalArgumentException("参数不合法"));
 
         assertEquals(400, response.getStatusCode().value());
-        assertEquals("参数不合法", Objects.requireNonNull(response.getBody()).getMessage());
+        assertEquals(400, Objects.requireNonNull(response.getBody()).getCode());
+        assertEquals("请求参数不合法", response.getBody().getMessage());
     }
 
     @Test
-    void handleIllegalArgumentShouldNotLogSensitiveMessageButKeepResponseMessage() {
+    void handleIllegalArgumentDoesNotExposeSensitiveMessageInLogsOrResponse() {
         String message = "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'";
         AtomicReference<ResponseEntity<ApiResponse<Void>>> responseRef = new AtomicReference<>();
 
         String logText = captureGlobalExceptionHandlerLogs(() ->
                 responseRef.set(handler.handleIllegalArgument(new IllegalArgumentException(message))));
 
-        assertEquals(message, Objects.requireNonNull(responseRef.get().getBody()).getMessage());
+        assertEquals("请求参数不合法", Objects.requireNonNull(responseRef.get().getBody()).getMessage());
         assertNoSensitivePayloadLogged(logText);
         assertTrue(logText.contains("IllegalArgumentException"));
     }

@@ -2,7 +2,6 @@ package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.FundingRateHistoryResponse;
-import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.FundingRateHistoryService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,10 +25,6 @@ public class FundingRateController {
             @PathVariable String symbol,
             @RequestParam(defaultValue = "720") int hours,
             @RequestParam(defaultValue = "720") int limit) {
-        try {
-            return ApiResponse.success(historyService.history(symbol, hours, limit));
-        } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(historyService.history(symbol, hours, limit));
     }
 }

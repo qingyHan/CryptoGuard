@@ -1,5 +1,6 @@
 package com.crypto.api.config;
 
+import com.crypto.api.cognition.routing.CognitionPrincipalScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.entity.User;
 import com.crypto.api.repository.UserMapper;
@@ -180,7 +181,7 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
                 return reject(response, "principal_context_required");
             }
             // Alert lookup is a chat tool. Session management does not grant data access.
-            if (!"agent.chat".equals(principal.get("scope"))) {
+            if (!CognitionPrincipalScope.CHAT.wireValue().equals(principal.get("scope"))) {
                 return reject(response, "principal_scope_invalid");
             }
             if (!setSecurityContext(principal)) {

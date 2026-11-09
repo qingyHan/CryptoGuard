@@ -21,7 +21,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import java.util.stream.Collectors;
 
 /**
- * 全局异常处理器（第五轮增强版）
+ * 将异常映射为 HTTP 状态和 API 响应。
  * <p>
  * 覆盖范围：Bean Validation / 业务异常 / 认证鉴权 / HTTP 协议层 / 空指针 / 兜底。
  * 所有异常响应均返回标准 {@link ApiResponse} 格式，内部细节不对外暴露。
@@ -177,13 +177,13 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 参数非法
+     * 未声明为公开错误的参数异常仅返回通用提示。
      */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiResponse<Void>> handleIllegalArgument(IllegalArgumentException e) {
         log.warn("参数错误: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ApiResponse.badRequest(e.getMessage()));
+                .body(ApiResponse.badRequest("请求参数不合法"));
     }
 
     /**

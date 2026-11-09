@@ -1,5 +1,6 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.cognition.routing.CognitionPrincipalScope;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
@@ -376,7 +377,7 @@ public class CognitionController {
         // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
         CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, request.getRequestId(), "agent.chat");
+                userId, request.getRequestId(), CognitionPrincipalScope.CHAT);
         ResponseEntity<ApiResponse<JsonNode>> response = forwardToPyPreservingConflict(
                 () -> postToPy(pythonPath("/api/cognition/chat"), payload, principal),
                 "对话");
@@ -438,7 +439,7 @@ public class CognitionController {
         // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
         CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, request.getRequestId(), "agent.chat");
+                userId, request.getRequestId(), CognitionPrincipalScope.CHAT);
         try {
             var upstream = postStreamToPy(
                     pythonPath("/api/cognition/chat/stream"), payload, principal);
@@ -482,7 +483,7 @@ public class CognitionController {
     public ApiResponse<JsonNode> listSessions() {
         Long userId = requireAuthenticatedUserId();
         CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, UUID.randomUUID().toString(), "agent.sessions");
+                userId, UUID.randomUUID().toString(), CognitionPrincipalScope.SESSIONS);
         return forwardToPy(
                 () -> getFromPy(pythonPath("/api/cognition/chat/sessions"), principal), "会话列表");
     }
@@ -495,7 +496,7 @@ public class CognitionController {
         requireValidSessionId(sessionId);
         Long userId = requireAuthenticatedUserId();
         CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, UUID.randomUUID().toString(), "agent.sessions");
+                userId, UUID.randomUUID().toString(), CognitionPrincipalScope.SESSIONS);
         return forwardToPy(
                 () -> getFromPy(
                         pythonPath("/api/cognition/chat/sessions/{sessionId}/messages",
@@ -511,7 +512,7 @@ public class CognitionController {
         requireValidSessionId(sessionId);
         Long userId = requireAuthenticatedUserId();
         CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, UUID.randomUUID().toString(), "agent.sessions");
+                userId, UUID.randomUUID().toString(), CognitionPrincipalScope.SESSIONS);
         return forwardToPyPreservingConflict(
                 () -> deleteFromPy(pythonPath("/api/cognition/chat/sessions/{sessionId}",
                         Map.of("sessionId", sessionId)), principal),
@@ -527,7 +528,7 @@ public class CognitionController {
     }
 
     private CognitionPyClient.PrincipalContext principalContext(
-            Long userId, String requestId, String scope) {
+            Long userId, String requestId, CognitionPrincipalScope scope) {
         if (userId == null) {
             throw BusinessException.unauthenticated("缺少有效登录用户上下文");
         }

@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BusinessException;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -99,7 +101,7 @@ public class AuthService {
         User existing = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getUsername, request.getUsername()));
         if (existing != null) {
             log.warn("注册失败：用户名 {} 已存在", request.getUsername());
-            throw new IllegalArgumentException("该用户名已被占用，请尝试其他名称");
+            throw BusinessException.badRequest("该用户名已被占用，请尝试其他名称");
         }
 
         // 2. 获取默认租户；租户不存在时拒绝注册，不能把用户伪造归属到硬编码 ID。

@@ -11,7 +11,7 @@ import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelTrainingGovernanceService;
-import com.crypto.api.service.ModelTrainingPersistenceService;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
 import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
@@ -177,7 +177,7 @@ class ModelRegistrySecurityIntegrationTest {
     @WithMockUser(username = "ops-reviewer", roles = "OPS")
     void concurrentControlledTrainingShouldReturnRetryableConflict() throws Exception {
         when(modelTrainingGovernanceService.startTraining(any(), any())).thenThrow(
-                new IllegalStateException(ModelTrainingPersistenceService.ACTIVE_RUN_CONFLICT));
+                BusinessException.conflict("another controlled training run is already active"));
 
         mockMvc.perform(post("/api/analysis/model/training/runs")
                         .contentType(MediaType.APPLICATION_JSON)

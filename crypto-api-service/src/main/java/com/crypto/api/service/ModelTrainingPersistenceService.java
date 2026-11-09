@@ -1,5 +1,8 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
+
 import com.crypto.api.entity.ModelShadowComparisonEntity;
 import com.crypto.api.entity.ModelTrainingRunEntity;
 import com.crypto.api.repository.ModelShadowComparisonMapper;
@@ -16,8 +19,6 @@ import java.util.concurrent.TimeUnit;
  */
 @Service
 public class ModelTrainingPersistenceService {
-
-    public static final String ACTIVE_RUN_CONFLICT = "another controlled training run is already active";
 
     private final ModelTrainingRunMapper trainingRunMapper;
     private final ModelShadowComparisonMapper shadowComparisonMapper;
@@ -41,7 +42,8 @@ public class ModelTrainingPersistenceService {
                     run, toMicros(leaseDurationMs), toMicros(lifecycleTimeoutMs)),
                     "training run could not be created");
         } catch (DuplicateKeyException ex) {
-            throw new IllegalStateException(ACTIVE_RUN_CONFLICT, ex);
+            throw new BusinessException(BizCode.RESOURCE_CONFLICT,
+                    "another controlled training run is already active", ex);
         }
         ModelTrainingRunMapper.TrainingLeaseTiming timing =
                 trainingRunMapper.selectOwnedTiming(run.getRunId(), run.getLeaseToken());

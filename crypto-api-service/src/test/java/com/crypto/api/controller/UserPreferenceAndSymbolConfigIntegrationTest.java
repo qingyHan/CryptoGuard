@@ -1,5 +1,6 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.config.SecurityConfig;
 import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.security.AuthContext;
@@ -122,7 +123,8 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
     @Test
     void updateUserPreferenceShouldReturnHttp400WhenServiceRejectsInput() throws Exception {
         when(userSymbolPreferenceService.replaceUserSymbols(anyLong(), anyLong(), anyList()))
-                .thenThrow(new IllegalArgumentException("交易对列表包含无效 symbol"));
+                .thenThrow(BusinessException.badRequest("交易对列表包含无效 symbol"))
+                .thenThrow(new IllegalArgumentException("internal storage identifier"));
 
         mockMvc.perform(put("/api/user/preferences/symbols")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
@@ -131,6 +133,13 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(10001))
                 .andExpect(jsonPath("$.message").value("交易对列表包含无效 symbol"));
+
+        mockMvc.perform(put("/api/user/preferences/symbols")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"symbols\":[\"BTC-USDT\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("请求参数不合法"));
     }
 
     @Test
@@ -177,7 +186,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
     @Test
     void updateUserSymbolsShouldReturnHttp400WhenServiceRejectsInput() throws Exception {
         when(userSymbolPreferenceService.replaceUserSymbols(anyLong(), anyLong(), anyList()))
-                .thenThrow(new IllegalArgumentException("最多只能选择 20 个交易对"));
+                .thenThrow(BusinessException.badRequest("最多只能选择 20 个交易对"));
 
         mockMvc.perform(put("/api/user/symbols")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER"))

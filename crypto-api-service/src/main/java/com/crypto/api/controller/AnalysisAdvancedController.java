@@ -14,7 +14,6 @@ import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelTrainingGovernanceService;
-import com.crypto.api.service.ModelTrainingPersistenceService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
 import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
@@ -527,9 +526,6 @@ public class AnalysisAdvancedController {
         } catch (ModelTrainingGovernanceService.TrainingRenewalInconclusiveException ex) {
             throw new BusinessException(com.crypto.api.exception.BizCode.SERVICE_UNAVAILABLE, ex.getMessage(), ex);
         } catch (IllegalStateException ex) {
-            if (ModelTrainingPersistenceService.ACTIVE_RUN_CONFLICT.equals(ex.getMessage())) {
-                throw BusinessException.conflict(ex.getMessage());
-            }
             throw BusinessException.badRequest(ex.getMessage());
         } catch (IllegalArgumentException ex) {
             throw BusinessException.badRequest(ex.getMessage());

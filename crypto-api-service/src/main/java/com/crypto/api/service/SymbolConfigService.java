@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BusinessException;
+
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -415,7 +417,7 @@ public class SymbolConfigService {
     public String ensureCollectableSymbol(String rawSymbol, String preferredQuoteCurrency) {
         SymbolValidationResult validation = validateCandidateSymbol(rawSymbol, preferredQuoteCurrency);
         if (!validation.valid()) {
-            throw new IllegalArgumentException(validation.message());
+            throw BusinessException.badRequest(validation.message());
         }
 
         SymbolConfig existing = getBySymbol(validation.symbol());
@@ -452,7 +454,7 @@ public class SymbolConfigService {
             Boolean collectEnabled) {
         List<String> normalizedSymbols = normalizeSymbolList(symbols, preferredQuoteCurrency);
         if (normalizedSymbols.isEmpty()) {
-            throw new IllegalArgumentException("请至少选择一个有效交易对");
+            throw BusinessException.badRequest("请至少选择一个有效交易对");
         }
 
         List<String> imported = new ArrayList<>();
@@ -519,7 +521,7 @@ public class SymbolConfigService {
     public int updateCandidateStatus(String rawSymbol, boolean enabled) {
         String normalizedSymbol = normalizeSymbol(rawSymbol, null);
         if (normalizedSymbol == null) {
-            throw new IllegalArgumentException("交易对格式无效");
+            throw BusinessException.badRequest("交易对格式无效");
         }
 
         LambdaUpdateWrapper<InstrumentDim> wrapper = new LambdaUpdateWrapper<>();
@@ -528,7 +530,7 @@ public class SymbolConfigService {
                 .set(InstrumentDim::getUpdatedAt, DateTimeUtil.nowUtc());
         int updatedRows = instrumentDimMapper.update(null, wrapper);
         if (updatedRows == 0) {
-            throw new IllegalArgumentException("映射中心不存在该交易对: " + normalizedSymbol);
+            throw BusinessException.badRequest("映射中心不存在该交易对: " + normalizedSymbol);
         }
 
         LambdaUpdateWrapper<SymbolConfig> symbolWrapper = new LambdaUpdateWrapper<>();

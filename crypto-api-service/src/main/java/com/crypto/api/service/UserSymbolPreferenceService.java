@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BusinessException;
+
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.crypto.api.entity.SymbolConfig;
@@ -83,14 +85,14 @@ public class UserSymbolPreferenceService {
 
         List<String> normalized = normalizeSymbols(symbols);
         if (normalized.size() > MAX_SELECTABLE) {
-            throw new IllegalArgumentException("最多可选择 " + MAX_SELECTABLE + " 个交易对");
+            throw BusinessException.badRequest("最多可选择 " + MAX_SELECTABLE + " 个交易对");
         }
 
         List<String> invalid = normalized.stream()
                 .filter(symbol -> !availableSet.contains(symbol))
                 .toList();
         if (!invalid.isEmpty()) {
-            throw new IllegalArgumentException("包含无效交易对: " + String.join(", ", invalid));
+            throw BusinessException.badRequest("包含无效交易对: " + String.join(", ", invalid));
         }
 
         LambdaUpdateWrapper<UserSymbolPreference> deleteWrapper = new LambdaUpdateWrapper<>();
@@ -146,7 +148,7 @@ public class UserSymbolPreferenceService {
                     "alreadySelected", true);
         }
         if (selected.size() >= MAX_SELECTABLE) {
-            throw new IllegalArgumentException("最多可选择 " + MAX_SELECTABLE + " 个交易对");
+            throw BusinessException.badRequest("最多可选择 " + MAX_SELECTABLE + " 个交易对");
         }
 
         UserSymbolPreference entity = UserSymbolPreference.builder()

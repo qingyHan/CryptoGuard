@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.entity.UserSymbolPreference;
 import com.crypto.api.repository.UserSymbolPreferenceMapper;
@@ -42,7 +43,7 @@ class UserSymbolPreferenceServiceTest {
                 SymbolConfig.builder().symbol("BTC-USDT").build(),
                 SymbolConfig.builder().symbol("ETH-USDT").build()));
 
-        IllegalArgumentException ex = Assertions.assertThrows(IllegalArgumentException.class,
+        BusinessException ex = Assertions.assertThrows(BusinessException.class,
                 () -> service.replaceUserSymbols(1L, 2L, List.of("DOGE-USDT")));
         Assertions.assertTrue(ex.getMessage().contains("无效交易对"));
     }
@@ -125,7 +126,7 @@ class UserSymbolPreferenceServiceTest {
                 .toList();
         when(userSymbolPreferenceMapper.selectList(any())).thenReturn(saved);
 
-        IllegalArgumentException ex = Assertions.assertThrows(IllegalArgumentException.class,
+        BusinessException ex = Assertions.assertThrows(BusinessException.class,
                 () -> service.addCustomSymbol(1L, 2L, "DOGEUSDT", "USDT"));
         Assertions.assertTrue(ex.getMessage().contains("最多可选择"));
     }

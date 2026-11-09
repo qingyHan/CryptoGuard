@@ -1,5 +1,6 @@
 package com.crypto.api.cognition.outbound;
 
+import com.crypto.api.cognition.routing.CognitionPrincipalScope;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.JsonSerializer;
@@ -499,7 +500,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
     private String signPrincipalContext(PrincipalContext context) {
         if (context.requestId() == null || context.requestId().isBlank()
                 || context.principalType() == null || context.principalType().isBlank()
-                || context.scope() == null || context.scope().isBlank()
+                || context.scope() == null
                 || context.expiresAt() <= context.issuedAt()) {
             throw new IllegalArgumentException("invalid cognition principal context");
         }
@@ -508,7 +509,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
         payload.put("issuedAt", context.issuedAt());
         payload.put("principalType", context.principalType());
         payload.put("requestId", context.requestId());
-        payload.put("scope", context.scope());
+        payload.put("scope", context.scope().wireValue());
         payload.put("userId", context.userId());
         try {
             byte[] canonical = objectMapper.writeValueAsBytes(payload);
@@ -529,11 +530,11 @@ public class CognitionPyClient implements CognitionSidecarGateway {
             String requestId,
             String principalType,
             Long userId,
-            String scope,
+            CognitionPrincipalScope scope,
             long issuedAt,
             long expiresAt
     ) {
-        public static PrincipalContext user(long userId, String requestId, String scope) {
+        public static PrincipalContext user(long userId, String requestId, CognitionPrincipalScope scope) {
             long issuedAt = Instant.now().getEpochSecond();
             return new PrincipalContext(requestId, "USER", userId, scope, issuedAt, issuedAt + 90);
         }
