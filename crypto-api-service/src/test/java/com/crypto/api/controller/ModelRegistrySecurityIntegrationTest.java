@@ -200,9 +200,12 @@ class ModelRegistrySecurityIntegrationTest {
     @WithMockUser(username = "ops-reviewer", roles = "OPS")
     void lostControlledTrainingLeaseShouldReturnConflict() throws Exception {
         when(modelTrainingGovernanceService.startTraining(any(), any())).thenThrow(
-                new ModelTrainingGovernanceService.TrainingLeaseLostException("controlled training lease was lost"));
+                new ModelTrainingGovernanceService.TrainingLeaseLostException("internal lease detail"),
+                new ModelTrainingGovernanceService.TrainingRenewalInconclusiveException(
+                        "internal renewal detail", new IllegalStateException()),
+                new IllegalStateException("internal artifact path"));
 
-        mockMvc.perform(post("/api/analysis/model/training/runs")
+        var request = post("/api/analysis/model/training/runs")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -214,9 +217,17 @@ class ModelRegistrySecurityIntegrationTest {
                                   "horizonMinutes":30,
                                   "sampleLimit":5000
                                 }
-                                """))
+                                """);
+        mockMvc.perform(request)
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value(10003));
+                .andExpect(jsonPath("$.code").value(10003))
+                .andExpect(jsonPath("$.message").value("训练任务已失去执行权，请刷新后重试"));
+        mockMvc.perform(request)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value("暂时无法确认训练任务的执行状态"));
+        mockMvc.perform(request)
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.message").value("服务器内部错误，请稍后重试"));
     }
 
     @Test

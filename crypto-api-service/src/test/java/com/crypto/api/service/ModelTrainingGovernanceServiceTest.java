@@ -56,7 +56,7 @@ class ModelTrainingGovernanceServiceTest {
         ModelTrainingGovernanceService service = new ModelTrainingGovernanceService(properties, executor,
                 mock(ModelVersionRegistry.class), runMapper, successfulShadowMapper());
 
-        assertThrows(IllegalArgumentException.class, () -> service.startTrainingAtRepositoryRoot(
+        assertThrows(BusinessException.class, () -> service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.synthetic", "1m",
                         List.of("BTC-USDT"), 1, 15, 5_000),
                 "ops", Path.of("/tmp")));
@@ -71,11 +71,11 @@ class ModelTrainingGovernanceServiceTest {
                 mock(ControlledModelTrainingExecutor.class), mock(ModelVersionRegistry.class),
                 successfulRunMapper(), successfulShadowMapper());
 
-        assertThrows(IllegalArgumentException.class, () -> service.startTrainingAtRepositoryRoot(
+        assertThrows(BusinessException.class, () -> service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("signal-model", "candidate-1", "5m",
                         List.of("BTC-USDT"), 30, 30, 5_000),
                 "ops", Path.of("/tmp")));
-        assertThrows(IllegalArgumentException.class, () -> service.startTrainingAtRepositoryRoot(
+        assertThrows(BusinessException.class, () -> service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("signal-model", "candidate-1", "1m",
                         List.of("BTC-USDT"), 30, 15, 5_000),
                 "ops", Path.of("/tmp")));
@@ -444,14 +444,14 @@ class ModelTrainingGovernanceServiceTest {
     }
 
     @Test
-    void failureReasonMustFitDatabaseColumn() throws Exception {
+    void failureReasonUsesPublicMessageForNewAndExistingRuns() throws Exception {
         ModelProperties properties = enabledProperties();
         ControlledModelTrainingExecutor executor = mock(ControlledModelTrainingExecutor.class);
         ModelTrainingRunMapper runMapper = successfulRunMapper();
         Path root = Files.createTempDirectory("controlled-training-root");
         Files.createDirectories(root.resolve("tools/model"));
         Files.writeString(root.resolve("tools/model/train_signal_model.py"), "# controlled test entry point\n");
-        when(executor.execute(any(), any(), any(), anyLong(), any())).thenThrow(new IllegalStateException("x".repeat(700)));
+        when(executor.execute(any(), any(), any(), anyLong(), any())).thenThrow(new IllegalStateException("internal model path"));
         ModelTrainingGovernanceService service = new ModelTrainingGovernanceService(properties, executor,
                 mock(ModelVersionRegistry.class), runMapper, successfulShadowMapper());
 
@@ -459,10 +459,15 @@ class ModelTrainingGovernanceServiceTest {
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
                         List.of("BTC-USDT"), 30, 30, 5_000), "ops", root);
 
-        assertEquals(512, snapshot.failureReason().length());
+        assertEquals("训练进程执行失败", snapshot.failureReason());
         var reason = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(runMapper).failOwned(any(), any(), any(), reason.capture());
-        assertEquals(512, reason.getValue().length());
+        assertEquals(snapshot.failureReason(), reason.getValue());
+
+        when(runMapper.selectList(any())).thenReturn(List.of(ModelTrainingRunEntity.builder()
+                .status("FAILED").failureCode("TRAINING_EXECUTION_FAILED")
+                .failureReason("legacy process output with internal model path").build()));
+        assertEquals(snapshot.failureReason(), service.recentTrainingRuns(1).getFirst().failureReason());
     }
 
     @Test
@@ -527,11 +532,12 @@ class ModelTrainingGovernanceServiceTest {
                 successfulShadowMapper(), mock(com.crypto.api.repository.FeatureModelRepository.class),
                 mock(ReadOnlyShadowComparisonExecutor.class));
 
-        assertThrows(IllegalStateException.class, () -> service.executeReadOnlyShadowComparison(
+        BusinessException conflict = assertThrows(BusinessException.class, () -> service.executeReadOnlyShadowComparison(
                 new ModelTrainingGovernanceService.ShadowExecutionRequest("train-1", "stat-v1", "v1",
                         List.of("BTC-USDT"), "1m", java.time.LocalDateTime.parse("2026-08-01T00:00:00"),
                         java.time.LocalDateTime.parse("2026-08-01T01:00:00"), 10),
                 "ops"));
+        assertEquals(BizCode.RESOURCE_CONFLICT.getCode(), conflict.getBizCode());
     }
 
     private ModelTrainingRunMapper successfulRunMapper() {

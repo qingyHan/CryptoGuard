@@ -522,13 +522,9 @@ public class AnalysisAdvancedController {
             return ApiResponse.success(trainingGovernance().startTraining(
                     toTrainingRequest(payload), currentModelRegistryOperator()));
         } catch (ModelTrainingGovernanceService.TrainingLeaseLostException ex) {
-            throw BusinessException.conflict(ex.getMessage());
+            throw BusinessException.conflict("训练任务已失去执行权，请刷新后重试");
         } catch (ModelTrainingGovernanceService.TrainingRenewalInconclusiveException ex) {
-            throw new BusinessException(com.crypto.api.exception.BizCode.SERVICE_UNAVAILABLE, ex.getMessage(), ex);
-        } catch (IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "暂时无法确认训练任务的执行状态", ex);
         }
     }
 
@@ -541,12 +537,8 @@ public class AnalysisAdvancedController {
     @PostMapping("/model/training/shadow-comparisons")
     public ApiResponse<ModelTrainingGovernanceService.ShadowComparisonSnapshot> executeModelShadowComparison(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(trainingGovernance().executeReadOnlyShadowComparison(
-                    toShadowExecutionRequest(payload), currentModelRegistryOperator()));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(trainingGovernance().executeReadOnlyShadowComparison(
+                toShadowExecutionRequest(payload), currentModelRegistryOperator()));
     }
 
     @GetMapping("/model/training/shadow-comparisons")
@@ -558,48 +550,32 @@ public class AnalysisAdvancedController {
     @PostMapping("/model/registry/register")
     public ApiResponse<ModelVersionRegistry.PhysicalModelRegistryEntry> registerModelArtifact(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(modelGateMonitorService.registerModelArtifact(
-                    toModelRegistryRegistration(payload, currentModelRegistryOperator())));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(modelGateMonitorService.registerModelArtifact(
+                toModelRegistryRegistration(payload, currentModelRegistryOperator())));
     }
 
     @PostMapping("/model/registry/approve")
     public ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> approveModelArtifact(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(modelGateMonitorService.approveModelArtifact(
-                    toModelRegistryTransitionRequest(
-                            payload, currentModelRegistryOperator(), "model artifact approved by operator")));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(modelGateMonitorService.approveModelArtifact(
+                toModelRegistryTransitionRequest(
+                        payload, currentModelRegistryOperator(), "model artifact approved by operator")));
     }
 
     @PostMapping("/model/registry/promote")
     public ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> promoteModelArtifact(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(modelGateMonitorService.promoteModelArtifact(
-                    toModelRegistryTransitionRequest(
-                            payload, currentModelRegistryOperator(), "model artifact promoted by operator")));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(modelGateMonitorService.promoteModelArtifact(
+                toModelRegistryTransitionRequest(
+                        payload, currentModelRegistryOperator(), "model artifact promoted by operator")));
     }
 
     @PostMapping("/model/registry/rollback")
     public ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> rollbackModelArtifact(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(modelGateMonitorService.rollbackModelArtifact(
-                    toModelRegistryTransitionRequest(
-                            payload, currentModelRegistryOperator(), "model artifact rolled back by operator")));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(modelGateMonitorService.rollbackModelArtifact(
+                toModelRegistryTransitionRequest(
+                        payload, currentModelRegistryOperator(), "model artifact rolled back by operator")));
     }
 
     @GetMapping("/timeframe/confluence")
