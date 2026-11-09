@@ -15,6 +15,13 @@ AGENT_CITATION_LINT_REJECTIONS = Counter(
     "CitationLinter failed validations.",
 )
 
+# kind 只取 call / failure 两个值（成功调用记录、失败尝试记录）。
+LLM_CALL_LOG_WRITE_FAILURES = Counter(
+    "cognition_llm_call_log_write_failures",
+    "Failed writes of the LLM call audit row to ClickHouse cog_llm_call_log.",
+    ("kind",),
+)
+
 
 def record_agent_tool_invocation(
     tool: str, outcome: str, allowed_tools: set[str] | frozenset[str] | None = None
@@ -31,3 +38,7 @@ def record_agent_tool_invocation(
 
 def record_agent_citation_lint_rejection() -> None:
     AGENT_CITATION_LINT_REJECTIONS.inc()
+
+
+def record_llm_call_log_write_failure(kind: str) -> None:
+    LLM_CALL_LOG_WRITE_FAILURES.labels(kind=kind).inc()

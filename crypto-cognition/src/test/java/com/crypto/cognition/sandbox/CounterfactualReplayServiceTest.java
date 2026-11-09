@@ -61,9 +61,7 @@ class CounterfactualReplayServiceTest {
             LocalDateTime start = LocalDateTime.parse("2026-05-21 12:00:00", DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
             for (int i = 0; i <= 60; i++) {
                 java.sql.ResultSet rs = Mockito.mock(java.sql.ResultSet.class);
-                when(rs.getTimestamp("open_time")).thenReturn(
-                        java.sql.Timestamp.from(com.crypto.common.utils.DateTimeUtil
-                                .utcDateTimeToInstant(start.plusMinutes(i))));
+                when(rs.getObject("open_time", LocalDateTime.class)).thenReturn(start.plusMinutes(i));
                 when(rs.getDouble("close")).thenReturn(60000.0 + i * 10.0);
                 when(rs.getDouble("volume")).thenReturn(10.0 + i);
                 rows.add(mapper.mapRow(rs, i));
@@ -144,14 +142,32 @@ class CounterfactualReplayServiceTest {
                 any(),
                 any())).thenReturn(List.of());
 
-        RuntimeException error = assertThrows(RuntimeException.class, () -> replayService.replay(
+        // 转账不存在是调用方输入问题（400），不能与查询失败（500）混为一谈；仍然 fail-closed，不继续回放。
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> replayService.replay(
                 "BTCUSDT", "2026-05-21 12:30:00", "missing-hash"));
 
-        assertTrue(error.getMessage().contains("excluded transfer evidence unavailable"));
+        assertTrue(error.getMessage().contains("excluded transfer not found"));
         verify(clickHouseJdbcTemplate, never()).query(
                 contains("dws_kline_1m"),
                 MockitoGenericSupport.<RawPointProjection>anyRowMapper(),
                 any(), any(), any());
+    }
+
+    @Test
+    void replayReportsEvidenceQueryFailureAsUnavailable() {
+        when(clickHouseJdbcTemplate.query(
+                contains("dwd_onchain_transfer_norm"),
+                MockitoGenericSupport.<Double>anyRowMapper(),
+                eq("some-hash"),
+                eq("BTC-USDT"),
+                any(),
+                any())).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("clickhouse down"));
+
+        RuntimeException error = assertThrows(RuntimeException.class, () -> replayService.replay(
+                "BTCUSDT", "2026-05-21 12:30:00", "some-hash"));
+
+        assertTrue(error.getMessage().contains("excluded transfer evidence unavailable"));
+        assertTrue(!(error instanceof IllegalArgumentException), "查询失败不是输入错误");
     }
 
     private static class RawPointProjection {

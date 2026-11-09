@@ -66,9 +66,30 @@ class WebSocketPushServiceTest {
         AlertRealtimeView view = assertInstanceOf(AlertRealtimeView.class, payload.getValue());
         assertEquals(17L, view.id());
         assertEquals("BTC-USDT", view.symbol());
+        // FR-11：推送带 strategyId，前端可按策略统计触发
+        assertEquals(7L, view.strategyId());
         assertNull(view.routingChannel());
         assertFalse(payload.getValue().toString().contains("tenantId"));
         assertFalse(payload.getValue().toString().contains("userId"));
+    }
+
+    @Test
+    void briefPushFailureIsCountedAndRaised() {
+        // FR-34：简报推送失败曾被吞掉，与告警推送不一致，调用方无从得知
+        SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
+        WebSocketPushService service = new WebSocketPushService(messagingTemplate);
+        var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        service.setMeterRegistry(meters);
+        org.mockito.Mockito.doThrow(new org.springframework.messaging.MessageDeliveryException("broker down"))
+                .when(messagingTemplate).convertAndSend(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any(Object.class));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> service.pushAlertBrief(1L, 2L, Map.of("alertId", "a-1")));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> service.pushDqIncident(Map.of("type", "DQ_INCIDENT")));
+        assertEquals(1.0, meters.counter("websocket.push.failures", "topic", "alert-brief").count());
+        assertEquals(1.0, meters.counter("websocket.push.failures", "topic", "dq-incident").count());
     }
 
     @Test

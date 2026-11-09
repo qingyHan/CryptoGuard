@@ -1,8 +1,15 @@
 /**
  * Trading signals of the model in force (the backend gate's active write path). Only buys and sells
  * are kept; holds say nothing to mark on a chart. The backend serves signals for 1m, 5m, 15m and 1h
- * only and answers any other timeframe with 1-minute signals, saying so in its `timeframe`.
+ * only and refuses any other timeframe (FR-24), so they are not asked for.
  */
+
+/** The timeframes the backend's model writes signals for; the first is the default. */
+export const SIGNAL_TIMEFRAMES = ['1m', '5m', '15m', '1h'] as const
+export type SignalTimeframe = (typeof SIGNAL_TIMEFRAMES)[number]
+
+export const servesSignals = (timeframe: string): timeframe is SignalTimeframe =>
+  SIGNAL_TIMEFRAMES.some((each) => each === timeframe)
 
 export interface Signal {
   /** When the signal was given (epoch ms). */

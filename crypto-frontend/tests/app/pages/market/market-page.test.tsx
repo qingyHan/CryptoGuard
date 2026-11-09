@@ -553,12 +553,24 @@ describe('market · signals and levels on the chart [B-M7-09]', () => {
     expect(within(panel).queryByText(/信号时间框架为/)).not.toBeInTheDocument()
   })
 
-  it('says when the backend answers with signals of another timeframe, instead of mismatching them quietly', async () => {
-    serveMarket()
-    await renderMarket('/market?interval=1h')
+  it('does not ask for signals of a timeframe the backend does not serve, and says so [FR-24→M94]', async () => {
+    const calls = serveMarket()
+    await renderMarket('/market?interval=4h')
     expect(
-      await within(chartPanel()).findByText(/信号时间框架为 1 分钟：后端不提供 1 小时 周期的信号/),
+      await within(chartPanel()).findByText('后端只提供 1 分钟至 1 小时周期的模型信号，4 小时 周期不标注信号。'),
     ).toBeInTheDocument()
+    expect(within(chartPanel()).getByRole('switch', { name: '信号 (0)' })).toBeInTheDocument()
+    expect(calls.signals).toEqual([])
+  })
+
+  it('asks for the signals of each timeframe the backend serves at that timeframe [FR-24→M94]', async () => {
+    const calls = serveMarket()
+    await renderMarket('/market?interval=1h')
+    await within(chartPanel()).findByRole('switch', { name: /信号/ })
+    await waitFor(() => {
+      expect(calls.signals).toEqual(['BTC-USDT 1h'])
+    })
+    expect(within(chartPanel()).queryByText(/不标注信号/)).not.toBeInTheDocument()
   })
 
   it('hides the signals when turned off, keeps what was read, and remembers the choice for the session', async () => {

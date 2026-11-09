@@ -1,6 +1,8 @@
 package com.crypto.api.service.support;
 
 import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.entity.BacktestRun;
 import com.crypto.api.entity.BacktestRunTag;
@@ -9,11 +11,13 @@ import com.crypto.api.repository.BacktestRunTagMapper;
 import com.crypto.api.port.outbound.BuildIdentityProvider;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.utils.DateTimeUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -30,6 +34,9 @@ import java.util.Map;
 @Slf4j
 @Service
 public class BacktestRunPersistenceService {
+
+    /** {@code backtest_runs.result_json} 为 MEDIUMTEXT，最大 16,777,215 字节 */
+    static final int RESULT_JSON_MAX_BYTES = 16_777_215;
 
     private final BacktestRunMapper backtestRunMapper;
     private final BacktestRunTagMapper backtestRunTagMapper;
@@ -62,13 +69,12 @@ public class BacktestRunPersistenceService {
         Long userId = CurrentUserContext.userIdOrNull();
         LocalDateTime start = toDateTime(params.getStartTime());
         LocalDateTime end = toDateTime(params.getEndTime());
-        BigDecimal initialCash = params.getInitialCash() == null
-                ? BigDecimal.valueOf(10000)
-                : params.getInitialCash();
+        // 执行前已校验必填（FR-12）；这里不再以 10000 顶替
+        BigDecimal initialCash = java.util.Objects.requireNonNull(params.getInitialCash(), "initialCash");
         BigDecimal finalCash = BigDecimal.valueOf(result.getFinalCapital());
         String paramsSnapshot = buildParamsSnapshot(params);
         String dataSnapshot = buildDataSnapshot(params, dataMeta);
-        String resultSnapshot = schemaSupport.isResultJsonColumnAvailable() ? safeToJson(result) : null;
+        String resultSnapshot = schemaSupport.isResultJsonColumnAvailable() ? resultJson(result) : null;
         String codeVersion = buildIdentityProvider.getCodeVersion();
         String buildTime = buildIdentityProvider.getBuildTime();
         String paramsHash = computeParamsHash(paramsSnapshot, dataSnapshot, codeVersion);
@@ -125,19 +131,30 @@ public class BacktestRunPersistenceService {
     /**
      * 校验当前用户是否有权限访问指定的回测运行
      */
+    /** 数据库故障时上抛（N-18：此前返回 false，故障显示成「找不到运行」）。 */
     public boolean canAccessRun(String runId) {
-        try {
-            Long tenantId = CurrentUserContext.tenantIdOrDefault();
-            Long userId = CurrentUserContext.userIdOrNull();
-            var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
-            wrapper.eq(BacktestRun::getRunId, runId).eq(BacktestRun::getTenantId, tenantId);
-            if (!CurrentUserContext.isAdmin()) {
-                wrapper.and(qw -> qw.isNull(BacktestRun::getUserId).or().eq(BacktestRun::getUserId, userId));
-            }
-            return backtestRunMapper.selectOne(wrapper) != null;
-        } catch (Exception ex) {
-            return false;
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long userId = CurrentUserContext.userIdOrNull();
+        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
+        wrapper.eq(BacktestRun::getRunId, runId).eq(BacktestRun::getTenantId, tenantId);
+        if (!CurrentUserContext.isAdmin()) {
+            wrapper.and(qw -> qw.isNull(BacktestRun::getUserId).or().eq(BacktestRun::getUserId, userId));
         }
+        return backtestRunMapper.selectOne(wrapper) != null;
+    }
+
+    /**
+     * 一次运行的标签（数据版本、参数哈希、代码版本、费率……），按键排序（FR-15）。调用方先校验访问权；
+     * 数据库故障上抛，不当作「没有标签」。
+     */
+    public Map<String, String> loadRunTags(String runId) {
+        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRunTag>();
+        wrapper.eq(BacktestRunTag::getRunId, runId).orderByAsc(BacktestRunTag::getTagKey);
+        Map<String, String> tags = new java.util.LinkedHashMap<>();
+        for (BacktestRunTag tag : backtestRunTagMapper.selectList(wrapper)) {
+            tags.put(tag.getTagKey(), tag.getTagValue());
+        }
+        return tags;
     }
 
     /**
@@ -146,45 +163,41 @@ public class BacktestRunPersistenceService {
      * <p>仅返回轻量字段（不含 resultJson/paramsJson），用于历史列表和多 Run 对比选择。</p>
      */
     public java.util.List<Map<String, Object>> listRecentRuns(int limit) {
-        try {
-            Long tenantId = CurrentUserContext.tenantIdOrDefault();
-            Long userId = CurrentUserContext.userIdOrNull();
-            int safeLimit = Math.max(1, Math.min(limit, 50));
-            var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
-            wrapper.eq(BacktestRun::getTenantId, tenantId)
-                    .select(BacktestRun::getRunId, BacktestRun::getStrategyType, BacktestRun::getSymbol,
-                            BacktestRun::getIntervalVal, BacktestRun::getStartTime, BacktestRun::getEndTime,
-                            BacktestRun::getInitialCash, BacktestRun::getFinalCash, BacktestRun::getTotalReturn,
-                            BacktestRun::getMaxDrawdown, BacktestRun::getSharpeRatio, BacktestRun::getStatus,
-                            BacktestRun::getCreatedAt);
-            if (!CurrentUserContext.isAdmin()) {
-                wrapper.and(qw -> qw.isNull(BacktestRun::getUserId).or().eq(BacktestRun::getUserId, userId));
-            }
-            wrapper.orderByDesc(BacktestRun::getCreatedAt).last("LIMIT " + safeLimit);
-            java.util.List<BacktestRun> runs = backtestRunMapper.selectList(wrapper);
-            java.util.List<Map<String, Object>> result = new ArrayList<>();
-            for (BacktestRun run : runs) {
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("runId", run.getRunId());
-                row.put("strategyType", run.getStrategyType());
-                row.put("symbol", run.getSymbol());
-                row.put("interval", run.getIntervalVal());
-                row.put("startTime", run.getStartTime());
-                row.put("endTime", run.getEndTime());
-                row.put("initialCash", run.getInitialCash());
-                row.put("finalCash", run.getFinalCash());
-                row.put("totalReturn", run.getTotalReturn());
-                row.put("maxDrawdown", run.getMaxDrawdown());
-                row.put("sharpeRatio", run.getSharpeRatio());
-                row.put("status", run.getStatus());
-                row.put("createdAt", run.getCreatedAt());
-                result.add(row);
-            }
-            return result;
-        } catch (Exception ex) {
-            log.warn("List recent backtest runs failed: {}", ex.getMessage());
-            return java.util.List.of();
+        // 查询失败直接上抛，由全局异常处理返回错误；不能把故障伪装成空列表（FR-14）。
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long userId = CurrentUserContext.userIdOrNull();
+        int safeLimit = Math.max(1, Math.min(limit, 50));
+        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
+        wrapper.eq(BacktestRun::getTenantId, tenantId)
+                .select(BacktestRun::getRunId, BacktestRun::getStrategyType, BacktestRun::getSymbol,
+                        BacktestRun::getIntervalVal, BacktestRun::getStartTime, BacktestRun::getEndTime,
+                        BacktestRun::getInitialCash, BacktestRun::getFinalCash, BacktestRun::getTotalReturn,
+                        BacktestRun::getMaxDrawdown, BacktestRun::getSharpeRatio, BacktestRun::getStatus,
+                        BacktestRun::getCreatedAt);
+        if (!CurrentUserContext.isAdmin()) {
+            wrapper.and(qw -> qw.isNull(BacktestRun::getUserId).or().eq(BacktestRun::getUserId, userId));
         }
+        wrapper.orderByDesc(BacktestRun::getCreatedAt).last("LIMIT " + safeLimit);
+        java.util.List<BacktestRun> runs = backtestRunMapper.selectList(wrapper);
+        java.util.List<Map<String, Object>> result = new ArrayList<>();
+        for (BacktestRun run : runs) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("runId", run.getRunId());
+            row.put("strategyType", run.getStrategyType());
+            row.put("symbol", run.getSymbol());
+            row.put("interval", run.getIntervalVal());
+            row.put("startTime", run.getStartTime());
+            row.put("endTime", run.getEndTime());
+            row.put("initialCash", run.getInitialCash());
+            row.put("finalCash", run.getFinalCash());
+            row.put("totalReturn", run.getTotalReturn());
+            row.put("maxDrawdown", run.getMaxDrawdown());
+            row.put("sharpeRatio", run.getSharpeRatio());
+            row.put("status", run.getStatus());
+            row.put("createdAt", run.getCreatedAt());
+            result.add(row);
+        }
+        return result;
     }
 
     /**
@@ -363,13 +376,35 @@ public class BacktestRunPersistenceService {
         return safeToJson(snapshot);
     }
 
+    /**
+     * 序列化回测结果并检查是否放得进 {@code backtest_runs.result_json}（MEDIUMTEXT）。
+     *
+     * <p>超出时明确拒绝：截断会写入不可解析的 JSON，丢弃则让「已完成」的运行读不到成交与权益。</p>
+     */
+    private String resultJson(BacktestResult result) {
+        if (result == null) return null;
+        String json;
+        try {
+            json = objectMapper.writeValueAsString(result);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Backtest result serialization failed", e);
+        }
+        int bytes = json.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > RESULT_JSON_MAX_BYTES) {
+            throw new BusinessException(BizCode.BACKTEST_RESULT_TOO_LARGE,
+                    "回测结果过大（" + bytes / (1024 * 1024) + " MB），超过可保存的上限 16 MB。请缩短时间范围后重试。");
+        }
+        return json;
+    }
+
     private String safeToJson(Object obj) {
         if (obj == null) return null;
         try {
             return objectMapper.writeValueAsString(obj);
-        } catch (Exception e) {
-            log.warn("JSON serialization failed: {}", e.getMessage());
-            return obj.toString();
+        } catch (JsonProcessingException e) {
+            // 快照是复现与授权读取的依据，不能用 toString() 冒充 JSON 写库。
+            throw new IllegalStateException("Backtest snapshot serialization failed: "
+                    + obj.getClass().getSimpleName(), e);
         }
     }
 

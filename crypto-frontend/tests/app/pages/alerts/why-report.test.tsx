@@ -173,13 +173,13 @@ describe('Why report · reading', () => {
     expect(document.getElementById('evidence-onchain:SOL:15')?.className).toContain('border-brand')
   })
 
-  it('says a figure is not given, not unmeasured, when the report does not name its path', async () => {
+  // The path is on the envelope; the deprecated execution_path left in data is not read.
+  it('says a figure is not given, not unmeasured, when the report does not name its path [FR-37→M92]', async () => {
     serveWhy({
       why: () => {
         const sample = respondWith('cognition/why.fallback')
         return sample.json().then((body: unknown) => {
-          const data = isJson(body) && isJson(body['data']) ? { ...body['data'] } : {}
-          Reflect.deleteProperty(data, 'execution_path')
+          const data = isJson(body) && isJson(body['data']) ? body['data'] : {}
           return HttpResponse.json({ code: 200, message: 'Success', data })
         })
       },

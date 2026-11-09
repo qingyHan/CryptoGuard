@@ -83,11 +83,8 @@ export function useDqActions(
       setNotice(undefined)
     },
     busy: override.isPending || release.isPending || acknowledge.isPending,
-    override: (draft) =>
-      run('人工接管', () => override.mutateAsync({ draft, operator: operator ?? '' }), '已应用人工接管'),
-    release: (draft) =>
-      run('释放接管', () => release.mutateAsync({ draft, operator: operator ?? '' }), '已释放人工接管'),
-    acknowledge: (draft) =>
-      run('确认事件', () => acknowledge.mutateAsync({ draft, operator: operator ?? '' }), '已确认当前事件'),
+    override: (draft) => run('人工接管', () => override.mutateAsync(draft), '已应用人工接管'),
+    release: (draft) => run('释放接管', () => release.mutateAsync(draft), '已释放人工接管'),
+    acknowledge: (draft) => run('确认事件', () => acknowledge.mutateAsync(draft), '已确认当前事件'),
   }
 }

@@ -58,6 +58,17 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 日期时间参数无法解析（N-08）：此前未映射，落到 500。各入口能指明参数名的先自行转成 400，这里兜底。
+     */
+    @ExceptionHandler(java.time.format.DateTimeParseException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDateTimeParse(java.time.format.DateTimeParseException e) {
+        String msg = "日期时间格式错误：'" + e.getParsedString() + "'，期望 UTC ISO-8601 或 yyyy-MM-dd HH:mm:ss";
+        log.warn("日期时间参数无法解析");
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.badRequest(msg));
+    }
+
+    /**
      * 缺少必需请求参数（@RequestParam required=true）
      */
     @ExceptionHandler(MissingServletRequestParameterException.class)
@@ -136,6 +147,17 @@ public class GlobalExceptionHandler {
     /**
      * 业务异常（BizCode 携带 HTTP 状态码）
      */
+    /** 令牌吊销存储不可用（FR-50）：503，前端据此保留会话、显示服务故障并重试。 */
+    @ExceptionHandler(com.crypto.api.security.RevocationStoreUnavailableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleRevocationStoreUnavailable(
+            com.crypto.api.security.RevocationStoreUnavailableException e) {
+        log.warn("令牌吊销存储不可用 type={}", exceptionType(e));
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(org.springframework.http.HttpHeaders.RETRY_AFTER, "5")
+                .body(ApiResponse.error(com.crypto.api.exception.BizCode.AUTH_BACKEND_UNAVAILABLE.getCode(),
+                        "Authentication backend unavailable"));
+    }
+
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException e) {
         int statusCode = e.getHttpStatus() != null ? e.getHttpStatus().value() : 500;

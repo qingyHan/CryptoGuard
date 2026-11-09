@@ -92,7 +92,35 @@ export interface DriftReading {
   status: DriftStatus | undefined
 }
 
-/** GET /analysis/model/drift, oldest first. */
+/** The drift score thresholds the backend judges states by (FR-04): WARNING from `warn`, ALERT from `alert`. */
+interface DriftThresholds {
+  warn: number
+  alert: number
+  windowMinutes: number | undefined
+}
+
+export interface DriftReport {
+  readings: readonly DriftReading[]
+  /** Undefined when the backend did not say. */
+  thresholds: DriftThresholds | undefined
+}
+
+/** GET /analysis/model/drift: the readings and the thresholds their states were judged by. */
+export function driftReportFrom(data: unknown): DriftReport {
+  const readings = driftFrom(data)
+  const raw = isRecord(data) && isRecord(data['thresholds']) ? data['thresholds'] : undefined
+  const warn = raw === undefined ? undefined : numberIn(raw, 'warn')
+  const alert = raw === undefined ? undefined : numberIn(raw, 'alert')
+  return {
+    readings,
+    thresholds:
+      raw !== undefined && warn !== undefined && alert !== undefined
+        ? { warn, alert, windowMinutes: countIn(raw, 'windowMinutes') }
+        : undefined,
+  }
+}
+
+/** The readings of GET /analysis/model/drift, oldest first. */
 export function driftFrom(data: unknown): readonly DriftReading[] {
   const { items } = modelItemsOf(data)
   return items

@@ -290,4 +290,19 @@ class ClickHouseDqRepositoryTest {
     private interface SupplierWithResult<T> {
         T get();
     }
+
+    @Test
+    void quarantineExchangeFilterIgnoresCase() {
+        // FR-45：隔离事件的交易所为小写，按 OKX 筛选曾得到空结果
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        repository.queryDqQuarantineEvents(null, "OKX", null, 50);
+
+        String sql = org.mockito.Mockito.mockingDetails(clickHouseJdbcTemplate).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("queryForList"))
+                .map(invocation -> (String) invocation.getArgument(0))
+                .findFirst()
+                .orElseThrow();
+
+        assertTrue(sql.contains("AND lower(exchange) = lower(?)"), sql);
+    }
 }

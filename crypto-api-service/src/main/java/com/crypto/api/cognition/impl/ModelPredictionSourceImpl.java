@@ -2,7 +2,6 @@ package com.crypto.api.cognition.impl;
 
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.ModelPredictionSource;
-import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -83,7 +82,7 @@ public class ModelPredictionSourceImpl implements ModelPredictionSource {
                     map.put("recommendation_status", rs.getString("recommendation_status"));
                     map.put("model_version", rs.getString("model_version"));
                     map.put("feature_version", rs.getString("feature_version"));
-                    LocalDateTime observedAt = DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("ts"));
+                    LocalDateTime observedAt = com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ts");
                     map.put("ts", observedAt == null ? null : observedAt.toInstant(ZoneOffset.UTC).toString());
                     map.put("timeframe", rs.getString("timeframe"));
                     map.put("source", "ads_model_signal_active_1m");

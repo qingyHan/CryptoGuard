@@ -22,7 +22,7 @@ class AlertNotificationDispatcherTest {
 
     private AlertNotificationDispatcher dispatcher(LocalDateTime now) {
         return new AlertNotificationDispatcher(mapper, realtime, client,
-                mock(PlatformTransactionManager.class), () -> now);
+                mock(PlatformTransactionManager.class), () -> now, 8);
     }
 
     private AlertNotificationDelivery task(String channel) {
@@ -43,6 +43,25 @@ class AlertNotificationDispatcherTest {
         assertEquals("DELIVERED", dispatcher(noon.plusMinutes(1)).deliver(task));
         verify(client, times(2)).sendPayload("WEBHOOK", Map.of("message", "原始通知"), task.getIdempotencyKey());
         assertEquals(2, task.getAttemptCount());
+    }
+
+    @Test
+    void aDeliveryThatKeepsFailingGivesUpAfterTheMaximumAttempts() {
+        // C-09：此前失败投递没有上限，退避封顶 1 小时后永久重试
+        AlertNotificationDelivery task = task("WEBHOOK");
+        task.setAttemptCount(6);
+        when(mapper.updateById(task)).thenReturn(1);
+        when(client.sendPayload(eq("WEBHOOK"), anyMap(), eq(task.getIdempotencyKey())))
+                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.failed("TIMEOUT"));
+
+        assertEquals("FAILED", dispatcher(noon).deliver(task));
+        assertEquals(7, task.getAttemptCount());
+        assertNotNull(task.getNextAttemptAt());
+
+        assertEquals("DEAD_LETTER", dispatcher(noon.plusHours(1)).deliver(task));
+        assertEquals(8, task.getAttemptCount());
+        assertEquals("MAX_ATTEMPTS_EXHAUSTED:TIMEOUT", task.getRoutingReason());
+        assertNull(task.getNextAttemptAt(), "死信不再排入重试");
     }
 
     @Test
@@ -70,6 +89,53 @@ class AlertNotificationDispatcherTest {
         when(mapper.updateById(task)).thenReturn(1);
         assertEquals("FAILED", dispatcher(noon).deliver(task));
         verifyNoInteractions(client);
+    }
+
+    @Test
+    void sharedArbitragePushCarriesTheNetSpreadThePipelineWrites() {
+        // FR-38：套利分析写 netSpreadPct/grossSpreadPct（百分数），推送曾读不存在的 spreadPct，价差恒为 0
+        Map<String, Object> metadata = new java.util.HashMap<>();
+        metadata.put("minExchange", "okx");
+        metadata.put("maxExchange", "binance");
+        metadata.put("minPrice", 100.0);
+        metadata.put("maxPrice", 100.4);
+        metadata.put("spread", 0.4);
+        metadata.put("grossSpreadPct", 0.4);
+        metadata.put("netSpreadPct", 0.12);
+        AlertRecord alert = AlertRecord.builder().id(6L).tenantId(1L)
+                .alertType(AlertType.ARBITRAGE_OPPORTUNITY).symbol("BTC-USDT").metadata(metadata).build();
+        AlertNotificationDelivery task = task("ALERT_BROADCAST");
+        task.setNotificationType("ALERT_EVENT");
+        task.setPayloadJson(JsonUtil.toJson(alert));
+        when(mapper.updateById(task)).thenReturn(1);
+        org.mockito.ArgumentCaptor<com.crypto.common.entity.ArbitrageAlertEvent> pushed =
+                org.mockito.ArgumentCaptor.forClass(com.crypto.common.entity.ArbitrageAlertEvent.class);
+
+        dispatcher(noon).deliver(task);
+
+        verify(realtime).pushArbitrage(pushed.capture());
+        assertEquals(0, new java.math.BigDecimal("0.0012").compareTo(pushed.getValue().getSpreadPct()));
+        assertEquals(0, new java.math.BigDecimal("100.4").compareTo(pushed.getValue().getHighPrice()));
+    }
+
+    @Test
+    void arbitragePushWithoutSpreadFiguresSendsUnknownNotZero() {
+        AlertRecord alert = AlertRecord.builder().id(7L).tenantId(1L)
+                .alertType(AlertType.ARBITRAGE_OPPORTUNITY).symbol("BTC-USDT")
+                .metadata(Map.of("minExchange", "okx", "maxExchange", "binance")).build();
+        AlertNotificationDelivery task = task("ALERT_BROADCAST");
+        task.setNotificationType("ALERT_EVENT");
+        task.setPayloadJson(JsonUtil.toJson(alert));
+        when(mapper.updateById(task)).thenReturn(1);
+        org.mockito.ArgumentCaptor<com.crypto.common.entity.ArbitrageAlertEvent> pushed =
+                org.mockito.ArgumentCaptor.forClass(com.crypto.common.entity.ArbitrageAlertEvent.class);
+
+        dispatcher(noon).deliver(task);
+
+        verify(realtime).pushArbitrage(pushed.capture());
+        org.junit.jupiter.api.Assertions.assertNull(pushed.getValue().getSpreadPct());
+        org.junit.jupiter.api.Assertions.assertNull(pushed.getValue().getHighPrice());
+        org.junit.jupiter.api.Assertions.assertNull(pushed.getValue().getSpread());
     }
 
     @Test

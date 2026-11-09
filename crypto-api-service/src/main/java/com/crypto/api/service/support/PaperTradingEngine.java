@@ -47,16 +47,44 @@ public class PaperTradingEngine {
                 new BacktestTradingEngine(strategyName(normalized), params));
     }
 
-    public static PaperTradingEngine restore(String accountId, String symbol,
-            String strategyType, BacktestParams params, BacktestTradingEngine.State state) {
-        String normalized = normalizeStrategy(strategyType);
-        return new PaperTradingEngine(accountId, symbol, normalized, params,
-                BacktestTradingEngine.restore(strategyName(normalized), params, state));
+    /** 最近一次被采纳的 Bar 的喂数元数据，随账户持久化，恢复引擎时带回（FR-41）。 */
+    public record FeedState(String feedMode, String interval, String signal, String signalSource,
+            String dataSource, Long dataFreshnessMs) {
+        public static final FeedState NONE = new FeedState(null, null, null, null, null, null);
     }
 
+    public static PaperTradingEngine restore(String accountId, String symbol,
+            String strategyType, BacktestParams params, BacktestTradingEngine.State state) {
+        return restore(accountId, symbol, strategyType, params, state, FeedState.NONE);
+    }
+
+    public static PaperTradingEngine restore(String accountId, String symbol, String strategyType,
+            BacktestParams params, BacktestTradingEngine.State state, FeedState feed) {
+        String normalized = normalizeStrategy(strategyType);
+        PaperTradingEngine engine = new PaperTradingEngine(accountId, symbol, normalized, params,
+                BacktestTradingEngine.restore(strategyName(normalized), params, state));
+        engine.feedMode = feed.feedMode();
+        engine.interval = feed.interval();
+        engine.signal = feed.signal();
+        engine.signalSource = feed.signalSource();
+        engine.dataSource = feed.dataSource();
+        engine.dataFreshnessMs = feed.dataFreshnessMs();
+        return engine;
+    }
+
+    /** 喂一根 Bar；应答说明是否被采纳（FR-22：此前重复或更早的 Bar 被静默忽略）。 */
     public PaperTradingSnapshot onBar(PaperTradingBarRequest bar) {
-        if (isDuplicateOrStale(bar.getTimestamp())) {
-            return snapshot();
+        // 请求体已按 @Positive 校验；内部喂数路径（实时、调度）不经过校验，这里再守一道
+        if (bar.getOpen() == null || bar.getOpen().signum() <= 0
+                || bar.getClose() == null || bar.getClose().signum() <= 0) {
+            throw new IllegalArgumentException("paper trading bar prices must be positive");
+        }
+        String rejectReason = rejectReason(bar.getTimestamp());
+        if (rejectReason != null) {
+            PaperTradingSnapshot ignored = snapshot();
+            ignored.setAccepted(false);
+            ignored.setRejectReason(rejectReason);
+            return ignored;
         }
         String signal = normalizeSignal(bar.getSignal());
         String label = (bar.getSignalLabel() == null || bar.getSignalLabel().isBlank())
@@ -64,7 +92,9 @@ public class PaperTradingEngine {
                 : bar.getSignalLabel();
         applyFeedMetadata(bar, signal);
         tradingEngine.onBar(bar.getTimestamp(), bar.getOpen(), bar.getClose(), signal, label);
-        return snapshot();
+        PaperTradingSnapshot taken = snapshot();
+        taken.setAccepted(true);
+        return taken;
     }
 
     public PaperTradingSnapshot close(BigDecimal lastPrice) {
@@ -74,7 +104,7 @@ public class PaperTradingEngine {
 
     public PaperTradingSnapshot snapshot() {
         BacktestResult result = tradingEngine.getResult();
-        BacktestMetricsCalculator.apply(result, tradingEngine.getCash(),
+        BacktestMetricsCalculator.apply(result, tradingEngine.getInitialCash(), tradingEngine.getMarkedEquity(),
                 tradingEngine.getTotalFees(), tradingEngine.getTotalSlippage());
         return PaperTradingSnapshot.builder()
                 .accountId(accountId)
@@ -93,6 +123,9 @@ public class PaperTradingEngine {
                 .dataFreshnessMs(dataFreshnessMs)
                 .engineState(tradingEngine.snapshotState())
                 .params(params)
+                .feeRate(params.getFeeRate())
+                .slippageBps(params.getSlippageBps())
+                .positionSize(params.getPositionSize())
                 .updatedAt(DateTimeUtil.nowUtcInstant().toEpochMilli())
                 .build();
     }
@@ -113,12 +146,15 @@ public class PaperTradingEngine {
         return strategyType;
     }
 
-    private boolean isDuplicateOrStale(Long timestamp) {
-        if (timestamp == null) {
-            return false;
+    private String rejectReason(Long timestamp) {
+        Long last = timestamp == null ? null : lastProcessedBarTimestamp();
+        if (last == null) {
+            return null;
         }
-        Long last = lastProcessedBarTimestamp();
-        return last != null && timestamp <= last;
+        if (timestamp.equals(last)) {
+            return "DUPLICATE";
+        }
+        return timestamp < last ? "STALE" : null;
     }
 
     private void applyFeedMetadata(PaperTradingBarRequest bar, String signal) {

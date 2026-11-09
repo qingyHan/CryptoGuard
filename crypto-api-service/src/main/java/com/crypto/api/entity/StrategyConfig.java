@@ -110,6 +110,7 @@ public class StrategyConfig implements Serializable {
      * 逻辑删除
      */
     @TableField("is_deleted")
+    @com.baomidou.mybatisplus.annotation.TableLogic
     private Integer isDeleted;
 
     /**

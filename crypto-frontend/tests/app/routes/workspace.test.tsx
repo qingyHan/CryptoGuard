@@ -39,6 +39,7 @@ interface Calls {
   refresh: number
   me: number
   logout: number
+  logoutAll: number
 }
 
 /**
@@ -49,12 +50,14 @@ function serveAuth({
   refresh = 'ok',
   me = 'ok',
   logout = 'ok',
+  logoutAll = 'ok',
 }: {
   refresh?: 'ok' | 'ok-without-user' | 'rejected'
   me?: 'ok' | 'failed'
   logout?: 'ok' | 'failed'
+  logoutAll?: 'ok' | 'unavailable'
 } = {}): Calls {
-  const calls: Calls = { refresh: 0, me: 0, logout: 0 }
+  const calls: Calls = { refresh: 0, me: 0, logout: 0, logoutAll: 0 }
   server.use(
     http.post('/api/auth/refresh', () => {
       calls.refresh += 1
@@ -86,6 +89,10 @@ function serveAuth({
       calls.logout += 1
       return respondWith(logout === 'ok' ? 'auth/logout.ok' : 'auth/logout.failed')
     }),
+    http.post('/api/auth/logout-all', () => {
+      calls.logoutAll += 1
+      return respondWith(logoutAll === 'ok' ? 'auth/logout-all.ok' : 'auth/logout-all.unavailable')
+    }),
   )
   return calls
 }
@@ -99,7 +106,7 @@ describe('workspace guard', () => {
       expect(router.state.location.pathname).toBe('/login')
     })
     expect(router.state.location.search).toEqual({ redirect: '/settings?tab=account' })
-    expect(calls).toEqual({ refresh: 1, me: 0, logout: 0 })
+    expect(calls).toEqual({ refresh: 1, me: 0, logout: 0, logoutAll: 0 })
   })
 
   it('renews a session from the refresh cookie and shows the user the renewal names, without asking /auth/me', async () => {
@@ -108,7 +115,7 @@ describe('workspace guard', () => {
 
     expect(await screen.findByRole('heading', { name: '设置', level: 1 })).toBeInTheDocument()
     expect(await screen.findByText('值守分析员', { selector: 'p' })).toBeInTheDocument()
-    expect(calls).toEqual({ refresh: 1, me: 0, logout: 0 })
+    expect(calls).toEqual({ refresh: 1, me: 0, logout: 0, logoutAll: 0 })
   })
 
   it('asks /auth/me for the profile when the renewal does not include it', async () => {
@@ -457,6 +464,45 @@ describe('signing out', () => {
       expect(ended).toHaveBeenCalledWith('signed-out')
     })
     expect(platform.session.token()).toBeUndefined()
+  })
+
+  it('signs out on every device once confirmed, and ends the session here [FR-26→M97]', async () => {
+    const user = userEvent.setup()
+    const calls = serveAuth()
+    const { platform } = await renderRoute({ history: ['/settings'] })
+    const ended = vi.fn<(reason: string) => void>()
+    platform.session.onInvalidated(ended)
+
+    await user.click(await screen.findByRole('button', { name: '退出所有设备' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '退出所有设备' })
+    expect(
+      within(dialog).getByText('你在所有设备上的登录都会失效，包括这台浏览器，各处都需要重新登录。'),
+    ).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '退出所有设备' }))
+
+    await waitFor(() => {
+      expect(ended).toHaveBeenCalledWith('signed-out')
+    })
+    expect(calls).toMatchObject({ logoutAll: 1, logout: 0 })
+    expect(platform.session.token()).toBeUndefined()
+  })
+
+  it('stays signed in and says the other devices are still signed in when the backend could not end them [FR-26→M97]', async () => {
+    const user = userEvent.setup()
+    const calls = serveAuth({ logoutAll: 'unavailable' })
+    const { platform } = await renderRoute({ history: ['/settings'] })
+    const ended = vi.fn<(reason: string) => void>()
+    platform.session.onInvalidated(ended)
+
+    await user.click(await screen.findByRole('button', { name: '退出所有设备' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '退出所有设备' })
+    await user.click(within(dialog).getByRole('button', { name: '退出所有设备' }))
+
+    expect(await screen.findByText('其他设备的登录没有结束')).toBeInTheDocument()
+    expect(screen.getByText(/这台浏览器仍处于登录状态/)).toBeInTheDocument()
+    expect(calls.logoutAll).toBe(1)
+    expect(ended).not.toHaveBeenCalled()
+    expect(platform.session.token()).toBeDefined()
   })
 
   it('is offered in the account menu too', async () => {

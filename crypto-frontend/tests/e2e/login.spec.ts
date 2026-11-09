@@ -243,15 +243,19 @@ test.describe('sign-up', () => {
     const signUp = page.getByRole('dialog', { name: '创建账号' })
 
     await signUp.getByLabel('用户名', { exact: true }).fill('analyst')
-    await signUp.getByLabel('密码', { exact: true }).fill('s3cret!')
-    await signUp.getByLabel('确认密码', { exact: true }).fill('s3cret!')
+    await signUp.getByLabel('密码', { exact: true }).fill('s3cret!8')
+    await signUp.getByLabel('确认密码', { exact: true }).fill('s3cret!8')
     const request = page.waitForRequest('**/api/auth/register')
     await signUp.getByRole('button', { name: '创建账号', exact: true }).click()
 
-    expect((await request).postDataJSON()).toEqual({ username: 'analyst', password: 's3cret!', displayName: 'analyst' })
+    expect((await request).postDataJSON()).toEqual({
+      username: 'analyst',
+      password: 's3cret!8',
+      displayName: 'analyst',
+    })
     await expect(signIn(page).getByRole('status')).toHaveText('账号 analyst 已创建，请登录。')
     await expect(signIn(page).getByLabel('用户名', { exact: true })).toHaveValue('analyst')
-    await signIn(page).getByLabel('密码', { exact: true }).fill('s3cret!')
+    await signIn(page).getByLabel('密码', { exact: true }).fill('s3cret!8')
     await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
     await expect(page).toHaveURL(/\/dashboard$/)
   })

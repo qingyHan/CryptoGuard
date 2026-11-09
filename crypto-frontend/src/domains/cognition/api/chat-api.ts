@@ -4,7 +4,7 @@
  * once more as a JSON reply. Once the server answered with a stream it may have claimed and started the
  * turn, so nothing after that is retried: a replay could run the turn twice or be refused as a conflict.
  */
-import { ApiError, type HttpClient } from '@/shared/lib/http'
+import { ApiError, type HttpClient, type ResponseOrigin } from '@/shared/lib/http'
 
 import type { AgentReply } from '../model/reply'
 import {
@@ -20,6 +20,24 @@ import {
 import { TurnFailure, type ChatTurn } from '../model/turn'
 import { agentReplyOf } from './dto'
 import { cognitionEndpoints } from './endpoints'
+
+/** A turn as the backend's chat request takes it: the subject's kind, alert and evidence only when there is one (FR-02). */
+function bodyOf(turn: ChatTurn): Readonly<Record<string, unknown>> {
+  const { context } = turn
+  return {
+    sessionId: turn.sessionId,
+    symbol: turn.symbol,
+    message: turn.message,
+    requestId: turn.requestId,
+    ...(context === undefined
+      ? {}
+      : {
+          kind: context.kind,
+          ...(context.alertId === undefined ? {} : { alertId: context.alertId }),
+          ...(context.evidenceNodeIds.length === 0 ? {} : { evidenceNodeIds: context.evidenceNodeIds }),
+        }),
+  }
+}
 
 /** The whole turn, stream included, ends after this long. */
 const TURN_TIMEOUT_MS = 120_000
@@ -117,7 +135,7 @@ async function streamTurn(http: HttpClient, turn: ChatTurn): Promise<AgentReply 
     let response: Response
     try {
       response = await http.open(cognitionEndpoints.chatStream, {
-        body: { sessionId: turn.sessionId, symbol: turn.symbol, message: turn.message, requestId: turn.requestId },
+        body: bodyOf(turn),
         signal: limit.signal,
         accept: 'text/event-stream',
       })
@@ -165,16 +183,26 @@ async function streamTurn(http: HttpClient, turn: ChatTurn): Promise<AgentReply 
   }
 }
 
+/** The answer as the envelope describes it: a fallback and its reason when it names one, else as the answer said. */
+function withOrigin(reply: AgentReply, origin: ResponseOrigin): AgentReply {
+  if (origin.source === 'DETERMINISTIC_FALLBACK')
+    return { ...reply, templateFallback: true, fallbackReason: origin.fallbackReason }
+  if (origin.source === 'SIDECAR') return { ...reply, templateFallback: false, fallbackReason: undefined }
+  return reply
+}
+
 /** One turn of the investigation: streamed, or once as JSON when the stream could not start (5xx). */
 export async function askAgent(http: HttpClient, turn: ChatTurn): Promise<AgentReply> {
   const streamed = await streamTurn(http, turn)
   if (streamed !== 'retry-as-json') return streamed
   try {
     return await http.send(cognitionEndpoints.chat, {
-      body: { sessionId: turn.sessionId, symbol: turn.symbol, message: turn.message, requestId: turn.requestId },
+      body: bodyOf(turn),
       signal: turn.signal,
       timeoutMs: TURN_TIMEOUT_MS,
-      parse: (data) => agentReplyOf(data),
+      // FR-37: once as JSON the envelope says whether the answer is a template fallback; the stream's
+      // final event has no envelope and keeps saying it in the answer.
+      parse: (data, origin) => withOrigin(agentReplyOf(data), origin),
     })
   } catch (error) {
     if (turn.signal.aborted) throw new TurnFailure({ kind: 'stopped', reason: 'chat_stream_aborted' }, { cause: error })

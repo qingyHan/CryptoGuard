@@ -65,9 +65,16 @@ describe('isAllowed mirrors the backend’s subscription rule', () => {
 
   it('allows an admin topic to an admin, public sub-paths, and /topic/public/**', () => {
     expect(isAllowed('/topic/admin/settings', { ...analyst, roles: ['ROLE_ADMIN'] })).toBe(true)
-    expect(isAllowed('/topic/market/BTC-USDT', analyst)).toBe(true)
+    expect(isAllowed('/topic/price/BTC-USDT', analyst)).toBe(true)
     expect(isAllowed('/topic/public/anything', analyst)).toBe(true)
   })
+
+  it.each(['/topic/market', '/topic/market/BTC-USDT', '/topic/dq', '/topic/notification', '/topic/heartbeat'])(
+    'refuses %s, which nothing publishes to [FR-33→M99]',
+    (destination) => {
+      expect(isAllowed(destination, analyst)).toBe(false)
+    },
+  )
 
   it('refuses every tenant destination to a user without a tenant', () => {
     expect(isAllowed('/topic/tenant/7/alerts', { ...analyst, tenantId: null })).toBe(false)

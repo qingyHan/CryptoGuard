@@ -45,6 +45,42 @@ public final class MonitoringUtils {
     }
 
     /**
+     * 将监控读数转换为 Long；null、空白或无法解析时返回 null（未测量），不以 0 代替。
+     * 读取「可能尚未写入」的监控键时应使用本方法，而不是 {@link #toLong(Object)}。
+     */
+    public static Long toNullableLong(Object value) {
+        if (value == null) return null;
+        if (value instanceof Number number) return number.longValue();
+        String text = value.toString().trim();
+        if (text.isEmpty()) return null;
+        try {
+            return Long.parseLong(text);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 将监控读数转换为 Double；null、空白、无法解析或非有限值时返回 null（未测量），不以 0 代替。
+     */
+    public static Double toNullableDouble(Object value) {
+        if (value == null) return null;
+        double parsed;
+        if (value instanceof Number number) {
+            parsed = number.doubleValue();
+        } else {
+            String text = value.toString().trim();
+            if (text.isEmpty()) return null;
+            try {
+                parsed = Double.parseDouble(text);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return Double.isFinite(parsed) ? parsed : null;
+    }
+
+    /**
      * 将未知类型转换为 UTC LocalDateTime。
      */
     public static LocalDateTime toLocalDateTime(Object value) {

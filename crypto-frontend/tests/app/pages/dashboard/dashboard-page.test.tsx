@@ -420,7 +420,7 @@ describe('dashboard · reading and refreshing', () => {
     expect(screen.queryByText(/耗时/)).not.toBeInTheDocument()
   })
 
-  it('keeps each station to a line, folding the jobs that did not run and the longer wording away', async () => {
+  it('gives each station at most two lines under its name, folding the jobs that did not run away', async () => {
     serveDashboard({ overview: 'monitor/overview.flink-short' })
     await renderDashboard()
     const pipeline = region('数据管道')
@@ -432,8 +432,14 @@ describe('dashboard · reading and refreshing', () => {
     await userEvent.click(flink)
     expect(more).toHaveAttribute('open')
     expect(within(more ?? pipeline).getByText(/^未运行：/)).toBeVisible()
-    // The time of the last message is short on the line and whole in its title.
-    expect(within(pipeline).getByTitle(/^最近消息/)).toBeInTheDocument()
+    // The second line says in words how fresh each stage is.
+    expect(within(pipeline).getByText(/^最近消息 /)).toBeVisible()
+    expect(within(pipeline).getByText(/^检查点 /)).toBeVisible()
+    expect(within(pipeline).getByText(/^最近写入 /)).toBeVisible()
+    // The collector names its exchanges and how many pairs have enough of them.
+    const exchanges = within(within(pipeline).getByRole('list', { name: '交易所' })).getAllByRole('listitem')
+    expect(exchanges.map((item) => item.textContent)).toEqual(['Binance：在线', 'Bybit：在线', 'OKX：在线'])
+    expect(within(pipeline).getByText(/个交易对来源充足$/)).toBeVisible()
   })
 
   it('says a pipeline stage it cannot read is unknown, not failed [B-D7-13→M39]', async () => {

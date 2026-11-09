@@ -49,6 +49,11 @@ public class BollingerStrategy extends AbstractTradingStrategy {
     }
 
     @Override
+    protected void validateOtherParams(BacktestParams params) {
+        doubleParam(params, "stdDevMultiplier", "multiplier", DEFAULT_MULTIPLIER, 0.1, 10.0);
+    }
+
+    @Override
     protected void onBeforeLoop(List<KlineData> klines, BacktestParams params) {
         period = intParam(params, "bollingerPeriod", "period", DEFAULT_PERIOD, 2, 200);
         multiplier = doubleParam(params, "stdDevMultiplier", "multiplier", DEFAULT_MULTIPLIER, 0.1, 10.0);

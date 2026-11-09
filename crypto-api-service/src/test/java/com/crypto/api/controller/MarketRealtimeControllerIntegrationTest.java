@@ -105,6 +105,23 @@ class MarketRealtimeControllerIntegrationTest {
     }
 
     @Test
+    void getPricePassesOnTheFusionThresholdsAndLeavesThemOutWhenTheSnapshotHasNone() throws Exception {
+        // FR-25：融合快照带的阈值要到达前端读的 /market/price
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "fusedPrice", new BigDecimal("63000"),
+                "thresholds", Map.of("exclusionTrust", new BigDecimal("0.2"), "deviationSigma", new BigDecimal("3.0"))));
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.thresholds.exclusionTrust").value(0.2))
+                .andExpect(jsonPath("$.data.thresholds.deviationSigma").value(3.0));
+
+        when(marketDataService.getFusedTicker("ETH-USDT")).thenReturn(Map.of(
+                "stdSymbol", "ETH-USDT", "fusedPrice", new BigDecimal("3000")));
+        mockMvc.perform(get("/api/market/price").param("symbol", "ETH-USDT"))
+                .andExpect(jsonPath("$.data.thresholds").doesNotExist());
+    }
+
+    @Test
     void historicalFallbackDisclosesOriginWithoutInventingConfidence() throws Exception {
         when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
                 "stdSymbol", "BTC-USDT", "fusedPrice", new BigDecimal("100"),
@@ -213,6 +230,19 @@ class MarketRealtimeControllerIntegrationTest {
                 .andExpect(jsonPath("$.message").value("price not found for symbol: btcusdt"));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"unsupported", "okx", "binance"})
+    void getKlineShouldRejectSourcesItCannotServe(String source) throws Exception {
+        // N-14：K 线只有融合口径；此前 source 被忽略，okx 还会原样回显，读者以为拿到的是单所 K 线
+        mockMvc.perform(get("/api/market/kline")
+                        .param("symbol", "BTCUSDT")
+                        .param("source", source)
+                        .param("interval", "1m"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("fused")));
+        verify(marketDataService, org.mockito.Mockito.never()).getKlineData(any());
+    }
+
     @Test
     void getKlineShouldNormalizeSourceInResponse() throws Exception {
         when(marketDataService.getKlineData(any())).thenReturn(MarketDataDTO.KlineResponse.builder()
@@ -233,7 +263,7 @@ class MarketRealtimeControllerIntegrationTest {
 
         mockMvc.perform(get("/api/market/kline")
                         .param("symbol", "BTCUSDT")
-                        .param("source", "unsupported")
+                        .param("source", "FUSED")
                         .param("interval", "1m"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))

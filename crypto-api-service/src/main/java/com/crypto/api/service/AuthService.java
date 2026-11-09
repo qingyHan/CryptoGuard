@@ -19,6 +19,7 @@ import com.crypto.api.repository.UserRoleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.security.JwtTokenProvider;
 import com.crypto.api.security.JwtRevocationService;
+import com.crypto.api.security.RevocationStoreUnavailableException;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -164,6 +165,8 @@ public class AuthService {
         if (user == null) {
             throw new BadCredentialsException("Invalid username or password");
         }
+        // 撤销存储不可用时签发的令牌无法通过任何认证：如实返回 503，不签发（FR-50）
+        requireRevocationStore();
 
         List<String> roles = loadRoles(user.getId());
         AuthUserProfile profile = toProfile(user, roles);
@@ -204,6 +207,8 @@ public class AuthService {
         if (user == null || user.getStatus() == null || user.getStatus() != 1) {
             throw new BadCredentialsException("User not available");
         }
+        // 先确认撤销存储可用再轮换：否则旧 refresh 令牌被作废，新令牌却无法使用，用户被迫重新登录
+        requireRevocationStore();
 
         // 刷新令牌是一次性凭据。使用 token hash + revoked 条件原子更新，
         // 使并发 refresh 只有一个请求能够成功，避免同一旧令牌签发多个会话。
@@ -241,7 +246,7 @@ public class AuthService {
         return jwtTokenProvider.getRefreshTokenTtlSeconds();
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = RevocationStoreUnavailableException.class)
     public void logout(String refreshToken) {
         logout(refreshToken, null);
     }
@@ -250,9 +255,11 @@ public class AuthService {
      * 终止当前会话：撤销 refresh token，并在请求携带 access token 时立即加入 JWT 黑名单。
      * access token 不是数据库会话，不能只更新 refresh_tokens 表，否则泄露的 access token
      * 在自身过期前仍可调用受保护接口。
+     * <p>撤销存储不可用时，refresh 令牌在库中照常作废（不回滚），再以 503 如实告知 access 令牌的吊销没有记下。</p>
      */
-    @Transactional
+    @Transactional(noRollbackFor = RevocationStoreUnavailableException.class)
     public void logout(String refreshToken, String accessToken) {
+        RevocationStoreUnavailableException unrecorded = null;
         if (refreshToken != null && !refreshToken.isBlank()) {
             String refreshTokenHash = hashRefreshToken(refreshToken);
             LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
@@ -260,14 +267,17 @@ public class AuthService {
                     .set(RefreshToken::getRevoked, 1)
                     .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
             refreshTokenMapper.update(null, wrapper);
-            revokeJwt(refreshToken);
+            unrecorded = revokeJwtRecording(refreshToken, unrecorded);
         }
 
         if (accessToken != null && !accessToken.isBlank()) {
-            revokeJwt(accessToken);
+            unrecorded = revokeJwtRecording(accessToken, unrecorded);
         }
 
         if (refreshToken != null && !refreshToken.isBlank()) {
+            if (unrecorded != null) {
+                throw unrecorded;
+            }
             return;
         }
 
@@ -285,6 +295,45 @@ public class AuthService {
                 .set(RefreshToken::getRevoked, 1)
                 .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
         refreshTokenMapper.update(null, wrapper);
+        if (unrecorded != null) {
+            throw unrecorded;
+        }
+    }
+
+    /** 吊销一个令牌；撤销存储不可用时记下异常继续（其余作废照做），由调用方最后抛出。 */
+    /**
+     * 登出所有设备（FR-26）：作废该用户全部 refresh 令牌，并记下用户级吊销水位，此前签发的 access 令牌全部失效、
+     * 已建立的 WebSocket 会话断开。水位写不进时 refresh 令牌照常作废（不回滚），再以 503 如实告知。
+     */
+    @Transactional(noRollbackFor = RevocationStoreUnavailableException.class)
+    public void logoutAll(Long userId) {
+        if (jwtRevocationService == null) {
+            throw new IllegalStateException("token revocation service is not configured");
+        }
+        LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
+        wrapper.eq(RefreshToken::getUserId, userId)
+                .eq(RefreshToken::getRevoked, 0)
+                .set(RefreshToken::getRevoked, 1)
+                .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
+        refreshTokenMapper.update(null, wrapper);
+        jwtRevocationService.revokeAllForUser(userId, java.time.Instant.now(),
+                java.time.Duration.ofSeconds(jwtTokenProvider.getRefreshTokenTtlSeconds()));
+    }
+
+    private RevocationStoreUnavailableException revokeJwtRecording(String token,
+            RevocationStoreUnavailableException earlier) {
+        try {
+            revokeJwt(token);
+            return earlier;
+        } catch (RevocationStoreUnavailableException unavailable) {
+            return earlier == null ? unavailable : earlier;
+        }
+    }
+
+    private void requireRevocationStore() {
+        if (jwtRevocationService != null) {
+            jwtRevocationService.requireAvailable();
+        }
     }
 
     private void revokeJwt(String token) {
@@ -296,6 +345,8 @@ public class AuthService {
                 return;
             }
             jwtRevocationService.revoke(jwtTokenProvider.getJti(token), jwtTokenProvider.getExpiration(token));
+        } catch (RevocationStoreUnavailableException unavailable) {
+            throw unavailable;
         } catch (RuntimeException ex) {
             // 令牌解析失败不应把登出请求变成 500 响应。
             log.debug("忽略无效 JWT 吊销请求，errorType={}", ex.getClass().getSimpleName());

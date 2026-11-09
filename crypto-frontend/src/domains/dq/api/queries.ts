@@ -64,20 +64,17 @@ export const dqQueries = {
 
 const overrideMutation = (platform: Platform) =>
   mutationOptions({
-    mutationFn: ({ draft, operator }: { draft: OverrideDraft; operator: string }) =>
-      applyOverride(clientOf(platform.transport), draft, operator),
+    mutationFn: (draft: OverrideDraft) => applyOverride(clientOf(platform.transport), draft),
   })
 
 const releaseMutation = (platform: Platform) =>
   mutationOptions({
-    mutationFn: ({ draft, operator }: { draft: ReleaseDraft; operator: string }) =>
-      releaseOverride(clientOf(platform.transport), draft, operator),
+    mutationFn: (draft: ReleaseDraft) => releaseOverride(clientOf(platform.transport), draft),
   })
 
 const acknowledgeMutation = (platform: Platform) =>
   mutationOptions({
-    mutationFn: ({ draft, operator }: { draft: AcknowledgeDraft; operator: string }) =>
-      acknowledgeIncident(clientOf(platform.transport), draft, operator),
+    mutationFn: (draft: AcknowledgeDraft) => acknowledgeIncident(clientOf(platform.transport), draft),
   })
 
 export const dqMutations = { override: overrideMutation, release: releaseMutation, acknowledge: acknowledgeMutation }

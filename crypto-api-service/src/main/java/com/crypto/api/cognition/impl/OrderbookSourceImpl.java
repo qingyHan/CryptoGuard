@@ -36,7 +36,7 @@ public class OrderbookSourceImpl implements OrderbookSource {
 
     @Autowired
     public OrderbookSourceImpl(StringRedisTemplate redis, ObjectMapper objectMapper,
-                              @Value("${crypto.cognition.orderbook.freshness-ms:15000}") long freshnessMs) {
+                              @Value("${cognition.orderbook.freshness-ms:15000}") long freshnessMs) {
         this(redis, objectMapper, freshnessMs, Clock.systemUTC());
     }
 

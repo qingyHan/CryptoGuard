@@ -23,6 +23,7 @@ from typing import Any
 
 from crypto_cognition_sidecar.agent.contracts import (
     AgentResponse,
+    ChatContext,
     ChatMessage,
     ChatRole,
     ChatStep,
@@ -234,6 +235,7 @@ class AgentOrchestrator:
         on_event: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
         mode: str = "agent",
         checkpointer: Any = None,
+        context: ChatContext | None = None,
     ) -> AgentResponse:
         """执行一次带证据门禁的 Agent turn，并按需发布有界进度事件。
 
@@ -257,6 +259,7 @@ class AgentOrchestrator:
             mode=mode,
             emit=emit,
             checkpointer=checkpointer,
+            context=context,
         )
 
     def _bounded_context_messages(
@@ -264,10 +267,18 @@ class AgentOrchestrator:
         chat_history: list[ChatMessage | dict[str, Any]] | None,
         symbol: str,
         query: str,
+        context: ChatContext | dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        """限制历史与本轮问题总量，避免输入撑爆模型上下文或请求体。"""
+        """限制历史与本轮问题总量，避免输入撑爆模型上下文或请求体。
+
+        FR-02：本轮问题的结构化上下文（预警、证据节点）与交易对写在同一行，作为模型可见的上下文。
+        """
         current_query = str(query or "")[:_MAX_CONTEXT_MESSAGE_CHARS]
-        query_message = f"(symbol: {symbol})\n{current_query}"
+        if isinstance(context, dict):
+            context = ChatContext.model_validate(context)
+        described = context.describe() if context is not None else ""
+        header = f"symbol: {symbol}" + (f"; {described}" if described else "")
+        query_message = f"({header})\n{current_query}"
         remaining = max(0, _MAX_CONTEXT_CHARS - len(query_message))
         bounded_history: list[dict[str, Any]] = []
         for message in reversed((chat_history or [])[-self._history_limit :]):

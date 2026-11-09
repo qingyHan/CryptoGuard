@@ -1,5 +1,11 @@
 package com.crypto.api.config;
 
+import org.springframework.web.socket.handler.WebSocketHandlerDecorator;
+import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
+import org.springframework.web.socket.WebSocketSession;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.context.annotation.Bean;
+import com.crypto.api.websocket.WebSocketSessionRegistry;
 import com.crypto.api.security.JwtTokenProvider;
 import com.crypto.api.security.JwtRevocationService;
 import com.crypto.api.security.AuthContext;
@@ -40,12 +46,41 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Value("${websocket.allowed-origins:" + DEFAULT_ORIGINS + "}")
     private String allowedOrigins;
 
+    /** CONNECT 时记下的令牌 jti，SUBSCRIBE 时据此复查吊销（N-06）。 */
+    private static final String JTI_ATTRIBUTE = "cg.jti";
+
     private final JwtTokenProvider jwtTokenProvider;
     private final JwtRevocationService revocationService;
+    private final WebSocketSessionRegistry sessionRegistry;
 
     public WebSocketConfig(JwtTokenProvider jwtTokenProvider, JwtRevocationService revocationService) {
         this.jwtTokenProvider = jwtTokenProvider;
         this.revocationService = revocationService;
+        this.sessionRegistry = new WebSocketSessionRegistry(revocationService);
+    }
+
+    /** 会话与令牌的登记：吊销事件与周期巡检据此断开令牌已失效的会话。 */
+    @Bean
+    public WebSocketSessionRegistry webSocketSessionRegistry() {
+        return sessionRegistry;
+    }
+
+    @Override
+    public void configureWebSocketTransport(@NonNull WebSocketTransportRegistration registration) {
+        registration.addDecoratorFactory(handler -> new WebSocketHandlerDecorator(handler) {
+            @Override
+            public void afterConnectionEstablished(@NonNull WebSocketSession session) throws Exception {
+                sessionRegistry.opened(session);
+                super.afterConnectionEstablished(session);
+            }
+
+            @Override
+            public void afterConnectionClosed(@NonNull WebSocketSession session, @NonNull CloseStatus closeStatus)
+                    throws Exception {
+                sessionRegistry.closed(session.getId());
+                super.afterConnectionClosed(session, closeStatus);
+            }
+        });
     }
 
     /**
@@ -105,7 +140,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                                  && JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(jwtTokenProvider.getTokenType(token))
                                  && jwtTokenProvider.getJti(token) != null
                                  && !jwtTokenProvider.getJti(token).isBlank()
-                                 && !revocationService.isRevoked(jwtTokenProvider.getJti(token))) {
+                                 && !revocationService.isRevoked(jwtTokenProvider.getJti(token))
+                                 && !revocationService.isRevokedForUser(jwtTokenProvider.getUserId(token),
+                                         jwtTokenProvider.parseClaims(token).getIssuedAt())) {
                              String username = jwtTokenProvider.getUsername(token);
                              List<String> roles = jwtTokenProvider.getRoles(token).stream()
                                      .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase())
@@ -123,6 +160,15 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                                      .roles(roles)
                                      .build());
                              accessor.setUser(auth);
+                             String jti = jwtTokenProvider.getJti(token);
+                             if (accessor.getSessionAttributes() != null) {
+                                 accessor.getSessionAttributes().put(JTI_ATTRIBUTE, jti);
+                             }
+                             java.util.Date issuedAt = jwtTokenProvider.parseClaims(token).getIssuedAt();
+                             sessionRegistry.authenticated(accessor.getSessionId(), jti,
+                                     jwtTokenProvider.getExpiration(token).toInstant(java.time.ZoneOffset.UTC).toEpochMilli(),
+                                     jwtTokenProvider.getUserId(token),
+                                     issuedAt == null ? null : issuedAt.toInstant().getEpochSecond());
                             log.debug("WebSocket STOMP CONNECT 鉴权成功: user={}", username);
                         } else {
                             log.warn("WebSocket STOMP CONNECT 鉴权失败: invalid JWT token");
@@ -142,6 +188,13 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 }
                 // 订阅访问范围必须来自认证主体，不能仅凭可猜测的主题路径。
                 if (accessor != null && StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+                    // 订阅时复查令牌：CONNECT 之后登出或过期的会话不能再订阅（N-06）
+                    if (tokenEnded(accessor)) {
+                        log.warn("Reject STOMP SUBSCRIBE: token revoked or expired, sessionId={}",
+                                accessor.getSessionId());
+                        throw new org.springframework.messaging.MessageDeliveryException(
+                                "Token revoked or expired");
+                    }
                     String dest = accessor.getDestination();
                     java.security.Principal user = accessor.getUser();
                     if (!(user instanceof org.springframework.security.core.Authentication authentication)
@@ -157,7 +210,26 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         });
     }
 
-    /** 实时订阅按公共、租户、用户和管理员范围校验。 */
+    /** 会话所用令牌已过期或已被吊销；吊销存储不可用时按已失效处理（fail-closed）。 */
+    private boolean tokenEnded(StompHeaderAccessor accessor) {
+        if (sessionRegistry.expired(accessor.getSessionId())) {
+            return true;
+        }
+        Object jti = accessor.getSessionAttributes() == null ? null : accessor.getSessionAttributes().get(JTI_ATTRIBUTE);
+        if (!(jti instanceof String value)) {
+            return true;
+        }
+        try {
+            return revocationService.isRevoked(value) || sessionRegistry.revokedForUser(accessor.getSessionId());
+        } catch (com.crypto.api.security.RevocationStoreUnavailableException unavailable) {
+            return true;
+        }
+    }
+
+    /**
+     * 实时订阅按公共、租户、用户和管理员范围校验。公共主题只列 WebSocketPushService 实际发送的
+     * （FR-33：/topic/market、/topic/dq、/topic/notification、/topic/heartbeat 无发布者，已移出）。
+     */
     private boolean isDestinationAllowed(String dest, java.security.Principal user) {
         if (dest.startsWith("/topic/tenant/")) {
             return isTenantDestinationAllowed(dest, user);
@@ -173,12 +245,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
             return topicMatches(dest, "/topic/alerts")
                     || topicMatches(dest, "/topic/alert-brief")
                     || topicMatches(dest, "/topic/price")
-                    || topicMatches(dest, "/topic/market")
                     || topicMatches(dest, "/topic/arbitrage")
-                    || topicMatches(dest, "/topic/dq")
                     || topicMatches(dest, "/topic/dq-quarantine")
-                    || topicMatches(dest, "/topic/notification")
-                    || topicMatches(dest, "/topic/heartbeat")
                     // /topic/system：系统级广播（WebSocketPushService 推送），此前 ACL 漏配
                     // 导致客户端订阅被拒 → STOMP ERROR 帧拆毁整条实时连接。
                     || topicMatches(dest, "/topic/system")

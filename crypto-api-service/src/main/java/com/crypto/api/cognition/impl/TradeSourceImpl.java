@@ -11,7 +11,6 @@ import org.springframework.stereotype.Service;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -106,8 +105,7 @@ public class TradeSourceImpl implements TradeSource {
 
         @Override
         public TradeEvent mapRow(ResultSet rs, int rowNum) throws SQLException {
-            Timestamp eventTimeTs = rs.getTimestamp("event_time");
-            Long eventTimeMillis = eventTimeTs != null ? eventTimeTs.getTime() : null;
+            Long eventTimeMillis = com.crypto.api.support.JdbcTimes.utcEpochMillis(rs, "event_time");
 
             // 侧边主动买卖解析: side='sell' 代表买方是 Maker (被动成交，主动卖单砸盘)
             String side = rs.getString("side");

@@ -9,7 +9,6 @@ import org.springframework.jdbc.core.RowMapper;
 
 import java.math.BigDecimal;
 import java.sql.ResultSet;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -35,7 +34,9 @@ class ModelPredictionSourceImplTest {
             when(row.getString(field)).thenReturn(expected.path(field).asText());
         }
         when(row.getBigDecimal("score")).thenReturn(new BigDecimal("0.000000"));
-        when(row.getTimestamp("ts")).thenReturn(Timestamp.from(Instant.parse(expected.path("ts").asText())));
+        // N-17：时间以 LocalDateTime（库中的 UTC）读取，不经 getTimestamp
+        when(row.getObject("ts", java.time.LocalDateTime.class)).thenReturn(java.time.LocalDateTime.ofInstant(
+                Instant.parse(expected.path("ts").asText()), java.time.ZoneOffset.UTC));
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Map<String, Object>>>any(),
                 eq("BTC-USDT"), eq("2026-09-16 08:00:00"))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);

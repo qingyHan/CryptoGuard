@@ -117,7 +117,8 @@ class ClickHouseArbitrageRepository {
             params.add(normalizedSymbol);
         }
         if (exchange != null && !exchange.isBlank()) {
-            sql.append("AND (high_exchange = ? OR low_exchange = ?) ");
+            // FR-40：采集端写小写交易所，筛选大小写不敏感
+            sql.append("AND (lower(high_exchange) = lower(?) OR lower(low_exchange) = lower(?)) ");
             params.add(exchange.trim());
             params.add(exchange.trim());
         }

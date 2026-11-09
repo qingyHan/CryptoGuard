@@ -44,7 +44,6 @@ import java.util.List;
  * flink run --class com.crypto.flink.job.HistoryBackfillJob \
  *   crypto-flink-jobs-1.0.0-shaded.jar \
  *   --clickhouse.url jdbc:clickhouse://clickhouse:8123/crypto_data \
- *   --clickhouse.password ${CLICKHOUSE_PASSWORD} \
  *   --backfill.days 30 \
  *   --backfill.symbol BTC-USDT
  * </pre>

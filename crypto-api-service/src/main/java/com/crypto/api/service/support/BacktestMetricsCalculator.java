@@ -34,21 +34,22 @@ public final class BacktestMetricsCalculator {
     private BacktestMetricsCalculator() {
     }
 
-    public static void apply(BacktestResult result, BigDecimal finalCash,
+    /**
+     * @param initialCash 账户/回测的初始资金（由调用方显式给出，不从资金曲线推断）
+     * @param finalEquity 期末权益 = 现金 + 持仓按最新价估值；回测平仓后等于现金
+     */
+    public static void apply(BacktestResult result, BigDecimal initialCash, BigDecimal finalEquity,
             BigDecimal totalFees, BigDecimal totalSlippage) {
-        BigDecimal initialCash = result.getEquityCurve().isEmpty()
-                ? BigDecimal.ZERO
-                : result.getEquityCurve().get(0).getEquity();
-        if (initialCash.compareTo(BigDecimal.ZERO) <= 0) {
-            initialCash = BigDecimal.valueOf(10000);
+        if (initialCash == null || initialCash.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("initialCash must be positive");
         }
         final BigDecimal initialCashFinal = initialCash;
 
-        BigDecimal totalReturn = finalCash.subtract(initialCash)
+        BigDecimal totalReturn = finalEquity.subtract(initialCash)
                 .divide(initialCash, 8, RoundingMode.HALF_UP)
                 .multiply(BigDecimal.valueOf(100));
         result.setTotalReturn(totalReturn.doubleValue());
-        result.setFinalCapital(finalCash.doubleValue());
+        result.setFinalCapital(finalEquity.doubleValue());
 
         long sellCount = result.getTrades().stream().filter(t -> "SELL".equalsIgnoreCase(t.getType())).count();
         result.setTotalTrades((int) sellCount);
@@ -127,16 +128,18 @@ public final class BacktestMetricsCalculator {
             result.setSortinoRatio(0.0);
         }
 
-        if (backtestDays > 0 && backtestDays < 365 * 10) {
+        // 不足一天的观测按复利年化会溢出（1 分钟 +0.79% 年化为 Infinity，Jackson 写出非法 JSON 记号），
+        // 区间为 0 时曾把总收益冒充年化；两种情况都不可年化，记为 null。
+        Double annualized = null;
+        if (backtestDays >= 1.0 && backtestDays < 365 * 10) {
             double totalReturnDecimal = result.getTotalReturn() / 100.0;
-            double annualizedDecimal = Math.pow(1.0 + totalReturnDecimal, DAYS_PER_YEAR / backtestDays) - 1.0;
-            result.setAnnualizedReturn(annualizedDecimal * 100.0);
-        } else {
-            result.setAnnualizedReturn(result.getTotalReturn());
+            double annualizedPct = (Math.pow(1.0 + totalReturnDecimal, DAYS_PER_YEAR / backtestDays) - 1.0) * 100.0;
+            annualized = Double.isFinite(annualizedPct) ? annualizedPct : null;
         }
+        result.setAnnualizedReturn(annualized);
 
         double maxDd = result.getMaxDrawdown() / 100.0;
-        result.setCalmarRatio(maxDd > 0 ? (result.getAnnualizedReturn() / 100.0) / maxDd : 0.0);
+        result.setCalmarRatio(annualized != null && maxDd > 0 ? (annualized / 100.0) / maxDd : null);
 
         double grossProfit = result.getTrades().stream()
                 .filter(t -> "SELL".equalsIgnoreCase(t.getType()))

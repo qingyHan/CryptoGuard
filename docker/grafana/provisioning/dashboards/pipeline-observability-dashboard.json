@@ -303,8 +303,8 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(collector_event_time_lag_ms_bucket[5m])))",
-          "legendFormat": "1. collector egress",
+          "expr": "histogram_quantile(0.99, sum by (le, source) (rate(collector_event_time_lag_ms_bucket[5m])))",
+          "legendFormat": "1. collector egress ({{source}})",
           "refId": "A",
           "datasource": {
             "type": "prometheus",

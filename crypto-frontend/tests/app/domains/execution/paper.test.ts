@@ -5,18 +5,24 @@ import {
   holdingOf,
   newPaperDraft,
   paperAccountOf,
-  paperFigures,
   paperProblems,
   paperSignalEvent,
 } from '@/domains/execution'
-import { debugBarBody, paperSnapshotFrom, paperStartBody } from '@/domains/execution/model/paper'
+import {
+  debugBarBody,
+  paperAccountsFrom,
+  paperDeletedOf,
+  paperSnapshotFrom,
+  paperStartBody,
+} from '@/domains/execution/model/paper'
 import { sample, type SampleName } from '@test/fixtures/samples'
 
-const snapshotOf = (name: SampleName) => {
+const dataOf = (name: SampleName): unknown => {
   const { body } = sample(name)
   if (typeof body !== 'object' || body === null || !('data' in body)) throw new TypeError(`${name} has no data.`)
-  return paperSnapshotFrom(body.data)
+  return body.data
 }
+const snapshotOf = (name: SampleName) => paperSnapshotFrom(dataOf(name))
 
 /** An equity point holding `position` beside `cash`. */
 const point = (at: number, cash: number | undefined, position: number) => ({
@@ -58,54 +64,84 @@ describe('paper trading · reading an account', () => {
     }
   })
 
-  it('tells a feed that moved the account on from one the backend ignored', () => {
-    const started = snapshotOf('paper/started')
+  it('tells a feed that moved the account on from one the backend did not take, as the backend says (FR-22)', () => {
     const fed = snapshotOf('paper/fed.realtime')
     const ignored = snapshotOf('paper/fed.ignored')
-    expect(advanced(started, fed)).toBe(true)
-    expect(advanced(fed, ignored)).toBe(false)
-    expect(ignored.feedMode).toBeUndefined()
-    expect(advanced(fed, snapshotOf('paper/fed.buy'))).toBe(true)
-    expect(advanced(undefined, started)).toBe(false)
+    expect(advanced(fed)).toBe(true)
+    expect(advanced(snapshotOf('paper/fed.buy'))).toBe(true)
+    expect(advanced(ignored)).toBe(false)
+    expect(ignored).toMatchObject({ accepted: false, rejectReason: 'duplicate' })
+    // Since FR-41 the answer to an ignored bar keeps the last taken bar's feed fields; they no longer tell.
+    expect(ignored.feedMode).toBe('REALTIME')
+    // A read of the account is not a feed's answer.
+    expect(advanced(snapshotOf('paper/started'))).toBe(false)
+    expect(snapshotOf('paper/started').accepted).toBeUndefined()
   })
 
-  it('does not take an ignored feed for a move when what was known is older than the account', () => {
-    const started = snapshotOf('paper/started')
-    const ignored = snapshotOf('paper/fed.ignored')
-    // Known: the account before its first bar (another tab fed it since). The ignored answer carries
-    // the account's newer bar but none of the feed fields.
-    expect(ignored.lastBarAt).toBeDefined()
-    expect(ignored.signalSource).toBeUndefined()
-    expect(ignored.dataSource).toBeUndefined()
-    expect(advanced(started, ignored)).toBe(false)
-    expect(advanced(undefined, ignored)).toBe(false)
-    // A newer bar with the feed fields is a move.
-    expect(advanced(started, { ...ignored, signalSource: 'MANUAL', dataSource: 'MANUAL' })).toBe(true)
-    expect(advanced(started, { ...ignored, dataSource: 'REALTIME_KLINE' })).toBe(true)
+  it('reads the account’s settings, and a reason it does not know as none (FR-21, FR-22)', () => {
+    expect(snapshotOf('paper/started')).toMatchObject({ feeRate: 0.001, slippageBps: 5, positionSize: 0.95 })
+    expect(snapshotOf('paper/from-backtest').feeRate).toBeUndefined()
+    expect(paperSnapshotFrom({ accountId: 'a', accepted: false, rejectReason: 'LATE' }).rejectReason).toBeUndefined()
+    expect(paperSnapshotFrom({ accountId: 'a', accepted: false, rejectReason: 'STALE' }).rejectReason).toBe('stale')
   })
 })
 
-describe('paper trading · figures the backend gets wrong', () => {
-  it('shows no return before the first bar, whatever the backend computed against 10,000', () => {
-    const started = snapshotOf('paper/started')
-    expect(started.result.totalReturnPct).toBe(400)
-    expect(paperFigures(started)).toMatchObject({ totalReturnPct: undefined, finalCapital: undefined })
-    expect(paperFigures(started)?.note).toContain('尚无 Bar')
+describe('paper trading · the reader’s accounts (FR-17)', () => {
+  it('reads a page of the list as the backend answers it, newest first', () => {
+    const page = paperAccountsFrom(dataOf('paper/accounts'))
+    expect(page.total).toBe(7)
+    expect(page.rows).toHaveLength(2)
+    expect(page.rows[0]).toMatchObject({
+      symbol: 'BTC-USDT',
+      status: 'running',
+      feedMode: 'REALTIME',
+      initialCash: 20_000,
+      finalCapital: 20_000,
+      totalReturnPct: 0,
+      lastBarAt: 1_793_715_900_000,
+      createdAt: 1_793_716_051_000,
+    })
+    // Never fed: no feed mode and no bar, left unknown rather than made up.
+    expect(page.rows[1]).toMatchObject({ status: 'stopped', feedMode: undefined, lastBarAt: undefined })
   })
 
-  it('counts the value held while holding: the backend counts cash only', () => {
+  it('leaves out a row without an id and an unknown status, and refuses what is not a page', () => {
+    expect(
+      paperAccountsFrom({ total: 2, records: [{ symbol: 'BTC-USDT' }, { accountId: 'a', status: 'DELETED' }] }).rows,
+    ).toEqual([expect.objectContaining({ accountId: 'a', status: undefined })])
+    expect(paperAccountsFrom({ records: [], total: -1 }).total).toBeUndefined()
+    expect(() => paperAccountsFrom([])).toThrow(TypeError)
+    expect(() => paperAccountsFrom({ total: 0 })).toThrow(TypeError)
+  })
+
+  it('reads the status of an account, and a delete that answers no data', () => {
+    expect(snapshotOf('paper/stopped').status).toBe('stopped')
+    expect(snapshotOf('paper/fed.realtime').status).toBe('running')
+    const { body } = sample('paper/deleted')
+    expect(paperDeletedOf(typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined)).toBe(
+      undefined,
+    )
+    expect(() => paperDeletedOf({})).toThrow(TypeError)
+  })
+})
+
+describe('paper trading · figures', () => {
+  it('reads the backend’s return on the account’s own cash before the first bar (FR-19)', () => {
+    const started = snapshotOf('paper/started')
+    expect(started.result).toMatchObject({ totalReturnPct: 0, finalCapital: 50_000, annualizedReturnPct: undefined })
+  })
+
+  it('reads the backend’s return and final capital on the equity while holding (FR-20)', () => {
     const holding = snapshotOf('paper/fed.holding')
-    expect(holding.result).toMatchObject({ totalReturnPct: -95, finalCapital: 2500 })
-    const figures = paperFigures(holding)
-    expect(figures?.totalReturnPct).toBeCloseTo(0.7876, 3)
-    expect(figures?.finalCapital).toBeCloseTo(50_393.82, 2)
-    expect(figures?.note).toContain('持仓中')
+    expect(holding.result.totalReturnPct).toBeCloseTo(0.7876, 3)
+    expect(holding.result.finalCapital).toBeCloseTo(50_393.82, 2)
+    // Under a day nothing is annualized.
+    expect(holding.result.annualizedReturnPct).toBeUndefined()
     const held = holdingOf(holding.result, holding.initialCash)
     expect(held?.value).toBeCloseTo(47_893.82, 2)
     expect(held?.cash).toBe(2500)
     // The cash the buy took, its fee included (price × quantity alone is 47,452.50).
     expect(held?.cost).toBeCloseTo(47_500, 6)
-    expect(paperFigures(snapshotOf('paper/fed.buy'))).toBeUndefined()
     expect(holdingOf(snapshotOf('paper/fed.buy').result, 50_000)).toBeUndefined()
   })
 
@@ -235,7 +271,7 @@ describe('paper trading · what is sent', () => {
       signal: null,
       dataSource: null,
       lastBarTimestamp: null,
-      resultTotalReturnPct: 400,
+      resultTotalReturnPct: 0,
     })
   })
 

@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -160,6 +161,97 @@ class PaperTradingControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.strategyName").value("Paper Trading - MANUAL"))
                 .andExpect(jsonPath("$.data.totalReturn").value(2.5));
+    }
+
+    @Test
+    void listAccountsShouldReturnCallerPage() throws Exception {
+        when(paperTradingService.listAccounts(1, 20)).thenReturn(com.crypto.api.dto.PageResult.of(1L, 20L, 1L,
+                List.of(com.crypto.api.service.support.PaperTradingAccountSummary.builder()
+                        .accountId("paper-abc")
+                        .symbol("BTC-USDT")
+                        .strategyType("MANUAL")
+                        .status("RUNNING")
+                        .initialCash(new BigDecimal("10000"))
+                        .finalCapital(10000.0)
+                        .createdAt(1_793_692_800_000L)
+                        .build())));
+
+        mockMvc.perform(get("/api/paper-trading/accounts")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].accountId").value("paper-abc"))
+                .andExpect(jsonPath("$.data.records[0].status").value("RUNNING"))
+                .andExpect(jsonPath("$.data.records[0].updatedAt").doesNotExist());
+    }
+
+    @Test
+    void listAccountsShouldPassRequestedPage() throws Exception {
+        when(paperTradingService.listAccounts(3, 50)).thenReturn(com.crypto.api.dto.PageResult.empty(3L, 50L));
+
+        mockMvc.perform(get("/api/paper-trading/accounts").param("current", "3").param("size", "50")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.current").value(3));
+    }
+
+    @Test
+    void stopShouldReturnStoppedSnapshot() throws Exception {
+        PaperTradingSnapshot stopped = snapshot("paper-abc");
+        stopped.setStatus("STOPPED");
+        when(paperTradingService.stop("paper-abc")).thenReturn(stopped);
+
+        mockMvc.perform(post("/api/paper-trading/accounts/paper-abc/stop")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("STOPPED"));
+    }
+
+    @Test
+    void deleteShouldSoftDelete() throws Exception {
+        mockMvc.perform(delete("/api/paper-trading/accounts/paper-abc")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isOk());
+
+        org.mockito.Mockito.verify(paperTradingService).delete("paper-abc");
+    }
+
+    @Test
+    void feedingStoppedAccountShouldBeConflict() throws Exception {
+        when(paperTradingService.onBar(eq("paper-abc"), any())).thenThrow(new com.crypto.api.exception.BusinessException(
+                com.crypto.api.exception.BizCode.PAPER_ACCOUNT_STOPPED, "paper trading account is stopped"));
+
+        mockMvc.perform(post("/api/paper-trading/accounts/paper-abc/bars")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"timestamp": 1713830400000, "open": 100, "close": 101, "signal": "HOLD"}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(com.crypto.api.exception.BizCode.PAPER_ACCOUNT_STOPPED.getCode()));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "{\"timestamp\": 1713830400000, \"open\": 0, \"close\": 101}",
+            "{\"timestamp\": 1713830400000, \"open\": 100, \"close\": -1}",
+            "{\"timestamp\": 1713830400000, \"open\": -5, \"close\": 101}",
+            "{\"timestamp\": 1713830400000, \"close\": 101}"
+    })
+    void barsWithoutPositiveOpenAndCloseAreRejected(String body) throws Exception {
+        // N-07：open 为 0 曾在引擎里除零得 500，负价被接受；open 必填
+        mockMvc.perform(post("/api/paper-trading/accounts/paper-abc/bars")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verify(paperTradingService, org.mockito.Mockito.never()).onBar(any(), any());
+    }
+
+    @Test
+    void listAccountsRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/api/paper-trading/accounts"))
+                .andExpect(status().isUnauthorized());
     }
 
     private PaperTradingSnapshot snapshot(String accountId) {

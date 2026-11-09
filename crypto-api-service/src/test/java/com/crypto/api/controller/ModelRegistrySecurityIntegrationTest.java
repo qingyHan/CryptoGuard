@@ -74,6 +74,9 @@ class ModelRegistrySecurityIntegrationTest {
     private ModelGateMonitorService modelGateMonitorService;
 
     @MockitoBean
+    private com.crypto.api.config.ModelProperties modelProperties;
+
+    @MockitoBean
     private ModelTrainingGovernanceService modelTrainingGovernanceService;
 
     @MockitoBean

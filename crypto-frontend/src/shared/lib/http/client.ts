@@ -24,8 +24,19 @@ interface SendOptions<T> {
   /** How long this request may take, when not the client's default (an investigation takes longer). */
   timeoutMs?: number
   /** Turns the unwrapped data into the caller's type, throwing when it does not fit. */
-  parse: (data: unknown) => T
+  parse: (data: unknown, origin: ResponseOrigin) => T
 }
+
+/**
+ * Who produced an answer, from the envelope (`ApiResponse.source` / `fallbackReason`): the cognition
+ * endpoints say whether the sidecar answered or a deterministic fallback did, and why (FR-37).
+ */
+export interface ResponseOrigin {
+  source: string | undefined
+  fallbackReason: string | undefined
+}
+
+const NO_ORIGIN: ResponseOrigin = { source: undefined, fallbackReason: undefined }
 
 interface OpenOptions {
   /** Values for the `{name}` placeholders in the endpoint's path. */
@@ -77,6 +88,8 @@ interface Envelope {
   message?: unknown
   data?: unknown
   traceId?: unknown
+  source?: unknown
+  fallbackReason?: unknown
 }
 
 const isEnvelope = (body: unknown): body is Envelope =>
@@ -110,16 +123,17 @@ function parseJson(text: string): { value: unknown } | 'invalid' {
   }
 }
 
-/** What one request on the wire produced: the unwrapped data and the response's trace id. */
+/** What one request on the wire produced: the unwrapped data, who produced it, and the response's trace id. */
 interface Delivery {
   data: unknown
+  origin: ResponseOrigin
   traceId: string | undefined
 }
 
 /** The caller's parse step; a shape it rejects is a contract failure of the endpoint. */
 const parsed = <T>(target: Endpoint, request: SendOptions<T>, delivery: Delivery): T => {
   try {
-    return request.parse(delivery.data)
+    return request.parse(delivery.data, delivery.origin)
   } catch (error) {
     throw new ApiError(
       {
@@ -227,7 +241,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       // A body that arrived after the caller gave up, or after the deadline, answers no one.
       if (controller.signal.aborted) return interrupted(controller.signal.reason)
 
-      if (response.status === 204) return { data: undefined, traceId }
+      if (response.status === 204) return { data: undefined, origin: NO_ORIGIN, traceId }
       const body = parseJson(text)
       const envelope = body !== 'invalid' && isEnvelope(body.value) ? body.value : undefined
       traceId ??= textOf(envelope?.traceId)
@@ -241,7 +255,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
         })
       }
       if (body === 'invalid') return fail('contract', 'The response is not JSON.', { status: response.status })
-      if (target.envelope === 'bare') return { data: body.value, traceId }
+      if (target.envelope === 'bare') return { data: body.value, origin: NO_ORIGIN, traceId }
       if (envelope === undefined) {
         return fail('contract', 'The response is not an ApiResponse.', { status: response.status })
       }
@@ -252,7 +266,11 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
           serverMessage,
         })
       }
-      return { data: envelope.data, traceId }
+      return {
+        data: envelope.data,
+        origin: { source: textOf(envelope.source), fallbackReason: textOf(envelope.fallbackReason) },
+        traceId,
+      }
     } finally {
       clearTimeout(timer)
       request.signal?.removeEventListener('abort', abortFromCaller)

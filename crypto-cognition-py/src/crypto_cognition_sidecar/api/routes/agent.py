@@ -36,6 +36,7 @@ from crypto_cognition_sidecar.agent.checkpoint import (
     get_agent_checkpoint_manager,
     postgres_lease_verifier,
 )
+from crypto_cognition_sidecar.agent.contracts import ChatContext
 from crypto_cognition_sidecar.agent.session_store import (
     RequestIdConflictError,
     SessionInvalidatedError,
@@ -81,6 +82,8 @@ class AgentChatRequest(_Base):
     query: str = Field(min_length=1, max_length=_MAX_QUERY_CHARS)
     request_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
     mode: Literal["agent", "facts_only"] = "agent"
+    # FR-02：本轮问题针对的预警与证据节点；不给时与此前一样只按交易对调查。
+    context: ChatContext | None = None
     # 仅为开发环境和旧客户端保留；配置主体签名后必须忽略此字段。
     user_id: int | None = None
 
@@ -107,14 +110,18 @@ class ToolListResponse(_Base):
 def _request_fingerprint(req: AgentChatRequest, user_id: int | None = None) -> str:
     if user_id is None:
         user_id = req.user_id
+    identity = {
+        "contract": "agent-chat",
+        "query": req.query,
+        "symbol": req.symbol,
+        "mode": req.mode,
+        "userId": user_id,
+    }
+    if req.context is not None:
+        # 只在带上下文时计入：不带上下文的请求身份与此前一致，已在途的重试照旧匹配
+        identity["context"] = req.context.model_dump(mode="json", by_alias=True)
     canonical = json.dumps(
-        {
-            "contract": "agent-chat",
-            "query": req.query,
-            "symbol": req.symbol,
-            "mode": req.mode,
-            "userId": user_id,
-        },
+        identity,
         ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,
@@ -354,6 +361,7 @@ async def _run_persisted_chat(
                     on_event=on_event,
                     mode=req.mode,
                     checkpointer=checkpointer,
+                    context=req.context,
                 ),
                 lease_lost,
             )

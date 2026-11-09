@@ -11,16 +11,22 @@ def read(path: str) -> str:
 
 
 def test_alert_presentation_and_filters_cover_backend_types():
-    """告警枚举变化必须同步标签与筛选项，跨模块检查由仓库治理测试承担。"""
+    """告警枚举变化必须同步标签与筛选项，跨模块检查由仓库治理测试承担。
+
+    C-15：前端已由 Vue 重建为 React，原断言读取的 useAlertPresentation.js、AlertsManagementCard.vue 已删除；
+    同一约束改为断言 React 的结构：筛选类型表 ALERT_TYPES 与后端枚举一致、每个类型都有中文标签、
+    筛选器的选项由 ALERT_TYPES 生成。
+    """
     backend = read("crypto-common/src/main/java/com/crypto/common/enums/AlertType.java")
-    presentation = read("crypto-frontend/src/composables/useAlertPresentation.js")
-    labels = presentation.split("export const alertTypeOptions", 1)[0]
+    model = read("crypto-frontend/src/domains/alerts/model/alert.ts")
     backend_types = set(re.findall(r'^\s+([A-Z_]+)\("', backend, re.MULTILINE))
-    frontend_types = set(re.findall(r'^\s+([A-Z_]+):', labels, re.MULTILINE))
-    assert frontend_types == backend_types
-    assert 'v-for="option in alertTypeOptions"' in read(
-        "crypto-frontend/src/features/alerts/components/AlertsManagementCard.vue"
-    )
+    filter_block = model.split("export const ALERT_TYPES = [", 1)[1].split("] as const", 1)[0]
+    filter_types = set(re.findall(r"'([A-Z_]+)'", filter_block))
+    label_block = model.split("const ALERT_TYPE_TEXT", 1)[1].split("\n}\n", 1)[0]
+    labelled_types = set(re.findall(r"^\s+([A-Z_]+):", label_block, re.MULTILINE))
+    assert filter_types == backend_types
+    assert backend_types <= labelled_types
+    assert "options={ALERT_TYPES.map(" in read("crypto-frontend/src/pages/alerts/AlertFilters.tsx")
 
 
 def test_spring_beans_with_test_constructors_declare_the_injection_constructor():
@@ -252,7 +258,7 @@ def test_decision_trace_event_read_model_normalizes_existing_kpi_events():
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
     release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
 
-    assert "CREATE VIEW IF NOT EXISTS ads_decision_trace_event" in ddl
+    assert "CREATE OR REPLACE VIEW ads_decision_trace_event" in ddl
     assert "cog_kpi_event" in ddl
     assert "UNION ALL" in ddl
     assert "FROM ads_model_signal_1m model_signal" in ddl
@@ -355,10 +361,10 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
     release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
 
-    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_fact" in ddl
-    trace_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_trace_event")
-    fixed_horizon_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m")
-    fact_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact")
+    assert "CREATE OR REPLACE VIEW ads_decision_quality_fact" in ddl
+    trace_view_index = ddl.index("CREATE OR REPLACE VIEW ads_decision_trace_event")
+    fixed_horizon_view_index = ddl.index("CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m")
+    fact_view_index = ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_fact")
     assert trace_view_index < fixed_horizon_view_index < fact_view_index
     assert "FROM ads_decision_trace_event" in ddl
     assert "SELECT * FROM ads_decision_trace_event" not in ddl
@@ -459,14 +465,14 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
 
 
 def test_decision_quality_read_models_are_recreated_for_existing_volumes():
+    """已有 volume 上的视图定义随 schema 刷新。
+
+    C-12：此前用「先按依赖倒序 DROP VIEW、再 CREATE VIEW IF NOT EXISTS」实现，重启期间视图短暂缺失，原断言
+    断言的正是这种先删后建；现改为 CREATE OR REPLACE VIEW 原地替换，同样刷新旧定义且视图不会缺失。
+    断言改为：没有 DROP VIEW，四个视图都用 CREATE OR REPLACE，并按依赖顺序创建。
+    """
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
 
-    dependent_view_order = [
-        "ads_decision_quality_horizon_fact",
-        "ads_decision_quality_fact",
-        "ads_paper_trading_fixed_horizon_outcome_1m",
-        "ads_decision_trace_event",
-    ]
     create_view_order = [
         "ads_decision_trace_event",
         "ads_paper_trading_fixed_horizon_outcome_1m",
@@ -474,17 +480,11 @@ def test_decision_quality_read_models_are_recreated_for_existing_volumes():
         "ads_decision_quality_horizon_fact",
     ]
 
-    drop_indexes = []
-    for view in dependent_view_order:
-        drop_statement = f"DROP VIEW IF EXISTS {view}"
-        create_statement = f"CREATE VIEW IF NOT EXISTS {view}"
-        assert drop_statement in ddl
-        assert create_statement in ddl
-        assert ddl.index(drop_statement) < ddl.index(create_statement)
-        drop_indexes.append(ddl.index(drop_statement))
-
-    assert drop_indexes == sorted(drop_indexes)
-    create_indexes = [ddl.index(f"CREATE VIEW IF NOT EXISTS {view}") for view in create_view_order]
+    for view in create_view_order:
+        assert f"DROP VIEW IF EXISTS {view}" not in ddl
+        assert f"CREATE VIEW IF NOT EXISTS {view}" not in ddl
+        assert f"CREATE OR REPLACE VIEW {view} AS" in ddl
+    create_indexes = [ddl.index(f"CREATE OR REPLACE VIEW {view}") for view in create_view_order]
     assert create_indexes == sorted(create_indexes)
 
 
@@ -492,8 +492,8 @@ def test_decision_quality_horizon_fact_preserves_each_outcome_window():
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
     release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
 
-    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact" in ddl
-    horizon_view = ddl[ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact"):]
+    assert "CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact" in ddl
+    horizon_view = ddl[ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact"):]
     assert "FROM ads_decision_quality_fact base" in horizon_view
     assert "FROM ads_decision_trace_event" in horizon_view
     assert "FROM ads_paper_trading_fixed_horizon_outcome_1m" in horizon_view
@@ -645,7 +645,7 @@ def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
     assert "min(source_decision_trigger_ts_ms) AS decision_trigger_ts_ms" in ddl
     assert "tuple(event_time, source_decision_trigger_ts_ms)" in ddl
     assert "tuple(event_time, decision_trigger_ts_ms)" not in ddl[
-        ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact"):
+        ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_fact"):
     ]
 
 
@@ -653,7 +653,7 @@ def test_paper_trading_fixed_horizon_outcome_view_replays_one_minute_klines():
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
     release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
 
-    assert "CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m" in ddl
+    assert "CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m" in ddl
     assert "FROM ads_decision_trace_event" in ddl
     assert "INNER JOIN dws_kline_1m entry" in ddl
     assert "INNER JOIN dws_kline_1m exit" in ddl

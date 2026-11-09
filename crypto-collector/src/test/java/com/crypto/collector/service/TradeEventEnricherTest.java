@@ -220,18 +220,18 @@ class TradeEventEnricherTest {
         }
 
         @Test
-        @DisplayName("延迟 > 500ms → 扣0.10")
+        @DisplayName("延迟 600ms → 500ms 起线性扣分，扣0.02（N-15 起不再是阶梯）")
         void mediumLowLatency_penaltyLow() {
             TradeEvent event = TradeEvent.builder()
                     .price(new BigDecimal("100"))
                     .quantity(new BigDecimal("10"))
                     .latencyMs(600L)
                     .build();
-            assertEquals(new BigDecimal("0.9000"), enricher.computeDqScore(event));
+            assertEquals(new BigDecimal("0.9800"), enricher.computeDqScore(event));
         }
 
         @Test
-        @DisplayName("延迟 > 1000ms → 扣0.20")
+        @DisplayName("延迟 1500ms → 扣0.20")
         void mediumHighLatency_penaltyMedium() {
             TradeEvent event = TradeEvent.builder()
                     .price(new BigDecimal("100"))
@@ -242,14 +242,14 @@ class TradeEventEnricherTest {
         }
 
         @Test
-        @DisplayName("延迟 > 2000ms → 扣0.30")
+        @DisplayName("延迟 3000ms → 超过 2s 继续线性扣分，低于旧的 0.7 封底")
         void highLatency_penaltyHigh() {
             TradeEvent event = TradeEvent.builder()
                     .price(new BigDecimal("100"))
                     .quantity(new BigDecimal("10"))
                     .latencyMs(3000L)
                     .build();
-            assertEquals(new BigDecimal("0.7000"), enricher.computeDqScore(event));
+            assertEquals(new BigDecimal("0.6941"), enricher.computeDqScore(event));
         }
 
         @Test

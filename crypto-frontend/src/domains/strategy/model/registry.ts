@@ -34,8 +34,6 @@ export interface StrategyType {
   creatable: boolean
   /** Its parameters are edited here; otherwise they are kept as stored. */
   editable: boolean
-  /** The engine monitors it; one it does not cannot be switched on. */
-  executes: boolean
   parameters: readonly ParameterSpec[]
 }
 
@@ -51,7 +49,7 @@ const threshold = (label: string): ParameterSpec => ({
   description: '在时间窗口内的价格变动幅度达到该百分比时触发',
 })
 
-const current = { creatable: true, editable: true, executes: true } as const
+const current = { creatable: true, editable: true } as const
 
 const timeWindow: ParameterSpec = {
   key: 'timeWindow',
@@ -105,9 +103,9 @@ const whale: readonly ParameterSpec[] = [
 ]
 
 /** An older type the engine runs as its newer twin: edited like it, never offered anew. */
-const twin = { creatable: false, editable: true, executes: true } as const
-/** An older type the engine does not run. */
-const unrun = { creatable: false, editable: false, executes: false } as const
+const twin = { creatable: false, editable: true } as const
+/** An older type whose parameters are not known here; the backend says what it allows of it. */
+const kept = { creatable: false, editable: false } as const
 
 export const STRATEGY_TYPES: readonly StrategyType[] = [
   {
@@ -138,7 +136,7 @@ export const STRATEGY_TYPES: readonly StrategyType[] = [
     ...current,
     parameters: whale,
   },
-  { type: 'PRICE_ALERT', label: '价格预警（旧类型）', tone: 'neutral', ...unrun, parameters: [] },
+  { type: 'PRICE_ALERT', label: '价格预警（旧类型）', tone: 'neutral', ...kept, parameters: [] },
   {
     type: 'VOLUME_ALERT',
     label: '成交量预警（旧类型）',
@@ -147,19 +145,19 @@ export const STRATEGY_TYPES: readonly StrategyType[] = [
     parameters: volume,
   },
   { type: 'WHALE_ALERT', label: '巨鲸预警（旧类型）', tone: 'neutral', ...twin, parameters: whale },
-  { type: 'VOLATILITY_ALERT', label: '波动率预警（旧类型）', tone: 'neutral', ...unrun, parameters: [] },
+  { type: 'VOLATILITY_ALERT', label: '波动率预警（旧类型）', tone: 'neutral', ...kept, parameters: [] },
 ]
 
 export const CREATABLE_TYPES = STRATEGY_TYPES.filter((each) => each.creatable)
 
-/** The type of `name`; a type the backend does not know is shown by its name, kept as stored and not run. */
+/** The type of `name`; a type not registered here is shown by its name and kept as stored. */
 export function typeOf(name: string): StrategyType {
   return (
     STRATEGY_TYPES.find((each) => each.type === name) ?? {
       type: name,
       label: name,
       tone: 'neutral',
-      ...unrun,
+      ...kept,
       parameters: [],
     }
   )

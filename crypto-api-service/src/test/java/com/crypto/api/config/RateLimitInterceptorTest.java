@@ -13,6 +13,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.test.util.ReflectionTestUtils;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -117,6 +119,41 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    void shouldClassifyBacktestJobSubmitAsHeavyButNotItsPolling() throws Exception {
+        // FR-13：提交任务与同步运行同属 HEAVY；按 2 秒轮询任务状态不能被 HEAVY 的每分钟 20 次挡住
+        MockHttpServletRequest submit = new MockHttpServletRequest("POST", "/api/backtests/jobs");
+        submit.setRemoteAddr("10.0.0.21");
+        for (int i = 0; i < 20; i++) {
+            assertTrue(interceptor.preHandle(submit, new MockHttpServletResponse(), new Object()));
+        }
+        MockHttpServletResponse limited = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(submit, limited, new Object()));
+        assertEquals(429, limited.getStatus());
+
+        MockHttpServletRequest poll = new MockHttpServletRequest("GET", "/api/backtests/jobs/0123456789abcdef0123456789abcdef");
+        poll.setRemoteAddr("10.0.0.22");
+        for (int i = 0; i < 30; i++) {
+            assertTrue(interceptor.preHandle(poll, new MockHttpServletResponse(), new Object()));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/cognition/cep/compile", "/api/cognition/cep/dryrun",
+            "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions", "/api/strategies/preview"})
+    void shouldClassifyLlmCostEndpointsAsHeavy(String path) throws Exception {
+        // N-11：这些端点会调用大模型或跑重查询，此前只受普通限流
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
+        request.setRemoteAddr("10.0.1." + Math.abs(path.hashCode() % 200));
+        for (int i = 0; i < 20; i++) {
+            assertTrue(interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
+        }
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(429, response.getStatus());
+    }
+
+    @Test
     void shouldClassifyCognitionStreamAsHeavyEndpoint() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/cognition/chat/stream");
         request.setRemoteAddr("10.0.0.8");
@@ -164,6 +201,45 @@ class RateLimitInterceptorTest {
         // Should allow the first request but keep local protection active.
         boolean allowed = interceptor.preHandle(request, response, new Object());
         assertTrue(allowed);
+    }
+
+    @SuppressWarnings("null")
+    @Test
+    void redisOutageIsNotWaitedOnByEveryRequest() throws Exception {
+        // N-10：此前 Redis 不可用时每个请求都先等满 Redis 命令超时（实测约 3 s）再走本地降级或拒绝
+        long[] now = {5_000_000L};
+        ReflectionTestUtils.setField(interceptor, "clock", (java.util.function.LongSupplier) () -> now[0]);
+        when(redisTemplate.execute(
+                ArgumentMatchers.<RedisScript<Long>>any(),
+                ArgumentMatchers.<List<String>>any(),
+                any(String.class)))
+                .thenThrow(new RuntimeException("Redis connection refused"));
+
+        for (int i = 0; i < 3; i++) {
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/market/price");
+            request.setRemoteAddr("127.0.0.1");
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            assertTrue(interceptor.preHandle(request, response, new Object()), "GENERAL 仍按本地计数放行");
+            assertEquals(String.valueOf(120 - (i + 1)), response.getHeader("X-RateLimit-Remaining"));
+        }
+        MockHttpServletRequest login = new MockHttpServletRequest("POST", "/api/auth/login");
+        login.setRemoteAddr("203.0.113.10");
+        MockHttpServletResponse refused = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(login, refused, new Object()));
+        assertEquals(503, refused.getStatus(), "受保护层级照旧 fail-closed");
+        verify(redisTemplate, times(1)).execute(
+                ArgumentMatchers.<RedisScript<Long>>any(),
+                ArgumentMatchers.<List<String>>any(),
+                any(String.class));
+
+        now[0] += RateLimitInterceptor.REDIS_BACKOFF_MS + 1;
+        MockHttpServletRequest later = new MockHttpServletRequest("GET", "/api/market/price");
+        later.setRemoteAddr("127.0.0.1");
+        interceptor.preHandle(later, new MockHttpServletResponse(), new Object());
+        verify(redisTemplate, times(2)).execute(
+                ArgumentMatchers.<RedisScript<Long>>any(),
+                ArgumentMatchers.<List<String>>any(),
+                any(String.class));
     }
 
     @SuppressWarnings("null")

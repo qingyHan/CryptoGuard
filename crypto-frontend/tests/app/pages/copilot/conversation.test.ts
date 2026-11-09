@@ -164,6 +164,8 @@ describe('the workspace conversation', () => {
     const sent = turns[0]?.turn
     expect(sent?.sessionId).toMatch(/^session-/)
     expect(sent).toMatchObject({ symbol: 'SOL-USDT', message: '请诊断这条预警' })
+    // The subject travels with the turn.
+    expect(sent?.context).toEqual({ kind: 'ALERT', alertId: 'alert-1', evidenceNodeIds: [] })
     expect(sent?.requestId).not.toBe('')
     expect(conversation.snapshot().draft).toBe('')
     expect(conversation.snapshot().messages).toMatchObject([{ role: 'user', text: '请诊断这条预警' }])

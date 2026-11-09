@@ -76,6 +76,9 @@ class WebSocketAuthIntegrationTest {
     @MockitoBean
     private JwtRevocationService jwtRevocationService;
 
+    @Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
+
     private WebSocketStompClient stompClient;
 
     @AfterEach
@@ -145,6 +148,17 @@ class WebSocketAuthIntegrationTest {
         Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/topic/market", "/topic/market/BTC-USDT", "/topic/dq", "/topic/notification",
+            "/topic/heartbeat"})
+    void shouldRejectTopicsNothingPublishesTo(String destination) throws Exception {
+        // FR-33：这些主题在白名单里，但 WebSocketPushService 从不向它们发送；订阅者永远收不到数据
+        TestSessionHandler handler = new TestSessionHandler();
+        StompSession session = connect(buildAccessToken(), handler);
+        session.subscribe(destination, handler);
+        Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
     @Test
     void shouldRejectClientInjectionIntoBrokerTopics() throws Exception {
         TestSessionHandler handler = new TestSessionHandler();
@@ -193,6 +207,31 @@ class WebSocketAuthIntegrationTest {
                         || sessionHandler.transportErrorFuture.isDone()
                         || executionException.getCause() != null,
                 "Expected revoked websocket token to be rejected");
+    }
+
+    @Test
+    void shouldRejectSubscribeOnceTheTokenWasRevokedAfterConnect() throws Exception {
+        // N-06：CONNECT 时令牌有效，之后登出（吊销）；此前只在 CONNECT 检查，订阅照样成功
+        TestSessionHandler handler = new TestSessionHandler();
+        StompSession session = connect(buildAccessToken(), handler);
+        when(jwtRevocationService.isRevoked(anyString())).thenReturn(true);
+
+        session.subscribe("/topic/price/BTC-USDT", handler);
+
+        Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void shouldDisconnectSessionsOfARevokedTokenAtOnce() throws Exception {
+        // N-06：登出后服务端推送不经过入站通道，必须主动断开该令牌的会话
+        String token = buildAccessToken();
+        TestSessionHandler handler = new TestSessionHandler();
+        connect(token, handler);
+
+        events.publishEvent(new com.crypto.api.security.TokenRevokedEvent(jwtTokenProvider.getJti(token)));
+
+        Assertions.assertNotNull(handler.transportErrorFuture.get(5, TimeUnit.SECONDS),
+                "the session of a revoked token must be closed by the server");
     }
 
     private StompSession connect(String token, TestSessionHandler sessionHandler) throws Exception {

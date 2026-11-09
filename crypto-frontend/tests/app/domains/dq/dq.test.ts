@@ -391,9 +391,8 @@ describe('dq · commands', () => {
     expect(releaseErrors({ note: '', ticketId: '' })).toEqual({ note: '请写明原因' })
   })
 
-  it('sends the signed-in operator, the exchange in upper case and the action as the backend’s two switches', () => {
-    expect(overrideBody(draft(), 'ops-wang')).toEqual({
-      operator: 'ops-wang',
+  it('sends no operator (the backend records the signed-in user), the exchange in upper case and the action as two switches', () => {
+    expect(overrideBody(draft())).toEqual({
       note: 'okx feed corrupt',
       ticketId: 'INC-50',
       exchange: 'OKX',
@@ -402,21 +401,17 @@ describe('dq · commands', () => {
       pauseExchange: true,
       holdMs: 3_600_000,
     })
-    expect(
-      overrideBody(draft({ action: 'suppress', exchange: undefined, symbols: ['BTC-USDT'] }), 'ops-wang'),
-    ).toMatchObject({
+    expect(overrideBody(draft({ action: 'suppress', exchange: undefined, symbols: ['BTC-USDT'] }))).toMatchObject({
       exchange: '',
       suppressedSymbols: ['BTC-USDT'],
       forceLoadShedding: false,
       pauseExchange: false,
     })
-    expect(releaseBody({ note: ' 恢复 ', ticketId: '' }, 'ops-wang')).toEqual({
-      operator: 'ops-wang',
+    expect(releaseBody({ note: ' 恢复 ', ticketId: '' })).toEqual({
       note: '恢复',
       ticketId: '',
     })
-    expect(acknowledgeBody({ holdMinutes: 30, note: '已接手', ticketId: 'T-1' }, 'ops-wang')).toEqual({
-      operator: 'ops-wang',
+    expect(acknowledgeBody({ holdMinutes: 30, note: '已接手', ticketId: 'T-1' })).toEqual({
       note: '已接手',
       ticketId: 'T-1',
       holdMs: 1_800_000,

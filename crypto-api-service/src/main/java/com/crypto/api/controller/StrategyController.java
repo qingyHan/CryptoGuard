@@ -6,6 +6,7 @@ import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.dto.StrategyConfigView;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.service.StrategyParameterRules;
 import com.crypto.api.service.StrategyService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -27,9 +28,44 @@ import java.util.Map;
 public class StrategyController {
 
     private final StrategyService strategyService;
+    private final com.crypto.api.service.StrategyPreviewService strategyPreviewService;
 
-    public StrategyController(StrategyService strategyService) {
+    public StrategyController(StrategyService strategyService,
+            com.crypto.api.service.StrategyPreviewService strategyPreviewService) {
         this.strategyService = strategyService;
+        this.strategyPreviewService = strategyPreviewService;
+    }
+
+    /** 预览请求：类型、一个交易对、参数与回放窗口（小时，默认 24，最多 24）。 */
+    @lombok.Data
+    public static class PreviewRequest {
+        private String strategyType;
+        private String symbol;
+        private Map<String, Object> parameters;
+        private Integer hours;
+    }
+
+    /**
+     * 策略预览（FR-42）：在最近的 1m K 线上按引擎同样的判定与冷却回放，返回会触发几次与何时触发；只读。
+     * 时间以 UTC Instant 返回。参数或窗口不合格为 400。
+     */
+    @PostMapping("/preview")
+    public ApiResponse<Map<String, Object>> previewStrategy(@RequestBody PreviewRequest request) {
+        com.crypto.api.service.StrategyPreviewService.Preview preview = strategyPreviewService.preview(
+                request.getStrategyType(), request.getSymbol(), request.getParameters(),
+                request.getHours() == null ? com.crypto.api.service.StrategyPreviewService.MAX_HOURS : request.getHours());
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("symbol", preview.symbol());
+        data.put("strategyType", preview.strategyType());
+        data.put("hours", preview.hours());
+        data.put("from", com.crypto.common.utils.DateTimeUtil.utcDateTimeToInstant(preview.from()));
+        data.put("to", com.crypto.common.utils.DateTimeUtil.utcDateTimeToInstant(preview.to()));
+        data.put("bars", preview.bars());
+        data.put("hits", preview.hits());
+        data.put("hitTimes", preview.hitTimes().stream().map(com.crypto.common.utils.DateTimeUtil::utcDateTimeToInstant).toList());
+        data.put("complete", preview.complete());
+        data.put("basis", preview.basis());
+        return ApiResponse.success(data);
     }
 
     /**
@@ -38,7 +74,7 @@ public class StrategyController {
      * 支持分页查询和全量查询两种模式：
      * <ul>
      * <li>提供分页参数：返回分页结果，用于列表页面</li>
-     * <li>不提供分页参数：返回所有策略，用于下拉列表等场景</li>
+     * <li>不提供分页参数：返回所有策略，用于下拉列表等场景；超过上限时 400，提示分页（FR-47）</li>
      * </ul>
      * <p>
      * 示例请求：
@@ -60,7 +96,7 @@ public class StrategyController {
 
         // 如果没有分页参数，返回所有策略（兼容前端下拉列表等场景）
         if (current == null && size == null) {
-            List<StrategyConfig> allStrategies = strategyService.queryStrategies(1L, 1000L).getRecords();
+            List<StrategyConfig> allStrategies = strategyService.listAllStrategies();
             return ApiResponse.success(toStrategyConfigViewList(allStrategies));
         }
 
@@ -286,6 +322,7 @@ public class StrategyController {
      * 验证策略配置
      * <p>
      * 验证策略配置的有效性，包括参数格式、数值范围、必填字段等。
+     * 不合格同样是 200：{@code {valid:false, errors:[{field, code, message}]}}（FR-09），保存接口才以 400 拒绝。
      * <p>
      * 示例请求：{@code POST /api/strategies/validate}
      * <p>
@@ -298,15 +335,14 @@ public class StrategyController {
     public ApiResponse<Map<String, Object>> validateStrategy(@Valid @RequestBody StrategyDTO strategyDTO) {
         log.debug("验证策略配置：名称={}", strategyDTO.getStrategyName());
 
-        boolean valid = strategyService.validateStrategy(strategyDTO);
+        List<StrategyParameterRules.Problem> errors = strategyService.checkStrategy(strategyDTO);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("valid", valid);
+        result.put("valid", errors.isEmpty());
+        result.put("errors", errors);
 
-        if (valid) {
-            return ApiResponse.success("Strategy configuration is valid", result);
-        }
-        throw BusinessException.badRequest("Strategy configuration is invalid");
+        return ApiResponse.success(
+                errors.isEmpty() ? "Strategy configuration is valid" : "Strategy configuration is invalid", result);
     }
 
     private PageResult<StrategyConfigView> toStrategyConfigViewPage(PageResult<StrategyConfig> page) {

@@ -2,7 +2,9 @@
  * Contract gate: every endpoint the Vue baseline called must be declared in
  * src/domains/<domain>/api/endpoints.ts, or be retired with a reason and a decision in
  * contracts/retired-endpoints.json. New endpoints need an entry with a reason in
- * contracts/additional-endpoints.json.
+ * contracts/additional-endpoints.json. Every declared endpoint must also exist in the backend:
+ * contracts/backend-endpoints.json is the controllers' own list, kept current by the backend's
+ * EndpointInventoryTest (FR-32).
  *   node scripts/contracts/check-endpoints.ts           # report progress; fail on unregistered or duplicate endpoints
  *   node scripts/contracts/check-endpoints.ts --strict  # additionally fail while any baseline endpoint is neither declared nor retired
  */
@@ -10,7 +12,12 @@ import { z } from 'zod'
 
 import { listFiles, readProjectFile } from '../lib/files.ts'
 import { readJson } from '../lib/json.ts'
-import { additionalEndpointSchema, computeCoverage, retiredEndpointSchema } from './endpoint-coverage.ts'
+import {
+  additionalEndpointSchema,
+  computeCoverage,
+  missingFromBackend,
+  retiredEndpointSchema,
+} from './endpoint-coverage.ts'
 import { endpointRefSchema, scanDeclaredEndpoints } from './endpoint-scan.ts'
 
 const strict = process.argv.includes('--strict')
@@ -22,6 +29,10 @@ const baseline = readJson(
 const additions = readJson(
   'contracts/additional-endpoints.json',
   z.object({ endpoints: z.array(additionalEndpointSchema) }),
+).endpoints
+const backend = readJson(
+  'contracts/backend-endpoints.json',
+  z.object({ endpoints: z.array(endpointRefSchema) }),
 ).endpoints
 const retirements = readJson(
   'contracts/retired-endpoints.json',
@@ -65,6 +76,12 @@ for (const endpoint of report.duplicates) {
 for (const endpoint of report.undeclaredAdditions) {
   console.error(
     `not in baseline and not registered in contracts/additional-endpoints.json: ${endpoint.method} ${endpoint.path} (${endpoint.source})`,
+  )
+  failed = true
+}
+for (const endpoint of missingFromBackend(declared, backend)) {
+  console.error(
+    `declared but the backend has no such endpoint (contracts/backend-endpoints.json): ${endpoint.method} ${endpoint.path} (${endpoint.source})`,
   )
   failed = true
 }

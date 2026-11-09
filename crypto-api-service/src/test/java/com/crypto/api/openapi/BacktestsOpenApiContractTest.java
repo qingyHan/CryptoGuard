@@ -75,6 +75,9 @@ class BacktestsOpenApiContractTest {
     @MockitoBean
     private ClickHouseRepository clickHouseRepository;
 
+    @MockitoBean
+    private com.crypto.api.service.backtest.BacktestJobService backtestJobService;
+
     @Autowired
     BacktestsOpenApiContractTest(MockMvc mockMvc) {
         this.mockMvc = mockMvc;
@@ -93,6 +96,11 @@ class BacktestsOpenApiContractTest {
                 .andExpect(jsonPath("$.components.schemas.PaperTradingSnapshot.properties.sourceBacktestRunId").exists())
                 .andExpect(jsonPath("$.components.schemas.PaperTradingSnapshot.properties.sourceDataVersion").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/strategies'].get").exists())
+                // FR-13：回测任务
+                .andExpect(jsonPath("$.paths['/api/backtests/jobs'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/backtests/jobs/{jobId}'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/backtests/jobs/{jobId}'].delete").exists())
+                .andExpect(jsonPath("$.components.schemas.BacktestJobView.properties.phase").exists())
                 // canonical 不被弃用
                 .andExpect(jsonPath("$.paths['/api/backtests/runs'].post.deprecated").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}'].get.deprecated").doesNotExist())
@@ -112,6 +120,8 @@ class BacktestsOpenApiContractTest {
     @Import({
             BacktestController.class,
             BacktestRunController.class,
+            com.crypto.api.controller.BacktestJobController.class,
+            com.crypto.api.service.backtest.BacktestRunExecutor.class,
             OpenApiConfig.class,
             DeprecatedApiRegistry.class
     })

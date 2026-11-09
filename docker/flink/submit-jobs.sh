@@ -28,6 +28,9 @@ CROSS_SOURCE_MIN_RELATIVE_SCALE="${CROSS_SOURCE_MIN_RELATIVE_SCALE:-0.005}"
 CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS="${CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS:-180}"
 DQ_DIAGNOSE_API_URL="${DQ_DIAGNOSE_API_URL:-http://crypto-api:8080/api/internal/dq/diagnose}"
 DQ_DIAGNOSE_API_TOKEN="${DQ_DIAGNOSE_API_TOKEN:-${JAVA_API_INTERNAL_TOKEN:-}}"
+# C-10：密钥不作为程序参数传给作业（程序参数会作为 GlobalJobParameters 出现在 Flink 的作业配置页），
+# 作业 main 在本容器内执行，经环境变量读取；CLICKHOUSE_PASSWORD 由容器环境提供。
+export DQ_DIAGNOSE_API_TOKEN
 ARBITRAGE_SOURCE_TOPIC="${ARBITRAGE_SOURCE_TOPIC:-${DWD_TRADE_TOPIC}}"
 FLINK_INCLUDE_ARBITRAGE_JOB="$(printf '%s' "${FLINK_INCLUDE_ARBITRAGE_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
 DEPTH_SOURCE_TOPIC="${DEPTH_SOURCE_TOPIC:-crypto-depth}"
@@ -59,6 +62,12 @@ FLINK_CHECKPOINT_INTERVAL_MS="${FLINK_CHECKPOINT_INTERVAL_MS:-120000}"
 FLINK_CHECKPOINT_TIMEOUT_MS="${FLINK_CHECKPOINT_TIMEOUT_MS:-120000}"
 FLINK_CHECKPOINT_MIN_PAUSE_MS="${FLINK_CHECKPOINT_MIN_PAUSE_MS:-60000}"
 FLINK_CHECKPOINT_MAX_CONCURRENT="${FLINK_CHECKPOINT_MAX_CONCURRENT:-1}"
+# 作业丢失后补提交时从该作业最近一次完成的 checkpoint 恢复（N-05）。
+# 需要提交器挂载与 JobManager 相同的 checkpoint 卷；登记表记录「作业名 → 历次 JobID」。
+FLINK_RESTORE_FROM_CHECKPOINT="$(printf '%s' "${FLINK_RESTORE_FROM_CHECKPOINT:-true}" | tr '[:upper:]' '[:lower:]')"
+FLINK_CHECKPOINTS_LOCAL_DIR="${FLINK_CHECKPOINTS_LOCAL_DIR:-${FLINK_CHECKPOINTS_DIR#file://}}"
+FLINK_JOB_REGISTRY_DIR="${FLINK_JOB_REGISTRY_DIR:-${FLINK_CHECKPOINTS_LOCAL_DIR}/.job-registry}"
+FLINK_RESTORE_VERIFY_SECONDS="${FLINK_RESTORE_VERIFY_SECONDS:-120}"
 FLINK_EXPECTED_CORE_JOBS="${FLINK_EXPECTED_CORE_JOBS:-7}"
 FLINK_SUBMITTER_WATCH_MODE="$(printf '%s' "${FLINK_SUBMITTER_WATCH_MODE:-false}" | tr '[:upper:]' '[:lower:]')"
 FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS="${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS:-60}"
@@ -228,6 +237,69 @@ wait_for_taskmanager() {
   log "TaskManager is registered."
 }
 
+job_registry_file() {
+  printf '%s/%s.jobs' "${FLINK_JOB_REGISTRY_DIR}" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')"
+}
+
+# 该作业最近一次登记的 JobID 下编号最大、且含 _metadata（已完成）的 checkpoint 目录。
+# 已证实无法恢复的 checkpoint 记在 failed-restores 中，不再重试。
+latest_restorable_checkpoint() {
+  local registry
+  registry="$(job_registry_file "$1")"
+  [[ -f "${registry}" ]] || return 0
+  local jid
+  jid="$(tail -n 1 "${registry}" | cut -d' ' -f1)"
+  [[ -n "${jid}" && -d "${FLINK_CHECKPOINTS_LOCAL_DIR}/${jid}" ]] || return 0
+  local candidate="" number=-1 dir n
+  for dir in "${FLINK_CHECKPOINTS_LOCAL_DIR}/${jid}"/chk-*; do
+    [[ -f "${dir}/_metadata" ]] || continue
+    n="${dir##*/chk-}"
+    [[ "${n}" =~ ^[0-9]+$ ]] || continue
+    if (( n > number )); then
+      number="${n}"
+      candidate="${dir}"
+    fi
+  done
+  [[ -n "${candidate}" ]] || return 0
+  if [[ -f "${FLINK_JOB_REGISTRY_DIR}/failed-restores" ]] \
+      && grep -Fxq "${candidate}" "${FLINK_JOB_REGISTRY_DIR}/failed-restores"; then
+    log "WARN: ${candidate} previously failed to restore; not retrying it." >&2
+    return 0
+  fi
+  printf '%s' "${candidate}"
+}
+
+record_submission() {
+  mkdir -p "${FLINK_JOB_REGISTRY_DIR}"
+  printf '%s %s\n' "$2" "${3:--}" >> "$(job_registry_file "$1")"
+}
+
+job_state() {
+  curl -sf "${FLINK_API}/jobs/$1" 2>/dev/null \
+    | sed -n 's/.*"state":"\([A-Z]*\)".*/\1/p' \
+    | head -n 1
+}
+
+# 提交一次作业并登记 JobID；第一个参数为恢复路径（为空表示从配置的起始位移全新启动）。
+run_and_record() {
+  local job_name="$1" restore_path="$2"
+  shift 2
+  local output jid
+  if [[ -n "${restore_path}" ]]; then
+    output="$("${FLINK_CLI}" run -d -s "${restore_path}" --jobmanager "${FLINK_JOBMANAGER}" "$@")"
+  else
+    output="$("${FLINK_CLI}" run -d --jobmanager "${FLINK_JOBMANAGER}" "$@")"
+  fi
+  printf '%s\n' "${output}"
+  jid="$(printf '%s' "${output}" | grep -oE '[0-9a-f]{32}' | tail -n 1 || true)"
+  if [[ -z "${jid}" ]]; then
+    log "ERROR: could not read JobID from flink run output for ${job_name}"
+    return 1
+  fi
+  record_submission "${job_name}" "${jid}" "${restore_path}"
+  printf '%s' "${jid}" > "${FLINK_JOB_REGISTRY_DIR}/.last-jid"
+}
+
 submit_job_if_needed() {
   local job_name="$1"
   shift
@@ -239,8 +311,37 @@ submit_job_if_needed() {
     return 0
   fi
 
-  log "Submitting job: ${job_name}"
-  "${FLINK_CLI}" run -d --jobmanager "${FLINK_JOBMANAGER}" "$@"
+  local restore_path=""
+  if [[ "${FLINK_RESTORE_FROM_CHECKPOINT}" == "true" ]]; then
+    restore_path="$(latest_restorable_checkpoint "${job_name}")"
+  fi
+  if [[ -z "${restore_path}" ]]; then
+    log "Submitting job: ${job_name} (fresh start, kafka.starting.offsets=${KAFKA_STARTING_OFFSETS})"
+    run_and_record "${job_name}" "" "$@"
+    return
+  fi
+
+  log "Submitting job: ${job_name} (restoring from ${restore_path})"
+  run_and_record "${job_name}" "${restore_path}" "$@"
+  local jid state deadline=$((SECONDS + FLINK_RESTORE_VERIFY_SECONDS))
+  jid="$(cat "${FLINK_JOB_REGISTRY_DIR}/.last-jid")"
+  while (( SECONDS < deadline )); do
+    state="$(job_state "${jid}")"
+    case "${state}" in
+      RUNNING)
+        log "Restored ${job_name} from ${restore_path} (job ${jid})."
+        return 0
+        ;;
+      FAILED|CANCELED)
+        printf '%s\n' "${restore_path}" >> "${FLINK_JOB_REGISTRY_DIR}/failed-restores"
+        log "ERROR: ${job_name} failed to restore from ${restore_path} (job ${jid} ${state}); starting fresh. Events between that checkpoint and now are not replayed."
+        run_and_record "${job_name}" "" "$@"
+        return
+        ;;
+    esac
+    sleep 5
+  done
+  log "WARN: ${job_name} restore from ${restore_path} still ${state:-UNKNOWN} after ${FLINK_RESTORE_VERIFY_SECONDS}s; next watch cycle will re-check."
 }
 
 submit_all_jobs_once() {
@@ -269,7 +370,6 @@ submit_all_jobs_once() {
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --trade.source.topic "${KLINE_SOURCE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
     --parallelism "${KLINE_AGGREGATION_PARALLELISM}" \
@@ -292,7 +392,6 @@ submit_all_jobs_once() {
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --kline.source.topic "${FEATURE_KLINE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --parallelism "${FEATURE_SNAPSHOT_PARALLELISM}" \
     --feature.timeframes "${FEATURE_TIMEFRAMES}" \
     --feature.lookback.bars "${FEATURE_LOOKBACK_BARS}" \
@@ -313,7 +412,6 @@ submit_all_jobs_once() {
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --trade.source.topic "${RAW_TRADE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --parallelism "${TRADE_INGEST_PARALLELISM}" \
     --state.backend "${FLINK_STATE_BACKEND}" \
     --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
@@ -333,7 +431,6 @@ submit_all_jobs_once() {
     --trade.output.topic "${DWD_TRADE_TOPIC}" \
     --trade.quarantine.topic "${DQ_QUARANTINE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
     --parallelism "${DWD_ETL_PARALLELISM}" \
@@ -353,10 +450,8 @@ submit_all_jobs_once() {
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
     --diagnose.api.url "${DQ_DIAGNOSE_API_URL}" \
-    --diagnose.api.token "${DQ_DIAGNOSE_API_TOKEN}" \
     --trade.quarantine.topic "${DQ_QUARANTINE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --parallelism "${DQ_DIAGNOSTIC_PARALLELISM}" \
     --state.backend "${FLINK_STATE_BACKEND}" \
     --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
@@ -393,7 +488,6 @@ submit_all_jobs_once() {
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
     --trade.source.topic "${DWD_TRADE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
-    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
     --deviation.sigma.threshold "${CROSS_SOURCE_SIGMA_THRESHOLD}" \
@@ -430,7 +524,6 @@ submit_all_jobs_once() {
       --alert.depth-drop.critical "${DEPTH_ALERT_DROP_CRITICAL}" \
       --alert.min.samples "${DEPTH_ALERT_MIN_SAMPLES}" \
       --clickhouse.url "${CLICKHOUSE_URL}" \
-      --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
       --redis.host "${REDIS_HOST}" \
       --redis.port "${REDIS_PORT}" \
       --parallelism "${DEPTH_LIQUIDITY_PARALLELISM}" \
@@ -454,7 +547,6 @@ submit_all_jobs_once() {
       --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
       --trade.source.topic "${ARBITRAGE_SOURCE_TOPIC}" \
       --clickhouse.url "${CLICKHOUSE_URL}" \
-      --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
       --redis.host "${REDIS_HOST}" \
       --redis.port "${REDIS_PORT}" \
       --arbitrage.spread.threshold 0.003 \
@@ -536,4 +628,7 @@ main() {
   submit_all_jobs_once
 }
 
-main "$@"
+# 允许测试 source 本脚本复用函数而不执行提交流程。
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi

@@ -72,6 +72,10 @@ import com.crypto.cognition.report.MonthlyReviewService;
 @SuppressWarnings("deprecation") // 路由所有权表仍需引用待退役的 Java 降级实现。
 public class CognitionController {
 
+    /** 认知响应信封的 source（FR-37）：由 Sidecar 生成，或确定性降级。 */
+    static final String SOURCE_SIDECAR = "SIDECAR";
+    static final String SOURCE_FALLBACK = "DETERMINISTIC_FALLBACK";
+
     private static final int CHAT_MESSAGE_MAX_LENGTH = 8_000;
     private static final int KPI_EVENT_EXTRA_MAX_LENGTH = 16_384;
 
@@ -187,7 +191,14 @@ public class CognitionController {
             }
         }
 
-        return ApiResponse.success(whyResponse);
+        ApiResponse<WhyResponse> response = ApiResponse.success(whyResponse);
+        if (whyResponse != null && whyResponse.getExecutionPath() != null) {
+            // FR-37：降级口径统一在信封；data 内的 execution_path / degraded_reason 保留一个版本
+            boolean fallback = SOURCE_FALLBACK.equals(whyResponse.getExecutionPath());
+            response.withFallbackMetadata(whyResponse.getExecutionPath(),
+                    fallback ? whyResponse.getDegradedReason() : null);
+        }
+        return response;
     }
 
     /**
@@ -314,6 +325,33 @@ public class CognitionController {
         private String requestId;
         @Pattern(regexp = "^(agent|facts_only)$")
         private String mode = "agent";
+        /** FR-02：从哪类页面发起（与侧车 ChatContext.kind 同一组取值）。 */
+        @Pattern(regexp = "^(GENERAL|ALERT|MARKET|ARBITRAGE|DATA_QUALITY|OPERATIONS|ANALYSIS)$")
+        private String kind;
+        /** FR-02：针对的预警业务 id。 */
+        @Size(max = 64)
+        @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+        private String alertId;
+        /** FR-02：针对的证据节点，至多 20 个。 */
+        @Size(max = 20)
+        private List<@Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String> evidenceNodeIds;
+    }
+
+    /** 把请求中的结构化上下文按侧车 ChatContext 的字段转出；一项都没有时不带（FR-02）。 */
+    private static void putContext(Map<String, Object> payload, ChatRequest request) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        if (request.getKind() != null) {
+            context.put("kind", request.getKind());
+        }
+        if (request.getAlertId() != null) {
+            context.put("alertId", request.getAlertId());
+        }
+        if (request.getEvidenceNodeIds() != null && !request.getEvidenceNodeIds().isEmpty()) {
+            context.put("evidenceNodeIds", List.copyOf(request.getEvidenceNodeIds()));
+        }
+        if (!context.isEmpty()) {
+            payload.put("context", context);
+        }
     }
 
     /**
@@ -328,12 +366,13 @@ public class CognitionController {
             return ResponseEntity.badRequest().body(ApiResponse.error(400, "对话 requestId 不能为空"));
         }
         Long userId = requireAuthenticatedUserId();
-        Map<String, Object> payload = new HashMap<>(4);
+        Map<String, Object> payload = new HashMap<>(8);
         payload.put("sessionId", request.getSessionId());
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
         payload.put("requestId", request.getRequestId());
         payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
+        putContext(payload, request);
         // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
         CognitionPyClient.PrincipalContext principal = principalContext(
@@ -344,6 +383,7 @@ public class CognitionController {
         if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null
                 && response.getBody().getData() != null) {
             recordServerAgentResponse(request, response.getBody().getData());
+            markChatSource(response.getBody());
         }
         return response;
     }
@@ -388,12 +428,13 @@ public class CognitionController {
         if (permit == null) {
             return ResponseEntity.status(429).build();
         }
-        Map<String, Object> payload = new HashMap<>(5);
+        Map<String, Object> payload = new HashMap<>(8);
         payload.put("sessionId", request.getSessionId());
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
         payload.put("requestId", request.getRequestId());
         payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
+        putContext(payload, request);
         // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
         CognitionPyClient.PrincipalContext principal = principalContext(
@@ -544,6 +585,24 @@ public class CognitionController {
         return exception.getReason() != null
                 ? exception.getReason()
                 : "cognition_request_rejected";
+    }
+
+    /**
+     * FR-37：对话是否降级为模板写在信封（与 Why 同一口径）；data 内的 isTemplateFallback 保留一个版本。
+     * Sidecar 没有给出该标记时不猜。
+     */
+    private static void markChatSource(ApiResponse<JsonNode> body) {
+        JsonNode data = body.getData().has("data") ? body.getData().get("data") : body.getData();
+        JsonNode flag = data.path("isTemplateFallback");
+        if (!flag.isBoolean()) {
+            return;
+        }
+        if (flag.booleanValue()) {
+            JsonNode reason = data.path("fallbackReason");
+            body.withFallbackMetadata(SOURCE_FALLBACK, reason.isTextual() ? reason.textValue() : null);
+        } else {
+            body.withFallbackMetadata(SOURCE_SIDECAR, null);
+        }
     }
 
     /** 仅将服务端已接收的 Sidecar 响应写入 Agent 质量事实。 */

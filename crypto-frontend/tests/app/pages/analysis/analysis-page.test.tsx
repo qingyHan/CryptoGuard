@@ -99,6 +99,8 @@ function serveAnalysis(options: { admin?: boolean } = {}): Served {
     record('/api/analysis/model/governance', analysisCapture('governance')),
     record('/api/analysis/model/drift', {
       items: [{ ts: '2026-10-20T10:00:00', model_name: 'rule-baseline', drift_score: 0, status: 'STABLE' }],
+      // As a 2026-11-05 local-stack read gives them.
+      thresholds: { windowMinutes: 60, alert: 2.5, warn: 1.5 },
     }),
     record('/api/analysis/model/outcomes', analysisCapture('outcomes')),
     record('/api/analysis/correlation', analysisCapture('correlation')),
@@ -219,6 +221,10 @@ describe('deep analysis', () => {
     expect(outcomes).toHaveTextContent('最大不利波动18.08 bps')
     expect(screen.getByRole('region', { name: '模型治理决策' })).toHaveTextContent('回滚到冠军模型')
     expect(screen.getByRole('region', { name: '特征漂移' })).toHaveTextContent('稳定漂移分 0.0000')
+    // The backend's own thresholds, not one drawn here.
+    expect(screen.getByRole('region', { name: '特征漂移' })).toHaveTextContent(
+      '判定：漂移分不低于 1.50 为预警，不低于 2.50 为告警（窗口 60 分钟）。',
+    )
   })
 
   it('says how old the features behind the confluence and the signals are, and when they are stale', async () => {

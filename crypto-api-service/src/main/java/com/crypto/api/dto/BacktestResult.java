@@ -33,9 +33,9 @@ public class BacktestResult implements Serializable {
     private double totalReturn;
 
     /**
-     * 年化收益率(%)
+     * 年化收益率(%)；观测不足一天或结果非有限值时为 null（不可年化）
      */
-    private double annualizedReturn;
+    private Double annualizedReturn;
 
     /**
      * 最大回撤(%)
@@ -100,9 +100,9 @@ public class BacktestResult implements Serializable {
     private double sortinoRatio;
 
     /**
-     * Calmar 比率
+     * Calmar 比率；年化收益不可得或无回撤时为 null
      */
-    private double calmarRatio;
+    private Double calmarRatio;
 
     /**
      * Profit Factor

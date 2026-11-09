@@ -1,7 +1,13 @@
-import { exchangeName, type ArbitrageQuery, type ArbitrageSnapshot, type Route } from '@/domains/arbitrage'
+import {
+  exchangeName,
+  type ArbitrageQuery,
+  type ArbitrageSnapshot,
+  type Route,
+  type SpreadStats,
+} from '@/domains/arbitrage'
 import { Panel } from '@/shared/ui'
 
-import { pctText } from './format'
+import { spreadWords } from './format'
 
 const CHIP =
   'inline-flex items-center gap-2 rounded-control border border-rule bg-ink-1 px-2.5 py-1 text-xs text-text-2 hover:bg-ink-2 aria-pressed:border-brand aria-pressed:bg-brand/10 aria-pressed:text-text-1'
@@ -10,6 +16,14 @@ const CHIP =
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 const countWords = (count: number | undefined): string => (count === undefined ? '次数未知' : `${String(count)} 次`)
+
+/** The spreads of a route or pair, each basis apart (FR-23); 「价差未知」 when neither had a sample. */
+function spreadsWords(activity: { gross: SpreadStats; net: SpreadStats }, average: boolean): string {
+  const words = [spreadWords('净价差', activity.net, average), spreadWords('毛价差', activity.gross, average)].filter(
+    (each) => each !== undefined,
+  )
+  return words.length === 0 ? '价差未知' : words.join(' · ')
+}
 
 export interface ActivityBoardProps {
   snapshot: ArbitrageSnapshot
@@ -20,15 +34,15 @@ export interface ActivityBoardProps {
 
 /**
  * The busiest routes and pairs of the window (the backend's top eight of each, by count, then by the
- * largest spread). Choosing one narrows the page to it; choosing it again lets go. Their spreads are
- * the backend's, which mixes gross and net.
+ * largest net and then gross spread). Choosing one narrows the page to it; choosing it again lets go.
+ * Net spreads (mainline) and gross spreads (independent job, before costs) are shown apart.
  */
 export function ActivityBoard({ snapshot, query, onRoute, onSymbol }: ActivityBoardProps): React.JSX.Element {
   const chosen = (route: Route): boolean =>
     query.route !== undefined && same(query.route.low, route.low) && same(query.route.high, route.high)
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <Panel title="活跃路线" question="按出现次数与最大价差排序（价差为后端口径，毛净混合）">
+      <Panel title="活跃路线" question="按出现次数排序，其次净价差、毛价差的峰值">
         {snapshot.routes.length === 0 ? (
           <p className="text-sm text-text-3">窗口内没有活跃路线。</p>
         ) : (
@@ -47,7 +61,7 @@ export function ActivityBoard({ snapshot, query, onRoute, onSymbol }: ActivityBo
                     {exchangeName(activity.route.low)} → {exchangeName(activity.route.high)}
                   </span>
                   <span className="tabular">
-                    {countWords(activity.count)} · 均值 {pctText(activity.avgPct)} · 峰值 {pctText(activity.maxPct)}
+                    {countWords(activity.count)} · {spreadsWords(activity, true)}
                   </span>
                 </button>
               </li>
@@ -72,7 +86,7 @@ export function ActivityBoard({ snapshot, query, onRoute, onSymbol }: ActivityBo
                 >
                   <span className="font-medium text-text-1">{activity.symbol}</span>
                   <span className="tabular">
-                    {countWords(activity.count)} · 峰值 {pctText(activity.maxPct)}
+                    {countWords(activity.count)} · {spreadsWords(activity, false)}
                   </span>
                 </button>
               </li>

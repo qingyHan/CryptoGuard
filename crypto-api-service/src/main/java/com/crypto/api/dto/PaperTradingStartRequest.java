@@ -27,6 +27,7 @@ public class PaperTradingStartRequest implements Serializable {
 
     private String interval;
 
+    @jakarta.validation.constraints.NotNull(message = "初始资金不能为空")
     @DecimalMin(value = "0", inclusive = false, message = "初始资金必须大于0")
     private BigDecimal initialCash;
 

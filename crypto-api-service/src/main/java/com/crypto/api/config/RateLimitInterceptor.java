@@ -49,6 +49,14 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private final ConcurrentHashMap<String, LocalWindowCounter> localFallbackCounters = new ConcurrentHashMap<>();
 
     /**
+     * N-10：共享计数器失败后，这段时间内不再访问 Redis，直接按不可用处理（GENERAL 用本地计数，
+     * AUTH/HEAVY 照旧拒绝）；此前每个请求都要先等满 Redis 命令超时。
+     */
+    static final long REDIS_BACKOFF_MS = 15_000L;
+    private java.util.function.LongSupplier clock = System::currentTimeMillis;
+    private volatile long redisUnavailableUntil;
+
+    /**
      * Lua 脚本：原子 INCR + TTL 设置（仅首次设置过期时间）。
      * <p>返回当前计数值。</p>
      */
@@ -101,8 +109,17 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
         long count;
         try {
-            Long result = redisTemplate.execute(RATE_LIMIT_SCRIPT,
-                    List.of(redisKey), String.valueOf(WINDOW_SECONDS));
+            if (clock.getAsLong() < redisUnavailableUntil) {
+                throw new IllegalStateException("rate_limit_counter_backing_off");
+            }
+            Long result;
+            try {
+                result = redisTemplate.execute(RATE_LIMIT_SCRIPT,
+                        List.of(redisKey), String.valueOf(WINDOW_SECONDS));
+            } catch (RuntimeException e) {
+                redisUnavailableUntil = clock.getAsLong() + REDIS_BACKOFF_MS;
+                throw e;
+            }
             if (result == null) {
                 throw new IllegalStateException("rate_limit_counter_unavailable");
             }
@@ -156,7 +173,13 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             "/api/auth/login", "/api/auth/register", "/api/auth/refresh");
     private static final java.util.List<String> HEAVY_PATTERNS = java.util.List.of(
             "/api/backtests/runs", "/api/backtests/runs/**",
-            "/api/replay/**", "/api/cognition/chat/stream");
+            // FR-13：只有提交任务属 HEAVY；GET/DELETE /jobs/{id} 是轮询与取消
+            "/api/backtests/jobs",
+            "/api/replay/**", "/api/cognition/chat/stream",
+            // N-11：调用大模型或跑重查询的认知端点
+            "/api/cognition/cep/**", "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions",
+            // FR-42：策略预览按区间回放 K 线
+            "/api/strategies/preview");
 
     private Tier classifyTier(String uri) {
         for (String p : AUTH_PATTERNS) {

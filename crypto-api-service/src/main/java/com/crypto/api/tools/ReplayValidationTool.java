@@ -123,9 +123,9 @@ public class ReplayValidationTool {
             ps.setTimestamp(3, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(end)));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    Timestamp ts = rs.getTimestamp(1);
+                    LocalDateTime ts = com.crypto.api.support.JdbcTimes.utcDateTime(rs, 1);
                     BigDecimal price = rs.getBigDecimal(2);
-                    points.add(new PricePoint(ts.toLocalDateTime(), price));
+                    points.add(new PricePoint(ts, price));
                 }
             }
         }
@@ -239,8 +239,7 @@ public class ReplayValidationTool {
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         String type = rs.getString(1);
-                        LocalDateTime triggerTime = com.crypto.common.utils.DateTimeUtil
-                                .dateToUtcDateTime(rs.getTimestamp(2));
+                        LocalDateTime triggerTime = com.crypto.api.support.JdbcTimes.utcDateTime(rs, 2);
                         BigDecimal currentPrice = rs.getBigDecimal(3);
                         total++;
                         if (isConfirmed(clickhouse, symbol, type, triggerTime, currentPrice,

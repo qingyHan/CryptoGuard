@@ -1,8 +1,10 @@
 package com.crypto.api.service.support;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.dto.PageResult;
 import com.crypto.api.dto.Trade;
 import com.crypto.api.entity.PaperTradingPosition;
 import com.crypto.api.entity.PaperTradingTrade;
@@ -24,6 +26,13 @@ import java.util.List;
 @Slf4j
 @Service
 public class PaperTradingPersistenceService {
+
+    public static final String STATUS_RUNNING = "RUNNING";
+    public static final String STATUS_STOPPED = "STOPPED";
+    /** 软删除：行与成交保留（审计、回测来源链），但对列表、详情、喂数与调度不可见。 */
+    public static final String STATUS_DELETED = "DELETED";
+
+    static final long MAX_PAGE_SIZE = 100L;
 
     private final PaperTradingPositionMapper positionMapper;
     private final PaperTradingTradeMapper tradeMapper;
@@ -69,6 +78,8 @@ public class PaperTradingPersistenceService {
                 // 都不得用当前上下文覆写账户的 tenant/user。
                 entity.setTenantId(existing.getTenantId());
                 entity.setUserId(existing.getUserId());
+                // 状态只由 changeStatus 改变；引擎快照恒报 RUNNING，不能借保存把停止的账户改回运行。
+                entity.setStatus(existing.getStatus());
                 // 来源只在由受权回测创建时写入；后续实时快照不得丢失审计链。
                 entity.setSourceBacktestRunId(existing.getSourceBacktestRunId());
                 entity.setSourceDataVersion(existing.getSourceDataVersion());
@@ -113,7 +124,101 @@ public class PaperTradingPersistenceService {
      */
     public PaperTradingEngine loadEngineForUpdate(String accountId) {
         PaperTradingPosition position = selectAccessiblePositionForUpdate(accountId);
+        requireRunning(position);
         return restoreEngine(position);
+    }
+
+    /**
+     * 当前用户的账户列表（FR-17）：当前租户内属于本人（或无归属）且未删除的账户，按更新时间倒序。
+     * 管理员同样只列自己的账户；按 accountId 打开他人账户仍走 {@link #loadSnapshot(String)} 的规则。
+     */
+    public PageResult<PaperTradingAccountSummary> listAccessibleAccounts(long current, long size) {
+        if (current < 1) {
+            throw new BusinessException(BizCode.INVALID_PARAMETER, "current must be at least 1");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BusinessException(BizCode.INVALID_PARAMETER,
+                    "size must be between 1 and " + MAX_PAGE_SIZE);
+        }
+        Long userId = CurrentUserContext.userIdOrNull();
+        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault())
+                .and(qw -> qw.isNull(PaperTradingPosition::getUserId).or().eq(PaperTradingPosition::getUserId, userId))
+                .ne(PaperTradingPosition::getStatus, STATUS_DELETED)
+                .orderByDesc(PaperTradingPosition::getUpdatedAt)
+                .orderByDesc(PaperTradingPosition::getId);
+        Page<PaperTradingPosition> page = positionMapper.selectPage(new Page<>(current, size), wrapper);
+        List<PaperTradingAccountSummary> records = new ArrayList<>();
+        for (PaperTradingPosition position : page.getRecords()) {
+            records.add(toSummary(position));
+        }
+        return PageResult.of(page.getCurrent(), page.getSize(), page.getTotal(), records);
+    }
+
+    /**
+     * 在行锁下改变账户状态（停止或软删除）。与喂数共用同一把行锁，
+     * 因此不会出现「喂数读到 RUNNING、停止提交后又被喂数的保存覆盖」的交错。
+     * 找不到（含已删除、无权访问）为 404；目标状态与当前相同时幂等。
+     */
+    @Transactional
+    public PaperTradingSnapshot changeStatus(String accountId, String status) {
+        if (!STATUS_STOPPED.equals(status) && !STATUS_DELETED.equals(status)) {
+            throw new IllegalArgumentException("unsupported paper trading status change: " + status);
+        }
+        PaperTradingPosition position = selectAccessiblePositionForUpdate(accountId);
+        if (position == null) {
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+        }
+        if (!status.equals(position.getStatus())) {
+            position.setStatus(status);
+            position.setUpdatedAt(DateTimeUtil.nowUtc());
+            positionMapper.updateById(position);
+        }
+        return toSnapshot(position);
+    }
+
+    private static void requireRunning(PaperTradingPosition position) {
+        if (position == null) {
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+        }
+        if (STATUS_DELETED.equals(position.getStatus())) {
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+        }
+        if (!STATUS_RUNNING.equals(position.getStatus())) {
+            throw new BusinessException(BizCode.PAPER_ACCOUNT_STOPPED, "paper trading account is stopped");
+        }
+    }
+
+    private PaperTradingAccountSummary toSummary(PaperTradingPosition position) {
+        BacktestResult result;
+        try {
+            result = position.getResultJson() == null || position.getResultJson().isBlank()
+                    ? null
+                    : objectMapper.readValue(position.getResultJson(), BacktestResult.class);
+        } catch (Exception ex) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
+                    "paper trading account result is invalid", ex);
+        }
+        return PaperTradingAccountSummary.builder()
+                .accountId(position.getAccountId())
+                .symbol(position.getSymbol())
+                .strategyType(position.getStrategyType())
+                .status(position.getStatus())
+                .feedMode(position.getFeedMode())
+                .interval(position.getInterval())
+                .initialCash(position.getInitialCash())
+                .finalCapital(result == null ? null : result.getFinalCapital())
+                .totalReturn(result == null ? null : result.getTotalReturn())
+                .totalTrades(result == null ? null : result.getTotalTrades())
+                .lastBarTimestamp(position.getLastBarTimestamp())
+                .sourceBacktestRunId(position.getSourceBacktestRunId())
+                .createdAt(epochMillisOrNull(position.getCreatedAt()))
+                .updatedAt(epochMillisOrNull(position.getUpdatedAt()))
+                .build();
+    }
+
+    private static Long epochMillisOrNull(LocalDateTime utc) {
+        return utc == null ? null : DateTimeUtil.utcDateTimeToInstant(utc).toEpochMilli();
     }
 
     private PaperTradingEngine restoreEngine(PaperTradingPosition position) {
@@ -125,7 +230,10 @@ public class PaperTradingPersistenceService {
             BacktestTradingEngine.State state = objectMapper.readValue(
                     position.getEngineStateJson(), BacktestTradingEngine.State.class);
             return PaperTradingEngine.restore(position.getAccountId(), position.getSymbol(),
-                    position.getStrategyType(), params, state);
+                    position.getStrategyType(), params, state,
+                    new PaperTradingEngine.FeedState(position.getFeedMode(), position.getInterval(),
+                            position.getLastSignal(), position.getSignalSource(), position.getDataSource(),
+                            position.getDataFreshnessMs()));
         } catch (Exception ex) {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
                     "paper trading account state is invalid", ex);
@@ -174,6 +282,7 @@ public class PaperTradingPersistenceService {
     public List<String> listRealtimeFeedCandidates(int limit) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getFeedMode, "REALTIME")
+                .eq(PaperTradingPosition::getStatus, STATUS_RUNNING)
                 .orderByAsc(PaperTradingPosition::getUpdatedAt)
                 .last("LIMIT " + Math.max(0, limit));
         List<PaperTradingPosition> rows = positionMapper.selectList(wrapper);
@@ -201,13 +310,16 @@ public class PaperTradingPersistenceService {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId).last("LIMIT 1 FOR UPDATE");
         PaperTradingPosition position = positionMapper.selectOne(wrapper);
+        // 候选查询与加锁之间账户可能被停止或删除，加锁后再确认一次
+        requireRunning(position);
         return restoreEngine(position);
     }
 
     private PaperTradingPosition selectAccessiblePositionForUpdate(String accountId) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId)
-                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault());
+                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault())
+                .ne(PaperTradingPosition::getStatus, STATUS_DELETED);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull(PaperTradingPosition::getUserId).or().eq(PaperTradingPosition::getUserId, userId));
@@ -244,9 +356,10 @@ public class PaperTradingPersistenceService {
                     .sourceCodeVersion(position.getSourceCodeVersion())
                     .engineState(state)
                     .params(params)
-                    .updatedAt(position.getUpdatedAt() == null
-                            ? DateTimeUtil.nowUtcInstant().toEpochMilli()
-                            : DateTimeUtil.utcDateTimeToInstant(position.getUpdatedAt()).toEpochMilli())
+                    .feeRate(params.getFeeRate())
+                    .slippageBps(params.getSlippageBps())
+                    .positionSize(params.getPositionSize())
+                    .updatedAt(epochMillisOrNull(position.getUpdatedAt()))
                     .build();
         } catch (Exception ex) {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
@@ -263,7 +376,8 @@ public class PaperTradingPersistenceService {
     private PaperTradingPosition selectAccessiblePosition(String accountId) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId)
-                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault());
+                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault())
+                .ne(PaperTradingPosition::getStatus, STATUS_DELETED);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull(PaperTradingPosition::getUserId).or().eq(PaperTradingPosition::getUserId, userId));

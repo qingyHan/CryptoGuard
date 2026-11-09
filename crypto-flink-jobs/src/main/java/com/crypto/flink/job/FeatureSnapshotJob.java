@@ -410,6 +410,10 @@ public class FeatureSnapshotJob {
             long key = openTime.atZone(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
             String symbol = SymbolUtils.normalizeSymbol(kline.getSymbol());
             String timeframe = normalizeTimeframe(kline.getInterval());
+            if (!replaces(windowState.get(key), kline)) {
+                // C-06：同一根 K 线的旧版迟到，不覆盖已收到的修正版，也不重新计算
+                return;
+            }
             windowState.put(key, KlinePoint.from(kline, symbol, timeframe, openTime));
 
             // 收集所有 entries 排序；超出 lookback 则删除最早。
@@ -448,6 +452,20 @@ public class FeatureSnapshotJob {
         }
     }
 
+    /**
+     * 同一根 K 线的候选是否取代已有值（C-06），与 CepRuleRuntimeJob 同一口径：按 insertTime 取新；
+     * 两个都没有版本时保持首次到达；没有版本的迟到值不覆盖已有版本的修正。
+     */
+    static boolean replaces(KlinePoint existing, KlineData candidate) {
+        if (existing == null) {
+            return true;
+        }
+        if (candidate.getInsertTime() == null) {
+            return false;
+        }
+        return existing.getInsertTime() == null || candidate.getInsertTime().isAfter(existing.getInsertTime());
+    }
+
     public static class FeatureWindow implements Serializable {
 
         private static final long serialVersionUID = 1L;
@@ -469,6 +487,13 @@ public class FeatureSnapshotJob {
             LocalDateTime ts = normalizedOpenTime(kline);
             String symbol = SymbolUtils.normalizeSymbol(kline.getSymbol());
             String timeframe = normalizeTimeframe(kline.getInterval());
+            KlinePoint existing = points.stream()
+                    .filter(point -> Objects.equals(point.getOpenTime(), ts))
+                    .findFirst()
+                    .orElse(null);
+            if (!replaces(existing, kline)) {
+                return;
+            }
             points.removeIf(point -> Objects.equals(point.getOpenTime(), ts));
             points.add(KlinePoint.from(kline, symbol, timeframe, ts));
             points.sort(Comparator.comparing(KlinePoint::getOpenTime));
@@ -516,6 +541,8 @@ public class FeatureSnapshotJob {
         private BigDecimal low;
         private BigDecimal quoteVolume;
         private Integer trades;
+        /** 该版本 K 线的写入时间（C-06 版本比较）；旧数据没有为 null。 */
+        private LocalDateTime insertTime;
 
         public KlinePoint() {
         }
@@ -538,6 +565,7 @@ public class FeatureSnapshotJob {
             point.low = kline.getLow();
             point.quoteVolume = kline.getQuoteVolume();
             point.trades = kline.getTrades();
+            point.insertTime = kline.getInsertTime();
             return point;
         }
 
@@ -547,6 +575,14 @@ public class FeatureSnapshotJob {
 
         public String getSymbol() {
             return symbol;
+        }
+
+        public LocalDateTime getInsertTime() {
+            return insertTime;
+        }
+
+        public void setInsertTime(LocalDateTime insertTime) {
+            this.insertTime = insertTime;
         }
 
         public void setSymbol(String symbol) {

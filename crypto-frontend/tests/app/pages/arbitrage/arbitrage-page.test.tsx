@@ -103,7 +103,7 @@ const pushed = (fields: Json = {}): Json => ({
 })
 
 describe('arbitrage page · reading', () => {
-  it('opens on 24 hours with net-spread conclusions, the backend summary set apart, and the cost waterfall [E-A7-30→M64] [E-A7-32]', async () => {
+  it('opens on 24 hours with net-spread conclusions, the backend summary per basis, and the cost waterfall [E-A7-30→M64] [E-A7-32] [FR-23→M93]', async () => {
     const reads = serveArbitrage()
     await renderArbitrage()
     const rows = within(await table()).getAllByRole('row')
@@ -116,7 +116,9 @@ describe('arbitrage page · reading', () => {
     expect(within(stats).getByText('平均净价差').nextElementSibling).toHaveTextContent('0.19%')
     expect(within(stats).getByText('最大净价差').nextElementSibling).toHaveTextContent('0.42%')
     expect(within(stats).getByText('套利频率').nextElementSibling).toHaveTextContent('4.0 次/天')
-    expect(stats).toHaveTextContent('后端汇总（毛价差与净价差混合，仅供参考）：平均 0.38% · 最大 0.60%')
+    expect(stats).toHaveTextContent(
+      '后端汇总：净价差平均 0.42% · 最大 0.42%；毛价差（独立作业，未扣成本）平均 0.37% · 最大 0.60%',
+    )
     expect(screen.queryByText('平均价差')).not.toBeInTheDocument()
 
     const [, mainline, independent] = rows
@@ -129,7 +131,13 @@ describe('arbitrage page · reading', () => {
     ).toBeInTheDocument()
     expect(within(independent ?? document.body).getByText('估算')).toBeInTheDocument()
     expect(within(mainline ?? document.body).queryByText('估算')).not.toBeInTheDocument()
-    expect(screen.getByRole('list', { name: '活跃路线' })).toHaveTextContent('Bybit → OKX')
+    expect(screen.getByRole('list', { name: '活跃路线' })).toHaveTextContent(
+      'OKX → Binance1 次 · 净价差 均值 0.42% · 峰值 0.42%',
+    )
+    expect(screen.getByRole('list', { name: '活跃路线' })).toHaveTextContent(
+      'Bybit → OKX1 次 · 毛价差 均值 0.60% · 峰值 0.60%',
+    )
+    expect(screen.getByRole('list', { name: '活跃交易对' })).toHaveTextContent('BTC-USDT1 次 · 净价差峰值 0.42%')
     expect(screen.getByRole('region', { name: '来源健康' })).toHaveTextContent(
       '独立套利作业：已开启 · 窗口内 3 条 · 最近有数据',
     )
@@ -259,7 +267,7 @@ describe('arbitrage page · reading', () => {
     expect(screen.getByRole('button', { name: '重试' })).toBeEnabled()
   })
 
-  it('goes back to plain after a later read succeeds, empty or not [E-A7-19]', async () => {
+  it('goes back to plain after a later read succeeds, empty or not [E-A7-19] [FR-23→M93]', async () => {
     const user = userEvent.setup()
     serveArbitrage([() => ok(okData()), () => broken(), () => respondWith('arbitrage/opportunities.empty')])
     await renderArbitrage()
@@ -272,7 +280,7 @@ describe('arbitrage page · reading', () => {
     expect(screen.queryByText(/实时事件不代表汇总已更新/)).not.toBeInTheDocument()
     const stats = conclusions()
     expect(within(stats).getByText('平均净价差').nextElementSibling).toHaveTextContent('—')
-    expect(stats).toHaveTextContent('后端汇总（毛价差与净价差混合，仅供参考）：平均 — · 最大 —')
+    expect(stats).toHaveTextContent('后端汇总：净价差平均 — · 最大 —；毛价差（独立作业，未扣成本）平均 — · 最大 —')
   })
 
   it('lists the opportunities as cards on a narrow screen, with the same waterfall', async () => {
@@ -355,7 +363,7 @@ describe('arbitrage page · pushes', () => {
     expect(realtime.subscribed()).not.toContain('/topic/tenant/1/arbitrage')
   })
 
-  it('reads again for a main-pipeline push, which carries no spread, and keeps the read spread meanwhile [E-A7-08→M68] [E-A7-27→M68]', async () => {
+  it('reads again for a main-pipeline push without a spread, and keeps the read spread meanwhile [E-A7-08→M68] [E-A7-27→M68]', async () => {
     const reads = serveArbitrage()
     const { realtime } = await renderArbitrage()
     await table()
@@ -367,7 +375,7 @@ describe('arbitrage page · pushes', () => {
     })
     const before = reads.length
     act(() => {
-      // The backend sends 0 for a main-pipeline push: the read BTC-USDT row, and one not read yet.
+      // A main-pipeline alert written without its spread has none in the push (FR-38): the read BTC-USDT row, and one not read yet.
       realtime.deliver(
         '/topic/arbitrage',
         pushed({
@@ -377,10 +385,10 @@ describe('arbitrage page · pushes', () => {
           highExchange: 'binance',
           sourceType: 'mainline_alert',
           sourceLabel: '主链实时套利预警',
-          spreadPct: 0,
+          spreadPct: undefined,
         }),
       )
-      realtime.deliver('/topic/arbitrage', pushed({ sourceType: 'mainline_alert', spreadPct: 0 }))
+      realtime.deliver('/topic/arbitrage', pushed({ sourceType: 'mainline_alert', spreadPct: undefined }))
     })
     const rows = within(await table()).getAllByRole('row')
     expect(rows).toHaveLength(6)

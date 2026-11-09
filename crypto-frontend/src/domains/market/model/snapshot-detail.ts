@@ -36,4 +36,6 @@ export interface SnapshotDetail {
   /** Each source's combined trust, 0–1. */
   trust: ReadonlyMap<string, number>
   rollingTrust: ReadonlyMap<string, RollingTrust>
+  /** The combined trust at or below which the engine dropped a source, as the snapshot says; unknown when it does not. */
+  exclusionTrust: number | undefined
 }

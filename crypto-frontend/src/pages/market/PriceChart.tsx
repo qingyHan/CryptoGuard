@@ -6,7 +6,8 @@ import {
   type CandleInterval,
   type FusedQuote,
 } from '@/domains/market'
-import { TimeSeriesChart, type ChartMarker, type ChartSeries } from '@/shared/charts'
+import { servesSignals } from '@/domains/analysis'
+import { READABLE_CANDLES, TimeSeriesChart, type ChartMarker, type ChartSeries } from '@/shared/charts'
 import { formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import { Button, SegmentedControl, Switch } from '@/shared/ui'
@@ -192,7 +193,6 @@ export function PriceChart({
   const latest = shown?.at(-1)
   const latestSignal = placed.at(-1)?.signal
   const { base } = partsOf(symbol)
-  const signalFrame = reads.signals.data?.timeframe
   const levelsKnown = reads.levels.data !== undefined && levelLines(reads.levels.data).length > 0
   const signalNote = !historical && signalMarks.length > 0 ? `，标出 ${String(signalMarks.length)} 个模型信号` : ''
 
@@ -263,6 +263,7 @@ export function PriceChart({
           series={series}
           height={420}
           interactive
+          visibleBars={READABLE_CANDLES}
           valueFormat={(value) => formatNumber(value, digitsFor(value))}
         />
       )}
@@ -271,11 +272,8 @@ export function PriceChart({
           {reads.candles.failed && shown !== undefined && (
             <li className="text-warning-fg">K 线刷新失败，显示的是上次读到的 K 线。</li>
           )}
-          {reads.shown.signals && signalFrame !== undefined && signalFrame !== interval && (
-            <li className="text-warning-fg">
-              信号时间框架为 {labelOf(signalFrame)}：后端不提供 {labelOf(interval)} 周期的信号，图上标的是{' '}
-              {labelOf(signalFrame)} 信号所在的 K 线。
-            </li>
+          {reads.shown.signals && !servesSignals(interval) && (
+            <li>后端只提供 1 分钟至 1 小时周期的模型信号，{labelOf(interval)} 周期不标注信号。</li>
           )}
           {reads.shown.signals && reads.signals.failed && (
             <li>{reads.signals.denied ? '无权读取模型信号。' : '模型信号读取失败，稍后会自动重试。'}</li>

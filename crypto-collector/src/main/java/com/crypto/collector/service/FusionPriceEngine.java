@@ -154,6 +154,12 @@ public class FusionPriceEngine {
         fusedPayload.put("sourceEventTimes", sourceEventTimes);
         fusedPayload.put("confidence",    confidence);
         fusedPayload.put("timestamp",     timestamp.toString());
+        // FR-25：本次融合实际使用的阈值，读方据此说明剔除与降权，不再各自写死
+        fusedPayload.put("thresholds", Map.of(
+                "exclusionTrust", TRUST_BLOCK_THRESHOLD,
+                "deviationSigma", deviationSigmaThreshold,
+                "deviationPenaltyPerSigma", deviationPenaltyPerSigma,
+                "deviationMaxPenalty", deviationMaxPenalty));
 
         redisTemplate.opsForValue().set(
                 RedisKeys.buildMarketFusedPriceKey(symbol), fusedPrice.toPlainString(), 2, TimeUnit.MINUTES);

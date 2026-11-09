@@ -1,8 +1,8 @@
 /**
  * How long a trade takes to come through (`GET /monitor/latency`), the 95th percentile. From an
- * exchange to the fused price is measured by the collector; the backend reports 0 when it has no
- * measurement, so 0 is unknown here, not instant. From an exchange to an alert is measured by the API
- * instance that answered, over its latest alerts only, and is unknown until it has seen one.
+ * exchange to the fused price is measured by the collector, and is unknown (null) when it has no
+ * measurement. From an exchange to an alert is measured by the API instance that answered, over its
+ * latest alerts only, and is unknown until it has seen one.
  */
 import { countIn, isRecord, numberIn } from '@/shared/lib/fields'
 
@@ -18,7 +18,7 @@ export function latencyFrom(data: unknown): PipelineLatency {
   const fused = numberIn(data, 'sourceToFusedP95Ms')
   const alert = numberIn(data, 'sourceToAlertP95Ms')
   return {
-    toFusedP95Ms: fused !== undefined && fused > 0 ? fused : undefined,
+    toFusedP95Ms: fused !== undefined && fused >= 0 ? fused : undefined,
     toAlertP95Ms: alert !== undefined && alert >= 0 ? alert : undefined,
     alertSamples: countIn(data, 'sourceToAlertSampleCount'),
   }

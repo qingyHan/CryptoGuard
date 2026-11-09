@@ -26,16 +26,20 @@ import { formatAge, formatNumber } from '@/shared/lib/format'
 import { TONE_CLASS } from './tone'
 import type { CriterionTone } from './verdict'
 
+/** One line under a station: short figures, then whatever the station adds at its end. */
+interface StationLine {
+  figures: readonly string[]
+  extra?: React.ReactNode
+}
+
 interface Station {
   key: string
   name: string
   icon: typeof BellIcon
   tone: CriterionTone
   state: string
-  /** Short figures on one line; a figure's longer wording, when it has one, is its hover title. */
-  figures: readonly (string | { text: string; title: string })[]
-  /** At the end of the figures' line: which exchanges are online, or a fold of what to look at closer. */
-  detail?: React.ReactNode
+  /** What the station is doing, under its name: at most two lines, the room for both kept on every station. */
+  lines: readonly [] | readonly [StationLine] | readonly [StationLine, StationLine]
   /** Records per second flowing into the next station, when known. */
   outflow: number | undefined
 }
@@ -86,43 +90,49 @@ function Flow({ tone, rate }: { tone: CriterionTone; rate: number | undefined })
 const rate = (value: number | undefined, unit: string): string =>
   value === undefined ? `${unit}未知` : `${formatNumber(value, value < 10 ? 1 : 0)} ${unit}`
 
-/** A station side by side: its mark, then its name and state over one line of figures. */
+/**
+ * A station: its mark beside its name and state, then up to two lines of what it is doing below both. Every
+ * station keeps room for two lines, so the stations line up whatever each has to say.
+ */
 function StationView({ station }: { station: Station }): React.JSX.Element {
   const { icon: Icon } = station
   const tone = TONE_CLASS[station.tone]
   return (
-    <div className="flex min-w-0 items-center gap-3 @5xl:shrink-0">
-      <span className={`grid size-10 shrink-0 place-items-center rounded-full ${tone.soft}`}>
-        <Icon size={20} weight="duotone" aria-hidden="true" className={tone.text} />
-      </span>
-      <div className="flex min-w-0 flex-col gap-0.5">
+    <div className="flex min-w-0 flex-col gap-1.5 @5xl:shrink-0">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className={`grid size-8 shrink-0 place-items-center rounded-full ${tone.soft}`}>
+          <Icon size={18} weight="duotone" aria-hidden="true" className={tone.text} />
+        </span>
         <p className="flex items-baseline gap-2 whitespace-nowrap">
           <span className="text-sm font-semibold text-text-1">{station.name}</span>
           <span className={`text-xs font-semibold ${tone.text}`}>{station.state}</span>
         </p>
-        {/* The second and last line: the figures, then whatever the station adds (the exchanges, a
-            fold of what did not run). */}
-        <div className="flex flex-wrap items-center gap-x-1.5 text-xs whitespace-nowrap text-text-2 tabular">
-          {station.figures.map((figure, index) => {
-            const text = typeof figure === 'string' ? figure : figure.text
-            return (
-              <span key={text} title={typeof figure === 'string' ? undefined : figure.title}>
-                {index > 0 && (
+      </div>
+      <div className="flex min-h-11 flex-col gap-1 text-xs whitespace-nowrap text-text-2 tabular">
+        {station.lines.map((line) => (
+          // A station's two lines never say the same; the first may be only its addition (the exchanges).
+          <div
+            key={`${line.figures.join('|')}${line.extra === undefined ? '' : '+'}`}
+            className="flex h-5 items-center gap-x-1.5"
+          >
+            {line.figures.map((figure, at) => (
+              <span key={figure}>
+                {at > 0 && (
                   <span aria-hidden="true" className="mr-1.5 text-text-3">
                     ·
                   </span>
                 )}
-                {text}
+                {figure}
               </span>
-            )
-          })}
-          {station.figures.length > 0 && station.detail !== undefined && (
-            <span aria-hidden="true" className="text-text-3">
-              ·
-            </span>
-          )}
-          {station.detail}
-        </div>
+            ))}
+            {line.figures.length > 0 && line.extra !== undefined && (
+              <span aria-hidden="true" className="text-text-3">
+                ·
+              </span>
+            )}
+            {line.extra}
+          </div>
+        ))}
       </div>
     </div>
   )
@@ -198,44 +208,47 @@ export function PipelineSection({
       icon: PlugsConnectedIcon,
       tone: collector?.tone ?? 'unknown',
       state: collector?.state ?? '状态未知',
-      figures: [],
-      detail:
-        sources === undefined ? undefined : (
-          <ul aria-label="交易所" className="flex gap-1">
-            {sources.connections.map((connection) => {
-              const { label, mark } = exchangeOf(connection.name)
-              const state = connectionStateOf(connection, sources)
-              return (
-                // Compact: the exchange's mark with its state dot; its name and state are the title and
-                // what assistive technology reads.
-                <li
-                  key={connection.name}
-                  className="relative grid size-6 place-items-center rounded-control bg-ink-2"
-                  title={`${label} · ${CONNECTION_TEXT[state]}${
-                    connection.lastSeenAgeMs === undefined
-                      ? ''
-                      : ` · 心跳 ${formatAge(now - connection.lastSeenAgeMs, now)}`
-                  }`}
-                >
-                  {mark === undefined ? (
-                    <span aria-hidden="true" className="text-2xs text-text-2">
-                      {label.slice(0, 1)}
-                    </span>
-                  ) : (
-                    <img src={mark} alt="" className="size-4 rounded-cell" />
-                  )}
-                  <span
-                    aria-hidden="true"
-                    className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-ink-1 ${CONNECTION_DOT[state]}`}
-                  />
-                  <span className="sr-only">
-                    {label}：{CONNECTION_TEXT[state]}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-        ),
+      lines:
+        sources === undefined
+          ? []
+          : [
+              {
+                figures: [],
+                extra: (
+                  <ul aria-label="交易所" className="flex gap-1">
+                    {sources.connections.map((connection) => {
+                      const { label, mark } = exchangeOf(connection.name)
+                      const state = connectionStateOf(connection, sources)
+                      return (
+                        // The exchange's mark and name with its state dot; the state is in words for
+                        // assistive technology, the last heartbeat in the title.
+                        <li
+                          key={connection.name}
+                          className="flex h-5 items-center gap-1 rounded-control bg-ink-2 px-1.5"
+                          title={`${label} · ${CONNECTION_TEXT[state]}${
+                            connection.lastSeenAgeMs === undefined
+                              ? ''
+                              : ` · 心跳 ${formatAge(now - connection.lastSeenAgeMs, now)}`
+                          }`}
+                        >
+                          {mark !== undefined && <img src={mark} alt="" className="size-3.5 rounded-cell" />}
+                          <span className="text-text-1">{label}</span>
+                          <span aria-hidden="true" className={`size-1.5 rounded-full ${CONNECTION_DOT[state]}`} />
+                          <span className="sr-only">：{CONNECTION_TEXT[state]}</span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ),
+              },
+              {
+                figures: [
+                  sources.healthySymbols === undefined || sources.activeSymbols === undefined
+                    ? '交易对覆盖未知'
+                    : `${formatNumber(sources.healthySymbols, 0)} / ${formatNumber(sources.activeSymbols, 0)} 个交易对来源充足`,
+                ],
+              },
+            ],
       outflow: kafka?.ratePerSecond,
     },
     {
@@ -244,17 +257,20 @@ export function PipelineSection({
       icon: QueueIcon,
       tone: kafka === undefined ? 'unknown' : STAGE_TONE[kafka.health],
       state: kafka === undefined ? unknownStage : STAGE_TEXT[kafka.health],
-      figures:
+      lines:
         kafka === undefined
           ? []
           : [
-              // A failed stage reports zeros it did not measure; they are not shown as figures.
-              kafka.health === 'failed' ? '速率未知' : rate(kafka.ratePerSecond, '条/秒'),
-              kafka.health === 'failed' || kafka.lag === undefined ? '积压未知' : `积压 ${formatNumber(kafka.lag, 0)}`,
               {
-                text: kafka.lastMessageAt === undefined ? '时间未知' : formatAge(kafka.lastMessageAt, now),
-                title: ago(kafka.lastMessageAt, '最近消息'),
+                figures: [
+                  // A failed stage reports zeros it did not measure; they are not shown as figures.
+                  kafka.health === 'failed' ? '速率未知' : rate(kafka.ratePerSecond, '条/秒'),
+                  kafka.health === 'failed' || kafka.lag === undefined
+                    ? '积压未知'
+                    : `积压 ${formatNumber(kafka.lag, 0)}`,
+                ],
               },
+              { figures: [ago(kafka.lastMessageAt, '最近消息')] },
             ],
       outflow: flink?.ratePerSecond,
     },
@@ -264,20 +280,24 @@ export function PipelineSection({
       icon: LightningIcon,
       tone: flink === undefined ? 'unknown' : STAGE_TONE[flink.health],
       state: flink === undefined ? unknownStage : STAGE_TEXT[flink.health],
-      figures:
+      lines:
         flink === undefined
           ? []
           : [
-              `作业 ${String(flink.runningRequiredJobs.length)} / ${String(flink.requiredJobs.length)}`,
-              { text: rate(flink.ratePerSecond, '条/秒'), title: ago(flink.lastCheckpointAt, '检查点') },
+              {
+                figures: [
+                  `作业 ${String(flink.runningRequiredJobs.length)} / ${String(flink.requiredJobs.length)}`,
+                  rate(flink.ratePerSecond, '条/秒'),
+                ],
+                extra:
+                  missing.length === 0 ? undefined : (
+                    <MoreAbout label={`${String(missing.length)} 项未运行`} count={missing.length}>
+                      <p>未运行：{missing.join('、')}</p>
+                    </MoreAbout>
+                  ),
+              },
+              { figures: [ago(flink.lastCheckpointAt, '检查点')] },
             ],
-      detail:
-        missing.length === 0 ? undefined : (
-          <MoreAbout label={`${String(missing.length)} 项未运行`} count={missing.length}>
-            <p>未运行：{missing.join('、')}</p>
-            <p className="mt-1 text-text-3">{ago(flink?.lastCheckpointAt, '检查点')}</p>
-          </MoreAbout>
-        ),
       outflow: clickhouse?.writesPerSecond,
     },
     {
@@ -286,15 +306,12 @@ export function PipelineSection({
       icon: DatabaseIcon,
       tone: clickhouse === undefined ? 'unknown' : STAGE_TONE[clickhouse.health],
       state: clickhouse === undefined ? unknownStage : STAGE_TEXT[clickhouse.health],
-      figures:
+      lines:
         clickhouse === undefined
           ? []
           : [
-              clickhouse.health === 'failed' ? '速率未知' : rate(clickhouse.writesPerSecond, '行/秒'),
-              {
-                text: clickhouse.lastWriteAt === undefined ? '时间未知' : formatAge(clickhouse.lastWriteAt, now),
-                title: ago(clickhouse.lastWriteAt, '最近写入'),
-              },
+              { figures: [clickhouse.health === 'failed' ? '速率未知' : rate(clickhouse.writesPerSecond, '行/秒')] },
+              { figures: [ago(clickhouse.lastWriteAt, '最近写入')] },
             ],
       // Alerts come from rules over the stored data; there is no rate to show between the two.
       outflow: undefined,
@@ -305,7 +322,7 @@ export function PipelineSection({
       icon: BellIcon,
       tone: backlog === undefined ? 'unknown' : backlog.open > 0 ? 'warning' : 'ok',
       state: backlog === undefined ? '数量未知' : `${String(backlog.open)} 条待处理`,
-      figures: backlog === undefined ? [] : [`共 ${formatNumber(backlog.total, 0)} 条`],
+      lines: backlog === undefined ? [] : [{ figures: [`共 ${formatNumber(backlog.total, 0)} 条`] }],
       outflow: undefined,
     },
   ]
@@ -331,10 +348,13 @@ export function PipelineSection({
         {stations.map((station, index) => {
           const next = stations[index + 1]
           return (
-            <li key={station.key} className={`flex min-w-0 items-center ${next === undefined ? '' : '@5xl:flex-1'}`}>
+            <li
+              key={station.key}
+              className={`flex min-w-0 items-center ${next === undefined ? 'shrink-0' : '@5xl:flex-auto'}`}
+            >
               <StationView station={station} />
               {next !== undefined && (
-                <span className="hidden min-w-8 flex-1 items-center px-3 @5xl:flex">
+                <span className="hidden min-w-4 flex-1 items-center px-2 @5xl:flex">
                   <Flow tone={worse(station.tone, next.tone)} rate={station.outflow} />
                 </span>
               )}

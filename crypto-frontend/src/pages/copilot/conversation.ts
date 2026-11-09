@@ -355,6 +355,7 @@ export function createConversation(dependencies: ConversationDependencies): Conv
   const runTurn = (asked: Message, text: string): void => {
     const sessionId = state.sessionId
     const symbol = state.symbol
+    const subject = state.context
     run('turn', [asked], async (signal, current) => {
       const startedAt = now()
       try {
@@ -363,6 +364,10 @@ export function createConversation(dependencies: ConversationDependencies): Conv
           requestId: newId(),
           symbol,
           message: text,
+          context:
+            subject === undefined
+              ? undefined
+              : { kind: subject.kind, alertId: subject.alertId, evidenceNodeIds: subject.evidenceNodeIds },
           signal,
           onEvent: (event) => {
             if (!current() || state.running === undefined) return

@@ -121,7 +121,7 @@ public class PaperTradingAutoFeedScheduler {
         PaperTradingEngine engine = persistenceService.loadEngineSystemForUpdate(accountId);
         String interval = resolveInterval(engine);
         PaperTradingBarRequest bar = realtimeFeedSource.latestBar(
-                engine.getSymbol(), interval, null, engine.getStrategyType());
+                engine.getSymbol(), interval, null, engine.getStrategyType(), engine.getParams());
 
         if (!"REALTIME_KLINE".equals(bar.getDataSource())) {
             recordOutcome(OUTCOME_SKIPPED_NO_KLINE);

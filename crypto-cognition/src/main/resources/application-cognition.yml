@@ -10,6 +10,3 @@ cognition:
     enabled: ${COGNITION_PY_ENABLED:true}
     timeout-ms: ${COGNITION_PY_TIMEOUT_MS:30000}
     outbound-token: ${COGNITION_PY_INTERNAL_TOKEN:}
-  evidence:
-    clickhouse:
-      url: ${CLICKHOUSE_URL:jdbc:clickhouse://localhost:8123/crypto_data}

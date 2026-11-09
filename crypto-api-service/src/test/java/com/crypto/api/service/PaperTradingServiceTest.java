@@ -45,7 +45,7 @@ class PaperTradingServiceTest {
         PaperTradingEngine engine = PaperTradingEngine.start(
                 "paper-realtime", "BTC-USDT", "MACD", params());
         when(persistenceService.loadEngineForUpdate("paper-realtime")).thenReturn(engine);
-        when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), any(), eq("MACD")))
+        when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), any(), eq("MACD"), any()))
                 .thenReturn(PaperTradingBarRequest.builder()
                         .timestamp(1_000L)
                         .open(new BigDecimal("100"))
@@ -153,6 +153,74 @@ class PaperTradingServiceTest {
         assertThat(service.startFromBacktestRun("b".repeat(32))).isSameAs(existing);
         verify(backtestRunPersistenceService, never()).loadAccessibleSuccessfulSource(any());
         verify(persistenceService, never()).saveSnapshot(any());
+    }
+
+    @Test
+    @DisplayName("FR-17 从回测再建账户时，该回测建过的账户已删除 → 409，不把已删除账户交回")
+    void startFromBacktestRun_deletedAccountIsConflict() {
+        when(persistenceService.findAccessibleSnapshotBySourceRun("run-1")).thenReturn(
+                PaperTradingSnapshot.builder().accountId("paper-deleted").status("DELETED").build());
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+
+        assertThatThrownBy(() -> service.startFromBacktestRun("run-1"))
+                .isInstanceOf(com.crypto.api.exception.BusinessException.class)
+                .extracting(ex -> ((com.crypto.api.exception.BusinessException) ex).getHttpStatus().value())
+                .isEqualTo(409);
+        verify(backtestRunPersistenceService, never()).loadAccessibleSuccessfulSource(any());
+    }
+
+    @Test
+    @DisplayName("FR-17 从回测再建账户时，已停止的账户照常交回（停止不等于删除）")
+    void startFromBacktestRun_stoppedAccountIsReturned() {
+        PaperTradingSnapshot stopped = PaperTradingSnapshot.builder()
+                .accountId("paper-stopped").status("STOPPED").build();
+        when(persistenceService.findAccessibleSnapshotBySourceRun("run-2")).thenReturn(stopped);
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+
+        assertThat(service.startFromBacktestRun("run-2")).isSameAs(stopped);
+    }
+
+    @Test
+    @DisplayName("FR-17 停止与删除走持久层的加锁状态变更")
+    void stopAndDelete_changeStatus() {
+        PaperTradingSnapshot stopped = PaperTradingSnapshot.builder().accountId("a").status("STOPPED").build();
+        when(persistenceService.changeStatus("a", "STOPPED")).thenReturn(stopped);
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+
+        assertThat(service.stop("a")).isSameAs(stopped);
+        service.delete("a");
+        verify(persistenceService).changeStatus("a", "DELETED");
+    }
+
+    @Test
+    @DisplayName("FR-18 新建账户只接受 MANUAL 与引擎能计算的策略，其余 400")
+    void start_rejectsStrategiesTheEngineCannotRun() {
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+        when(realtimeFeedSource.supportsStrategy("FOO")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.start(com.crypto.api.dto.PaperTradingStartRequest.builder()
+                        .symbol("BTC-USDT").strategyType("foo").initialCash(new BigDecimal("1000")).build()))
+                .isInstanceOf(com.crypto.api.exception.BusinessException.class)
+                .extracting(ex -> ((com.crypto.api.exception.BusinessException) ex).getHttpStatus().value())
+                .isEqualTo(400);
+        verify(persistenceService, never()).saveSnapshot(any());
+    }
+
+    @Test
+    @DisplayName("FR-18 新建策略账户：类型归一为大写")
+    void start_acceptsRegisteredStrategy() {
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+        when(realtimeFeedSource.supportsStrategy("MACD")).thenReturn(true);
+
+        PaperTradingSnapshot snapshot = service.start(com.crypto.api.dto.PaperTradingStartRequest.builder()
+                .symbol("BTC-USDT").strategyType("macd").initialCash(new BigDecimal("1000")).build());
+
+        assertThat(snapshot.getStrategyType()).isEqualTo("MACD");
     }
 
     private BacktestParams params() {

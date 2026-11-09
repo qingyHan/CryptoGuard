@@ -115,10 +115,20 @@ public class AlertQueryDTO implements Serializable {
     }
 
     public LocalDateTime getParsedStartTime() {
-        return DateTimeUtil.parseUtcDateTimeFlexible(startTime);
+        return parse(startTime, "startTime");
     }
 
     public LocalDateTime getParsedEndTime() {
-        return DateTimeUtil.parseUtcDateTimeFlexible(endTime);
+        return parse(endTime, "endTime");
+    }
+
+    /** 格式错误为 400 并指明参数（N-08：此前 DateTimeParseException 落到 500）。 */
+    private static LocalDateTime parse(String raw, String name) {
+        try {
+            return DateTimeUtil.parseUtcDateTimeFlexible(raw);
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw com.crypto.api.exception.BusinessException.badRequest(
+                    name + " 格式错误，期望 UTC ISO-8601 或 yyyy-MM-dd HH:mm:ss");
+        }
     }
 }

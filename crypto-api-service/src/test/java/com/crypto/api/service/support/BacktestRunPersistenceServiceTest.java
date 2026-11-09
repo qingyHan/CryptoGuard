@@ -21,12 +21,18 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
 
+import com.crypto.api.dto.EquityPoint;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import org.mockito.quality.Strictness;
@@ -68,12 +74,96 @@ class BacktestRunPersistenceServiceTest {
         setupUserContext(42L, 7L, false);
     }
 
+    @Test
+    @DisplayName("FR-15：标签按键读出；数据库故障上抛")
+    void loadRunTagsReadsEveryTagByKeyAndDoesNotHideAFailure() {
+        when(backtestRunTagMapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(java.util.List.of(
+                com.crypto.api.entity.BacktestRunTag.builder().runId("1234567890abcdef1234567890abcdef").tagKey("code_version").tagValue("v1.0").build(),
+                com.crypto.api.entity.BacktestRunTag.builder().runId("1234567890abcdef1234567890abcdef").tagKey("data_version").tagValue("dv-7").build()));
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                java.util.Map.of("code_version", "v1.0", "data_version", "dv-7"), service.loadRunTags("1234567890abcdef1234567890abcdef"));
+
+        when(backtestRunTagMapper.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessResourceFailureException.class,
+                () -> service.loadRunTags("1234567890abcdef1234567890abcdef"));
+    }
+
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
     }
 
     // ─── persistRun ────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("canAccessRun: 数据库故障上抛，不伪装成「找不到运行」（N-18）")
+    void canAccessRun_databaseFailurePropagates() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                BacktestRun.class);
+        when(backtestRunMapper.selectOne(any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("mysql down"));
+
+        assertThatThrownBy(() -> service.canAccessRun("0123456789abcdef0123456789abcdef"))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
+    @DisplayName("listRecentRuns: 数据库故障上抛，不伪装成「没有运行记录」（FR-14）")
+    void listRecentRuns_databaseFailurePropagates() {
+        // Lambda 条件构造需要实体元数据；单测中手动初始化（运行时由 MyBatis-Plus 自动完成）
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                BacktestRun.class);
+        when(backtestRunMapper.selectList(any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("mysql down"));
+
+        assertThatThrownBy(() -> service.listRecentRuns(10))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
+    @DisplayName("persistRun: 结果 JSON 超过 result_json 列容量 → 明确拒绝，不写库（N-01）")
+    void persistRun_resultTooLarge_rejectedBeforeInsert() {
+        List<EquityPoint> curve = new ArrayList<>();
+        for (int i = 0; i < 260_000; i++) {
+            curve.add(EquityPoint.builder()
+                    .timestamp(1_700_000_000_000L + i)
+                    .equity(new BigDecimal("10000.12345678"))
+                    .cash(new BigDecimal("10000.12345678"))
+                    .position(new BigDecimal("0.00000000"))
+                    .build());
+        }
+        BacktestResult huge = minimalResult();
+        huge.setEquityCurve(curve);
+
+        assertThatThrownBy(() -> service.persistRun("run-huge", minimalParams(), huge, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getBizCode())
+                        .isEqualTo(BizCode.BACKTEST_RESULT_TOO_LARGE.getCode()));
+        verify(backtestRunMapper, never()).insert(any(BacktestRun.class));
+    }
+
+    @Test
+    @DisplayName("persistRun: 结果序列化失败 → 抛出异常，不把 toString() 当 JSON 写库")
+    void persistRun_serializationFailure_propagates() throws Exception {
+        ObjectMapper failing = mock(ObjectMapper.class);
+        when(failing.writeValueAsString(any())).thenThrow(
+                new com.fasterxml.jackson.core.JsonGenerationException(
+                        "boom", (com.fasterxml.jackson.core.JsonGenerator) null));
+        var field = BacktestRunPersistenceService.class.getDeclaredField("objectMapper");
+        field.setAccessible(true);
+        field.set(service, failing);
+
+        assertThatThrownBy(() -> service.persistRun("run-bad-json", minimalParams(), minimalResult(), null))
+                .isInstanceOf(IllegalStateException.class);
+        verify(backtestRunMapper, never()).insert(any(BacktestRun.class));
+    }
+
 
     @Test
     @DisplayName("persistRun: 正常路径 → BacktestRunMapper.insert 被调用一次")
@@ -197,14 +287,6 @@ class BacktestRunPersistenceServiceTest {
     }
 
     // ─── canAccessRun ────────────────────────────────────────────────────────
-
-    @Test
-    @DisplayName("canAccessRun: mapper 抛异常 → 返回 false（静默降级）")
-    void canAccessRun_mapperThrows_returnsFalse() {
-        when(backtestRunMapper.selectOne(any())).thenThrow(new RuntimeException("DB down"));
-
-        assertThat(service.canAccessRun("run-XYZ")).isFalse();
-    }
 
     @Test
     @DisplayName("canAccessRun: mapper 返回 null → 返回 false")

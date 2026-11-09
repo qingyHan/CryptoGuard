@@ -57,22 +57,22 @@ public class DqMetricsScheduler {
                 return;
             }
             Map<Object, Object> scoreEntries = redisTemplate.opsForHash().entries(RedisKeys.DQ_AVG_SCORE);
-            double avgScore = scoreEntries.values().stream()
-                    .map(String::valueOf)
-                    .mapToDouble(MonitoringUtils::toDouble)
-                    .average()
-                    .orElse(0.0);
-            double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_MISSING_RATE));
-            double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
+            java.util.OptionalDouble scoreAverage = scoreEntries.values().stream()
+                    .map(MonitoringUtils::toNullableDouble)
+                    .filter(java.util.Objects::nonNull)
+                    .mapToDouble(Double::doubleValue)
+                    .average();
+            Double missingRate = MonitoringUtils.toNullableDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_MISSING_RATE));
+            Double outlierRate = MonitoringUtils.toNullableDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
+            // 没有评分或比率时本分钟未测量：不写行，趋势中留空，不能写入 avg_score=0、coverage=1（FR-48）。
+            if (scoreAverage.isEmpty() || missingRate == null || outlierRate == null) {
+                log.debug("Skip DQ metrics persistence for {}: no measurement in Redis", bucketTs);
+                return;
+            }
+            double avgScore = scoreAverage.getAsDouble();
             long totalEvents = MonitoringUtils.toLong(redisTemplate.opsForValue().get(RedisKeys.DQ_TOTAL));
             long outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIERS));
-
-            double coverage = 1.0 - missingRate;
-            if (coverage < 0) {
-                coverage = 0.0;
-            } else if (coverage > 1.0) {
-                coverage = 1.0;
-            }
+            double coverage = Math.max(0.0, Math.min(1.0, 1.0 - missingRate));
 
             String sql = "INSERT INTO ads_dq_metrics_1m " +
                     "(ts, avg_score, missing_rate, outlier_rate, coverage, total_events, outliers) " +

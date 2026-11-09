@@ -185,8 +185,10 @@ export function ArbitragePage({ platform, address, onAddress }: ArbitragePagePro
                   ]}
                 />
                 <p className="text-xs text-text-3">
-                  后端汇总（毛价差与净价差混合，仅供参考）：平均 {pctText(snapshot.summary.mixedAvgPct)} · 最大{' '}
-                  {pctText(snapshot.summary.mixedMaxPct)} · 活跃交易对 {countText(snapshot.summary.activeSymbols)} ·
+                  后端汇总：净价差平均 {pctText(snapshot.summary.net.avgPct)} · 最大{' '}
+                  {pctText(snapshot.summary.net.maxPct)}
+                  ；毛价差（独立作业，未扣成本）平均 {pctText(snapshot.summary.gross.avgPct)} · 最大{' '}
+                  {pctText(snapshot.summary.gross.maxPct)} · 活跃交易对 {countText(snapshot.summary.activeSymbols)} ·
                   最近机会 {timeText(snapshot.summary.latestAt)}
                 </p>
               </section>

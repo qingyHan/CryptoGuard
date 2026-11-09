@@ -50,6 +50,9 @@ class DataFlowMonitorControllerSecurityTest {
     private FlinkMonitorService flinkMonitorService;
 
     @MockitoBean
+    private com.crypto.api.service.KafkaConsumerLagService kafkaConsumerLagService;
+
+    @MockitoBean
     private KafkaTopicMonitorService kafkaTopicMonitorService;
 
     @MockitoBean
@@ -130,5 +133,34 @@ class DataFlowMonitorControllerSecurityTest {
 
     private static ValueOperations<String, String> mockValueOperations() {
         return mock();
+    }
+
+    // ─── N-11：组件内部监控只给 ADMIN / OPS ────────────────────────────────────
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/monitor/kafka/stats", "/api/monitor/flink/jobs", "/api/monitor/clickhouse/stats",
+            "/api/monitor/redis/stats", "/api/monitor/scheduler/stats"})
+    @WithMockUser
+    void componentInternalsAreForbiddenToRegularUsers(String path) throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+                .andExpect(status().isForbidden());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"OPS", "ADMIN"})
+    void componentInternalsAreOpenToOperators(String role) throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/monitor/scheduler/stats")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .user("ops").roles(role)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser
+    void overviewStaysReadableForRegularUsers() throws Exception {
+        // 运行总览普通用户在用（前端 monitor/overview），不在收紧范围
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/monitor/overview"))
+                .andExpect(status().isOk());
     }
 }

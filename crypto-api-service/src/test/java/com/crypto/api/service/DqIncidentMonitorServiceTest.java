@@ -38,6 +38,24 @@ import static org.mockito.Mockito.when;
 
 class DqIncidentMonitorServiceTest {
     @Test
+    void commandsWithoutOperatorOrNoteAreRejectedInsteadOfFilledWithPlaceholders() {
+        // FR-29/FR-46：服务端曾把空操作人、空原因回落为 manual-operator、manual-remediation-override
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                mock(ClickHouseRepository.class), stringRedisTemplate(), mock(SourceHealthEvidenceService.class),
+                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.applyManualOverride(
+                new DqIncidentMonitorService.DqManualOverrideCommand(
+                        " ", "containment", "INC-1", "OKX", List.of("BTC-USDT"), false, false, 60_000L)));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.releaseManualOverride(
+                new DqIncidentMonitorService.DqManualReleaseCommand("ops-amy", "", "")));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.acknowledgeIncident(
+                new DqIncidentMonitorService.DqIncidentAckCommand(null, "triaged", "", 60_000L)));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.applyManualOverride(
+                new DqIncidentMonitorService.DqManualOverrideCommand(
+                        "ops-amy", "containment", "INC-1", "", List.of(), false, true, 60_000L)));
+    }
+
+    @Test
     void unavailableSourceSnapshotCannotProduceStableIncident() {
         ClickHouseRepository repository = mock(ClickHouseRepository.class);
         SourceHealthEvidenceService sources = mock(SourceHealthEvidenceService.class);

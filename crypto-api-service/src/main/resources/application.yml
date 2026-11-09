@@ -195,22 +195,11 @@ crypto:
   arbitrage:
     mainline-alert-enabled: ${MAINLINE_ARBITRAGE_ALERT_ENABLED:true}
     merge-time-tolerance-seconds: ${ARBITRAGE_MERGE_TIME_TOLERANCE_SECONDS:60}
-cognition:
-  py:
-    # 普通 JSON/响应头建立超时与 SSE 帧间空闲超时分离；流超时必须覆盖主/备 LLM 最坏静默窗口。
-    timeout-ms: ${COGNITION_PY_TIMEOUT_MS:60000}
-    stream-idle-timeout-ms: ${COGNITION_PY_STREAM_IDLE_TIMEOUT_MS:180000}
-    # 与 Python sidecar 共享的独立主体上下文签名密钥；生产必须显式配置并与内部令牌分离。
-    principal-signing-secret: ${COGNITION_PRINCIPAL_SIGNING_SECRET:}
-    principal-signing-secret-rotation: ${COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION:}
-  orderbook:
-    # 真实盘口快照新鲜度上限（毫秒）：Redis 快照超此值视为陈旧，OrderbookSource 降级合成。
-    freshness-ms: ${COGNITION_ORDERBOOK_FRESHNESS_MS:15000}
-  kpi:
-    decision-quality:
-      min-horizon-sample-count: ${DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT:30}
-      assumed-round-trip-cost-bps: ${DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:10.0}
-      max-mean-return-drift-bps: ${DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:20.0}
+  backtest:
+    # 同步回测的数据量预算；超过即拒绝（BACKTEST_DATA_TOO_LARGE），不做静默截断。
+    tick-max-rows: ${BACKTEST_TICK_MAX_ROWS:100000}
+    trade-max-rows: ${BACKTEST_TRADE_MAX_ROWS:300000}
+    kline-max-rows: ${BACKTEST_KLINE_MAX_ROWS:100000}
   security:
     # 可信反向代理网段（CIDR，逗号分隔）。仅当 TCP 对端落在这些网段内时才采信
     # X-Forwarded-For/X-Real-IP；直连请求一律以 remoteAddr 为准，防 XFF 伪造绕过限流/审计。
@@ -291,7 +280,7 @@ cognition:
     execution-guard-enabled: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_ENABLED:true}
     execution-guard-key-prefix: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_KEY_PREFIX:scheduler:guard:}
     execution-guard-default-window-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_DEFAULT_WINDOW_MS:60000}
-    execution-guard-windows-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_WINDOWS_MS:feature-snapshot-build=60000,rule-based-signal-inference=60000,rule-based-drift-monitor=3600000,signal-outcome-evaluation=300000,dq-metrics-persist=60000,source-health-metrics-persist=60000,dq-incident-monitor=60000,storage-governance-auto-lifecycle=86400000,storage-governance-snapshot=300000,strategy-monitor=10000,funding-rate-history-collect=3600000,alert-notification-digest=86400000}
+    execution-guard-windows-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_WINDOWS_MS:feature-snapshot-build=60000,rule-based-signal-inference=60000,rule-based-drift-monitor=3600000,signal-outcome-evaluation=300000,dq-metrics-persist=60000,source-health-metrics-persist=60000,dq-incident-monitor=60000,storage-governance-auto-lifecycle=86400000,storage-governance-snapshot=300000,strategy-monitor=10000,funding-rate-history-collect=3600000,alert-notification-digest=86400000,alert-notification-retry=300000,cognition-case-backfill=300000,cognition-narrative-daily=86400000,cognition-narrative-weekly=604800000}
     interrupt-on-ownership-lost: ${SCHEDULED_JOB_COORDINATOR_INTERRUPT_ON_OWNERSHIP_LOST:true}
     fallback-local-on-error: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_LOCAL_ON_ERROR:true}
     instance-id: ${SCHEDULED_JOB_COORDINATOR_INSTANCE_ID:${HOSTNAME:${spring.application.name:crypto-api-service}}}
@@ -312,6 +301,22 @@ cognition:
     sign-flip-min-abs-rate: ${FUNDING_HISTORY_SIGN_FLIP_MIN_ABS_RATE:0.0001}
     basis-warning-rate: ${FUNDING_HISTORY_BASIS_WARNING_RATE:0.005}
     basis-critical-rate: ${FUNDING_HISTORY_BASIS_CRITICAL_RATE:0.010}
+cognition:
+  py:
+    # 普通 JSON/响应头建立超时与 SSE 帧间空闲超时分离；流超时必须覆盖主/备 LLM 最坏静默窗口。
+    timeout-ms: ${COGNITION_PY_TIMEOUT_MS:60000}
+    stream-idle-timeout-ms: ${COGNITION_PY_STREAM_IDLE_TIMEOUT_MS:180000}
+    # 与 Python sidecar 共享的独立主体上下文签名密钥；生产必须显式配置并与内部令牌分离。
+    principal-signing-secret: ${COGNITION_PRINCIPAL_SIGNING_SECRET:}
+    principal-signing-secret-rotation: ${COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION:}
+  orderbook:
+    # 真实盘口快照新鲜度上限（毫秒）：Redis 快照超此值视为陈旧，OrderbookSource 降级合成。
+    freshness-ms: ${COGNITION_ORDERBOOK_FRESHNESS_MS:15000}
+  kpi:
+    decision-quality:
+      min-horizon-sample-count: ${DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT:30}
+      assumed-round-trip-cost-bps: ${DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:10.0}
+      max-mean-return-drift-bps: ${DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:20.0}
 
 release-gate:
   collector-require-leader: ${RELEASE_GATE_COLLECTOR_REQUIRE_LEADER:false}

@@ -20,8 +20,8 @@ import {
 } from './dto'
 import { alertEndpoints } from './endpoints'
 
-/** At most this many single resolves run at once in a batch (the backend has no batch resolve). */
-const RESOLVE_CONCURRENCY = 4
+/** The backend resolves at most this many alerts in one request (FR-03). */
+const RESOLVE_BATCH = 200
 /** Deliveries the routing overview lists. */
 const OVERVIEW_DELIVERIES = 20
 
@@ -76,17 +76,18 @@ export function removeAlerts(http: HttpClient, recordIds: readonly number[]): Pr
 }
 
 /**
- * Resolves each alert on its own, a few at a time, and counts how many the backend accepted; one that
- * fails does not stop the others.
+ * Resolves the alerts with the backend's batch resolve, up to 200 a request, and counts how many it
+ * resolved; one it could not (gone, or not this user's) does not stop the others. A refused request
+ * (signed out, no right, server down) fails the whole batch, as the other batch writes do.
  */
 export async function resolveAlerts(http: HttpClient, recordIds: readonly number[]): Promise<BatchOutcome> {
-  const chunks = Array.from({ length: Math.ceil(recordIds.length / RESOLVE_CONCURRENCY) }, (_, index) =>
-    recordIds.slice(index * RESOLVE_CONCURRENCY, (index + 1) * RESOLVE_CONCURRENCY),
+  const chunks = Array.from({ length: Math.ceil(recordIds.length / RESOLVE_BATCH) }, (_, index) =>
+    recordIds.slice(index * RESOLVE_BATCH, (index + 1) * RESOLVE_BATCH),
   )
   const succeeded = await chunks.reduce<Promise<number>>(async (done, chunk) => {
     const before = await done
-    const results = await Promise.allSettled(chunk.map((recordId) => resolveAlert(http, recordId)))
-    return before + results.filter((result) => result.status === 'fulfilled').length
+    const outcome = await http.send(alertEndpoints.batchResolve, { body: chunk, parse: batchOutcomeOf(chunk.length) })
+    return before + outcome.succeeded
   }, Promise.resolve(0))
   return { requested: recordIds.length, succeeded }
 }

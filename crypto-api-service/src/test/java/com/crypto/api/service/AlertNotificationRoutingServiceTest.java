@@ -226,6 +226,14 @@ class AlertNotificationRoutingServiceTest {
                         .symbol("BTC-USDT")
                         .deliveryStatus("SKIPPED")
                         .channel("EMAIL")
+                        .build(),
+                // C-09：次数用尽的死信单独计数，不混入失败（失败仍会重试）
+                AlertNotificationDelivery.builder()
+                        .tenantId(1L)
+                        .userId(42L)
+                        .symbol("SOL-USDT")
+                        .deliveryStatus("DEAD_LETTER")
+                        .channel("WEBHOOK")
                         .build()));
         when(symbolPreferenceMapper.selectList(anyQueryWrapper())).thenReturn(List.of(
                 UserSymbolPreference.builder().symbol("BTC-USDT").build()));
@@ -237,8 +245,9 @@ class AlertNotificationRoutingServiceTest {
         Map<?, ?> summary = (Map<?, ?>) overview.get("summary");
         assertEquals(1L, summary.get("recentDelivered"));
         assertEquals(1L, summary.get("recentFailed"));
+        assertEquals(1L, summary.get("recentDeadLettered"));
         assertEquals(2L, summary.get("externalAuditSkipped"));
-        assertEquals(4, ((List<?>) overview.get("deliveries")).size());
+        assertEquals(5, ((List<?>) overview.get("deliveries")).size());
         assertInstanceOf(Map.class, overview.get("quietHours"));
         Map<?, ?> fatigue = (Map<?, ?>) overview.get("fatigue");
         assertEquals(3, fatigue.get("threshold"));

@@ -534,8 +534,11 @@ def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
     assert "path: /actuator/health/readiness" in api_deployment
     assert "path: /actuator/health/liveness" in api_deployment
     assert "include: readinessState,db,mysqlSchema" in api_application
-    assert "MINIMUM_COMPATIBLE_VERSION = 20260912L" in schema_health
-    assert "minor >= 2L" in schema_health
+    # FR-13：API 需要 V20261104 的 backtest_jobs；低于它的迁移头不得就绪
+    assert "MINIMUM_COMPATIBLE_VERSION = 20261104L" in schema_health
+    assert "MINIMUM_COMPATIBLE_MINOR = 0L" in schema_health
+    assert "minor >= MINIMUM_COMPATIBLE_MINOR" in schema_health
+    assert "backtest_jobs_ready" in schema_health
     assert "alert_outbox_ready" in schema_health
     assert "alert_receipt_ready" in schema_health
     assert "alert_optional_price_ready" in schema_health
@@ -1240,3 +1243,100 @@ def test_mysql_mapped_entities_exist_in_the_schema_source_of_truth():
     ]
 
     assert not missing, "MyBatis 实体缺少 MySQL 初始化表：\n" + "\n".join(missing)
+
+
+def test_long_running_compose_services_restart_after_docker_restart() -> None:
+    """N-05：Docker 重启后只有声明了重启策略的容器会回来。
+
+    数据层（kafka、mysql、redis、clickhouse、postgres）曾不声明 restart，Docker Desktop 重启后
+    一直停着，API 因依赖不可达崩溃循环、Flink 作业全部 FAILED。一次性初始化服务显式写 "no"。
+    """
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    missing = sorted(
+        name
+        for name, service in services.items()
+        if service.get("restart") not in {"unless-stopped", "always", "no"}
+    )
+    assert missing == []
+    for name in ("kafka", "mysql", "redis", "clickhouse", "postgres"):
+        assert services[name]["restart"] == "unless-stopped", name
+
+
+def test_flink_job_secrets_are_not_passed_as_program_arguments():
+    """C-10：程序参数会作为 GlobalJobParameters 出现在 Flink /jobs/{id}/config，密钥只能经环境变量传入。"""
+    submitter = (ROOT / "docker" / "flink" / "submit-jobs.sh").read_text(encoding="utf-8")
+    assert "--clickhouse.password" not in submitter
+    assert "--diagnose.api.token" not in submitter
+    # 作业 main 在提交容器内执行，System.getenv 只看得到导出的变量
+    assert re.search(r"^export DQ_DIAGNOSE_API_TOKEN\b", submitter, re.M)
+    diagnostic_job = (
+        ROOT / "crypto-flink-jobs" / "src" / "main" / "java" / "com" / "crypto" / "flink" / "job"
+        / "DqDiagnosticJob.java"
+    ).read_text(encoding="utf-8")
+    assert '"DQ_DIAGNOSE_API_TOKEN"' in diagnostic_job
+
+
+def _pipeline_alert(name: str) -> dict:
+    rules = yaml.safe_load((ROOT / "docker/prometheus/rules/pipeline-alerts.yml").read_text(encoding="utf-8"))
+    for group in rules["groups"]:
+        for rule in group["rules"]:
+            if rule.get("alert") == name:
+                return rule
+    raise AssertionError(f"pipeline-alerts.yml 缺少告警 {name}")
+
+
+def test_collector_lag_alert_fires_per_source_with_the_tag_the_collector_records():
+    # N-15：全局 P99 会被其余来源的低延迟平均掉，单个交易所积压看不到
+    processor = (ROOT / "crypto-collector/src/main/java/com/crypto/collector/service/TradeEventProcessor.java").read_text(
+        encoding="utf-8"
+    )
+    assert '"collector.event.time.lag.ms"' in processor
+    assert '.tag("source", key)' in processor
+    rule = _pipeline_alert("CollectorEventTimeLagHigh")
+    assert "sum by (le, source)" in rule["expr"]
+    assert "collector_event_time_lag_ms_bucket" in rule["expr"]
+    assert "{{ $labels.source }}" in rule["annotations"]["summary"]
+
+
+def test_dwd_late_event_ratio_alert_uses_the_metric_names_the_flink_job_registers():
+    job = (ROOT / "crypto-flink-jobs/src/main/java/com/crypto/flink/job/DwdEtlJob.java").read_text(encoding="utf-8")
+    group = re.search(r'DQ_METRIC_GROUP = "([a-z_]+)"', job).group(1)
+    late = re.search(r'DQ_METRIC_LATE_EVENT_TOTAL = "([a-z_]+)"', job).group(1)
+    total = re.search(r'DQ_METRIC_INPUT_TOTAL = "([a-z_]+)"', job).group(1)
+    rule = _pipeline_alert("DwdLateEventRatioHigh")
+    prefix = "flink_taskmanager_job_task_operator_"
+    assert f"{prefix}{group}_{late}" in rule["expr"]
+    assert f"{prefix}{group}_{total}" in rule["expr"]
+    assert "> 0.2" in rule["expr"]
+
+
+def test_compose_runs_java_services_with_an_explicit_profile_at_info_level():
+    # 此前 compose 未设置 SPRING_PROFILES_ACTIVE，落到 application.yml 的默认 dev，com.crypto 为 DEBUG：
+    # 每条 Redis 价格消息、每笔回测成交都打一行
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    for service in ("crypto-api", "crypto-collector"):
+        environment = compose["services"][service]["environment"]
+        assert environment.get("SPRING_PROFILES_ACTIVE"), service
+        assert environment.get("LOGGING_LEVEL_COM_CRYPTO", "").endswith("INFO}"), service
+
+
+def test_sidecar_audit_write_failures_are_counted_and_alerted():
+    logger = (ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/llm/call_logger.py").read_text(encoding="utf-8")
+    assert "logger.debug(" not in logger
+    assert logger.count("record_llm_call_log_write_failure(") == 2
+    metrics = (ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/observability/metrics.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"cognition_llm_call_log_write_failures"' in metrics
+    rule = _pipeline_alert("LlmCallAuditWriteFailing")
+    assert "cognition_llm_call_log_write_failures_total" in rule["expr"]
+
+
+def test_concentrated_login_failures_alert_reads_the_counter_the_api_registers():
+    # 审查 R-04：锁定按「账号 + 来源」后，同一账号来自多个来源的失败只告警不锁定，告警必须读到这个计数
+    limiter = (ROOT / "crypto-api-service/src/main/java/com/crypto/api/security/LoginAttemptLimiter.java").read_text(
+        encoding="utf-8"
+    )
+    assert 'Counter.builder("auth.login.account.failure.alerts")' in limiter
+    rule = _pipeline_alert("LoginFailuresConcentratedOnOneAccount")
+    assert "auth_login_account_failure_alerts_total" in rule["expr"]

@@ -81,13 +81,6 @@ export interface ResultViewProps {
   caveat?: ReactNode
   /** What becomes of a position still open, for the closed rounds: a backtest closes it at the end, a paper account does not. */
   openPosition: string
-  /** Replaces the backend's total return and final capital, when they are known to be wrong. */
-  overrides?: {
-    totalReturnPct: number | undefined
-    finalCapital: number | undefined
-    annualizedReturnPct: number | undefined
-    note: string
-  }
 }
 
 /**
@@ -102,7 +95,6 @@ export function ResultView({
   initialCash,
   caveat,
   openPosition,
-  overrides,
 }: ResultViewProps): React.JSX.Element {
   const wide = useMediaQuery('(min-width: 768px)')
   const counts = fillCounts(result)
@@ -114,9 +106,9 @@ export function ResultView({
     result.totalFees === undefined && result.totalSlippage === undefined
       ? undefined
       : (result.totalFees ?? 0) + (result.totalSlippage ?? 0)
-  const totalReturn = overrides === undefined ? result.totalReturnPct : overrides.totalReturnPct
-  const finalCapital = overrides === undefined ? result.finalCapital : overrides.finalCapital
-  const annualized = overrides === undefined ? result.annualizedReturnPct : overrides.annualizedReturnPct
+  const totalReturn = result.totalReturnPct
+  const finalCapital = result.finalCapital
+  const annualized = result.annualizedReturnPct
   const series: ChartSeries[] = [
     {
       id: 'equity',
@@ -133,7 +125,6 @@ export function ResultView({
       <Panel title={title} primary {...(tools === undefined ? {} : { tools })}>
         <div className="flex flex-col gap-5">
           {caveat}
-          {overrides !== undefined && <p className="text-xs text-warning-fg">{overrides.note}</p>}
           <div className="grid gap-6 lg:grid-cols-3">
             <MetricGroup
               title="收益"

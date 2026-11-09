@@ -18,6 +18,7 @@ import com.crypto.common.utils.SymbolUtils;
 
 import io.micrometer.common.lang.Nullable;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
@@ -28,6 +29,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 
 /**
@@ -65,6 +67,37 @@ public class MarketDataServiceImpl implements MarketDataService {
     // 使用带容量限制的缓存，防止极端情况下的内存膨胀
     private static final int MAX_REALTIME_PRICE_CACHE_SIZE = 200;
     private final Map<String, CachedRealtimePrice> realtimePriceCache = new ConcurrentHashMap<>();
+
+    /**
+     * N-10：Redis 不可用时，本实例在这段时间内不再访问它，行情读直接走 ClickHouse 最新 K 线（quoteOrigin
+     * 为 HISTORICAL_KLINE）。此前一次读要依次访问 Redis 多次、每次等满命令超时，公开行情 15 s 后才 504。
+     */
+    public static final long REDIS_BACKOFF_MS = 15_000L;
+    private LongSupplier clock = System::currentTimeMillis;
+    private volatile long redisUnavailableUntil;
+
+    private boolean redisUnavailable() {
+        return clock.getAsLong() < redisUnavailableUntil;
+    }
+
+    private void markRedisUnavailable(DataAccessException e) {
+        redisUnavailableUntil = clock.getAsLong() + REDIS_BACKOFF_MS;
+        log.warn("Redis 不可用，{} ms 内行情读改走 ClickHouse 最新 K 线: type={}", REDIS_BACKOFF_MS, e.getClass().getSimpleName());
+    }
+
+    /** 读一个行情键；Redis 不可用（或仍在退避期）时为 null，调用方按缓存缺失继续降级。 */
+    @Nullable
+    private String redisGet(String key) {
+        if (redisUnavailable()) {
+            return null;
+        }
+        try {
+            return stringRedisTemplate.opsForValue().get(key);
+        } catch (DataAccessException e) {
+            markRedisUnavailable(e);
+            return null;
+        }
+    }
 
     public MarketDataServiceImpl(ClickHouseRepository clickHouseRepository,
             SymbolConfigMapper symbolConfigMapper,
@@ -130,7 +163,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             return fromSource;
         }
 
-        String cached = stringRedisTemplate.opsForValue().get(RedisKeys.buildPriceKey(symbol));
+        String cached = redisGet(RedisKeys.buildPriceKey(symbol));
         if (cached != null) {
             MarketDataDTO.PriceData cachedPrice = JsonUtil.fromJson(cached, MarketDataDTO.PriceData.class);
             if (cachedPrice != null && cachedPrice.getPrice() != null) {
@@ -172,7 +205,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             String source,
             BigDecimal preferredBasePrice) {
         if ("fused".equals(source)) {
-            Map<String, Object> map = toMap(stringRedisTemplate.opsForValue().get(
+            Map<String, Object> map = toMap(redisGet(
                     RedisKeys.buildMarketFusedStateKey(symbol)));
             if (!map.isEmpty()) {
                 BigDecimal price = toBigDecimal(map.get("fusedPrice"));
@@ -186,7 +219,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .build();
                 }
             }
-            String fusedPriceObj = stringRedisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
+            String fusedPriceObj = redisGet(RedisKeys.buildMarketFusedPriceKey(symbol));
             BigDecimal fusedPrice = toBigDecimal(fusedPriceObj);
             if (fusedPrice != null && fusedPrice.compareTo(BigDecimal.ZERO) > 0) {
                 return MarketDataDTO.PriceData.builder()
@@ -199,8 +232,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             return null;
         }
 
-        Map<String, Object> map = toMap(stringRedisTemplate.opsForValue()
-                .get(RedisKeys.buildMarketSourceStateKey(source, symbol)));
+        Map<String, Object> map = toMap(redisGet(RedisKeys.buildMarketSourceStateKey(source, symbol)));
         if (!map.isEmpty()) {
             BigDecimal price = toBigDecimal(map.get("price"));
             if (price != null && price.compareTo(BigDecimal.ZERO) > 0) {
@@ -213,7 +245,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .build();
             }
         }
-        String sourcePriceObj = stringRedisTemplate.opsForValue().get(
+        String sourcePriceObj = redisGet(
                 RedisKeys.buildMarketSourcePriceKey(source, symbol));
         BigDecimal sourcePrice = toBigDecimal(sourcePriceObj);
         if (sourcePrice != null && sourcePrice.compareTo(BigDecimal.ZERO) > 0) {
@@ -599,7 +631,7 @@ public class MarketDataServiceImpl implements MarketDataService {
     @Override
     public Map<String, Object> getFusedTicker(String symbol) {
         String normalizedSymbol = normalizeMarketSymbol(symbol);
-        Map<String, Object> map = toMap(stringRedisTemplate.opsForValue().get(
+        Map<String, Object> map = toMap(redisGet(
                 RedisKeys.buildMarketFusedStateKey(normalizedSymbol)));
         BigDecimal fusedPrice = toBigDecimal(map.get("fusedPrice"));
         if (fusedPrice != null && fusedPrice.signum() > 0) {
@@ -616,6 +648,11 @@ public class MarketDataServiceImpl implements MarketDataService {
             payload.put("sourceEventTimes", map.getOrDefault("sourceEventTimes", Map.of()));
             payload.put("confidence", toBigDecimal(map.get("confidence")));
             payload.put("timestamp", toSnapshotInstant(map.get("timestamp")));
+            // FR-25：采集端融合时使用的阈值；旧快照没有时不给
+            Map<String, Object> thresholds = normalizeDecimalMap(map.get("thresholds"));
+            if (!thresholds.isEmpty()) {
+                payload.put("thresholds", thresholds);
+            }
             return payload;
         }
         MarketDataDTO.PriceData priceData = getRealtimePrice(normalizedSymbol, "fused");
@@ -828,7 +865,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         MarketDataDTO.PriceData sourcePrice = loadPriceFromSourceCache(symbol, "fused", preferredBasePrice);
         if (sourcePrice != null) return sourcePrice;
 
-        String cached = stringRedisTemplate.opsForValue().get(RedisKeys.buildPriceKey(symbol));
+        String cached = redisGet(RedisKeys.buildPriceKey(symbol));
         if (cached != null) {
             MarketDataDTO.PriceData cachedPrice = JsonUtil.fromJson(cached, MarketDataDTO.PriceData.class);
             if (cachedPrice != null && cachedPrice.getPrice() != null) {
@@ -991,8 +1028,13 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     private void cacheJson(String key, Object value, long ttl, TimeUnit unit) {
         String json = JsonUtil.toJson(value);
-        if (json != null) {
+        if (json == null || redisUnavailable()) {
+            return;
+        }
+        try {
             stringRedisTemplate.opsForValue().set(key, json, ttl, unit);
+        } catch (DataAccessException e) {
+            markRedisUnavailable(e);
         }
     }
 

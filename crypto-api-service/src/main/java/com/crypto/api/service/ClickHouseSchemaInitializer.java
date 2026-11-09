@@ -12,7 +12,6 @@ import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -99,8 +98,10 @@ public class ClickHouseSchemaInitializer {
             try {
                 clickHouseJdbcTemplate.execute(ddl); // NOSONAR ddl is non-null from List
                 successCount++;
-            } catch (Exception ex) {
-                log.warn("ClickHouse ensure table failed: {}", ex.getMessage());
+            } catch (RuntimeException ex) {
+                // C-12：DDL 失败即启动失败，不再记 warn 后带着缺失的表或视图继续运行
+                throw new IllegalStateException("ClickHouse schema statement failed: "
+                        + ddl.substring(0, Math.min(ddl.length(), 120)).replaceAll("\\s+", " "), ex);
             }
         }
         int migrationCount = applyCanonicalMigrations(canonicalCreateStatements);
@@ -166,9 +167,9 @@ public class ClickHouseSchemaInitializer {
             try {
                 migrateTableToCanonicalShape(migration, shape, canonicalCreate);
                 migrated++;
-            } catch (Exception ex) {
-                log.warn("ClickHouse canonical migration failed: table={}, err={}",
-                        migration.tableName(), ex.getMessage());
+            } catch (RuntimeException ex) {
+                // C-12：迁移失败时表仍是旧形状，代码按规范形状读写；启动失败而不是带着旧表继续
+                throw new IllegalStateException("ClickHouse canonical migration failed: table=" + migration.tableName(), ex);
             }
         }
         return migrated;
@@ -207,28 +208,24 @@ public class ClickHouseSchemaInitializer {
     }
 
     private TableShape queryTableShape(String tableName) {
-        String engine = null;
+        String engine;
         try {
             engine = clickHouseJdbcTemplate.queryForObject(
                     "SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = ?",
                     String.class,
                     tableName);
-        } catch (Exception ex) {
+        } catch (org.springframework.dao.EmptyResultDataAccessException absent) {
+            // 只有「查询成功但没有这张表」才是不存在；读不到 system.tables 上抛（C-12）
             return TableShape.absent();
         }
         if (!StringUtils.hasText(engine)) {
             return TableShape.absent();
         }
 
-        List<String> columns = new ArrayList<>();
-        try {
-            columns = clickHouseJdbcTemplate.queryForList(
-                    "SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ? ORDER BY position",
-                    String.class,
-                    tableName);
-        } catch (Exception ex) {
-            log.warn("ClickHouse table column lookup failed: table={}, err={}", tableName, ex.getMessage());
-        }
+        List<String> columns = clickHouseJdbcTemplate.queryForList(
+                "SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ? ORDER BY position",
+                String.class,
+                tableName);
         return new TableShape(engine, columns, false);
     }
 

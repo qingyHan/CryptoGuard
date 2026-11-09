@@ -59,6 +59,9 @@ class LegacyControllerContractIntegrationTest {
     private AuthService authService;
 
     @MockitoBean
+    private com.crypto.api.security.LoginAttemptLimiter loginAttemptLimiter;
+
+    @MockitoBean
     private AlertService alertService;
 
     @MockitoBean
@@ -230,6 +233,67 @@ class LegacyControllerContractIntegrationTest {
     }
 
     @Test
+    void loginCountsAFailureAgainstTheAccountAndClearsItOnSuccess() throws Exception {
+        // C-14
+        when(authService.login(any())).thenThrow(new BadCredentialsException("Invalid username or password"));
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"alice\",\"password\":\"wrong-pass-1\"}"))
+                .andExpect(status().isUnauthorized());
+        // 审查 R-04：按账号与客户端地址计数（MockMvc 的客户端地址为 127.0.0.1）
+        org.mockito.Mockito.verify(loginAttemptLimiter).requireAllowed("alice", "127.0.0.1");
+        org.mockito.Mockito.verify(loginAttemptLimiter).recordFailure("alice", "127.0.0.1");
+        org.mockito.Mockito.verify(loginAttemptLimiter, org.mockito.Mockito.never()).reset(any(), any());
+    }
+
+    @Test
+    void aLockedAccountIsRefusedBeforeItsPasswordIsChecked() throws Exception {
+        org.mockito.Mockito.doThrow(new com.crypto.api.exception.BusinessException(
+                        com.crypto.api.exception.BizCode.LOGIN_TOO_MANY_ATTEMPTS, "该账号登录失败次数过多，请 15 分钟后再试"))
+                .when(loginAttemptLimiter).requireAllowed("alice", "127.0.0.1");
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"alice\",\"password\":\"Secret123\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.message").value("该账号登录失败次数过多，请 15 分钟后再试"));
+        org.mockito.Mockito.verify(authService, org.mockito.Mockito.never()).login(any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"short1", "onlyletters", "12345678"})
+    void registrationRefusesAWeakPassword(String password) throws Exception {
+        // C-14：此前 5 位即可、没有复杂度要求
+        mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"bob123\",\"password\":\"" + password + "\"}"))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verify(authService, org.mockito.Mockito.never()).register(any());
+    }
+
+    @Test
+    void logoutAllRequiresASignedInUser() throws Exception {
+        // FR-26
+        mockMvc.perform(post("/api/auth/logout-all")).andExpect(status().isUnauthorized());
+        org.mockito.Mockito.verify(authService, org.mockito.Mockito.never()).logoutAll(any());
+    }
+
+    @Test
+    void logoutAllEndsTheSignedInUsersSessionsAndClearsTheCookie() throws Exception {
+        com.crypto.api.security.AuthContext context = com.crypto.api.security.AuthContext.builder()
+                .userId(42L).tenantId(1L).username("alice").roles(java.util.List.of("ROLE_USER")).build();
+        org.springframework.security.authentication.UsernamePasswordAuthenticationToken authentication =
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        "alice", null, java.util.List.of(
+                                new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER")));
+        authentication.setDetails(context);
+
+        mockMvc.perform(post("/api/auth/logout-all")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .authentication(authentication)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie().maxAge(
+                        "crypto_refresh_token", 0));
+        org.mockito.Mockito.verify(authService).logoutAll(42L);
+    }
+
+    @Test
     @WithMockUser
     void alertBatchReadShouldRejectNullBodyWith400() throws Exception {
         mockMvc.perform(put("/api/alerts/batch-read")
@@ -237,6 +301,41 @@ class LegacyControllerContractIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(10001))
                 .andExpect(jsonPath("$.message").value("预警ID列表不能为空"));
+    }
+
+    @Test
+    @WithMockUser
+    void alertBatchResolveResolvesEachAndSaysWhichWereNot() throws Exception {
+        // FR-03：此前没有批量解除，前端逐条 PUT /alerts/{id}/resolve（并发 4）
+        when(alertService.resolveAlert(1L)).thenReturn(true);
+        when(alertService.resolveAlert(2L)).thenReturn(false);
+        when(alertService.resolveAlert(3L)).thenReturn(true);
+
+        mockMvc.perform(put("/api/alerts/batch-resolve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[1, 2, 3]"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.success").value(2))
+                .andExpect(jsonPath("$.data.results[0].id").value(1))
+                .andExpect(jsonPath("$.data.results[0].outcome").value("RESOLVED"))
+                .andExpect(jsonPath("$.data.results[1].outcome").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.data.results[2].outcome").value("RESOLVED"));
+    }
+
+    @Test
+    @WithMockUser
+    void alertBatchResolveRefusesAnEmptyOrOversizedBatchOrABadId() throws Exception {
+        mockMvc.perform(put("/api/alerts/batch-resolve").contentType(MediaType.APPLICATION_JSON).content("[]"))
+                .andExpect(status().isBadRequest());
+        String tooMany = java.util.stream.IntStream.rangeClosed(1, 201).mapToObj(String::valueOf)
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+        mockMvc.perform(put("/api/alerts/batch-resolve").contentType(MediaType.APPLICATION_JSON).content(tooMany))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("单次最多解除 200 条预警"));
+        mockMvc.perform(put("/api/alerts/batch-resolve").contentType(MediaType.APPLICATION_JSON).content("[1, 0]"))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verify(alertService, org.mockito.Mockito.never()).resolveAlert(any());
     }
 
     @Test

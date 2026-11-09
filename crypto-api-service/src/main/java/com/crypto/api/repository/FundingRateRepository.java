@@ -1,7 +1,6 @@
 package com.crypto.api.repository;
 
 import com.crypto.api.dto.FundingRateSnapshot;
-import com.crypto.common.utils.DateTimeUtil;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,7 +9,6 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -108,15 +106,14 @@ public class FundingRateRepository {
             dateTime(rs, "processed_at"));
 
     private static LocalDateTime dateTime(ResultSet rs, String column) throws SQLException {
-        Timestamp value = rs.getTimestamp(column);
+        LocalDateTime value = com.crypto.api.support.JdbcTimes.utcDateTime(rs, column);
         if (value == null) {
             throw new SQLException("资金费率事实缺少时间列: " + column);
         }
-        return DateTimeUtil.timestampToUtcDateTime(value.getTime());
+        return value;
     }
 
     private static LocalDateTime nullableDateTime(ResultSet rs, String column) throws SQLException {
-        Timestamp value = rs.getTimestamp(column);
-        return value == null ? null : DateTimeUtil.timestampToUtcDateTime(value.getTime());
+        return com.crypto.api.support.JdbcTimes.utcDateTime(rs, column);
     }
 }

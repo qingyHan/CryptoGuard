@@ -152,6 +152,54 @@ class StorageGovernanceServiceTest {
         assertEquals(0L, cleanup.getReclaimedBytes());
     }
 
+    /** 迁移里写入 data_retention_policies 的全部层（INSERT 的 VALUES 元组首项）。 */
+    private static java.util.Set<String> seededLayers() throws java.io.IOException {
+        java.util.Set<String> layers = new java.util.TreeSet<>();
+        java.util.regex.Pattern insert = java.util.regex.Pattern.compile(
+                "INSERT\\s+(?:IGNORE\\s+)?INTO\\s+data_retention_policies[^;]*?VALUES(.*?);",
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL);
+        java.util.regex.Pattern layer = java.util.regex.Pattern.compile("\\(\\s*'([A-Z0-9_]+)'");
+        try (var files = java.nio.file.Files.list(java.nio.file.Path.of("..", "docker", "mysql", "migrations"))) {
+            for (java.nio.file.Path file : files.filter(path -> path.toString().endsWith(".sql")).toList()) {
+                var statements = insert.matcher(java.nio.file.Files.readString(file));
+                while (statements.find()) {
+                    var values = layer.matcher(statements.group(1));
+                    while (values.find()) {
+                        layers.add(values.group(1));
+                    }
+                }
+            }
+        }
+        return layers;
+    }
+
+    @Test
+    void everySeededPolicyHasATableAndEveryTableHasAPolicy() throws Exception {
+        // C-13：此前种子里有 5 层没有映射（清理静默跳过），映射里有 3 层没有种子（永不清理）
+        java.util.Set<String> seeded = seededLayers();
+        assertTrue(seeded.contains("MYSQL_ALERT_RECORDS"), "解析到了种子");
+        assertEquals(java.util.Set.of(), seeded.stream()
+                .filter(layer -> !StorageGovernanceService.cleanable(layer))
+                .collect(java.util.stream.Collectors.toSet()), "有种子而无映射的层");
+        assertEquals(java.util.Set.of(), StorageGovernanceService.mappedLayers().stream()
+                .filter(layer -> !seeded.contains(layer))
+                .collect(java.util.stream.Collectors.toSet()), "有映射而无种子的层");
+    }
+
+    @Test
+    void anEnabledPolicyWithoutATableFailsTheJobInsteadOfDoingNothing() {
+        var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties());
+        var policy = DataRetentionPolicy.builder().layer("CLICKHOUSE_NO_SUCH_TABLE").ttlDays(30).enabled(1).build();
+        when(dataRetentionPolicyMapper.selectList(any())).thenReturn(List.of(policy));
+        when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
+
+        var preview = service.triggerLifecycleJob("RETENTION_CYCLE", "manual", 1L, true, true);
+
+        assertEquals("FAILED", preview.getStatus());
+        assertEquals("CLICKHOUSE_NO_SUCH_TABLE: IllegalStateException", preview.getErrorSummary());
+    }
+
     @Test
     void clickHousePreviewUsesSecondPrecisionAndSanitizedFailureSummary() {
         var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,

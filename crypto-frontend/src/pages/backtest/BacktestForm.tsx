@@ -278,7 +278,7 @@ export function BacktestForm({
                 />
               ))}
             </div>
-            <p className="text-xs text-text-3">超出范围的参数后端会静默改用默认值，所以这里先拦下。</p>
+            <p className="text-xs text-text-3">超出范围的参数后端会拒绝，这里先拦下，不必等提交后才知道。</p>
           </fieldset>
         )}
 

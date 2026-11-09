@@ -100,4 +100,17 @@ class AiConfigurationControllerTest {
         mvc.perform(get("/api/admin/settings/ai")).andExpect(status().isServiceUnavailable());
         verify(gateway, never()).get(any());
     }
+
+    @Autowired AiConfigurationController controller;
+
+    @Test @WithMockUser void methodSecurityRejectsCallsThatBypassTheUrlRules() {
+        // C-04：没有 @EnableMethodSecurity 时 @PreAuthorize 不生效，只靠 URL 规则；直接调用方法应被拒
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.security.access.AccessDeniedException.class, controller::read);
+        verifyNoInteractions(gateway);
+    }
+
+    @Test @WithMockUser(roles = "ADMIN") void methodSecurityAllowsAdmin() {
+        org.junit.jupiter.api.Assertions.assertEquals(200, controller.read().getStatusCode().value());
+    }
 }

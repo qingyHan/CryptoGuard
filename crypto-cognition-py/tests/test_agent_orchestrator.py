@@ -37,6 +37,25 @@ def test_context_messages_are_bounded_and_keep_latest_history():
     assert "old-7" in messages[-2]["content"]
 
 
+def test_context_messages_carry_the_structured_context_beside_the_pair():
+    # FR-02：预警与证据节点作为本轮问题的上下文交给模型
+    from crypto_cognition_sidecar.agent.contracts import ChatContext
+
+    orchestrator = AgentOrchestrator(registry=FakeRegistry())
+    context = ChatContext(kind="ALERT", alertId="alert-1", evidenceNodeIds=["kline-SOL-USDT-15"])
+
+    messages = orchestrator._bounded_context_messages([], "SOL-USDT", "为什么触发", context)
+
+    assert messages[-1]["content"].startswith(
+        "(symbol: SOL-USDT; context: ALERT; alert: alert-1; evidence: kline-SOL-USDT-15)"
+    )
+    assert messages[-1]["content"].endswith("为什么触发")
+    assert (
+        orchestrator._bounded_context_messages([], "SOL-USDT", "q")[-1]["content"]
+        == "(symbol: SOL-USDT)\nq"
+    )
+
+
 def test_tool_schemas_are_scoped_to_query_and_capped():
     orchestrator = AgentOrchestrator(registry=FakeRegistry())
 

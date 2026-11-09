@@ -214,6 +214,61 @@ async def test_chat_persists_agent_grounding_metadata(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_chat_hands_the_structured_context_to_the_investigation(monkeypatch):
+    # FR-02：此前只接收 message/symbol，调查不知道是哪条预警、哪些证据节点
+    store = FakeStore()
+    seen: dict = {}
+
+    class Recording(FakeOrchestrator):
+        async def run(self, **kwargs):
+            seen.update(kwargs)
+            return await super().run(**kwargs)
+
+    monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
+    monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: Recording())
+
+    await agent_router.chat(
+        agent_router.AgentChatRequest(
+            sessionId="session-ctx-1",
+            symbol="SOL-USDT",
+            query="这条预警为什么触发",
+            requestId="request-context-0001",
+            userId=7,
+            context={"kind": "ALERT", "alertId": "alert-1792480646268-22514184",
+                     "evidenceNodeIds": ["kline-SOL-USDT-15", "trades-SOL-15"]},
+        )
+    )
+
+    context = seen["context"]
+    assert context.kind == "ALERT"
+    assert context.alert_id == "alert-1792480646268-22514184"
+    assert context.evidence_node_ids == ["kline-SOL-USDT-15", "trades-SOL-15"]
+
+
+def test_chat_context_is_validated():
+    base = dict(sessionId="session-ctx-2", symbol="BTC-USDT", query="q", requestId="request-context-0002")
+    with pytest.raises(ValueError, match="kind"):
+        agent_router.AgentChatRequest(**base, context={"kind": "SOMETHING"})
+    with pytest.raises(ValueError, match="alertId"):
+        agent_router.AgentChatRequest(**base, context={"kind": "ALERT", "alertId": "../etc"})
+    with pytest.raises(ValueError, match="evidenceNodeIds"):
+        agent_router.AgentChatRequest(**base, context={"evidenceNodeIds": [f"n-{i}" for i in range(21)]})
+
+
+def test_request_identity_covers_the_context_only_when_there_is_one():
+    plain = agent_router.AgentChatRequest(
+        sessionId="session-ctx-3", symbol="BTC-USDT", query="q", requestId="request-context-0003")
+    with_context = agent_router.AgentChatRequest(
+        sessionId="session-ctx-3", symbol="BTC-USDT", query="q", requestId="request-context-0003",
+        context={"kind": "MARKET"})
+    # 不带上下文的请求身份不变（已在途的重试照旧匹配）；带上下文的同一 requestId 不能当作同一请求
+    assert agent_router._request_fingerprint(plain, 7) == agent_router._request_fingerprint(
+        agent_router.AgentChatRequest(sessionId="session-ctx-3", symbol="BTC-USDT", query="q",
+                                      requestId="request-context-0003"), 7)
+    assert agent_router._request_fingerprint(plain, 7) != agent_router._request_fingerprint(with_context, 7)
+
+
+@pytest.mark.asyncio
 async def test_persisted_chat_requires_request_id():
     with pytest.raises(ValueError, match="requestId"):
         agent_router.AgentChatRequest(

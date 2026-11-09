@@ -1,14 +1,14 @@
 /**
  * Paper trading: an account the trading engine moves bar by bar on live prices (or bars written by
- * hand to debug), never sending an order. The backend's limits are said, not hidden: its engine
- * computes no strategy signal (live bars always HOLD, so the strategy is a label); before the first bar
- * its total return is computed against 10,000 whatever the capital; while it holds, its total return
- * and final capital count only cash; and a bar no newer than the last one is ignored without a word —
- * the answer then carries the same `lastBarTimestamp` and no feed fields.
+ * hand to debug), never sending an order. On a live bar the backend computes the account's strategy
+ * signal on the recent bars, with the same implementation as a backtest; a manual account holds unless a
+ * bar is written by hand. A feed's answer says whether the bar
+ * was taken: one at the same moment as the newest is a duplicate, an earlier one is stale. The backend lists the reader's accounts; a stopped account is read-only (a feed is
+ * refused with 409) and a deleted one is gone from every read.
  */
 import { isRecord, momentIn, numberIn, recordAt, textIn } from '@/shared/lib/fields'
 
-import { resultFrom, returnOf, type RunResult } from './result'
+import { resultFrom, type RunResult } from './result'
 
 interface PaperSource {
   runId: string
@@ -16,10 +16,21 @@ interface PaperSource {
   codeVersion: string | undefined
 }
 
+/** Running takes bars; stopped is read-only. A deleted account is never answered. */
+type PaperStatus = 'running' | 'stopped'
+
+const STATUSES: Readonly<Record<string, PaperStatus>> = { RUNNING: 'running', STOPPED: 'stopped' }
+
+const statusIn = (fields: Readonly<Record<string, unknown>>): PaperStatus | undefined => {
+  const text = textIn(fields, 'status')
+  return text === undefined ? undefined : STATUSES[text]
+}
+
 export interface PaperSnapshot {
   accountId: string
   symbol: string | undefined
   strategyType: string | undefined
+  status: PaperStatus | undefined
   /** Never sends an order (always true). */
   advisoryOnly: boolean | undefined
   initialCash: number | undefined
@@ -37,7 +48,17 @@ export interface PaperSnapshot {
   freshnessMs: number | undefined
   /** The backtest it continues, when it was made from one. */
   source: PaperSource | undefined
+  /** On a feed's answer: whether the bar was taken; undefined on a read of the account. */
+  accepted: boolean | undefined
+  /** Why a bar was not taken. */
+  rejectReason: 'duplicate' | 'stale' | undefined
+  /** The account's settings: the fee as a fraction, the slippage in bps, the share of cash a buy uses. */
+  feeRate: number | undefined
+  slippageBps: number | undefined
+  positionSize: number | undefined
 }
+
+const REJECT_REASONS: Readonly<Record<string, 'duplicate' | 'stale'>> = { DUPLICATE: 'duplicate', STALE: 'stale' }
 
 /** A paper account as the backend answers it; one without an id is not one. */
 export function paperSnapshotFrom(data: unknown): PaperSnapshot {
@@ -48,6 +69,7 @@ export function paperSnapshotFrom(data: unknown): PaperSnapshot {
     accountId,
     symbol: textIn(data, 'symbol'),
     strategyType: textIn(data, 'strategyType'),
+    status: statusIn(data),
     advisoryOnly: typeof data['advisoryOnly'] === 'boolean' ? data['advisoryOnly'] : undefined,
     initialCash: numberIn(data, 'initialCash'),
     result: resultFrom(recordAt(data, 'result')),
@@ -63,20 +85,72 @@ export function paperSnapshotFrom(data: unknown): PaperSnapshot {
       runId === undefined
         ? undefined
         : { runId, dataVersion: textIn(data, 'sourceDataVersion'), codeVersion: textIn(data, 'sourceCodeVersion') },
+    accepted: typeof data['accepted'] === 'boolean' ? data['accepted'] : undefined,
+    rejectReason: REJECT_REASONS[textIn(data, 'rejectReason') ?? ''],
+    feeRate: numberIn(data, 'feeRate'),
+    slippageBps: numberIn(data, 'slippageBps'),
+    positionSize: numberIn(data, 'positionSize'),
   }
 }
 
-/**
- * Whether a feed moved the account on: the answer carries the feed's own fields and a bar newer than
- * the one known. The backend sets the feed fields (mode, signal, sources) only on a bar it took, and
- * leaves them out of the answer to an ignored one; a bar newer than the known one alone is not enough,
- * since what is known may be older than the account (another tab, the 60-second reread).
- */
-export function advanced(before: PaperSnapshot | undefined, after: PaperSnapshot): boolean {
-  if (after.lastBarAt === undefined) return false
-  if (after.signalSource === undefined && after.dataSource === undefined) return false
-  return before?.lastBarAt === undefined || after.lastBarAt > before.lastBarAt
+/** One of the reader's accounts, as the list answers it: what to pick it by, not its fills. */
+interface PaperAccountRow {
+  accountId: string
+  symbol: string | undefined
+  strategyType: string | undefined
+  status: PaperStatus | undefined
+  feedMode: string | undefined
+  interval: string | undefined
+  initialCash: number | undefined
+  finalCapital: number | undefined
+  /** Percent, on the account's own initial cash. */
+  totalReturnPct: number | undefined
+  lastBarAt: number | undefined
+  createdAt: number | undefined
+  updatedAt: number | undefined
 }
+
+export interface PaperAccountPage {
+  rows: PaperAccountRow[]
+  /** How many accounts the reader has in all; more than the rows when the page is full. */
+  total: number | undefined
+}
+
+/** `GET /paper-trading/accounts`: a page of the reader's accounts, newest first; a row without an id is left out. */
+export function paperAccountsFrom(data: unknown): PaperAccountPage {
+  if (!isRecord(data) || !Array.isArray(data['records'])) throw new TypeError('模拟盘账户列表响应格式无效')
+  const rows = data['records'].flatMap((row: unknown): PaperAccountRow[] => {
+    const accountId = isRecord(row) ? textIn(row, 'accountId') : undefined
+    if (!isRecord(row) || accountId === undefined) return []
+    return [
+      {
+        accountId,
+        symbol: textIn(row, 'symbol'),
+        strategyType: textIn(row, 'strategyType'),
+        status: statusIn(row),
+        feedMode: textIn(row, 'feedMode'),
+        interval: textIn(row, 'interval'),
+        initialCash: numberIn(row, 'initialCash'),
+        finalCapital: numberIn(row, 'finalCapital'),
+        totalReturnPct: numberIn(row, 'totalReturn'),
+        lastBarAt: momentIn(row, 'lastBarTimestamp'),
+        createdAt: momentIn(row, 'createdAt'),
+        updatedAt: momentIn(row, 'updatedAt'),
+      },
+    ]
+  })
+  const total = numberIn(data, 'total')
+  return { rows, total: total !== undefined && Number.isSafeInteger(total) && total >= 0 ? total : undefined }
+}
+
+/** `DELETE /paper-trading/accounts/{id}` answers with no data; anything else is not the expected answer. */
+export function paperDeletedOf(data: unknown): undefined {
+  if (data !== null && data !== undefined) throw new TypeError('删除模拟盘账户的响应格式无效')
+  return undefined
+}
+
+/** Whether a feed moved the account on: the backend says so on every feed's answer (FR-22). */
+export const advanced = (after: PaperSnapshot): boolean => after.accepted === true
 
 export interface Holding {
   /** The market value of what is held, at the last bar's close. */
@@ -111,44 +185,13 @@ export function holdingOf(result: RunResult, initialCash: number | undefined): H
   return { value: last.position, cash: last.cash, equity: last.equity, cost }
 }
 
-export interface PaperFigures {
-  totalReturnPct: number | undefined
-  finalCapital: number | undefined
-  /** The backend's annualized return rests on the same wrong figures: not shown. */
-  annualizedReturnPct: undefined
-  note: string
-}
-
-/**
- * The account's return and total value as the page shows them, where the backend's are known wrong:
- * before the first bar there is none to show; while holding, both come from the equity (cash and the
- * value held). Undefined when the backend's figures stand.
- */
-export function paperFigures(snapshot: PaperSnapshot): PaperFigures | undefined {
-  const last = snapshot.result.equity.at(-1)
-  if (last === undefined) {
-    return {
-      totalReturnPct: undefined,
-      finalCapital: undefined,
-      annualizedReturnPct: undefined,
-      note: '尚无 Bar：后端在第一根 Bar 之前按 10,000 为基数计算收益（含年化），与账户的初始资金无关，所以这里不显示。',
-    }
-  }
-  if (holdingOf(snapshot.result, snapshot.initialCash) === undefined) return undefined
-  const initial = snapshot.initialCash ?? snapshot.result.equity[0]?.equity
-  return {
-    totalReturnPct: initial === undefined ? undefined : returnOf(last.equity, initial),
-    finalCapital: last.equity,
-    annualizedReturnPct: undefined,
-    note: '持仓中：后端的总收益与最终资金只计现金，这里按权益（现金 + 持仓市值）计算；后端的年化收益同样只计现金，不显示。',
-  }
-}
-
-/** The strategies an account can be labelled with; the engine runs none of them. */
+/** The strategies an account can run: the backend computes their signals; a manual account trades only bars written by hand. */
 export const PAPER_STRATEGIES = [
   { id: 'MANUAL', label: '手动信号' },
-  { id: 'MACD', label: 'MACD（仅标签）' },
-  { id: 'RSI', label: 'RSI（仅标签）' },
+  { id: 'MACD', label: 'MACD' },
+  { id: 'RSI', label: 'RSI' },
+  { id: 'BOLLINGER', label: '布林带' },
+  { id: 'KDJ', label: 'KDJ' },
 ] as const
 
 export const PAPER_INTERVALS = ['1m', '5m', '15m'] as const

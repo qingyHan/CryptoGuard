@@ -7,7 +7,6 @@ import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
-import com.crypto.common.constants.SystemConstants;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -86,7 +85,6 @@ public class StrategyMonitorService {
     private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
     
     // 冷却期持久化到 Redis，重启不丢失
-    private static final int COOLDOWN_MINUTES = 5;
     private static final long MISSING_PRICE_WARN_INTERVAL_MS = Duration.ofMinutes(1).toMillis();
     private volatile long lastMissingPriceWarnAtMs = 0L;
     
@@ -170,6 +168,15 @@ public class StrategyMonitorService {
         }
     }
 
+    /** 已报告过的跳过：策略 id 与当时的类型、参数；参数改动后算新的一次。 */
+    private final java.util.Set<String> reportedSkips = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** 这个策略以当前的类型与参数第一次被跳过时为 true。 */
+    boolean firstSkipOf(StrategyConfig strategy) {
+        return reportedSkips.add(strategy.getId() + ":"
+                + java.util.Objects.hash(strategy.getStrategyType(), strategy.getParameters()));
+    }
+
     /**
      * 检测单个策略
      */
@@ -183,9 +190,17 @@ public class StrategyMonitorService {
         }
         strategyType = strategyType.trim().toUpperCase(Locale.ROOT);
 
-        if (params == null) {
+        // FR-10：与校验共用参数规则；缺失或越界的旧配置不再换成默认值执行
+        Optional<StrategyParameterRules.Values> checked = StrategyParameterRules.values(strategyType, params);
+        if (checked.isEmpty()) {
+            // 审查 R-06：同一策略的同一组参数只报一次（此前每 10 秒一条）；列表里已标出「参数不合规，未执行」
+            if (firstSkipOf(strategy)) {
+                log.warn("策略参数不合规则或类型不执行，跳过: strategyId={}, type={}, problems={}",
+                        strategy.getId(), strategyType, StrategyParameterRules.check(strategyType, params));
+            }
             return;
         }
+        StrategyParameterRules.Values values = checked.get();
         
         // 获取策略适用的币种
         List<String> symbols = getStrategySymbols(strategy);
@@ -200,21 +215,21 @@ public class StrategyMonitorService {
             
             switch (strategyType) {
                 case "PRICE_SPIKE":
-                    alert = checkPriceSpike(strategy, symbol, currentPrice, params);
+                    alert = checkPriceSpike(strategy, symbol, currentPrice, values);
                     break;
                 case "PRICE_DROP":
-                    alert = checkPriceDrop(strategy, symbol, currentPrice, params);
+                    alert = checkPriceDrop(strategy, symbol, currentPrice, values);
                     break;
                 case "VOLUME_ANOMALY":
                 case "VOLUME_ALERT":
-                    alert = checkVolumeAnomaly(strategy, symbol, currentPrice, params);
+                    alert = checkVolumeAnomaly(strategy, symbol, currentPrice, values);
                     break;
                 case "WHALE_TRADE":
                 case "WHALE_ALERT":
-                    alert = checkWhaleTrade(strategy, symbol, currentPrice, params);
+                    alert = checkWhaleTrade(strategy, symbol, currentPrice, values);
                     break;
                 default:
-                    log.debug("Unknown strategy type: {}", strategyType);
+                    throw new IllegalStateException("参数规则放行了引擎不执行的类型: " + strategyType);
             }
             
             if (alert != null) {
@@ -250,9 +265,9 @@ public class StrategyMonitorService {
      * @return 如果触发预警，返回AlertRecord对象；否则返回null
      */
     private AlertRecord checkPriceSpike(StrategyConfig strategy, String symbol, 
-                                        BigDecimal currentPrice, Map<String, Object> params) {
-        double threshold = getDoubleParam(params, "threshold", 5.0);
-        int timeWindow = getIntParam(params, "timeWindow", 60); // 分钟
+                                        BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        double threshold = params.decimal("threshold");
+        int timeWindow = params.whole("timeWindow"); // 分钟
         
         // 检查冷却期
         String cooldownKey = strategy.getId() + "_" + symbol + "_SPIKE";
@@ -266,13 +281,11 @@ public class StrategyMonitorService {
             return null;
         }
         
-        // 计算涨幅
-        BigDecimal change = currentPrice.subtract(oldPrice)
-            .divide(oldPrice, 6, RoundingMode.HALF_UP)
-            .multiply(new BigDecimal("100"));
+        // 计算涨幅；判定与策略预览共用（FR-42）
+        BigDecimal change = StrategyTriggers.changePercent(currentPrice, oldPrice);
         
         // 检查是否超过阈值（正向涨幅）
-        if (change.doubleValue() >= threshold) {
+        if (StrategyTriggers.priceSpikes(change, threshold)) {
             setCooldown(cooldownKey);
             
             return AlertRecord.builder()
@@ -301,9 +314,9 @@ public class StrategyMonitorService {
      * 检测价格暴跌策略
      */
     private AlertRecord checkPriceDrop(StrategyConfig strategy, String symbol, 
-                                       BigDecimal currentPrice, Map<String, Object> params) {
-        double threshold = getDoubleParam(params, "threshold", 3.0);
-        int timeWindow = getIntParam(params, "timeWindow", 30); // 分钟
+                                       BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        double threshold = params.decimal("threshold");
+        int timeWindow = params.whole("timeWindow"); // 分钟
         
         // 检查冷却期
         String cooldownKey = strategy.getId() + "_" + symbol + "_DROP";
@@ -317,13 +330,11 @@ public class StrategyMonitorService {
             return null;
         }
         
-        // 计算跌幅
-        BigDecimal change = currentPrice.subtract(oldPrice)
-            .divide(oldPrice, 6, RoundingMode.HALF_UP)
-            .multiply(new BigDecimal("100"));
+        // 计算跌幅；判定与策略预览共用（FR-42）
+        BigDecimal change = StrategyTriggers.changePercent(currentPrice, oldPrice);
         
         // 检查是否超过阈值（负向跌幅）
-        if (change.doubleValue() <= -threshold) {
+        if (StrategyTriggers.priceDrops(change, threshold)) {
             setCooldown(cooldownKey);
             
             return AlertRecord.builder()
@@ -355,11 +366,10 @@ public class StrategyMonitorService {
      * VOLUME_ANOMALY 只存在于前端而后台不执行。
      */
     private AlertRecord checkVolumeAnomaly(StrategyConfig strategy, String symbol,
-                                           BigDecimal currentPrice, Map<String, Object> params) {
-        double multiplier = getDoubleParam(params, "multiplier",
-                SystemConstants.AlertThresholds.VOLUME_MULTIPLIER_THRESHOLD.doubleValue());
-        int baseWindowHours = Math.max(1, getIntParam(params, "baseWindow", 24));
-        int limit = Math.min(1000, Math.max(3, baseWindowHours * 60 + 1));
+                                           BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        double multiplier = params.decimal("multiplier");
+        int baseWindowHours = params.whole("baseWindow");
+        int limit = StrategyTriggers.volumeBaselineBars(baseWindowHours) + 1;
 
         List<MarketDataDTO.KlineData> klines = fetchRecentMinuteKlines(symbol, limit);
         if (klines.size() < 3) {
@@ -376,13 +386,8 @@ public class StrategyMonitorService {
                 .map(kline -> parsePositiveDecimal(kline.getVolume()))
                 .filter(Objects::nonNull)
                 .toList();
-        BigDecimal averageVolume = average(baselineVolumes);
-        if (averageVolume == null || averageVolume.compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
-        }
-
-        BigDecimal ratio = latestVolume.divide(averageVolume, 6, RoundingMode.HALF_UP);
-        if (ratio.doubleValue() < multiplier) {
+        BigDecimal ratio = StrategyTriggers.volumeRatio(latestVolume, baselineVolumes);
+        if (!StrategyTriggers.volumeAnomalous(ratio, multiplier)) {
             return null;
         }
 
@@ -418,10 +423,8 @@ public class StrategyMonitorService {
      * 代理指标；更细粒度的逐笔巨鲸识别由 Flink/交易流侧继续承担。
      */
     private AlertRecord checkWhaleTrade(StrategyConfig strategy, String symbol,
-                                        BigDecimal currentPrice, Map<String, Object> params) {
-        double configuredAmount = getDoubleParam(params, "minAmount",
-                SystemConstants.AlertThresholds.WHALE_TRADE_THRESHOLD.doubleValue());
-        BigDecimal minAmount = BigDecimal.valueOf(Math.max(1.0d, configuredAmount));
+                                        BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        BigDecimal minAmount = BigDecimal.valueOf(params.decimal("minAmount"));
 
         List<MarketDataDTO.KlineData> klines = fetchRecentMinuteKlines(symbol, 1);
         if (klines.isEmpty()) {
@@ -429,7 +432,7 @@ public class StrategyMonitorService {
         }
 
         BigDecimal quoteAmount = resolveQuoteVolume(klines.get(0), currentPrice);
-        if (quoteAmount == null || quoteAmount.compareTo(minAmount) < 0) {
+        if (!StrategyTriggers.whaleTrade(quoteAmount, minAmount)) {
             return null;
         }
 
@@ -637,17 +640,6 @@ public class StrategyMonitorService {
         return volume.multiply(currentPrice);
     }
 
-    private BigDecimal average(List<BigDecimal> values) {
-        if (values == null || values.isEmpty()) {
-            return null;
-        }
-        BigDecimal sum = BigDecimal.ZERO;
-        for (BigDecimal value : values) {
-            sum = sum.add(value);
-        }
-        return sum.divide(BigDecimal.valueOf(values.size()), 8, RoundingMode.HALF_UP);
-    }
-
     private BigDecimal parsePositiveDecimal(String value) {
         if (value == null || value.isBlank()) {
             return null;
@@ -772,45 +764,9 @@ public class StrategyMonitorService {
         try {
             stringRedisTemplate.opsForValue().set(
                     RedisKeys.buildStrategyCooldownKey(key), "1",
-                    COOLDOWN_MINUTES, java.util.concurrent.TimeUnit.MINUTES);
+                    StrategyTriggers.COOLDOWN.toMinutes(), java.util.concurrent.TimeUnit.MINUTES);
         } catch (Exception e) {
             log.warn("Redis cooldown set failed for {}: {}", key, e.getMessage());
-        }
-    }
-
-    /**
-     * 获取double参数
-     */
-    private double getDoubleParam(Map<String, Object> params, String key, double defaultValue) {
-        Object value = params.get(key);
-        if (value == null) {
-            return defaultValue;
-        }
-        if (value instanceof Number) {
-            return ((Number) value).doubleValue();
-        }
-        try {
-            return Double.parseDouble(value.toString());
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
-    }
-
-    /**
-     * 获取int参数
-     */
-    private int getIntParam(Map<String, Object> params, String key, int defaultValue) {
-        Object value = params.get(key);
-        if (value == null) {
-            return defaultValue;
-        }
-        if (value instanceof Number) {
-            return ((Number) value).intValue();
-        }
-        try {
-            return Integer.parseInt(value.toString());
-        } catch (NumberFormatException e) {
-            return defaultValue;
         }
     }
 

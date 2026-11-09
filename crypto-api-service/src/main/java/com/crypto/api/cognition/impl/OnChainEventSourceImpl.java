@@ -11,7 +11,6 @@ import org.springframework.stereotype.Service;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -107,11 +106,9 @@ public class OnChainEventSourceImpl implements OnChainEventSource {
 
         @Override
         public OnChainTransferEvent mapRow(ResultSet rs, int rowNum) throws SQLException {
-            Timestamp blockTimeTs = rs.getTimestamp("block_time");
-            LocalDateTime blockTime = blockTimeTs != null ? blockTimeTs.toLocalDateTime() : null;
+            LocalDateTime blockTime = com.crypto.api.support.JdbcTimes.utcDateTime(rs, "block_time");
 
-            Timestamp ingestTimeTs = rs.getTimestamp("ingest_time");
-            LocalDateTime ingestTime = ingestTimeTs != null ? ingestTimeTs.toLocalDateTime() : null;
+            LocalDateTime ingestTime = com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ingest_time");
 
             return OnChainTransferEvent.builder()
                     .chain(rs.getString("chain"))

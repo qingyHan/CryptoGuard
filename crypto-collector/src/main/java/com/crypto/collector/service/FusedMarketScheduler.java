@@ -78,14 +78,21 @@ public class FusedMarketScheduler {
         }
     }
 
+    /**
+     * 只融合实际采集计划里的交易对（N-16）：与 DataCollectorService 同一规则（CollectorSymbolPlanner.plannedSymbols）。
+     * 此前加上目录里的全部活跃交易对，未采集的那些在来源健康里永远「降级」，全局覆盖率失真。
+     */
     private Set<String> resolveStandardSymbols() {
-        Set<String> symbols = new LinkedHashSet<>(symbolMappingClient.getStdSymbols());
-        addAll(symbols, okxApiProperties.getSymbols());
+        Set<String> symbols = new LinkedHashSet<>();
+        addAll(symbols, CollectorSymbolPlanner.plannedSymbols(okxApiProperties.getSymbols(),
+                () -> symbolMappingClient.getSourceSymbols("okx")));
         if (binanceProperties.isEnabled()) {
-            addAll(symbols, binanceProperties.getSymbols());
+            addAll(symbols, CollectorSymbolPlanner.plannedSymbols(binanceProperties.getSymbols(),
+                    () -> symbolMappingClient.getSourceSymbols("binance")));
         }
         if (bybitProperties.isEnabled()) {
-            addAll(symbols, bybitProperties.getSymbols());
+            addAll(symbols, CollectorSymbolPlanner.plannedSymbols(bybitProperties.getSymbols(),
+                    () -> symbolMappingClient.getSourceSymbols("bybit")));
         }
         return symbols;
     }

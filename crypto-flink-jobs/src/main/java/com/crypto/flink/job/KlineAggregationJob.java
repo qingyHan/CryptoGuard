@@ -6,6 +6,7 @@ import com.crypto.common.entity.KlineData;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
+import com.crypto.flink.sink.KeyedJsonRecordSerializer;
 import com.crypto.flink.analytics.EnhancedAlertEngine;
 import com.crypto.flink.analytics.RealTimeAnalyzer;
 import com.crypto.flink.analytics.RealTimeAnalyzer.AnalysisResult;
@@ -24,7 +25,6 @@ import com.crypto.flink.sink.RedisSink;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.OpenContext;
-import org.apache.flink.api.common.functions.RichMapFunction;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.state.MapStateDescriptor;
@@ -224,19 +224,15 @@ public class KlineAggregationJob {
         // ── 5. 预警合流输出（统一格式 AlertRecord → Kafka crypto-alerts）─────────
         DataStream<AlertRecord> totalAlertStream = normalAlerts;
 
-        KafkaSink<String> alertSink = KafkaSinkUtils.withExactlyOnce(
-                        KafkaSink.<String>builder()
+        // C-06：按交易对带 key 写入，同一交易对始终进同一分区
+        KafkaSink<AlertRecord> alertSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<AlertRecord>builder()
                                 .setBootstrapServers(kafkaServers),
                         "kline-aggregation-alerts")
-                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
-                        .setTopic(KafkaTopics.CRYPTO_ALERTS)
-                        .setValueSerializationSchema(new SimpleStringSchema())
-                        .build())
+                .setRecordSerializer(KeyedJsonRecordSerializer.alerts(KafkaTopics.CRYPTO_ALERTS))
                 .build();
 
         totalAlertStream
-                .map(new AlertRecordJsonMapper())
-                .returns(Types.STRING)
                 .sinkTo(alertSink)
                 .name("Alert Kafka Sink");
         totalAlertStream
@@ -247,19 +243,15 @@ public class KlineAggregationJob {
                         redisPort))
                 .name("Alert Topic Monitor Sink");
 
-        KafkaSink<String> klineKafkaSink = KafkaSinkUtils.withExactlyOnce(
-                        KafkaSink.<String>builder()
+        // C-06：按「交易对|周期」带 key 写入，同一根 K 线的修正版与旧版同分区有序
+        KafkaSink<KlineData> klineKafkaSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<KlineData>builder()
                                 .setBootstrapServers(kafkaServers),
                         "kline-aggregation-kline")
-                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
-                        .setTopic(KafkaTopics.CRYPTO_KLINE)
-                        .setValueSerializationSchema(new SimpleStringSchema())
-                        .build())
+                .setRecordSerializer(KeyedJsonRecordSerializer.klines(KafkaTopics.CRYPTO_KLINE))
                 .build();
 
         enrichedKlineStream
-                .map(new KlineDataJsonMapper())
-                .returns(Types.STRING)
                 .sinkTo(klineKafkaSink)
                 .name("Kline Kafka Sink");
         enrichedKlineStream
@@ -372,24 +364,6 @@ public class KlineAggregationJob {
             this.duration  = duration;
             this.label     = label;
             this.dwsTable  = dwsTable;
-        }
-    }
-
-    private static final class AlertRecordJsonMapper extends RichMapFunction<AlertRecord, String> {
-        private static final long serialVersionUID = 1L;
-
-        @Override
-        public String map(AlertRecord value) {
-            return JsonUtil.toJson(value);
-        }
-    }
-
-    private static final class KlineDataJsonMapper extends RichMapFunction<KlineData, String> {
-        private static final long serialVersionUID = 1L;
-
-        @Override
-        public String map(KlineData value) {
-            return JsonUtil.toJson(value);
         }
     }
 

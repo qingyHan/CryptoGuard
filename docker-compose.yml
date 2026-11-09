@@ -11,6 +11,7 @@ services:
   kafka:
     image: confluentinc/cp-kafka:7.8.0
     container_name: crypto-kafka
+    restart: unless-stopped
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:19092:9092"
       - "${HOST_BIND_IP:-127.0.0.1}:29092:29092"
@@ -77,6 +78,7 @@ services:
   mysql:
     image: mysql:8.0
     container_name: crypto-mysql
+    restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
@@ -144,6 +146,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: crypto-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_DB: crypto_analysis
       POSTGRES_USER: postgres
@@ -195,6 +198,7 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:24.11
     container_name: crypto-clickhouse
+    restart: unless-stopped
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-crypto_data}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
@@ -254,6 +258,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: crypto-redis
+    restart: unless-stopped
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-17379}:6379"
     command:
@@ -483,6 +488,8 @@ services:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink:/opt/flink/scripts:ro
       - ./docker/flink/rules:/opt/flink/rules:ro
+      # 提交器读取 checkpoint 卷以便补提交时从最近的 checkpoint 恢复，并写入作业登记表（N-05）
+      - flink-checkpoints:/opt/flink/checkpoints
     networks:
       - crypto-network
     depends_on:
@@ -512,6 +519,10 @@ services:
     restart: unless-stopped
     environment:
       TZ: UTC
+      # 显式指定 profile：本地栈用 dev（明文 Cookie、放开 actuator 供 Prometheus 抓取），但 com.crypto 默认 INFO；
+      # 需要排查时用 LOGGING_LEVEL_COM_CRYPTO=DEBUG 临时调高。
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      LOGGING_LEVEL_COM_CRYPTO: ${LOGGING_LEVEL_COM_CRYPTO:-INFO}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       # Redis配置 - 用于监控统计
       REDIS_HOST: redis
@@ -558,11 +569,10 @@ services:
       crypto-api:
         condition: service_healthy
     healthcheck:
-      # 由 `pgrep java`（JVM 存活即通过，掩盖 Spring 上下文已崩的"假健康"）
-      # 升级为 HTTP 存活探测：/collector/health 能返回即证明应用真正在服务。
-      # 注意：采集业务态（UP/DEGRADED/DOWN，受交易所可达性影响）由该端点 body 暴露给
-      # 监控层，不作为容器存活判据——否则 dev 环境无外网时会被反复重启（无意义）。
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8081/collector/health || exit 1"]
+      # 就绪探测（N-13）：/collector/ready 只在采集真正写入 Kafka（主节点最近 120s 有 broker
+      # 确认）或另有实例持有主节点锁时返回 200。compose 不会因 unhealthy 重启容器，只如实标记；
+      # Kubernetes 的 liveness 仍使用 /collector/health，避免无外网环境被反复重启。
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8081/collector/ready || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -583,6 +593,10 @@ services:
       - "${HOST_BIND_IP:-127.0.0.1}:18080:8080"
     environment:
       TZ: UTC
+      # 显式指定 profile：本地栈用 dev（明文 Cookie、放开 actuator 供 Prometheus 抓取），但 com.crypto 默认 INFO；
+      # 需要排查时用 LOGGING_LEVEL_COM_CRYPTO=DEBUG 临时调高。
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      LOGGING_LEVEL_COM_CRYPTO: ${LOGGING_LEVEL_COM_CRYPTO:-INFO}
       # MySQL配置
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306

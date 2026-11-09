@@ -182,4 +182,19 @@ class MarketDataControllerIntegrationTest {
 
         verify(marketDataService).getEnabledSymbols();
     }
+
+    // ─── N-11：手动刷新行情会触发外部拉取，只给 ADMIN / OPS ─────────────────────
+
+    @Test
+    @org.springframework.security.test.context.support.WithMockUser
+    void refreshIsForbiddenToRegularUsers() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/market/refresh/BTC-USDT"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+    }
+
+    @Test
+    void refreshIsRejectedForAnonymousCallers() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/market/refresh/BTC-USDT"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
+    }
 }

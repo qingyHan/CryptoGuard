@@ -37,6 +37,7 @@ public class WebSocketPushService implements RealtimeEventPublisher {
      * 端到端延迟链的最后一段；经 setter 可选注入，无 MeterRegistry（部分测试上下文）时静默跳过。
      */
     private volatile io.micrometer.core.instrument.DistributionSummary pushLagSummary;
+    private volatile io.micrometer.core.instrument.MeterRegistry meterRegistry;
 
     public WebSocketPushService(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
@@ -44,6 +45,7 @@ public class WebSocketPushService implements RealtimeEventPublisher {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setMeterRegistry(io.micrometer.core.instrument.MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
         if (meterRegistry != null) {
             this.pushLagSummary = io.micrometer.core.instrument.DistributionSummary
                     .builder("ws.push.event.time.lag.ms")
@@ -157,7 +159,10 @@ public class WebSocketPushService implements RealtimeEventPublisher {
             messagingTemplate.convertAndSend(alertScopeDestination(tenantId, userId, "alert-brief"), publicBrief);
             log.debug("推送告警简报到WebSocket：alertId={}", brief.get("alertId"));
         } catch (Exception e) {
+            // FR-34：与告警推送一致，记失败并上抛，由调用方决定如何记录（此前被吞掉）
+            countFailure("alert-brief");
             log.error("通过WebSocket推送告警简报失败：{}", e.getMessage(), e);
+            throw new IllegalStateException("alert_brief_broker_publish_failed", e);
         }
     }
 
@@ -257,7 +262,17 @@ public class WebSocketPushService implements RealtimeEventPublisher {
             messagingTemplate.convertAndSend("/topic/dq-quarantine/incident", incidentPayload);
             log.debug("推送 DQ 事件态到 WebSocket 主题");
         } catch (Exception e) {
+            // FR-34：此前吞掉失败，DqIncidentStateSubmitter 恒记「已广播」
+            countFailure("dq-incident");
             log.error("通过 WebSocket 推送 DQ 事件态失败：{}", e.getMessage(), e);
+            throw new IllegalStateException("dq_incident_broker_publish_failed", e);
+        }
+    }
+
+    private void countFailure(String topic) {
+        io.micrometer.core.instrument.MeterRegistry registry = meterRegistry;
+        if (registry != null) {
+            registry.counter("websocket.push.failures", "topic", topic).increment();
         }
     }
 

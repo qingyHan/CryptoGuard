@@ -15,14 +15,16 @@ import {
 } from '@/domains/strategy'
 import { strategyBody } from '@/domains/strategy/model/draft'
 import { parameterProblem } from '@/domains/strategy/model/registry'
-import { savedStrategyOf, strategiesFrom, symbolsOf } from '@/domains/strategy/model/strategy'
+import { problemsOf, savedStrategyOf, strategiesFrom, symbolsOf } from '@/domains/strategy/model/strategy'
 import { sample } from '@test/fixtures/samples'
 
-function listData(): unknown {
-  const { body } = sample('strategies/list.ok')
+function dataOf(name: 'strategies/list.ok' | 'strategies/validate.ok' | 'strategies/validate.refused'): unknown {
+  const { body } = sample(name)
   if (typeof body !== 'object' || body === null || !('data' in body)) throw new TypeError('No data.')
   return body.data
 }
+
+const listData = (): unknown => dataOf('strategies/list.ok')
 
 /** A strategy read from a row with `fields` over a plain one. */
 function strategy(fields: Readonly<Record<string, unknown>> = {}): Strategy {
@@ -52,6 +54,19 @@ describe('strategies · reading', () => {
     expect(strategiesFrom({ records: [{ id: 1 }] }).map((each) => each.id)).toEqual([1])
     expect(() => strategiesFrom({ data: [] })).toThrow(TypeError)
     expect(strategiesFrom([{ strategyName: 'no id' }, 'row', { id: 1.5 }])).toEqual([])
+  })
+
+  it('reads the problems the backend finds in the stored parameters, and none as none [R-06→M106]', () => {
+    const { body } = sample('strategies/list.non-compliant')
+    const rows = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
+    const list = strategiesFrom(rows)
+    expect(list.find((each) => each.id === 2)?.parameterProblems).toEqual([
+      { field: 'parameters.threshold', code: 'OUT_OF_RANGE', message: 'threshold 须在 0.1 到 50 之间，收到：80' },
+    ])
+    expect(list.find((each) => each.id === 1)?.parameterProblems).toEqual([])
+    // An older backend says nothing: unknown, not "no problems"
+    expect(strategy().parameterProblems).toBeUndefined()
+    expect(() => strategy({ parameterProblems: [{ field: 'x' }] })).toThrow(TypeError)
   })
 
   it('refuses parameters that are not an object or JSON text of one [D-S7-08]', () => {
@@ -115,15 +130,16 @@ describe('strategies · types and parameters', () => {
     expect(parameterSummary('VOLATILITY_ALERT', { window: 30, mode: 'atr' })).toEqual(['window 30', 'mode "atr"'])
   })
 
-  it('offers the four current types; runs two older ones as their twins and never the other two', () => {
-    expect(typeOf('PRICE_SPIKE')).toMatchObject({ label: '价格暴涨', creatable: true, editable: true, executes: true })
+  // Whether the engine runs a type is no longer kept here: the backend refuses to save or switch on one it does not run.
+  it('offers the four current types; edits two older ones as their twins and keeps the other two as stored [FR-39→M91]', () => {
+    expect(typeOf('PRICE_SPIKE')).toMatchObject({ label: '价格暴涨', creatable: true, editable: true })
     // The engine runs a volume alert as a volume anomaly, a whale alert as a whale trade.
-    expect(typeOf('VOLUME_ALERT')).toMatchObject({ creatable: false, editable: true, executes: true })
+    expect(typeOf('VOLUME_ALERT')).toMatchObject({ creatable: false, editable: true })
     expect(typeOf('VOLUME_ALERT').parameters).toBe(typeOf('VOLUME_ANOMALY').parameters)
     expect(typeOf('WHALE_ALERT')).toMatchObject({ label: '巨鲸预警（旧类型）', creatable: false, editable: true })
     expect(typeOf('WHALE_ALERT').parameters).toBe(typeOf('WHALE_TRADE').parameters)
     for (const name of ['PRICE_ALERT', 'VOLATILITY_ALERT', 'SOMETHING']) {
-      expect(typeOf(name)).toMatchObject({ creatable: false, editable: false, executes: false, parameters: [] })
+      expect(typeOf(name)).toMatchObject({ creatable: false, editable: false, parameters: [] })
     }
     expect(typeOf('SOMETHING').label).toBe('SOMETHING')
   })
@@ -192,6 +208,27 @@ describe('strategies · the draft', () => {
     ).toEqual({
       nested: '{"a":1}',
     })
+  })
+})
+
+describe('strategies · the backend’s check [FR-09→M91]', () => {
+  it('reads each problem with its field, code and words; none when valid', () => {
+    expect(problemsOf(dataOf('strategies/validate.ok'))).toEqual([])
+    expect(problemsOf(dataOf('strategies/validate.refused'))).toEqual([
+      { field: 'parameters.threshold', code: 'OUT_OF_RANGE', message: 'threshold 须在 0.1 到 50 之间，收到：60' },
+      { field: 'symbols', code: 'NOT_COLLECTABLE', message: '交易对不在可采集范围内：DOGE-USDT' },
+    ])
+  })
+
+  it('does not read an answer without problems, with a problem lacking its words, or one that contradicts itself', () => {
+    expect(() => problemsOf({ valid: true })).toThrow(TypeError)
+    expect(() => problemsOf({ valid: false, errors: [{ field: 'symbols', code: 'NOT_COLLECTABLE' }] })).toThrow(
+      TypeError,
+    )
+    expect(() => problemsOf({ valid: false, errors: [] })).toThrow(TypeError)
+    expect(() =>
+      problemsOf({ valid: true, errors: [{ field: 'symbols', code: 'REQUIRED', message: '交易对必填' }] }),
+    ).toThrow(TypeError)
   })
 })
 

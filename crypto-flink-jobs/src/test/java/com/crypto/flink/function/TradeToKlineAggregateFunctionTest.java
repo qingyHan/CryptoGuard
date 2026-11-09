@@ -135,6 +135,48 @@ class TradeToKlineAggregateFunctionTest {
     }
 
     @Test
+    void replayedTradeWithSameEventIdIsCountedOnce() {
+        // C-01：上游事务回滚重放时，read_uncommitted 的下游会再次收到同一笔成交
+        TradeEvent trade = TradeEvent.builder()
+                .eventId("event-1")
+                .sourceSymbol("BTC-USDT")
+                .symbol("BTC_USDT")
+                .sourceExchange("OKX")
+                .tradeId(20L)
+                .price(new BigDecimal("92000"))
+                .quantity(new BigDecimal("0.1"))
+                .eventTime(BASE_TIME)
+                .tradeTime(BASE_TIME)
+                .build();
+
+        KlineAccumulator acc = fn.createAccumulator();
+        acc = fn.add(trade, acc);
+        acc = fn.add(okxTrade("event-1", 20L), acc);
+
+        assertEquals(1, acc.getTrades());
+        assertEquals(0, new BigDecimal("0.1").compareTo(acc.getVolume()));
+        assertEquals(0, new BigDecimal("9200.0").compareTo(acc.getQuoteVolume()));
+    }
+
+    @Test
+    void distinctEventIdsAreAllCounted() {
+        TradeEvent first = okxTrade("event-1", 20L);
+        TradeEvent second = okxTrade("event-2", 21L);
+
+        KlineAccumulator acc = fn.add(second, fn.add(first, fn.createAccumulator()));
+
+        assertEquals(2, acc.getTrades());
+        assertEquals(0, new BigDecimal("0.2").compareTo(acc.getVolume()));
+    }
+
+    private static TradeEvent okxTrade(String eventId, long tradeId) {
+        return TradeEvent.builder()
+                .eventId(eventId).symbol("BTC_USDT").sourceExchange("OKX").sourceSymbol("BTC-USDT").tradeId(tradeId)
+                .price(new BigDecimal("92000")).quantity(new BigDecimal("0.1"))
+                .eventTime(BASE_TIME).tradeTime(BASE_TIME).build();
+    }
+
+    @Test
     void getResult_emptyAccumulator_returnsZeroFields() {
         KlineData result = fn.getResult(fn.createAccumulator());
         assertEquals(BigDecimal.ZERO, result.getOpen());
