@@ -63,6 +63,10 @@ function StateCell({
   onToggle: StrategyTableProps['onToggle']
 }): React.JSX.Element {
   // Whether a type may be switched on is the backend's to say; its refusal shows under the switch.
+  const problems =
+    strategy.parameterProblems === undefined || strategy.parameterProblems.length === 0
+      ? undefined
+      : strategy.parameterProblems.map((problem) => problem.message).join('；')
   return (
     <span className="inline-flex flex-col items-start gap-0.5">
       <span className="inline-flex items-center gap-2">
@@ -76,6 +80,14 @@ function StateCell({
         />
         <span className="text-xs text-text-2">{switching ? '应用中…' : strategy.enabled ? '已启用' : '已停用'}</span>
       </span>
+      {problems !== undefined && (
+        // The backend's check of the stored parameters: the engine skips the strategy, so on it does nothing;
+        // off, switching it on will be refused. The problems are the title and what assistive technology reads.
+        <span className="text-xs whitespace-normal text-warning-fg" title={problems}>
+          {strategy.enabled ? '参数不合规，未执行' : '参数不合规'}
+          <span className="sr-only">：{problems}</span>
+        </span>
+      )}
       {failure !== undefined && (
         <span role="alert" className="text-xs whitespace-normal text-critical-fg">
           {failure}

@@ -56,6 +56,19 @@ describe('strategies · reading', () => {
     expect(strategiesFrom([{ strategyName: 'no id' }, 'row', { id: 1.5 }])).toEqual([])
   })
 
+  it('reads the problems the backend finds in the stored parameters, and none as none [R-06→M106]', () => {
+    const { body } = sample('strategies/list.non-compliant')
+    const rows = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
+    const list = strategiesFrom(rows)
+    expect(list.find((each) => each.id === 2)?.parameterProblems).toEqual([
+      { field: 'parameters.threshold', code: 'OUT_OF_RANGE', message: 'threshold 须在 0.1 到 50 之间，收到：80' },
+    ])
+    expect(list.find((each) => each.id === 1)?.parameterProblems).toEqual([])
+    // An older backend says nothing: unknown, not "no problems"
+    expect(strategy().parameterProblems).toBeUndefined()
+    expect(() => strategy({ parameterProblems: [{ field: 'x' }] })).toThrow(TypeError)
+  })
+
   it('refuses parameters that are not an object or JSON text of one [D-S7-08]', () => {
     expect(() => strategy({ parameters: '{bad' })).toThrow('策略参数响应格式无效')
     expect(() => strategy({ parameters: '[1]' })).toThrow('策略参数响应格式无效')

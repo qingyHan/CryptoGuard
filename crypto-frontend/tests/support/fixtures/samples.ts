@@ -257,6 +257,9 @@ const STRATEGY_CAPTURE =
 const STRATEGY_CHECK_CAPTURE =
   'capture: crypto-api-service StrategyController on the local compose stack, 2026-11-04 after FR-09/10/39 (the test user; DOGE-USDT is outside the collected pool; the PRICE_ALERT row for the toggle was put in the table for the capture and removed after it, since such a strategy can no longer be saved)'
 
+const R06_CAPTURE =
+  'capture: crypto-api-service StrategyController on the local compose stack, 2026-11-09 after the review fix R-06 (the test user; strategy 2 was given threshold 80 in the table for the capture, as a row saved before FR-10 could have, and restored after it — its updatedAt comes from that direct table write)'
+
 const B6_CAPTURE =
   'capture: crypto-api-service on the local compose stack, 2026-11-05, the test user, after the batch-6 backend fixes (FR-03 batch resolve of two of its alerts and an id that does not exist, FR-15 run tags, FR-04 drift thresholds, FR-24 a 4h signal read, FR-26 logout-all from a second login)'
 
@@ -2330,6 +2333,113 @@ const SAMPLES = {
       code: 10003,
       message: '策略类型 PRICE_ALERT 引擎不执行，不能启用',
       timestamp: '2026-11-04T12:46:55.136357955Z',
+      success: false,
+    },
+  },
+  'strategies/list.non-compliant': {
+    source: R06_CAPTURE,
+    status: 200,
+    headers: traced('trace-strategies-non-compliant'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: [
+        {
+          id: 3,
+          strategyName: 'BNB 交易量异常检测',
+          strategyType: 'VOLUME_ANOMALY',
+          symbols: 'BNB-USDT',
+          enabled: true,
+          parameters: {
+            baseWindow: 24,
+            multiplier: 3,
+          },
+          triggerCount: 4,
+          lastTriggerTime: '2026-11-05T07:19:26Z',
+          description: '当BNB交易量超过24小时均值3倍时触发',
+          tenantId: 1,
+          visibility: 'PRIVATE',
+          version: 1,
+          createdAt: '2026-10-16T15:08:56Z',
+          updatedAt: '2026-11-05T07:19:26Z',
+          parameterProblems: [],
+        },
+        {
+          id: 1,
+          strategyName: 'BTC 价格暴涨监控',
+          strategyType: 'PRICE_SPIKE',
+          symbols: 'BTC-USDT',
+          enabled: true,
+          parameters: {
+            threshold: 5,
+            timeWindow: 60,
+          },
+          triggerCount: 0,
+          description: '当BTC价格1小时内涨幅超过5%时触发',
+          tenantId: 1,
+          visibility: 'PRIVATE',
+          version: 1,
+          createdAt: '2026-10-16T15:08:56Z',
+          updatedAt: '2026-10-16T15:08:56Z',
+          parameterProblems: [],
+        },
+        {
+          id: 2,
+          strategyName: 'ETH 价格暴跌预警',
+          strategyType: 'PRICE_DROP',
+          symbols: 'ETH-USDT',
+          enabled: true,
+          parameters: {
+            threshold: 80,
+            timeWindow: 30,
+          },
+          triggerCount: 0,
+          description: '当ETH价格30分钟内跌幅超过3%时触发',
+          tenantId: 1,
+          visibility: 'PRIVATE',
+          version: 1,
+          createdAt: '2026-10-16T15:08:56Z',
+          updatedAt: '2026-11-09T13:32:20Z',
+          parameterProblems: [
+            {
+              field: 'parameters.threshold',
+              code: 'OUT_OF_RANGE',
+              message: 'threshold 须在 0.1 到 50 之间，收到：80',
+            },
+          ],
+        },
+        {
+          id: 4,
+          strategyName: 'SOL 巨鲸交易监控',
+          strategyType: 'WHALE_TRADE',
+          symbols: 'SOL-USDT',
+          enabled: true,
+          parameters: {
+            minAmount: 100000,
+          },
+          triggerCount: 2,
+          lastTriggerTime: '2026-10-20T08:29:26Z',
+          description: '当SOL单笔交易金额超过10万USDT时触发',
+          tenantId: 1,
+          visibility: 'PRIVATE',
+          version: 1,
+          createdAt: '2026-10-16T15:08:56Z',
+          updatedAt: '2026-10-20T08:29:26Z',
+          parameterProblems: [],
+        },
+      ],
+      timestamp: '2026-11-09T05:32:20.893715960Z',
+      success: true,
+    },
+  },
+  'strategies/toggle.non-compliant': {
+    source: R06_CAPTURE,
+    status: 409,
+    headers: traced('trace-strategy-toggle-non-compliant'),
+    body: {
+      code: 10003,
+      message: '参数不合规，不能启用：threshold 须在 0.1 到 50 之间，收到：80',
+      timestamp: '2026-11-09T05:32:21.033427306Z',
       success: false,
     },
   },

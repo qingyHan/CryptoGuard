@@ -16,6 +16,11 @@ export interface Strategy {
   triggerCount: number | undefined
   lastTriggerAt: number | undefined
   description: string | undefined
+  /**
+   * What the backend's check finds wrong with the stored parameters; none when they pass. The engine skips a
+   * strategy with problems even when it is on. Undefined when the backend does not say.
+   */
+  parameterProblems: readonly StrategyProblem[] | undefined
 }
 
 /** Parameters that are neither an object nor JSON text of one: the whole list is unreadable. */
@@ -68,6 +73,9 @@ function strategyFrom(fields: Fields): Strategy | undefined {
     triggerCount: countIn(fields, 'triggerCount'),
     lastTriggerAt: momentIn(fields, 'lastTriggerTime'),
     description: textIn(fields, 'description'),
+    parameterProblems: Array.isArray(fields['parameterProblems'])
+      ? fields['parameterProblems'].map(problemOf)
+      : undefined,
   }
 }
 

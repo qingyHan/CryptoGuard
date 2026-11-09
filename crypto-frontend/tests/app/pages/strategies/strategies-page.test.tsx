@@ -38,6 +38,12 @@ function listWith(change: (rows: Json[]) => Json[] = (rows) => rows): Response {
   const rows = isJson(body) && Array.isArray(body['data']) ? body['data'].filter(isJson) : []
   return HttpResponse.json({ code: 200, message: 'Success', data: change(rows) })
 }
+/** The R-06 capture (strategy 2 stored with an out-of-range threshold), with `change` applied to its rows. */
+function nonCompliantWith(change: (rows: Json[]) => Json[] = (rows) => rows): Response {
+  const { body } = sample('strategies/list.non-compliant')
+  const rows = isJson(body) && Array.isArray(body['data']) ? body['data'].filter(isJson) : []
+  return HttpResponse.json({ code: 200, message: 'Success', data: change(rows) })
+}
 const refused = (): Response =>
   HttpResponse.json({ code: 403, message: 'Access Denied', success: false }, { status: 403 })
 const broken = (): Response =>
@@ -498,6 +504,43 @@ describe('strategies page · creating and editing', () => {
     )
     expect(toggle).not.toBeChecked()
     expect(writes).toMatchObject([{ method: 'PUT', path: '/api/strategies/9/toggle', search: '?enabled=true' }])
+  })
+
+  it('marks a strategy whose stored parameters the engine skips, and shows why switching it on is refused [R-06→M106]', async () => {
+    const user = userEvent.setup()
+    let switches = 0
+    const { writes } = serveStrategies({
+      // Read again once switched off: the same capture with strategy 2 off
+      lists: [
+        () => nonCompliantWith(),
+        () => nonCompliantWith((rows) => rows.map((each) => (each['id'] === 2 ? { ...each, enabled: false } : each))),
+      ],
+      // Switching off is answered as before; switching on is refused
+      toggle: () =>
+        ++switches === 1 ? respondWith('strategies/toggled') : respondWith('strategies/toggle.non-compliant'),
+    })
+    await renderStrategies()
+    const skipped = await row('ETH 价格暴跌预警')
+    const mark = within(skipped).getByText('参数不合规，未执行')
+    expect(mark).toHaveAttribute('title', 'threshold 须在 0.1 到 50 之间，收到：80')
+    expect(within(await row('BTC 价格暴涨监控')).queryByText(/参数不合规/)).not.toBeInTheDocument()
+
+    const toggle = within(skipped).getByRole('switch', { name: '启用 ETH 价格暴跌预警' })
+    await user.click(toggle)
+    // Off: still marked, since switching it on will be refused
+    await waitFor(() => {
+      expect(within(skipped).getByTitle('threshold 须在 0.1 到 50 之间，收到：80')).toHaveTextContent(/^参数不合规：/)
+    })
+    expect(toggle).not.toBeChecked()
+
+    await user.click(toggle)
+    expect(await within(skipped).findByRole('alert')).toHaveTextContent(
+      '启用失败：参数不合规，不能启用：threshold 须在 0.1 到 50 之间，收到：80',
+    )
+    expect(writes).toMatchObject([
+      { method: 'PUT', path: '/api/strategies/2/toggle', search: '?enabled=false' },
+      { method: 'PUT', path: '/api/strategies/2/toggle', search: '?enabled=true' },
+    ])
   })
 
   it('edits an older type the engine runs as its twin, with the twin’s parameters, and keeps its type', async () => {
