@@ -5,15 +5,19 @@ import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.repository.StrategyConfigMapper;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.security.AuthContext;
 import com.crypto.api.service.impl.StrategyServiceImpl;
 import com.crypto.common.exception.DataValidationException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.List;
 import java.util.Map;
@@ -37,6 +41,17 @@ class StrategyServiceImplTest {
     @BeforeEach
     void setUp() {
         strategyService = new StrategyServiceImpl(strategyConfigMapper, symbolConfigService);
+    }
+
+    @AfterEach
+    void clearPrincipal() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void authenticateStrategyUser(String role) {
+        var authentication = new UsernamePasswordAuthenticationToken("strategy-user", null, List.of());
+        authentication.setDetails(AuthContext.builder().userId(7L).tenantId(1L).roles(List.of(role)).build());
+        SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 
     @Test
@@ -67,6 +82,7 @@ class StrategyServiceImplTest {
 
     @Test
     void enablingATypeTheEngineDoesNotRunIsAConflictButDisablingIsAllowed() {
+        authenticateStrategyUser("ROLE_USER");
         // FR-39：已存在的旧类型策略不能启用（引擎不执行，启用后永不触发）；停用不受影响
         StrategyConfig legacy = new StrategyConfig();
         legacy.setId(9L);
@@ -85,6 +101,7 @@ class StrategyServiceImplTest {
 
     @Test
     void enablingAStrategyWhoseParametersBreakTheRulesIsAConflictNamingTheProblems() {
+        authenticateStrategyUser("ROLE_USER");
         // 审查 R-06（用户决定）：FR-10 之后引擎跳过参数不合规的旧策略，启用接口却照常返回成功，用户看不出它没在运行
         StrategyConfig legacy = new StrategyConfig();
         legacy.setId(11L);
@@ -105,6 +122,21 @@ class StrategyServiceImplTest {
 
         legacy.setParameters(Map.of("threshold", 5, "timeWindow", 60));
         Assertions.assertTrue(strategyService.toggleStrategyEnabled(11L, true), "参数合规后可以启用");
+    }
+
+    @Test
+    void administratorCannotReadOrChangeAnotherTenantsStrategy() {
+        authenticateStrategyUser("ROLE_ADMIN");
+        StrategyConfig foreign = StrategyConfig.builder().id(9L).tenantId(2L).build();
+        when(strategyConfigMapper.selectById(9L)).thenReturn(foreign);
+
+        Assertions.assertNull(strategyService.getStrategyById(9L));
+        Assertions.assertFalse(strategyService.toggleStrategyEnabled(9L, false));
+        verify(strategyConfigMapper, never()).updateById(any(StrategyConfig.class));
+
+        foreign.setTenantId(1L);
+        foreign.setUserId(8L);
+        Assertions.assertSame(foreign, strategyService.getStrategyById(9L));
     }
 
     @Test

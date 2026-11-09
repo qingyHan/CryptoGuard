@@ -583,7 +583,7 @@ public class AlertServiceImpl implements AlertService {
             return;
         }
         AlertRecordPO existing = alertRecordMapper.selectById(alertId);
-        if (existing == null) {
+        if (existing == null || !isAuthorized(existing.toDTO())) {
             return;
         }
         Map<String, Object> metadata = existing.getMetadata() == null
@@ -1015,21 +1015,7 @@ public class AlertServiceImpl implements AlertService {
     }
 
     private boolean isAuthorized(AlertRecord alertRecord) {
-        if (alertRecord == null) {
-            return false;
-        }
-        if (CurrentUserContext.isAdmin()) {
-            return true;
-        }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId == null || alertRecord.getTenantId() == null
-                || !tenantId.equals(alertRecord.getTenantId())) {
-            return false;
-        }
-        Long userId = CurrentUserContext.userIdOrNull();
-        if (alertRecord.getUserId() == null) {
-            return true;
-        }
-        return userId != null && userId.equals(alertRecord.getUserId());
+        return alertRecord != null
+                && CurrentUserContext.canAccessTenantResource(alertRecord.getTenantId(), alertRecord.getUserId());
     }
 }

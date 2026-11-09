@@ -1,5 +1,8 @@
 package com.crypto.api.security;
 
+import com.crypto.api.entity.User;
+import com.crypto.api.repository.RoleMapper;
+import com.crypto.api.repository.UserMapper;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.MalformedJwtException;
 import org.junit.jupiter.api.AfterEach;
@@ -95,6 +98,27 @@ class JwtAuthenticationFilterTest {
         filter.doFilterInternal(requestWithBearer(token), new MockHttpServletResponse(), new MockFilterChain());
 
         assertNull(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    @Test
+    void activeUserWithoutTenantCannotAuthenticateEvenWithTenantClaim() throws Exception {
+        Claims claims = mock(Claims.class);
+        when(tokenProvider.parseClaims("signed-token")).thenReturn(claims);
+        when(claims.get(JwtTokenProvider.CLAIM_TOKEN_TYPE, String.class))
+                .thenReturn(JwtTokenProvider.TOKEN_TYPE_ACCESS);
+        when(claims.getId()).thenReturn("jti-1");
+        when(claims.getSubject()).thenReturn("alice");
+        when(claims.get(JwtTokenProvider.CLAIM_USER_ID)).thenReturn(42L);
+        UserMapper users = mock(UserMapper.class);
+        when(claims.get(JwtTokenProvider.CLAIM_TENANT_ID)).thenReturn(7L);
+        when(users.selectById(42L)).thenReturn(User.builder().id(42L).status(1).build());
+        filter.setCurrentUserMappers(users, mock(RoleMapper.class));
+
+        filter.doFilterInternal(requestWithBearer("signed-token"), new MockHttpServletResponse(),
+                new MockFilterChain());
+
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        verify(claims, never()).get(JwtTokenProvider.CLAIM_TENANT_ID);
     }
 
     @Test

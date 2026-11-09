@@ -83,12 +83,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             String username = claims.getSubject();
             Long userId = getLongClaim(claims, JwtTokenProvider.CLAIM_USER_ID);
+            if (username == null || username.isBlank() || userId == null || userId <= 0) {
+                return;
+            }
             // FR-26：签发早于该用户「登出所有设备」的令牌不再接受
             if (revocationService.isRevokedForUser(userId, claims.getIssuedAt())) {
                 return;
             }
-            User currentUser = userMapper == null || userId == null ? null : userMapper.selectById(userId);
+            User currentUser = userMapper == null ? null : userMapper.selectById(userId);
             if (userMapper != null && (currentUser == null || !Integer.valueOf(1).equals(currentUser.getStatus()))) {
+                return;
+            }
+            Long tenantId = currentUser != null ? currentUser.getTenantId()
+                    : getLongClaim(claims, JwtTokenProvider.CLAIM_TENANT_ID);
+            if (tenantId == null || tenantId <= 0) {
                 return;
             }
             List<String> roles = currentUser != null && roleMapper != null
@@ -107,8 +115,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     .toList();
             AuthContext authContext = AuthContext.builder()
                     .userId(userId)
-                    .tenantId(currentUser != null ? currentUser.getTenantId()
-                            : getLongClaim(claims, JwtTokenProvider.CLAIM_TENANT_ID))
+                    .tenantId(tenantId)
                     .username(username)
                     .roles(roles)
                     .build();

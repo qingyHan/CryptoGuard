@@ -345,21 +345,8 @@ public class StrategyServiceImpl implements StrategyService {
     }
 
     private boolean isAuthorized(StrategyConfig strategy) {
-        if (strategy == null) {
-            return false;
-        }
-        if (CurrentUserContext.isAdmin()) {
-            return true;
-        }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId == null || strategy.getTenantId() == null || !tenantId.equals(strategy.getTenantId())) {
-            return false;
-        }
-        Long userId = CurrentUserContext.userIdOrNull();
-        if (strategy.getUserId() == null) {
-            return true;
-        }
-        return userId != null && userId.equals(strategy.getUserId());
+        return strategy != null
+                && CurrentUserContext.canAccessTenantResource(strategy.getTenantId(), strategy.getUserId());
     }
 
     private String normalizeAndValidateSymbols(String rawSymbols) {
