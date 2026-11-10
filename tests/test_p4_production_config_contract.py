@@ -65,7 +65,9 @@ def test_compose_reapplies_clickhouse_schema_before_schema_consumers_start():
     assert "clickhouse-client --database crypto_data --multiquery" in compose
     assert 'CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}' in compose
     assert '--password "$${CLICKHOUSE_PASSWORD}"' in compose
-    assert "clickhouse-migrator:\n        condition: service_completed_successfully" in compose
+    services = yaml.safe_load(compose)["services"]
+    for consumer in ("crypto-api", "crypto-cognition-py", "flink-jobmanager"):
+        assert services[consumer]["depends_on"]["clickhouse-migrator"]["condition"] == "service_completed_successfully"
 
 
 def test_agent_runtime_budget_is_bounded_and_exceeds_java_gateway_timeout():

@@ -2,141 +2,131 @@ package com.crypto.api.service;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 
 import java.nio.charset.StandardCharsets;
-import java.util.List;
+import java.sql.ResultSet;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.times;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ClickHouseSchemaInitializerTest {
 
     @Mock
-    private JdbcTemplate jdbcTemplate;
+    private JdbcTemplate jdbc;
 
     @Test
-    void ensureTablesShouldExecuteOnlyTableDdlsFromSharedSchema() {
-        String sql = """
-                -- comment line
+    void acceptsCurrentSchemaUsingOnlyMetadataQueries() {
+        var initializer = initializer("""
                 CREATE DATABASE IF NOT EXISTS crypto_data;
-
                 USE crypto_data;
+                CREATE TABLE IF NOT EXISTS dwd_trade_norm (event_id String) ENGINE = ReplacingMergeTree;
+                CREATE OR REPLACE VIEW sample_view AS SELECT 1;
+                """);
+        tables(Map.of("dwd_trade_norm", "ReplacingMergeTree", "sample_view", "View"));
+        columns("dwd_trade_norm", "ingest_time", "event_id", "trade_id");
 
-                CREATE TABLE IF NOT EXISTS ods_trade_raw (
-                    exchange String
-                ) ENGINE = MergeTree()
-                ORDER BY exchange;
+        initializer.validateSchema();
 
-                CREATE TABLE IF NOT EXISTS dwd_trade_norm (
-                    exchange String
-                ) ENGINE = MergeTree()
-                ORDER BY exchange;
-                """;
-
-        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
-                jdbcTemplate,
-                new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
-
-        initializer.ensureTables();
-
-        ArgumentCaptor<String> ddlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate, times(2)).execute(ddlCaptor.capture());
-        List<String> executedStatements = ddlCaptor.getAllValues();
-        assertEquals(2, executedStatements.size());
-        assertTrue(executedStatements.stream().allMatch(statement -> statement.startsWith("CREATE TABLE IF NOT EXISTS")));
+        verify(jdbc).query(contains("FROM system.tables"), any(RowCallbackHandler.class));
+        verify(jdbc).query(contains("FROM system.columns"), any(RowCallbackHandler.class));
+        verifyNoMoreInteractions(jdbc);
     }
 
     @Test
-    void aStatementThatFailsStopsStartupNamingIt() {
-        // C-12：此前 DDL 失败只记 warn，API 照常启动，读这些表与视图时才出错
-        String sql = """
-                CREATE TABLE IF NOT EXISTS ods_trade_raw (exchange String) ENGINE = MergeTree() ORDER BY exchange;
-                CREATE TABLE IF NOT EXISTS broken (x Nope) ENGINE = MergeTree() ORDER BY x;
-                """;
-        org.mockito.Mockito.doNothing().when(jdbcTemplate).execute(org.mockito.ArgumentMatchers.startsWith(
-                "CREATE TABLE IF NOT EXISTS ods_trade_raw"));
-        org.mockito.Mockito.doThrow(new org.springframework.jdbc.BadSqlGrammarException("ddl", "x",
-                new java.sql.SQLException("Unknown data type Nope"))).when(jdbcTemplate).execute(
-                org.mockito.ArgumentMatchers.startsWith("CREATE TABLE IF NOT EXISTS broken"));
+    void refusesLegacyShapeAndMissingObjectsWithoutModifyingThem() {
+        var initializer = initializer("""
+                CREATE TABLE IF NOT EXISTS dwd_trade_norm (event_id String) ENGINE = ReplacingMergeTree;
+                CREATE TABLE IF NOT EXISTS cog_kpi_event (event_origin String) ENGINE = MergeTree;
+                CREATE OR REPLACE VIEW sample_view AS SELECT 1;
+                """);
+        tables(Map.of("dwd_trade_norm", "MergeTree", "cog_kpi_event", "MergeTree"));
+        columns("dwd_trade_norm", "ingest_time", "trade_id");
 
-        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
-                jdbcTemplate, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
+        var failure = assertThrows(IllegalStateException.class, initializer::validateSchema);
 
-        IllegalStateException failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-                initializer::ensureTables);
-        assertTrue(failure.getMessage().contains("CREATE TABLE IF NOT EXISTS broken"), failure.getMessage());
+        assertTrue(failure.getMessage().contains("dwd_trade_norm requires ReplacingMergeTree"));
+        assertTrue(failure.getMessage().contains("dwd_trade_norm missing columns [event_id]"));
+        assertTrue(failure.getMessage().contains("cog_kpi_event missing columns [event_origin]"));
+        assertTrue(failure.getMessage().contains("sample_view missing"));
+        verify(jdbc).query(contains("FROM system.tables"), any(RowCallbackHandler.class));
+        verify(jdbc).query(contains("FROM system.columns"), any(RowCallbackHandler.class));
+        verifyNoMoreInteractions(jdbc);
     }
 
     @Test
-    void aTableShapeThatCannotBeReadIsNotTakenForAMissingTable() {
-        // C-12：此前读不到 system.tables 时按「表不存在」处理，跳过规范化迁移后照常启动
-        String sql = """
-                CREATE TABLE IF NOT EXISTS dws_kline_1m (std_symbol String) ENGINE = MergeTree() ORDER BY std_symbol;
-                """;
-        org.mockito.Mockito.when(jdbcTemplate.queryForObject(org.mockito.ArgumentMatchers.contains("system.tables"),
-                org.mockito.ArgumentMatchers.eq(String.class), org.mockito.ArgumentMatchers.any(Object[].class)))
-                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("clickhouse down"));
+    void metadataFailureStopsStartup() {
+        var initializer = initializer("CREATE TABLE IF NOT EXISTS dws_kline_1m (std_symbol String)");
+        doThrow(new DataAccessResourceFailureException("clickhouse down")).when(jdbc)
+                .query(contains("FROM system.tables"), any(RowCallbackHandler.class));
 
-        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
-                jdbcTemplate, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
-
-        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessResourceFailureException.class,
-                initializer::ensureTables);
+        assertThrows(DataAccessResourceFailureException.class, initializer::validateSchema);
+        verify(jdbc).query(contains("FROM system.tables"), any(RowCallbackHandler.class));
+        verifyNoMoreInteractions(jdbc);
     }
 
     @Test
-    void readModelViewsAreReplacedInPlaceNeverDroppedOnStartup() {
-        // C-12：此前每次启动先 DROP VIEW ×4 再 CREATE，重启期间 KPI 视图短暂缺失
-        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
-                jdbcTemplate, new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH));
-        List<String> statements = initializer.loadBootstrapStatements();
-
-        assertTrue(statements.stream().noneMatch(sql -> sql.toUpperCase(java.util.Locale.ROOT).startsWith("DROP VIEW")));
-        for (String view : List.of("ads_decision_trace_event", "ads_paper_trading_fixed_horizon_outcome_1m",
-                "ads_decision_quality_fact", "ads_decision_quality_horizon_fact")) {
-            assertTrue(statements.stream().anyMatch(sql -> sql.startsWith("CREATE OR REPLACE VIEW " + view + " AS")), view);
-        }
-    }
-
-    @Test
-    void sharedSchemaResourceShouldBeOnClasspath() {
-        ClassPathResource resource = new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH);
+    void bundledSchemaDeclaresTheReadModelsAndOptionalMarketFacts() throws Exception {
+        var resource = new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH);
         assertTrue(resource.exists());
+        var objects = new ClickHouseSchemaInitializer(jdbc, resource).expectedObjects();
+
+        for (String view : new String[] {"ads_decision_trace_event", "ads_paper_trading_fixed_horizon_outcome_1m",
+                "ads_decision_quality_fact", "ads_decision_quality_horizon_fact"}) {
+            assertEquals(Boolean.TRUE, objects.get(view), view);
+        }
+        assertEquals(Boolean.FALSE, objects.get("dws_depth_liquidity_1m"));
+        assertEquals(Boolean.FALSE, objects.get("dws_funding_rate_1h"));
+        String ddl = resource.getContentAsString(StandardCharsets.UTF_8);
+        assertFalse(ddl.contains("DROP VIEW"));
+        assertTrue(ddl.contains("ORDER BY (std_symbol, event_time, exchange, event_id)"));
     }
 
-    @Test
-    void sharedSchemaShouldContainOptionalDepthAndFundingFacts() {
-        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
-                jdbcTemplate,
-                new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH));
-
-        List<String> statements = initializer.loadBootstrapStatements();
-
-        assertTrue(statements.stream().anyMatch(sql -> sql.contains("dws_depth_liquidity_1m")));
-        assertTrue(statements.stream().anyMatch(sql -> sql.contains("dws_funding_rate_1h")));
+    private ClickHouseSchemaInitializer initializer(String sql) {
+        return new ClickHouseSchemaInitializer(jdbc, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
     }
 
-    @Test
-    void dwdSchemaMustDeclareTheEventIdUsedByItsReplacingKey() {
-        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
-                jdbcTemplate,
-                new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH));
+    private void tables(Map<String, String> tables) {
+        doAnswer(call -> {
+            RowCallbackHandler handler = call.getArgument(1);
+            for (var table : tables.entrySet()) {
+                ResultSet row = mock(ResultSet.class);
+                when(row.getString("name")).thenReturn(table.getKey());
+                when(row.getString("engine")).thenReturn(table.getValue());
+                handler.processRow(row);
+            }
+            return null;
+        }).when(jdbc).query(contains("FROM system.tables"), any(RowCallbackHandler.class));
+    }
 
-        String dwd = initializer.loadBootstrapStatements().stream()
-                .filter(sql -> sql.contains("CREATE TABLE IF NOT EXISTS dwd_trade_norm"))
-                .findFirst()
-                .orElseThrow();
-
-        assertTrue(dwd.matches("(?s).*ingest_time\\s+DateTime.*event_id\\s+String.*trade_id\\s+String.*"));
-        assertTrue(dwd.contains("ORDER BY (std_symbol, event_time, exchange, event_id)"));
+    private void columns(String table, String... names) {
+        doAnswer(call -> {
+            RowCallbackHandler handler = call.getArgument(1);
+            for (String name : names) {
+                ResultSet row = mock(ResultSet.class);
+                when(row.getString("table")).thenReturn(table);
+                when(row.getString("name")).thenReturn(name);
+                handler.processRow(row);
+            }
+            return null;
+        }).when(jdbc).query(contains("FROM system.columns"), any(RowCallbackHandler.class));
     }
 }

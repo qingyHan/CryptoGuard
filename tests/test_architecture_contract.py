@@ -243,7 +243,7 @@ def test_alert_and_quality_outputs_are_replay_safe():
         assert engine in statement
 
 
-def test_clickhouse_schema_initializer_migrates_replay_sensitive_outputs():
+def test_clickhouse_schema_validator_checks_replay_sensitive_outputs():
     initializer = read("crypto-api-service/src/main/java/com/crypto/api/service/ClickHouseSchemaInitializer.java")
     for table in (
         "ads_dq_event_quarantine",

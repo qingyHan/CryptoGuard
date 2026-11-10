@@ -352,8 +352,8 @@ services:
         condition: service_completed_successfully
       mysql:
         condition: service_healthy
-      clickhouse:
-        condition: service_healthy
+      clickhouse-migrator:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     logging: *default-logging

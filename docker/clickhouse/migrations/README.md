@@ -2,6 +2,10 @@
 
 `docker/clickhouse/init/` 是新实例初始化目录；`docker/clickhouse/migrations/` 是需要人工审查、停写、校验和保留回滚备份的存量迁移目录。Compose 的 `clickhouse-migrator` 只执行初始化目录，不会自动重放这里的脚本。
 
+API 启动只校验 ClickHouse 元数据。Compose 的 API、认知侧车和 Flink JobManager 等待初始化任务完成。外部 ClickHouse 需要在应用及写入作业启动前执行对应版本的初始化和存量迁移，并确认 SQL 使用的数据库与应用 JDBC 目标一致。
+
+旧版 API 可能留下 `__legacy_*` 和 `__canonical_*` 表。发现这类表时，先对比现表和遗留表的时间范围、分区、业务键和版本，记录差异后再决定补写范围。保留已有表，禁止仅凭后缀删表。对于启动校验报告的旧引擎或缺列，用 `SHOW CREATE TABLE` 与当前初始化 DDL 比对。仅需补列时按部署迁移处理。需要改引擎、排序键或版本列时，暂停所有目标表写入者，按下述流程复核切表及回退方案。
+
 执行前：
 
 1. 确认目标数据库、表引擎和当前作业版本，暂停会写入目标表的 Flink 作业。
