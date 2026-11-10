@@ -19,6 +19,9 @@ public class KpiEventService {
 
     private static final int MAX_EVENT_TYPE_LENGTH = 64;
     private static final int MAX_EXTRA_JSON_LENGTH = 16_384;
+    private static final String CLIENT_SOURCE = "CLIENT_INTERACTION";
+    private static final String CLIENT_EXTRA_FALLBACK = "{\"source\":\"" + CLIENT_SOURCE + "\"}";
+    private enum EventOrigin { SERVER, CLIENT }
     private static final Set<String> CLIENT_CONTROLLED_RESULT_FIELDS = Set.of(
             "resultTotalReturnPct", "resultMaxDrawdownPct", "resultWinRatePct",
             "resultTotalTrades", "resultFinalCapital", "signal", "decisionTraceId",
@@ -56,31 +59,32 @@ public class KpiEventService {
     ) {
         try {
             String extraJson = serializeExtraJson(extra);
-            recordRawEvent(eventType, alertId, symbol, latencyMs, clientTs, extraJson);
+            persist(eventType, alertId, symbol, latencyMs, clientTs, EventOrigin.SERVER, extraJson);
         } catch (Exception e) {
             log.info("[KPI Event][fallback-log] type={} alertId={} symbol={} reason={}",
                     eventType, alertId, symbol, e.getClass().getSimpleName());
         }
     }
 
-    public void recordRawEvent(
+    private void persist(
             String eventType,
             String alertId,
             String symbol,
             Long latencyMs,
             Long clientTs,
+            EventOrigin origin,
             String extraJson
     ) {
         String normalizedEventType = eventType == null ? "" : eventType.trim();
         if (normalizedEventType.isBlank() || normalizedEventType.length() > MAX_EVENT_TYPE_LENGTH) {
             return;
         }
-        String normalizedExtraJson = normalizeExtraJson(extraJson);
         try {
             String sql = "INSERT INTO cog_kpi_event " +
-                    "(event_time, event_type, alert_id, symbol, latency_ms, client_ts, extra_json) " +
-                    "VALUES (now64(3), ?, ?, ?, ?, ?, ?)";
-            clickHouseJdbcTemplate.update(sql, normalizedEventType, alertId, symbol, latencyMs, clientTs, normalizedExtraJson);
+                    "(event_time, event_type, alert_id, symbol, latency_ms, client_ts, extra_json, event_origin) " +
+                    "VALUES (now64(3), ?, ?, ?, ?, ?, ?, ?)";
+            clickHouseJdbcTemplate.update(sql, normalizedEventType, alertId, symbol, latencyMs, clientTs, extraJson,
+                    origin.name());
         } catch (Exception e) {
             log.info("[KPI Event][fallback-log] type={} alertId={} symbol={} latencyMs={} clientTs={}",
                     normalizedEventType, alertId, symbol, latencyMs, clientTs);
@@ -103,7 +107,7 @@ public class KpiEventService {
             String extraJson
     ) {
         String sanitized = sanitizeClientExtra(extraJson);
-        recordRawEvent(eventType, alertId, symbol, latencyMs, clientTs, sanitized);
+        persist(eventType, alertId, symbol, latencyMs, clientTs, EventOrigin.CLIENT, sanitized);
     }
 
     private String sanitizeClientExtra(String extraJson) {
@@ -111,13 +115,19 @@ public class KpiEventService {
         try {
             JsonNode node = objectMapper.readTree(normalized);
             if (!(node instanceof ObjectNode object)) {
-                return "{}";
+                return CLIENT_EXTRA_FALLBACK;
             }
             CLIENT_CONTROLLED_RESULT_FIELDS.forEach(object::remove);
-            object.put("source", "CLIENT_INTERACTION");
-            return normalizeExtraJson(object.toString());
+            object.put("source", CLIENT_SOURCE);
+            String marked = object.toString();
+            if (marked.length() > MAX_EXTRA_JSON_LENGTH) {
+                invalidOrNonObjectExtraJsonCounter.increment();
+                return CLIENT_EXTRA_FALLBACK;
+            }
+            return marked;
         } catch (Exception e) {
-            return "{}";
+            serializationFailedExtraJsonCounter.increment();
+            return CLIENT_EXTRA_FALLBACK;
         }
     }
 

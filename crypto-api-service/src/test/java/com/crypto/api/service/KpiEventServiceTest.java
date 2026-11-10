@@ -53,16 +53,16 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(null),
                 eq(1_787_000_000_000L),
-                eq("{\"evidenceRefCount\":2,\"provenanceWarningCount\":1,\"hasProvenanceWarning\":true}")
+                eq("{\"evidenceRefCount\":2,\"provenanceWarningCount\":1,\"hasProvenanceWarning\":true}"), eq("SERVER")
         );
     }
 
     @Test
-    void recordRawEventShouldTrimEventTypeBeforeInsert() {
+    void recordClientEventShouldTrimEventTypeBeforeInsert() {
         JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         KpiEventService service = newService(clickHouseJdbcTemplate, new SimpleMeterRegistry());
 
-        service.recordRawEvent(
+        service.recordClientEvent(
                 "  agent_chat_response  ",
                 "agent:session-1:message-1",
                 "BTC-USDT",
@@ -78,7 +78,7 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(120L),
                 eq(1_787_000_000_000L),
-                eq("{\"grounded\":true}")
+                eq("{\"grounded\":true,\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
         );
     }
 
@@ -95,7 +95,22 @@ class KpiEventServiceTest {
         verify(clickHouseJdbcTemplate).update(
                 anyString(), eq("paper_trading_signal"), eq("alert-1"), eq("BTC-USDT"),
                 eq(100L), eq(1_787_000_000_010L),
-                eq("{\"view\":\"opened\",\"source\":\"CLIENT_INTERACTION\"}"));
+                eq("{\"view\":\"opened\",\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"));
+    }
+
+    @Test
+    void clientOriginSurvivesExtraJsonSizeFallback() {
+        JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        KpiEventService service = newService(clickHouseJdbcTemplate, meters);
+        String extra = "{\"view\":\"" + "x".repeat(16_360) + "\"}";
+
+        service.recordClientEvent("alert_view", "alert-1", "BTC-USDT", null, null, extra);
+
+        verify(clickHouseJdbcTemplate).update(
+                anyString(), eq("alert_view"), eq("alert-1"), eq("BTC-USDT"), eq(null), eq(null),
+                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"));
+        assertEquals(1.0, meters.counter("kpi.event.extra_json.normalized", "reason", "invalid_or_non_object").count());
     }
 
     @Test
@@ -119,16 +134,16 @@ class KpiEventServiceTest {
                 eq("ETH-USDT"),
                 eq(85L),
                 eq(1_787_000_000_001L),
-                eq("{}")
+                eq("{}"), eq("SERVER")
         );
     }
 
     @Test
-    void recordRawEventShouldPersistEmptyJsonObjectWhenExtraJsonIsMissing() {
+    void recordClientEventShouldPersistEmptyJsonObjectWhenExtraJsonIsMissing() {
         JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         KpiEventService service = newService(clickHouseJdbcTemplate, new SimpleMeterRegistry());
 
-        service.recordRawEvent(
+        service.recordClientEvent(
                 "alert_view_duration",
                 "alert-1",
                 "BTC-USDT",
@@ -144,16 +159,16 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(1500L),
                 eq(1_787_000_000_002L),
-                eq("{}")
+                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
         );
     }
 
     @Test
-    void recordRawEventShouldPersistEmptyJsonObjectWhenExtraJsonIsInvalid() {
+    void recordClientEventShouldPersistEmptyJsonObjectWhenExtraJsonIsInvalid() {
         JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         KpiEventService service = newService(clickHouseJdbcTemplate, new SimpleMeterRegistry());
 
-        service.recordRawEvent(
+        service.recordClientEvent(
                 "agent_chat_response",
                 "agent:session-2:message-1",
                 "BTC-USDT",
@@ -169,16 +184,16 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(95L),
                 eq(1_787_000_000_003L),
-                eq("{}")
+                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
         );
     }
 
     @Test
-    void recordRawEventShouldPersistEmptyJsonObjectWhenExtraJsonIsNotObject() {
+    void recordClientEventShouldPersistEmptyJsonObjectWhenExtraJsonIsNotObject() {
         JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         KpiEventService service = newService(clickHouseJdbcTemplate, new SimpleMeterRegistry());
 
-        service.recordRawEvent(
+        service.recordClientEvent(
                 "paper_trading_signal",
                 "paper:account-1:BTC-USDT:1m",
                 "BTC-USDT",
@@ -194,17 +209,17 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(null),
                 eq(1_787_000_000_004L),
-                eq("{}")
+                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
         );
     }
 
     @Test
-    void recordRawEventShouldCountInvalidExtraJsonWithoutRecordingPayload() {
+    void recordClientEventShouldCountInvalidExtraJsonWithoutRecordingPayload() {
         JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
         KpiEventService service = newService(clickHouseJdbcTemplate, meterRegistry);
 
-        service.recordRawEvent(
+        service.recordClientEvent(
                 "agent_chat_response",
                 "agent:session-3:message-1",
                 "BTC-USDT",
@@ -212,7 +227,7 @@ class KpiEventServiceTest {
                 1_787_000_000_005L,
                 "{grounded:true"
         );
-        service.recordRawEvent(
+        service.recordClientEvent(
                 "paper_trading_signal",
                 "paper:account-2:BTC-USDT:1m",
                 "BTC-USDT",
@@ -220,7 +235,7 @@ class KpiEventServiceTest {
                 1_787_000_000_006L,
                 "[{\"signal\":\"BUY\"}]"
         );
-        service.recordRawEvent(
+        service.recordClientEvent(
                 "alert_action",
                 "alert-valid",
                 "BTC-USDT",
@@ -260,7 +275,7 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(70L),
                 eq(1_787_000_000_008L),
-                eq("{}")
+                eq("{}"), eq("SERVER")
         );
         double downgradedCount = meterRegistry.counter(
                 "kpi.event.extra_json.normalized",
@@ -270,7 +285,7 @@ class KpiEventServiceTest {
     }
 
     @Test
-    void recordRawEventShouldNotLogWriteFailurePayloadInDebugMessage() {
+    void recordClientEventShouldNotLogWriteFailurePayloadInDebugMessage() {
         JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         KpiEventService service = newService(clickHouseJdbcTemplate, new SimpleMeterRegistry());
         doThrow(new RuntimeException("clickhouse failed for payload must-not-log"))
@@ -281,7 +296,7 @@ class KpiEventServiceTest {
                         eq("BTC-USDT"),
                         eq(100L),
                         eq(1_787_000_000_009L),
-                        eq("{\"secretPayload\":\"must-not-log\"}")
+                        eq("{\"secretPayload\":\"must-not-log\",\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
                 );
 
         Logger logger = (Logger) LoggerFactory.getLogger(KpiEventService.class);
@@ -292,7 +307,7 @@ class KpiEventServiceTest {
         logger.setLevel(Level.DEBUG);
 
         try {
-            service.recordRawEvent(
+            service.recordClientEvent(
                     "agent_chat_response",
                     "agent:session-4:message-1",
                     "BTC-USDT",

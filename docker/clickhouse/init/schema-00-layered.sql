@@ -533,12 +533,16 @@ CREATE TABLE IF NOT EXISTS cog_kpi_event (
     latency_ms Nullable(UInt64) CODEC(T64, ZSTD(3)),         -- alert_view_duration / alert_action 类含
     client_ts Nullable(Int64) CODEC(DoubleDelta, ZSTD(3)),  -- 客户端时钟（毫秒）
     extra_json String DEFAULT '' CODEC(ZSTD(3)),
+    event_origin LowCardinality(String) DEFAULT 'UNKNOWN',
     INDEX idx_kpi_type event_type TYPE set(10) GRANULARITY 4,
     INDEX idx_kpi_alert alert_id TYPE bloom_filter(0.01) GRANULARITY 4
 ) ENGINE = MergeTree
 PARTITION BY toYYYYMM(event_time)
 ORDER BY (event_time, event_type, alert_id)
 TTL toDateTime(event_time) + INTERVAL 180 DAY;
+
+ALTER TABLE cog_kpi_event
+    ADD COLUMN IF NOT EXISTS event_origin LowCardinality(String) DEFAULT 'UNKNOWN';
 
 -- 决策建议级 trace read model
 -- 从既有 KPI 事件中标准化建议、反馈和证据交互锚点，供后续 outcome/反馈对账复用。
@@ -655,15 +659,12 @@ SELECT
     JSONExtractString(extra_json, 'outcomeLabel') AS outcome_label,
     if(JSONHas(extra_json, 'outcomeEvaluatedAt'), JSONExtractInt(extra_json, 'outcomeEvaluatedAt'), NULL) AS outcome_evaluated_at_ms
 FROM cog_kpi_event
-WHERE event_type IN (
-    'agent_chat_response',
-    'agent_chat_feedback',
-    'paper_trading_signal',
-    'alert_brief_generated',
-    'alert_action',
-    'alert_view_duration',
-    'evidence_drilldown'
-)
+WHERE (event_origin = 'SERVER' AND event_type IN (
+    'agent_chat_response', 'paper_trading_signal', 'alert_brief_generated'
+))
+OR (event_origin = 'CLIENT' AND event_type IN (
+    'agent_chat_feedback', 'alert_action', 'alert_view_duration', 'evidence_drilldown'
+))
 UNION ALL
 SELECT
     model_signal.ts AS event_time,
