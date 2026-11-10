@@ -13,8 +13,8 @@ services:
     container_name: crypto-kafka
     restart: unless-stopped
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:19092:9092"
-      - "${HOST_BIND_IP:-127.0.0.1}:29092:29092"
+      - "127.0.0.1:19092:9092"
+      - "127.0.0.1:29092:29092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: "broker,controller"
@@ -86,7 +86,7 @@ services:
       TZ: Asia/Shanghai
       LANG: C.UTF-8
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:23307:3306"
+      - "127.0.0.1:23307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
       # Database/schema DDL and application principals are provisioned by the
@@ -155,7 +155,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       TZ: Asia/Shanghai
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-15432}:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       # 首次启动时自动执行 /docker-entrypoint-initdb.d/*.sql：启用 pgvector 扩展 + 建 cog_case_library
@@ -205,8 +205,8 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       TZ: UTC
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_HTTP_HOST_PORT:-18123}:8123"
-      - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
+      - "127.0.0.1:${CLICKHOUSE_HTTP_HOST_PORT:-18123}:8123"
+      - "127.0.0.1:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./docker/clickhouse/init:/docker-entrypoint-initdb.d
@@ -260,7 +260,7 @@ services:
     container_name: crypto-redis
     restart: unless-stopped
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-17379}:6379"
+      - "127.0.0.1:${REDIS_HOST_PORT:-17379}:6379"
     command:
       - /bin/sh
       - -c
@@ -324,7 +324,7 @@ services:
     # machine 重启后自动恢复 Flink 流处理层，避免数据管道停摆
     restart: unless-stopped
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:18081:8081"
+      - "127.0.0.1:18081:8081"
     command: jobmanager
     environment:
       TZ: UTC
@@ -590,7 +590,7 @@ services:
     container_name: crypto-api
     restart: unless-stopped
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:18080:8080"
+      - "127.0.0.1:18080:8080"
     environment:
       TZ: UTC
       # 显式指定 profile：本地栈用 dev（明文 Cookie、放开 actuator 供 Prometheus 抓取），但 com.crypto 默认 INFO；
@@ -745,7 +745,7 @@ services:
       dockerfile: Dockerfile
     container_name: crypto-cognition-py
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:18090:8090"
+      - "127.0.0.1:18090:8090"
     environment:
       ENV: ${COGNITION_PY_ENV:-dev}
       LOG_LEVEL: ${COGNITION_PY_LOG_LEVEL:-info}
@@ -824,6 +824,7 @@ services:
       dockerfile: Dockerfile
     container_name: crypto-frontend
     ports:
+      # 对外访问统一经过 Nginx，运维和后端直连端口保留在回环地址。
       - "${HOST_BIND_IP:-127.0.0.1}:38000:8080"
     volumes:
       # 仅挂载 Nginx 配置文件
@@ -857,7 +858,7 @@ services:
       - ./docker/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:9090:9090"
+      - "127.0.0.1:9090:9090"
     networks:
       - crypto-network
     restart: unless-stopped
@@ -877,7 +878,7 @@ services:
       - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${GRAFANA_HOST_PORT:-3001}:3000"
+      - "127.0.0.1:${GRAFANA_HOST_PORT:-3001}:3000"
     networks:
       - crypto-network
     restart: unless-stopped

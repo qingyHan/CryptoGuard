@@ -1327,6 +1327,14 @@ def test_compose_runs_java_services_with_an_explicit_profile_at_info_level():
         assert environment.get("LOGGING_LEVEL_COM_CRYPTO", "").endswith("INFO}"), service
 
 
+def test_only_nginx_can_publish_to_a_configurable_host_address():
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    assert services["crypto-frontend"]["ports"] == ["${HOST_BIND_IP:-127.0.0.1}:38000:8080"]
+    for name, service in services.items():
+        if name != "crypto-frontend":
+            assert all(port.startswith("127.0.0.1:") for port in service.get("ports", [])), name
+
+
 def test_sidecar_audit_write_failures_are_counted_and_alerted():
     logger = (ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/llm/call_logger.py").read_text(encoding="utf-8")
     assert "logger.debug(" not in logger

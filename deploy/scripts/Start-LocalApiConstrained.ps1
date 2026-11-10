@@ -138,6 +138,7 @@ $arguments = @(
     "-Xms256m",
     "-Xmx640m",
     "-XX:+UseG1GC",
+    "-Dserver.address=127.0.0.1",
     "-Dserver.port=$Port",
     "-jar",
     $jar.FullName

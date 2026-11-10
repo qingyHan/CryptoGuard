@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,12 +25,11 @@ def test_compose_requires_postgres_password_authentication():
 
 
 def test_local_postgres_host_port_is_configurable_and_avoids_default_service_port_collision():
-    compose = read("docker-compose.yml")
+    postgres = yaml.safe_load(read("docker-compose.yml"))["services"]["postgres"]
     script = read("scripts/local-minimal-up.sh")
 
-    assert '${POSTGRES_HOST_PORT:-15432}:5432' in compose
+    assert postgres["ports"] == ["127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"]
     assert 'set_env_default POSTGRES_HOST_PORT "15432"' in script
-    assert '${HOST_BIND_IP:-127.0.0.1}:5432:5432' not in compose
 
 
 def test_local_minimal_skip_build_requires_all_runtime_jars():
