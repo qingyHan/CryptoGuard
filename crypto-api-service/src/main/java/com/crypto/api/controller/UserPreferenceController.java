@@ -40,7 +40,7 @@ public class UserPreferenceController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return ApiResponse.success(userSymbolPreferenceService.getUserSymbolPreferenceView(tenantId, userId));
     }
 
@@ -50,7 +50,7 @@ public class UserPreferenceController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         List<String> selected = userSymbolPreferenceService.replaceUserSymbols(
                 tenantId,
                 userId,
@@ -67,7 +67,7 @@ public class UserPreferenceController {
         if (req == null || req.getSymbol() == null || req.getSymbol().isBlank()) {
             throw BusinessException.badRequest("symbol 不能为空");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return ApiResponse.success(userSymbolPreferenceService.addCustomSymbol(
                 tenantId,
                 userId,

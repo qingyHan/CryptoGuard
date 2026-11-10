@@ -35,7 +35,7 @@ public class RiskConfigController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        return ApiResponse.success(riskConfigService.listConfigs(CurrentUserContext.tenantIdOrDefault(), userId));
+        return ApiResponse.success(riskConfigService.listConfigs(CurrentUserContext.requireTenantId(), userId));
     }
 
     @PostMapping
@@ -45,7 +45,7 @@ public class RiskConfigController {
             throw BusinessException.unauthenticated("Unauthorized");
         }
         return ApiResponse.success(riskConfigService.saveConfig(
-                CurrentUserContext.tenantIdOrDefault(),
+                CurrentUserContext.requireTenantId(),
                 userId,
                 request,
                 canManageTenantScope()));
@@ -57,7 +57,7 @@ public class RiskConfigController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        if (riskConfigService.deleteConfig(CurrentUserContext.tenantIdOrDefault(), userId, id, canManageTenantScope())) {
+        if (riskConfigService.deleteConfig(CurrentUserContext.requireTenantId(), userId, id, canManageTenantScope())) {
             return ApiResponse.success("Risk config deleted", null);
         }
         throw BusinessException.notFound("风控配置");

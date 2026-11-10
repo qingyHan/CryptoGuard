@@ -65,7 +65,7 @@ public class BacktestRunPersistenceService {
      */
     @org.springframework.transaction.annotation.Transactional
     public void persistRun(String runId, BacktestParams params, BacktestResult result, BacktestDataMeta dataMeta) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.userIdOrNull();
         LocalDateTime start = toDateTime(params.getStartTime());
         LocalDateTime end = toDateTime(params.getEndTime());
@@ -133,7 +133,7 @@ public class BacktestRunPersistenceService {
      */
     /** 数据库故障时上抛（N-18：此前返回 false，故障显示成「找不到运行」）。 */
     public boolean canAccessRun(String runId) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.userIdOrNull();
         var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
         wrapper.eq(BacktestRun::getRunId, runId).eq(BacktestRun::getTenantId, tenantId);
@@ -164,7 +164,7 @@ public class BacktestRunPersistenceService {
      */
     public java.util.List<Map<String, Object>> listRecentRuns(int limit) {
         // 查询失败直接上抛，由全局异常处理返回错误；不能把故障伪装成空列表（FR-14）。
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.userIdOrNull();
         int safeLimit = Math.max(1, Math.min(limit, 50));
         var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();

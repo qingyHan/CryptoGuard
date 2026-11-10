@@ -288,6 +288,12 @@ class PaperTradingPersistenceServiceTest {
         verify(positionMapper).updateById(captor.capture());
         assertThat(captor.getValue().getTenantId()).isEqualTo(999L);
         assertThat(captor.getValue().getUserId()).isEqualTo(555L);
+
+        when(positionMapper.selectOne(any())).thenReturn(null);
+        assertThatThrownBy(() -> service.saveSnapshotSystem(snapshot))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getHttpStatus().value()).isEqualTo(404));
+        verify(positionMapper, never()).insert(any(PaperTradingPosition.class));
     }
 
     @Test

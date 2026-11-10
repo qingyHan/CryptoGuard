@@ -34,7 +34,7 @@ public class UserSymbolController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return ApiResponse.success(userSymbolPreferenceService.getUserSymbolPreferenceView(tenantId, userId));
     }
 
@@ -44,7 +44,7 @@ public class UserSymbolController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         List<String> selected = userSymbolPreferenceService.replaceUserSymbols(
                 tenantId,
                 userId,

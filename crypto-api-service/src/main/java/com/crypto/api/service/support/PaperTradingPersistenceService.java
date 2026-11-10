@@ -65,19 +65,20 @@ public class PaperTradingPersistenceService {
             PaperTradingPosition existing = systemLookup
                     ? selectSystemPosition(snapshot.getAccountId())
                     : selectAccessiblePosition(snapshot.getAccountId());
+            if (systemLookup && existing == null) {
+                throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+            }
+            Long tenantId = existing == null ? CurrentUserContext.requireTenantId() : existing.getTenantId();
+            Long ownerId = existing == null ? CurrentUserContext.userIdOrNull() : existing.getUserId();
             int persistedTradeCount = existing == null || existing.getTradeCount() == null
                     ? 0
                     : Math.max(0, existing.getTradeCount());
-            PaperTradingPosition entity = toPositionEntity(snapshot);
+            PaperTradingPosition entity = toPositionEntity(snapshot, tenantId, ownerId);
             if (existing == null) {
                 positionMapper.insert(entity);
             } else {
                 entity.setId(existing.getId());
                 entity.setCreatedAt(existing.getCreatedAt());
-                // update 保留既有归属：调度线程（无认证上下文）与 ADMIN 代操作
-                // 都不得用当前上下文覆写账户的 tenant/user。
-                entity.setTenantId(existing.getTenantId());
-                entity.setUserId(existing.getUserId());
                 // 状态只由 changeStatus 改变；引擎快照恒报 RUNNING，不能借保存把停止的账户改回运行。
                 entity.setStatus(existing.getStatus());
                 // 来源只在由受权回测创建时写入；后续实时快照不得丢失审计链。
@@ -106,8 +107,8 @@ public class PaperTradingPersistenceService {
         }
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getSourceBacktestRunId, sourceRunId)
-                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault())
-                .eq(PaperTradingPosition::getSourceOwnerKey, sourceOwnerKey());
+                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.requireTenantId())
+                .eq(PaperTradingPosition::getSourceOwnerKey, sourceOwnerKey(CurrentUserContext.userIdOrNull()));
         wrapper.last("LIMIT 1");
         PaperTradingPosition position = positionMapper.selectOne(wrapper);
         return position == null ? null : toSnapshot(position);
@@ -142,7 +143,7 @@ public class PaperTradingPersistenceService {
         }
         Long userId = CurrentUserContext.userIdOrNull();
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault())
+        wrapper.eq(PaperTradingPosition::getTenantId, CurrentUserContext.requireTenantId())
                 .and(qw -> qw.isNull(PaperTradingPosition::getUserId).or().eq(PaperTradingPosition::getUserId, userId))
                 .ne(PaperTradingPosition::getStatus, STATUS_DELETED)
                 .orderByDesc(PaperTradingPosition::getUpdatedAt)
@@ -318,7 +319,7 @@ public class PaperTradingPersistenceService {
     private PaperTradingPosition selectAccessiblePositionForUpdate(String accountId) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId)
-                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault())
+                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.requireTenantId())
                 .ne(PaperTradingPosition::getStatus, STATUS_DELETED);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
@@ -376,7 +377,7 @@ public class PaperTradingPersistenceService {
     private PaperTradingPosition selectAccessiblePosition(String accountId) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId)
-                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault())
+                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.requireTenantId())
                 .ne(PaperTradingPosition::getStatus, STATUS_DELETED);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
@@ -386,18 +387,18 @@ public class PaperTradingPersistenceService {
         return positionMapper.selectOne(wrapper);
     }
 
-    private String sourceOwnerKey() {
-        Long userId = CurrentUserContext.userIdOrNull();
+    private static String sourceOwnerKey(Long userId) {
         return userId == null ? "SYSTEM" : "USER:" + userId;
     }
 
-    private PaperTradingPosition toPositionEntity(PaperTradingSnapshot snapshot) throws Exception {
+    private PaperTradingPosition toPositionEntity(PaperTradingSnapshot snapshot, Long tenantId, Long ownerId)
+            throws Exception {
         BacktestResult result = snapshot.getResult();
         LocalDateTime now = DateTimeUtil.nowUtc();
         return PaperTradingPosition.builder()
                 .accountId(snapshot.getAccountId())
-                .tenantId(CurrentUserContext.tenantIdOrDefault())
-                .userId(CurrentUserContext.userIdOrNull())
+                .tenantId(tenantId)
+                .userId(ownerId)
                 .symbol(snapshot.getSymbol())
                 .strategyType(snapshot.getStrategyType())
                 .status(snapshot.getStatus())
@@ -415,7 +416,7 @@ public class PaperTradingPersistenceService {
                 .sourceCodeVersion(snapshot.getSourceCodeVersion())
                 .sourceOwnerKey(snapshot.getSourceBacktestRunId() == null
                         ? null
-                        : sourceOwnerKey())
+                        : sourceOwnerKey(ownerId))
                 .paramsJson(objectMapper.writeValueAsString(snapshot.getParams()))
                 .engineStateJson(objectMapper.writeValueAsString(snapshot.getEngineState()))
                 .resultJson(objectMapper.writeValueAsString(result))

@@ -37,7 +37,7 @@ public class AlertNotificationController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return ApiResponse.success(notificationRoutingService.getNotificationOverview(tenantId, userId, limit));
     }
 
@@ -47,7 +47,7 @@ public class AlertNotificationController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         boolean updated = notificationRoutingService.markDeliveryRead(tenantId, userId, id);
         if (updated) {
             return ApiResponse.success("Notification marked as read", null);
@@ -61,7 +61,7 @@ public class AlertNotificationController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return ApiResponse.success(notificationRoutingService.retryFailedDeliveries(tenantId, userId, limit));
     }
 
@@ -71,7 +71,7 @@ public class AlertNotificationController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return ApiResponse.success(notificationRoutingService.listNotificationRules(tenantId, userId));
     }
 
@@ -81,7 +81,7 @@ public class AlertNotificationController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return ApiResponse.success(notificationRoutingService.saveNotificationRule(tenantId, userId, request));
     }
 
@@ -91,7 +91,7 @@ public class AlertNotificationController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         if (notificationRoutingService.deleteNotificationRule(tenantId, userId, id)) {
             return ApiResponse.success("Notification rule deleted", null);
         }

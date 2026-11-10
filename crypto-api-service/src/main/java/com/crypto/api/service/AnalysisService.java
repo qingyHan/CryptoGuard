@@ -472,7 +472,7 @@ public class AnalysisService {
             Double riskPct) {
         if (riskConfigService != null) {
             return riskConfigService.resolve(
-                    CurrentUserContext.tenantIdOrDefault(),
+                    CurrentUserContext.requireTenantId(),
                     CurrentUserContext.userIdOrNull(),
                     symbol,
                     accountEquity,

@@ -402,6 +402,7 @@ class AlertServiceImplTest {
 
     @Test
     void getArbitrageWorkbenchItemsShouldMapMainlineAlertMetadata() {
+        authenticateAlertUser("ROLE_USER");
         AlertRecordPO alertPO = AlertRecordPO.fromDTO(AlertRecord.builder()
                 .alertId("alert-arb-1")
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY)
@@ -430,6 +431,7 @@ class AlertServiceImplTest {
 
     @Test
     void getAlertStatisticsShouldDefaultToUtcWindow() {
+        authenticateAlertUser("ROLE_USER");
         TimeZone original = TimeZone.getDefault();
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         try {
@@ -470,6 +472,7 @@ class AlertServiceImplTest {
      */
     @Test
     void arbitrageWorkbenchItemExposesCostBreakdown() {
+        authenticateAlertUser("ROLE_USER");
         AlertRecord arb = AlertRecord.builder()
                 .alertId("arb-1")
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY)
@@ -512,6 +515,7 @@ class AlertServiceImplTest {
 
     @Test
     void arbitrageZeroMustNotBeReplacedByLegacyValueOrLoseZeroFees() {
+        authenticateAlertUser("ROLE_USER");
         AlertRecord arb = AlertRecord.builder()
                 .alertId("arb-zero").alertType(AlertType.ARBITRAGE_OPPORTUNITY)
                 .symbol("BTC-USDT").changePercent(BigDecimal.ONE)

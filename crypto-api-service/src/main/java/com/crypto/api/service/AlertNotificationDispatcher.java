@@ -69,7 +69,7 @@ public class AlertNotificationDispatcher {
         dispatch(null, null, 50, STATUS_PENDING);
     }
 
-    public Map<String, Object> retryFailedDeliveries(Long tenantId, Long userId, int limit) {
+    Map<String, Object> retryFailedDeliveries(Long tenantId, Long userId, int limit) {
         return dispatch(tenantId, userId, Math.max(1, Math.min(limit, 100)), STATUS_FAILED);
     }
 

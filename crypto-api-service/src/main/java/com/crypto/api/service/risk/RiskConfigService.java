@@ -42,7 +42,8 @@ public class RiskConfigService {
             String symbol,
             BigDecimal requestedAccountEquity,
             Double requestedRiskPct) {
-        RiskExecutionConfig config = selectConfig(tenantId == null ? 1L : tenantId, userId, normalizeSymbol(symbol));
+        requireTenant(tenantId);
+        RiskExecutionConfig config = selectConfig(tenantId, userId, normalizeSymbol(symbol));
         AccountPositionProvider.AccountSnapshot accountSnapshot = resolveAccountSnapshot(config, tenantId, userId, symbol);
         BigDecimal effectiveEquity = firstPositive(
                 requestedAccountEquity,
@@ -65,11 +66,12 @@ public class RiskConfigService {
     }
 
     public List<RiskExecutionConfig> listConfigs(Long tenantId, Long userId) {
+        requireTenant(tenantId);
         if (configMapper == null) {
             return List.of();
         }
         QueryWrapper<RiskExecutionConfig> wrapper = new QueryWrapper<>();
-        wrapper.eq("tenant_id", tenantId == null ? 1L : tenantId);
+        wrapper.eq("tenant_id", tenantId);
         if (userId != null) {
             wrapper.and(qw -> qw.isNull("user_id").or().eq("user_id", userId));
         } else {
@@ -88,6 +90,8 @@ public class RiskConfigService {
             Long userId,
             Map<String, Object> request,
             boolean canManageTenantScope) {
+        requireTenant(tenantId);
+        requireUser(userId);
         if (configMapper == null) {
             throw new IllegalStateException("risk config mapper is unavailable");
         }
@@ -99,7 +103,7 @@ public class RiskConfigService {
         LocalDateTime now = DateTimeUtil.nowUtc();
         RiskExecutionConfig config = RiskExecutionConfig.builder()
                 .id(parseLong(safeRequest.get("id")))
-                .tenantId(tenantId == null ? 1L : tenantId)
+                .tenantId(tenantId)
                 .userId(tenantScope ? null : userId)
                 .symbol(normalizeSymbol(stringValue(safeRequest.get("symbol"), "*")))
                 .riskPct(sanitizeRiskPct(parseBigDecimal(safeRequest.get("riskPct"), DEFAULT_RISK_PCT)))
@@ -136,19 +140,30 @@ public class RiskConfigService {
     }
 
     public boolean deleteConfig(Long tenantId, Long userId, Long id, boolean canManageTenantScope) {
+        requireTenant(tenantId);
+        requireUser(userId);
         if (configMapper == null || id == null || id <= 0) {
-            return false;
-        }
-        if (!canManageTenantScope && userId == null) {
             return false;
         }
         QueryWrapper<RiskExecutionConfig> wrapper = new QueryWrapper<>();
         wrapper.eq("id", id)
-                .eq("tenant_id", tenantId == null ? 1L : tenantId);
+                .eq("tenant_id", tenantId);
         if (!canManageTenantScope) {
             wrapper.eq("user_id", userId);
         }
         return configMapper.delete(wrapper) > 0;
+    }
+
+    private static void requireTenant(Long tenantId) {
+        if (tenantId == null || tenantId <= 0) {
+            throw new AccessDeniedException("Risk config access requires a tenant");
+        }
+    }
+
+    private static void requireUser(Long userId) {
+        if (userId == null || userId <= 0) {
+            throw new AccessDeniedException("Risk config changes require a user");
+        }
     }
 
     private RiskExecutionConfig selectConfig(Long tenantId, Long userId, String symbol) {

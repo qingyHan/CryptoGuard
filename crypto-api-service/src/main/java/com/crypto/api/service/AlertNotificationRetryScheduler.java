@@ -39,8 +39,7 @@ public class AlertNotificationRetryScheduler {
     }
 
     private void retryFailedDeliveriesInternal() {
-        Map<String, Object> result = routingService.retryFailedDeliveries(
-                null, null, properties.getRetryBatchLimit());
+        Map<String, Object> result = routingService.retryFailedDeliveriesSystem(properties.getRetryBatchLimit());
         if (((Number) result.getOrDefault("scanned", 0)).intValue() > 0) {
             log.info("告警通知重试完成: {}", result);
         }

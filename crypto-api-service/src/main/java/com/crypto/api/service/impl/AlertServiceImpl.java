@@ -112,10 +112,8 @@ public class AlertServiceImpl implements AlertService {
             queryWrapper.like(AlertRecordPO::getSymbol, queryDTO.getSymbol());
         }
 
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null) {
-            queryWrapper.eq(AlertRecordPO::getTenantId, tenantId);
-        }
+        Long tenantId = CurrentUserContext.requireTenantId();
+        queryWrapper.eq(AlertRecordPO::getTenantId, tenantId);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             queryWrapper.and(qw -> qw.isNull(AlertRecordPO::getUserId).or().eq(AlertRecordPO::getUserId, userId));
@@ -335,7 +333,7 @@ public class AlertServiceImpl implements AlertService {
     public Map<String, Object> getAlertStatistics(LocalDateTime startTime, LocalDateTime endTime) {
         LocalDateTime safeStart = startTime != null ? startTime : DateTimeUtil.nowUtc().minusHours(24);
         LocalDateTime safeEnd = endTime != null ? endTime : DateTimeUtil.nowUtc();
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.isAdmin() ? null : CurrentUserContext.userIdOrNull();
         Map<String, Object> result = alertRecordMapper.getAlertStatistics(safeStart, safeEnd, tenantId, userId);
         return result != null ? result : Map.of(
@@ -352,7 +350,7 @@ public class AlertServiceImpl implements AlertService {
     public List<Map<String, Object>> countByType(LocalDateTime startTime, LocalDateTime endTime) {
         LocalDateTime safeStart = startTime != null ? startTime : DateTimeUtil.nowUtc().minusHours(24);
         LocalDateTime safeEnd = endTime != null ? endTime : DateTimeUtil.nowUtc();
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.isAdmin() ? null : CurrentUserContext.userIdOrNull();
         List<Map<String, Object>> result = alertRecordMapper.countByType(safeStart, safeEnd, tenantId, userId);
         return result != null ? result : List.of();
@@ -362,7 +360,7 @@ public class AlertServiceImpl implements AlertService {
     public List<Map<String, Object>> countBySeverity(LocalDateTime startTime, LocalDateTime endTime) {
         LocalDateTime safeStart = startTime != null ? startTime : DateTimeUtil.nowUtc().minusHours(24);
         LocalDateTime safeEnd = endTime != null ? endTime : DateTimeUtil.nowUtc();
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.isAdmin() ? null : CurrentUserContext.userIdOrNull();
         List<Map<String, Object>> result = alertRecordMapper.countBySeverity(safeStart, safeEnd, tenantId, userId);
         return result != null ? result : List.of();
@@ -861,17 +859,15 @@ public class AlertServiceImpl implements AlertService {
             throw com.crypto.api.exception.BusinessException.forbidden("清理过期预警");
         }
         int keepDays = days <= 0 ? 30 : days;
-        int count = alertRecordMapper.deleteExpiredAlerts(keepDays, CurrentUserContext.tenantIdOrDefault());
+        int count = alertRecordMapper.deleteExpiredAlerts(keepDays, CurrentUserContext.requireTenantId());
 
         log.info("清理过期预警：删除{}条（保留{}天）", count, keepDays);
         return count;
     }
 
     private void applyTenantFilter(QueryWrapper<AlertRecordPO> wrapper) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null) {
-            wrapper.eq("tenant_id", tenantId);
-        }
+        Long tenantId = CurrentUserContext.requireTenantId();
+        wrapper.eq("tenant_id", tenantId);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull("user_id").or().eq("user_id", userId));
@@ -879,10 +875,8 @@ public class AlertServiceImpl implements AlertService {
     }
 
     private void applyTenantFilter(LambdaQueryWrapper<AlertRecordPO> wrapper) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null) {
-            wrapper.eq(AlertRecordPO::getTenantId, tenantId);
-        }
+        Long tenantId = CurrentUserContext.requireTenantId();
+        wrapper.eq(AlertRecordPO::getTenantId, tenantId);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull(AlertRecordPO::getUserId).or().eq(AlertRecordPO::getUserId, userId));
@@ -890,10 +884,8 @@ public class AlertServiceImpl implements AlertService {
     }
 
     private void applyTenantFilter(LambdaUpdateWrapper<AlertRecordPO> wrapper) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null) {
-            wrapper.eq(AlertRecordPO::getTenantId, tenantId);
-        }
+        Long tenantId = CurrentUserContext.requireTenantId();
+        wrapper.eq(AlertRecordPO::getTenantId, tenantId);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull(AlertRecordPO::getUserId).or().eq(AlertRecordPO::getUserId, userId));

@@ -149,7 +149,7 @@ public class BacktestJobService {
     /** 提交回测任务；参数先按同步接口的规则校验，有误立即 400。 */
     public BacktestJob submit(BacktestParams params) {
         executor.validate(params);
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.userIdOrNull();
         // 计数与插入之间有并发窗口：同一用户同时提交可能短暂超出 1 个，可接受（上限用于防滥用，不是配额结算）
         if (store.countActive(tenantId, userId) >= properties.getMaxActivePerUser()) {
@@ -289,8 +289,9 @@ public class BacktestJobService {
     }
 
     private BacktestJob accessible(String jobId) {
+        Long tenantId = CurrentUserContext.requireTenantId();
         BacktestJob job = store.find(jobId).orElse(null);
-        if (job == null || !Objects.equals(job.tenantId(), CurrentUserContext.tenantIdOrDefault())
+        if (job == null || !Objects.equals(job.tenantId(), tenantId)
                 || (!CurrentUserContext.isAdmin() && !Objects.equals(job.userId(), CurrentUserContext.userIdOrNull()))) {
             throw new BusinessException(BizCode.BACKTEST_JOB_NOT_FOUND, "backtest job not found");
         }

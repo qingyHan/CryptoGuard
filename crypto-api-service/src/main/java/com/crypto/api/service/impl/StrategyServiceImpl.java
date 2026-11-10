@@ -128,7 +128,7 @@ public class StrategyServiceImpl implements StrategyService {
         Boolean enabled = strategyDTO.getEnabled() != null ? strategyDTO.getEnabled() : false;
         
         // 转换为实体
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.userIdOrNull();
         StrategyConfig strategy = StrategyConfig.builder()
                 .strategyName(strategyDTO.getStrategyName())
@@ -276,7 +276,7 @@ public class StrategyServiceImpl implements StrategyService {
 
     @Override
     public List<Map<String, Object>> countByType() {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return strategyConfigMapper.countByType(
                 tenantId,
                 CurrentUserContext.userIdOrNull(),
@@ -323,10 +323,8 @@ public class StrategyServiceImpl implements StrategyService {
     }
 
     private void applyTenantFilter(QueryWrapper<StrategyConfig> wrapper) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null) {
-            wrapper.eq("tenant_id", tenantId);
-        }
+        Long tenantId = CurrentUserContext.requireTenantId();
+        wrapper.eq("tenant_id", tenantId);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull("user_id").or().eq("user_id", userId));
@@ -334,10 +332,8 @@ public class StrategyServiceImpl implements StrategyService {
     }
 
     private void applyTenantFilter(LambdaQueryWrapper<StrategyConfig> wrapper) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null) {
-            wrapper.eq(StrategyConfig::getTenantId, tenantId);
-        }
+        Long tenantId = CurrentUserContext.requireTenantId();
+        wrapper.eq(StrategyConfig::getTenantId, tenantId);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull(StrategyConfig::getUserId).or().eq(StrategyConfig::getUserId, userId));

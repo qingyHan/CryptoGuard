@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -86,6 +87,10 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
     void getUserPreferenceShouldRequireAuthentication() throws Exception {
         mockMvc.perform(get("/api/user/preferences/symbols"))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/user/preferences/symbols")
+                        .with(authenticatedContext(2001L, null, "ROLE_USER")))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(userSymbolPreferenceService);
     }
 
     @Test

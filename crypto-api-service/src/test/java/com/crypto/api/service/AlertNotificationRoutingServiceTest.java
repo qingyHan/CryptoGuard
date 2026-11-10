@@ -68,6 +68,15 @@ class AlertNotificationRoutingServiceTest {
     private AlertNotificationChannelClient externalChannelClient;
 
     @Test
+    void enqueueRejectsAlertWithoutTenantBeforePersistingOrResolvingRecipients() {
+        AlertRecord alert = alert("alert-no-tenant", "BTC-USDT");
+        alert.setTenantId(null);
+
+        assertThrows(IllegalArgumentException.class, () -> service().enqueueAlert(alert));
+        verifyNoInteractions(deliveryMapper, ruleMapper, symbolPreferenceMapper, userMapper);
+    }
+
+    @Test
     void routeAlertShouldPushToSubscribedUserAndPersistDelivery() {
         AlertNotificationRoutingService service = service();
         when(symbolPreferenceMapper.selectList(anyQueryWrapper())).thenReturn(List.of(
@@ -269,6 +278,10 @@ class AlertNotificationRoutingServiceTest {
         AlertNotificationRoutingService service = service();
         AlertNotificationDispatcher dispatcher = org.mockito.Mockito.mock(AlertNotificationDispatcher.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "dispatcher", dispatcher);
+
+        assertThrows(AccessDeniedException.class, () -> service.retryFailedDeliveries(null, null, 10));
+        verifyNoInteractions(dispatcher);
+
         when(dispatcher.retryFailedDeliveries(1L, 42L, 10)).thenReturn(Map.of("scanned", 1));
         assertEquals(1, service.retryFailedDeliveries(1L, 42L, 10).get("scanned"));
         verifyNoInteractions(externalChannelClient);
