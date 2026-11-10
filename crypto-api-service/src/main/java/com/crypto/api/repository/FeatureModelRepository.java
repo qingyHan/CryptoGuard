@@ -65,30 +65,18 @@ public class FeatureModelRepository {
             return List.of();
         }
         String placeholders = String.join(",", Collections.nCopies(safeSymbols.size(), "?"));
-        StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, " +
-                "argMax(rsi, ts) AS rsi, " +
-                "argMax(macd, ts) AS macd, " +
-                "argMax(vol, ts) AS vol, " +
-                "argMax(macd_ratio, ts) AS macd_ratio, " +
-                "argMax(realized_volatility_20, ts) AS realized_volatility_20, " +
-                "argMax(trend, ts) AS trend, " +
-                "argMax(feature_version, ts) AS feature_version, " +
-                "argMax(feature_spec_digest, ts) AS feature_spec_digest, " +
-                "argMax(source_window_start, ts) AS source_window_start, " +
-                "argMax(source_window_end, ts) AS source_window_end, " +
-                "argMax(lookback_bars, ts) AS lookback_bars, " +
-                "argMax(feature_set_hash, ts) AS feature_set_hash, " +
-                "argMax(closed_at, ts) AS closed_at, " +
-                "argMax(available_at, ts) AS available_at, " +
-                "max(ts) AS latest_ts " +
-                "FROM ads_feature_snapshot_1m " +
+        StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, rsi, macd, vol, macd_ratio, " +
+                "realized_volatility_20, trend, feature_version, feature_spec_digest, source_window_start, " +
+                "source_window_end, lookback_bars, feature_set_hash, closed_at, available_at, ts AS latest_ts " +
+                "FROM ads_feature_snapshot_1m FINAL " +
                 "WHERE std_symbol IN (" + placeholders + ") ");
         List<Object> params = new ArrayList<>(safeSymbols);
         if (timeframe != null && !timeframe.isBlank()) {
             sql.append("AND timeframe = ? ");
             params.add(sanitizeTimeframe(timeframe));
         }
-        sql.append("GROUP BY std_symbol, timeframe");
+        sql.append("ORDER BY std_symbol, timeframe, ts DESC, updated_at DESC, feature_version DESC " +
+                "LIMIT 1 BY std_symbol, timeframe");
         try {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
@@ -128,12 +116,12 @@ public class FeatureModelRepository {
         String sql = "SELECT std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, " +
                 "trend, feature_version, source_window_start, source_window_end, lookback_bars, " +
                 "feature_set_hash, closed_at, available_at, feature_spec_digest " +
-                "FROM ads_feature_snapshot_1m " +
+                "FROM ads_feature_snapshot_1m FINAL " +
                 "WHERE ts >= toDateTime(?) " +
                 "AND ts < toDateTime(?) " +
                 "AND timeframe = ? " +
                 "AND std_symbol IN (" + placeholders + ") " +
-                "ORDER BY std_symbol, timeframe, ts " +
+                "ORDER BY std_symbol, timeframe, ts, feature_version " +
                 "LIMIT " + safeLimit;
         List<Object> params = new ArrayList<>();
         params.add(toClickHouseDateTime(start));
@@ -452,7 +440,7 @@ public class FeatureModelRepository {
         int safeLimit = Math.max(1, Math.min(limit, 1000));
         String placeholders = String.join(",", Collections.nCopies(safeSymbols.size(), "?"));
         String sql = "SELECT std_symbol, timeframe, ts, model_name, signal, score " +
-                "FROM ads_model_signal_1m " +
+                "FROM ads_model_signal_1m FINAL " +
                 "WHERE std_symbol IN (" + placeholders + ") " +
                 "AND ts >= toDateTime(?) AND ts <= toDateTime(?) " +
                 "ORDER BY ts DESC LIMIT ?";
@@ -557,7 +545,7 @@ public class FeatureModelRepository {
         int safeLimit = Math.max(1, Math.min(limit, 500));
         StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, ts, model_name, signal, score, " +
                 "model_version, feature_version, feature_ts, training_window " +
-                "FROM ads_model_signal_1m WHERE std_symbol = ? ");
+                "FROM ads_model_signal_1m FINAL WHERE std_symbol = ? ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
         if (timeframe != null && !timeframe.isBlank()) {
@@ -634,7 +622,7 @@ public class FeatureModelRepository {
         int safeLimit = Math.max(1, Math.min(limit, 500));
         StringBuilder sql = new StringBuilder("SELECT std_symbol, ts, model_name, drift_score, " +
                 "rsi_shift, macd_shift, vol_shift, status " +
-                "FROM ads_model_drift_1h WHERE std_symbol = ? ");
+                "FROM ads_model_drift_1h FINAL WHERE std_symbol = ? ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
         if (modelName != null && !modelName.isBlank()) {
@@ -665,7 +653,7 @@ public class FeatureModelRepository {
         StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, signal_ts, model_name, signal, score, " +
                 "horizon_minutes, evaluated_at, entry_price, exit_price, return_bps, aligned_return_bps, " +
                 "max_adverse_excursion_bps, outcome " +
-                "FROM ads_signal_outcome_eval_1m WHERE std_symbol = ? ");
+                "FROM ads_signal_outcome_eval_1m FINAL WHERE std_symbol = ? ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
         if (modelName != null && !modelName.isBlank()) {
@@ -705,7 +693,7 @@ public class FeatureModelRepository {
                 "o.return_bps, o.aligned_return_bps, o.max_adverse_excursion_bps, o.outcome, " +
                 "a.gate_status, a.gate_action, a.recommendation_status, a.latest_updated_at AS active_updated_at, " +
                 "1 AS active_path " +
-                "FROM ads_signal_outcome_eval_1m o " +
+                "FROM ads_signal_outcome_eval_1m AS o FINAL " +
                 "INNER JOIN (" + latestActiveSignalSubquery() + ") a " +
                 "ON o.std_symbol = a.std_symbol AND o.timeframe = a.timeframe AND o.signal_ts = a.ts AND o.model_name = a.model_name " +
                 "WHERE o.std_symbol = ? ");
@@ -752,7 +740,7 @@ public class FeatureModelRepository {
                 "round(avg(max_adverse_excursion_bps), 2) AS avg_max_adverse_excursion_bps, " +
                 "max(signal_ts) AS latest_signal_ts, " +
                 "max(evaluated_at) AS latest_evaluated_at " +
-                "FROM ads_signal_outcome_eval_1m WHERE std_symbol = ? " +
+                "FROM ads_signal_outcome_eval_1m FINAL WHERE std_symbol = ? " +
                 "AND signal_ts >= toDateTime(?) ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
@@ -802,7 +790,7 @@ public class FeatureModelRepository {
                 "argMax(a.gate_action, a.latest_updated_at) AS gate_action, " +
                 "argMax(a.recommendation_status, a.latest_updated_at) AS recommendation_status, " +
                 "1 AS active_path " +
-                "FROM ads_signal_outcome_eval_1m o " +
+                "FROM ads_signal_outcome_eval_1m AS o FINAL " +
                 "INNER JOIN (" + latestActiveSignalSubquery() + ") a " +
                 "ON o.std_symbol = a.std_symbol AND o.timeframe = a.timeframe AND o.signal_ts = a.ts AND o.model_name = a.model_name " +
                 "WHERE o.std_symbol = ? AND o.signal_ts >= toDateTime(?) ");

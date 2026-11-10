@@ -61,10 +61,10 @@ public class FeatureSourceImpl implements FeatureSource {
 
         String sql = "SELECT rsi, macd, vol, macd_ratio, realized_volatility_20, trend, " +
                 "feature_version, ts, timeframe, closed_at, available_at, feature_spec_digest " +
-                "FROM ads_feature_snapshot_1m " +
+                "FROM ads_feature_snapshot_1m FINAL " +
                 "WHERE std_symbol = ? " +
                 "  AND ts <= toDateTime(?) " +
-                "ORDER BY ts DESC LIMIT 1";
+                "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
 
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(

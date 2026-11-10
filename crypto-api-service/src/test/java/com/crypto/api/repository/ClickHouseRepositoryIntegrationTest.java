@@ -6,6 +6,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.ClickHouseContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -14,9 +15,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.zaxxer.hikari.HikariDataSource;
 
 import java.math.BigDecimal;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
@@ -292,9 +293,7 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     void canonicalBatchUsesLatestVersionWithoutLegacyFallback() throws Exception {
         // 使用实际建表合同，严格模式保证 canonical 查询失败不会被旧表兜底掩盖。
-        String schema = Files.readString(Path.of("..", "docker", "clickhouse", "init", "schema-00-layered.sql"));
-        int start = schema.indexOf("CREATE TABLE IF NOT EXISTS dws_kline_1m (");
-        jdbcTemplate.execute(schema.substring(start, schema.indexOf(';', start) + 1));
+        createProductionTable("dws_kline_1m");
         jdbcTemplate.execute("TRUNCATE TABLE dws_kline_1m");
         jdbcTemplate.execute("""
             INSERT INTO dws_kline_1m
@@ -317,5 +316,78 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals(btc.getCloseTime(), btc.getInsertTime());
         assertEquals(2, strict.queryCanonicalKlineData("BTC-USDT", "1m", null, null, 10).size());
         assertEquals(0, strict.queryLatestCanonicalKline("BTC-USDT", "1m").getClose().compareTo(btc.getClose()));
+    }
+
+    @Test
+    void modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating() throws Exception {
+        for (String table : List.of("ads_feature_snapshot_1m", "ads_signal_outcome_eval_1m",
+                "ads_model_signal_active_1m", "ads_onchain_exchange_flow_1h")) {
+            createProductionTable(table);
+        }
+        LocalDateTime ts = LocalDateTime.now(ZoneOffset.UTC).withNano(0).minusMinutes(10);
+        String time = ts.format(DATE_TIME_FORMATTER);
+        jdbcTemplate.execute("""
+                INSERT INTO ads_feature_snapshot_1m
+                (std_symbol, ts, rsi, macd_ratio, updated_at) SETTINGS optimize_on_insert = 0 VALUES
+                ('BTC-USDT', '%s', 10, 0.1, '%s'),
+                ('BTC-USDT', '%s', 90, NULL, '%s')
+                """.formatted(time, time, time, ts.plusSeconds(1).format(DATE_TIME_FORMATTER)));
+        jdbcTemplate.execute("""
+                INSERT INTO ads_signal_outcome_eval_1m
+                (std_symbol, signal_ts, model_name, signal, horizon_minutes, evaluated_at, aligned_return_bps, outcome)
+                SETTINGS optimize_on_insert = 0
+                VALUES ('BTC-USDT', '%s', 'rule', 'BUY', 5, '%s', 10, 'HIT'),
+                       ('BTC-USDT', '%s', 'rule', 'SELL', 5, '%s', -20, 'MISS')
+                """.formatted(time, time, time, ts.plusSeconds(1).format(DATE_TIME_FORMATTER)));
+        jdbcTemplate.execute("""
+                INSERT INTO ads_model_signal_active_1m (std_symbol, ts, model_name)
+                VALUES ('BTC-USDT', '%s', 'rule')
+                """.formatted(time));
+        jdbcTemplate.execute("""
+                INSERT INTO ads_onchain_exchange_flow_1h (std_symbol, window_start, netflow_usd, updated_at)
+                SETTINGS optimize_on_insert = 0
+                VALUES ('BTC-USDT', '%s', 100, '%s'),
+                       ('BTC-USDT', '%s', 150, '%s')
+                """.formatted(time, time, time, ts.plusSeconds(1).format(DATE_TIME_FORMATTER)));
+
+        for (String table : List.of("ads_feature_snapshot_1m", "ads_signal_outcome_eval_1m",
+                "ads_onchain_exchange_flow_1h")) {
+            assertEquals(2L, jdbcTemplate.queryForObject("SELECT count() FROM " + table, Long.class), table);
+        }
+        FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
+        var latestRows = models.queryLatestFeatureSnapshots(List.of("BTC-USDT"));
+        assertEquals(1, latestRows.size());
+        var latest = latestRows.getFirst();
+        assertEquals(90, ((Number) latest.get("rsi")).intValue());
+        assertNull(latest.get("macd_ratio"));
+        var snapshots = models.queryFeatureSnapshots(List.of("BTC-USDT"), ts, ts.plusMinutes(1));
+        assertEquals(1, snapshots.size());
+        assertEquals(90, ((Number) snapshots.getFirst().get("rsi")).intValue());
+        var outcomes = models.querySignalOutcomeEvaluations("BTC-USDT", "rule", 5, 10);
+        assertEquals(1, outcomes.size());
+        assertEquals("MISS", outcomes.getFirst().get("outcome"));
+        var activeOutcomes = models.queryActiveSignalOutcomeEvaluations("BTC-USDT", 5, 10);
+        assertEquals(1, activeOutcomes.size());
+        assertEquals("MISS", activeOutcomes.getFirst().get("outcome"));
+        for (var scorecards : List.of(models.querySignalOutcomeScorecards("BTC-USDT", "rule", 1, 10),
+                models.queryActiveSignalOutcomeScorecards("BTC-USDT", 1, 10))) {
+            assertEquals(1, scorecards.size());
+            var scorecard = scorecards.getFirst();
+            assertEquals(1, ((Number) scorecard.get("sample_count")).intValue());
+            assertEquals(0, ((Number) scorecard.get("hit_count")).intValue());
+            assertEquals(-20, ((Number) scorecard.get("avg_aligned_return_bps")).intValue());
+        }
+        OnChainAnalyticsRepository onChain = new OnChainAnalyticsRepository(jdbcTemplate);
+        var summary = onChain.queryExchangeFlowSummary("BTC-USDT", 1);
+        assertEquals(1, ((Number) summary.get("window_count")).intValue());
+        assertEquals(150, ((Number) summary.get("netflow_usd")).intValue());
+    }
+
+    private void createProductionTable(String table) throws Exception {
+        String schema = new ClassPathResource("db/clickhouse/schema-00-layered.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        int start = schema.indexOf("CREATE TABLE IF NOT EXISTS " + table + " (");
+        assertTrue(start >= 0, table);
+        jdbcTemplate.execute(schema.substring(start, schema.indexOf(';', start) + 1));
     }
 }

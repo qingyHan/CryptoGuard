@@ -78,7 +78,7 @@ class FeatureModelRepositoryTest {
         verify(clickHouseJdbcTemplate).queryForList(
                 sqlCaptor.capture(), eq("BTC-USDT"), eq("BTC-USDT"), eq(15), eq(20));
         String sql = sqlCaptor.getValue();
-        assertTrue(sql.contains("FROM ads_signal_outcome_eval_1m o"));
+        assertTrue(sql.contains("FROM ads_signal_outcome_eval_1m AS o FINAL"));
         assertTrue(sql.contains("INNER JOIN (SELECT std_symbol, timeframe, ts"));
         assertTrue(sql.contains("FROM ads_model_signal_active_1m WHERE std_symbol = ?"));
         assertTrue(sql.contains("argMax(model_name, updated_at) AS model_name"));
@@ -101,7 +101,7 @@ class FeatureModelRepositoryTest {
         verify(clickHouseJdbcTemplate).queryForList(
                 sqlCaptor.capture(), eq("BTC-USDT"), eq("BTC-USDT"), anyString(), eq(12));
         String sql = sqlCaptor.getValue();
-        assertTrue(sql.contains("FROM ads_signal_outcome_eval_1m o"));
+        assertTrue(sql.contains("FROM ads_signal_outcome_eval_1m AS o FINAL"));
         assertTrue(sql.contains("INNER JOIN (SELECT std_symbol, timeframe, ts"));
         assertTrue(sql.contains("FROM ads_model_signal_active_1m WHERE std_symbol = ?"));
         assertTrue(sql.contains("countIf(o.outcome = 'HIT') AS hit_count"));

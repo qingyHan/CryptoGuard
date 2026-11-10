@@ -286,7 +286,7 @@ public class InternalDataController {
             String sql = "SELECT std_symbol AS symbol, tx_hash, from_address AS from_addr, " +
                     "to_address AS to_addr, amount_usd AS value_usd, block_time AS event_time, " +
                     "asset, direction, confidence, source " +
-                    "FROM dwd_onchain_transfer_norm " +
+                    "FROM dwd_onchain_transfer_norm FINAL " +
                     "WHERE std_symbol = ? AND block_time BETWEEN ? AND ? " +
                     "ORDER BY amount_usd DESC LIMIT 100";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, lo, hi);
@@ -345,7 +345,7 @@ public class InternalDataController {
         String sql = "SELECT count() AS sample_count, " +
                 "countIf(outcome = 'HIT') AS hit_count, " +
                 "avg(aligned_return_bps) AS avg_aligned_return_bps " +
-                "FROM ads_signal_outcome_eval_1m " +
+                "FROM ads_signal_outcome_eval_1m FINAL " +
                 "WHERE std_symbol = ? AND timeframe = '1m' AND horizon_minutes = ? AND signal = ?";
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
@@ -391,8 +391,8 @@ public class InternalDataController {
                     "macd_ratio, realized_volatility_20, trend AS regime, vol AS volume, " +
                     "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, " +
                     "closed_at, available_at, feature_spec_digest " +
-                    "FROM ads_feature_snapshot_1m WHERE std_symbol = ? AND ts <= ? " +
-                    "ORDER BY ts DESC LIMIT 1";
+                    "FROM ads_feature_snapshot_1m FINAL WHERE std_symbol = ? AND ts <= ? " +
+                    "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
             // ADS 特征由 Flink/调度任务计算后落库，不是交易所直接观测值。

@@ -73,7 +73,7 @@ public class OnChainEventSourceImpl implements OnChainEventSource {
 
         String sql = "SELECT chain, tx_hash, log_index, asset, std_symbol, block_time, ingest_time, " +
                 "from_address, to_address, from_label, to_label, direction, amount, amount_usd, confidence, source " +
-                "FROM dwd_onchain_transfer_norm " +
+                "FROM dwd_onchain_transfer_norm FINAL " +
                 "WHERE std_symbol = ? " +
                 "  AND block_time >= toDateTime(?) " +
                 "  AND block_time <= toDateTime(?) " +
