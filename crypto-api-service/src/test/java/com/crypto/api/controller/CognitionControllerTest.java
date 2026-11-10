@@ -16,6 +16,9 @@ import com.crypto.cognition.logging.CognitionKpiResponse;
 import com.crypto.cognition.logging.DecisionQualitySourceKpi;
 import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.logging.FeedbackRequest;
+import com.crypto.cognition.logging.FeedbackEvent;
+import com.crypto.api.exception.BusinessException;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.crypto.common.entity.AlertRecord;
@@ -620,20 +623,59 @@ class CognitionControllerTest {
 
     @Test
     void shouldSubmitFeedbackSuccessfully() {
-        // Given
+        LocalDateTime now = DateTimeUtil.nowUtc();
+        LocalDateTime trigger = now.minusMinutes(5);
+        when(alertService.getAlertById(123L)).thenReturn(AlertRecord.builder()
+                .id(123L).alertId("alert-123").symbol("BTC-USDT").triggerTime(trigger).build());
         FeedbackRequest request = FeedbackRequest.builder()
-                .alertId("alert-123")
-                .symbol("BTC_USDT")
-                .decisionAction("ACCEPT")
+                .alertId("123")
+                .symbol("client-symbol")
+                .alertTime(trigger.minusYears(1))
+                .readTime(trigger.truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
+                .decisionTime(now.plusYears(1))
+                .decisionAction("UNSURE")
                 .userFeedback("Great catch!")
                 .build();
 
-        // When
         ApiResponse<Void> response = controller.submitFeedback(request);
 
-        // Then
         assertEquals(200, response.getCode());
-        verify(feedbackLogger).logFeedbackAsync(request);
+        var feedback = ArgumentCaptor.forClass(FeedbackEvent.class);
+        verify(feedbackLogger).logFeedbackAsync(feedback.capture());
+        FeedbackEvent event = feedback.getValue();
+        assertEquals("alert-123", event.alertId());
+        assertEquals("BTC-USDT", event.symbol());
+        assertEquals(trigger, event.alertTime());
+        assertEquals(request.getReadTime(), event.readTime());
+        assertEquals(FeedbackEvent.DecisionAction.UNSURE, event.decisionAction());
+        assertFalse(event.decisionTime().isBefore(now));
+        assertFalse(event.decisionTime().isAfter(DateTimeUtil.nowUtc()));
+
+        doThrow(new java.util.concurrent.RejectedExecutionException("full"))
+                .when(feedbackLogger).logFeedbackAsync(any(FeedbackEvent.class));
+        assertEquals(503, assertThrows(BusinessException.class, () -> controller.submitFeedback(request))
+                .getHttpStatus().value());
+    }
+
+    @Test
+    void feedbackRequiresAnAccessibleAlertAndValidTimingAndAction() {
+        LocalDateTime now = DateTimeUtil.nowUtc();
+        FeedbackRequest request = FeedbackRequest.builder()
+                .alertId("alert-external").readTime(now.minusMinutes(2)).decisionAction("ACCEPT").build();
+        assertEquals(404, assertThrows(BusinessException.class, () -> controller.submitFeedback(request))
+                .getHttpStatus().value());
+        verify(alertService).getAlertByExternalId("alert-external");
+
+        when(alertService.getAlertByExternalId("alert-external")).thenReturn(AlertRecord.builder()
+                .alertId("alert-external").symbol("BTC-USDT").triggerTime(now.minusMinutes(1)).build());
+        assertEquals(400, assertThrows(BusinessException.class, () -> controller.submitFeedback(request))
+                .getHttpStatus().value());
+
+        request.setReadTime(now);
+        request.setDecisionAction("UNKNOWN");
+        assertEquals(400, assertThrows(BusinessException.class, () -> controller.submitFeedback(request))
+                .getHttpStatus().value());
+        verifyNoInteractions(feedbackLogger);
     }
 
     @Test

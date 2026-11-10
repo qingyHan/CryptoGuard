@@ -5,7 +5,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.AfterReturning;
 import org.aspectj.lang.annotation.Aspect;
-import org.aspectj.lang.annotation.Pointcut;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -40,10 +39,8 @@ public class DecisionJournalAspect {
         this.principalProvider = principalProvider;
     }
 
-    @Pointcut("@annotation(recordDecision)")
-    public void recordDecisionPointcut(RecordDecision recordDecision) {}
-
-    @AfterReturning(value = "recordDecisionPointcut(recordDecision)", returning = "result")
+    @AfterReturning(value = "@annotation(recordDecision)", returning = "result",
+            argNames = "joinPoint,recordDecision,result")
     public void doAfterReturning(JoinPoint joinPoint, RecordDecision recordDecision, Object result) {
         try {
             DecisionPrincipalProvider provider = principalProvider.getIfAvailable();

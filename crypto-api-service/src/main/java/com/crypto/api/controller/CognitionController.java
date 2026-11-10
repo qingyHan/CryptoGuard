@@ -6,6 +6,7 @@ import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.exception.BizCode;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.CognitionKpiQueryService;
@@ -22,6 +23,8 @@ import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.logging.FeedbackRequest;
+import com.crypto.cognition.logging.FeedbackEvent;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.sandbox.ReplayShareService;
 import com.crypto.cognition.why.WhyEngineService;
@@ -48,6 +51,9 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.Locale;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -148,18 +154,7 @@ public class CognitionController {
     public ApiResponse<WhyResponse> getWhyAnalysis(@PathVariable("alertId") String alertId) {
         log.info("接收到 Why-Engine 追因分析请求，alertId={}", alertId);
 
-        AlertRecord alert = null;
-        try {
-            Long id = Long.parseLong(alertId);
-            alert = alertService.getAlertById(id);
-        } catch (NumberFormatException e) {
-            alert = alertService.getAlertByExternalId(alertId);
-        }
-
-        if (alert == null) {
-            log.warn("未找到对应的预警记录，alertId={}", alertId);
-            throw BusinessException.notFound("预警记录");
-        }
+        AlertRecord alert = requireAccessibleAlert(alertId);
         if (alert.getTriggerTime() == null) {
             // 追因查询必须围绕真实发生时间取证；不能用当前时间伪造历史窗口。
             log.warn("预警缺少触发时间，拒绝构建追因证据图，alertId={}", alertId);
@@ -207,11 +202,58 @@ public class CognitionController {
      * 上报风控决策反馈埋点日志。
      */
     @PostMapping("/feedback")
-    @com.crypto.cognition.logging.RecordDecision(actionType = "SIGNAL_VERDICT")
     public ApiResponse<Void> submitFeedback(@Valid @RequestBody FeedbackRequest request) {
-        log.info("接收到风控决策反馈上报请求: alertId={}, action={}", request.getAlertId(), request.getDecisionAction());
-        feedbackLogger.logFeedbackAsync(request);
+        LocalDateTime receivedAt = DateTimeUtil.nowUtc();
+        FeedbackEvent.DecisionAction action = feedbackAction(request.getDecisionAction());
+        AlertRecord alert = requireAccessibleAlert(request.getAlertId());
+        if (alert.getAlertId() == null || alert.getAlertId().isBlank()
+                || alert.getSymbol() == null || alert.getSymbol().isBlank() || alert.getTriggerTime() == null) {
+            throw BusinessException.badRequest("预警缺少有效的反馈事实");
+        }
+        LocalDateTime readTime = request.getReadTime();
+        // 浏览器仅上报整秒，比较时保留同一秒内的合法查阅。
+        if (readTime == null || readTime.isBefore(alert.getTriggerTime().truncatedTo(ChronoUnit.SECONDS))
+                || readTime.isAfter(receivedAt) || alert.getTriggerTime().isAfter(receivedAt)) {
+            throw BusinessException.badRequest("反馈查阅时间须位于预警触发与服务端接收之间");
+        }
+        FeedbackEvent event = new FeedbackEvent(
+                alert.getAlertId(), alert.getSymbol(), alert.getTriggerTime(), readTime, receivedAt, action,
+                request.getUserFeedback() == null ? "" : request.getUserFeedback());
+        try {
+            feedbackLogger.logFeedbackAsync(event);
+        } catch (RejectedExecutionException e) {
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "认知反馈暂不可提交，请稍后重试", e);
+        }
         return ApiResponse.success(null);
+    }
+
+    private AlertRecord requireAccessibleAlert(String alertId) {
+        if (alertId == null || alertId.isBlank()) {
+            throw BusinessException.badRequest("预警标识不能为空");
+        }
+        String identifier = alertId.trim();
+        Long id = null;
+        try {
+            id = Long.parseLong(identifier);
+        } catch (NumberFormatException ignored) {
+            // 业务标识使用独立查询。
+        }
+        AlertRecord alert = id == null ? alertService.getAlertByExternalId(identifier) : alertService.getAlertById(id);
+        if (alert == null) {
+            throw BusinessException.notFound("预警记录");
+        }
+        return alert;
+    }
+
+    private static FeedbackEvent.DecisionAction feedbackAction(String value) {
+        if (value != null) {
+            try {
+                return FeedbackEvent.DecisionAction.valueOf(value.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+                // 业务校验使用稳定的公开提示。
+            }
+        }
+        throw BusinessException.badRequest("不支持的反馈动作");
     }
 
     /**
