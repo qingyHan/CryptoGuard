@@ -1,5 +1,9 @@
 package com.crypto.api.security;
 
+import com.crypto.api.entity.User;
+import com.crypto.api.repository.UserMapper;
+import com.crypto.api.repository.RoleMapper;
+
 import com.crypto.api.config.SecurityConfig;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.MalformedJwtException;
@@ -22,7 +26,6 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
@@ -65,8 +68,7 @@ class JwtAsyncDispatchIntegrationTest {
         when(claims.getId()).thenReturn("stream-jti");
         when(claims.getSubject()).thenReturn("alice");
         when(claims.get(JwtTokenProvider.CLAIM_USER_ID)).thenReturn(42L);
-        when(claims.get(JwtTokenProvider.CLAIM_TENANT_ID)).thenReturn(7L);
-        when(claims.get(JwtTokenProvider.CLAIM_ROLES)).thenReturn(List.of("ROLE_USER"));
+        when(claims.getExpiration()).thenReturn(new java.util.Date());
 
         MvcResult initial = mvc.perform(post("/api/cognition/test-stream")
                         .header("Authorization", "Bearer access-token"))
@@ -102,8 +104,21 @@ class JwtAsyncDispatchIntegrationTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, JwtAuthenticationFilter.class, StreamController.class})
+    @Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtAccessAuthentication.class, StreamController.class})
     static class TestConfig {
+        @Bean
+        UserMapper users() {
+            UserMapper users = mock(UserMapper.class);
+            when(users.selectById(42L)).thenReturn(User.builder()
+                    .id(42L).tenantId(7L).username("alice").status(1).build());
+            return users;
+        }
+
+        @Bean
+        RoleMapper roles() {
+            return mock(RoleMapper.class);
+        }
+
         @Bean
         JwtTokenProvider tokenProvider() {
             return mock(JwtTokenProvider.class);

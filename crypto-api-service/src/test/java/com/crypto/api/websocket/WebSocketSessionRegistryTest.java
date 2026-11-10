@@ -1,5 +1,7 @@
 package com.crypto.api.websocket;
 
+import com.crypto.api.security.AuthContext;
+import com.crypto.api.security.JwtAccessAuthentication;
 import com.crypto.api.security.JwtRevocationService;
 import com.crypto.api.security.RevocationStoreUnavailableException;
 import com.crypto.api.security.TokenRevokedEvent;
@@ -7,6 +9,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,15 +22,22 @@ import static org.mockito.Mockito.when;
 class WebSocketSessionRegistryTest {
 
     private final JwtRevocationService revocation = mock(JwtRevocationService.class);
+    private final JwtAccessAuthentication authentication = mock(JwtAccessAuthentication.class);
     private final AtomicLong now = new AtomicLong(1_000_000L);
-    private final WebSocketSessionRegistry registry = new WebSocketSessionRegistry(revocation, now::get);
+    private final WebSocketSessionRegistry registry = new WebSocketSessionRegistry(revocation, authentication, now::get);
 
     private WebSocketSession session(String id, String jti, long expiresAt) {
         WebSocketSession session = mock(WebSocketSession.class);
         when(session.getId()).thenReturn(id);
         registry.opened(session);
-        registry.authenticated(id, jti, expiresAt);
+        register(id, jti, expiresAt, 7L, null);
         return session;
+    }
+
+    private void register(String id, String jti, long expiresAt, Long userId, Long issuedAt) {
+        AuthContext account = AuthContext.builder().userId(userId).tenantId(1L).roles(List.of("ROLE_ADMIN")).build();
+        when(authentication.currentAccount(userId)).thenReturn(account);
+        registry.authenticated(id, new JwtAccessAuthentication.Access(null, account, jti, expiresAt, issuedAt));
     }
 
     @Test
@@ -49,15 +59,15 @@ class WebSocketSessionRegistryTest {
         WebSocketSession earlier = mock(WebSocketSession.class);
         when(earlier.getId()).thenReturn("s-1");
         registry.opened(earlier);
-        registry.authenticated("s-1", "jti-a", 2_000_000L, 42L, 100L);
+        register("s-1", "jti-a", 2_000_000L, 42L, 100L);
         WebSocketSession later = mock(WebSocketSession.class);
         when(later.getId()).thenReturn("s-2");
         registry.opened(later);
-        registry.authenticated("s-2", "jti-b", 2_000_000L, 42L, 201L);
+        register("s-2", "jti-b", 2_000_000L, 42L, 201L);
         WebSocketSession someoneElse = mock(WebSocketSession.class);
         when(someoneElse.getId()).thenReturn("s-3");
         registry.opened(someoneElse);
-        registry.authenticated("s-3", "jti-c", 2_000_000L, 7L, 100L);
+        register("s-3", "jti-c", 2_000_000L, 7L, 100L);
 
         registry.onUserRevoked(new com.crypto.api.security.UserTokensRevokedEvent(42L, 200L));
 
@@ -72,7 +82,7 @@ class WebSocketSessionRegistryTest {
         WebSocketSession session = mock(WebSocketSession.class);
         when(session.getId()).thenReturn("s-1");
         registry.opened(session);
-        registry.authenticated("s-1", "jti-a", 2_000_000L, 42L, 100L);
+        register("s-1", "jti-a", 2_000_000L, 42L, 100L);
         when(revocation.isRevoked("jti-a")).thenReturn(false);
         when(revocation.isRevokedForUser(42L, new java.util.Date(100_000L))).thenReturn(true);
 
@@ -95,7 +105,22 @@ class WebSocketSessionRegistryTest {
         verify(expired).close(WebSocketSessionRegistry.TOKEN_ENDED);
         verify(revoked).close(WebSocketSessionRegistry.TOKEN_ENDED);
         verify(fine, never()).close(org.mockito.ArgumentMatchers.any());
-        assertThat(registry.expired("s-3")).isFalse();
+        assertThat(registry.canSubscribe("s-3")).isTrue();
+    }
+
+    @Test
+    void roleChangeInvalidatesSubscriptionsAndClosesAllSessionsOfTheAccount() throws Exception {
+        WebSocketSession first = session("s-1", "jti-a", 2_000_000L);
+        WebSocketSession second = session("s-2", "jti-b", 2_000_000L);
+        when(authentication.currentAccount(7L)).thenReturn(AuthContext.builder()
+                .userId(7L).tenantId(1L).roles(List.of("ROLE_USER")).build());
+
+        assertThat(registry.canSubscribe("s-1")).isFalse();
+        registry.sweep();
+
+        verify(first).close(WebSocketSessionRegistry.TOKEN_ENDED);
+        verify(second).close(WebSocketSessionRegistry.TOKEN_ENDED);
+        verify(authentication, org.mockito.Mockito.times(2)).currentAccount(7L);
     }
 
     @Test
@@ -104,11 +129,13 @@ class WebSocketSessionRegistryTest {
         WebSocketSession live = session("s-1", "jti-a", 2_000_000L);
         when(revocation.isRevoked("jti-a")).thenThrow(new RevocationStoreUnavailableException("down", null));
 
+        WebSocketSession expired = session("s-2", "jti-b", 999_999L);
         registry.sweep();
         verify(live, never()).close(org.mockito.ArgumentMatchers.any());
+        verify(expired).close(WebSocketSessionRegistry.TOKEN_ENDED);
 
         now.set(2_000_000L);
-        assertThat(registry.expired("s-1")).isTrue();
+        assertThat(registry.canSubscribe("s-1")).isFalse();
         registry.sweep();
         verify(live).close(WebSocketSessionRegistry.TOKEN_ENDED);
     }
@@ -120,6 +147,6 @@ class WebSocketSessionRegistryTest {
         registry.closed("s-1");
 
         assertThat(registry.size()).isZero();
-        assertThat(registry.expired("s-1")).isFalse();
+        assertThat(registry.canSubscribe("s-1")).isFalse();
     }
 }

@@ -9,6 +9,11 @@ import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.security.JwtTokenProvider;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import com.crypto.api.entity.User;
+import com.crypto.api.repository.UserMapper;
+import com.crypto.api.repository.RoleMapper;
+import com.crypto.api.security.JwtAccessAuthentication;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -76,8 +81,27 @@ class WebSocketAuthIntegrationTest {
     @MockitoBean
     private JwtRevocationService jwtRevocationService;
 
+    @MockitoBean
+    private UserMapper users;
+
+    @MockitoBean
+    private RoleMapper roles;
+
+    @Autowired
+    private WebSocketSessionRegistry sessionRegistry;
+
     @Autowired
     private org.springframework.context.ApplicationEventPublisher events;
+
+    @BeforeEach
+    void activeAccount() {
+        setTenant(1L);
+    }
+
+    private void setTenant(long tenantId) {
+        when(users.selectById(1L)).thenReturn(User.builder()
+                .id(1L).username("ws-user").tenantId(tenantId).status(1).build());
+    }
 
     private WebSocketStompClient stompClient;
 
@@ -234,6 +258,23 @@ class WebSocketAuthIntegrationTest {
                 "the session of a revoked token must be closed by the server");
     }
 
+    @Test
+    void tenantChangeClosesExistingSessionAndReconnectUsesCurrentTenant() throws Exception {
+        String token = buildAccessToken();
+        TestSessionHandler original = new TestSessionHandler();
+        connect(token, original);
+
+        setTenant(2L);
+        sessionRegistry.sweep();
+        Assertions.assertNotNull(original.transportErrorFuture.get(5, TimeUnit.SECONDS));
+        stompClient.stop();
+
+        TestSessionHandler reconnected = new TestSessionHandler();
+        StompSession session = connect(token, reconnected);
+        session.subscribe("/topic/tenant/1/alerts", reconnected);
+        Assertions.assertNotNull(reconnected.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
     private StompSession connect(String token, TestSessionHandler sessionHandler) throws Exception {
         stompClient = new WebSocketStompClient(new SockJsClient(List.of(
                 websocketTransport())));
@@ -308,6 +349,7 @@ class WebSocketAuthIntegrationTest {
             WebSocketConfig.class,
             WebSocketPushService.class,
             JwtTokenProvider.class,
+            JwtAccessAuthentication.class,
             JwtAuthenticationFilter.class
     })
     static class TestApplication {

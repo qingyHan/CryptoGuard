@@ -30,8 +30,10 @@ class JwtAuthenticationFilterTest {
 
     private final JwtTokenProvider tokenProvider = mock(JwtTokenProvider.class);
     private final JwtRevocationService revocationService = mock(JwtRevocationService.class);
+    private final UserMapper users = mock(UserMapper.class);
     private final JwtAuthenticationFilter filter =
-            new JwtAuthenticationFilter(tokenProvider, revocationService);
+            new JwtAuthenticationFilter(new JwtAccessAuthentication(
+                    tokenProvider, revocationService, users, mock(RoleMapper.class)));
 
     @AfterEach
     void clearSecurityContext() {
@@ -47,9 +49,9 @@ class JwtAuthenticationFilterTest {
                 .thenReturn(JwtTokenProvider.TOKEN_TYPE_ACCESS);
         when(claims.getId()).thenReturn("jti-1");
         when(claims.getSubject()).thenReturn("alice");
-        when(claims.get(JwtTokenProvider.CLAIM_ROLES)).thenReturn(List.of("ROLE_USER"));
         when(claims.get(JwtTokenProvider.CLAIM_USER_ID)).thenReturn(42L);
-        when(claims.get(JwtTokenProvider.CLAIM_TENANT_ID)).thenReturn(7L);
+        when(claims.getExpiration()).thenReturn(new java.util.Date());
+        when(users.selectById(42L)).thenReturn(User.builder().id(42L).tenantId(7L).username("alice").status(1).build());
         when(revocationService.isRevoked("jti-1")).thenReturn(false);
 
         MockHttpServletRequest request = requestWithBearer(token);
@@ -109,10 +111,9 @@ class JwtAuthenticationFilterTest {
         when(claims.getId()).thenReturn("jti-1");
         when(claims.getSubject()).thenReturn("alice");
         when(claims.get(JwtTokenProvider.CLAIM_USER_ID)).thenReturn(42L);
-        UserMapper users = mock(UserMapper.class);
         when(claims.get(JwtTokenProvider.CLAIM_TENANT_ID)).thenReturn(7L);
+        when(claims.getExpiration()).thenReturn(new java.util.Date());
         when(users.selectById(42L)).thenReturn(User.builder().id(42L).status(1).build());
-        filter.setCurrentUserMappers(users, mock(RoleMapper.class));
 
         filter.doFilterInternal(requestWithBearer("signed-token"), new MockHttpServletResponse(),
                 new MockFilterChain());
@@ -130,6 +131,7 @@ class JwtAuthenticationFilterTest {
         when(claims.get(JwtTokenProvider.CLAIM_TOKEN_TYPE, String.class))
                 .thenReturn(JwtTokenProvider.TOKEN_TYPE_ACCESS);
         when(claims.getId()).thenReturn("jti-1");
+        when(claims.get(JwtTokenProvider.CLAIM_USER_ID)).thenReturn(42L);
         when(revocationService.isRevoked("jti-1"))
                 .thenThrow(new RevocationStoreUnavailableException("redis down", null));
         MockFilterChain chain = new MockFilterChain();
