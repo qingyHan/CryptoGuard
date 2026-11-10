@@ -1,16 +1,4 @@
--- ========================================
--- ODS / DWD / DWS / ADS 分层的唯一规范 schema
--- 使用场景：
--- 1. ClickHouse Docker 初始化目录（`/docker-entrypoint-initdb.d`）
--- 2. API 的 ClickHouseSchemaInitializer classpath 初始化
---
--- 注意：
--- Docker 可能独立执行本文件，因此数据库选择语句必须保持自包含。
--- ========================================
-
-CREATE DATABASE IF NOT EXISTS crypto_data;
-
-USE crypto_data;
+-- 分层基线由发布迁移应用到指定数据库。API 读取声明进行启动校验。
 
 CREATE TABLE IF NOT EXISTS ods_trade_raw (
     exchange String CODEC(ZSTD(3)),

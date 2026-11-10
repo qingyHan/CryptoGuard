@@ -209,7 +209,6 @@ services:
       - "127.0.0.1:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
-      - ./docker/clickhouse/init:/docker-entrypoint-initdb.d
       - ./docker/clickhouse/users.d/default-user-overrides.xml:/etc/clickhouse-server/users.d/zz-default-user-overrides.xml:ro
       # MergeTree 启动容错（broken parts 阈值放宽到 500，防硬重启卡死整表/全库元数据查询）
       - ./docker/clickhouse/config.d/merge_tree.xml:/etc/clickhouse-server/config.d/zz-merge-tree.xml:ro
@@ -219,31 +218,22 @@ services:
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      test: ["CMD", "wget", "--spider", "-q", "http://clickhouse:8123/ping"]
       interval: 10s
       timeout: 5s
       retries: 5
     logging: *default-logging
 
   clickhouse-migrator:
-    image: clickhouse/clickhouse-server:24.11
+    build:
+      context: .
+      dockerfile: docker/clickhouse/Dockerfile.migrator
     container_name: crypto-clickhouse-migrator
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        set -eu
-        for schema in /migrations/*.sql; do
-          echo "[clickhouse-migrator] applying $${schema}"
-          clickhouse-client --database crypto_data --multiquery --host clickhouse \
-            --user "$${CLICKHOUSE_USER}" --password "$${CLICKHOUSE_PASSWORD}" < "$${schema}"
-        done
-        echo "[clickhouse-migrator] schema applied successfully"
     environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-crypto_data}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
-    volumes:
-      - ./docker/clickhouse/init:/migrations:ro
     networks:
       - crypto-network
     depends_on:
@@ -368,6 +358,7 @@ services:
     command: taskmanager
     environment:
       TZ: UTC
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
@@ -403,6 +394,7 @@ services:
     command: taskmanager
     environment:
       TZ: UTC
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
@@ -452,7 +444,8 @@ services:
       DQ_DIAGNOSTIC_PARALLELISM: ${DQ_DIAGNOSTIC_PARALLELISM:-1}
       TRUST_SCORE_PARALLELISM: ${TRUST_SCORE_PARALLELISM:-1}
       CROSS_SOURCE_VALIDATOR_PARALLELISM: ${CROSS_SOURCE_VALIDATOR_PARALLELISM:-1}
-      CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
+      CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/${CLICKHOUSE_DB:-crypto_data}?serverTimezone=UTC
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
       REDIS_HOST: redis
@@ -552,8 +545,8 @@ services:
       # 配置4组主流交易对监控：BTC、ETH、BNB、SOL
       OKX_SYMBOLS: BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT
       # ClickHouse 连接（融合价格写入 + DQ 指标 sink）—— 缺这三项时 collector 会一直 Connection refused localhost
-      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/crypto_data
-      CLICKHOUSE_USER: default
+      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/${CLICKHOUSE_DB:-crypto_data}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
     networks:
       - crypto-network
@@ -604,13 +597,9 @@ services:
       CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}@%
       MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
       # ClickHouse配置
-      CLICKHOUSE_HOST: clickhouse
-      CLICKHOUSE_PORT: 8123
-      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
+      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/${CLICKHOUSE_DB:-crypto_data}?serverTimezone=UTC
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
-      CLICKHOUSE_HTTP_URL: http://clickhouse:8123
-      CLICKHOUSE_DATABASE: crypto_data
       # 人工受控训练默认关闭；启用仍只能注册 CANDIDATE，不会自动审批或晋升。
       CRYPTO_MODEL_TRAINING_ENABLED: ${CRYPTO_MODEL_TRAINING_ENABLED:-false}
       CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE: ${CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE:-/usr/local/bin/python3}
@@ -772,9 +761,9 @@ services:
       PG_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: 8123
-      CLICKHOUSE_USER: default
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
-      CLICKHOUSE_DATABASE: crypto_data
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DB:-crypto_data}
       # Java callback
       JAVA_API_BASE_URL: http://crypto-api:8080
       JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}

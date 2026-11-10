@@ -57,17 +57,33 @@ def test_python_sidecar_image_excludes_local_virtualenv_from_build_context():
     assert "__pycache__/" in dockerignore
 
 
-def test_compose_reapplies_clickhouse_schema_before_schema_consumers_start():
-    compose = read("docker-compose.yml")
-
-    assert "clickhouse-migrator:" in compose
-    assert "entrypoint:\n      - /bin/sh\n      - -c\n      - |" in compose
-    assert "clickhouse-client --database crypto_data --multiquery" in compose
-    assert 'CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}' in compose
-    assert '--password "$${CLICKHOUSE_PASSWORD}"' in compose
-    services = yaml.safe_load(compose)["services"]
+def test_compose_uses_a_single_clickhouse_schema_target_before_consumers_start():
+    services = yaml.safe_load(read("docker-compose.yml"))["services"]
+    database = services["clickhouse"]["environment"]["CLICKHOUSE_DB"]
+    migrator = services["clickhouse-migrator"]
+    assert database == "${CLICKHOUSE_DB:-crypto_data}"
+    assert all("/docker-entrypoint-initdb.d" not in mount for mount in services["clickhouse"]["volumes"])
+    assert migrator["build"]["dockerfile"] == "docker/clickhouse/Dockerfile.migrator"
+    assert migrator["environment"]["CLICKHOUSE_DB"] == database
+    assert migrator["environment"]["CLICKHOUSE_PASSWORD"] == "${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}"
     for consumer in ("crypto-api", "crypto-cognition-py", "flink-jobmanager"):
         assert services[consumer]["depends_on"]["clickhouse-migrator"]["condition"] == "service_completed_successfully"
+    for service, variable in (
+        ("crypto-api", "CLICKHOUSE_JDBC_URL"),
+        ("crypto-collector", "CLICKHOUSE_JDBC_URL"),
+        ("flink-job-submitter", "CLICKHOUSE_URL"),
+    ):
+        assert f"/{database}" in services[service]["environment"][variable]
+    assert services["crypto-cognition-py"]["environment"]["CLICKHOUSE_DATABASE"] == database
+    assert not {"CLICKHOUSE_HOST", "CLICKHOUSE_PORT", "CLICKHOUSE_HTTP_URL", "CLICKHOUSE_DATABASE"} & (
+        services["crypto-api"]["environment"].keys()
+    )
+    user = services["clickhouse"]["environment"]["CLICKHOUSE_USER"]
+    for service in (
+        "clickhouse-migrator", "crypto-api", "crypto-collector", "crypto-cognition-py",
+        "flink-job-submitter", "flink-taskmanager", "flink-taskmanager-2",
+    ):
+        assert services[service]["environment"]["CLICKHOUSE_USER"] == user
 
 
 def test_agent_runtime_budget_is_bounded_and_exceeds_java_gateway_timeout():

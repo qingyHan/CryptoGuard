@@ -7,7 +7,8 @@
 -- 执行前暂停 DwdEtlJob，并在验证完成前保留备份表。
 -- ============================================================
 
-USE crypto_data;
+-- 执行时通过 clickhouse-client --database 选择已确认的维护目标。
+SELECT throwIf(currentDatabase() != {target_database:String}, 'Unexpected migration database');
 
 CREATE TABLE IF NOT EXISTS dwd_trade_norm_event_id_20260826 (
     exchange String CODEC(ZSTD(3)),

@@ -19,7 +19,8 @@
 -- 真正的单调版本语义。
 -- ============================================================
 
-USE crypto_data;
+-- 执行时通过 clickhouse-client --database 选择已确认的维护目标。
+SELECT throwIf(currentDatabase() != {target_database:String}, 'Unexpected migration database');
 
 -- 避免 SELECT 输出别名（open/close/updated_at）反向替换同名源列。
 SET prefer_column_name_to_alias = 1;
@@ -144,7 +145,7 @@ RENAME TABLE
 
 -- 验证（人工执行）：
 -- SELECT table, engine_full FROM system.tables
--- WHERE database = 'crypto_data' AND table LIKE 'dws_kline_%';
+-- WHERE database = currentDatabase() AND table LIKE 'dws_kline_%';
 -- SELECT count(), uniqExact(tuple(std_symbol, open_time)) FROM dws_kline_1m FINAL;
 -- SELECT countIf(version = 0), min(version), max(version) FROM dws_kline_1m;
 -- 四张新表验证无误并完成一次重启演练后，才可人工删除备份表。

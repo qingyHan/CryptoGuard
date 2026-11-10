@@ -40,6 +40,7 @@ INFRA_SERVICES=(
 INIT_SERVICES=(
   kafka-topic-init
   mysql-migrator
+  clickhouse-migrator
 )
 
 APP_SERVICES=(
@@ -678,12 +679,17 @@ SQL
 }
 
 start_init_services() {
-  log "执行 Kafka topic 与 MySQL schema 初始化..."
+  log "执行 Kafka topic 初始化及数据库迁移..."
   compose up -d --build "${INIT_SERVICES[@]}"
 
   wait_container_completed crypto-kafka-topic-init "Kafka topic 初始化" 180 || {
     compose logs --tail=120 kafka-topic-init || true
     die "Kafka topic 初始化失败。"
+  }
+
+  wait_container_completed crypto-clickhouse-migrator "ClickHouse 模式迁移" "${READY_TIMEOUT_SECONDS}" || {
+    compose logs --tail=120 clickhouse-migrator || true
+    die "ClickHouse 模式迁移未完成。"
   }
 
   if wait_container_completed crypto-mysql-migrator "MySQL schema 初始化" 240; then

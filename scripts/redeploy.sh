@@ -87,6 +87,7 @@ fi
 
 # ── 3. 构建镜像（仅有服务的模块）+ 重建容器 ───────────────────
 COMPOSE="podman compose -f docker-compose.yml"
+$COMPOSE build clickhouse-migrator
 for m in "${MODULES[@]}"; do
   svc="$(svc_of "$m")"
   [ -z "$svc" ] && continue

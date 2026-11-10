@@ -1,5 +1,4 @@
 -- Ops Copilot 故障归因历史记录表
-USE crypto_data;
 
 CREATE TABLE IF NOT EXISTS cog_ops_diagnosis_records (
     event_time DateTime64(3),

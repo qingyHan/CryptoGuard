@@ -1,23 +1,32 @@
-# ClickHouse 存量迁移
+# ClickHouse 发布迁移与停写维护
 
-`docker/clickhouse/init/` 是新实例初始化目录；`docker/clickhouse/migrations/` 是需要人工审查、停写、校验和保留回滚备份的存量迁移目录。Compose 的 `clickhouse-migrator` 只执行初始化目录，不会自动重放这里的脚本。
+## 发布迁移
 
-API 启动只校验 ClickHouse 元数据。Compose 的 API、认知侧车和 Flink JobManager 等待初始化任务完成。外部 ClickHouse 需要在应用及写入作业启动前执行对应版本的初始化和存量迁移，并确认 SQL 使用的数据库与应用 JDBC 目标一致。
+`docker/clickhouse/init/` 中的 SQL 由发布镜像按文件名顺序执行。每个库的 `schema_migration_history` 记录版本、SHA-256 和应用时间。重跑校验所有已应用文件，仅执行其后的新版本。已应用文件发生修改、丢失，或新增文件排在已应用版本之前时，迁移失败。新版本使用按字典序递增的 `schema-vYYYYMMDDNNNN-说明.sql`，文件名说明使用 ASCII 字母、数字和连字符。新 SQL 通过迁移器选库，并须能在部分语句已成功后重试。
+
+Compose 使用 `CLICKHOUSE_DB` 统一选择数据库，默认 `crypto_data`。发布时构建本次迁移镜像，例如 `docker compose up -d --build`。API、认知侧车和 Flink JobManager 等待迁移完成，API 启动仅查询元数据。首次启用版本记录会把现有库带入基线，并执行一次历史 DQ 清理。升级前确认目标库和备份。若旧部署曾设置非默认 `CLICKHOUSE_DB`，原读写实际仍指向 `crypto_data`。继续使用旧库时，应在升级前恢复该配置。确需迁库时，先迁移和核验历史数据，再切换配置。
+
+外部 ClickHouse 在启动应用前运行同一发布镜像，或使用本机客户端执行 `sh docker/clickhouse/migrate.sh docker/clickhouse/init`。设置 `CLICKHOUSE_DB`、`CLICKHOUSE_HOST` 及迁移账号。远端原生协议使用 `CLICKHOUSE_PORT`，默认 9000。TLS 连接同时设置 `CLICKHOUSE_SECURE=true` 和对应端口。账号需要目标库模式变更和记录表读写权限，目标库不存在时还需要建库权限。数据库名须和 Kubernetes 配置中的 JDBC URL、侧车 `CLICKHOUSE_DATABASE` 一致。独立训练脚本另行使用其 `CLICKHOUSE_DATABASE` 或 `--database` 参数。
+
+ClickHouse 多语句 DDL 可能部分成功。失败后先根据日志检查目标对象，再用同一发布重试。进程被强制终止后如果留下 `schema_migration_lock`，确认无在途迁移和 mutation 后，由维护方在目标库删除该锁表，再重试。数据库变更通过新版本前滚或恢复发布前备份。回退应用时，先核对数据库相容性，保留当前迁移版本记录。
+
+## 停写维护
 
 旧版 API 可能留下 `__legacy_*` 和 `__canonical_*` 表。发现这类表时，先对比现表和遗留表的时间范围、分区、业务键和版本，记录差异后再决定补写范围。保留已有表，禁止仅凭后缀删表。对于启动校验报告的旧引擎或缺列，用 `SHOW CREATE TABLE` 与当前初始化 DDL 比对。仅需补列时按部署迁移处理。需要改引擎、排序键或版本列时，暂停所有目标表写入者，按下述流程复核切表及回退方案。
 
 执行前：
 
-1. 确认目标数据库、表引擎和当前作业版本，暂停会写入目标表的 Flink 作业。
+1. 确认目标数据库、表引擎和当前作业版本，暂停所有目标表写入者和发布迁移。
 2. 在目标环境先复制/备份受影响表，并记录行数、分区数和关键业务键重复数。
 3. 使用与目标 ClickHouse 版本一致的 `clickhouse-client`，显式指定单个已批准脚本：
 
-```powershell
-clickhouse-client --host <host> --database crypto_data --multiquery `
+```sh
+clickhouse-client --host "$CLICKHOUSE_HOST" --database "$CLICKHOUSE_DB" \
+  --param_target_database="$CLICKHOUSE_DB" --multiquery \
   < docker/clickhouse/migrations/20260826-dwd-event-id-dedup.sql
 ```
 
 4. 执行脚本末尾的校验查询，确认 `event_id` 非空、业务键无重复、行数对账通过后再恢复写入。
 5. 在观察窗口结束前不要删除 `_pre_event_id_20260826` 等备份表；回滚必须在停写状态下按脚本说明执行。
 
-不要把整个目录挂载到初始化 migrator 中循环执行：历史迁移不是无条件幂等的，重复执行会破坏已完成的切表或版本迁移。
+历史停写脚本需要按目标库现状逐项审批和登记。重复执行可能破坏已完成的切表或版本迁移。

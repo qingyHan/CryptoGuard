@@ -15,7 +15,8 @@
 -- 回滚：RENAME 是原子的；_legacy 表保留至人工确认后再 DROP。
 -- ============================================================
 
-USE crypto_data;
+-- 执行时通过 clickhouse-client --database 选择已确认的维护目标。
+SELECT throwIf(currentDatabase() != {target_database:String}, 'Unexpected migration database');
 
 -- ── 1. dwd_trade_norm ──────────────────────────────────────
 -- 新排序键追加 (exchange, trade_id) 作为唯一性尾缀，版本列 ingest_time。

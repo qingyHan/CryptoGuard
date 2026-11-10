@@ -1,5 +1,4 @@
 -- 已有实例的增量结构变更；新实例由 schema-00-layered.sql 一次创建。
-USE crypto_data;
 
 ALTER TABLE ads_feature_snapshot_1m
     ADD COLUMN IF NOT EXISTS macd_ratio Nullable(Decimal(18, 10)) AFTER vol;

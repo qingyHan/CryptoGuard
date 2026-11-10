@@ -1,0 +1,6 @@
+FROM clickhouse/clickhouse-server:24.11
+
+COPY docker/clickhouse/init /migrations
+COPY docker/clickhouse/migrate.sh /usr/local/bin/clickhouse-migrate
+
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/clickhouse-migrate"]

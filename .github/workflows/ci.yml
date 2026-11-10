@@ -32,6 +32,41 @@ jobs:
       - name: MySQL versioned migration integration gate
         run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=MysqlMigrationIntegrationTest test
 
+      - name: ClickHouse versioned migration integration gate
+        run: |
+          set -euo pipefail
+          docker build -f docker/clickhouse/Dockerfile.migrator -t crypto-clickhouse-migrator:ci .
+          docker network create clickhouse-migration-test
+          cleanup() {
+            docker rm -f migration-clickhouse >/dev/null 2>&1 || true
+            docker network rm clickhouse-migration-test >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run -d --name migration-clickhouse --network clickhouse-migration-test \
+            -e CLICKHOUSE_PASSWORD=migration-test-password clickhouse/clickhouse-server:24.11
+          ch() {
+            docker exec migration-clickhouse clickhouse-client --host migration-clickhouse \
+              --password migration-test-password "$@"
+          }
+          migrate() {
+            docker run --rm --network clickhouse-migration-test \
+              -e CLICKHOUSE_HOST=migration-clickhouse -e CLICKHOUSE_DB=release_schema \
+              -e CLICKHOUSE_PASSWORD=migration-test-password crypto-clickhouse-migrator:ci
+          }
+          for attempt in {1..30}; do
+            if ch --query 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          ch --query 'SELECT 1'
+          migrate
+          expected=$(find docker/clickhouse/init -name 'schema-*.sql' | wc -l)
+          [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
+          [[ $(ch --query "SELECT count() FROM system.databases WHERE name = 'crypto_data'") -eq 0 ]]
+          ch --query 'INSERT INTO release_schema.ads_dq_metrics_1m SELECT now(), 0, 0, 0, 1, 0, 0'
+          migrate
+          [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
+          [[ $(ch --query 'SELECT count() FROM release_schema.ads_dq_metrics_1m') -eq 1 ]]
+
       - name: MySQL migrator image build and hardened Flyway execution
         run: |
           set -euo pipefail

@@ -126,6 +126,7 @@ $COMPOSE up -d kafka-topic-init || true
 
 # ── 3. 流处理层 (Flink) ──────────────────────────────────────
 log "启动 Flink JobManager + TaskManager…"
+$COMPOSE build clickhouse-migrator
 $COMPOSE up -d flink-jobmanager flink-taskmanager
 log "等待 Flink JobManager REST 就绪…"
 until curl -sf http://localhost:18081/overview >/dev/null 2>&1; do sleep 4; done

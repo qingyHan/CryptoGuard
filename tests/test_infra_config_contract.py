@@ -206,12 +206,6 @@ def test_kubernetes_workloads_use_exact_secret_key_allowlists():
         assert actual == expected, f"{filename} 的 Secret 暴露白名单发生漂移"
 
 
-def _clickhouse_database_from_ddl() -> str:
-    match = re.search(r"CREATE DATABASE IF NOT EXISTS\s+(\w+)", LAYERED_SCHEMA.read_text(encoding="utf-8"))
-    assert match, "分层建表脚本必须声明 CREATE DATABASE"
-    return match.group(1)
-
-
 def _clickhouse_db_from_jdbc(yml_path: Path) -> str:
     """取 application.yml 里 ClickHouse JDBC 默认 URL 上的库名。"""
     for line in yml_path.read_text(encoding="utf-8").splitlines():
@@ -223,13 +217,12 @@ def _clickhouse_db_from_jdbc(yml_path: Path) -> str:
     raise AssertionError(f"{yml_path} 中未找到 ClickHouse JDBC URL")
 
 
-def test_collector_clickhouse_default_database_matches_ddl():
-    """collector 的 ClickHouse 默认库必须和建表脚本一致。
-
-    历史缺口：collector 默认写的是 MySQL 的库名 crypto_analysis，而建表脚本用 crypto_data。
-    容器里靠 CLICKHOUSE_JDBC_URL 覆盖掩盖了问题，但本地裸跑 collector 会连到一个不存在的库。
-    """
-    expected = _clickhouse_database_from_ddl()
+def test_local_clickhouse_jdbc_defaults_match_the_deployment_default():
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    database_config = services["clickhouse-migrator"]["environment"]["CLICKHOUSE_DB"]
+    match = re.fullmatch(r"\$\{CLICKHOUSE_DB:-(\w+)\}", database_config)
+    assert match
+    expected = match.group(1)
 
     assert _clickhouse_db_from_jdbc(COLLECTOR_YML) == expected
     assert _clickhouse_db_from_jdbc(API_YML) == expected
@@ -704,16 +697,12 @@ def test_mysql_migration_job_security_contract_matches_ci_runtime_smoke():
     ]
 
 
-def test_clickhouse_incremental_init_scripts_select_the_project_database():
-    """每个 ClickHouse 初始化 SQL 文件都由独立客户端进程执行。"""
+def test_clickhouse_release_sql_uses_the_database_selected_by_the_migrator():
     init_dir = ROOT / "docker" / "clickhouse" / "init"
-    for name in (
-        "schema-01-feature-contract.sql",
-        "schema-02-ops-diagnosis.sql",
-        "schema-05-llm-call-log-contract.sql",
-    ):
-        sql = (init_dir / name).read_text(encoding="utf-8")
-        assert re.search(r"(?im)^\s*USE\s+crypto_data\s*;", sql), name
+    for migration in init_dir.glob("schema-*.sql"):
+        sql = migration.read_text(encoding="utf-8")
+        assert not re.search(r"(?im)^\s*(?:USE|CREATE DATABASE)\b", sql), migration.name
+        assert not re.search(r"\bcrypto_data\.", sql), migration.name
 
 
 def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_bundle():
