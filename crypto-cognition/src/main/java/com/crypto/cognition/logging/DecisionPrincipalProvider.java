@@ -4,6 +4,6 @@ package com.crypto.cognition.logging;
 @FunctionalInterface
 public interface DecisionPrincipalProvider {
 
-    /** @return 已认证用户 ID；系统任务没有用户时返回 {@code null} */
-    Long currentUserId();
+    /** @return 当前已认证用户及其租户，缺少有效身份时返回 {@code null} */
+    DecisionPrincipal currentPrincipal();
 }

@@ -1,6 +1,7 @@
 package com.crypto.api.config;
 
 import com.crypto.api.security.CurrentUserContext;
+import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.cognition.logging.DecisionPrincipalProvider;
 import org.springframework.stereotype.Component;
 
@@ -9,7 +10,12 @@ import org.springframework.stereotype.Component;
 public class ApiDecisionPrincipalProvider implements DecisionPrincipalProvider {
 
     @Override
-    public Long currentUserId() {
-        return CurrentUserContext.userIdOrNull();
+    public DecisionPrincipal currentPrincipal() {
+        var context = CurrentUserContext.get();
+        if (context == null || context.getTenantId() == null || context.getTenantId() <= 0
+                || context.getUserId() == null || context.getUserId() <= 0) {
+            return null;
+        }
+        return new DecisionPrincipal(context.getTenantId(), context.getUserId());
     }
 }

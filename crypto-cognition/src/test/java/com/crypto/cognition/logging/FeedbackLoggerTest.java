@@ -40,7 +40,8 @@ class FeedbackLoggerTest {
 
             context.getBean(FeedbackLogger.class).logFeedbackAsync(
                     FeedbackRequest.builder().alertId("wiring-check").build());
-            context.getBean(DecisionJournalService.class).recordAsync(1L, "SIGNAL_VERDICT", "{}", "{}");
+            context.getBean(DecisionJournalService.class)
+                    .recordAsync(new DecisionPrincipal(8L, 1L), "SIGNAL_VERDICT", "{}", "{}");
 
             verify(executor, times(2)).execute(any(Runnable.class));
         }

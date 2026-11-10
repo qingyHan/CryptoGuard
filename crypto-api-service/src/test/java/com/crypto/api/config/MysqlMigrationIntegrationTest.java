@@ -52,12 +52,12 @@ class MysqlMigrationIntegrationTest {
             first.migrate();
             Map<String, MigrationRow> firstHistory = readHistory(mysql);
 
-            // 12 = 基线 + 其后的版本化迁移；第 7 批新增 C-09（20261108）与 C-13（20261108.1）各一条
-            assertEquals(12, firstHistory.size());
+            assertEquals(13, firstHistory.size());
             assertTrue(firstHistory.get("20260917").success());
             assertTrue(firstHistory.get("20261104").success());
             assertTrue(firstHistory.get("20261108").success());
             assertTrue(firstHistory.get("20261108.1").success());
+            assertTrue(firstHistory.get("20261110").success());
             MigrationRow baseline = firstHistory.get("20260810.99");
             assertNotNull(baseline);
             assertEquals("B20260810_99__baseline_schema.sql", baseline.script());
@@ -127,21 +127,31 @@ class MysqlMigrationIntegrationTest {
                 }
             });
             releaseLegacyDefiners(legacyMysql);
+            execute(legacyMysql, """
+                    INSERT INTO decision_journals (id, user_id, action_type, action_detail)
+                    VALUES ('legacy-journal-scope', 42, 'SIGNAL_VERDICT', '{}')
+                    """);
             adopted.migrate();
             flyway(cleanMysql, MIGRATIONS).migrate();
 
             Map<String, MigrationRow> history = readHistory(legacyMysql);
-            assertEquals(15, history.size());
+            assertEquals(16, history.size());
             assertTrue(history.get("20260917").success());
             assertTrue(history.get("20261104").success());
             assertTrue(history.get("20261108").success());
             assertTrue(history.get("20261108.1").success());
+            assertTrue(history.get("20261110").success());
             assertTrue(history.get("20260807").success());
             assertTrue(history.get("20260808").success());
             assertTrue(history.get("20260809").success());
             assertTrue(history.get("20260810").success());
             assertTrue(history.get("20260811").success());
             assertSchemaIsCurrent(legacyMysql);
+            assertEquals(1, scalarLong(legacyMysql, """
+                    SELECT COUNT(*) FROM decision_journals
+                    WHERE id = 'legacy-journal-scope' AND user_id = 42 AND tenant_id IS NULL
+                    """));
+            execute(legacyMysql, "DELETE FROM decision_journals WHERE id = 'legacy-journal-scope'");
             assertEquals(readSchemaSignature(cleanMysql), readSchemaSignature(legacyMysql));
             assertEquals(readStableDataSignature(cleanMysql), readStableDataSignature(legacyMysql));
             assertEquals(1, runAdoptionPreflight(legacyMysql));
@@ -749,6 +759,15 @@ class MysqlMigrationIntegrationTest {
     }
 
     private void assertSchemaIsCurrent(GenericContainer<?> mysql) throws Exception {
+        assertEquals(3, scalarLong(mysql, """
+                SELECT COUNT(*) FROM information_schema.statistics
+                WHERE table_schema = 'crypto_analysis'
+                  AND table_name = 'decision_journals'
+                  AND index_name = 'idx_decision_journal_scope_time'
+                  AND ((seq_in_index = 1 AND column_name = 'tenant_id')
+                    OR (seq_in_index = 2 AND column_name = 'user_id')
+                    OR (seq_in_index = 3 AND column_name = 'created_at'))
+                """));
         assertEquals(1, scalarLong(mysql, """
                 SELECT COUNT(*) FROM information_schema.statistics
                 WHERE table_schema = 'crypto_analysis'

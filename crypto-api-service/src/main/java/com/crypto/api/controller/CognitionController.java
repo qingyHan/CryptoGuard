@@ -14,6 +14,7 @@ import com.crypto.api.service.DqDiagnosisService;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.api.cognition.routing.CognitionRouteOwnership;
 import com.crypto.api.security.CurrentUserContext;
+import com.crypto.cognition.logging.DecisionPrincipal;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
@@ -861,8 +862,8 @@ public class CognitionController {
             @RequestParam("year") int year,
             @RequestParam("month") int month) {
         Long userId = requireAuthenticatedUserId();
-        log.info("接收到手动触发生成月度报告请求: userId={}, period={}-{}", userId, year, month);
-        String report = monthlyReviewService.generateMonthlyReport(userId, year, month);
+        var principal = new DecisionPrincipal(CurrentUserContext.requireTenantId(), userId);
+        String report = monthlyReviewService.generateMonthlyReport(principal, year, month);
         return ApiResponse.success(report);
     }
 

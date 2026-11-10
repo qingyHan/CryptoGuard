@@ -30,6 +30,7 @@ import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import com.crypto.api.security.AuthContext;
+import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
@@ -1861,7 +1862,8 @@ class CognitionControllerTest {
         int month = 5;
         String mockReport = "# 2026-05 个人复盘报告\n- 触发预警：5次\n- 胜率：60%";
 
-        when(monthlyReviewService.generateMonthlyReport(userId, year, month)).thenReturn(mockReport);
+        var principal = new DecisionPrincipal(1L, userId);
+        when(monthlyReviewService.generateMonthlyReport(principal, year, month)).thenReturn(mockReport);
 
         // When
         ApiResponse<String> response = controller.generateMonthlyReport(year, month);
@@ -1870,7 +1872,7 @@ class CognitionControllerTest {
         assertEquals(200, response.getCode());
         assertEquals(mockReport, response.getData());
         assertNoFallbackMetadata(response);
-        verify(monthlyReviewService, times(1)).generateMonthlyReport(userId, year, month);
+        verify(monthlyReviewService, times(1)).generateMonthlyReport(principal, year, month);
     }
 
     private static void assertNoFallbackMetadata(ApiResponse<?> response) {
