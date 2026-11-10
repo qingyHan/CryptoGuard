@@ -33,11 +33,13 @@ import java.util.stream.Collectors;
 public class AlertNotificationDigestService {
 
     static final String STATUS_PENDING = "PENDING";
+    private static final String RECIPIENT_SCOPE_CHANGED = "DIGEST_" + AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED;
 
     private final NotificationProperties properties;
     private final AlertNotificationDeliveryMapper deliveryMapper;
     private final AlertNotificationRuleMapper ruleMapper;
     private final AlertNotificationChannelClient channelClient;
+    private final AlertNotificationRecipientAccess recipients;
     private final Supplier<LocalDateTime> utcClock;
 
     @Autowired
@@ -45,8 +47,9 @@ public class AlertNotificationDigestService {
             NotificationProperties properties,
             AlertNotificationDeliveryMapper deliveryMapper,
             AlertNotificationRuleMapper ruleMapper,
-            AlertNotificationChannelClient channelClient) {
-        this(properties, deliveryMapper, ruleMapper, channelClient, DateTimeUtil::nowUtc);
+            AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients) {
+        this(properties, deliveryMapper, ruleMapper, channelClient, recipients, DateTimeUtil::nowUtc);
     }
 
     AlertNotificationDigestService(
@@ -54,11 +57,13 @@ public class AlertNotificationDigestService {
             AlertNotificationDeliveryMapper deliveryMapper,
             AlertNotificationRuleMapper ruleMapper,
             AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients,
             Supplier<LocalDateTime> utcClock) {
         this.properties = properties;
         this.deliveryMapper = deliveryMapper;
         this.ruleMapper = ruleMapper;
         this.channelClient = channelClient;
+        this.recipients = recipients;
         this.utcClock = utcClock == null ? DateTimeUtil::nowUtc : utcClock;
     }
 
@@ -158,9 +163,6 @@ public class AlertNotificationDigestService {
         String idempotencyKey = "alert-digest:" + windowStart.toLocalDate();
         AlertNotificationDelivery existing = findDigest(key, idempotencyKey);
         if (existing != null) {
-            if (AlertNotificationRoutingService.STATUS_DELIVERED.equals(existing.getDeliveryStatus())) {
-                return AlertNotificationChannelClient.DeliveryAttempt.skipped("DIGEST_ALREADY_DELIVERED");
-            }
             return deliverPersisted(existing);
         }
 
@@ -199,25 +201,24 @@ public class AlertNotificationDigestService {
             if (concurrent == null) {
                 return AlertNotificationChannelClient.DeliveryAttempt.failed("DIGEST_CLAIM_CONFLICT");
             }
-            return AlertNotificationRoutingService.STATUS_DELIVERED.equals(concurrent.getDeliveryStatus())
-                    ? AlertNotificationChannelClient.DeliveryAttempt.skipped("DIGEST_ALREADY_DELIVERED")
-                    : deliverPersisted(concurrent);
+            return deliverPersisted(concurrent);
         }
         return deliverPersisted(digest);
     }
 
     private AlertNotificationChannelClient.DeliveryAttempt deliverPersisted(
             AlertNotificationDelivery digest) {
-        Map<String, Object> payload = JsonUtil.fromJsonToMap(digest.getPayloadJson());
-        AlertNotificationChannelClient.DeliveryAttempt attempt;
-        if (payload.isEmpty()) {
-            attempt = AlertNotificationChannelClient.DeliveryAttempt.failed("DIGEST_PAYLOAD_INVALID");
-        } else {
-            attempt = channelClient.sendPayload(
-                    AlertNotificationRoutingService.CHANNEL_EMAIL,
-                    payload,
-                    digest.getIdempotencyKey());
+        if (AlertNotificationRoutingService.STATUS_DELIVERED.equals(digest.getDeliveryStatus())) {
+            return AlertNotificationChannelClient.DeliveryAttempt.skipped("DIGEST_ALREADY_DELIVERED");
         }
+        if (RECIPIENT_SCOPE_CHANGED.equals(digest.getRoutingReason())) {
+            return AlertNotificationChannelClient.DeliveryAttempt.skipped(
+                    AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
+        }
+        AlertNotificationChannelClient.DeliveryAttempt attempt = recipients.allows(digest)
+                ? sendDigest(digest)
+                : AlertNotificationChannelClient.DeliveryAttempt.skipped(
+                        AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
         LocalDateTime now = nowUtc();
         digest.setDeliveryStatus(attempt.status());
         digest.setRoutingReason("DIGEST_" + attempt.reason());
@@ -225,6 +226,15 @@ public class AlertNotificationDigestService {
         digest.setUpdatedAt(now);
         deliveryMapper.updateById(digest);
         return attempt;
+    }
+
+    private AlertNotificationChannelClient.DeliveryAttempt sendDigest(AlertNotificationDelivery digest) {
+        Map<String, Object> payload = JsonUtil.fromJsonToMap(digest.getPayloadJson());
+        if (payload.isEmpty()) {
+            return AlertNotificationChannelClient.DeliveryAttempt.failed("DIGEST_PAYLOAD_INVALID");
+        }
+        return channelClient.sendPayload(AlertNotificationRoutingService.CHANNEL_EMAIL, payload,
+                digest.getIdempotencyKey());
     }
 
     private AlertNotificationDelivery findDigest(

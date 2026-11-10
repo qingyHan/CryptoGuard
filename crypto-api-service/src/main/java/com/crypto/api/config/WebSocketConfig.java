@@ -6,6 +6,7 @@ import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.context.annotation.Bean;
 import com.crypto.api.websocket.WebSocketSessionRegistry;
+import com.crypto.api.websocket.WebSocketPushService;
 import com.crypto.api.security.JwtRevocationService;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.security.JwtAccessAuthentication;
@@ -24,6 +25,7 @@ import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
@@ -144,7 +146,12 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     if (!sessionRegistry.authenticated(accessor.getSessionId(), access)) {
                         throw new MessageDeliveryException("WebSocket session cannot be authenticated");
                     }
-                    accessor.setUser(access.authentication());
+                    AuthContext account = access.account();
+                    var brokerIdentity = UsernamePasswordAuthenticationToken.authenticated(
+                            WebSocketPushService.notificationUserKey(account.getTenantId(), account.getUserId()),
+                            null, access.authentication().getAuthorities());
+                    brokerIdentity.setDetails(account);
+                    accessor.setUser(brokerIdentity);
                 }
                 // 实时通道只负责服务端推送。客户端不能直接向 broker 主题注入伪造业务事件。
                 if (accessor != null && StompCommand.SEND.equals(accessor.getCommand())) {

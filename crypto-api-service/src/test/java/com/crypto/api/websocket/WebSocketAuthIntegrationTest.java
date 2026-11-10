@@ -52,6 +52,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.crypto.api.security.JwtRevocationService;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -273,6 +274,44 @@ class WebSocketAuthIntegrationTest {
         StompSession session = connect(token, reconnected);
         session.subscribe("/topic/tenant/1/alerts", reconnected);
         Assertions.assertNotNull(reconnected.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void notificationQueueUsesCurrentTenantEvenWhenUsernameAndTokenStayTheSame() throws Exception {
+        String token = buildAccessToken();
+        setTenant(2L);
+        StompSession session = connect(token, new TestSessionHandler());
+        CompletableFuture<Void> currentTenantMessage = new CompletableFuture<>();
+        CompletableFuture<Void> previousTenantMessage = new CompletableFuture<>();
+        session.subscribe("/user/queue/notifications", new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return Map.class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+                Object message = ((Map<?, ?>) payload).get("message");
+                if ("current-tenant".equals(message)) {
+                    currentTenantMessage.complete(null);
+                } else if ("previous-tenant".equals(message)) {
+                    previousTenantMessage.complete(null);
+                }
+            }
+        });
+
+        for (int attempt = 0; attempt < 20 && !currentTenantMessage.isDone(); attempt++) {
+            webSocketPushService.pushToUser(1L, 1L, Map.of("message", "previous-tenant"));
+            webSocketPushService.pushToUser(2L, 1L, Map.of("message", "current-tenant"));
+            try {
+                currentTenantMessage.get(100, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException waitingForSubscription) {
+                // 等待 broker 完成订阅，再同时验证两个租户的发送结果。
+            }
+        }
+        Assertions.assertTrue(currentTenantMessage.isDone(), "当前租户的合法通知应送达");
+        Assertions.assertThrows(TimeoutException.class, () -> previousTenantMessage.get(300, TimeUnit.MILLISECONDS));
+        session.disconnect();
     }
 
     private StompSession connect(String token, TestSessionHandler sessionHandler) throws Exception {

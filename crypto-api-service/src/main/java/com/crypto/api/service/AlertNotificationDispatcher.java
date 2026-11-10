@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static com.crypto.api.service.AlertNotificationRoutingService.*;
 
@@ -33,6 +34,7 @@ public class AlertNotificationDispatcher {
     private final AlertNotificationDeliveryMapper mapper;
     private final RealtimeEventPublisher webSocketPushService;
     private final AlertNotificationChannelClient channelClient;
+    private final AlertNotificationRecipientAccess recipients;
     private final TransactionTemplate transaction;
     private final java.util.function.Supplier<LocalDateTime> clock;
     private final int maxAttempts;
@@ -43,13 +45,15 @@ public class AlertNotificationDispatcher {
     @Autowired
     public AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
             RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients,
             PlatformTransactionManager transactionManager, com.crypto.api.config.NotificationProperties properties) {
-        this(mapper, webSocketPushService, channelClient, transactionManager, DateTimeUtil::nowUtc,
+        this(mapper, webSocketPushService, channelClient, recipients, transactionManager, DateTimeUtil::nowUtc,
                 properties.getMaxAttempts());
     }
 
     AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
             RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients,
             PlatformTransactionManager transactionManager, java.util.function.Supplier<LocalDateTime> clock,
             int maxAttempts) {
         if (maxAttempts < 1) {
@@ -59,6 +63,7 @@ public class AlertNotificationDispatcher {
         this.mapper = mapper;
         this.webSocketPushService = webSocketPushService;
         this.channelClient = channelClient;
+        this.recipients = recipients;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
         this.transaction.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -115,10 +120,23 @@ public class AlertNotificationDispatcher {
 
     String deliver(AlertNotificationDelivery row) {
         LocalDateTime now = clock.get();
+        // 账户查询失败交由分发事务回滚，留待后续重新领取。
+        if (!recipients.allows(row)) {
+            row.setDeliveryStatus(STATUS_SKIPPED);
+            row.setRoutingReason(AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
+            row.setNextAttemptAt(null);
+            row.setUpdatedAt(now);
+            if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务写回失败");
+            return STATUS_SKIPPED;
+        }
         AlertNotificationChannelClient.DeliveryAttempt attempt;
         try {
             if (AlertNotificationDelivery.TYPE_ALERT_EVENT.equals(row.getNotificationType())) {
                 AlertRecord alert = JsonUtil.fromJsonOrThrow(row.getPayloadJson(), AlertRecord.class);
+                if (!Objects.equals(row.getTenantId(), alert.getTenantId())
+                        || !Objects.equals(row.getUserId(), alert.getUserId())) {
+                    throw new IllegalArgumentException("告警事件与通知任务的归属不一致");
+                }
                 webSocketPushService.pushAlert(alert);
                 webSocketPushService.pushAlertToSymbol(alert.getSymbol(), alert);
                 if (alert.getUserId() == null) {
@@ -133,7 +151,7 @@ public class AlertNotificationDispatcher {
                 Map<String, Object> payload = JsonUtil.fromJsonToMap(row.getPayloadJson());
                 if (payload.isEmpty()) throw new IllegalArgumentException("通知载荷为空，禁止重建伪造内容");
                 if (CHANNEL_IN_APP_WEBSOCKET.equals(row.getChannel())) {
-                    attempt = webSocketPushService.pushToUser(row.getUsername(), payload)
+                    attempt = webSocketPushService.pushToUser(row.getTenantId(), row.getUserId(), payload)
                             ? AlertNotificationChannelClient.DeliveryAttempt.delivered("BROKER_ACCEPTED")
                             : AlertNotificationChannelClient.DeliveryAttempt.failed("WEBSOCKET_PUSH_FAILED");
                 } else if (now.getHour() >= 22 || now.getHour() < 7) {

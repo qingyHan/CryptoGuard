@@ -334,28 +334,23 @@ public class WebSocketPushService implements RealtimeEventPublisher {
         }
     }
 
-    /**
-     * 推送消息到指定用户
-     * <p>
-     * 客户端需要订阅 /user/queue/notifications 队列
-     *
-     * @param username 用户名
-     * @param message  消息内容
-     */
+    /** STOMP 用户队列以连接认证时的租户与用户作为路由键。 */
+    public static String notificationUserKey(long tenantId, long userId) {
+        return tenantId + ":" + userId;
+    }
+
     @Override
-    public boolean pushToUser(String username, Object message) {
-        if (username == null || username.isBlank() || message == null) {
-            log.warn("pushToUser参数无效：用户名={}", username);
+    public boolean pushToUser(long tenantId, long userId, Object message) {
+        if (tenantId <= 0 || userId <= 0 || message == null) {
+            log.warn("站内通知缺少有效的接收范围或载荷: tenantId={}, userId={}", tenantId, userId);
             return false;
         }
         try {
-            messagingTemplate.convertAndSendToUser(username, "/queue/notifications", message);
-
-            log.debug("推送消息给用户：{}", username);
+            messagingTemplate.convertAndSendToUser(notificationUserKey(tenantId, userId), "/queue/notifications", message);
             return true;
-
         } catch (Exception e) {
-            log.error("推送消息给用户失败：{}", e.getMessage(), e);
+            log.error("站内通知推送失败: tenantId={}, userId={}, failureType={}",
+                    tenantId, userId, e.getClass().getSimpleName());
             return false;
         }
     }

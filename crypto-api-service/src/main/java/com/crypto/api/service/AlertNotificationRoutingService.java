@@ -308,7 +308,7 @@ public class AlertNotificationRoutingService {
         Long tenantId = alertRecord.getTenantId();
         if (alertRecord.getUserId() != null) {
             User user = userMapper.selectById(alertRecord.getUserId());
-            if (!isEligibleUser(user, tenantId)) {
+            if (!AlertNotificationRecipientAccess.isEligible(user, tenantId)) {
                 return List.of();
             }
             return List.of(new UserRouteTarget(user.getId(), user.getUsername()));
@@ -347,19 +347,9 @@ public class AlertNotificationRoutingService {
 
         return userIds.stream()
                 .map(usersById::get)
-                .filter(user -> isEligibleUser(user, tenantId))
+                .filter(user -> AlertNotificationRecipientAccess.isEligible(user, tenantId))
                 .map(user -> new UserRouteTarget(user.getId(), user.getUsername()))
                 .toList();
-    }
-
-    private boolean isEligibleUser(User user, Long tenantId) {
-        if (user == null || user.getUsername() == null || user.getUsername().isBlank()) {
-            return false;
-        }
-        if (!Objects.equals(tenantId, user.getTenantId())) {
-            return false;
-        }
-        return user.getStatus() == null || user.getStatus() == 1;
     }
 
     private List<String> listSubscribedSymbols(Long tenantId, Long userId) {

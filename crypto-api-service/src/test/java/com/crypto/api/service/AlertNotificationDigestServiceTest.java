@@ -3,8 +3,10 @@ package com.crypto.api.service;
 import com.crypto.api.config.NotificationProperties;
 import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.entity.AlertNotificationRule;
+import com.crypto.api.entity.User;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
 import com.crypto.api.repository.AlertNotificationRuleMapper;
+import com.crypto.api.repository.UserMapper;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,6 +39,8 @@ class AlertNotificationDigestServiceTest {
 
     @Mock
     private AlertNotificationChannelClient channelClient;
+    @Mock
+    private UserMapper users;
 
     @Mock
     private ScheduledJobCoordinator scheduledJobCoordinator;
@@ -54,6 +58,7 @@ class AlertNotificationDigestServiceTest {
                 .thenReturn(List.of(first, duplicate, second))
                 .thenReturn(List.of());
         when(ruleMapper.selectList(any())).thenReturn(List.of(emailRule("*", "LOW")));
+        activeRecipientInTenant(1L);
         when(channelClient.sendPayload(
                 eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), anyString()))
                 .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
@@ -114,6 +119,7 @@ class AlertNotificationDigestServiceTest {
                 .id(99L)
                 .tenantId(1L)
                 .userId(42L)
+                .username("alice")
                 .channel(AlertNotificationRoutingService.CHANNEL_EMAIL)
                 .deliveryStatus(AlertNotificationRoutingService.STATUS_FAILED)
                 .notificationType("ALERT_DIGEST")
@@ -125,6 +131,7 @@ class AlertNotificationDigestServiceTest {
                 .thenReturn(List.of(failedDigest))
                 .thenReturn(List.of());
         when(ruleMapper.selectList(any())).thenReturn(List.of());
+        activeRecipientInTenant(1L);
         when(channelClient.sendPayload(
                 eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), eq("alert-digest:2026-07-28")))
                 .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
@@ -133,6 +140,27 @@ class AlertNotificationDigestServiceTest {
 
         assertEquals(AlertNotificationRoutingService.STATUS_DELIVERED, failedDigest.getDeliveryStatus());
         verify(deliveryMapper).updateById(failedDigest);
+    }
+
+    @Test
+    void digestShouldSkipPersistedAndNewMailAfterTenantChange() {
+        AlertNotificationDelivery oldDigest = delivery(99L, "old-digest", "MULTI", "HIGH", 1);
+        oldDigest.setNotificationType(AlertNotificationDelivery.TYPE_ALERT_DIGEST);
+        oldDigest.setDeliveryStatus(AlertNotificationRoutingService.STATUS_FAILED);
+        when(channelClient.isConfigured(AlertNotificationRoutingService.CHANNEL_EMAIL)).thenReturn(true);
+        when(deliveryMapper.selectList(any()))
+                .thenReturn(List.of(oldDigest))
+                .thenReturn(List.of(delivery(1L, "alert-1", "BTC-USDT", "HIGH", 2)))
+                .thenReturn(List.of());
+        when(ruleMapper.selectList(any())).thenReturn(List.of(emailRule("*", "LOW")));
+        activeRecipientInTenant(2L);
+
+        AlertNotificationDigestService.DigestRunResult result = service(enabledProperties()).deliverPreviousDayDigest();
+
+        assertEquals(1, result.skipped());
+        assertEquals(AlertNotificationRoutingService.STATUS_SKIPPED, oldDigest.getDeliveryStatus());
+        assertEquals("DIGEST_RECIPIENT_SCOPE_CHANGED", oldDigest.getRoutingReason());
+        verify(channelClient, never()).sendPayload(anyString(), any(), anyString());
     }
 
     @Test
@@ -154,7 +182,13 @@ class AlertNotificationDigestServiceTest {
                 deliveryMapper,
                 ruleMapper,
                 channelClient,
+                new AlertNotificationRecipientAccess(users),
                 () -> LocalDateTime.of(2026, 7, 30, 0, 5));
+    }
+
+    private void activeRecipientInTenant(long tenantId) {
+        when(users.selectById(42L)).thenReturn(User.builder()
+                .id(42L).tenantId(tenantId).username("alice").status(1).build());
     }
 
     private NotificationProperties enabledProperties() {

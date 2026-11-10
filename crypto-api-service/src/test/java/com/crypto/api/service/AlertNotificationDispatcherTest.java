@@ -1,12 +1,18 @@
 package com.crypto.api.service;
 
 import com.crypto.api.entity.AlertNotificationDelivery;
+import com.crypto.api.entity.User;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
+import com.crypto.api.repository.UserMapper;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.JsonUtil;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -18,15 +24,23 @@ class AlertNotificationDispatcherTest {
     private final AlertNotificationDeliveryMapper mapper = mock(AlertNotificationDeliveryMapper.class);
     private final RealtimeEventPublisher realtime = mock(RealtimeEventPublisher.class);
     private final AlertNotificationChannelClient client = mock(AlertNotificationChannelClient.class);
+    private final UserMapper users = mock(UserMapper.class);
     private final LocalDateTime noon = LocalDateTime.of(2026, 9, 12, 12, 0);
 
+    @BeforeEach
+    void activeRecipient() {
+        when(users.selectById(42L)).thenReturn(User.builder()
+                .id(42L).tenantId(1L).username("alice").status(1).build());
+    }
+
     private AlertNotificationDispatcher dispatcher(LocalDateTime now) {
-        return new AlertNotificationDispatcher(mapper, realtime, client,
+        return new AlertNotificationDispatcher(mapper, realtime, client, new AlertNotificationRecipientAccess(users),
                 mock(PlatformTransactionManager.class), () -> now, 8);
     }
 
     private AlertNotificationDelivery task(String channel) {
         return AlertNotificationDelivery.builder().id(1L).notificationType("ALERT")
+                .tenantId(1L).userId(42L)
                 .channel(channel).username("alice").payloadJson("{\"message\":\"原始通知\"}")
                 .idempotencyKey("alert:10:2:42:" + channel).attemptCount(0).deliveryStatus("PENDING").build();
     }
@@ -77,9 +91,35 @@ class AlertNotificationDispatcherTest {
     void brokerFailureStaysRetryableAndDatabaseFailurePropagates() {
         AlertNotificationDelivery task = task("IN_APP_WEBSOCKET");
         when(mapper.updateById(task)).thenReturn(1, 0);
-        when(realtime.pushToUser(eq("alice"), any())).thenReturn(false, true);
+        when(realtime.pushToUser(eq(1L), eq(42L), any())).thenReturn(false, true);
         assertEquals("FAILED", dispatcher(noon).deliver(task));
         assertThrows(IllegalStateException.class, () -> dispatcher(noon).deliver(task));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"IN_APP_WEBSOCKET", "WEBHOOK", "EMAIL", "TELEGRAM"})
+    void tenantChangeSkipsPendingDeliveryForEveryChannel(String channel) {
+        AlertNotificationDelivery task = task(channel);
+        when(users.selectById(42L)).thenReturn(User.builder()
+                .id(42L).tenantId(2L).username("alice").status(1).build());
+        when(mapper.updateById(task)).thenReturn(1);
+
+        assertEquals("SKIPPED", dispatcher(noon).deliver(task));
+        assertEquals("RECIPIENT_SCOPE_CHANGED", task.getRoutingReason());
+        assertEquals(0, task.getAttemptCount());
+        assertNull(task.getNextAttemptAt());
+        verifyNoInteractions(realtime, client);
+    }
+
+    @Test
+    void accountLookupFailureLeavesDeliveryAvailableForRetry() {
+        AlertNotificationDelivery task = task("IN_APP_WEBSOCKET");
+        when(users.selectById(42L)).thenThrow(new DataAccessResourceFailureException("account store unavailable"));
+
+        assertThrows(DataAccessResourceFailureException.class, () -> dispatcher(noon).deliver(task));
+        assertEquals("PENDING", task.getDeliveryStatus());
+        assertEquals(0, task.getAttemptCount());
+        verifyNoInteractions(mapper, realtime, client);
     }
 
     @Test
@@ -106,6 +146,7 @@ class AlertNotificationDispatcherTest {
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY).symbol("BTC-USDT").metadata(metadata).build();
         AlertNotificationDelivery task = task("ALERT_BROADCAST");
         task.setNotificationType("ALERT_EVENT");
+        task.setUserId(alert.getUserId());
         task.setPayloadJson(JsonUtil.toJson(alert));
         when(mapper.updateById(task)).thenReturn(1);
         org.mockito.ArgumentCaptor<com.crypto.common.entity.ArbitrageAlertEvent> pushed =
@@ -125,6 +166,7 @@ class AlertNotificationDispatcherTest {
                 .metadata(Map.of("minExchange", "okx", "maxExchange", "binance")).build();
         AlertNotificationDelivery task = task("ALERT_BROADCAST");
         task.setNotificationType("ALERT_EVENT");
+        task.setUserId(alert.getUserId());
         task.setPayloadJson(JsonUtil.toJson(alert));
         when(mapper.updateById(task)).thenReturn(1);
         org.mockito.ArgumentCaptor<com.crypto.common.entity.ArbitrageAlertEvent> pushed =
@@ -148,6 +190,12 @@ class AlertNotificationDispatcherTest {
         task.setPayloadJson(JsonUtil.toJson(alert));
         when(mapper.updateById(task)).thenReturn(1);
         assertEquals("DELIVERED", dispatcher(noon).deliver(task));
+
+        when(users.selectById(42L)).thenReturn(User.builder()
+                .id(42L).tenantId(1L).username("alice").status(0).build());
+        task.setDeliveryStatus("PENDING");
+        assertEquals("SKIPPED", dispatcher(noon).deliver(task));
+
         verify(realtime).pushAlert(any());
         verify(realtime, never()).pushArbitrage(any());
     }
