@@ -510,6 +510,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
         payload.put("principalType", context.principalType());
         payload.put("requestId", context.requestId());
         payload.put("scope", context.scope().wireValue());
+        payload.put("tenantId", context.tenantId());
         payload.put("userId", context.userId());
         try {
             byte[] canonical = objectMapper.writeValueAsBytes(payload);
@@ -529,14 +530,15 @@ public class CognitionPyClient implements CognitionSidecarGateway {
     public record PrincipalContext(
             String requestId,
             String principalType,
-            Long userId,
+            long userId,
+            long tenantId,
             CognitionPrincipalScope scope,
             long issuedAt,
             long expiresAt
     ) {
-        public static PrincipalContext user(long userId, String requestId, CognitionPrincipalScope scope) {
+        public static PrincipalContext user(long userId, long tenantId, String requestId, CognitionPrincipalScope scope) {
             long issuedAt = Instant.now().getEpochSecond();
-            return new PrincipalContext(requestId, "USER", userId, scope, issuedAt, issuedAt + 90);
+            return new PrincipalContext(requestId, "USER", userId, tenantId, scope, issuedAt, issuedAt + 90);
         }
     }
 

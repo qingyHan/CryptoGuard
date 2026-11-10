@@ -169,7 +169,7 @@ class CognitionPyClientTest {
 
             client.post("/api/cognition/agent/chat", Map.of("query", "hello"),
                     new CognitionPyClient.PrincipalContext(
-                            "request-0001", "USER", 1001L, CognitionPrincipalScope.CHAT, issuedAt, issuedAt + 90));
+                            "request-0001", "USER", 1001L, 8L, CognitionPrincipalScope.CHAT, issuedAt, issuedAt + 90));
 
             assertEquals(2, principal.get().split("\\.").length);
             String encodedPayload = principal.get().split("\\.")[0];
@@ -177,6 +177,7 @@ class CognitionPyClientTest {
             var signedPayload = new ObjectMapper().readTree(
                     new String(java.util.Base64.getUrlDecoder().decode(encodedPayload), StandardCharsets.UTF_8));
             assertEquals("USER", signedPayload.path("principalType").asText());
+            assertEquals(8L, signedPayload.path("tenantId").asLong());
             assertEquals("agent.chat", signedPayload.path("scope").asText());
         } finally {
             server.stop(0);

@@ -248,7 +248,8 @@ class CognitionControllerTest {
         assertEquals("request-signed-1", context.requestId());
         assertEquals("USER", context.principalType());
         assertEquals(1001L, context.userId());
-        assertEquals("agent.chat", context.scope());
+        assertEquals(1L, context.tenantId());
+        assertEquals("agent.chat", context.scope().wireValue());
         assertTrue(context.expiresAt() > context.issuedAt());
         verify(cognitionPyClient, never()).post(eq("/api/cognition/agent/chat"), any());
     }

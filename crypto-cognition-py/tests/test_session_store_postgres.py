@@ -16,6 +16,7 @@ import pytest
 import pytest_asyncio
 
 from crypto_cognition_sidecar.agent.session_store import (
+    ChatOwner,
     ChatSessionStore,
     RequestIdConflictError,
     SessionInvalidatedError,
@@ -69,14 +70,14 @@ async def store():
 async def _session(store: ChatSessionStore, user_id: int = 42) -> str:
     session_id = f"{store._test_prefix}-{uuid.uuid4().hex[:24]}"
     assert len(session_id) <= 64
-    assert await store.upsert_session(session_id, "BTC-USDT", user_id, "lease test")
+    assert await store.upsert_session(session_id, "BTC-USDT", ChatOwner(8, user_id), "lease test")
     return session_id
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("spec_version", ["2.0", "2.4"])
 async def test_asgi_disconnect_releases_real_turn_and_allows_next_request(store, monkeypatch, spec_version):
-    from starlette.requests import ClientDisconnect
+    from starlette.requests import ClientDisconnect, Request
 
     from crypto_cognition_sidecar.api.routes import agent as route
 
@@ -96,9 +97,14 @@ async def test_asgi_disconnect_releases_real_turn_and_allows_next_request(store,
     monkeypatch.setattr(route, "get_agent_orchestrator", lambda: BlockingOrchestrator())
     request = route.AgentChatRequest(
         sessionId=session_id, symbol="BTC-USDT", query="取消回收验收",
-        requestId="request-disconnect-test", userId=42,
+        requestId="request-disconnect-test",
     )
-    response = await route.stream_chat(request)
+    http_request = Request({"type": "http"})
+    http_request.state.principal_context = {
+        "principalType": "USER", "scope": "agent.chat", "requestId": request.request_id,
+        "tenantId": 8, "userId": 42,
+    }
+    response = await route.stream_chat(request, http_request)
 
     async def receive():
         await started.wait()
@@ -121,29 +127,29 @@ async def test_asgi_disconnect_releases_real_turn_and_allows_next_request(store,
         await asyncio.wait_for(response(scope, receive, send), timeout=5)
 
     assert cancelled.is_set()
-    assert await store.get_messages(session_id, 42) == []
+    assert await store.get_messages(session_id, ChatOwner(8, 42)) == []
     async with store._pool.acquire() as conn:
         assert await conn.fetchval(
             "SELECT status FROM cog_chat_turn WHERE session_id=$1 AND request_id=$2",
             session_id, request.request_id,
         ) == "FAILED"
     # 新请求能立即获租约，不必等待旧RUNNING轮次过期。
-    next_claim = await store.begin_turn(session_id, "request-after-disconnect", "a" * 64, 42)
+    next_claim = await store.begin_turn(session_id, "request-after-disconnect", "a" * 64, ChatOwner(8, 42))
     assert next_claim.status == "CLAIMED"
     await store.fail_turn(session_id, "request-after-disconnect", next_claim.owner_token)
 
 
 @pytest.mark.asyncio
-async def test_history_restores_completed_turn_fallback_without_cross_user_access(store):
+async def test_completed_turn_and_session_are_scoped_by_user_and_tenant(store):
     session_id = await _session(store)
-    claim = await store.begin_turn(session_id, "request-fallback", "a" * 64, 42)
+    claim = await store.begin_turn(session_id, "request-fallback", "a" * 64, ChatOwner(8, 42))
     await store.add_message(
         session_id,
         "user",
         "只读问题",
         request_id="request-fallback",
         owner_token=claim.owner_token,
-        user_id=42,
+        owner=ChatOwner(8, 42),
     )
     await store.complete_turn(
         session_id,
@@ -159,9 +165,9 @@ async def test_history_restores_completed_turn_fallback_without_cross_user_acces
         "证据摘要",
         steps=[{"stepIndex": 1}],
         view_spec={"type": "KLINE"},
-        user_id=42,
+        owner=ChatOwner(8, 42),
     )
-    messages = await store.get_messages(session_id, 42)
+    messages = await store.get_messages(session_id, ChatOwner(8, 42))
     user = next(item for item in messages if item["role"] == "user")
     assistant = next(item for item in messages if item["role"] == "assistant")
     assert user["is_template_fallback"] is None
@@ -170,7 +176,16 @@ async def test_history_restores_completed_turn_fallback_without_cross_user_acces
     assert assistant["fallback_reason"] == "llm_unavailable"
     assert assistant["steps"] == [{"stepIndex": 1}]
     assert assistant["view_spec"] == {"type": "KLINE"}
-    assert await store.get_messages(session_id, 43) == []
+    assert await store.get_messages(session_id, ChatOwner(8, 43)) == []
+    other_tenant = ChatOwner(9, 42)
+    assert all(row["session_id"] != session_id for row in await store.list_sessions(other_tenant))
+    assert await store.get_messages(session_id, other_tenant) == []
+    assert await store.get_history(session_id, other_tenant) == []
+    assert not await store.upsert_session(session_id, "BTC-USDT", other_tenant)
+    with pytest.raises(PermissionError):
+        await store.begin_turn(session_id, "request-fallback", "a" * 64, other_tenant)
+    assert not await store.delete_session(session_id, other_tenant)
+    assert any(row["session_id"] == session_id for row in await store.list_sessions(ChatOwner(8, 42)))
     # 同时占用多个池连接，保证新旧连接均遵循同一编解码契约。
     async with store._pool.acquire() as first, store._pool.acquire() as second:
         for conn in (first, second):
@@ -202,9 +217,9 @@ async def test_double_encoded_history_migration_is_lossless_and_idempotent(store
             "fallbackReason": "llm_unavailable",
         },
     }
-    claim = await store.begin_turn(session_id, "legacy-json", "b" * 64, 42)
+    claim = await store.begin_turn(session_id, "legacy-json", "b" * 64, ChatOwner(8, 42))
     await store.complete_turn(
-        session_id, "legacy-json", claim.owner_token, response, "原始证据", user_id=42
+        session_id, "legacy-json", claim.owner_token, response, "原始证据", owner=ChatOwner(8, 42)
     )
     encoded = json.dumps(response)
     if wrapped:
@@ -221,10 +236,10 @@ async def test_double_encoded_history_migration_is_lossless_and_idempotent(store
         )
     for _ in range(2):
         await store._init_tables(store._pool)
-        replay = await store.begin_turn(session_id, "legacy-json", "b" * 64, 42)
+        replay = await store.begin_turn(session_id, "legacy-json", "b" * 64, ChatOwner(8, 42))
         assert replay.status == "COMPLETED"
         assert replay.response == response
-        messages = await store.get_messages(session_id, 42)
+        messages = await store.get_messages(session_id, ChatOwner(8, 42))
         assert messages[0]["is_template_fallback"] is True
         assert messages[0]["steps"] == [{"stepIndex": 1}]
         assert messages[0]["view_spec"] == {"type": "KLINE"}
@@ -234,14 +249,14 @@ async def test_double_encoded_history_migration_is_lossless_and_idempotent(store
 async def test_invalid_legacy_json_rolls_back_normalization(store):
     session_id = await _session(store)
     response = {"schemaVersion": 1, "response": {"answer": "保留原始证据"}}
-    claim = await store.begin_turn(session_id, "invalid-json", "c" * 64, 42)
+    claim = await store.begin_turn(session_id, "invalid-json", "c" * 64, ChatOwner(8, 42))
     await store.complete_turn(
         session_id,
         "invalid-json",
         claim.owner_token,
         response,
         "保留原始证据",
-        user_id=42,
+        owner=ChatOwner(8, 42),
     )
     async with store._pool.acquire() as conn:
         await conn.execute(
@@ -288,7 +303,7 @@ async def test_parallel_startup_serializes_schema_and_index_migration():
                 SELECT count(*)
                 FROM pg_index
                 WHERE indexrelid IN (
-                    to_regclass('idx_cog_chat_session_user'),
+                    to_regclass('idx_cog_chat_session_owner'),
                     to_regclass('idx_cog_chat_message_session'),
                     to_regclass('idx_cog_chat_message_session_request'),
                     to_regclass('idx_cog_chat_turn_lease')
@@ -329,13 +344,14 @@ async def test_invalid_index_is_rebuilt_during_startup():
 
 
 @pytest.mark.asyncio
-async def test_legacy_message_and_step_schema_migrates_without_data_loss():
+async def test_legacy_migration_only_clears_sessions_without_a_trusted_owner():
     if not _DSN:
         pytest.skip("TEST_POSTGRES_DSN is not configured")
     pool = await asyncpg.create_pool(_DSN, min_size=1, max_size=2, command_timeout=30)
     suffix = uuid.uuid4().hex[:12]
     session_id = f"legacy-{suffix}"
     message_id = f"message-{suffix}"
+    unscoped_session_id = f"unscoped-{suffix}"
     try:
         async with pool.acquire() as conn, conn.transaction():
             for table in (
@@ -350,6 +366,8 @@ async def test_legacy_message_and_step_schema_migrates_without_data_loss():
                 """
                 CREATE TABLE cog_chat_session (
                     session_id VARCHAR(64) PRIMARY KEY,
+                    tenant_id BIGINT,
+                    user_id BIGINT,
                     symbol VARCHAR(32) NOT NULL,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -385,8 +403,10 @@ async def test_legacy_message_and_step_schema_migrates_without_data_loss():
                 """
             )
             await conn.execute(
-                "INSERT INTO cog_chat_session(session_id, symbol) VALUES ($1, 'BTC-USDT')",
+                "INSERT INTO cog_chat_session(session_id, tenant_id, user_id, symbol) "
+                "VALUES ($1, 8, 42, 'BTC-USDT'), ($2, NULL, 42, 'BTC-USDT')",
                 session_id,
+                unscoped_session_id,
             )
             await conn.execute(
                 "INSERT INTO cog_chat_message(message_id, session_id, sender, content) "
@@ -402,6 +422,31 @@ async def test_legacy_message_and_step_schema_migrates_without_data_loss():
                 session_id,
                 message_id,
             )
+            await conn.execute(
+                "INSERT INTO cog_chat_message(message_id, session_id, sender, content) "
+                "VALUES ('unscoped-message', $1, 'agent', 'old answer')",
+                unscoped_session_id,
+            )
+            await conn.execute(
+                "INSERT INTO cog_chat_step(session_id, message_id, step_number) "
+                "VALUES ($1, 'unscoped-message', 1)",
+                unscoped_session_id,
+            )
+            await conn.execute(
+                """
+                CREATE TABLE cog_chat_turn (
+                    session_id VARCHAR(64) NOT NULL, request_id VARCHAR(64) NOT NULL,
+                    status VARCHAR(16) NOT NULL, response JSONB,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    PRIMARY KEY (session_id, request_id)
+                )
+                """
+            )
+            await conn.execute(
+                "INSERT INTO cog_chat_turn(session_id, request_id, status) VALUES ($1, 'old-request', 'FAILED')",
+                unscoped_session_id,
+            )
 
         await ChatSessionStore._init_tables(pool)
         await ChatSessionStore._init_indexes(pool)
@@ -411,6 +456,15 @@ async def test_legacy_message_and_step_schema_migrates_without_data_loss():
         await ChatSessionStore._init_indexes(pool)
 
         async with pool.acquire() as conn:
+            for table in ("cog_chat_session", "cog_chat_message", "cog_chat_step", "cog_chat_turn"):
+                assert await conn.fetchval(
+                    f"SELECT count(*) FROM {table} WHERE session_id = $1", unscoped_session_id
+                ) == 0
+            with pytest.raises(asyncpg.NotNullViolationError):
+                await conn.execute(
+                    "INSERT INTO cog_chat_session(session_id, user_id, symbol) VALUES ($1, 42, 'BTC-USDT')",
+                    unscoped_session_id,
+                )
             row = await conn.fetchrow(
                 "SELECT role, content, steps FROM cog_chat_message WHERE message_id = $1",
                 message_id,
@@ -446,7 +500,7 @@ async def test_legacy_message_and_step_schema_migrates_without_data_loss():
 async def test_same_request_concurrent_claim_has_exactly_one_owner(store):
     session_id = await _session(store)
     claims = await asyncio.gather(
-        *[store.begin_turn(session_id, "request-concurrent", "a" * 64, 42) for _ in range(2)]
+        *[store.begin_turn(session_id, "request-concurrent", "a" * 64, ChatOwner(8, 42)) for _ in range(2)]
     )
 
     assert [claim.status for claim in claims].count("CLAIMED") == 1
@@ -458,8 +512,8 @@ async def test_same_request_concurrent_claim_has_exactly_one_owner(store):
 async def test_different_requests_in_one_session_serialize(store):
     session_id = await _session(store)
     claims = await asyncio.gather(
-        store.begin_turn(session_id, "request-a", "a" * 64, 42),
-        store.begin_turn(session_id, "request-b", "b" * 64, 42),
+        store.begin_turn(session_id, "request-a", "a" * 64, ChatOwner(8, 42)),
+        store.begin_turn(session_id, "request-b", "b" * 64, ChatOwner(8, 42)),
     )
 
     assert [claim.status for claim in claims].count("CLAIMED") == 1
@@ -469,7 +523,7 @@ async def test_different_requests_in_one_session_serialize(store):
 @pytest.mark.asyncio
 async def test_expired_attempt_is_reclaimed_and_partial_messages_are_removed(store):
     session_id = await _session(store)
-    first = await store.begin_turn(session_id, "request-reclaim", "a" * 64, 42)
+    first = await store.begin_turn(session_id, "request-reclaim", "a" * 64, ChatOwner(8, 42))
     assert first.owner_token
     await store.add_message(
         session_id,
@@ -477,7 +531,7 @@ async def test_expired_attempt_is_reclaimed_and_partial_messages_are_removed(sto
         "partial",
         request_id="request-reclaim",
         owner_token=first.owner_token,
-        user_id=42,
+        owner=ChatOwner(8, 42),
     )
     async with store._pool.acquire() as conn:
         await conn.execute(
@@ -487,7 +541,7 @@ async def test_expired_attempt_is_reclaimed_and_partial_messages_are_removed(sto
             "request-reclaim",
         )
 
-    second = await store.begin_turn(session_id, "request-reclaim", "a" * 64, 42)
+    second = await store.begin_turn(session_id, "request-reclaim", "a" * 64, ChatOwner(8, 42))
 
     assert second.status == "CLAIMED"
     assert second.owner_token and second.owner_token != first.owner_token
@@ -502,7 +556,7 @@ async def test_expired_attempt_is_reclaimed_and_partial_messages_are_removed(sto
 @pytest.mark.asyncio
 async def test_takeover_fences_old_owner_for_every_mutation(store):
     session_id = await _session(store)
-    first = await store.begin_turn(session_id, "request-fence", "a" * 64, 42)
+    first = await store.begin_turn(session_id, "request-fence", "a" * 64, ChatOwner(8, 42))
     assert first.owner_token
     async with store._pool.acquire() as conn:
         await conn.execute(
@@ -511,7 +565,7 @@ async def test_takeover_fences_old_owner_for_every_mutation(store):
             session_id,
             "request-fence",
         )
-    second = await store.begin_turn(session_id, "request-fence", "a" * 64, 42)
+    second = await store.begin_turn(session_id, "request-fence", "a" * 64, ChatOwner(8, 42))
     assert second.owner_token
 
     assert not await store.renew_turn(session_id, "request-fence", first.owner_token)
@@ -522,7 +576,7 @@ async def test_takeover_fences_old_owner_for_every_mutation(store):
             "stale",
             request_id="request-fence",
             owner_token=first.owner_token,
-            user_id=42,
+            owner=ChatOwner(8, 42),
         )
     with pytest.raises(SessionInvalidatedError):
         await store.complete_turn(
@@ -531,7 +585,7 @@ async def test_takeover_fences_old_owner_for_every_mutation(store):
             first.owner_token,
             {"answer": "stale"},
             "stale",
-            user_id=42,
+            owner=ChatOwner(8, 42),
         )
     assert not await store.fail_turn(session_id, "request-fence", first.owner_token)
     assert await store.renew_turn(session_id, "request-fence", second.owner_token)
@@ -540,7 +594,7 @@ async def test_takeover_fences_old_owner_for_every_mutation(store):
 @pytest.mark.asyncio
 async def test_completion_replay_is_atomic_and_does_not_duplicate_messages(store):
     session_id = await _session(store)
-    claim = await store.begin_turn(session_id, "request-complete", "a" * 64, 42)
+    claim = await store.begin_turn(session_id, "request-complete", "a" * 64, ChatOwner(8, 42))
     assert claim.owner_token
     await store.add_message(
         session_id,
@@ -548,7 +602,7 @@ async def test_completion_replay_is_atomic_and_does_not_duplicate_messages(store
         "question",
         request_id="request-complete",
         owner_token=claim.owner_token,
-        user_id=42,
+        owner=ChatOwner(8, 42),
     )
     response = {
         "schemaVersion": 1,
@@ -560,11 +614,11 @@ async def test_completion_replay_is_atomic_and_does_not_duplicate_messages(store
         claim.owner_token,
         response,
         "saved",
-        user_id=42,
+        owner=ChatOwner(8, 42),
     )
 
-    replay = await store.begin_turn(session_id, "request-complete", "a" * 64, 42)
-    messages = await store.get_messages(session_id, 42)
+    replay = await store.begin_turn(session_id, "request-complete", "a" * 64, ChatOwner(8, 42))
+    messages = await store.get_messages(session_id, ChatOwner(8, 42))
 
     assert replay.status == "COMPLETED"
     assert replay.response == response
@@ -574,10 +628,10 @@ async def test_completion_replay_is_atomic_and_does_not_duplicate_messages(store
 @pytest.mark.asyncio
 async def test_request_fingerprint_conflict_is_permanent(store):
     session_id = await _session(store)
-    await store.begin_turn(session_id, "request-conflict", "a" * 64, 42)
+    await store.begin_turn(session_id, "request-conflict", "a" * 64, ChatOwner(8, 42))
 
     with pytest.raises(RequestIdConflictError):
-        await store.begin_turn(session_id, "request-conflict", "b" * 64, 42)
+        await store.begin_turn(session_id, "request-conflict", "b" * 64, ChatOwner(8, 42))
 
 
 @pytest.mark.asyncio
@@ -601,7 +655,7 @@ async def test_expired_legacy_turn_without_fingerprint_can_be_reclaimed(store):
             str(uuid.uuid4()),
         )
 
-    claim = await store.begin_turn(session_id, request_id, "c" * 64, 42)
+    claim = await store.begin_turn(session_id, request_id, "c" * 64, ChatOwner(8, 42))
 
     assert claim.status == "CLAIMED"
     assert claim.owner_token
@@ -618,9 +672,9 @@ async def test_expired_legacy_turn_without_fingerprint_can_be_reclaimed(store):
 @pytest.mark.asyncio
 async def test_expired_turn_does_not_block_session_delete(store):
     session_id = await _session(store)
-    claim = await store.begin_turn(session_id, "request-delete", "a" * 64, 42)
+    claim = await store.begin_turn(session_id, "request-delete", "a" * 64, ChatOwner(8, 42))
     with pytest.raises(SessionTurnConflictError):
-        await store.delete_session(session_id, 42)
+        await store.delete_session(session_id, ChatOwner(8, 42))
 
     async with store._pool.acquire() as conn:
         await conn.execute(
@@ -629,4 +683,4 @@ async def test_expired_turn_does_not_block_session_delete(store):
             session_id,
         )
     assert claim.owner_token
-    assert await store.delete_session(session_id, 42)
+    assert await store.delete_session(session_id, ChatOwner(8, 42))

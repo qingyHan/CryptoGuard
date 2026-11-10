@@ -238,7 +238,8 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             byte[] payloadBytes = Base64.getUrlDecoder().decode(parts[0]);
             byte[] signature = Base64.getUrlDecoder().decode(parts[1]);
             Map<String, Object> payload = objectMapper.readValue(payloadBytes, Map.class);
-            Set<String> expected = Set.of("expiresAt", "issuedAt", "principalType", "requestId", "scope", "userId");
+            Set<String> expected = Set.of("expiresAt", "issuedAt", "principalType", "requestId", "scope",
+                    "tenantId", "userId");
             if (!new HashSet<>(payload.keySet()).equals(expected)) return null;
             String canonical = Base64.getUrlEncoder().withoutPadding().encodeToString(payloadBytes);
             if (!canonical.equals(parts[0])) return null;
@@ -253,8 +254,7 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
                     || !REQUEST_ID_PATTERN.matcher(requestId).matches()
                     || !(payload.get("scope") instanceof String scope)
                     || !SCOPE_PATTERN.matcher(scope).matches()
-                    || !(payload.get("userId") instanceof Number)
-                    || ((Number) payload.get("userId")).longValue() <= 0
+                    || !isPositiveId(payload.get("userId")) || !isPositiveId(payload.get("tenantId"))
                     || !(payload.get("issuedAt") instanceof Number)
                     || !(payload.get("expiresAt") instanceof Number)) return null;
             long issued = ((Number) payload.get("issuedAt")).longValue();
@@ -267,12 +267,17 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
         }
     }
 
+    private static boolean isPositiveId(Object value) {
+        return (value instanceof Integer || value instanceof Long) && ((Number) value).longValue() > 0;
+    }
+
     private boolean setSecurityContext(Map<String, Object> principal) {
         Long userId = ((Number) principal.get("userId")).longValue();
+        Long tenantId = ((Number) principal.get("tenantId")).longValue();
         UserMapper userMapper = userMapperProvider == null ? null : userMapperProvider.getIfAvailable();
         User user = userMapper == null ? null : userMapper.selectById(userId);
         if (user == null || user.getStatus() == null || user.getStatus() != 1
-                || user.getTenantId() == null) {
+                || !tenantId.equals(user.getTenantId())) {
             return false;
         }
         RoleMapper roleMapper = roleMapperProvider == null ? null : roleMapperProvider.getIfAvailable();
@@ -282,7 +287,7 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
                 .distinct()
                 .toList();
         var context = com.crypto.api.security.AuthContext.builder().userId(userId)
-                .tenantId(user.getTenantId()).username(user.getUsername()).roles(roles).build();
+                .tenantId(tenantId).username(user.getUsername()).roles(roles).build();
         var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
                 context.getUsername(), null, roles.stream()
                         .map(org.springframework.security.core.authority.SimpleGrantedAuthority::new).toList());

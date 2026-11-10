@@ -15,6 +15,7 @@ import pytest
 
 from crypto_cognition_sidecar.agent.contracts import ChatMessage, ChatRole
 from crypto_cognition_sidecar.agent.session_store import (
+    ChatOwner,
     ChatSessionStore,
     RequestIdConflictError,
     TurnClaim,
@@ -110,7 +111,7 @@ async def test_store_operations_fail_before_explicit_startup_initialization():
     store = ChatSessionStore()
 
     with pytest.raises(RuntimeError, match="chat_session_store_not_initialized"):
-        await store.list_sessions(42)
+        await store.list_sessions(ChatOwner(8, 42))
 
 
 @pytest.mark.asyncio
@@ -153,14 +154,13 @@ async def test_upsert_session_executes_insert_on_conflict():
     conn = FakeConn()
     conn.fetchval_result = 1
     store = _store_with(conn)
-    assert await store.upsert_session("sess-1", "BTC-USDT", 42, "诊断 ETH 巨鲸")
+    assert await store.upsert_session("sess-1", "BTC-USDT", ChatOwner(8, 42), "诊断 ETH 巨鲸")
     assert len(conn.execute_calls) == 1
     sql, args = conn.execute_calls[0]
     assert "cog_chat_session" in sql
     assert "ON CONFLICT (session_id) DO NOTHING" in sql
-    assert "user_id IS NOT DISTINCT FROM $2" in conn.fetchval_calls[0][0]
-    # 入参顺序：session_id, user_id, symbol, title
-    assert args == ("sess-1", 42, "BTC-USDT", "诊断 ETH 巨鲸")
+    assert "user_id = $2 AND tenant_id = $3" in conn.fetchval_calls[0][0]
+    assert args == ("sess-1", 42, "BTC-USDT", "诊断 ETH 巨鲸", 8)
 
 
 @pytest.mark.asyncio
@@ -169,7 +169,7 @@ async def test_upsert_session_rejects_another_users_existing_session():
     conn.execute_return = "INSERT 0 0"
     store = _store_with(conn)
 
-    assert await store.upsert_session("sess-1", "BTC-USDT", 999, "越权请求") is False
+    assert await store.upsert_session("sess-1", "BTC-USDT", ChatOwner(8, 999), "越权请求") is False
 
 
 @pytest.mark.asyncio
@@ -178,7 +178,8 @@ async def test_add_message_returns_chatmessage_with_role():
     conn.fetchval_result = 1
     store = _store_with(conn)
     msg = await store.add_message(
-        "sess-1", "user", "hello", request_id="request-0001", owner_token="owner-1"
+        "sess-1", "user", "hello", request_id="request-0001", owner_token="owner-1",
+        owner=ChatOwner(8, 42),
     )
     assert isinstance(msg, ChatMessage)
     assert msg.role == ChatRole.USER
@@ -206,6 +207,7 @@ async def test_add_message_serializes_steps_to_json():
         steps=steps,
         request_id="request-0001",
         owner_token="owner-1",
+        owner=ChatOwner(8, 42),
     )
     _, args = conn.execute_calls[0]
     assert args[2] == "assistant"
@@ -227,6 +229,7 @@ async def test_add_message_persists_grounding_metadata():
         data_missing_reason=None,
         request_id="request-0001",
         owner_token="owner-1",
+        owner=ChatOwner(8, 42),
     )
     sql, args = conn.execute_calls[0]
     assert "grounded" in sql
@@ -242,7 +245,7 @@ async def test_begin_turn_atomically_claims_owned_turn():
     conn.fetchrow_results = [None, None]
     store = _store_with(conn)
 
-    claim = await store.begin_turn("sess-1", "request-0001", "fingerprint", 42)
+    claim = await store.begin_turn("sess-1", "request-0001", "fingerprint", ChatOwner(8, 42))
 
     assert isinstance(claim, TurnClaim)
     assert claim.status == "CLAIMED"
@@ -265,7 +268,7 @@ async def test_begin_turn_returns_completed_response_without_a_second_claim():
     }
     store = _store_with(conn)
 
-    claim = await store.begin_turn("sess-1", "request-0001", "fingerprint", 42)
+    claim = await store.begin_turn("sess-1", "request-0001", "fingerprint", ChatOwner(8, 42))
 
     assert claim.status == "COMPLETED"
     assert claim.response == {"answer": "saved"}
@@ -285,7 +288,7 @@ async def test_begin_turn_rejects_request_id_reuse_with_different_fingerprint():
     store = _store_with(conn)
 
     with pytest.raises(RequestIdConflictError, match="chat_request_id_conflict"):
-        await store.begin_turn("sess-1", "request-0001", "different", 42)
+        await store.begin_turn("sess-1", "request-0001", "different", ChatOwner(8, 42))
 
 
 @pytest.mark.asyncio
@@ -295,7 +298,7 @@ async def test_begin_turn_rejects_unowned_session_before_claiming():
     store = _store_with(conn)
 
     with pytest.raises(PermissionError, match="chat_session_not_found"):
-        await store.begin_turn("sess-1", "request-0001", "fingerprint", 999)
+        await store.begin_turn("sess-1", "request-0001", "fingerprint", ChatOwner(8, 999))
 
     assert not hasattr(conn, "fetchrow_calls")
 
@@ -313,12 +316,13 @@ async def test_add_message_rejects_missing_session_or_turn():
             "must not become orphaned",
             request_id="request-0001",
             owner_token="owner-1",
+            owner=ChatOwner(8, 42),
         )
 
     sql, args = conn.fetchval_calls[0]
     assert "SELECT 1 FROM cog_chat_session" in sql
     assert "FOR SHARE" in sql
-    assert args == ("deleted-session", None)
+    assert args == ("deleted-session", 42, 8)
 
 
 @pytest.mark.asyncio
@@ -333,7 +337,7 @@ async def test_add_message_locks_running_turn_until_message_insert_commits():
         "persisted before completion",
         request_id="request-0001",
         owner_token="owner-1",
-        user_id=42,
+        owner=ChatOwner(8, 42),
     )
 
     turn_sql, turn_args = conn.fetchval_calls[1]
@@ -358,12 +362,13 @@ async def test_complete_turn_rejects_missing_session_or_running_claim():
             "owner-1",
             {"answer": "orphan"},
             "orphan",
+            owner=ChatOwner(8, 42),
         )
 
     sql, args = conn.fetchval_calls[0]
     assert "cog_chat_session" in sql
     assert "FOR SHARE" in sql
-    assert args == ("deleted-session", None)
+    assert args == ("deleted-session", 42, 8)
 
 
 @pytest.mark.asyncio
@@ -378,6 +383,7 @@ async def test_complete_and_fail_turn_only_change_current_owner_claims():
         "owner-1",
         {"answer": "saved"},
         "saved",
+        owner=ChatOwner(8, 42),
     )
     conn.fetchval_result = 1
     assert await store.fail_turn("sess-1", "request-0002", "owner-2")
@@ -430,15 +436,15 @@ async def test_reads_hide_messages_from_incomplete_turns():
     conn.fetchval_result = 1
     store = _store_with(conn)
 
-    await store.get_history("sess-1", 42)
+    await store.get_history("sess-1", ChatOwner(8, 42))
     history_sql = conn.fetch_calls[0][0]
     assert "t.status = 'COMPLETED'" in history_sql
 
-    await store.get_messages("sess-1", 42)
+    await store.get_messages("sess-1", ChatOwner(8, 42))
     messages_sql = conn.fetch_calls[1][0]
     assert "t.status = 'COMPLETED'" in messages_sql
 
-    await store.list_sessions(42)
+    await store.list_sessions(ChatOwner(8, 42))
     sessions_sql = conn.fetch_calls[2][0]
     assert "t.status = 'COMPLETED'" in sessions_sql
 
@@ -450,14 +456,14 @@ async def test_begin_and_delete_reap_expired_turns_before_deciding():
     conn.fetchrow_results = [None, None]
     store = _store_with(conn)
 
-    await store.begin_turn("sess-1", "request-new", "fingerprint", 42)
+    await store.begin_turn("sess-1", "request-new", "fingerprint", ChatOwner(8, 42))
     assert "WITH expired AS" in conn.execute_calls[0][0]
     assert "status = 'FAILED'" in conn.execute_calls[0][0]
 
     conn.execute_calls.clear()
     conn.fetchval_results = [1, None]
     conn.execute_return = "DELETE 1"
-    assert await store.delete_session("sess-1", 42)
+    assert await store.delete_session("sess-1", ChatOwner(8, 42))
     assert "WITH expired AS" in conn.execute_calls[0][0]
 
 
@@ -466,12 +472,12 @@ async def test_get_history_excludes_current_request_id():
     conn = FakeConn()
     store = _store_with(conn)
 
-    await store.get_history("sess-1", 42, exclude_request_id="request-0001")
+    await store.get_history("sess-1", ChatOwner(8, 42), exclude_request_id="request-0001")
 
     sql, args = conn.fetch_calls[0]
     assert "m.request_id IS DISTINCT FROM $3" in sql
     assert "LIMIT 16" in sql
-    assert args == ("sess-1", 42, "request-0001")
+    assert args == ("sess-1", 42, "request-0001", 8)
 
 
 @pytest.mark.asyncio
@@ -482,15 +488,15 @@ async def test_get_history_maps_rows_to_chatmessages():
         {"role": "assistant", "content": "a1"},
     ]
     store = _store_with(conn)
-    history = await store.get_history("sess-1", 42)
+    history = await store.get_history("sess-1", ChatOwner(8, 42))
     assert len(history) == 2
     assert history[0].role == ChatRole.USER and history[0].content == "q1"
     assert history[1].role == ChatRole.ASSISTANT and history[1].content == "a1"
     sql, args = conn.fetch_calls[0]
-    assert "user_id IS NOT DISTINCT FROM" in sql
+    assert "s.user_id = $2 AND s.tenant_id = $4" in sql
     assert "m.request_id IS DISTINCT FROM $3" in sql
     assert "LIMIT 16" in sql
-    assert args == ("sess-1", 42, None)
+    assert args == ("sess-1", 42, None, 8)
 
 
 @pytest.mark.asyncio
@@ -524,7 +530,7 @@ async def test_get_messages_parses_steps_json():
         },
     ]
     store = _store_with(conn)
-    msgs = await store.get_messages("sess-1")
+    msgs = await store.get_messages("sess-1", owner=ChatOwner(8, 42))
     assert msgs[0]["steps"] == [{"stepIndex": 1}]
     assert msgs[0]["is_template_fallback"] is True
     assert msgs[0]["fallback_reason"] == "llm_unavailable"
@@ -538,19 +544,18 @@ async def test_get_messages_parses_steps_json():
 
 
 @pytest.mark.asyncio
-async def test_list_sessions_scopes_by_user_id():
+async def test_list_sessions_scopes_by_tenant_and_user():
     conn = FakeConn()
     conn.fetch_result = [
         {"session_id": "s1", "symbol": "BTC-USDT", "message_count": 3},
     ]
     store = _store_with(conn)
-    out = await store.list_sessions(42)
+    out = await store.list_sessions(ChatOwner(8, 42))
     assert out == [{"session_id": "s1", "symbol": "BTC-USDT", "message_count": 3}]
-    # 必须按 user_id 过滤，且把 user_id 作为唯一绑定参数下传
     sql, args = conn.fetch_calls[0]
-    assert "user_id IS NOT DISTINCT FROM" in sql
+    assert "s.user_id = $1 AND s.tenant_id = $2" in sql
     assert "LIMIT 100" in sql
-    assert args == (42,)
+    assert args == (42, 8)
 
 
 @pytest.mark.asyncio
@@ -559,12 +564,11 @@ async def test_get_messages_enforces_ownership_predicate():
     conn.fetchval_result = 1
     conn.fetch_result = []
     store = _store_with(conn)
-    await store.get_messages("sess-1", 7)
+    await store.get_messages("sess-1", ChatOwner(8, 7))
     sql, args = conn.fetch_calls[0]
-    # 仅当会话归属该 user 时才返回消息
-    assert "EXISTS" in sql and "user_id IS NOT DISTINCT FROM" in sql
+    assert "EXISTS" in sql and "s.user_id = $2 AND s.tenant_id = $3" in sql
     assert "LIMIT 500" in sql
-    assert args == ("sess-1", 7)
+    assert args == ("sess-1", 7, 8)
 
 
 @pytest.mark.asyncio
@@ -617,7 +621,7 @@ async def test_init_indexes_builds_expected_indexes_concurrently_outside_transac
     await ChatSessionStore._init_indexes(FakePool(conn))
 
     ddl = "\n".join(sql for sql, _ in conn.execute_calls)
-    assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cog_chat_session_user" in ddl
+    assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cog_chat_session_owner" in ddl
     assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cog_chat_message_session" in ddl
     assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cog_chat_message_session_request" in ddl
     assert "WHERE request_id IS NOT NULL" in ddl
@@ -636,7 +640,7 @@ async def test_update_session_metadata_is_fenced_by_current_unexpired_turn():
     store = _store_with(conn)
 
     await store.update_session_metadata(
-        "sess-1", "ETH-USDT", "new title", 42, "request-0001", "owner-1"
+        "sess-1", "ETH-USDT", "new title", ChatOwner(8, 42), "request-0001", "owner-1"
     )
 
     sql, args = conn.execute_calls[0]
@@ -651,6 +655,7 @@ async def test_update_session_metadata_is_fenced_by_current_unexpired_turn():
         "new title",
         "request-0001",
         "owner-1",
+        8,
     )
 
 
@@ -708,7 +713,7 @@ async def test_delete_session_conflicts_while_turn_is_running():
     store = _store_with(conn)
 
     with pytest.raises(RuntimeError, match="chat_session_has_running_turn"):
-        await store.delete_session("sess-1", 42)
+        await store.delete_session("sess-1", ChatOwner(8, 42))
 
     assert not any(sql.strip().startswith("DELETE") for sql, _ in conn.execute_calls)
 
@@ -719,7 +724,7 @@ async def test_delete_session_true_when_owned_and_rows_affected():
     conn.fetchval_results = [1, None]
     conn.execute_return = "DELETE 1"
     store = _store_with(conn)
-    assert await store.delete_session("sess-1", 42) is True
+    assert await store.delete_session("sess-1", ChatOwner(8, 42)) is True
     # 先删 message 和 turn，再删 session，共三条 DELETE
     assert sum(1 for s, _ in conn.execute_calls if s.strip().startswith("DELETE")) == 3
 
@@ -730,7 +735,7 @@ async def test_delete_session_false_when_not_owned():
     conn.fetchval_result = None  # 非本人会话 → 归属校验失败
     conn.execute_return = "DELETE 1"
     store = _store_with(conn)
-    assert await store.delete_session("sess-1", 999) is False
+    assert await store.delete_session("sess-1", ChatOwner(8, 999)) is False
     # 越权时不得发出任何 DELETE
     assert sum(1 for s, _ in conn.execute_calls if s.strip().startswith("DELETE")) == 0
 
@@ -741,7 +746,7 @@ async def test_delete_session_false_when_no_rows():
     conn.fetchval_results = [1, None]
     conn.execute_return = "DELETE 0"
     store = _store_with(conn)
-    assert await store.delete_session("missing", 42) is False
+    assert await store.delete_session("missing", ChatOwner(8, 42)) is False
 
 
 def test_get_session_store_singleton():

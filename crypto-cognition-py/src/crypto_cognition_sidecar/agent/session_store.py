@@ -2,7 +2,7 @@
 
 Python 接管后，对话状态（会话 / 消息 / 调查步骤）由 Python 认知 Sidecar
 **独占拥有**，api-service 仅作网关转发。数据库结构通过启动期的幂等兼容迁移保持可用；
-生产环境应在发布前运行独立迁移，启动期只允许无损补列/索引，失败时持久 Agent 拒绝接单。
+生产环境应在发布前运行独立迁移，迁移失败时持久 Agent 拒绝接单。
 该库与案例库 cog_case_library 同库（crypto_analysis / pgvector）。
 """
 
@@ -42,6 +42,12 @@ class SessionInvalidatedError(PermissionError):
 
 class RequestIdConflictError(RuntimeError):
     """同一 request id 被用于不同的规范化请求。"""
+
+
+@dataclass(frozen=True)
+class ChatOwner:
+    tenant_id: int
+    user_id: int
 
 
 @dataclass(frozen=True)
@@ -172,6 +178,7 @@ class ChatSessionStore:
                 f"""
                 CREATE TABLE IF NOT EXISTS {_SESSION_TABLE} (
                     session_id VARCHAR(64) PRIMARY KEY,
+                    tenant_id  BIGINT,
                     user_id    BIGINT,
                     symbol     VARCHAR(32),
                     title      TEXT,
@@ -180,9 +187,11 @@ class ChatSessionStore:
                 )
                 """
             )
-            # 既有表向后兼容：补 user_id 列（旧会话 user_id 为 NULL，对登录用户不可见 → 天然隔离）
             await conn.execute(
                 f"ALTER TABLE {_SESSION_TABLE} ADD COLUMN IF NOT EXISTS user_id BIGINT"
+            )
+            await conn.execute(
+                f"ALTER TABLE {_SESSION_TABLE} ADD COLUMN IF NOT EXISTS tenant_id BIGINT"
             )
             await conn.execute(
                 f"ALTER TABLE {_SESSION_TABLE} ADD COLUMN IF NOT EXISTS symbol VARCHAR(32)"
@@ -439,15 +448,45 @@ class ChatSessionStore:
                   AND NOT (response ? 'schemaVersion')
                 """
             )
+            await ChatSessionStore._enforce_tenant_ownership(conn)
         logger.info("Chat 会话持久化表 DDL 初始化完成")
+
+    @staticmethod
+    async def _enforce_tenant_ownership(conn: asyncpg.Connection) -> None:
+        enforced = await conn.fetchval(
+            "SELECT attnotnull FROM pg_attribute WHERE attrelid = $1::text::regclass AND attname = 'tenant_id'",
+            _SESSION_TABLE,
+        )
+        if enforced:
+            return
+        valid_owner = "s.tenant_id > 0 AND s.user_id > 0"
+        if await conn.fetchval("SELECT to_regclass($1)", _LEGACY_STEP_TABLE) is not None:
+            await conn.execute(
+                f"DELETE FROM {_LEGACY_STEP_TABLE} AS child WHERE NOT EXISTS ("
+                f"SELECT 1 FROM {_SESSION_TABLE} s WHERE s.session_id = child.session_id AND {valid_owner})"
+            )
+        for table in (_MESSAGE_TABLE, _TURN_TABLE):
+            await conn.execute(
+                f"DELETE FROM {table} AS child WHERE NOT EXISTS ("
+                f"SELECT 1 FROM {_SESSION_TABLE} s WHERE s.session_id = child.session_id AND {valid_owner})"
+            )
+        deleted = await conn.execute(
+            f"DELETE FROM {_SESSION_TABLE} AS s WHERE ({valid_owner}) IS NOT TRUE"
+        )
+        await conn.execute(
+            f"ALTER TABLE {_SESSION_TABLE} ALTER COLUMN tenant_id SET NOT NULL, "
+            "ALTER COLUMN user_id SET NOT NULL, "
+            "ADD CONSTRAINT cog_chat_session_valid_owner CHECK (tenant_id > 0 AND user_id > 0)"
+        )
+        logger.info("会话租户迁移已清理缺少有效归属的会话: %s", deleted)
 
     @staticmethod
     async def _init_indexes(pool: asyncpg.Pool) -> None:
         """在事务外并发构建索引，避免滚动启动阻塞会话 DML。"""
         definitions = (
             (
-                f"idx_{_SESSION_TABLE}_user",
-                f"ON {_SESSION_TABLE}(user_id, updated_at DESC)",
+                f"idx_{_SESSION_TABLE}_owner",
+                f"ON {_SESSION_TABLE}(tenant_id, user_id, updated_at DESC)",
             ),
             (
                 f"idx_{_MESSAGE_TABLE}_session",
@@ -516,7 +555,7 @@ class ChatSessionStore:
         self,
         session_id: str,
         symbol: str | None,
-        user_id: int | None = None,
+        owner: ChatOwner,
         title: str | None = None,
     ) -> bool:
         """仅创建缺失会话并验证归属；拒绝的 turn 不得改写会话元数据。"""
@@ -524,21 +563,23 @@ class ChatSessionStore:
         async with pool.acquire() as conn, conn.transaction():
             await conn.execute(
                 f"""
-                INSERT INTO {_SESSION_TABLE} (session_id, user_id, symbol, title)
-                VALUES ($1, $2, $3, $4)
+                INSERT INTO {_SESSION_TABLE} (session_id, user_id, symbol, title, tenant_id)
+                VALUES ($1, $2, $3, $4, $5)
                 ON CONFLICT (session_id) DO NOTHING
                 """,
                 session_id,
-                user_id,
+                owner.user_id,
                 symbol,
                 title,
+                owner.tenant_id,
             )
             return bool(
                 await conn.fetchval(
                     f"SELECT 1 FROM {_SESSION_TABLE} "
-                    f"WHERE session_id = $1 AND user_id IS NOT DISTINCT FROM $2",
+                    f"WHERE session_id = $1 AND user_id = $2 AND tenant_id = $3",
                     session_id,
-                    user_id,
+                    owner.user_id,
+                    owner.tenant_id,
                 )
             )
 
@@ -547,7 +588,7 @@ class ChatSessionStore:
         session_id: str,
         symbol: str | None,
         title: str | None,
-        user_id: int | None,
+        owner: ChatOwner,
         request_id: str,
         owner_token: str,
     ) -> None:
@@ -559,7 +600,7 @@ class ChatSessionStore:
                 UPDATE {_SESSION_TABLE} AS s
                 SET symbol = COALESCE($3, s.symbol), title = COALESCE(s.title, $4),
                     updated_at = clock_timestamp()
-                WHERE s.session_id = $1 AND s.user_id IS NOT DISTINCT FROM $2
+                WHERE s.session_id = $1 AND s.user_id = $2 AND s.tenant_id = $7
                   AND EXISTS (
                       SELECT 1 FROM {_TURN_TABLE} AS t
                       WHERE t.session_id = s.session_id AND t.request_id = $5
@@ -568,11 +609,12 @@ class ChatSessionStore:
                   )
                 """,
                 session_id,
-                user_id,
+                owner.user_id,
                 symbol,
                 title,
                 request_id,
                 owner_token,
+                owner.tenant_id,
             )
         if status.split()[-1] != "1":
             raise SessionInvalidatedError("chat_session_or_turn_invalid")
@@ -582,7 +624,7 @@ class ChatSessionStore:
         session_id: str,
         request_id: str,
         request_fingerprint: str,
-        user_id: int | None = None,
+        owner: ChatOwner,
     ) -> TurnClaim:
         """在会话行锁下认领、恢复或复用一个带 fencing token 的 turn。"""
         pool = await self._ensure()
@@ -590,9 +632,10 @@ class ChatSessionStore:
         async with pool.acquire() as conn, conn.transaction():
             owned = await conn.fetchval(
                 f"SELECT 1 FROM {_SESSION_TABLE} "
-                f"WHERE session_id = $1 AND user_id IS NOT DISTINCT FROM $2 FOR UPDATE",
+                f"WHERE session_id = $1 AND user_id = $2 AND tenant_id = $3 FOR UPDATE",
                 session_id,
-                user_id,
+                owner.user_id,
+                owner.tenant_id,
             )
             if not owned:
                 raise PermissionError("chat_session_not_found")
@@ -738,12 +781,12 @@ class ChatSessionStore:
         response: dict,
         assistant_content: str,
         *,
+        owner: ChatOwner,
         steps: list | None = None,
         view_spec: dict | None = None,
         grounded: bool | None = None,
         evidence_count: int | None = None,
         data_missing_reason: str | None = None,
-        user_id: int | None = None,
     ) -> ChatMessage:
         """在同一事务内 fence 所有权、保存终态和 assistant 消息。"""
         pool = await self._ensure()
@@ -751,9 +794,10 @@ class ChatSessionStore:
         async with pool.acquire() as conn, conn.transaction():
             owned = await conn.fetchval(
                 f"SELECT 1 FROM {_SESSION_TABLE} "
-                f"WHERE session_id = $1 AND user_id IS NOT DISTINCT FROM $2 FOR SHARE",
+                f"WHERE session_id = $1 AND user_id = $2 AND tenant_id = $3 FOR SHARE",
                 session_id,
-                user_id,
+                owner.user_id,
+                owner.tenant_id,
             )
             if not owned:
                 raise SessionInvalidatedError("chat_session_or_turn_invalid")
@@ -834,7 +878,8 @@ class ChatSessionStore:
         data_missing_reason: str | None = None,
         request_id: str | None = None,
         owner_token: str | None = None,
-        user_id: int | None = None,
+        *,
+        owner: ChatOwner,
     ) -> ChatMessage:
         """仅在本人会话及可选 RUNNING claim 仍有效时持久化消息。"""
         pool = await self._ensure()
@@ -842,9 +887,10 @@ class ChatSessionStore:
         async with pool.acquire() as conn, conn.transaction():
             owned = await conn.fetchval(
                 f"SELECT 1 FROM {_SESSION_TABLE} "
-                f"WHERE session_id = $1 AND user_id IS NOT DISTINCT FROM $2 FOR SHARE",
+                f"WHERE session_id = $1 AND user_id = $2 AND tenant_id = $3 FOR SHARE",
                 session_id,
-                user_id,
+                owner.user_id,
+                owner.tenant_id,
             )
             if not owned:
                 raise SessionInvalidatedError("chat_session_or_turn_invalid")
@@ -887,7 +933,7 @@ class ChatSessionStore:
     async def get_history(
         self,
         session_id: str,
-        user_id: int | None = None,
+        owner: ChatOwner,
         exclude_request_id: str | None = None,
     ) -> list[ChatMessage]:
         """返回本人会话历史；可排除当前幂等 turn。"""
@@ -911,7 +957,7 @@ class ChatSessionStore:
                       )
                       AND EXISTS (
                           SELECT 1 FROM {_SESSION_TABLE} s
-                          WHERE s.session_id = $1 AND s.user_id IS NOT DISTINCT FROM $2
+                          WHERE s.session_id = $1 AND s.user_id = $2 AND s.tenant_id = $4
                       )
                     ORDER BY m.created_at DESC, m.message_id DESC
                     LIMIT {_HISTORY_LIMIT}
@@ -919,16 +965,15 @@ class ChatSessionStore:
                 ORDER BY recent.created_at ASC, recent.message_id ASC
                 """,
                 session_id,
-                user_id,
+                owner.user_id,
                 exclude_request_id,
+                owner.tenant_id,
             )
         return [ChatMessage(role=ChatRole(r["role"]), content=r["content"]) for r in rows]
 
-    async def list_sessions(self, user_id: int | None = None) -> list[dict]:
+    async def list_sessions(self, owner: ChatOwner) -> list[dict]:
         pool = await self._ensure()
         async with pool.acquire() as conn:
-            # 严格按 user_id 隔离；IS NOT DISTINCT FROM 使 NULL=NULL 成立，
-            # 登录用户(int)永远看不到 legacy NULL-owner 会话，亦不会跨用户串话。
             rows = await conn.fetch(
                 f"""
                 SELECT s.session_id, s.user_id, s.symbol, s.title, s.created_at, s.updated_at,
@@ -943,23 +988,25 @@ class ChatSessionStore:
                               AND t.status = 'COMPLETED'
                         )
                     )
-                WHERE s.user_id IS NOT DISTINCT FROM $1
+                WHERE s.user_id = $1 AND s.tenant_id = $2
                 GROUP BY s.session_id
                 ORDER BY s.updated_at DESC
                 LIMIT {_SESSION_LIST_LIMIT}
                 """,
-                user_id,
+                owner.user_id,
+                owner.tenant_id,
             )
         return [dict(r) for r in rows]
 
-    async def get_messages(self, session_id: str, user_id: int | None = None) -> list[dict]:
+    async def get_messages(self, session_id: str, owner: ChatOwner) -> list[dict]:
         pool = await self._ensure()
         async with pool.acquire() as conn:
             owned = await conn.fetchval(
                 f"SELECT 1 FROM {_SESSION_TABLE} "
-                f"WHERE session_id = $1 AND user_id IS NOT DISTINCT FROM $2",
+                f"WHERE session_id = $1 AND user_id = $2 AND tenant_id = $3",
                 session_id,
-                user_id,
+                owner.user_id,
+                owner.tenant_id,
             )
             if not owned:
                 return []
@@ -992,7 +1039,7 @@ class ChatSessionStore:
                       )
                       AND EXISTS (
                           SELECT 1 FROM {_SESSION_TABLE} s
-                          WHERE s.session_id = $1 AND s.user_id IS NOT DISTINCT FROM $2
+                          WHERE s.session_id = $1 AND s.user_id = $2 AND s.tenant_id = $3
                       )
                     ORDER BY m.created_at DESC, m.message_id DESC
                     LIMIT {_MESSAGE_LIST_LIMIT}
@@ -1000,7 +1047,8 @@ class ChatSessionStore:
                 ORDER BY recent.created_at ASC, recent.message_id ASC
                 """,
                 session_id,
-                user_id,
+                owner.user_id,
+                owner.tenant_id,
             )
         out: list[dict] = []
         for r in rows:
@@ -1023,15 +1071,16 @@ class ChatSessionStore:
             out.append(d)
         return out
 
-    async def delete_session(self, session_id: str, user_id: int | None = None) -> bool:
+    async def delete_session(self, session_id: str, owner: ChatOwner) -> bool:
         pool = await self._ensure()
         async with pool.acquire() as conn, conn.transaction():
             # 锁定会话行使 begin_turn 的 FOR SHARE 与删除互斥；同一事务内检查活动 claim。
             owned = await conn.fetchval(
                 f"SELECT 1 FROM {_SESSION_TABLE} "
-                f"WHERE session_id = $1 AND user_id IS NOT DISTINCT FROM $2 FOR UPDATE",
+                f"WHERE session_id = $1 AND user_id = $2 AND tenant_id = $3 FOR UPDATE",
                 session_id,
-                user_id,
+                owner.user_id,
+                owner.tenant_id,
             )
             if not owned:
                 return False

@@ -425,6 +425,8 @@ public class CognitionController {
             return ResponseEntity.badRequest().build();
         }
         Long userId = requireAuthenticatedUserId();
+        CognitionPyClient.PrincipalContext principal = principalContext(
+                userId, request.getRequestId(), CognitionPrincipalScope.CHAT);
         CognitionStreamAdmissionGuard.Permit permit = streamAdmissionGuard.tryAcquire(userId);
         if (permit == null) {
             return ResponseEntity.status(429).build();
@@ -438,8 +440,6 @@ public class CognitionController {
         putContext(payload, request);
         // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
-        CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, request.getRequestId(), CognitionPrincipalScope.CHAT);
         try {
             var upstream = postStreamToPy(
                     pythonPath("/api/cognition/chat/stream"), payload, principal);
@@ -532,7 +532,8 @@ public class CognitionController {
         if (userId == null) {
             throw BusinessException.unauthenticated("缺少有效登录用户上下文");
         }
-        return CognitionPyClient.PrincipalContext.user(userId, requestId, scope);
+        return CognitionPyClient.PrincipalContext.user(
+                userId, CurrentUserContext.requireTenantId(), requestId, scope);
     }
 
     private JsonNode postToPy(String path, Object payload,

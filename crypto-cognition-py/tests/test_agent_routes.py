@@ -4,17 +4,43 @@ import asyncio
 import json
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
 from crypto_cognition_sidecar.agent.contracts import AgentResponse, ChatStep
 from crypto_cognition_sidecar.agent.session_store import (
+    ChatOwner,
     RequestIdConflictError,
     SessionInvalidatedError,
     SessionTurnConflictError,
     TurnClaim,
 )
 from crypto_cognition_sidecar.api.routes import agent as agent_router
+
+
+_CHAT_OWNER = ChatOwner(8, 7)
+
+
+def _principal_request(scope: str, request_id: str, owner: ChatOwner = _CHAT_OWNER) -> Request:
+    request = Request({"type": "http"})
+    request.state.principal_context = {
+        "principalType": "USER",
+        "scope": scope,
+        "requestId": request_id,
+        "tenantId": owner.tenant_id,
+        "userId": owner.user_id,
+    }
+    return request
+
+
+async def _chat(req: agent_router.AgentChatRequest, *, user_id: int = _CHAT_OWNER.user_id):
+    request = _principal_request("agent.chat", req.request_id, ChatOwner(_CHAT_OWNER.tenant_id, user_id))
+    return await agent_router.chat(req, request)
+
+
+async def _stream_chat(req: agent_router.AgentChatRequest, *, user_id: int = _CHAT_OWNER.user_id):
+    request = _principal_request("agent.chat", req.request_id, ChatOwner(_CHAT_OWNER.tenant_id, user_id))
+    return await agent_router.stream_chat(req, request)
 
 
 def test_stream_view_preserves_middle_extrema_and_all_candles():
@@ -194,13 +220,12 @@ async def test_chat_persists_agent_grounding_metadata(monkeypatch):
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: FakeOrchestrator())
 
-    response = await agent_router.chat(
+    response = await _chat(
         agent_router.AgentChatRequest(
             sessionId="session-1",
             symbol="BTC-USDT",
             query="现在可以买吗",
             requestId="request-grounding-0001",
-            userId=7,
         )
     )
 
@@ -227,13 +252,12 @@ async def test_chat_hands_the_structured_context_to_the_investigation(monkeypatc
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: Recording())
 
-    await agent_router.chat(
+    await _chat(
         agent_router.AgentChatRequest(
             sessionId="session-ctx-1",
             symbol="SOL-USDT",
             query="这条预警为什么触发",
             requestId="request-context-0001",
-            userId=7,
             context={"kind": "ALERT", "alertId": "alert-1792480646268-22514184",
                      "evidenceNodeIds": ["kline-SOL-USDT-15", "trades-SOL-15"]},
         )
@@ -243,6 +267,9 @@ async def test_chat_hands_the_structured_context_to_the_investigation(monkeypatc
     assert context.kind == "ALERT"
     assert context.alert_id == "alert-1792480646268-22514184"
     assert context.evidence_node_ids == ["kline-SOL-USDT-15", "trades-SOL-15"]
+    assert seen["thread_id"] == agent_router._checkpoint_thread_id(
+        _CHAT_OWNER, "session-ctx-1", "request-context-0001"
+    )
 
 
 def test_chat_context_is_validated():
@@ -255,17 +282,25 @@ def test_chat_context_is_validated():
         agent_router.AgentChatRequest(**base, context={"evidenceNodeIds": [f"n-{i}" for i in range(21)]})
 
 
-def test_request_identity_covers_the_context_only_when_there_is_one():
+def test_request_identity_covers_tenant_and_optional_context():
     plain = agent_router.AgentChatRequest(
         sessionId="session-ctx-3", symbol="BTC-USDT", query="q", requestId="request-context-0003")
     with_context = agent_router.AgentChatRequest(
         sessionId="session-ctx-3", symbol="BTC-USDT", query="q", requestId="request-context-0003",
         context={"kind": "MARKET"})
-    # 不带上下文的请求身份不变（已在途的重试照旧匹配）；带上下文的同一 requestId 不能当作同一请求
-    assert agent_router._request_fingerprint(plain, 7) == agent_router._request_fingerprint(
-        agent_router.AgentChatRequest(sessionId="session-ctx-3", symbol="BTC-USDT", query="q",
-                                      requestId="request-context-0003"), 7)
-    assert agent_router._request_fingerprint(plain, 7) != agent_router._request_fingerprint(with_context, 7)
+    fingerprint = agent_router._request_fingerprint(plain, _CHAT_OWNER)
+    assert fingerprint == agent_router._request_fingerprint(plain.model_copy(), _CHAT_OWNER)
+    assert fingerprint != agent_router._request_fingerprint(with_context, _CHAT_OWNER)
+    assert fingerprint != agent_router._request_fingerprint(plain, ChatOwner(9, _CHAT_OWNER.user_id))
+
+
+def test_checkpoint_namespace_distinguishes_tenants_and_sessions():
+    thread_id = agent_router._checkpoint_thread_id(_CHAT_OWNER, "session-one", "request-one")
+    assert thread_id != agent_router._checkpoint_thread_id(
+        ChatOwner(9, _CHAT_OWNER.user_id), "session-one", "request-one"
+    )
+    assert thread_id != agent_router._checkpoint_thread_id(_CHAT_OWNER, "session-two", "request-one")
+    assert thread_id != "request-one"
 
 
 @pytest.mark.asyncio
@@ -275,7 +310,6 @@ async def test_persisted_chat_requires_request_id():
             sessionId="session-without-turn",
             symbol="BTC-USDT",
             query="必须建立 turn claim",
-            userId=7,
         )
 
 
@@ -287,7 +321,6 @@ async def test_persisted_chat_rejects_path_unsafe_ids():
             symbol="BTC-USDT",
             query="must remain path safe",
             requestId="request-safe-0001",
-            userId=7,
         )
     with pytest.raises(ValueError, match="requestId"):
         agent_router.AgentChatRequest(
@@ -295,7 +328,6 @@ async def test_persisted_chat_rejects_path_unsafe_ids():
             symbol="BTC-USDT",
             query="must remain path safe",
             requestId="unsafe/request",
-            userId=7,
         )
 
 
@@ -329,11 +361,10 @@ async def test_chat_reuses_completed_response_for_same_request_id(monkeypatch):
         symbol="BTC-USDT",
         query="现在可以买吗",
         requestId="request-0001",
-        userId=7,
     )
 
-    first = await agent_router.chat(request)
-    second = await agent_router.chat(request)
+    first = await _chat(request)
+    second = await _chat(request)
 
     assert first == second
     assert store.responses[("session-idempotent", "request-0001")]["schemaVersion"] == 1
@@ -361,16 +392,15 @@ async def test_chat_rejects_unsupported_or_invalid_completed_response(monkeypatc
         symbol="BTC-USDT",
         query="replay",
         requestId="request-invalid-replay-0001",
-        userId=7,
     )
     key = (request.session_id, request.request_id)
     store.turns[key] = "COMPLETED"
-    store.fingerprints[key] = agent_router._request_fingerprint(request)
+    store.fingerprints[key] = agent_router._request_fingerprint(request, _CHAT_OWNER)
     store.responses[key] = payload
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
 
     with pytest.raises(HTTPException) as exc_info:
-        await agent_router.chat(request)
+        await _chat(request)
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "chat_session_invalidated"
@@ -382,23 +412,21 @@ async def test_chat_rejects_same_request_id_for_different_input(monkeypatch):
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: FakeOrchestrator())
 
-    await agent_router.chat(
+    await _chat(
         agent_router.AgentChatRequest(
             sessionId="session-idempotent",
             symbol="BTC-USDT",
             query="first query",
             requestId="request-conflict-0001",
-            userId=7,
         )
     )
     with pytest.raises(HTTPException) as exc_info:
-        await agent_router.chat(
+        await _chat(
             agent_router.AgentChatRequest(
                 sessionId="session-idempotent",
                 symbol="ETH-USDT",
                 query="different query",
                 requestId="request-conflict-0001",
-                userId=7,
             )
         )
 
@@ -415,14 +443,13 @@ async def test_chat_reports_retry_after_for_active_turn(monkeypatch):
         symbol="BTC-USDT",
         query="same query",
         requestId="request-active-0001",
-        userId=7,
     )
-    fingerprint = agent_router._request_fingerprint(request)
+    fingerprint = agent_router._request_fingerprint(request, _CHAT_OWNER)
     store.turns[("session-active", "request-active-0001")] = "RUNNING"
     store.fingerprints[("session-active", "request-active-0001")] = fingerprint
 
     with pytest.raises(HTTPException) as exc_info:
-        await agent_router.chat(request)
+        await _chat(request)
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "chat_turn_in_progress"
@@ -452,13 +479,12 @@ async def test_lease_loss_cancels_orchestration_and_cleans_partial_messages(monk
     monkeypatch.setattr(agent_router, "_renew_lease_until_stopped", lose_lease)
 
     with pytest.raises(HTTPException) as exc_info:
-        await agent_router.chat(
+        await _chat(
             agent_router.AgentChatRequest(
                 sessionId="session-lease-loss",
                 symbol="BTC-USDT",
                 query="long turn",
                 requestId="request-lease-loss-0001",
-                userId=7,
             )
         )
 
@@ -478,16 +504,15 @@ async def test_stream_rejects_active_turn_before_response_headers(monkeypatch):
         symbol="BTC-USDT",
         query="same query",
         requestId="request-stream-active-0001",
-        userId=7,
     )
     key = (request.session_id, request.request_id)
     store.turns[key] = "RUNNING"
-    store.fingerprints[key] = agent_router._request_fingerprint(request)
+    store.fingerprints[key] = agent_router._request_fingerprint(request, _CHAT_OWNER)
     store.owner_tokens[key] = "owner-existing"
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
 
     with pytest.raises(HTTPException) as exc_info:
-        await agent_router.stream_chat(request)
+        await _stream_chat(request)
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "chat_turn_in_progress"
@@ -503,9 +528,8 @@ async def test_stream_header_failure_releases_preclaimed_turn(monkeypatch):
         symbol="BTC-USDT",
         query="fail before body starts",
         requestId="request-header-failure-0001",
-        userId=7,
     )
-    response = await agent_router.stream_chat(request)
+    response = await _stream_chat(request)
 
     async def receive():
         return {"type": "http.disconnect"}
@@ -554,9 +578,8 @@ async def test_unstarted_stream_cleanup_survives_caller_cancellation(monkeypatch
         symbol="BTC-USDT",
         query="cancel before body starts",
         requestId="request-cancelled-header-0001",
-        userId=7,
     )
-    response = await agent_router.stream_chat(request)
+    response = await _stream_chat(request)
 
     async def receive():
         return {"type": "http.disconnect"}
@@ -608,13 +631,12 @@ async def test_stream_disconnect_cancels_producer_even_when_queue_is_full(monkey
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: FloodingOrchestrator())
 
-    response = await agent_router.stream_chat(
+    response = await _stream_chat(
         agent_router.AgentChatRequest(
             sessionId="session-full-queue",
             symbol="BTC-USDT",
             query="flood stream queue",
             requestId="request-full-queue-0001",
-            userId=7,
         )
     )
     iterator = response.body_iterator
@@ -645,9 +667,9 @@ async def test_asgi_disconnect_cancels_running_turn_and_removes_partial_messages
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: BlockingOrchestrator())
     request = agent_router.AgentChatRequest(
         sessionId="session-asgi-disconnect", symbol="BTC-USDT", query="disconnect running turn",
-        requestId="request-asgi-disconnect-0001", userId=7,
+        requestId="request-asgi-disconnect-0001",
     )
-    response = await agent_router.stream_chat(request)
+    response = await _stream_chat(request)
     sent = []
 
     async def receive():
@@ -686,13 +708,12 @@ async def test_stream_emits_versioned_ordered_single_terminal_sequence(monkeypat
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: FakeOrchestrator())
 
-    response = await agent_router.stream_chat(
+    response = await _stream_chat(
         agent_router.AgentChatRequest(
             sessionId="session-stream",
             symbol="BTC-USDT",
             query="现在可以买吗",
             requestId="request-0002",
-            userId=7,
         )
     )
     chunks = [chunk async for chunk in response.body_iterator]
@@ -735,13 +756,12 @@ async def test_heartbeat_stays_active_through_atomic_completion(monkeypatch):
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: FakeOrchestrator())
     monkeypatch.setattr(agent_router, "_renew_lease_until_stopped", observe_heartbeat)
 
-    await agent_router.chat(
+    await _chat(
         agent_router.AgentChatRequest(
             sessionId="session-heartbeat",
             symbol="BTC-USDT",
             query="keep lease through commit",
             requestId="request-heartbeat-0001",
-            userId=7,
         )
     )
 
@@ -774,13 +794,12 @@ async def test_committed_turn_ignores_renewal_false_caused_by_completed_status(m
         agent_router, "_renew_lease_until_stopped", renewal_observes_completed_status
     )
 
-    response = await agent_router.chat(
+    response = await _chat(
         agent_router.AgentChatRequest(
             sessionId="session-commit-race",
             symbol="BTC-USDT",
             query="commit wins the heartbeat race",
             requestId="request-commit-race-0001",
-            userId=7,
         )
     )
 
@@ -800,13 +819,12 @@ async def test_fenced_completion_failure_still_invalidates_turn(monkeypatch):
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: FakeOrchestrator())
 
     with pytest.raises(HTTPException) as exc_info:
-        await agent_router.chat(
+        await _chat(
             agent_router.AgentChatRequest(
                 sessionId="session-fenced-completion",
                 symbol="BTC-USDT",
                 query="completion must remain fenced",
                 requestId="request-fenced-completion-0001",
-                userId=7,
             )
         )
 
@@ -828,13 +846,12 @@ async def test_stream_chunks_large_answer_before_persisting_terminal_response(mo
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: LargeAnswerOrchestrator())
 
-    response = await agent_router.stream_chat(
+    response = await _stream_chat(
         agent_router.AgentChatRequest(
             sessionId="session-large-answer",
             symbol="BTC-USDT",
             query="produce a large grounded answer",
             requestId="request-large-answer-0001",
-            userId=7,
         )
     )
     chunks = [chunk async for chunk in response.body_iterator]
@@ -876,13 +893,12 @@ async def test_stream_chunks_json_escaped_answer_by_wire_bytes(monkeypatch):
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: EscapedAnswerOrchestrator())
 
-    response = await agent_router.stream_chat(
+    response = await _stream_chat(
         agent_router.AgentChatRequest(
             sessionId="session-escaped-answer",
             symbol="BTC-USDT",
             query="produce escaped content",
             requestId="request-escaped-answer-0001",
-            userId=7,
         )
     )
     chunks = [chunk async for chunk in response.body_iterator]
@@ -912,13 +928,12 @@ async def test_stream_bounds_oversized_terminal_metadata_before_completion(monke
         agent_router, "get_agent_orchestrator", lambda: OversizedMetadataOrchestrator()
     )
 
-    response = await agent_router.stream_chat(
+    response = await _stream_chat(
         agent_router.AgentChatRequest(
             sessionId="session-large-metadata",
             symbol="BTC-USDT",
             query="produce oversized metadata",
             requestId="request-large-metadata-0001",
-            userId=7,
         )
     )
     frames = [chunk.decode("utf-8") async for chunk in response.body_iterator]
@@ -949,14 +964,14 @@ async def test_stream_rejects_other_users_session_before_response_headers(monkey
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: FakeOrchestrator())
 
     with pytest.raises(HTTPException) as exc_info:
-        await agent_router.stream_chat(
+        await _stream_chat(
             agent_router.AgentChatRequest(
                 sessionId="another-users-session",
                 symbol="BTC-USDT",
                 query="读取别人的上下文",
                 requestId="request-0003",
-                userId=999,
-            )
+            ),
+            user_id=999,
         )
 
     assert exc_info.value.status_code == 404
@@ -992,7 +1007,9 @@ async def test_delete_session_maps_running_turn_conflict_to_409(monkeypatch):
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
 
     with pytest.raises(HTTPException) as exc_info:
-        await agent_router.delete_session("session-running", user_id=7)
+        await agent_router.delete_session(
+            _principal_request("agent.sessions", "request-delete-session"), "session-running"
+        )
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "chat_session_has_running_turn"
@@ -1011,13 +1028,12 @@ async def test_stream_does_not_emit_final_or_success_done_after_session_invalida
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: FakeOrchestrator())
 
-    response = await agent_router.stream_chat(
+    response = await _stream_chat(
         agent_router.AgentChatRequest(
             sessionId="session-deleted-during-stream",
             symbol="BTC-USDT",
             query="现在可以买吗",
             requestId="request-0004",
-            userId=7,
         )
     )
     frames = [chunk.decode("utf-8") async for chunk in response.body_iterator]
@@ -1041,14 +1057,14 @@ async def test_chat_rejects_session_owned_by_another_user(monkeypatch):
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: FakeOrchestrator())
 
     with pytest.raises(HTTPException) as exc_info:
-        await agent_router.chat(
+        await _chat(
             agent_router.AgentChatRequest(
                 sessionId="another-users-session",
                 symbol="BTC-USDT",
                 query="读取别人的上下文",
                 requestId="request-owner-0001",
-                userId=999,
-            )
+            ),
+            user_id=999,
         )
 
     assert exc_info.value.status_code == 404

@@ -57,7 +57,7 @@ def _client(
     return TestClient(importlib.reload(main).app)
 
 
-def _principal_header(secret: str, *, user_id: int | None, scope: str) -> str:
+def _principal_header(secret: str, *, user_id: int | None, scope: str, tenant_id: int | None = 8) -> str:
     now = int(time.time())
     payload = {
         "expiresAt": now + 90,
@@ -65,6 +65,7 @@ def _principal_header(secret: str, *, user_id: int | None, scope: str) -> str:
         "principalType": "USER" if user_id is not None else "SERVICE",
         "requestId": "request-auth-0001",
         "scope": scope,
+        "tenantId": tenant_id if user_id is not None else None,
         "userId": user_id,
     }
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
@@ -175,11 +176,23 @@ def test_user_scoped_routes_require_signed_principal_context(monkeypatch):
     valid = client.get("/api/cognition/agent/sessions", headers=valid_headers)
     assert valid.status_code == 503
 
+    unscoped = client.get(
+        "/api/cognition/agent/sessions",
+        headers={
+            **common,
+            "X-Cognition-Principal": _principal_header(
+                secret, user_id=7, tenant_id=None, scope="agent.sessions"
+            ),
+        },
+    )
+    assert unscoped.status_code == 401
+    assert unscoped.json()["error"] == "principal_context_invalid"
+
     tampered = valid_headers.copy()
     token = tampered["X-Cognition-Principal"]
     signature = token.rsplit(".", 1)[1]
     encoded = token.split(".")[0]
-    raw = base64.urlsafe_b64decode(encoded + "==").replace(b'"userId":7', b'"userId":8')
+    raw = base64.urlsafe_b64decode(encoded + "==").replace(b'"tenantId":8', b'"tenantId":9')
     tampered["X-Cognition-Principal"] = (
         f"{base64.urlsafe_b64encode(raw).rstrip(b'=').decode()}.{signature}"
     )

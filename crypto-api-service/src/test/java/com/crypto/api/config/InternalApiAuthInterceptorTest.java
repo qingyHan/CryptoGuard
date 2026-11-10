@@ -97,7 +97,7 @@ class InternalApiAuthInterceptorTest {
         assertEquals(401, response.getStatus());
         assertEquals("{\"error\":\"principal_context_required\"}", response.getContentAsString());
 
-        request.addHeader("X-Cognition-Principal", signedPrincipal("agent.sessions"));
+        request.addHeader("X-Cognition-Principal", signedPrincipal("agent.sessions", 2L));
         response = new MockHttpServletResponse();
         assertFalse(userInterceptor.preHandle(request, response, new Object()));
         assertEquals(401, response.getStatus());
@@ -105,20 +105,27 @@ class InternalApiAuthInterceptorTest {
 
         MockHttpServletRequest detail = new MockHttpServletRequest("GET", "/api/internal/alert/17");
         detail.addHeader("X-Internal-Token", "active-java-api-token");
-        detail.addHeader("X-Cognition-Principal", signedPrincipal("agent.chat"));
+        detail.addHeader("X-Cognition-Principal", signedPrincipal("agent.chat", 2L));
         try {
             assertTrue(userInterceptor.preHandle(detail, new MockHttpServletResponse(), new Object()));
             assertEquals("audit-user", SecurityContextHolder.getContext().getAuthentication().getName());
         } finally {
             SecurityContextHolder.clearContext();
         }
+
+        when(users.selectById(7L)).thenReturn(User.builder()
+                .id(7L).tenantId(3L).username("audit-user").status(1).build());
+        response = new MockHttpServletResponse();
+        assertFalse(userInterceptor.preHandle(detail, response, new Object()));
+        assertEquals(401, response.getStatus());
+        assertEquals(null, SecurityContextHolder.getContext().getAuthentication());
     }
 
-    private String signedPrincipal(String scope) throws Exception {
+    private String signedPrincipal(String scope, long tenantId) throws Exception {
         long issuedAt = Instant.now().getEpochSecond();
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
         String payload = encoder.encodeToString(new ObjectMapper().writeValueAsBytes(Map.of(
-                "principalType", "USER", "userId", 7, "scope", scope,
+                "principalType", "USER", "userId", 7, "tenantId", tenantId, "scope", scope,
                 "requestId", "audit-request", "issuedAt", issuedAt, "expiresAt", issuedAt + 90)));
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec("principal-secret".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
