@@ -49,7 +49,8 @@ class ModelGateMonitorServiceTest {
         List<Map<String, Object>> scorecards = List.of(
                 Map.of("model_name", "linear-candidate", "sample_count", 18L,
                         "hit_rate", 54.0d, "avg_aligned_return_bps", 4.8d));
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(scorecards);
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(scorecards);
         when(recommendationService.recommend("BTC-USDT", 72, scorecards)).thenReturn(Map.of(
                 "status", "OBSERVE_CANARY", "recommendedModel", "linear-candidate",
                 "reason", "canary-best-but-promotion-threshold-not-met", "reasons", List.of("sampleCount=18")));
@@ -75,7 +76,8 @@ class ModelGateMonitorServiceTest {
                         "avg_aligned_return_bps", 9.6d));
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(redisTemplate.opsForList()).thenReturn(listOperations);
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(scorecards);
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(scorecards);
         when(recommendationService.recommend("BTC-USDT", 72, scorecards))
                 .thenReturn(Map.of("status", "KEEP_BASELINE", "recommendedModel", "rule-baseline",
                         "reason", "baseline-still-best", "reasons", List.of("bestModel=rule-baseline")))
@@ -120,7 +122,8 @@ class ModelGateMonitorServiceTest {
                         "avg_aligned_return_bps", 15.2d),
                 Map.of("model_name", "rule-baseline", "sample_count", 40L, "hit_rate", 60.0d,
                         "avg_aligned_return_bps", 8.0d));
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(scorecards);
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(scorecards);
         when(recommendationService.recommend("BTC-USDT", 72, scorecards)).thenReturn(Map.of(
                 "status", "PROMOTE_CANARY", "recommendedModel", "linear-candidate",
                 "reasons", List.of("canary-outperforms-baseline")));
@@ -136,7 +139,8 @@ class ModelGateMonitorServiceTest {
         List<Map<String, Object>> scorecards = List.of(
                 Map.of("model_name", "linear-candidate", "sample_count", 36L,
                         "hit_rate", 68.0d, "avg_aligned_return_bps", 15.2d));
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(scorecards);
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(scorecards);
         when(recommendationService.recommend("BTC-USDT", 72, scorecards)).thenReturn(Map.of(
                 "status", "PROMOTE_CANARY", "recommendedModel", "linear-candidate",
                 "reasons", List.of("canary-outperforms-baseline")));
@@ -155,6 +159,47 @@ class ModelGateMonitorServiceTest {
         assertEquals("KEEP_CHAMPION_ACTIVE", governance.decision().action());
         assertFalse(governance.decision().automatedDecisionReady());
         assertTrue(governance.decision().manualReviewRequired());
+    }
+
+    @Test
+    void gateMetricsComeFromTheVersionSelectedByTheRecommendation() {
+        var current = Map.<String, Object>of("model_name", "rule-baseline",
+                "model_version", "current", "sample_count", 20L, "hit_rate", 60d,
+                "avg_aligned_return_bps", 8d);
+        var rows = List.of(Map.<String, Object>of("model_name", "linear-candidate",
+                "model_version", "obsolete", "sample_count", 100L), current);
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(rows);
+        when(recommendationService.recommend("BTC-USDT", 72, rows)).thenReturn(Map.of(
+                "status", "KEEP_BASELINE", "recommendedModel", "rule-baseline", "best", current));
+
+        var gate = newService(properties()).getCurrentOrEvaluateGate("BTC-USDT", 72);
+
+        assertEquals(20L, gate.sampleCount());
+        assertEquals(60d, gate.hitRate());
+        assertEquals("current", gate.best().get("model_version"));
+    }
+
+    @Test
+    void cachedGateIsReevaluatedWhenItsModelVersionHasChanged() {
+        ModelProperties properties = properties();
+        properties.setSymbols(List.of("BTC-USDT"));
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(analysisService.getModelOutcomeScorecards(eq("BTC-USDT"), eq(""), eq(72), eq(12),
+                org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of());
+        var oldBest = Map.<String, Object>of("model_name", "rule-baseline", "model_version", "obsolete",
+                "feature_version", "technical-1m", "timeframe", "1m");
+        when(recommendationService.recommend("BTC-USDT", 72, List.of()))
+                .thenReturn(Map.of("status", "KEEP_BASELINE", "best", oldBest))
+                .thenReturn(Map.of("status", "NO_DATA"));
+        var service = newService(properties);
+
+        service.refreshInternal();
+        var gate = service.getCurrentOrEvaluateGate("BTC-USDT", 72);
+
+        assertEquals("NO_DATA", gate.gateStatus());
+        verify(recommendationService, times(2)).recommend("BTC-USDT", 72, List.of());
     }
 
     private ModelProperties properties() {

@@ -61,7 +61,8 @@ public class ReleaseGateService {
             Map.entry("ads_signal_outcome_eval_1m", List.of(
                     "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
                     "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
-                    "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome")),
+                    "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome",
+                    "model_version", "feature_version")),
             Map.entry("ads_decision_trace_event", List.of(
                     "event_time", "event_type", "decision_trace_id", "decision_source",
                     "event_role", "alert_id", "symbol", "decision_trigger_ts_ms",

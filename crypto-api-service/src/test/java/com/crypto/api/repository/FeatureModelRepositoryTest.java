@@ -108,7 +108,7 @@ class FeatureModelRepositoryTest {
         assertTrue(sql.contains("argMax(a.gate_status, a.latest_updated_at) AS gate_status"));
         assertTrue(sql.contains("o.signal_ts >= toDateTime(?)"));
         assertTrue(sql.contains("o.timeframe = a.timeframe"));
-        assertTrue(sql.contains("GROUP BY o.std_symbol, o.timeframe, o.model_name, o.horizon_minutes"));
+        assertTrue(sql.contains("GROUP BY o.std_symbol, o.timeframe, o.model_name, o.model_version, o.feature_version, o.horizon_minutes"));
         assertTrue(sql.contains("1 AS active_path"));
     }
 

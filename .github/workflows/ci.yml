@@ -66,6 +66,19 @@ jobs:
           migrate
           [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
           [[ $(ch --query 'SELECT count() FROM release_schema.ads_dq_metrics_1m') -eq 1 ]]
+          ch --multiquery <<'SQL'
+          INSERT INTO release_schema.ads_model_signal_1m
+            (std_symbol, ts, model_name, signal, model_version, feature_version)
+          SELECT 'BTC-USDT', toStartOfMinute(now()-3600), 'contract-model', 'BUY',
+                 arrayJoin(['v1','v2']), 'f1';
+          INSERT INTO release_schema.ads_signal_outcome_eval_1m
+            (std_symbol, signal_ts, model_name, signal, horizon_minutes, evaluated_at,
+             outcome, model_version, feature_version)
+          SELECT 'BTC-USDT', toStartOfMinute(now()-3600), 'contract-model', 'BUY', 30,
+                 now(), 'HIT', arrayJoin(['v1','v2']), 'f1';
+          SQL
+          [[ $(ch --query 'SELECT count() FROM release_schema.ads_signal_outcome_eval_1m FINAL') -eq 2 ]]
+          [[ $(ch --query "SELECT count() FROM release_schema.ads_decision_quality_fact WHERE decision_source = 'MODEL_SIGNAL'") -eq 2 ]]
 
       - name: MySQL migrator image build and hardened Flyway execution
         run: |

@@ -121,7 +121,8 @@ public class RuleBasedSignalScheduler {
                     snapshot.featureVersion(),
                     snapshot.ts(),
                     modelVersionRegistry.trainingWindow(baselineModel));
-            if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), baselineModel, snapshot.ts())) {
+            if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), baselineModel,
+                    snapshot.ts(), baselineRecord.modelVersion(), baselineRecord.featureVersion())) {
                 signals.add(baselineRecord);
             }
 
@@ -145,7 +146,8 @@ public class RuleBasedSignalScheduler {
                             snapshot.featureVersion(),
                             snapshot.ts(),
                             modelVersionRegistry.trainingWindow(canaryModel));
-                    if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), canaryModel, snapshot.ts())) {
+                    if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), canaryModel,
+                            snapshot.ts(), canaryRecord.modelVersion(), canaryRecord.featureVersion())) {
                         signals.add(canaryRecord);
                     }
                 }

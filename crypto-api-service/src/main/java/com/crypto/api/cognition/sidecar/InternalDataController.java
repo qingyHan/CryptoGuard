@@ -346,7 +346,8 @@ public class InternalDataController {
                 "countIf(outcome = 'HIT') AS hit_count, " +
                 "avg(aligned_return_bps) AS avg_aligned_return_bps " +
                 "FROM ads_signal_outcome_eval_1m FINAL " +
-                "WHERE std_symbol = ? AND timeframe = '1m' AND horizon_minutes = ? AND signal = ?";
+                "WHERE std_symbol = ? AND timeframe = '1m' AND horizon_minutes = ? AND signal = ? " +
+                "AND model_version != '' AND feature_version != ''";
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
                     sql, new Object[]{symbol, horizon, normalizedSignal});

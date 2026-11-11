@@ -63,15 +63,17 @@ class SignalOutcomeEvaluationSchedulerTest {
         LocalDateTime now = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
         LocalDateTime buyTs = now.minusMinutes(20);
         LocalDateTime sellTs = now.minusMinutes(10);
-        when(featureModelRepository.querySignalsForOutcomeEvaluation(eq(List.of("BTC-USDT")), any(), any(), eq(50)))
+        when(featureModelRepository.querySignalsForOutcomeEvaluation(eq(List.of("BTC-USDT")), any(), any(), eq(50), eq(List.of(5))))
                 .thenReturn(List.of(
-                        Map.of("std_symbol", "BTC-USDT", "timeframe", "5m", "ts", buyTs,
+                        Map.of("model_version", "v1", "feature_version", "technical-5m",
+                                "std_symbol", "BTC-USDT", "timeframe", "5m", "ts", buyTs,
                                 "model_name", "stat-v1", "signal", "BUY", "score", new BigDecimal("0.81")),
-                        Map.of("std_symbol", "BTC-USDT", "timeframe", "5m", "ts", sellTs,
+                        Map.of("model_version", "v2", "feature_version", "technical-5m",
+                                "std_symbol", "BTC-USDT", "timeframe", "5m", "ts", sellTs,
                                 "model_name", "stat-v1", "signal", "SELL", "score", new BigDecimal("0.24"))));
         when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), eq(buyTs), eq(sellTs.plusMinutes(5)), isNull()))
                 .thenReturn(buildOutcomeKlines(buyTs, sellTs));
-        when(featureModelRepository.existsSignalOutcome(any(), eq("5m"), any(), any(), eq(5))).thenReturn(false);
+        when(featureModelRepository.existsSignalOutcome(any(), eq("5m"), any(), any(), eq(5), any(), eq("technical-5m"))).thenReturn(false);
 
         scheduler.runOutcomeEvaluationInternal();
 
@@ -86,6 +88,8 @@ class SignalOutcomeEvaluationSchedulerTest {
                 .orElseThrow();
         assertEquals("HIT", buyOutcome.outcome());
         assertEquals("5m", buyOutcome.timeframe());
+        assertEquals("v1", buyOutcome.modelVersion());
+        assertEquals("technical-5m", buyOutcome.featureVersion());
         assertTrue(buyOutcome.returnBps().compareTo(BigDecimal.ZERO) > 0);
         assertEquals(0, buyOutcome.returnBps().compareTo(buyOutcome.alignedReturnBps()));
         assertEquals(0, buyOutcome.maxAdverseExcursionBps().compareTo(new BigDecimal("0.0000")));
@@ -95,6 +99,7 @@ class SignalOutcomeEvaluationSchedulerTest {
                 .findFirst()
                 .orElseThrow();
         assertEquals("HIT", sellOutcome.outcome());
+        assertEquals("v2", sellOutcome.modelVersion());
         assertTrue(sellOutcome.returnBps().compareTo(BigDecimal.ZERO) < 0);
         assertTrue(sellOutcome.alignedReturnBps().compareTo(BigDecimal.ZERO) > 0);
         assertEquals(0, sellOutcome.maxAdverseExcursionBps().compareTo(new BigDecimal("190.0000")));

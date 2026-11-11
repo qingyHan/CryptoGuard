@@ -460,8 +460,10 @@ public class AnalysisAdvancedController {
             @RequestParam(required = false) Integer recentHours,
             @RequestParam(defaultValue = "12") int limit) {
         int safeRecentHours = recentHours == null || recentHours <= 0 ? 72 : recentHours;
-        List<Map<String, Object>> items = safeRows(
-                analysisService.getModelOutcomeScorecards(symbol, model, safeRecentHours, limit));
+        List<Map<String, Object>> items = safeRows(isBlank(model)
+                ? analysisService.getModelOutcomeScorecards(symbol, "", safeRecentHours, limit,
+                        modelOutcomeRecommendationService.currentSignalVersions())
+                : analysisService.getModelOutcomeScorecards(symbol, model, safeRecentHours, limit));
         List<Map<String, Object>> activeItems = safeRows(
                 analysisService.getActiveModelOutcomeScorecards(symbol, safeRecentHours, limit));
         Map<String, Object> best = items.isEmpty() ? Map.of() : items.get(0);
@@ -755,7 +757,8 @@ public class AnalysisAdvancedController {
             return Map.of();
         }
         List<Map<String, Object>> scorecards = safeRows(
-                analysisService.getModelOutcomeScorecards(symbol, "", recentHours, 12));
+                analysisService.getModelOutcomeScorecards(symbol, "", recentHours, 12,
+                        modelOutcomeRecommendationService.currentSignalVersions()));
         return modelOutcomeRecommendationService.recommend(symbol, recentHours, scorecards);
     }
 

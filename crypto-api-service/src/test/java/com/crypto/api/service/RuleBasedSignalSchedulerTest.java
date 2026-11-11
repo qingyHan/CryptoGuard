@@ -69,7 +69,8 @@ class RuleBasedSignalSchedulerTest {
         LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
         when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
                 .thenReturn(List.of(completeSnapshot(latestTs, "UP")));
-        when(featureModelRepository.existsModelSignal("BTC-USDT", "1m", "rule-baseline", latestTs))
+        when(featureModelRepository.existsModelSignal("BTC-USDT", "1m", "rule-baseline", latestTs,
+                "rule-baseline-2026-08", "technical-1m"))
                 .thenReturn(false);
         when(featureModelRepository.queryLatestActiveModelSignal("BTC-USDT", "1m", latestTs))
                 .thenReturn(Map.of());
@@ -117,7 +118,7 @@ class RuleBasedSignalSchedulerTest {
         LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
         when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
                 .thenReturn(List.of(completeSnapshot(latestTs, "UP")));
-        when(featureModelRepository.existsModelSignal(any(), any(), any(), any())).thenReturn(false);
+        when(featureModelRepository.existsModelSignal(any(), any(), any(), any(), any(), any())).thenReturn(false);
         when(featureModelRepository.queryLatestActiveModelSignal(any(), any(), any())).thenReturn(Map.of());
         when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24))
                 .thenReturn(new ModelGateMonitorService.ModelGateSnapshot(

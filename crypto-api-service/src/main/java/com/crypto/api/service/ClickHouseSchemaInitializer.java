@@ -59,7 +59,8 @@ public class ClickHouseSchemaInitializer {
                     "symbol", "detected_at", "high_exchange", "high_price", "low_exchange", "low_price",
                     "spread", "spread_pct", "duration_ms", "exchange_count")),
             Map.entry("dwd_trade_norm", List.of("ingest_time", "event_id", "trade_id")),
-            Map.entry("ads_signal_outcome_eval_1m", List.of("max_adverse_excursion_bps")));
+            Map.entry("ads_signal_outcome_eval_1m", List.of(
+                    "max_adverse_excursion_bps", "model_version", "feature_version")));
 
     private final JdbcTemplate jdbc;
     private final Resource sharedSchema;
@@ -78,8 +79,10 @@ public class ClickHouseSchemaInitializer {
     public void validateSchema() {
         Map<String, Boolean> expectedObjects = expectedObjects();
         Map<String, String> engines = new HashMap<>();
-        jdbc.query("SELECT name, engine FROM system.tables WHERE database = currentDatabase()", rs -> {
+        Map<String, String> sortingKeys = new HashMap<>();
+        jdbc.query("SELECT name, engine, sorting_key FROM system.tables WHERE database = currentDatabase()", rs -> {
             engines.put(rs.getString("name"), rs.getString("engine"));
+            sortingKeys.put(rs.getString("name"), rs.getString("sorting_key"));
         });
         Map<String, Set<String>> columns = new HashMap<>();
         jdbc.query("SELECT table, name FROM system.columns WHERE database = currentDatabase()", rs -> {
@@ -102,6 +105,13 @@ public class ClickHouseSchemaInitializer {
         });
         if (engines.containsKey("cog_kpi_event")) {
             checkColumns("cog_kpi_event", List.of("event_origin"), columns, problems);
+        }
+        if (engines.containsKey("ads_signal_outcome_eval_1m")) {
+            String key = sortingKeys.get("ads_signal_outcome_eval_1m");
+            if (key == null || !key.replaceAll("\\s+", "").equals(
+                    "std_symbol,timeframe,model_name,signal_ts,horizon_minutes,model_version,feature_version")) {
+                problems.add("ads_signal_outcome_eval_1m requires a version-aware sorting key");
+            }
         }
         if (!problems.isEmpty()) {
             throw new IllegalStateException("ClickHouse schema is incompatible. Apply deployment migrations first. "

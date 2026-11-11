@@ -863,6 +863,12 @@ public class AnalysisService {
         return featureModelRepository.querySignalOutcomeScorecards(dbSymbol, model, recentHours, limit);
     }
 
+    public List<Map<String, Object>> getModelOutcomeScorecards(String symbol, String model, Integer recentHours,
+            int limit, List<FeatureModelRepository.SignalVersion> versions) {
+        return featureModelRepository.querySignalOutcomeScorecards(
+                SymbolUtils.normalizeSymbol(symbol), model, recentHours, limit, versions);
+    }
+
     /**
      * 获取线上生效路径的模型后验聚合评分卡。
      */

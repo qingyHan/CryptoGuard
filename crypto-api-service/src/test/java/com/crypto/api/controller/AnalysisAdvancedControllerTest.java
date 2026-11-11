@@ -309,7 +309,8 @@ class AnalysisAdvancedControllerTest {
 
         List<Map<String, Object>> scorecards = List.of(
                 Map.of("model_name", "dl-v1", "horizon_minutes", 15, "hit_rate", 70.0d));
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 24, 12)).thenReturn(scorecards);
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(24), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(scorecards);
         when(modelOutcomeRecommendationService.recommend("BTC-USDT", 24, scorecards)).thenReturn(Map.of(
                 "status", "PROMOTE_CANARY",
                 "recommendedModel", "dl-v1"));
@@ -348,7 +349,8 @@ class AnalysisAdvancedControllerTest {
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
 
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(List.of(
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(
                 Map.of("model_name", "stat-v1", "horizon_minutes", 15, "hit_rate", 62.5d)));
         when(modelOutcomeRecommendationService.recommend("BTC-USDT", 72, List.of(
                 Map.of("model_name", "stat-v1", "horizon_minutes", 15, "hit_rate", 62.5d)))).thenReturn(Map.of(
@@ -451,7 +453,8 @@ class AnalysisAdvancedControllerTest {
                 "status", "KEEP_BASELINE",
                 "recommendedModel", "stat-v1"));
 
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(List.of(
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(
                 Map.of(
                         "model_name", "stat-v1",
                         "horizon_minutes", 15,

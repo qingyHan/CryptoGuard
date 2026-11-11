@@ -82,7 +82,7 @@ public class SignalOutcomeEvaluationScheduler {
                 symbols,
                 signalStart,
                 signalEnd,
-                properties.getOutcome().getBatchLimit());
+                properties.getOutcome().getBatchLimit(), horizons);
         if (signalRows.isEmpty()) {
             return;
         }
@@ -112,7 +112,8 @@ public class SignalOutcomeEvaluationScheduler {
                     continue;
                 }
                 if (featureModelRepository.existsSignalOutcome(
-                        candidate.stdSymbol(), candidate.timeframe(), candidate.modelName(), candidate.ts(), horizonMinutes)) {
+                        candidate.stdSymbol(), candidate.timeframe(), candidate.modelName(), candidate.ts(), horizonMinutes,
+                        candidate.modelVersion(), candidate.featureVersion())) {
                     continue;
                 }
                 Optional<FixedHorizonOutcomeCalculator.FixedHorizonOutcome> evaluatedOutcome = outcomeCalculator.evaluate(
@@ -141,7 +142,7 @@ public class SignalOutcomeEvaluationScheduler {
                         outcome.returnBps(),
                         outcome.alignedReturnBps(),
                         outcome.maxAdverseExcursionBps(),
-                        outcome.outcome()));
+                        outcome.outcome(), candidate.modelVersion(), candidate.featureVersion()));
             }
         }
 
@@ -191,7 +192,8 @@ public class SignalOutcomeEvaluationScheduler {
                 .toList();
     }
 
-    private record SignalCandidate(String stdSymbol, String timeframe, LocalDateTime ts, String modelName, String signal, BigDecimal score) {
+    private record SignalCandidate(String stdSymbol, String timeframe, LocalDateTime ts,
+            String modelName, String signal, BigDecimal score, String modelVersion, String featureVersion) {
         private static SignalCandidate from(Map<String, Object> row) {
             if (row == null) {
                 return null;
@@ -201,9 +203,13 @@ public class SignalOutcomeEvaluationScheduler {
             Object ts = row.get("ts");
             Object modelName = row.get("model_name");
             Object signal = row.get("signal");
+            Object modelVersion = row.get("model_version");
+            Object featureVersion = row.get("feature_version");
             if (!(symbol instanceof String stdSymbol) || stdSymbol.isBlank()
                     || !(modelName instanceof String model) || model.isBlank()
-                    || !(signal instanceof String signalValue) || signalValue.isBlank()) {
+                    || !(signal instanceof String signalValue) || signalValue.isBlank()
+                    || !(modelVersion instanceof String version) || version.isBlank()
+                    || !(featureVersion instanceof String feature) || feature.isBlank()) {
                 return null;
             }
             LocalDateTime signalTs = toLocalDateTime(ts);
@@ -212,7 +218,8 @@ public class SignalOutcomeEvaluationScheduler {
             }
             String signalTimeframe = timeframe == null || String.valueOf(timeframe).isBlank()
                     ? "1m" : String.valueOf(timeframe).trim();
-            return new SignalCandidate(stdSymbol, signalTimeframe, signalTs, model, signalValue, toBigDecimal(row.get("score")));
+            return new SignalCandidate(stdSymbol, signalTimeframe, signalTs, model, signalValue,
+                    toBigDecimal(row.get("score")), version, feature);
         }
     }
 

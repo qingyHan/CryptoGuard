@@ -672,7 +672,7 @@ class ReleaseGateServiceTest {
         return List.of(
                 "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
                 "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
-                "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome");
+                "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome", "model_version", "feature_version");
     }
 
     private List<String> decisionTraceEventColumns() {

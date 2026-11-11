@@ -73,6 +73,22 @@ class ClickHouseSchemaInitializerTest {
     }
 
     @Test
+    void refusesVersionColumnsWithoutTheVersionedSortingKey() {
+        var initializer = initializer("""
+                CREATE TABLE IF NOT EXISTS ads_signal_outcome_eval_1m (model_version String)
+                """);
+        tables(Map.of("ads_signal_outcome_eval_1m", "ReplacingMergeTree"));
+        columns("ads_signal_outcome_eval_1m", "max_adverse_excursion_bps", "model_version", "feature_version");
+
+        var failure = assertThrows(IllegalStateException.class, initializer::validateSchema);
+
+        assertTrue(failure.getMessage().contains("requires a version-aware sorting key"));
+        verify(jdbc).query(contains("FROM system.tables"), any(RowCallbackHandler.class));
+        verify(jdbc).query(contains("FROM system.columns"), any(RowCallbackHandler.class));
+        verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test
     void metadataFailureStopsStartup() {
         var initializer = initializer("CREATE TABLE IF NOT EXISTS dws_kline_1m (std_symbol String)");
         doThrow(new DataAccessResourceFailureException("clickhouse down")).when(jdbc)

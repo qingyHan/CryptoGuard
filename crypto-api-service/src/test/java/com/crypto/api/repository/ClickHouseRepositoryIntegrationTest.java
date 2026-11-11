@@ -41,7 +41,7 @@ class ClickHouseRepositoryIntegrationTest {
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Container
-        static final ClickHouseContainer CLICKHOUSE = new ClickHouseContainer("clickhouse/clickhouse-server:23.8");
+    static final ClickHouseContainer CLICKHOUSE = new ClickHouseContainer("clickhouse/clickhouse-server:24.11");
 
     private ClickHouseRepository repository;
     private JdbcTemplate jdbcTemplate;
@@ -372,14 +372,15 @@ class ClickHouseRepositoryIntegrationTest {
                 """.formatted(time, time, time, ts.plusSeconds(1).format(DATE_TIME_FORMATTER)));
         jdbcTemplate.execute("""
                 INSERT INTO ads_signal_outcome_eval_1m
-                (std_symbol, signal_ts, model_name, signal, horizon_minutes, evaluated_at, aligned_return_bps, outcome)
+                (std_symbol, signal_ts, model_name, signal, horizon_minutes, evaluated_at,
+                 aligned_return_bps, outcome, model_version, feature_version)
                 SETTINGS optimize_on_insert = 0
-                VALUES ('BTC-USDT', '%s', 'rule', 'BUY', 5, '%s', 10, 'HIT'),
-                       ('BTC-USDT', '%s', 'rule', 'SELL', 5, '%s', -20, 'MISS')
+                VALUES ('BTC-USDT', '%s', 'rule', 'BUY', 5, '%s', 10, 'HIT', 'v1', 'technical-1m'),
+                       ('BTC-USDT', '%s', 'rule', 'SELL', 5, '%s', -20, 'MISS', 'v1', 'technical-1m')
                 """.formatted(time, time, time, ts.plusSeconds(1).format(DATE_TIME_FORMATTER)));
         jdbcTemplate.execute("""
-                INSERT INTO ads_model_signal_active_1m (std_symbol, ts, model_name)
-                VALUES ('BTC-USDT', '%s', 'rule')
+                INSERT INTO ads_model_signal_active_1m (std_symbol, ts, model_name, model_version, feature_version)
+                VALUES ('BTC-USDT', '%s', 'rule', 'v1', 'technical-1m')
                 """.formatted(time));
         jdbcTemplate.execute("""
                 INSERT INTO ads_onchain_exchange_flow_1h (std_symbol, window_start, netflow_usd, updated_at)
@@ -419,6 +420,54 @@ class ClickHouseRepositoryIntegrationTest {
         var summary = onChain.queryExchangeFlowSummary("BTC-USDT", 1);
         assertEquals(1, ((Number) summary.get("window_count")).intValue());
         assertEquals(150, ((Number) summary.get("netflow_usd")).intValue());
+
+        var secondVersion = new com.crypto.api.dto.ModelSignalOutcomeRecord(
+                "BTC-USDT", "1m", ts, "rule", "BUY", BigDecimal.ONE, 5, ts.plusSeconds(2),
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN,
+                BigDecimal.ZERO, "HIT", "v2", "technical-1m");
+        models.insertSignalOutcomeEvaluations(List.of(secondVersion));
+        assertEquals(2, models.querySignalOutcomeEvaluations("BTC-USDT", "rule", 5, 10).size());
+        assertEquals(2, models.querySignalOutcomeScorecards("BTC-USDT", "rule", 1, 10).size());
+        assertTrue(models.existsSignalOutcome("BTC-USDT", "1m", "rule", ts, 5, "v2", "technical-1m"));
+        assertFalse(models.existsSignalOutcome("BTC-USDT", "1m", "rule", ts, 5, "v3", "technical-1m"));
+        var active = models.queryActiveSignalOutcomeEvaluations("BTC-USDT", 5, 10);
+        assertEquals(1, active.size());
+        assertEquals("v1", active.getFirst().get("model_version"));
+        assertEquals("MISS", active.getFirst().get("outcome"));
+        var selected = models.querySignalOutcomeScorecards("BTC-USDT", "rule", 1, 1,
+                List.of(new FeatureModelRepository.SignalVersion("rule", "1m", "v1", "technical-1m")));
+        assertEquals(1, selected.size());
+        assertEquals("v1", selected.getFirst().get("model_version"));
+
+        createProductionTable("ads_model_signal_1m");
+        jdbcTemplate.execute("""
+                INSERT INTO ads_model_signal_1m
+                (std_symbol, ts, model_name, signal, score, model_version, feature_version)
+                SELECT std_symbol, signal_ts, model_name, signal, score, model_version, feature_version
+                FROM ads_signal_outcome_eval_1m FINAL
+                """);
+        assertTrue(models.querySignalsForOutcomeEvaluation(
+                List.of("BTC-USDT"), ts.minusHours(1), ts, 1, List.of(5)).isEmpty());
+        assertTrue(models.existsModelSignal("BTC-USDT", "1m", "rule", ts, "v1", "technical-1m"));
+        assertFalse(models.existsModelSignal("BTC-USDT", "1m", "rule", ts, "v9", "technical-1m"));
+        LocalDateTime pendingTs = ts.minusMinutes(30);
+        jdbcTemplate.update("""
+                INSERT INTO ads_model_signal_1m
+                (std_symbol, ts, model_name, signal, model_version, feature_version)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, "PENDING-USDT", pendingTs.format(DATE_TIME_FORMATTER), "rule", "BUY", "v3", "technical-1m");
+        var pending = models.querySignalsForOutcomeEvaluation(
+                List.of("BTC-USDT", "PENDING-USDT"), ts.minusHours(1), ts, 1, List.of(5));
+        assertEquals(1, pending.size());
+        assertEquals("PENDING-USDT", pending.getFirst().get("std_symbol"));
+        models.insertSignalOutcomeEvaluations(List.of(new com.crypto.api.dto.ModelSignalOutcomeRecord(
+                "PENDING-USDT", "1m", pendingTs, "rule", "BUY", BigDecimal.ONE, 5, ts,
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                "NEUTRAL", "v3", "technical-1m")));
+        pending = models.querySignalsForOutcomeEvaluation(
+                List.of("PENDING-USDT"), ts.minusHours(1), ts, 1, List.of(5, 30));
+        assertEquals(1, pending.size());
+        assertEquals("v3", pending.getFirst().get("model_version"));
     }
 
     private void createProductionTable(String table) throws Exception {
@@ -427,5 +476,11 @@ class ClickHouseRepositoryIntegrationTest {
         int start = schema.indexOf("CREATE TABLE IF NOT EXISTS " + table + " (");
         assertTrue(start >= 0, table);
         jdbcTemplate.execute(schema.substring(start, schema.indexOf(';', start) + 1));
+        if ("ads_signal_outcome_eval_1m".equals(table)) {
+            String migration = new ClassPathResource("db/clickhouse/schema-v202611110001-model-outcome-identity.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            int alter = migration.indexOf("ALTER TABLE");
+            jdbcTemplate.execute(migration.substring(alter, migration.indexOf(';', alter) + 1));
+        }
     }
 }

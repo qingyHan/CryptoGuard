@@ -1,6 +1,8 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.repository.FeatureModelRepository.SignalVersion;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
@@ -22,13 +24,43 @@ public class ModelOutcomeRecommendationService {
     private static final double PROMOTION_MARGIN_BPS = 3.0d;
 
     private final ModelProperties modelProperties;
+    private final ModelVersionRegistry versionRegistry;
 
     public ModelOutcomeRecommendationService(ModelProperties modelProperties) {
+        this(modelProperties, new ModelVersionRegistry(modelProperties));
+    }
+
+    @Autowired
+    public ModelOutcomeRecommendationService(ModelProperties modelProperties, ModelVersionRegistry versionRegistry) {
         this.modelProperties = modelProperties;
+        this.versionRegistry = versionRegistry;
+    }
+
+    public List<SignalVersion> currentSignalVersions() {
+        if (modelProperties.getFeatureTimeframes() == null) {
+            return List.of();
+        }
+        var result = new java.util.ArrayList<SignalVersion>();
+        for (String name : java.util.stream.Stream.of(modelProperties.getBaselineModelName(),
+                modelProperties.getCanaryModelName()).filter(java.util.Objects::nonNull).distinct().toList()) {
+            String version = versionRegistry.modelVersion(name);
+            for (String timeframe : modelProperties.getFeatureTimeframes().stream()
+                    .filter(java.util.Objects::nonNull).distinct().toList()) {
+                result.add(new SignalVersion(name, timeframe, version, versionRegistry.featureVersion(timeframe)));
+            }
+        }
+        return List.copyOf(result);
     }
 
     public Map<String, Object> recommend(String symbol, int recentHours, List<Map<String, Object>> scorecards) {
-        List<Map<String, Object>> safeScorecards = scorecards == null ? List.of() : scorecards;
+        Map<String, String> currentVersions = new java.util.HashMap<>();
+        List<Map<String, Object>> safeScorecards = scorecards == null ? List.of() : scorecards.stream()
+                .filter(row -> row != null && !stringValue(row.get("model_name")).isBlank())
+                .filter(row -> stringValue(row.get("model_version")).equals(currentVersions.computeIfAbsent(
+                        stringValue(row.get("model_name")), versionRegistry::modelVersion)))
+                .filter(row -> stringValue(row.get("feature_version")).equals(
+                        versionRegistry.featureVersion(stringValue(row.get("timeframe")))))
+                .toList();
         Map<String, Object> baseline = findByModelName(safeScorecards, modelProperties.getBaselineModelName());
         Map<String, Object> canary = findByModelName(safeScorecards, modelProperties.getCanaryModelName());
         Map<String, Object> best = safeScorecards.isEmpty() ? Map.of() : safeScorecards.getFirst();

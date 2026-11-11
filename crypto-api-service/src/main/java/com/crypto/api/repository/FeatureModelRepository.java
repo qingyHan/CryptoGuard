@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -226,6 +227,11 @@ public class FeatureModelRepository {
     }
 
     public boolean existsModelSignal(String stdSymbol, String timeframe, String modelName, LocalDateTime ts) {
+        return existsModelSignal(stdSymbol, timeframe, modelName, ts, null, null);
+    }
+
+    public boolean existsModelSignal(String stdSymbol, String timeframe, String modelName, LocalDateTime ts,
+            String modelVersion, String featureVersion) {
         if (stdSymbol == null || stdSymbol.isBlank() || modelName == null || modelName.isBlank() || ts == null) {
             return false;
         }
@@ -235,14 +241,20 @@ public class FeatureModelRepository {
         }
         String safeSymbol = safeSymbols.get(0);
         String safeTimeframe = sanitizeTimeframe(timeframe);
-        String sql = "SELECT count() FROM ads_model_signal_1m " +
+        StringBuilder sql = new StringBuilder("SELECT count() FROM ads_model_signal_1m " +
                 "WHERE std_symbol = ? " +
                 "AND timeframe = ? " +
                 "AND model_name = ? " +
-                "AND ts = toDateTime(?)";
+                "AND ts = toDateTime(?)");
+        List<Object> params = new ArrayList<>(List.of(safeSymbol, safeTimeframe, modelName, toClickHouseDateTime(ts)));
+        if (modelVersion != null && featureVersion != null) {
+            sql.append(" AND model_version = ? AND feature_version = ?");
+            params.add(modelVersion);
+            params.add(featureVersion);
+        }
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(
-                    sql, Long.class, safeSymbol, safeTimeframe, modelName, toClickHouseDateTime(ts));
+                    sql.toString(), Long.class, params.toArray());
             return count != null && count > 0;
         } catch (Exception e) {
             log.debug("查询模型信号是否存在失败: symbol={}, model={}, ts={}, reason={}",
@@ -430,6 +442,11 @@ public class FeatureModelRepository {
      */
     public List<Map<String, Object>> querySignalsForOutcomeEvaluation(List<String> symbols,
             LocalDateTime start, LocalDateTime end, int limit) {
+        return querySignalsForOutcomeEvaluation(symbols, start, end, limit, List.of());
+    }
+
+    public List<Map<String, Object>> querySignalsForOutcomeEvaluation(List<String> symbols,
+            LocalDateTime start, LocalDateTime end, int limit, List<Integer> horizons) {
         if (symbols == null || symbols.isEmpty() || start == null || end == null) {
             return List.of();
         }
@@ -439,17 +456,32 @@ public class FeatureModelRepository {
         }
         int safeLimit = Math.max(1, Math.min(limit, 1000));
         String placeholders = String.join(",", Collections.nCopies(safeSymbols.size(), "?"));
-        String sql = "SELECT std_symbol, timeframe, ts, model_name, signal, score " +
+        StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, ts, model_name, signal, score, model_version, feature_version " +
                 "FROM ads_model_signal_1m FINAL " +
                 "WHERE std_symbol IN (" + placeholders + ") " +
-                "AND ts >= toDateTime(?) AND ts <= toDateTime(?) " +
-                "ORDER BY ts DESC LIMIT ?";
+                "AND ts >= toDateTime(?, 'UTC') AND ts <= toDateTime(?, 'UTC') " +
+                "AND model_version != '' AND feature_version != '' ");
         List<Object> params = new ArrayList<>(safeSymbols);
         params.add(toClickHouseDateTime(start));
         params.add(toClickHouseDateTime(end));
+        List<Integer> requiredHorizons = horizons == null ? List.of() : horizons.stream()
+                .filter(Objects::nonNull).filter(value -> value > 0).distinct().sorted().toList();
+        if (!requiredHorizons.isEmpty()) {
+            String horizonList = requiredHorizons.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+            sql.append("AND arrayExists(h -> ts + toIntervalMinute(h) <= now() AND ")
+                    .append("(std_symbol, timeframe, ts, model_name, model_version, feature_version, h) NOT IN ")
+                    .append("(SELECT std_symbol, timeframe, signal_ts, model_name, model_version, feature_version, horizon_minutes ")
+                    .append("FROM ads_signal_outcome_eval_1m FINAL WHERE std_symbol IN (").append(placeholders).append(") ")
+                    .append("AND signal_ts >= toDateTime(?, 'UTC') AND signal_ts <= toDateTime(?, 'UTC')), [")
+                    .append(horizonList).append("]) ");
+            params.addAll(safeSymbols);
+            params.add(toClickHouseDateTime(start));
+            params.add(toClickHouseDateTime(end));
+        }
+        sql.append("ORDER BY ts DESC, std_symbol, model_name, model_version, feature_version LIMIT ?");
         params.add(safeLimit);
         try {
-            return clickHouseJdbcTemplate.queryForList(sql, params.toArray());
+            return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
             log.warn("查询待评估模型信号失败: reason={}", failureReason(e));
             return List.of();
@@ -465,6 +497,11 @@ public class FeatureModelRepository {
 
     public boolean existsSignalOutcome(String stdSymbol, String timeframe, String modelName,
             LocalDateTime signalTs, int horizonMinutes) {
+        return existsSignalOutcome(stdSymbol, timeframe, modelName, signalTs, horizonMinutes, "", "");
+    }
+
+    public boolean existsSignalOutcome(String stdSymbol, String timeframe, String modelName,
+            LocalDateTime signalTs, int horizonMinutes, String modelVersion, String featureVersion) {
         if (stdSymbol == null || stdSymbol.isBlank() || modelName == null || modelName.isBlank()
                 || signalTs == null || horizonMinutes <= 0) {
             return false;
@@ -480,10 +517,11 @@ public class FeatureModelRepository {
                 "AND timeframe = ? " +
                 "AND model_name = ? " +
                 "AND signal_ts = toDateTime(?) " +
-                "AND horizon_minutes = ?";
+                "AND horizon_minutes = ? AND model_version = ? AND feature_version = ?";
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class,
-                    safeSymbol, safeTimeframe, modelName, toClickHouseDateTime(signalTs), horizonMinutes);
+                    safeSymbol, safeTimeframe, modelName, toClickHouseDateTime(signalTs), horizonMinutes,
+                    modelVersion, featureVersion);
             return count != null && count > 0;
         } catch (Exception e) {
             log.debug("查询信号后验评估是否存在失败: symbol={}, model={}, ts={}, horizon={}, reason={}",
@@ -501,8 +539,9 @@ public class FeatureModelRepository {
         }
         String sql = "INSERT INTO ads_signal_outcome_eval_1m " +
                 "(std_symbol, timeframe, signal_ts, model_name, signal, score, horizon_minutes, evaluated_at, " +
-                "entry_price, exit_price, return_bps, aligned_return_bps, max_adverse_excursion_bps, outcome) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                "entry_price, exit_price, return_bps, aligned_return_bps, max_adverse_excursion_bps, outcome, " +
+                "model_version, feature_version) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
             @Override
             public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
@@ -522,6 +561,8 @@ public class FeatureModelRepository {
                 ps.setBigDecimal(13, record.maxAdverseExcursionBps() == null
                         ? BigDecimal.ZERO : record.maxAdverseExcursionBps());
                 ps.setString(14, record.outcome());
+                ps.setString(15, record.modelVersion());
+                ps.setString(16, record.featureVersion());
             }
 
             @Override
@@ -652,8 +693,8 @@ public class FeatureModelRepository {
         int safeLimit = Math.max(1, Math.min(limit, 500));
         StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, signal_ts, model_name, signal, score, " +
                 "horizon_minutes, evaluated_at, entry_price, exit_price, return_bps, aligned_return_bps, " +
-                "max_adverse_excursion_bps, outcome " +
-                "FROM ads_signal_outcome_eval_1m FINAL WHERE std_symbol = ? ");
+                "max_adverse_excursion_bps, outcome, model_version, feature_version " +
+                "FROM ads_signal_outcome_eval_1m FINAL WHERE std_symbol = ? AND model_version != '' AND feature_version != '' ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
         if (modelName != null && !modelName.isBlank()) {
@@ -690,13 +731,15 @@ public class FeatureModelRepository {
         int safeLimit = Math.max(1, Math.min(limit, 500));
         StringBuilder sql = new StringBuilder("SELECT o.std_symbol, o.timeframe, o.signal_ts, o.model_name, o.signal, o.score, " +
                 "o.horizon_minutes, o.evaluated_at, o.entry_price, o.exit_price, " +
-                "o.return_bps, o.aligned_return_bps, o.max_adverse_excursion_bps, o.outcome, " +
+                "o.return_bps, o.aligned_return_bps, o.max_adverse_excursion_bps, o.outcome, o.model_version, o.feature_version, " +
                 "a.gate_status, a.gate_action, a.recommendation_status, a.latest_updated_at AS active_updated_at, " +
                 "1 AS active_path " +
                 "FROM ads_signal_outcome_eval_1m AS o FINAL " +
                 "INNER JOIN (" + latestActiveSignalSubquery() + ") a " +
-                "ON o.std_symbol = a.std_symbol AND o.timeframe = a.timeframe AND o.signal_ts = a.ts AND o.model_name = a.model_name " +
-                "WHERE o.std_symbol = ? ");
+                "ON o.std_symbol = a.std_symbol AND o.timeframe = a.timeframe AND o.signal_ts = a.ts " +
+                "AND o.model_name = a.model_name AND o.model_version = a.model_version " +
+                "AND o.feature_version = a.feature_version " +
+                "WHERE o.std_symbol = ? AND o.model_version != '' AND o.feature_version != '' ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
         params.add(symbol);
@@ -721,6 +764,16 @@ public class FeatureModelRepository {
      */
     public List<Map<String, Object>> querySignalOutcomeScorecards(String symbol, String modelName,
             Integer recentHours, int limit) {
+        return querySignalOutcomeScorecards(symbol, modelName, recentHours, limit, null);
+    }
+
+    public record SignalVersion(String modelName, String timeframe, String modelVersion, String featureVersion) {}
+
+    public List<Map<String, Object>> querySignalOutcomeScorecards(String symbol, String modelName,
+            Integer recentHours, int limit, List<SignalVersion> versions) {
+        if (versions != null && versions.isEmpty()) {
+            return List.of();
+        }
         if (symbol == null || symbol.isBlank()) {
             return List.of();
         }
@@ -729,7 +782,7 @@ public class FeatureModelRepository {
                 ? 72
                 : Math.min(recentHours, 24 * 30);
         LocalDateTime recentCutoff = DateTimeUtil.nowUtc().minusHours(safeRecentHours);
-        StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, model_name, horizon_minutes, " +
+        StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, model_name, model_version, feature_version, horizon_minutes, " +
                 "count() AS sample_count, " +
                 "countIf(outcome = 'HIT') AS hit_count, " +
                 "countIf(outcome = 'MISS') AS miss_count, " +
@@ -740,7 +793,7 @@ public class FeatureModelRepository {
                 "round(avg(max_adverse_excursion_bps), 2) AS avg_max_adverse_excursion_bps, " +
                 "max(signal_ts) AS latest_signal_ts, " +
                 "max(evaluated_at) AS latest_evaluated_at " +
-                "FROM ads_signal_outcome_eval_1m FINAL WHERE std_symbol = ? " +
+                "FROM ads_signal_outcome_eval_1m FINAL WHERE std_symbol = ? AND model_version != '' AND feature_version != '' " +
                 "AND signal_ts >= toDateTime(?) ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
@@ -749,7 +802,15 @@ public class FeatureModelRepository {
             sql.append("AND model_name = ? ");
             params.add(modelName);
         }
-        sql.append("GROUP BY std_symbol, timeframe, model_name, horizon_minutes " +
+        if (versions != null) {
+            sql.append("AND (model_name, timeframe, model_version, feature_version) IN (")
+                    .append(String.join(",", Collections.nCopies(versions.size(), "(?,?,?,?)"))).append(") ");
+            for (SignalVersion version : versions) {
+                Collections.addAll(params, version.modelName(), version.timeframe(),
+                        version.modelVersion(), version.featureVersion());
+            }
+        }
+        sql.append("GROUP BY std_symbol, timeframe, model_name, model_version, feature_version, horizon_minutes " +
                 "ORDER BY hit_rate DESC, avg_aligned_return_bps DESC, sample_count DESC LIMIT ?");
         params.add(safeLimit);
         try {
@@ -775,7 +836,7 @@ public class FeatureModelRepository {
                 ? 72
                 : Math.min(recentHours, 24 * 30);
         LocalDateTime recentCutoff = DateTimeUtil.nowUtc().minusHours(safeRecentHours);
-        StringBuilder sql = new StringBuilder("SELECT o.std_symbol, o.timeframe, o.model_name, o.horizon_minutes, " +
+        StringBuilder sql = new StringBuilder("SELECT o.std_symbol, o.timeframe, o.model_name, o.model_version, o.feature_version, o.horizon_minutes, " +
                 "count() AS sample_count, " +
                 "countIf(o.outcome = 'HIT') AS hit_count, " +
                 "countIf(o.outcome = 'MISS') AS miss_count, " +
@@ -792,13 +853,15 @@ public class FeatureModelRepository {
                 "1 AS active_path " +
                 "FROM ads_signal_outcome_eval_1m AS o FINAL " +
                 "INNER JOIN (" + latestActiveSignalSubquery() + ") a " +
-                "ON o.std_symbol = a.std_symbol AND o.timeframe = a.timeframe AND o.signal_ts = a.ts AND o.model_name = a.model_name " +
-                "WHERE o.std_symbol = ? AND o.signal_ts >= toDateTime(?) ");
+                "ON o.std_symbol = a.std_symbol AND o.timeframe = a.timeframe AND o.signal_ts = a.ts " +
+                "AND o.model_name = a.model_name AND o.model_version = a.model_version " +
+                "AND o.feature_version = a.feature_version " +
+                "WHERE o.std_symbol = ? AND o.model_version != '' AND o.feature_version != '' AND o.signal_ts >= toDateTime(?) ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
         params.add(symbol);
         params.add(toClickHouseDateTime(recentCutoff));
-        sql.append("GROUP BY o.std_symbol, o.timeframe, o.model_name, o.horizon_minutes " +
+        sql.append("GROUP BY o.std_symbol, o.timeframe, o.model_name, o.model_version, o.feature_version, o.horizon_minutes " +
                 "ORDER BY hit_rate DESC, avg_aligned_return_bps DESC, sample_count DESC LIMIT ?");
         params.add(safeLimit);
         try {
