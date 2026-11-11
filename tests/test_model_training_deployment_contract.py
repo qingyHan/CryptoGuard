@@ -50,7 +50,9 @@ def test_compose_uses_repository_context_and_writable_artifact_volume() -> None:
         "dockerfile": "crypto-api-service/Dockerfile",
         "target": "${CRYPTO_API_IMAGE_TARGET:-api-runtime}",
     }
-    assert api["environment"]["CLICKHOUSE_HTTP_URL"] == "http://clickhouse:8123"
+    assert api["environment"]["CLICKHOUSE_JDBC_URL"] == (
+        "jdbc:clickhouse://clickhouse:8123/${CLICKHOUSE_DB:-crypto_data}?serverTimezone=UTC"
+    )
     assert api["environment"]["CRYPTO_MODEL_TRAINING_ENABLED"].endswith(":-false}")
     assert (
         api["environment"]["CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE"]

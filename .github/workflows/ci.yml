@@ -150,6 +150,23 @@ jobs:
           python3 -m pip install --requirement tools/model/requirements-runtime.lock
           python3 tools/model/verify_signal_model.py --strict --models-dir crypto-api-service/src/main/resources/models
 
+      - name: Training dataset and label contract
+        run: |
+          set -euo pipefail
+          python3 -m pip install pytest
+          python3 -m pytest tools/model/tests/test_train_signal_model.py -q
+          docker run -d --name training-clickhouse -p 127.0.0.1::8123 \
+            -e CLICKHOUSE_PASSWORD=training-contract-password clickhouse/clickhouse-server:24.11
+          trap 'docker rm -f training-clickhouse >/dev/null 2>&1 || true' EXIT
+          endpoint="http://$(docker port training-clickhouse 8123/tcp)"
+          for attempt in {1..30}; do
+            if curl --fail --silent "$endpoint/ping" >/dev/null; then break; fi
+            sleep 2
+          done
+          curl --fail --silent "$endpoint/ping" >/dev/null
+          python3 -m tools.model.tests.check_clickhouse_training_dataset \
+            --url "$endpoint" --user default --password training-contract-password
+
       - name: API image build and packaged trainer smoke
         run: |
           docker build --target api-runtime -f crypto-api-service/Dockerfile -t crypto-api:runtime-ci .

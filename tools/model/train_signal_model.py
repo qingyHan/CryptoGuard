@@ -19,6 +19,7 @@ Signal Model 训练与 JSON 工件导出脚本。
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -215,16 +216,16 @@ def clickhouse_query_json_each_row(
 ) -> list[dict]:
     base_url = validate_clickhouse_base_url(base_url)
     params = {"database": database, "default_format": "JSONEachRow"}
-    if user:
-        params["user"] = user
-    if password:
-        params["password"] = password
     url = base_url.rstrip("/") + "/?" + urlencode(params)
+    headers = {"Content-Type": "text/plain; charset=utf-8"}
+    if user or password:
+        credentials = f"{user or 'default'}:{password or ''}".encode("utf-8")
+        headers["Authorization"] = "Basic " + base64.b64encode(credentials).decode("ascii")
     request = Request(
         url,
         data=query.encode("utf-8"),
         method="POST",
-        headers={"Content-Type": "text/plain; charset=utf-8"},
+        headers=headers,
     )
     with urlopen(request, timeout=timeout) as response:
         payload = response.read().decode("utf-8")
@@ -269,46 +270,74 @@ def load_clickhouse_training_data(args: argparse.Namespace) -> TrainingDataset:
     kline_table = "dws_kline_1m"
 
     query = f"""
-SELECT
-    *
+WITH latest_snapshots AS (
+    SELECT *
+    FROM ads_feature_snapshot_1m FINAL
+    WHERE timeframe = {quote_clickhouse_string(timeframe)}
+      AND std_symbol IN ({symbol_expr})
+      AND ts >= now() - INTERVAL {lookback_days} DAY
+    ORDER BY std_symbol, timeframe, ts, updated_at DESC, feature_version DESC
+    LIMIT 1 BY std_symbol, timeframe, ts
+),
+decision_features AS (
+    SELECT *,
+        toStartOfMinute(greatest(available_at, updated_at), 'UTC')
+            + INTERVAL 1 MINUTE AS decisionTs
+    FROM latest_snapshots
+    WHERE feature_spec_digest = {quote_clickhouse_string(FEATURE_SPEC_DIGEST)}
+      AND closed_at IS NOT NULL
+      AND available_at IS NOT NULL
+      AND available_at >= closed_at
+      AND source_window_start < source_window_end
+      AND source_window_end <= closed_at
+      AND ts <= closed_at
+      AND lookback_bars = 120
+      AND macd_ratio IS NOT NULL
+      AND realized_volatility_20 IS NOT NULL
+    ORDER BY ts DESC, updated_at DESC, feature_version DESC
+    LIMIT 1 BY std_symbol, timeframe, decisionTs
+),
+klines AS (
+    SELECT std_symbol, open_time, open
+    FROM {kline_table} FINAL
+    WHERE std_symbol IN ({symbol_expr})
+      AND open_time >= now() - INTERVAL {lookback_days} DAY
+      AND close_time <= now()
+)
+SELECT *
 FROM (
     SELECT
         f.std_symbol AS stdSymbol,
         f.timeframe AS timeframe,
         f.ts AS featureTs,
+        f.decisionTs AS decisionTs,
+        exit.open_time AS labelEndTs,
         toFloat64(f.rsi) AS rsi,
         toFloat64(f.macd_ratio) AS macd_ratio,
         toFloat64(f.realized_volatility_20) AS realized_volatility_20,
         f.trend AS trend,
         f.feature_version AS featureVersion,
         f.feature_spec_digest AS featureSpecDigest,
-        toFloat64(entry.close) AS entryClose,
-        toFloat64(exit.close) AS exitClose,
-        ((toFloat64(exit.close) - toFloat64(entry.close)) / toFloat64(entry.close)) * 10000.0 AS returnBps,
+        toFloat64(entry.open) AS entryPrice,
+        toFloat64(exit.open) AS exitPrice,
+        ((exitPrice - entryPrice) / entryPrice) * 10000.0 AS returnBps,
         {regime_expr} AS marketRegime,
         {threshold_expr} AS labelNeutralBps,
         if(returnBps > labelNeutralBps, 1, if(returnBps < -labelNeutralBps, 0, -1)) AS label
-    FROM ads_feature_snapshot_1m f
-    INNER JOIN {kline_table} entry
+    FROM decision_features f
+    INNER JOIN klines entry
         ON f.std_symbol = entry.std_symbol
-        AND f.ts = entry.open_time
-    INNER JOIN {kline_table} exit
+        AND f.decisionTs = entry.open_time
+    INNER JOIN klines exit
         ON f.std_symbol = exit.std_symbol
-        AND exit.open_time = f.ts + INTERVAL {horizon} MINUTE
-    WHERE f.timeframe = {quote_clickhouse_string(timeframe)}
-      AND f.std_symbol IN ({symbol_expr})
-      AND f.ts >= now() - INTERVAL {lookback_days} DAY
-      AND f.feature_spec_digest = {quote_clickhouse_string(FEATURE_SPEC_DIGEST)}
-      AND f.closed_at <= now()
-      AND f.lookback_bars = 120
-      AND f.macd_ratio IS NOT NULL
-      AND f.realized_volatility_20 IS NOT NULL
-      AND entry.close > 0
-      AND exit.close > 0
+        AND exit.open_time = f.decisionTs + INTERVAL {horizon} MINUTE
+    WHERE entry.open > 0
+      AND exit.open > 0
 )
 WHERE label >= 0
-ORDER BY featureTs DESC
+ORDER BY decisionTs DESC, stdSymbol, timeframe
 LIMIT {limit}
+SETTINGS optimize_move_to_prewhere_if_final = 0
 FORMAT JSONEachRow
 """
     rows = clickhouse_query_json_each_row(
@@ -322,8 +351,8 @@ FORMAT JSONEachRow
     if not rows:
         raise RuntimeError("ClickHouse returned no labeled training samples")
 
-    # 查询为了快速 LIMIT 使用倒序，训练前必须恢复严格时间升序，防止未来样本进入训练集。
-    rows.sort(key=lambda row: str(row.get("featureTs") or ""))
+    # 决策时点用于时间切分，同一时点的交易对保持稳定顺序。
+    rows.sort(key=lambda row: (str(row["decisionTs"]), row["stdSymbol"], row["timeframe"]))
 
     rsi = np.asarray([float(row["rsi"]) for row in rows], dtype=np.float64)
     macd_ratio = np.asarray([float(row["macd_ratio"]) for row in rows], dtype=np.float64)
@@ -344,22 +373,24 @@ FORMAT JSONEachRow
     for row in rows:
         regime = str(row.get("marketRegime") or "UNKNOWN")
         regime_distribution[regime] = regime_distribution.get(regime, 0) + 1
-    first_ts = rows[0].get("featureTs")
-    last_ts = rows[-1].get("featureTs")
+    first_ts = rows[0]["decisionTs"]
+    last_ts = rows[-1]["decisionTs"]
 
     return TrainingDataset(
         features=features,
         labels=labels,
-        timestamps=np.asarray([str(row.get("featureTs") or "") for row in rows]),
+        timestamps=np.asarray([str(row["decisionTs"]) for row in rows]),
         metadata={
             "source": "clickhouse",
             "trainingDataset": (
                 f"clickhouse://{args.database}/ads_feature_snapshot_1m+{kline_table}"
                 f"?symbols={','.join(symbols)}&timeframe={timeframe}&horizon={horizon}m"
+                "&sampling=next-minute-open-after-availability"
             ),
             "trainingWindow": f"{first_ts}..{last_ts}",
             "featureVersion": ",".join(feature_versions) or "unknown",
             "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
+            "featureSpecDigest": FEATURE_SPEC_DIGEST,
             "sampleCount": int(len(rows)),
             "symbols": symbols,
             "timeframe": timeframe,
@@ -370,9 +401,13 @@ FORMAT JSONEachRow
             "regimeVolThreshold": regime_vol_threshold,
             "regimeTrendThreshold": regime_trend_threshold,
             "regimeDistribution": regime_distribution,
-            "labelRule": "regime-aware-future-return-bps"
+            "decisionTimeRule": "NEXT_MINUTE_AFTER_FEATURE_AVAILABILITY_AND_UPDATE",
+            "entryPriceRule": "DECISION_BAR_OPEN",
+            "exitPriceRule": "HORIZON_BAR_OPEN",
+            "sampleIdentity": ["stdSymbol", "timeframe", "decisionTs"],
+            "labelRule": "regime-aware-next-open-return-bps"
             if args.regime_aware_labels
-            else "future-return-bps",
+            else "next-open-return-bps",
         },
     )
 

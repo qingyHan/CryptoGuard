@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+from argparse import Namespace
+from base64 import b64decode
+from io import BytesIO
+from urllib.parse import parse_qs, urlsplit
+
 import numpy as np
 import pytest
+from tools.model import train_signal_model as trainer
 from tools.model.train_signal_model import (
     TrainingDataset,
     normalize_features,
@@ -67,7 +73,10 @@ def test_manifest_rejects_machine_specific_artifact_path(tmp_path):
 
 
 def test_clickhouse_url_requires_allowlisted_http_endpoint(monkeypatch):
-    assert validate_clickhouse_base_url("HTTP://localhost:8123/") == "http://localhost:8123"
+    assert (
+        validate_clickhouse_base_url("HTTP://localhost:8123/")
+        == "http://localhost:8123"
+    )
 
     with pytest.raises(ValueError, match="http or https"):
         validate_clickhouse_base_url("file:///etc/passwd")
@@ -81,3 +90,100 @@ def test_clickhouse_url_requires_allowlisted_http_endpoint(monkeypatch):
         validate_clickhouse_base_url("https://warehouse.example.com:8443/")
         == "https://warehouse.example.com:8443"
     )
+
+
+def test_clickhouse_dataset_uses_decision_time_for_ordering_and_manifest(monkeypatch):
+    rows = [
+        {
+            "stdSymbol": "BTC-USDT",
+            "timeframe": "1m",
+            "featureTs": "2026-01-01 00:00:00",
+            "decisionTs": "2026-01-01 01:00:00",
+            "rsi": 90,
+            "macd_ratio": 0.002,
+            "realized_volatility_20": 0.01,
+            "trend": "UP",
+            "label": 1,
+            "featureVersion": "technical-1m",
+        },
+        {
+            "stdSymbol": "BTC-USDT",
+            "timeframe": "1m",
+            "featureTs": "2026-01-01 00:01:00",
+            "decisionTs": "2026-01-01 00:03:00",
+            "rsi": 20,
+            "macd_ratio": 0.002,
+            "realized_volatility_20": 0.01,
+            "trend": "UP",
+            "label": 0,
+            "featureVersion": "technical-1m",
+        },
+    ]
+    monkeypatch.setattr(
+        trainer, "clickhouse_query_json_each_row", lambda *args, **kwargs: rows
+    )
+    args = Namespace(
+        timeframe="1m",
+        symbols="BTC-USDT",
+        horizon_minutes=30,
+        lookback_days=3,
+        limit=100,
+        neutral_bps=5,
+        regime_vol_threshold=0.04,
+        regime_trend_threshold=0.002,
+        regime_aware_labels=False,
+        clickhouse_url="http://localhost:8123",
+        database="test",
+        clickhouse_user=None,
+        clickhouse_password=None,
+        clickhouse_timeout=30,
+    )
+
+    dataset = trainer.load_clickhouse_training_data(args)
+
+    assert dataset.timestamps.tolist() == ["2026-01-01 00:03:00", "2026-01-01 01:00:00"]
+    assert dataset.labels.tolist() == [0, 1]
+    assert (
+        dataset.metadata["trainingWindow"] == "2026-01-01 00:03:00..2026-01-01 01:00:00"
+    )
+    assert dataset.metadata["entryPriceRule"] == "DECISION_BAR_OPEN"
+    assert dataset.metadata["exitPriceRule"] == "HORIZON_BAR_OPEN"
+
+
+@pytest.mark.parametrize(
+    ("user", "password", "credentials"),
+    [
+        ("trainer", "test-password", "trainer:test-password"),
+        (None, "test-password", "default:test-password"),
+    ],
+)
+def test_clickhouse_authentication_uses_a_header(
+    monkeypatch, user, password, credentials
+):
+    requests = []
+
+    def open_query(request, timeout):
+        requests.append(request)
+        assert timeout == 8
+        return BytesIO(b'{"count":1}\n')
+
+    monkeypatch.setattr(trainer, "urlopen", open_query)
+    rows = trainer.clickhouse_query_json_each_row(
+        "http://localhost:8123",
+        "training",
+        "SELECT 1",
+        user=user,
+        password=password,
+        timeout=8,
+    )
+
+    assert rows == [{"count": 1}]
+    request = requests[0]
+    assert parse_qs(urlsplit(request.full_url).query) == {
+        "database": ["training"],
+        "default_format": ["JSONEachRow"],
+    }
+    scheme, encoded = request.get_header("Authorization").split(" ", 1)
+    assert scheme == "Basic"
+    assert b64decode(encoded).decode("utf-8") == credentials
+    assert request.data == b"SELECT 1"
