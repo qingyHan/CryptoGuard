@@ -253,6 +253,18 @@
                 <targetPath>db/clickhouse</targetPath>
             </resource>
         </resources>
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <testResource>
+                <directory>${project.basedir}/../docker/clickhouse/init</directory>
+                <includes>
+                    <include>schema-99-legacy-compatibility.sql</include>
+                </includes>
+                <targetPath>db/clickhouse</targetPath>
+            </testResource>
+        </testResources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

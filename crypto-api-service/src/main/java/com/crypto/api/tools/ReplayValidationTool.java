@@ -10,14 +10,15 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * 回放校验工具（告警准确率与融合稳定性）
+ * 对持久化事件做处理去向对账，并报告融合价格变化与告警后续价格确认代理。
  *
  * Usage:
  * java ReplayValidationTool --symbol BTC-USDT --windowMinutes 120
@@ -41,57 +42,131 @@ public class ReplayValidationTool {
         String mysqlPassword = param(params, "mysqlPassword", env("MYSQL_PASSWORD", ""));
 
         String symbol = param(params, "symbol", "BTC-USDT");
-        int windowMinutes = intParam(params, "windowMinutes", 120);
-        int confirmWindowMinutes = intParam(params, "confirmWindowMinutes", 10);
-        double confirmThreshold = doubleParam(params, "confirmThreshold", 0.003); // 0.3%
+        Options options = Options.from(params);
+        LocalDateTime observedAt = DateTimeUtil.nowUtc();
+        LocalDateTime end = observedAt.minusSeconds(options.settleSeconds());
+        LocalDateTime start = end.minusMinutes(options.windowMinutes());
 
-        LocalDateTime now = DateTimeUtil.nowUtc();
-        LocalDateTime start = now.minusMinutes(windowMinutes);
-
+        int result;
         try (Connection clickhouse = connect(clickhouseUrl, clickhouseUser, clickhousePassword);
              Connection mysql = connect(mysqlUrl, mysqlUser, mysqlPassword)) {
-
             System.out.println("Replay Validation Tool");
             System.out.println("Symbol: " + symbol);
-            System.out.println("Window: " + start + " ~ " + now);
+            System.out.println("Event window (UTC, start inclusive/end exclusive): " + start + " ~ " + end);
+            System.out.println("Observed at (UTC): " + observedAt + "; settleSeconds=" + options.settleSeconds());
+            System.out.println("Thresholds: " + options);
 
-            // 1) 数据完整性
-            long ods = queryLong(clickhouse,
-                    "SELECT count() FROM ods_trade_raw WHERE std_symbol = ? " +
-                            "AND event_time >= fromUnixTimestamp64Milli(?, 'UTC') " +
-                            "AND event_time < fromUnixTimestamp64Milli(?, 'UTC')",
-                    symbol, start, now);
-            long dwd = queryLong(clickhouse,
-                    "SELECT count() FROM dwd_trade_norm FINAL WHERE std_symbol = ? " +
-                            "AND event_time >= fromUnixTimestamp64Milli(?, 'UTC') " +
-                            "AND event_time < fromUnixTimestamp64Milli(?, 'UTC')",
-                    symbol, start, now);
-            double coverage = ods > 0 ? (double) dwd / ods : 0.0;
+            Reconciliation reconciliation = reconcile(clickhouse, symbol, start, end);
+            CheckStatus reconciliationStatus = reconciliation.status(options.minReconciledRatio());
+            System.out.println("Observed processing reconciliation: " + reconciliation);
+            System.out.println("Reconciled ratio: " + formatPercent(reconciliation.ratio()));
+            System.out.println("Unresolved means no matching downstream identity observed; it does not prove loss.");
+            System.out.println("Scope starts at persisted ODS; malformed Kafka/DLQ and trades never stored in ODS are excluded.");
 
-            System.out.println("Data Coverage (DWD/ODS): " + formatPercent(coverage));
+            FusionStability stability = FusionStability.compute(queryFused(clickhouse, symbol, start, end), start, end);
+            CheckStatus fusionStatus = stability.status(options.maxFusionCv(), options.maxFusionGapSeconds());
+            System.out.println("Fusion: " + stability);
 
-            // 2) 融合稳定性
-            List<PricePoint> fused = queryFused(clickhouse, symbol, start, now);
-            FusionStability stability = FusionStability.compute(fused);
-            System.out.println("Fusion CV: " + formatPercent(stability.coefficientOfVariation()));
-            System.out.println("Fusion Avg Abs Change: " + formatPercent(stability.avgAbsChange()));
-            System.out.println("Fusion Max Gap (sec): " + stability.maxGapSeconds());
+            AlertAccuracy accuracy = AlertAccuracy.compute(mysql, clickhouse, symbol, start, end,
+                    options.confirmWindowMinutes(), options.confirmThreshold(), observedAt);
+            CheckStatus accuracyStatus = accuracy.status(options.minAlertConfirmation());
+            System.out.println("Alert movement confirmation (proxy): " + accuracy);
+            System.out.println("Confirmation ratio: " + formatPercent(accuracy.accuracy()));
 
-            // 3) 告警准确率（代理指标）
-            AlertAccuracy accuracy = AlertAccuracy.compute(mysql, clickhouse, symbol, start, now,
-                    confirmWindowMinutes, confirmThreshold);
-            System.out.println("Alert Accuracy: " + formatPercent(accuracy.accuracy()));
-            System.out.println("Alert Samples: " + accuracy.totalAlerts());
+            System.out.println("Checks:");
+            System.out.println(" - Processing reconciliation: " + reconciliationStatus);
+            System.out.println(" - Fusion: " + fusionStatus);
+            System.out.println(" - Alert confirmation proxy: " + accuracyStatus);
+            result = exitCode(reconciliationStatus, fusionStatus, accuracyStatus);
+        }
+        System.exit(result);
+    }
 
-            // 4) 判定
-            boolean coveragePass = coverage >= 0.98;
-            boolean fusionPass = stability.coefficientOfVariation() <= 0.02;
-            boolean accuracyPass = accuracy.totalAlerts() == 0 || accuracy.accuracy() >= 0.6;
+    enum CheckStatus { PASS, FAIL, NO_DATA, UNVERIFIABLE }
 
-            System.out.println("Pass/Fail:");
-            System.out.println(" - Coverage: " + (coveragePass ? "PASS" : "FAIL"));
-            System.out.println(" - Fusion: " + (fusionPass ? "PASS" : "FAIL"));
-            System.out.println(" - Alert Accuracy: " + (accuracyPass ? "PASS" : "FAIL"));
+    static int exitCode(CheckStatus... statuses) {
+        if (java.util.Arrays.stream(statuses).anyMatch(status -> status == CheckStatus.FAIL)) return 1;
+        return java.util.Arrays.stream(statuses).allMatch(status -> status == CheckStatus.PASS) ? 0 : 2;
+    }
+
+    record Options(int windowMinutes, int settleSeconds, int confirmWindowMinutes, double confirmThreshold,
+            double minReconciledRatio, double maxFusionCv, long maxFusionGapSeconds, double minAlertConfirmation) {
+        static Options from(Map<String, String> params) {
+            Options options = new Options(intParam(params, "windowMinutes", 120), intParam(params, "settleSeconds", 120),
+                    intParam(params, "confirmWindowMinutes", 10), doubleParam(params, "confirmThreshold", 0.003),
+                    doubleParam(params, "minReconciledRatio", 0.98), doubleParam(params, "maxFusionCv", 0.02),
+                    intParam(params, "maxFusionGapSeconds", 5), doubleParam(params, "minAlertConfirmation", 0.6));
+            if (options.windowMinutes <= 0 || options.settleSeconds < 0 || options.confirmWindowMinutes <= 0
+                    || options.maxFusionGapSeconds <= 0 || !finiteNonNegative(options.confirmThreshold)
+                    || !finiteNonNegative(options.maxFusionCv) || !ratio(options.minReconciledRatio)
+                    || !ratio(options.minAlertConfirmation)) {
+                throw new IllegalArgumentException("Invalid replay window or thresholds");
+            }
+            return options;
+        }
+        private static boolean ratio(double value) { return finiteNonNegative(value) && value <= 1; }
+        private static boolean finiteNonNegative(double value) { return Double.isFinite(value) && value >= 0; }
+    }
+
+    /** 对持久化 ODS 的身份集合对账，不把原始重放行数当业务事件数。 */
+    static Reconciliation reconcile(Connection connection, String symbol, LocalDateTime start, LocalDateTime end)
+            throws SQLException {
+        String sql = """
+                WITH ods AS (
+                    SELECT exchange, source_symbol, JSONExtractString(raw_json, 'id') AS event_id
+                    FROM ods_trade_raw WHERE std_symbol = ?
+                      AND event_time >= fromUnixTimestamp64Milli(?, 'UTC')
+                      AND event_time < fromUnixTimestamp64Milli(?, 'UTC')
+                ), dwd AS (
+                    SELECT exchange, source_symbol, event_id FROM dwd_trade_norm FINAL WHERE std_symbol = ?
+                      AND event_time >= fromUnixTimestamp64Milli(?, 'UTC')
+                      AND event_time < fromUnixTimestamp64Milli(?, 'UTC')
+                ), quarantine AS (
+                    SELECT exchange, source_symbol, JSONExtractString(raw_event_json, 'id') AS event_id
+                    FROM ads_dq_event_quarantine FINAL WHERE std_symbol = ?
+                      AND event_time >= fromUnixTimestamp64Milli(?, 'UTC')
+                      AND event_time < fromUnixTimestamp64Milli(?, 'UTC')
+                ), raw_ids AS (
+                    SELECT DISTINCT exchange, source_symbol, event_id FROM ods WHERE event_id != '' AND trimBoth(exchange) != '' AND trimBoth(source_symbol) != ''
+                ), accepted AS (
+                    SELECT DISTINCT exchange, source_symbol, event_id, 1 AS present FROM dwd WHERE event_id != '' AND trimBoth(exchange) != '' AND trimBoth(source_symbol) != ''
+                ), rejected AS (
+                    SELECT DISTINCT exchange, source_symbol, event_id, 1 AS present FROM quarantine WHERE event_id != '' AND trimBoth(exchange) != '' AND trimBoth(source_symbol) != ''
+                )
+                SELECT (SELECT count() FROM ods) AS raw_rows,
+                       (SELECT countIf(event_id = '' OR trimBoth(exchange) = '' OR trimBoth(source_symbol) = '') FROM ods) AS unidentified_ods,
+                       (SELECT countIf(event_id = '' OR trimBoth(exchange) = '' OR trimBoth(source_symbol) = '') FROM dwd) AS unidentified_dwd,
+                       (SELECT countIf(event_id = '' OR trimBoth(exchange) = '' OR trimBoth(source_symbol) = '') FROM quarantine) AS unidentified_quarantine,
+                       count() AS unique_events,
+                       countIf(ifNull(a.present, 0) = 1) AS accepted_events,
+                       countIf(ifNull(a.present, 0) = 0 AND ifNull(q.present, 0) = 1) AS quarantine_only,
+                       countIf(ifNull(a.present, 0) = 1 AND ifNull(q.present, 0) = 1) AS both_paths,
+                       countIf(ifNull(a.present, 0) = 0 AND ifNull(q.present, 0) = 0) AS unresolved
+                FROM raw_ids r
+                LEFT JOIN accepted a ON r.exchange = a.exchange AND r.source_symbol = a.source_symbol AND r.event_id = a.event_id
+                LEFT JOIN rejected q ON r.exchange = q.exchange AND r.source_symbol = q.source_symbol AND r.event_id = q.event_id
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int offset : new int[]{0, 3, 6}) {
+                statement.setString(offset + 1, symbol);
+                statement.setLong(offset + 2, DateTimeUtil.utcDateTimeToInstant(start).toEpochMilli());
+                statement.setLong(offset + 3, DateTimeUtil.utcDateTimeToInstant(end).toEpochMilli());
+            }
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) throw new SQLException("Missing reconciliation aggregate");
+                return new Reconciliation(result.getLong(1), result.getLong(2), result.getLong(3), result.getLong(4),
+                        result.getLong(5), result.getLong(6), result.getLong(7), result.getLong(8), result.getLong(9));
+            }
+        }
+    }
+
+    record Reconciliation(long rawRows, long unidentifiedOds, long unidentifiedDwd, long unidentifiedQuarantine,
+            long uniqueEvents, long acceptedEvents, long quarantineOnly, long bothPaths, long unresolved) {
+        double ratio() { return uniqueEvents == 0 ? Double.NaN : (double) (acceptedEvents + quarantineOnly) / uniqueEvents; }
+        CheckStatus status(double minimum) {
+            if (unidentifiedOds + unidentifiedDwd + unidentifiedQuarantine > 0) return CheckStatus.UNVERIFIABLE;
+            if (uniqueEvents == 0) return CheckStatus.NO_DATA;
+            return ratio() >= minimum ? CheckStatus.PASS : CheckStatus.FAIL;
         }
     }
 
@@ -100,19 +175,6 @@ public class ReplayValidationTool {
             return DriverManager.getConnection(url);
         }
         return DriverManager.getConnection(url, user, password);
-    }
-
-    private static long queryLong(Connection conn, String sql, String symbol, LocalDateTime start, LocalDateTime end)
-            throws Exception {
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            bindClickHouseWindow(ps, symbol, start, end);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    return rs.getLong(1);
-                }
-            }
-        }
-        return 0L;
     }
 
     private static List<PricePoint> queryFused(Connection conn, String symbol, LocalDateTime start, LocalDateTime end)
@@ -141,17 +203,26 @@ public class ReplayValidationTool {
         statement.setLong(3, DateTimeUtil.utcDateTimeToInstant(end).toEpochMilli());
     }
 
-    private static Map<String, String> parseArgs(String[] args) {
+    static Map<String, String> parseArgs(String[] args) {
         Map<String, String> map = new HashMap<>();
         if (args == null) {
             return map;
         }
+        var allowed = java.util.Set.of("clickhouseUrl", "clickhouseUser", "clickhousePassword",
+                "mysqlUrl", "mysqlUser", "mysqlPassword", "symbol", "windowMinutes", "settleSeconds",
+                "confirmWindowMinutes", "confirmThreshold", "minReconciledRatio", "maxFusionCv",
+                "maxFusionGapSeconds", "minAlertConfirmation");
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
-            if (arg.startsWith("--")) {
-                String key = arg.substring(2);
-                String value = (i + 1) < args.length && !args[i + 1].startsWith("--") ? args[++i] : "true";
-                map.put(key, value);
+            if (!arg.startsWith("--") || !allowed.contains(arg.substring(2))) {
+                throw new IllegalArgumentException("Unknown replay option");
+            }
+            String key = arg.substring(2);
+            if (i + 1 >= args.length || args[i + 1].startsWith("--") || args[i + 1].isBlank()) {
+                throw new IllegalArgumentException("Replay option requires a value: " + key);
+            }
+            if (map.putIfAbsent(key, args[++i]) != null) {
+                throw new IllegalArgumentException("Duplicate replay option: " + key);
             }
         }
         return map;
@@ -165,16 +236,16 @@ public class ReplayValidationTool {
     private static int intParam(Map<String, String> params, String key, int def) {
         try {
             return Integer.parseInt(param(params, key, String.valueOf(def)));
-        } catch (Exception e) {
-            return def;
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Invalid numeric option: " + key, ex);
         }
     }
 
     private static double doubleParam(Map<String, String> params, String key, double def) {
         try {
             return Double.parseDouble(param(params, key, String.valueOf(def)));
-        } catch (Exception e) {
-            return def;
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Invalid numeric option: " + key, ex);
         }
     }
 
@@ -184,63 +255,63 @@ public class ReplayValidationTool {
     }
 
     private static String formatPercent(double value) {
-        return String.format("%.2f%%", value * 100);
+        return Double.isFinite(value) ? String.format(Locale.ROOT, "%.2f%%", value * 100) : "N/A";
     }
 
-    private record PricePoint(LocalDateTime ts, BigDecimal price) {
-    }
+    record PricePoint(LocalDateTime ts, BigDecimal price) {}
 
-    private record FusionStability(double coefficientOfVariation, double avgAbsChange, long maxGapSeconds) {
-        static FusionStability compute(List<PricePoint> points) {
-            if (points == null || points.size() < 2) {
-                return new FusionStability(0, 0, 0);
+    record FusionStability(double coefficientOfVariation, double avgAbsChange, long maxGapSeconds,
+            int samples, boolean valid) {
+        static FusionStability compute(List<PricePoint> points, LocalDateTime start, LocalDateTime end) {
+            if (points.isEmpty()) return new FusionStability(Double.NaN, Double.NaN, 0, 0, true);
+            if (points.stream().anyMatch(point -> point.ts() == null || point.price() == null
+                    || point.price().signum() <= 0 || !Double.isFinite(point.price().doubleValue()))) {
+                return new FusionStability(Double.NaN, Double.NaN, 0, points.size(), false);
             }
-            double mean = points.stream()
-                    .map(PricePoint::price)
-                    .filter(p -> p != null)
-                    .mapToDouble(BigDecimal::doubleValue)
-                    .average()
-                    .orElse(0.0);
-            double variance = 0.0;
-            for (PricePoint point : points) {
-                if (point.price() == null) {
-                    continue;
-                }
-                double diff = point.price().doubleValue() - mean;
-                variance += diff * diff;
-            }
-            variance /= points.size();
-            double std = Math.sqrt(variance);
-            double cv = mean == 0 ? 0 : std / mean;
-
-            double absChange = 0.0;
-            long maxGap = 0;
+            double mean = points.stream().mapToDouble(point -> point.price().doubleValue()).average().orElseThrow();
+            double variance = points.stream().mapToDouble(point -> Math.pow(point.price().doubleValue() - mean, 2))
+                    .average().orElseThrow();
+            double absChange = 0;
+            long maxGap = Math.max(secondsBetween(start, points.getFirst().ts()), secondsBetween(points.getLast().ts(), end));
             for (int i = 1; i < points.size(); i++) {
-                BigDecimal prev = points.get(i - 1).price();
-                BigDecimal curr = points.get(i).price();
-                if (prev != null && curr != null && prev.doubleValue() != 0) {
-                    absChange += Math.abs(curr.doubleValue() - prev.doubleValue()) / prev.doubleValue();
-                }
-                long gap = Math.abs(points.get(i).ts().atZone(ZoneOffset.UTC).toEpochSecond()
-                        - points.get(i - 1).ts().atZone(ZoneOffset.UTC).toEpochSecond());
-                if (gap > maxGap) {
-                    maxGap = gap;
-                }
+                PricePoint previous = points.get(i - 1);
+                PricePoint current = points.get(i);
+                absChange += Math.abs(current.price().doubleValue() / previous.price().doubleValue() - 1);
+                maxGap = Math.max(maxGap, secondsBetween(previous.ts(), current.ts()));
             }
-            double avgAbsChange = absChange / Math.max(1, points.size() - 1);
-            return new FusionStability(cv, avgAbsChange, maxGap);
+            return new FusionStability(Math.sqrt(variance) / mean,
+                    points.size() < 2 ? Double.NaN : absChange / (points.size() - 1), maxGap, points.size(), true);
+        }
+        CheckStatus status(double maxCv, long maxGap) {
+            if (!valid) return CheckStatus.UNVERIFIABLE;
+            if (samples < 2) return CheckStatus.NO_DATA;
+            return coefficientOfVariation <= maxCv && maxGapSeconds <= maxGap ? CheckStatus.PASS : CheckStatus.FAIL;
+        }
+        private static long secondsBetween(LocalDateTime start, LocalDateTime end) {
+            return Math.max(0, java.time.Duration.between(start, end).toMillis() + 999) / 1000;
         }
     }
 
-    private record AlertAccuracy(double accuracy, int totalAlerts, int confirmedAlerts) {
+    enum Confirmation { CONFIRMED, NOT_CONFIRMED, PENDING, UNVERIFIABLE }
+
+    record AlertAccuracy(int totalAlerts, int evaluatedAlerts, int confirmedAlerts, int pendingAlerts, int unverifiableAlerts) {
+        double accuracy() { return evaluatedAlerts == 0 ? Double.NaN : (double) confirmedAlerts / evaluatedAlerts; }
+        CheckStatus status(double minimum) {
+            if (pendingAlerts > 0 || unverifiableAlerts > 0) return CheckStatus.UNVERIFIABLE;
+            if (evaluatedAlerts == 0) return CheckStatus.NO_DATA;
+            return accuracy() >= minimum ? CheckStatus.PASS : CheckStatus.FAIL;
+        }
         static AlertAccuracy compute(Connection mysql, Connection clickhouse, String symbol,
-                LocalDateTime start, LocalDateTime end, int confirmWindowMinutes, double confirmThreshold)
+                LocalDateTime start, LocalDateTime end, int confirmWindowMinutes, double confirmThreshold, LocalDateTime observedAt)
                 throws Exception {
             String sql = "SELECT alert_type, trigger_time, current_price " +
                     "FROM alert_records WHERE symbol = ? AND trigger_time >= ? AND trigger_time < ? " +
                     "AND alert_type IN ('PRICE_SPIKE','PRICE_DROP')";
             int total = 0;
             int confirmed = 0;
+            int evaluated = 0;
+            int pending = 0;
+            int unverifiable = 0;
             try (PreparedStatement ps = mysql.prepareStatement(sql)) {
                 ps.setString(1, symbol);
                 ps.setTimestamp(2, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(start)));
@@ -251,45 +322,58 @@ public class ReplayValidationTool {
                         LocalDateTime triggerTime = com.crypto.api.support.JdbcTimes.utcDateTime(rs, 2);
                         BigDecimal currentPrice = rs.getBigDecimal(3);
                         total++;
-                        if (isConfirmed(clickhouse, symbol, type, triggerTime, currentPrice,
-                                confirmWindowMinutes, confirmThreshold)) {
-                            confirmed++;
+                        Confirmation confirmation = confirm(clickhouse, symbol, type, triggerTime, currentPrice,
+                                confirmWindowMinutes, confirmThreshold, observedAt);
+                        switch (confirmation) {
+                            case CONFIRMED -> { confirmed++; evaluated++; }
+                            case NOT_CONFIRMED -> evaluated++;
+                            case PENDING -> pending++;
+                            case UNVERIFIABLE -> unverifiable++;
                         }
                     }
                 }
             }
-            double accuracy = total == 0 ? 0.0 : (double) confirmed / total;
-            return new AlertAccuracy(accuracy, total, confirmed);
+            return new AlertAccuracy(total, evaluated, confirmed, pending, unverifiable);
         }
 
-        private static boolean isConfirmed(Connection clickhouse, String symbol, String type,
-                LocalDateTime triggerTime, BigDecimal currentPrice, int windowMinutes, double threshold)
-                throws Exception {
-            if (currentPrice == null || currentPrice.doubleValue() <= 0) {
-                return false;
+        static Confirmation confirm(Connection clickhouse, String symbol, String type,
+                LocalDateTime triggerTime, BigDecimal currentPrice, int windowMinutes, double threshold,
+                LocalDateTime observedAt) throws SQLException {
+            if (triggerTime == null || currentPrice == null || currentPrice.signum() <= 0) {
+                return Confirmation.UNVERIFIABLE;
             }
-            LocalDateTime end = triggerTime.plusMinutes(windowMinutes);
-            String sql = "SELECT max(high) AS max_high, min(low) AS min_low " +
-                    "FROM kline_data FINAL WHERE symbol = ? AND `interval` = '1m' " +
-                    "AND open_time >= fromUnixTimestamp64Milli(?, 'UTC') " +
-                    "AND open_time < fromUnixTimestamp64Milli(?, 'UTC')";
+            LocalDateTime firstBar = triggerTime.truncatedTo(ChronoUnit.MINUTES);
+            if (!firstBar.equals(triggerTime)) firstBar = firstBar.plusMinutes(1);
+            LocalDateTime end = firstBar.plusMinutes(windowMinutes);
+            if (end.isAfter(observedAt)) return Confirmation.PENDING;
+            String sql = """
+                    SELECT count(), countIf(high > 0 AND low > 0 AND open_time = toStartOfMinute(open_time)),
+                           max(high), min(low)
+                    FROM kline_data FINAL WHERE symbol = ? AND `interval` = '1m'
+                      AND open_time >= fromUnixTimestamp64Milli(?, 'UTC')
+                      AND open_time < fromUnixTimestamp64Milli(?, 'UTC')
+                    """;
             try (PreparedStatement ps = clickhouse.prepareStatement(sql)) {
-                bindClickHouseWindow(ps, symbol, triggerTime, end);
+                bindClickHouseWindow(ps, symbol, firstBar, end);
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        BigDecimal maxHigh = rs.getBigDecimal(1);
-                        BigDecimal minLow = rs.getBigDecimal(2);
-                        double base = currentPrice.doubleValue();
-                        if ("PRICE_SPIKE".equalsIgnoreCase(type)) {
-                            return maxHigh != null && maxHigh.doubleValue() >= base * (1 + threshold);
-                        }
-                        if ("PRICE_DROP".equalsIgnoreCase(type)) {
-                            return minLow != null && minLow.doubleValue() <= base * (1 - threshold);
-                        }
+                    if (!rs.next() || rs.getLong(1) != windowMinutes || rs.getLong(2) != windowMinutes) {
+                        return Confirmation.UNVERIFIABLE;
                     }
+                    BigDecimal maxHigh = rs.getBigDecimal(3);
+                    BigDecimal minLow = rs.getBigDecimal(4);
+                    BigDecimal movement = BigDecimal.valueOf(threshold);
+                    boolean confirmed;
+                    if ("PRICE_SPIKE".equals(type)) {
+                        confirmed = maxHigh.compareTo(currentPrice.multiply(BigDecimal.ONE.add(movement))) >= 0;
+                    } else if ("PRICE_DROP".equals(type)) {
+                        confirmed = minLow.compareTo(currentPrice.multiply(BigDecimal.ONE.subtract(movement))) <= 0;
+                    } else {
+                        return Confirmation.UNVERIFIABLE;
+                    }
+                    return confirmed ? Confirmation.CONFIRMED : Confirmation.NOT_CONFIRMED;
                 }
             }
-            return false;
         }
+
     }
 }
