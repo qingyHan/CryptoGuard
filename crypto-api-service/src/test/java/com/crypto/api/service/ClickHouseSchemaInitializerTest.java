@@ -111,6 +111,7 @@ class ClickHouseSchemaInitializerTest {
         }
         assertEquals(Boolean.FALSE, objects.get("dws_depth_liquidity_1m"));
         assertEquals(Boolean.FALSE, objects.get("dws_funding_rate_1h"));
+        assertEquals(Boolean.TRUE, new ClickHouseSchemaInitializer(jdbc).expectedObjects().get("ads_model_active_decision"));
         String ddl = resource.getContentAsString(StandardCharsets.UTF_8);
         assertFalse(ddl.contains("DROP VIEW"));
         assertTrue(ddl.contains("ORDER BY (std_symbol, event_time, exchange, event_id)"));

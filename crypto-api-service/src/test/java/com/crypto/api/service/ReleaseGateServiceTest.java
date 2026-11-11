@@ -289,7 +289,7 @@ class ReleaseGateServiceTest {
         when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
                 "std_symbol", "snapshot_time", "rsi", "macd", "vol", "trend"));
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
-        when(repository.queryTableColumns("ads_model_signal_active_1m")).thenReturn(activeModelSignalColumns());
+        when(repository.queryTableColumns("ads_model_active_decision")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
         when(repository.queryTableColumns("ads_decision_trace_event")).thenReturn(decisionTraceEventColumns());
         when(repository.queryTableColumns("ads_decision_quality_fact")).thenReturn(decisionQualityFactColumns());
@@ -634,7 +634,7 @@ class ReleaseGateServiceTest {
                 "low", "close", "volume", "quote_volume", "trades"));
         when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(featureSnapshotColumns());
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
-        when(repository.queryTableColumns("ads_model_signal_active_1m")).thenReturn(activeModelSignalColumns());
+        when(repository.queryTableColumns("ads_model_active_decision")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
         when(repository.queryTableColumns("ads_decision_trace_event")).thenReturn(decisionTraceEventColumns());
         when(repository.queryTableColumns("ads_decision_quality_fact")).thenReturn(decisionQualityFactColumns());
@@ -658,21 +658,21 @@ class ReleaseGateServiceTest {
     private List<String> modelSignalColumns() {
         return List.of(
                 "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
-                "model_version", "feature_version", "feature_ts", "training_window");
+                "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts", "snapshot_digest", "input_json");
     }
 
     private List<String> activeModelSignalColumns() {
         return List.of(
                 "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
                 "gate_status", "gate_action", "recommendation_status",
-                "model_version", "feature_version", "feature_ts", "training_window");
+                "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts", "snapshot_digest", "input_json");
     }
 
     private List<String> signalOutcomeColumns() {
         return List.of(
                 "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
                 "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
-                "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome", "model_version", "feature_version");
+                "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome", "model_version", "feature_version", "decision_id", "decided_at", "evaluation_ts");
     }
 
     private List<String> decisionTraceEventColumns() {

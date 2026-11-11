@@ -133,7 +133,8 @@ public class ModelGateMonitorService {
         if (best.isEmpty()) {
             return true;
         }
-        return modelVersionRegistry.modelVersion(stringValue(best.get("model_name")))
+        return com.crypto.api.dto.ModelOutcomePriceBasis.NEXT_OPEN.name().equals(stringValue(best.get("price_basis")))
+                && modelVersionRegistry.modelVersion(stringValue(best.get("model_name")))
                 .equals(stringValue(best.get("model_version")))
                 && modelVersionRegistry.featureVersion(stringValue(best.get("timeframe")))
                 .equals(stringValue(best.get("feature_version")));

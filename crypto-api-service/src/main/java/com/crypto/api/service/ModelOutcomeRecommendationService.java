@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.ModelOutcomePriceBasis;
 import com.crypto.api.repository.FeatureModelRepository.SignalVersion;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -56,6 +57,7 @@ public class ModelOutcomeRecommendationService {
         Map<String, String> currentVersions = new java.util.HashMap<>();
         List<Map<String, Object>> safeScorecards = scorecards == null ? List.of() : scorecards.stream()
                 .filter(row -> row != null && !stringValue(row.get("model_name")).isBlank())
+                .filter(row -> ModelOutcomePriceBasis.NEXT_OPEN.name().equals(stringValue(row.get("price_basis"))))
                 .filter(row -> stringValue(row.get("model_version")).equals(currentVersions.computeIfAbsent(
                         stringValue(row.get("model_name")), versionRegistry::modelVersion)))
                 .filter(row -> stringValue(row.get("feature_version")).equals(

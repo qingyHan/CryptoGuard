@@ -28,7 +28,7 @@ import java.util.Map;
 public class ModelPredictionSourceImpl implements ModelPredictionSource {
 
     private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     private final JdbcTemplate clickHouseJdbcTemplate;
 
@@ -61,11 +61,11 @@ public class ModelPredictionSourceImpl implements ModelPredictionSource {
         log.debug("开始抓取模型预测信号：交易对={}, 截止时间={}", symbol, timeStr);
 
         String sql = "SELECT model_name, signal, score, gate_status, gate_action, recommendation_status, " +
-                "model_version, feature_version, ts, timeframe " +
-                "FROM ads_model_signal_active_1m " +
+                "model_version, feature_version, decided_at AS ts, timeframe " +
+                "FROM ads_model_active_decision " +
                 "WHERE std_symbol = ? " +
-                "  AND ts <= toDateTime(?) " +
-                "ORDER BY ts DESC, updated_at DESC LIMIT 1";
+                "  AND decided_at <= toDateTime64(?, 3, 'UTC') " +
+                "ORDER BY decided_at DESC, decision_id DESC LIMIT 1";
 
         List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(
                 sql,
@@ -85,7 +85,7 @@ public class ModelPredictionSourceImpl implements ModelPredictionSource {
                     LocalDateTime observedAt = com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ts");
                     map.put("ts", observedAt == null ? null : observedAt.toInstant(ZoneOffset.UTC).toString());
                     map.put("timeframe", rs.getString("timeframe"));
-                    map.put("source", "ads_model_signal_active_1m");
+                    map.put("source", "ads_model_active_decision");
                     map.put("provenance", "DERIVED");
                     return map;
                 },
@@ -105,6 +105,6 @@ public class ModelPredictionSourceImpl implements ModelPredictionSource {
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {
-        return value.truncatedTo(ChronoUnit.SECONDS).format(CLICKHOUSE_DATETIME_FORMATTER);
+        return value.truncatedTo(ChronoUnit.MILLIS).format(CLICKHOUSE_DATETIME_FORMATTER);
     }
 }

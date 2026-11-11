@@ -248,6 +248,7 @@
                 <includes>
                     <include>schema-00-layered.sql</include>
                     <include>schema-v202611110001-model-outcome-identity.sql</include>
+                    <include>schema-v202611110002-model-decision-lineage.sql</include>
                 </includes>
                 <targetPath>db/clickhouse</targetPath>
             </resource>

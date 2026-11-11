@@ -142,6 +142,29 @@ public class ModelVersionRegistry {
         return "";
     }
 
+    public record InferenceIdentity(String modelVersion, String trainingWindow, String artifactSha256) {}
+
+    /** 单次读取绑定推断工件与记账版本；读取失败向调度器传播。 */
+    public InferenceIdentity inferenceIdentity(String modelName) {
+        ModelRegistryEntryEntity entry = registryEntryMapper == null || isBlank(modelName) ? null
+                : registryEntryMapper.selectOne(new QueryWrapper<ModelRegistryEntryEntity>()
+                        .eq("model_name", modelName.trim()).eq("status", "ACTIVE")
+                        .orderByDesc("promoted_at").orderByDesc("updated_at").last("LIMIT 1"));
+        if (entry != null) {
+            if (isBlank(entry.getModelVersion()) || isBlank(entry.getTrainingWindow())) {
+                throw new IllegalStateException("Active model registry identity is incomplete");
+            }
+            return new InferenceIdentity(entry.getModelVersion().trim(), entry.getTrainingWindow().trim(),
+                    blankTo(entry.getArtifactSha256(), ""));
+        }
+        boolean canary = same(modelName, properties.getCanaryModelName());
+        return new InferenceIdentity(
+                blankTo(canary ? properties.getCanaryModelVersion() : properties.getBaselineModelVersion(), modelName + "-unversioned"),
+                blankTo(canary ? properties.getCanaryTrainingWindow() : properties.getBaselineTrainingWindow(),
+                        canary ? "training-window-unavailable" : "deterministic-rule-spec"),
+                registryEntryMapper != null ? "" : blankTo(canary ? properties.getCanaryArtifactSha256() : properties.getBaselineArtifactSha256(), ""));
+    }
+
     public RegistryReadiness evaluateReadiness() {
         List<String> reasons = new ArrayList<>();
         PhysicalRegistryReadResult physicalRead = physicalRows();

@@ -80,6 +80,10 @@ class ClickHouseRepositoryIntegrationTest {
             ORDER BY (symbol, `interval`, open_time)
             """);
 
+        for (String table : List.of("ads_feature_snapshot_1m", "ads_model_signal_1m", "ads_model_signal_active_1m",
+                "ads_signal_outcome_eval_1m", "ads_onchain_exchange_flow_1h")) {
+            jdbcTemplate.execute("TRUNCATE TABLE IF EXISTS " + table);
+        }
         // Clear data
         jdbcTemplate.execute("TRUNCATE TABLE IF EXISTS kline_data");
     }
@@ -436,8 +440,7 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals("MISS", active.getFirst().get("outcome"));
         var selected = models.querySignalOutcomeScorecards("BTC-USDT", "rule", 1, 1,
                 List.of(new FeatureModelRepository.SignalVersion("rule", "1m", "v1", "technical-1m")));
-        assertEquals(1, selected.size());
-        assertEquals("v1", selected.getFirst().get("model_version"));
+        assertTrue(selected.isEmpty(), "Historical close-based outcomes do not enter current promotion samples");
 
         createProductionTable("ads_model_signal_1m");
         jdbcTemplate.execute("""
@@ -448,8 +451,8 @@ class ClickHouseRepositoryIntegrationTest {
                 """);
         assertTrue(models.querySignalsForOutcomeEvaluation(
                 List.of("BTC-USDT"), ts.minusHours(1), ts, 1, List.of(5)).isEmpty());
-        assertTrue(models.existsModelSignal("BTC-USDT", "1m", "rule", ts, "v1", "technical-1m"));
-        assertFalse(models.existsModelSignal("BTC-USDT", "1m", "rule", ts, "v9", "technical-1m"));
+        assertEquals(java.util.Set.of("v1", "v2"), models.queryModelSignals("BTC-USDT", "rule", 10).stream()
+                .map(row -> row.get("model_version")).collect(java.util.stream.Collectors.toSet()));
         LocalDateTime pendingTs = ts.minusMinutes(30);
         jdbcTemplate.update("""
                 INSERT INTO ads_model_signal_1m
@@ -470,17 +473,110 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals("v3", pending.getFirst().get("model_version"));
     }
 
+    @Test
+    void revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes() throws Exception {
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new ClassPathResource("db/clickhouse/schema-00-layered.sql"))
+                .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
+        createProductionTable("ads_signal_outcome_eval_1m");
+        createProductionTable("ads_model_signal_1m");
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"))
+                .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
+        FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
+        String symbol = "LINEAGE-USDT";
+        LocalDateTime decidedAt = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(20).withSecond(30).withNano(100_000_000);
+        LocalDateTime featureTs = decidedAt.minusHours(1).withSecond(0).withNano(0);
+        LocalDateTime signalTs = decidedAt.withNano(0);
+        for (int revision = 1; revision <= 2; revision++) {
+            String id = "revision-" + revision;
+            var signal = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs,
+                    "rule", revision == 1 ? "BUY" : "SELL", new BigDecimal(revision == 1 ? "0.8" : "0.2"),
+                    "v1", "f1", featureTs, "rules");
+            var candidate = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs,
+                    "candidate", "HOLD", new BigDecimal("0.5"), "c1", "f1", featureTs, "training-window");
+            var decision = new com.crypto.api.dto.ModelDecisionRecord(id, "context-" + revision, "{}",
+                    decidedAt.plusNanos((revision - 1) * 100_000_000L), "digest-" + revision,
+                    "{\"rsi14\":" + (revision * 20) + "}", List.of(signal, candidate), "rule", "LOCKED", "KEEP", "BASELINE");
+            models.insertModelDecision(decision);
+            models.insertSignalOutcomeEvaluations(List.of(new com.crypto.api.dto.ModelSignalOutcomeRecord(
+                    symbol, "1m", signalTs, "rule", signal.signal(), signal.score(), 5, signalTs.plusMinutes(10),
+                    BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "HIT",
+                    "v1", "f1", id, decision.decidedAt(), decision.evaluationTs())));
+        }
+        assertEquals(0L, jdbcTemplate.queryForObject("SELECT count() FROM ads_model_signal_active_1m WHERE std_symbol = ?", Long.class, symbol));
+        var raw = models.queryModelSignals(symbol, null, 10);
+        assertEquals(4, raw.size());
+        assertEquals(2, raw.stream().map(row -> row.get("decision_id")).distinct().count());
+        var active = models.queryActiveModelSignals(symbol, 10);
+        assertEquals(2, active.size());
+        assertEquals("revision-2", active.getFirst().get("decision_id"));
+        assertEquals("context-2", models.queryLatestDecisionContext(symbol, "1m"));
+        assertEquals(List.of("{\"rsi14\":20}", "{\"rsi14\":40}"), jdbcTemplate.queryForList(
+                "SELECT input_json FROM ads_model_signal_1m FINAL WHERE std_symbol = ? AND active_path = 1 ORDER BY decision_id", String.class, symbol));
+        var outcomes = models.queryActiveSignalOutcomeEvaluations(symbol, 5, 10);
+        assertEquals(2, outcomes.size());
+        assertEquals(2, models.querySignalOutcomeEvaluations(symbol, "rule", 5, 10).size());
+        assertEquals(2, ((Number) models.queryActiveSignalOutcomeScorecards(symbol, 1, 10).getFirst().get("sample_count")).intValue());
+        var currentScores = models.querySignalOutcomeScorecards(symbol, "rule", 1, 1,
+                List.of(new FeatureModelRepository.SignalVersion("rule", "1m", "v1", "f1")));
+        assertEquals(1, currentScores.size());
+        assertEquals("NEXT_OPEN", currentScores.getFirst().get("price_basis"));
+        assertEquals(2, ((Number) currentScores.getFirst().get("sample_count")).intValue());
+        assertTrue(models.existsSignalOutcome(symbol, "1m", "rule", signalTs, 5, "v1", "f1", "revision-1"));
+        assertFalse(models.existsSignalOutcome(symbol, "1m", "rule", signalTs, 5, "v1", "f1", "missing"));
+        var pending = models.querySignalsForOutcomeEvaluation(List.of(symbol), decidedAt.minusHours(1), decidedAt.plusHours(1), 10, List.of(5));
+        assertEquals(2, pending.size());
+        assertTrue(pending.stream().allMatch(row -> "candidate".equals(row.get("model_name"))));
+        assertEquals(2L, jdbcTemplate.queryForObject(
+                "SELECT uniqExact(decision_trace_id) FROM ads_decision_trace_event WHERE symbol = ? AND signal_source = 'rule'", Long.class, symbol));
+        assertEquals(2L, jdbcTemplate.queryForObject(
+                "SELECT count() FROM ads_decision_quality_fact WHERE symbol = ? AND decision_source = 'MODEL_SIGNAL' AND signal_source = 'rule'", Long.class, symbol));
+        var evidence = new com.crypto.api.cognition.impl.ModelPredictionSourceImpl(jdbcTemplate).predictionAt(
+                com.crypto.cognition.evidence.model.MarketEvent.builder().symbol(symbol)
+                        .triggerTime(decidedAt.plusNanos(50_000_000)).build());
+        assertEquals("BUY", evidence.get("signal"), "A later correction must not appear in an earlier event's evidence");
+
+        var selected = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs, "rule", "BUY",
+                BigDecimal.ONE, "v1", "f1", featureTs, "rules");
+        var invalid = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs, "candidate", "HOLD",
+                new BigDecimal("100000000000000000000"), "c1", "f1", featureTs, "training-window");
+        var rejected = new com.crypto.api.dto.ModelDecisionRecord("rejected", "bad-context", "{}", decidedAt,
+                "digest", "{}", List.of(selected, invalid), "rule", "LOCKED", "KEEP", "BASELINE");
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> models.insertModelDecision(rejected));
+        assertEquals(0L, jdbcTemplate.queryForObject(
+                "SELECT count() FROM ads_model_signal_1m WHERE decision_id = 'rejected'", Long.class));
+        assertEquals("context-2", models.queryLatestDecisionContext(symbol, "1m"));
+    }
+
     private void createProductionTable(String table) throws Exception {
         String schema = new ClassPathResource("db/clickhouse/schema-00-layered.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
         int start = schema.indexOf("CREATE TABLE IF NOT EXISTS " + table + " (");
         assertTrue(start >= 0, table);
         jdbcTemplate.execute(schema.substring(start, schema.indexOf(';', start) + 1));
-        if ("ads_signal_outcome_eval_1m".equals(table)) {
+        boolean decisionColumnsExist = jdbcTemplate.queryForObject(
+                "SELECT count() FROM system.columns WHERE database = currentDatabase() AND table = ? AND name = 'decision_id'",
+                Long.class, table) > 0;
+        if ("ads_signal_outcome_eval_1m".equals(table) && !decisionColumnsExist) {
             String migration = new ClassPathResource("db/clickhouse/schema-v202611110001-model-outcome-identity.sql")
                     .getContentAsString(StandardCharsets.UTF_8);
             int alter = migration.indexOf("ALTER TABLE");
             jdbcTemplate.execute(migration.substring(alter, migration.indexOf(';', alter) + 1));
         }
+        if (List.of("ads_model_signal_1m", "ads_signal_outcome_eval_1m").contains(table) && !decisionColumnsExist) {
+            String migration = new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            int alter = migration.indexOf("ALTER TABLE " + table + "\n");
+            jdbcTemplate.execute(migration.substring(alter, migration.indexOf(';', alter) + 1));
+        }
+        if ("ads_model_signal_active_1m".equals(table)) {
+            createProductionTable("ads_model_signal_1m");
+            String migration = new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            int view = migration.indexOf("CREATE OR REPLACE VIEW ads_model_active_decision");
+            jdbcTemplate.execute(migration.substring(view, migration.indexOf(';', view) + 1));
+        }
+
     }
 }

@@ -32,84 +32,43 @@ class FeatureModelRepositoryTest {
     private JdbcTemplate clickHouseJdbcTemplate;
 
     @Test
-    void queryActiveModelSignalsShouldCollapseReplacingMergeTreeVersions() {
+    void queryActiveModelSignalsBindsSymbolAndClampsLimit() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
-        when(clickHouseJdbcTemplate.queryForList(anyString(), eq("BTC-USDT"), eq(10)))
-                .thenReturn(List.of());
+        List<Map<String, Object>> rows = List.of(Map.of("decision_id", "first"), Map.of("decision_id", "revised"));
+        when(clickHouseJdbcTemplate.queryForList(anyString(), eq("BTC-USDT"), eq(500))).thenReturn(rows);
 
-        repository.queryActiveModelSignals("BTC-USDT", 10);
+        assertEquals(rows, repository.queryActiveModelSignals("BTC-USDT", 1000));
 
-        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(clickHouseJdbcTemplate).queryForList(sqlCaptor.capture(), eq("BTC-USDT"), eq(10));
-        String sql = sqlCaptor.getValue();
-        assertTrue(sql.contains("argMax(model_name, updated_at)"));
-        assertTrue(sql.contains("argMax(signal, updated_at)"));
-        assertTrue(sql.contains("GROUP BY std_symbol, timeframe, ts"));
+        verify(clickHouseJdbcTemplate).queryForList(anyString(), eq("BTC-USDT"), eq(500));
     }
 
     @Test
-    void queryLatestActiveModelSignalShouldReadLatestBucketVersion() {
+    void queryActiveOutcomesBindsBothScopesAndClampsLimit() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
-        LocalDateTime ts = LocalDateTime.of(2026, 4, 21, 10, 15);
-        when(clickHouseJdbcTemplate.queryForList(anyString(), eq("BTC-USDT"), eq("1m"), eq("2026-04-21 10:15:00")))
-                .thenReturn(List.of(Map.of("model_name", "dl-v1", "gate_status", "CANARY_PROMOTED")));
+        List<Map<String, Object>> rows = List.of(Map.of("decision_id", "revised", "outcome", "MISS"));
+        when(clickHouseJdbcTemplate.queryForList(anyString(), eq("BTC-USDT"), eq("BTC-USDT"), eq(15), eq(500)))
+                .thenReturn(rows);
 
-        Map<String, Object> row = repository.queryLatestActiveModelSignal("BTC-USDT", ts);
+        assertEquals(rows, repository.queryActiveSignalOutcomeEvaluations("BTC-USDT", 15, 1000));
 
-        assertEquals("dl-v1", row.get("model_name"));
-        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(clickHouseJdbcTemplate).queryForList(
-                sqlCaptor.capture(), eq("BTC-USDT"), eq("1m"), eq("2026-04-21 10:15:00"));
-        String sql = sqlCaptor.getValue();
-        assertTrue(sql.contains("argMax(model_name, updated_at)"));
-        assertTrue(sql.contains("max(updated_at) AS latest_updated_at"));
-        assertTrue(sql.contains("GROUP BY std_symbol, timeframe, ts"));
+        verify(clickHouseJdbcTemplate).queryForList(anyString(), eq("BTC-USDT"), eq("BTC-USDT"), eq(15), eq(500));
     }
 
     @Test
-    void queryActiveSignalOutcomeEvaluationsShouldJoinLatestActiveSignalPath() {
+    void queryActiveScorecardsBindsUtcCutoffAndClampsLimit() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
-        when(clickHouseJdbcTemplate.queryForList(anyString(), eq("BTC-USDT"), eq("BTC-USDT"), eq(15), eq(20)))
-                .thenReturn(List.of());
+        List<Map<String, Object>> rows = List.of(Map.of("sample_count", 2L, "hit_count", 1L));
+        when(clickHouseJdbcTemplate.queryForList(anyString(), eq("BTC-USDT"), eq("BTC-USDT"), anyString(), eq(100)))
+                .thenReturn(rows);
+        LocalDateTime before = com.crypto.common.utils.DateTimeUtil.nowUtc().minusHours(72).withNano(0);
 
-        repository.queryActiveSignalOutcomeEvaluations("BTC-USDT", 15, 20);
+        assertEquals(rows, repository.queryActiveSignalOutcomeScorecards("BTC-USDT", 72, 1000));
 
-        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(clickHouseJdbcTemplate).queryForList(
-                sqlCaptor.capture(), eq("BTC-USDT"), eq("BTC-USDT"), eq(15), eq(20));
-        String sql = sqlCaptor.getValue();
-        assertTrue(sql.contains("FROM ads_signal_outcome_eval_1m AS o FINAL"));
-        assertTrue(sql.contains("INNER JOIN (SELECT std_symbol, timeframe, ts"));
-        assertTrue(sql.contains("FROM ads_model_signal_active_1m WHERE std_symbol = ?"));
-        assertTrue(sql.contains("argMax(model_name, updated_at) AS model_name"));
-        assertTrue(sql.contains("o.timeframe = a.timeframe"));
-        assertTrue(sql.contains("o.signal_ts = a.ts"));
-        assertTrue(sql.contains("o.model_name = a.model_name"));
-        assertTrue(sql.contains("a.gate_status"));
-        assertTrue(sql.contains("1 AS active_path"));
-    }
-
-    @Test
-    void queryActiveSignalOutcomeScorecardsShouldAggregateOnlyActivePath() {
-        FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
-        when(clickHouseJdbcTemplate.queryForList(anyString(), eq("BTC-USDT"), eq("BTC-USDT"), anyString(), eq(12)))
-                .thenReturn(List.of());
-
-        repository.queryActiveSignalOutcomeScorecards("BTC-USDT", 72, 12);
-
-        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(clickHouseJdbcTemplate).queryForList(
-                sqlCaptor.capture(), eq("BTC-USDT"), eq("BTC-USDT"), anyString(), eq(12));
-        String sql = sqlCaptor.getValue();
-        assertTrue(sql.contains("FROM ads_signal_outcome_eval_1m AS o FINAL"));
-        assertTrue(sql.contains("INNER JOIN (SELECT std_symbol, timeframe, ts"));
-        assertTrue(sql.contains("FROM ads_model_signal_active_1m WHERE std_symbol = ?"));
-        assertTrue(sql.contains("countIf(o.outcome = 'HIT') AS hit_count"));
-        assertTrue(sql.contains("argMax(a.gate_status, a.latest_updated_at) AS gate_status"));
-        assertTrue(sql.contains("o.signal_ts >= toDateTime(?)"));
-        assertTrue(sql.contains("o.timeframe = a.timeframe"));
-        assertTrue(sql.contains("GROUP BY o.std_symbol, o.timeframe, o.model_name, o.model_version, o.feature_version, o.horizon_minutes"));
-        assertTrue(sql.contains("1 AS active_path"));
+        ArgumentCaptor<String> cutoff = ArgumentCaptor.forClass(String.class);
+        verify(clickHouseJdbcTemplate).queryForList(anyString(), eq("BTC-USDT"), eq("BTC-USDT"), cutoff.capture(), eq(100));
+        LocalDateTime value = LocalDateTime.parse(cutoff.getValue().replace(' ', 'T'));
+        assertFalse(value.isBefore(before));
+        assertFalse(value.isAfter(com.crypto.common.utils.DateTimeUtil.nowUtc().minusHours(72)));
     }
 
     @Test
@@ -144,29 +103,6 @@ class FeatureModelRepositoryTest {
                 repository.existsFeatureSnapshot("BTC-USDT", "1m", sampleTs()));
 
         assertFalse(exists);
-    }
-
-    @Test
-    void existsModelSignalShouldNotLogFailurePayloadWhenReturningFalse() {
-        FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
-        when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
-                .thenThrow(sensitiveFailure());
-
-        Boolean exists = captureRepositoryLogs(() ->
-                repository.existsModelSignal("BTC-USDT", "1m", "model-v1", sampleTs()));
-
-        assertFalse(exists);
-    }
-
-    @Test
-    void queryLatestActiveModelSignalShouldNotLogFailurePayloadWhenReturningEmptyMap() {
-        FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
-
-        Map<String, Object> row = captureRepositoryLogs(() ->
-                repository.queryLatestActiveModelSignal("BTC-USDT", "1m", sampleTs()));
-
-        assertEquals(Map.of(), row);
     }
 
     @Test

@@ -43,20 +43,7 @@ public class ModelPredictionClient {
                 || requestId == null || requestId.isBlank() || !validSnapshot(snapshot)) {
             return Optional.empty();
         }
-        Map<String, Object> sample = new LinkedHashMap<>();
-        sample.put("snapshotId", snapshot.snapshotId());
-        sample.put("snapshotDigest", snapshot.snapshotDigest());
-        sample.put("symbol", snapshot.symbol());
-        sample.put("timeframe", snapshot.timeframe());
-        sample.put("windowStart", format(snapshot.windowStart()));
-        sample.put("windowEnd", format(snapshot.windowEnd()));
-        sample.put("availableAt", format(snapshot.availableAt()));
-        sample.put("lookbackBars", snapshot.lookbackBars());
-        sample.put("qualityStatus", snapshot.qualityStatus());
-        sample.put("rsi14", snapshot.rsi14());
-        sample.put("macdRatio", snapshot.macdRatio());
-        sample.put("realizedVolatility20", snapshot.realizedVolatility20());
-        sample.put("trendBias", snapshot.trendBias());
+        Map<String, Object> sample = snapshotPayload(snapshot);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("requestId", requestId);
@@ -108,6 +95,26 @@ public class ModelPredictionClient {
             log.warn("Python prediction unavailable: reason={}", ex.getClass().getSimpleName());
             return Optional.empty();
         }
+    }
+
+    /** 保存和发送同一份推断输入，避免谱系记录与实际请求分叉。 */
+    public Map<String, Object> snapshotPayload(Snapshot snapshot) {
+        Map<String, Object> sample = new LinkedHashMap<>();
+        sample.put("snapshotId", snapshot.snapshotId());
+        sample.put("snapshotDigest", snapshot.snapshotDigest());
+        sample.put("symbol", snapshot.symbol());
+        sample.put("timeframe", snapshot.timeframe());
+        sample.put("windowStart", format(snapshot.windowStart()));
+        sample.put("windowEnd", format(snapshot.windowEnd()));
+        sample.put("availableAt", format(snapshot.availableAt()));
+        sample.put("lookbackBars", snapshot.lookbackBars());
+        sample.put("qualityStatus", snapshot.qualityStatus());
+        sample.put("rsi14", snapshot.rsi14());
+        sample.put("macdRatio", snapshot.macdRatio());
+        sample.put("realizedVolatility20", snapshot.realizedVolatility20());
+        sample.put("trendBias", snapshot.trendBias());
+
+        return sample;
     }
 
     private String format(LocalDateTime value) {

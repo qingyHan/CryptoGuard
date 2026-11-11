@@ -38,11 +38,7 @@ class ModelPredictionSourceImplTest {
         when(row.getObject("ts", java.time.LocalDateTime.class)).thenReturn(java.time.LocalDateTime.ofInstant(
                 Instant.parse(expected.path("ts").asText()), java.time.ZoneOffset.UTC));
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Map<String, Object>>>any(),
-                eq("BTC-USDT"), eq("2026-09-16 08:00:00"))).thenAnswer(invocation -> {
-            String sql = invocation.getArgument(0);
-            assertTrue(sql.contains("FROM ads_model_signal_active_1m"));
-            assertTrue(sql.contains("ts <= toDateTime(?)"));
-            assertTrue(sql.contains("ORDER BY ts DESC, updated_at DESC"));
+                eq("BTC-USDT"), eq("2026-09-16 08:00:00.000"))).thenAnswer(invocation -> {
             RowMapper<Map<String, Object>> mapper = invocation.getArgument(1);
             return List.of(mapper.mapRow(row, 0));
         });

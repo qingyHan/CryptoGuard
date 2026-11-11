@@ -22,7 +22,22 @@ public record ModelSignalOutcomeRecord(
         BigDecimal maxAdverseExcursionBps,
         String outcome,
         String modelVersion,
-        String featureVersion) {
+        String featureVersion,
+        String decisionId,
+        LocalDateTime decidedAt,
+        LocalDateTime evaluationTs) {
+
+    public ModelSignalOutcomeRecord(
+            String stdSymbol, String timeframe, LocalDateTime signalTs, String modelName,
+            String signal, BigDecimal score, Integer horizonMinutes, LocalDateTime evaluatedAt,
+            BigDecimal entryPrice, BigDecimal exitPrice, BigDecimal returnBps,
+            BigDecimal alignedReturnBps, BigDecimal maxAdverseExcursionBps, String outcome,
+            String modelVersion, String featureVersion) {
+        this(stdSymbol, timeframe, signalTs, modelName, signal, score, horizonMinutes, evaluatedAt,
+                entryPrice, exitPrice, returnBps, alignedReturnBps, maxAdverseExcursionBps, outcome,
+                modelVersion, featureVersion, "", signalTs, signalTs);
+    }
+
 
     public ModelSignalOutcomeRecord(
             String stdSymbol, String timeframe, LocalDateTime signalTs, String modelName,

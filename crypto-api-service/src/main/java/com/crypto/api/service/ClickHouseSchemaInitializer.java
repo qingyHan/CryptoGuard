@@ -45,7 +45,9 @@ public class ClickHouseSchemaInitializer {
                     "available_at", "feature_spec_digest", "updated_at")),
             Map.entry("ads_model_signal_1m", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score", "model_version",
-                    "feature_version", "feature_ts", "training_window", "updated_at")),
+                    "feature_version", "feature_ts", "training_window", "updated_at", "decision_id", "decision_context_hash", "decision_context_json",
+                    "decided_at", "evaluation_ts", "snapshot_digest", "input_json", "active_path",
+                    "gate_status", "gate_action", "recommendation_status")),
             Map.entry("ads_dq_event_quarantine", List.of(
                     "exchange", "source_symbol", "std_symbol", "event_time", "quarantined_at",
                     "trade_id", "side", "price", "qty", "quote_qty", "latency_ms", "dq_score",
@@ -60,19 +62,20 @@ public class ClickHouseSchemaInitializer {
                     "spread", "spread_pct", "duration_ms", "exchange_count")),
             Map.entry("dwd_trade_norm", List.of("ingest_time", "event_id", "trade_id")),
             Map.entry("ads_signal_outcome_eval_1m", List.of(
-                    "max_adverse_excursion_bps", "model_version", "feature_version")));
+                    "max_adverse_excursion_bps", "model_version", "feature_version", "decision_id", "decided_at", "evaluation_ts")));
 
     private final JdbcTemplate jdbc;
-    private final Resource sharedSchema;
+    private final List<Resource> sharedSchemas;
 
     @Autowired
     public ClickHouseSchemaInitializer(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate jdbc) {
-        this(jdbc, new ClassPathResource(SHARED_SCHEMA_RESOURCE_PATH));
+        this(jdbc, new ClassPathResource(SHARED_SCHEMA_RESOURCE_PATH),
+                new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"));
     }
 
-    ClickHouseSchemaInitializer(JdbcTemplate jdbc, Resource sharedSchema) {
+    ClickHouseSchemaInitializer(JdbcTemplate jdbc, Resource... sharedSchemas) {
         this.jdbc = jdbc;
-        this.sharedSchema = sharedSchema;
+        this.sharedSchemas = List.of(sharedSchemas);
     }
 
     @PostConstruct
@@ -109,8 +112,15 @@ public class ClickHouseSchemaInitializer {
         if (engines.containsKey("ads_signal_outcome_eval_1m")) {
             String key = sortingKeys.get("ads_signal_outcome_eval_1m");
             if (key == null || !key.replaceAll("\\s+", "").equals(
-                    "std_symbol,timeframe,model_name,signal_ts,horizon_minutes,model_version,feature_version")) {
+                    "std_symbol,timeframe,model_name,signal_ts,horizon_minutes,model_version,feature_version,decision_id")) {
                 problems.add("ads_signal_outcome_eval_1m requires a version-aware sorting key");
+            }
+        }
+        if (engines.containsKey("ads_model_signal_1m")) {
+            String key = sortingKeys.get("ads_model_signal_1m");
+            if (key == null || !key.replaceAll("\\s+", "").equals(
+                    "std_symbol,timeframe,ts,model_name,model_version,feature_version,decision_id")) {
+                problems.add("ads_model_signal_1m requires a decision-aware sorting key");
             }
         }
         if (!problems.isEmpty()) {
@@ -130,17 +140,19 @@ public class ClickHouseSchemaInitializer {
     }
 
     Map<String, Boolean> expectedObjects() {
-        try {
-            String sql = sharedSchema.getContentAsString(StandardCharsets.UTF_8);
-            Map<String, Boolean> objects = new LinkedHashMap<>();
-            DECLARATION.matcher(sql).results()
-                    .forEach(match -> objects.put(match.group(2), "OR REPLACE VIEW".equals(match.group(1))));
-            if (objects.isEmpty()) {
-                throw new IllegalStateException("No objects found in shared ClickHouse schema");
+        Map<String, Boolean> objects = new LinkedHashMap<>();
+        for (Resource sharedSchema : sharedSchemas) {
+            try {
+                String sql = sharedSchema.getContentAsString(StandardCharsets.UTF_8);
+                DECLARATION.matcher(sql).results()
+                        .forEach(match -> objects.put(match.group(2), "OR REPLACE VIEW".equals(match.group(1))));
+            } catch (IOException ex) {
+                throw new IllegalStateException("Cannot read shared ClickHouse schema: " + sharedSchema.getDescription(), ex);
             }
-            return objects;
-        } catch (IOException ex) {
-            throw new IllegalStateException("Cannot read shared ClickHouse schema: " + sharedSchema.getDescription(), ex);
         }
+        if (objects.isEmpty()) {
+            throw new IllegalStateException("No objects found in shared ClickHouse schema");
+        }
+        return objects;
     }
 }

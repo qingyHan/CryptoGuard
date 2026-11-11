@@ -35,7 +35,6 @@ import java.util.TreeMap;
 public class SignalOutcomeEvaluationScheduler {
 
     private static final String OUTCOME_EVAL_JOB_NAME = "signal-outcome-evaluation";
-    private static final DateTimeFormatter CLICKHOUSE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final FeatureModelRepository featureModelRepository;
     private final ClickHouseRepository clickHouseRepository;
@@ -108,21 +107,20 @@ public class SignalOutcomeEvaluationScheduler {
                 continue;
             }
             for (int horizonMinutes : horizons) {
-                if (candidate.ts().plusMinutes(horizonMinutes).isAfter(now)) {
+                if (candidate.evaluationTs().plusMinutes(horizonMinutes).isAfter(now)) {
                     continue;
                 }
                 if (featureModelRepository.existsSignalOutcome(
                         candidate.stdSymbol(), candidate.timeframe(), candidate.modelName(), candidate.ts(), horizonMinutes,
-                        candidate.modelVersion(), candidate.featureVersion())) {
+                        candidate.modelVersion(), candidate.featureVersion(), candidate.decisionId())) {
                     continue;
                 }
-                Optional<FixedHorizonOutcomeCalculator.FixedHorizonOutcome> evaluatedOutcome = outcomeCalculator.evaluate(
-                        candidate.signal(),
-                        candidate.ts(),
-                        horizonMinutes,
-                        klineSeries.between(candidate.ts(), candidate.ts().plusMinutes(horizonMinutes)),
-                        properties.getOutcome().getNeutralThresholdBps()
-                );
+                List<KlineData> path = klineSeries.between(candidate.evaluationTs(), candidate.evaluationTs().plusMinutes(horizonMinutes));
+                Optional<FixedHorizonOutcomeCalculator.FixedHorizonOutcome> evaluatedOutcome = candidate.decisionId().isBlank()
+                        ? outcomeCalculator.evaluate(candidate.signal(), candidate.evaluationTs(), horizonMinutes, path,
+                                properties.getOutcome().getNeutralThresholdBps())
+                        : outcomeCalculator.evaluateFromOpen(candidate.signal(), candidate.evaluationTs(), horizonMinutes, path,
+                                properties.getOutcome().getNeutralThresholdBps());
                 if (evaluatedOutcome.isEmpty()) {
                     continue;
                 }
@@ -142,7 +140,8 @@ public class SignalOutcomeEvaluationScheduler {
                         outcome.returnBps(),
                         outcome.alignedReturnBps(),
                         outcome.maxAdverseExcursionBps(),
-                        outcome.outcome(), candidate.modelVersion(), candidate.featureVersion()));
+                        outcome.outcome(), candidate.modelVersion(), candidate.featureVersion(), candidate.decisionId(),
+                        candidate.decidedAt(), candidate.evaluationTs()));
             }
         }
 
@@ -157,8 +156,8 @@ public class SignalOutcomeEvaluationScheduler {
         Map<String, LocalDateTime> minTsBySymbol = new LinkedHashMap<>();
         Map<String, LocalDateTime> maxTsBySymbol = new LinkedHashMap<>();
         for (SignalCandidate candidate : candidates) {
-            minTsBySymbol.merge(candidate.stdSymbol(), candidate.ts(), (left, right) -> left.isBefore(right) ? left : right);
-            LocalDateTime horizonEnd = candidate.ts().plusMinutes(maxHorizonMinutes);
+            minTsBySymbol.merge(candidate.stdSymbol(), candidate.evaluationTs(), (left, right) -> left.isBefore(right) ? left : right);
+            LocalDateTime horizonEnd = candidate.evaluationTs().plusMinutes(maxHorizonMinutes);
             maxTsBySymbol.merge(candidate.stdSymbol(), horizonEnd, (left, right) -> left.isAfter(right) ? left : right);
         }
 
@@ -193,7 +192,8 @@ public class SignalOutcomeEvaluationScheduler {
     }
 
     private record SignalCandidate(String stdSymbol, String timeframe, LocalDateTime ts,
-            String modelName, String signal, BigDecimal score, String modelVersion, String featureVersion) {
+            String modelName, String signal, BigDecimal score, String modelVersion, String featureVersion,
+            String decisionId, LocalDateTime decidedAt, LocalDateTime evaluationTs) {
         private static SignalCandidate from(Map<String, Object> row) {
             if (row == null) {
                 return null;
@@ -218,8 +218,15 @@ public class SignalOutcomeEvaluationScheduler {
             }
             String signalTimeframe = timeframe == null || String.valueOf(timeframe).isBlank()
                     ? "1m" : String.valueOf(timeframe).trim();
+            String decisionId = row.get("decision_id") == null ? "" : row.get("decision_id").toString();
+            LocalDateTime decidedAt = toLocalDateTime(row.get("decided_at"));
+            LocalDateTime evaluationTs = toLocalDateTime(row.get("evaluation_ts"));
+            if (!decisionId.isBlank() && (decidedAt == null || evaluationTs == null || !evaluationTs.isAfter(decidedAt))) {
+                return null;
+            }
             return new SignalCandidate(stdSymbol, signalTimeframe, signalTs, model, signalValue,
-                    toBigDecimal(row.get("score")), version, feature);
+                    toBigDecimal(row.get("score")), version, feature, decisionId,
+                    decidedAt == null ? signalTs : decidedAt, evaluationTs == null ? signalTs : evaluationTs);
         }
     }
 
@@ -250,8 +257,7 @@ public class SignalOutcomeEvaluationScheduler {
             return null;
         }
         try {
-            String text = value.toString().trim().replace("T", " ");
-            return LocalDateTime.parse(text, CLICKHOUSE_TIME_FORMATTER);
+            return LocalDateTime.parse(value.toString().trim().replace(' ', 'T'), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
         } catch (Exception ignored) {
             return null;
         }

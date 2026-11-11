@@ -444,7 +444,7 @@ public class AnalysisAdvancedController {
         data.put("sampleCount", sampleCount);
         data.put("observedOutcomeCount", observedOutcomeCount);
         data.put("outcomeCoverage", sampleCount == 0 ? null : (double) observedOutcomeCount / sampleCount * 100);
-        // ads_signal_outcome_eval_1m 只保存按真实成交价评估的结果（entry/exit_price），不含合成样本，
+        // 后验价格来自 canonical K 线代理（行内 price_basis 声明口径），不含合成行情样本，
         // 合成暴露按数据源定义恒为 0，是事实值而非缺测兜底。
         data.put("syntheticExposure", 0.0d);
         data.put("metricScope", "OBSERVED_OUTCOME");

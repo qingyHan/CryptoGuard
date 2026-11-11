@@ -29,6 +29,30 @@ import static org.mockito.Mockito.when;
 class ModelVersionRegistryTest {
 
     @Test
+    void inferenceIdentityKeepsArtifactAndVersionFromOneRegistryRead() {
+        ModelRegistryEntryMapper mapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryEntryEntity old = ModelRegistryEntryEntity.builder().modelVersion("v1")
+                .trainingWindow("window-1").artifactSha256("a".repeat(64)).build();
+        ModelRegistryEntryEntity next = ModelRegistryEntryEntity.builder().modelVersion("v2")
+                .trainingWindow("window-2").artifactSha256("b".repeat(64)).build();
+        when(mapper.selectOne(any())).thenReturn(old, next);
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), mapper, null);
+
+        assertEquals(new ModelVersionRegistry.InferenceIdentity("v1", "window-1", "a".repeat(64)), registry.inferenceIdentity("candidate"));
+        assertEquals(new ModelVersionRegistry.InferenceIdentity("v2", "window-2", "b".repeat(64)), registry.inferenceIdentity("candidate"));
+        verify(mapper, times(2)).selectOne(any());
+    }
+
+    @Test
+    void inferenceIdentityDoesNotUseConfigurationWhenRegistryReadFails() {
+        ModelRegistryEntryMapper mapper = mock(ModelRegistryEntryMapper.class);
+        when(mapper.selectOne(any())).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("unavailable"));
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), mapper, null);
+
+        assertThrows(org.springframework.dao.DataAccessResourceFailureException.class, () -> registry.inferenceIdentity("candidate"));
+    }
+
+    @Test
     void mutationMethodsShouldBeTransactional() throws NoSuchMethodException {
         assertTransactional("registerModelArtifact", ModelVersionRegistry.ModelRegistryRegistration.class);
         assertTransactional("approveModelArtifact", ModelVersionRegistry.ModelRegistryTransitionRequest.class);

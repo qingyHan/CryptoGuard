@@ -101,6 +101,21 @@ class FixedHorizonOutcomeCalculatorTest {
         )).isEmpty();
     }
 
+    @Test
+    void openBasedOutcomeExcludesTheExitBarAndRejectsMissingPathMinutes() {
+        LocalDateTime entry = LocalDateTime.of(2026, 11, 11, 12, 1);
+        List<KlineData> path = List.of(
+                kline(entry, "100", "101", "99", "110"),
+                kline(entry.plusMinutes(1), "110", "112", "98", "111"),
+                kline(entry.plusMinutes(2), "120", "200", "1", "130"));
+        var outcome = calculator.evaluateFromOpen("BUY", entry, 2, path, 8).orElseThrow();
+        assertThat(outcome.entryPrice()).isEqualByComparingTo("100");
+        assertThat(outcome.exitPrice()).isEqualByComparingTo("120");
+        assertThat(outcome.returnBps()).isEqualByComparingTo("2000");
+        assertThat(outcome.maxAdverseExcursionBps()).isEqualByComparingTo("200");
+        assertThat(calculator.evaluateFromOpen("BUY", entry, 2, List.of(path.get(0), path.get(2)), 8)).isEmpty();
+    }
+
     private KlineData kline(LocalDateTime openTime, String open, String high, String low, String close) {
         return KlineData.builder()
                 .symbol("BTC-USDT")

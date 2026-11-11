@@ -11,6 +11,6 @@
   "feature_version": "feature-test",
   "ts": "2026-09-16T08:00:00Z",
   "timeframe": "1m",
-  "source": "ads_model_signal_active_1m",
+  "source": "ads_model_active_decision",
   "provenance": "DERIVED"
 }

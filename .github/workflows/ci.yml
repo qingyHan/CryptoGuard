@@ -80,6 +80,12 @@ jobs:
           [[ $(ch --query 'SELECT count() FROM release_schema.ads_signal_outcome_eval_1m FINAL') -eq 2 ]]
           [[ $(ch --query "SELECT count() FROM release_schema.ads_decision_quality_fact WHERE decision_source = 'MODEL_SIGNAL'") -eq 2 ]]
 
+      - name: ClickHouse model decision JDBC integration gate
+        run: >-
+          mvn -pl crypto-api-service -Pintegration-tests
+          '-Dtest=ClickHouseRepositoryIntegrationTest#modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating+revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes'
+          test
+
       - name: MySQL migrator image build and hardened Flyway execution
         run: |
           set -euo pipefail
