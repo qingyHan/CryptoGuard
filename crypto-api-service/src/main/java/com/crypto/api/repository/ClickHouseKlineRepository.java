@@ -64,7 +64,7 @@ class ClickHouseKlineRepository {
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT symbol, `interval`, open_time, close_time, open, high, low, close, ")
                 .append("volume, quote_volume, trades, insert_time ")
-                .append("FROM kline_data ")
+                .append("FROM kline_data FINAL ")
                 .append("WHERE symbol = ? AND `interval` = ? ");
 
         if (startTime != null) {
@@ -155,7 +155,7 @@ class ClickHouseKlineRepository {
         String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT symbol, `interval`, open_time, close_time, open, high, low, close, " +
                 "volume, quote_volume, trades, insert_time " +
-                "FROM kline_data " +
+                "FROM kline_data FINAL " +
                 "WHERE symbol = ? AND `interval` = ? " +
                 "ORDER BY open_time DESC LIMIT 1";
 
@@ -207,7 +207,7 @@ class ClickHouseKlineRepository {
                 "FROM (SELECT symbol, `interval`, " +
                 "argMax(tuple(open_time, close_time, open, high, low, close, volume, " +
                 "quote_volume, trades, insert_time), tuple(open_time, insert_time)) AS latest " +
-                "FROM kline_data " +
+                "FROM kline_data FINAL " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
                 "AND `interval` = ? " +
                 "GROUP BY symbol, `interval`)";
@@ -276,7 +276,7 @@ class ClickHouseKlineRepository {
         LocalDateTime cutoff = utcMinutesAgo(minutesOffset);
         String sql = "SELECT symbol, `interval`, open_time, close_time, open, high, low, close, " +
                 "volume, quote_volume, trades, insert_time " +
-                "FROM kline_data " +
+                "FROM kline_data FINAL " +
                 "WHERE symbol = ? AND `interval` = ? " +
                 "AND open_time <= toDateTime(?) " +
                 "ORDER BY open_time DESC LIMIT 1";
@@ -295,7 +295,7 @@ class ClickHouseKlineRepository {
         String dbSymbol = normalizeSymbol(symbol);
         LocalDateTime cutoff = utcMinutesAgo(minutes);
         String sql = "SELECT argMin(open, open_time) as open_price " +
-                "FROM kline_data " +
+                "FROM kline_data FINAL " +
                 "WHERE symbol = ? AND `interval` = '1m' " +
                 "AND open_time >= toDateTime(?)";
 
@@ -323,7 +323,7 @@ class ClickHouseKlineRepository {
                 "sum(quote_volume) as quote_volume_24h, " +
                 "argMin(open, open_time) as open_24h, " +
                 "count(*) as kline_count " +
-                "FROM kline_data " +
+                "FROM kline_data FINAL " +
                 "WHERE symbol = ? AND `interval` = '1m' " +
                 "AND open_time >= toDateTime(?)";
 
@@ -350,7 +350,7 @@ class ClickHouseKlineRepository {
                 "sum(quote_volume) as quote_volume_24h, " +
                 "argMin(open, open_time) as open_24h, " +
                 "count(*) as kline_count " +
-                "FROM kline_data " +
+                "FROM kline_data FINAL " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
                 "AND `interval` = '1m' " +
                 "AND open_time >= toDateTime(?) " +
@@ -420,7 +420,7 @@ class ClickHouseKlineRepository {
         String sql = "SELECT " +
                 "symbol, " +
                 "argMin(open, open_time) as open_price " +
-                "FROM kline_data " +
+                "FROM kline_data FINAL " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
                 "AND `interval` = '1m' " +
                 "AND open_time >= toDateTime(?) " +

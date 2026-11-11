@@ -72,10 +72,11 @@ class ClickHouseRepositoryIntegrationTest {
                 low Decimal(18, 8),
                 close Decimal(18, 8),
                 volume Decimal(18, 8),
-                quote_volume Decimal(20, 8),
+                quote_volume Decimal(30, 8),
                 trades UInt32,
                 insert_time DateTime DEFAULT now()
-            ) ENGINE = MergeTree()
+            ) ENGINE = ReplacingMergeTree(insert_time)
+            PARTITION BY toYYYYMM(open_time)
             ORDER BY (symbol, `interval`, open_time)
             """);
 
@@ -288,6 +289,43 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals(2, result.size());
         assertEquals(0, result.get("BTC-USDT").getClose().compareTo(new BigDecimal("61800.00000000")));
         assertEquals(0, result.get("ETH-USDT").getClose().compareTo(new BigDecimal("3180.00000000")));
+    }
+
+    @Test
+    void compatibilityReadsUseOneWinningBarPerOpenTime() {
+        String early = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(12).format(DATE_TIME_FORMATTER);
+        String late = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(6).format(DATE_TIME_FORMATTER);
+        jdbcTemplate.execute("""
+                INSERT INTO kline_data
+                (symbol, interval, open_time, close_time, open, high, low, close, volume, quote_volume, insert_time)
+                SETTINGS optimize_on_insert = 0
+                SELECT 'BTC-USDT', '1m', bar_time, bar_time + INTERVAL 1 MINUTE,
+                       open, high, low, close, volume, volume * close, bar_time + revision
+                FROM values('bar_time DateTime, open UInt16, high UInt16, low UInt16, close UInt16,
+                             volume UInt16, revision UInt16',
+                            ('%s', 99, 199, 90, 101, 100, 60),
+                            ('%s', 100, 104, 99, 103, 10, 120),
+                            ('%s', 103, 200, 80, 105, 200, 60),
+                            ('%s', 104, 109, 103, 107, 20, 120))
+                """.formatted(early, early, late, late));
+
+        assertEquals(4L, jdbcTemplate.queryForObject("SELECT count() FROM kline_data", Long.class));
+        var bars = repository.queryKlineData("BTC-USDT", "1m", null, null, 2);
+        assertEquals(List.of(107, 103), bars.stream().map(bar -> bar.getClose().intValue()).toList());
+        assertEquals(107, repository.queryLatestKline("BTC-USDT", "1m").getClose().intValue());
+        assertEquals(107, repository.queryLatestKlinesBatch(List.of("BTC-USDT"), "1m")
+                .get("BTC-USDT").getClose().intValue());
+        assertEquals(103, repository.queryKlineByTimeOffset("BTC-USDT", "1m", 10).getClose().intValue());
+        assertEquals(100, repository.getOpenPriceBefore("BTC-USDT", 20).intValue());
+        assertEquals(100, repository.getOpenPriceBeforeBatch(List.of("BTC-USDT"), 20)
+                .get("BTC-USDT").intValue());
+        for (var statistics : List.of(repository.query24hStatistics("BTC-USDT"),
+                repository.query24hStatisticsBatch(List.of("BTC-USDT")).get("BTC-USDT"))) {
+            assertEquals(2, ((Number) statistics.get("kline_count")).intValue());
+            assertEquals(30, ((Number) statistics.get("volume_24h")).intValue());
+            assertEquals(109, ((Number) statistics.get("high_24h")).intValue());
+            assertEquals(99, ((Number) statistics.get("low_24h")).intValue());
+        }
     }
 
     @Test

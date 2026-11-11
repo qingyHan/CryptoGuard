@@ -26,6 +26,7 @@ class ClickHouseMetadataRepository {
         }
     }
 
+    /** 物理行数，包含等待合并的版本，用于存储元数据。 */
     Long countKlineData() {
         String sql = "SELECT COUNT(*) FROM kline_data";
 
@@ -38,6 +39,7 @@ class ClickHouseMetadataRepository {
         }
     }
 
+    /** 单交易对的物理行数，口径与总数一致。 */
     Long countKlineBySymbol(String symbol) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
         String sql = "SELECT COUNT(*) FROM kline_data WHERE symbol = ?";

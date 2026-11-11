@@ -84,9 +84,7 @@ public class HistoryBackfillJob {
 
         log.info("History Backfill Job starting: days={}, symbol={}", backfillDays, symbol.isEmpty() ? "ALL" : symbol);
 
-        // ── Step 1: Read ODS kline_data from ClickHouse via JDBC (streaming cursor, no OOM risk) ──
-        // Uses ClickHouseJdbcInputFormat — a BOUNDED RichInputFormat that opens a JDBC cursor and
-        // reads rows one-by-one via ResultSet, instead of loading everything into a List first.
+        // Read the winning legacy bars through a bounded JDBC input.
         String query = buildOdsQuery(symbol, backfillDays);
         ClickHouseJdbcInputFormat inputFormat = ClickHouseJdbcInputFormat.builder()
                 .url(clickhouseUrl)
@@ -113,9 +111,9 @@ public class HistoryBackfillJob {
                 .format(CLICKHOUSE_DT_FORMATTER);
         StringBuilder sb = new StringBuilder();
         sb.append("SELECT symbol, `interval`, open_time, close_time, open, high, low, close, volume, quote_volume, trades ");
-        sb.append("FROM kline_data ");
+        sb.append("FROM kline_data FINAL ");
         sb.append("WHERE `interval` = '1m' ");
-        sb.append("AND close_time >= toDateTime('").append(cutoff).append("') ");
+        sb.append("AND close_time >= toDateTime('").append(cutoff).append("', 'UTC') ");
         if (symbol != null && !symbol.isBlank()) {
             String normalized = normalizeSymbol(symbol);
             if (!isSafeSymbolLiteral(normalized)) {
@@ -123,7 +121,8 @@ public class HistoryBackfillJob {
             }
             sb.append("AND symbol = '").append(normalized).append("' ");
         }
-        sb.append("ORDER BY symbol, close_time ASC");
+        // The close-time cutoff must apply after FINAL because a revision can change close_time.
+        sb.append("ORDER BY symbol, close_time ASC SETTINGS optimize_move_to_prewhere_if_final = 0");
         return sb.toString();
     }
 

@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -56,10 +57,14 @@ public class ReplayValidationTool {
 
             // 1) 数据完整性
             long ods = queryLong(clickhouse,
-                    "SELECT count() FROM ods_trade_raw WHERE std_symbol = ? AND event_time >= ? AND event_time < ?",
+                    "SELECT count() FROM ods_trade_raw WHERE std_symbol = ? " +
+                            "AND event_time >= fromUnixTimestamp64Milli(?, 'UTC') " +
+                            "AND event_time < fromUnixTimestamp64Milli(?, 'UTC')",
                     symbol, start, now);
             long dwd = queryLong(clickhouse,
-                    "SELECT count() FROM dwd_trade_norm WHERE std_symbol = ? AND event_time >= ? AND event_time < ?",
+                    "SELECT count() FROM dwd_trade_norm FINAL WHERE std_symbol = ? " +
+                            "AND event_time >= fromUnixTimestamp64Milli(?, 'UTC') " +
+                            "AND event_time < fromUnixTimestamp64Milli(?, 'UTC')",
                     symbol, start, now);
             double coverage = ods > 0 ? (double) dwd / ods : 0.0;
 
@@ -100,9 +105,7 @@ public class ReplayValidationTool {
     private static long queryLong(Connection conn, String sql, String symbol, LocalDateTime start, LocalDateTime end)
             throws Exception {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, symbol);
-            ps.setTimestamp(2, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(start)));
-            ps.setTimestamp(3, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(end)));
+            bindClickHouseWindow(ps, symbol, start, end);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     return rs.getLong(1);
@@ -115,12 +118,11 @@ public class ReplayValidationTool {
     private static List<PricePoint> queryFused(Connection conn, String symbol, LocalDateTime start, LocalDateTime end)
             throws Exception {
         List<PricePoint> points = new ArrayList<>();
-        String sql = "SELECT ts, fused_price FROM dws_fused_ticker_1s " +
-                "WHERE std_symbol = ? AND ts >= ? AND ts < ? ORDER BY ts ASC";
+        String sql = "SELECT ts, fused_price FROM dws_fused_ticker_1s FINAL " +
+                "WHERE std_symbol = ? AND ts >= fromUnixTimestamp64Milli(?, 'UTC') " +
+                "AND ts < fromUnixTimestamp64Milli(?, 'UTC') ORDER BY ts ASC";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, symbol);
-            ps.setTimestamp(2, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(start)));
-            ps.setTimestamp(3, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(end)));
+            bindClickHouseWindow(ps, symbol, start, end);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     LocalDateTime ts = com.crypto.api.support.JdbcTimes.utcDateTime(rs, 1);
@@ -130,6 +132,13 @@ public class ReplayValidationTool {
             }
         }
         return points;
+    }
+
+    private static void bindClickHouseWindow(PreparedStatement statement, String symbol,
+            LocalDateTime start, LocalDateTime end) throws SQLException {
+        statement.setString(1, symbol);
+        statement.setLong(2, DateTimeUtil.utcDateTimeToInstant(start).toEpochMilli());
+        statement.setLong(3, DateTimeUtil.utcDateTimeToInstant(end).toEpochMilli());
     }
 
     private static Map<String, String> parseArgs(String[] args) {
@@ -261,11 +270,11 @@ public class ReplayValidationTool {
             }
             LocalDateTime end = triggerTime.plusMinutes(windowMinutes);
             String sql = "SELECT max(high) AS max_high, min(low) AS min_low " +
-                    "FROM kline_data WHERE symbol = ? AND `interval` = '1m' AND open_time >= ? AND open_time < ?";
+                    "FROM kline_data FINAL WHERE symbol = ? AND `interval` = '1m' " +
+                    "AND open_time >= fromUnixTimestamp64Milli(?, 'UTC') " +
+                    "AND open_time < fromUnixTimestamp64Milli(?, 'UTC')";
             try (PreparedStatement ps = clickhouse.prepareStatement(sql)) {
-                ps.setString(1, symbol);
-                ps.setTimestamp(2, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(triggerTime)));
-                ps.setTimestamp(3, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(end)));
+                bindClickHouseWindow(ps, symbol, triggerTime, end);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         BigDecimal maxHigh = rs.getBigDecimal(1);
