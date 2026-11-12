@@ -4,6 +4,7 @@ import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.entity.TradeEvent;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.metrics.SimpleCounter;
+import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
 import org.apache.flink.streaming.api.operators.KeyedProcessOperator;
 import org.apache.flink.streaming.api.operators.ProcessOperator;
 import org.apache.flink.streaming.api.watermark.Watermark;
@@ -304,6 +305,83 @@ class DwdEtlJobTest {
             assertEquals(0, snapshot.duplicateDroppedTotal());
         } finally {
             harness.close();
+        }
+    }
+
+    @Test
+    void tradeDeduplicatorShouldFollowCanonicalIdentityAcrossSymbolMappingsAndFallbackOrders() throws Exception {
+        TradeEvent first = validTradeEvent().build();
+        TradeEvent remappedReplay = validTradeEvent().symbol("BTC-USDC").build();
+        TradeEvent otherInstrument = validTradeEvent().sourceSymbol("BTC-USDT-SWAP").build();
+        TradeEvent firstOrder = validTradeEvent().tradeId(null).buyerOrderId(1001L).build();
+        TradeEvent otherOrder = validTradeEvent().tradeId(null).buyerOrderId(1002L).build();
+        TradeEvent delayedReplay = validTradeEvent().tradeId(null).buyerOrderId(1001L)
+                .eventTime(1710000000001L).build();
+        List<TradeEvent> inputs = List.of(first, remappedReplay, otherInstrument,
+                firstOrder, otherOrder, delayedReplay);
+        inputs.forEach(TradeEvent::ensureCanonicalMetadata);
+
+        DwdEtlJob.DeduplicationMetrics metrics = new DwdEtlJob.DeduplicationMetrics(
+                new SimpleCounter(), new SimpleCounter(), new SimpleCounter());
+        var operator = new KeyedProcessOperator<>(new DwdEtlJob.TradeDeduplicator(metrics));
+        OperatorSubtaskState snapshot;
+        try (var harness = new KeyedOneInputStreamOperatorTestHarness<>(
+                operator, DwdEtlJob::deduplicationKey, Types.STRING)) {
+            harness.open();
+            for (TradeEvent event : inputs) {
+                harness.processElement(event, event.getEventTime());
+            }
+
+            assertEquals(List.of(first.getEventId(), otherInstrument.getEventId(),
+                            firstOrder.getEventId(), otherOrder.getEventId()),
+                    extractTradeEvents(harness.getOutput()).stream().map(TradeEvent::getEventId).toList());
+            assertEquals(6, metrics.snapshot().inputTotal());
+            assertEquals(4, metrics.snapshot().passedTotal());
+            assertEquals(2, metrics.snapshot().duplicateDroppedTotal());
+            snapshot = harness.snapshot(1L, 1L);
+        }
+
+        var restoredOperator = new KeyedProcessOperator<>(
+                new DwdEtlJob.TradeDeduplicator(java.time.Duration.ofHours(48)));
+        try (var restored = new KeyedOneInputStreamOperatorTestHarness<>(
+                restoredOperator, DwdEtlJob::deduplicationKey, Types.STRING)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            for (TradeEvent event : inputs) {
+                restored.processElement(event, event.getEventTime());
+            }
+            assertTrue(extractTradeEvents(restored.getOutput()).isEmpty());
+        }
+    }
+
+    @Test
+    void legacyDeduplicationSnapshotDoesNotPretendToContainEventIdentityKeys() throws Exception {
+        TradeEvent first = validTradeEvent().build();
+        TradeEvent otherInstrument = validTradeEvent().sourceSymbol("BTC-USDT-SWAP").build();
+        first.ensureCanonicalMetadata();
+        otherInstrument.ensureCanonicalMetadata();
+        OperatorSubtaskState legacySnapshot;
+        var oldOperator = new KeyedProcessOperator<>(
+                new DwdEtlJob.TradeDeduplicator(java.time.Duration.ofHours(48)));
+        try (var old = new KeyedOneInputStreamOperatorTestHarness<>(oldOperator,
+                event -> "OKX|BTC-USDT|id:" + event.getTradeId(), Types.STRING)) {
+            old.open();
+            old.processElement(first, first.getEventTime());
+            legacySnapshot = old.snapshot(1L, 1L);
+        }
+
+        var newOperator = new KeyedProcessOperator<>(
+                new DwdEtlJob.TradeDeduplicator(java.time.Duration.ofHours(48)));
+        try (var restored = new KeyedOneInputStreamOperatorTestHarness<>(
+                newOperator, DwdEtlJob::deduplicationKey, Types.STRING)) {
+            restored.initializeState(legacySnapshot);
+            restored.open();
+            restored.processElement(first, first.getEventTime());
+            restored.processElement(first, first.getEventTime());
+            restored.processElement(otherInstrument, otherInstrument.getEventTime());
+
+            assertEquals(List.of(first.getEventId(), otherInstrument.getEventId()),
+                    extractTradeEvents(restored.getOutput()).stream().map(TradeEvent::getEventId).toList());
         }
     }
 

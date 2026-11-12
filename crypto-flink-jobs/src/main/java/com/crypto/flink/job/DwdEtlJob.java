@@ -40,7 +40,6 @@ import org.apache.flink.util.OutputTag;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.Locale;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -51,12 +50,12 @@ import java.util.function.Function;
 /**
  * DWD 明细数仓层 ETL 作业
  *
- * 数据流向: Kafka(crypto-trades) → 数据质量过滤 → 去重(tradeId) → ClickHouse(dwd_trade_norm) + Kafka(crypto-trades-dwd)
+ * 数据流向: Kafka(crypto-trades) → 数据质量过滤 → 按事件身份去重 → ClickHouse(dwd_trade_norm) + Kafka(crypto-trades-dwd)
  *
  * 与 TradeIngestJob 的区别:
  * - TradeIngestJob: 原封不动落盘 ODS（含 raw_json），不做任何过滤
- * - DwdEtlJob: 剥离 raw_json、过滤低质量数据（dqScore < 0.5）、
- * 按 tradeId 去重（防止 Kafka 重投/多交易所同ID）
+ * - DwdEtlJob: 将无效成交及质量不达标的成交送入隔离流；合法成交按统一事件身份去重。
+ * 身份包含交易所及原始交易对，避免标准交易对映射改变去重结果。
  *
  * 独立 consumer group 保证 ODS 和 DWD 两条链路互不影响。
  */
@@ -178,9 +177,7 @@ public class DwdEtlJob {
         DataStream<DqRejectedTradeEvent> quarantineStream = routedStream.getSideOutput(quarantineTag);
 
         DataStream<TradeEvent> dwdStream = routedStream
-                // Step 2: 按交易所 + symbol + tradeId 去重（tradeId 仅在单个交易所内唯一）
-                // tradeId 缺失时合成键改用 BigDecimal.stripTrailingZeros().toPlainString()，
-                // 避免 1.0 与 1.00 的 hashCode 不同导致同一笔被认为不重复。
+                // 与归档、明细落库及 K 线聚合使用同一事件身份。
                 .keyBy(DwdEtlJob::deduplicationKey)
                 .process(new TradeDeduplicator(Duration.ofHours(
                         Math.max(1, Math.min(24 * 30, params.getInt("dedup.ttl.hours", 48))))))
@@ -251,40 +248,9 @@ public class DwdEtlJob {
         return DqScorePolicy.fallbackScore(event.getPrice(), event.getQuantity(), event.getLatencyMs());
     }
 
-    /**
-     * 构建交易去重键。交易所成交编号只保证来源内唯一，因此来源必须是键的一部分。
-     * 无成交编号时使用稳定业务字段合成键，数值统一去除无意义尾零。
-     */
+    /** 消费已发布的事件身份，旧事件的补齐规则归公共契约所有。 */
     static String deduplicationKey(TradeEvent event) {
-        String exchange = normalizeKeyPart(event.getSourceExchange(), "UNKNOWN_EXCHANGE");
-        String symbol = normalizeKeyPart(event.getSymbol(), "UNKNOWN_SYMBOL");
-        if (event.getTradeId() != null) {
-            return exchange + "|" + symbol + "|id:" + event.getTradeId();
-        }
-        // 非数字成交编号（如 Bybit）同样是来源内唯一标识，优先于内容合成键（C-02）。
-        if (event.getSourceTradeId() != null && !event.getSourceTradeId().isBlank()) {
-            return exchange + "|" + symbol + "|sid:" + event.getSourceTradeId().trim();
-        }
-        return String.join(
-                "|",
-                exchange,
-                symbol,
-                "synthetic",
-                String.valueOf(event.getEventTime()),
-                String.valueOf(event.getTradeTime()),
-                decimalKey(event.getPrice()),
-                decimalKey(event.getQuantity()),
-                String.valueOf(event.getIsBuyerMaker()));
-    }
-
-    private static String normalizeKeyPart(String value, String fallback) {
-        return value == null || value.isBlank()
-                ? fallback
-                : value.trim().toUpperCase(Locale.ROOT);
-    }
-
-    private static String decimalKey(BigDecimal value) {
-        return value == null ? "0" : value.stripTrailingZeros().toPlainString();
+        return event.resolvedEventId();
     }
 
     private static DqRejectedTradeEvent buildRejectedEvent(TradeEvent event, String reasonCode, String reasonDetail) {
@@ -532,7 +498,7 @@ public class DwdEtlJob {
     /**
      * 基于 Flink Keyed State 的精确去重
      *
-     * 以 symbol|tradeId 为 key，首条写入后标记 seen=true，
+     * 以统一事件身份为 key，首条写入后标记 seen=true，
      * TTL 默认 48 小时，可通过 {@code --dedup.ttl.hours} 调整（最长 30 天）。
      */
     static class TradeDeduplicator extends KeyedProcessFunction<String, TradeEvent, TradeEvent> {

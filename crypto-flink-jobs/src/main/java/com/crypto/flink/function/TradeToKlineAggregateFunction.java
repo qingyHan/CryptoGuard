@@ -72,9 +72,8 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
         if (trade == null || !trade.isValid()) {
             return accumulator;
         }
-        // 同一 eventId 只计一次；没有 eventId 的成交缺少稳定身份，无法判重，照常计入。
-        String eventId = trade.getEventId();
-        if (eventId != null && !eventId.isBlank() && !accumulator.countedEventIds.add(eventId)) {
+        // 旧事件也按公共契约补齐身份，不能因缺少已发布 ID 而重复计入成交量。
+        if (!accumulator.countedEventIds.add(trade.resolvedEventId())) {
             return accumulator;
         }
 

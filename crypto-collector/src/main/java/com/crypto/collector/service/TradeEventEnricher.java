@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.util.Locale;
 
 /**
  * 交易事件数据富化组件
@@ -87,7 +88,7 @@ public class TradeEventEnricher {
         if (source == null || source.isBlank()) {
             return null;
         }
-        String normalized = source.trim().toLowerCase();
+        String normalized = source.trim().toLowerCase(Locale.ROOT);
         if ("okx".equals(normalized) || "binance".equals(normalized) || "bybit".equals(normalized)) {
             return normalized;
         }

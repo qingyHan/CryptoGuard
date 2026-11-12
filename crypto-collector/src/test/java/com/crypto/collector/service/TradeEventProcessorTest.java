@@ -44,6 +44,43 @@ import static org.mockito.Mockito.when;
 class TradeEventProcessorTest {
 
     @Test
+    void ingressDeduplicationUsesEventIdentityBeforeArchivingAndPublishing() {
+        processor = newProcessor();
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        TradeEvent first = event(101L);
+        TradeEvent remappedReplay = event(101L);
+        remappedReplay.setSymbol("BTC-USDC");
+        TradeEvent otherInstrument = event(101L);
+        otherInstrument.setSourceSymbol("BTC-USDT-SWAP");
+        TradeEvent bybitFirst = event(102L);
+        bybitFirst.setSourceExchange("bybit");
+        bybitFirst.setTradeId(null);
+        bybitFirst.setSourceTradeId("native-a");
+        TradeEvent bybitSecond = JsonUtil.fromJsonOrThrow(JsonUtil.toJson(bybitFirst), TradeEvent.class);
+        bybitSecond.setSourceTradeId("native-b");
+        TradeEvent bybitReplay = JsonUtil.fromJsonOrThrow(JsonUtil.toJson(bybitFirst), TradeEvent.class);
+        TradeEvent firstOrder = event(103L);
+        firstOrder.setTradeId(null);
+        firstOrder.setBuyerOrderId(1001L);
+        TradeEvent otherOrder = JsonUtil.fromJsonOrThrow(JsonUtil.toJson(firstOrder), TradeEvent.class);
+        otherOrder.setBuyerOrderId(1002L);
+        TradeEvent delayedReplay = JsonUtil.fromJsonOrThrow(JsonUtil.toJson(firstOrder), TradeEvent.class);
+        delayedReplay.setEventTime(firstOrder.getEventTime() + 1L);
+
+        List.of(first, remappedReplay, otherInstrument, bybitFirst, bybitSecond,
+                bybitReplay, firstOrder, otherOrder, delayedReplay).forEach(processor::process);
+
+        ArgumentCaptor<TradeEvent> archived = ArgumentCaptor.forClass(TradeEvent.class);
+        verify(lakehouseArchiveService, org.mockito.Mockito.times(6)).append(archived.capture(), anyString());
+        assertEquals(List.of(first.getEventId(), otherInstrument.getEventId(), bybitFirst.getEventId(),
+                        bybitSecond.getEventId(), firstOrder.getEventId(), otherOrder.getEventId()),
+                archived.getAllValues().stream().map(TradeEvent::getEventId).toList());
+        verify(kafkaTemplate, org.mockito.Mockito.times(6)).send(any(org.springframework.messaging.Message.class));
+        assertEquals(3, processor.getIngestDedupHits());
+    }
+
+    @Test
     void fencedEventMustNotPoisonDedupWhenReplayedAfterRecovery() {
         processor = newProcessor();
         java.util.concurrent.atomic.AtomicBoolean active = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -130,19 +167,7 @@ class TradeEventProcessorTest {
     private LakehouseArchiveService lakehouseArchiveService;
     @Mock
     private LakehouseParquetArchiveService lakehouseParquetArchiveService;
-    // 新增的依赖；测试用真实实例以保留 normalizeSource / DQ 行为
-    private final TradeEventEnricher tradeEventEnricher = new TradeEventEnricher(null) {
-        @Override
-        public boolean enrich(TradeEvent event) {
-            if (event.getSourceExchange() != null) {
-                event.setSourceExchange(normalizeSource(event.getSourceExchange()));
-            }
-            if (event.getDqScore() == null) {
-                event.setDqScore(computeDqScore(event));
-            }
-            return event.getSymbol() != null && !event.getSymbol().isEmpty();
-        }
-    };
+    private final TradeEventEnricher tradeEventEnricher = new TradeEventEnricher(mock(SymbolMappingClient.class));
 
     private TradeEventProcessor processor;
 

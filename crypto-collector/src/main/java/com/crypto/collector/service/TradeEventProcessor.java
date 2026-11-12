@@ -108,12 +108,11 @@ public class TradeEventProcessor {
     private final Map<String, IngressHotKeyTracker> ingressHotKeyTrackers = new ConcurrentHashMap<>();
 
     /**
-     * ingest 端 trade-id 级 LRU 去重：每 (source|symbol) 维护最近 N 个 tradeId，
-     * 命中即丢弃。覆盖 WebSocket 断线重连导致交易所重放近 N 秒消息的场景。
-     * 单线程 ingress worker，故无须加同步；Map 大小受 source*symbol 数控制。
+     * 入口按原始产品分别维护有界事件身份缓存，标准交易对重映射不改变缓存归属。
+     * 缓存按条数而非时间淘汰，不承担持久化或跨进程的去重保证。
      */
-    private static final int RECENT_TRADE_ID_PER_SYMBOL = 4096;
-    private final Map<String, java.util.LinkedHashMap<Long, Boolean>> recentTradeIdsByKey = new ConcurrentHashMap<>();
+    private static final int RECENT_EVENT_IDS_PER_INSTRUMENT = 4096;
+    private final Map<String, java.util.LinkedHashMap<String, Boolean>> recentEventIdsByInstrument = new ConcurrentHashMap<>();
     private final AtomicLong ingestDedupHits = new AtomicLong(0);
 
     /** 入队时冻结所有权，不能在出队时借用新 leader 的代次。 */
@@ -419,12 +418,12 @@ public class TradeEventProcessor {
             // 富化可能读取映射并阻塞；再次验证，拒绝事件不得污染去重表和来源新鲜度。
             if (!acceptsOwnership(pending)) return;
 
-            // ingest 端 LRU 去重；命中即跳过，避免断线重连导致的重复 tradeId 流入下游
-            if (isDuplicateTradeId(source, symbol, tradeEvent.getTradeId())) {
+            // 入口与归档、DWD 及 K 线共用身份；重连重放不重复发布。
+            if (isDuplicateEvent(tradeEvent)) {
                 ingestDedupHits.incrementAndGet();
                 if (log.isDebugEnabled()) {
-                    log.debug("Drop duplicate trade id source={} symbol={} tradeId={}",
-                            source, symbol, tradeEvent.getTradeId());
+                    log.debug("Drop duplicate trade event source={} sourceSymbol={} eventId={}",
+                            source, tradeEvent.getSourceSymbol(), tradeEvent.resolvedEventId());
                 }
                 return;
             }
@@ -674,24 +673,19 @@ public class TradeEventProcessor {
         }
     }
 
-    /**
-     * LRU dedup：返回 true 表示已经见过，应该丢弃。
-     * tradeId 为 null 时不去重（避免合成 ID 误判）。
-     */
-    private boolean isDuplicateTradeId(String source, String symbol, Long tradeId) {
-        if (tradeId == null) {
-            return false;
-        }
-        String key = source + "|" + symbol;
-        java.util.LinkedHashMap<Long, Boolean> lru = recentTradeIdsByKey.computeIfAbsent(key, k ->
+    /** 同一来源产品的已发布身份命中时，拒绝重复归档与发布。 */
+    private boolean isDuplicateEvent(TradeEvent event) {
+        String sourceSymbol = event.getSourceSymbol();
+        String key = event.getSourceExchange() + "|" + (sourceSymbol == null ? "" : sourceSymbol.trim());
+        java.util.LinkedHashMap<String, Boolean> lru = recentEventIdsByInstrument.computeIfAbsent(key, k ->
                 new java.util.LinkedHashMap<>(64, 0.75f, true) {
                     @Override
-                    protected boolean removeEldestEntry(Map.Entry<Long, Boolean> eldest) {
-                        return size() > RECENT_TRADE_ID_PER_SYMBOL;
+                    protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                        return size() > RECENT_EVENT_IDS_PER_INSTRUMENT;
                     }
                 });
         synchronized (lru) {
-            Boolean prev = lru.put(tradeId, Boolean.TRUE);
+            Boolean prev = lru.put(event.resolvedEventId(), Boolean.TRUE);
             return prev != null;
         }
     }

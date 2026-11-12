@@ -41,8 +41,7 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
     }
 
     static String eventIdForStorage(TradeEvent event) {
-        String eventId = event.getEventId();
-        return eventId == null || eventId.isBlank() ? TradeEvent.stableEventId(event) : eventId;
+        return event.resolvedEventId();
     }
 
     @Override

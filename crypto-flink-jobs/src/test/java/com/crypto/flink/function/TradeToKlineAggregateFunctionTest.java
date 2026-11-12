@@ -135,6 +135,25 @@ class TradeToKlineAggregateFunctionTest {
     }
 
     @Test
+    void replayWithoutPublishedEventIdUsesTheSameStableIdentity() {
+        TradeEvent first = buildTrade("BTC_USDT", "92000", "0.1", BASE_TIME);
+        first.setBuyerOrderId(1001L);
+        TradeEvent replay = buildTrade("BTC_USDT", "92000.00", "0.10", BASE_TIME);
+        replay.setBuyerOrderId(1001L);
+        replay.ensureCanonicalMetadata();
+        TradeEvent otherOrder = buildTrade("BTC_USDT", "92000", "0.1", BASE_TIME);
+        otherOrder.setBuyerOrderId(1002L);
+
+        KlineAccumulator acc = fn.createAccumulator();
+        fn.add(first, acc);
+        fn.add(replay, acc);
+        fn.add(otherOrder, acc);
+
+        assertEquals(2, acc.getTrades());
+        assertEquals(0, new BigDecimal("0.2").compareTo(acc.getVolume()));
+    }
+
+    @Test
     void replayedTradeWithSameEventIdIsCountedOnce() {
         // C-01：上游事务回滚重放时，read_uncommitted 的下游会再次收到同一笔成交
         TradeEvent trade = TradeEvent.builder()

@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -182,14 +183,20 @@ public class TradeEvent implements Serializable {
         }
     }
 
+    /** 保留已发布身份；旧事件缺少身份时，所有消费方使用同一内容契约补齐。 */
+    public String resolvedEventId() {
+        return eventId == null || eventId.isBlank() ? stableEventId(this) : eventId;
+    }
+
     /**
-     * 生成稳定事件 ID：优先使用交易所原生 tradeId；缺失时使用不受 decimal scale 影响的内容键。
+     * 生成稳定事件 ID：来源标识与采集侧一致使用小写，原始交易对保留交易所语义。
+     * 优先使用原生成交编号；缺失时使用含订单号、不受 decimal scale 影响的内容键。
      */
     public static String stableEventId(TradeEvent event) {
         if (event == null) {
             throw new IllegalArgumentException("trade event is required");
         }
-        String exchange = safe(event.getSourceExchange());
+        String exchange = safe(event.getSourceExchange()).toLowerCase(Locale.ROOT);
         String originalSymbol = safe(event.getSourceSymbol());
         String identity;
         if (event.getTradeId() != null) {
@@ -204,7 +211,7 @@ public class TradeEvent implements Serializable {
                     "content-fallback",
                     exchange,
                     originalSymbol,
-                    safe(event.getSymbol()),
+                    safe(event.getSymbol()).toUpperCase(Locale.ROOT),
                     sourceTimestamp == null ? "" : sourceTimestamp.toString(),
                     canonicalDecimal(event.getPrice()),
                     canonicalDecimal(event.getQuantity()),
