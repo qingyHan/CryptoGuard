@@ -1,7 +1,9 @@
 package com.crypto.api.service;
 
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.common.market.QuoteAvailability;
 import com.crypto.api.entity.SymbolConfig;
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.SymbolConfigMapper;
 import com.crypto.api.service.impl.MarketDataServiceImpl;
@@ -10,6 +12,7 @@ import com.crypto.api.service.support.OkxApiFallbackService;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.common.entity.KlineData;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -40,6 +44,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -64,6 +69,8 @@ class MarketDataServiceImplTest {
     private KlineAggregationService klineAggregationService;
 
     private MarketDataServiceImpl marketDataService;
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    private java.util.function.LongSupplier testClock = System::currentTimeMillis;
 
     @BeforeEach
     void setUp() {
@@ -74,15 +81,165 @@ class MarketDataServiceImplTest {
                 stringRedisTemplate,
                 okxApiFallbackService,
                 klineAggregationService,
-                new ObjectMapper());
+                new ObjectMapper(), registry);
+        ReflectionTestUtils.setField(marketDataService, "clock", testClock);
+    }
+
+    @Test
+    void currentQuoteDoesNotDependOnAnAvailableHistoricalChangeReference() {
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(any(), anyInt()))
+                .thenThrow(new ClickHouseQueryException("canonical.kline.openBefore", new IllegalStateException()));
+        when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000)));
+
+        MarketDataDTO.PriceData current = marketDataService.getRealtimePrice("BTC-USDT");
+        assertEquals(QuoteAvailability.AVAILABLE, current.getAvailability());
+        assertEquals(0, new BigDecimal("63000").compareTo(current.getPrice()));
+        assertNull(current.getChangePercent());
+        Map<String, Object> fused = marketDataService.getFusedTicker("BTC-USDT");
+        assertEquals(QuoteAvailability.AVAILABLE, fused.get("availability"));
+        assertEquals(0, new BigDecimal("63000").compareTo((BigDecimal) fused.get("fusedPrice")));
+        assertNull(fused.get("changePercent"));
+        assertEquals(2, registry.get("market.quote.reference.errors").counter().count());
+    }
+
+    @Test
+    void tradingQuoteReadsOnlyTheQualifiedProjectionAndRejectsItsExpiredValue() {
+        long[] now = {Instant.parse("2026-11-13T08:00:00Z").toEpochMilli()};
+        testClock = () -> now[0];
+        ReflectionTestUtils.setField(marketDataService, "clock", testClock);
+        when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000, "validUntil", now[0] + 100)));
+
+        MarketDataDTO.PriceData quote = marketDataService.getCurrentQuote("BTC-USDT", "fused");
+        assertEquals(QuoteAvailability.AVAILABLE, quote.getAvailability());
+        assertNull(quote.getChangePercent());
+        now[0] += 100;
+        assertNull(marketDataService.getCurrentQuote("BTC-USDT", "fused"));
+        verifyNoInteractions(clickHouseRepository, okxApiFallbackService);
+        verify(stringValueOperations, never()).get(RedisKeys.buildPriceKey("BTC-USDT"));
+    }
+
+    @Test
+    void tradingQuoteRequiresCompleteVersionAndCoherentDeadlineForEveryOrigin() {
+        record QuoteCase(String name, Object generation, Long observedAt, Long deadline, boolean current) { }
+        atTime(Instant.ofEpochMilli(29));
+        List<QuoteCase> cases = List.of(
+                new QuoteCase("complete", 10L, 10L, 30L, true),
+                new QuoteCase("missing generation", null, 10L, 30L, false),
+                new QuoteCase("zero generation", 0L, 10L, 30L, false),
+                new QuoteCase("negative generation", -1L, 10L, 30L, false),
+                new QuoteCase("fractional generation", new BigDecimal("10.5"), 10L, 30L, false),
+                new QuoteCase("string generation", "10", 10L, 30L, false),
+                new QuoteCase("deadline equals observation", 10L, 30L, 30L, false),
+                new QuoteCase("deadline before observation", 10L, 31L, 30L, false),
+                new QuoteCase("deadline equals generation", 30L, 10L, 30L, false),
+                new QuoteCase("deadline before generation", 31L, 10L, 30L, false),
+                new QuoteCase("deadline reached", 10L, 10L, 29L, false),
+                new QuoteCase("forward event within deadline", 29L, 30L, 40L, true));
+        for (String source : List.of("fused", "okx")) {
+            boolean fused = "fused".equals(source);
+            String key = fused ? RedisKeys.buildMarketFusedStateKey("BTC-USDT")
+                    : RedisKeys.buildMarketSourceStateKey(source, "BTC-USDT");
+            for (QuoteCase candidate : cases) {
+                Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
+                snapshot.put(fused ? "fusedPrice" : "price", 63000);
+                snapshot.put(fused ? "timestamp" : "eventTime", candidate.observedAt());
+                snapshot.put("availability", QuoteAvailability.AVAILABLE);
+                snapshot.put("generatedAt", candidate.generation());
+                snapshot.put("validUntil", candidate.deadline());
+                when(stringValueOperations.get(key)).thenReturn(JsonUtil.toJson(snapshot));
+
+                assertEquals(candidate.current(), marketDataService.getCurrentQuote("BTC-USDT", source) != null,
+                        source + ": " + candidate.name());
+            }
+        }
+        verifyNoInteractions(clickHouseRepository, okxApiFallbackService);
+    }
+
+    @Test
+    void historicalMinuteChangeCannotStandInForTheFiveMinuteReference() {
+        when(stringValueOperations.get(anyString())).thenReturn(null);
+        when(stringValueOperations.get(RedisKeys.buildPriceKey("BTC-USDT")))
+                .thenReturn(JsonUtil.toJson(MarketDataDTO.PriceData.builder()
+                        .symbol("BTC-USDT").quoteOrigin(MarketDataDTO.QuoteOrigin.HISTORICAL_KLINE)
+                        .price(new BigDecimal("63000")).changePercent(new BigDecimal("10"))
+                        .updateTime(Instant.parse("2026-11-13T08:00:00Z")).build()));
+        when(clickHouseRepository.queryLatestCanonicalKline("ETH-USDT", "1m"))
+                .thenReturn(kline("ETH-USDT", "1m", "100", "110"));
+
+        MarketDataDTO.PriceData cached = marketDataService.getRealtimePrice("BTC-USDT");
+        MarketDataDTO.PriceData historical = marketDataService.getRealtimePrice("ETH-USDT");
+        assertEquals(0, new BigDecimal("63000").compareTo(cached.getPrice()));
+        assertNull(cached.getChangePercent());
+        assertEquals(0, new BigDecimal("110").compareTo(historical.getPrice()));
+        assertNull(historical.getChangePercent());
+    }
+
+    @Test
+    void quoteChangeInvalidatesTheCachedRealtimeValueBeforeItsNormalTtl() {
+        when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000)), JsonUtil.toJson(Map.of(
+                        "availability", "UNAVAILABLE", "generatedAt", System.currentTimeMillis())));
+        when(stringValueOperations.get(RedisKeys.buildPriceKey("BTC-USDT"))).thenReturn(null);
+        assertEquals(QuoteAvailability.AVAILABLE, marketDataService.getRealtimePrice("BTC-USDT").getAvailability());
+
+        marketDataService.onRealtimeQuoteChanged("BTC-USDT", QuoteAvailability.UNAVAILABLE);
+
+        assertNull(marketDataService.getRealtimePrice("BTC-USDT"));
+        verify(stringValueOperations, times(2)).get(RedisKeys.buildMarketFusedStateKey("BTC-USDT"));
+    }
+
+    @Test
+    void realtimeProcessCacheCannotExtendTheSnapshotDeadline() {
+        long[] now = {Instant.parse("2026-11-12T08:00:00Z").toEpochMilli()};
+        testClock = () -> now[0];
+        ReflectionTestUtils.setField(marketDataService, "clock", testClock);
+        when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000, "validUntil", now[0] + 100)));
+        when(stringValueOperations.get(RedisKeys.buildPriceKey("BTC-USDT"))).thenReturn(null);
+        when(clickHouseRepository.queryLatestCanonicalKline("BTC-USDT", "1m"))
+                .thenReturn(kline("BTC-USDT", "1m", "60000", "61000"));
+
+        MarketDataDTO.PriceData current = marketDataService.getRealtimePrice("BTC-USDT");
+        assertEquals(QuoteAvailability.AVAILABLE, current.getAvailability());
+        assertEquals(Instant.ofEpochMilli(now[0] + 100), current.getValidUntil());
+        now[0] += 100;
+        MarketDataDTO.PriceData fallback = marketDataService.getRealtimePrice("BTC-USDT");
+
+        assertEquals(MarketDataDTO.QuoteOrigin.HISTORICAL_KLINE, fallback.getQuoteOrigin());
+        assertEquals(QuoteAvailability.UNAVAILABLE, fallback.getAvailability());
+        assertEquals(0, new BigDecimal("61000").compareTo(fallback.getPrice()));
+        verify(stringValueOperations, times(2)).get(RedisKeys.buildMarketFusedStateKey("BTC-USDT"));
+    }
+
+    @Test
+    void withdrawnFusedStateCannotBeResurrectedByTheProcessPriceCache() {
+        long generation = System.currentTimeMillis();
+        when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000)), JsonUtil.toJson(Map.of(
+                        "availability", "UNAVAILABLE", "generatedAt", generation + 1,
+                        "timestamp", Instant.ofEpochMilli(generation + 1).toString())));
+        when(stringValueOperations.get(RedisKeys.buildPriceKey("BTC-USDT"))).thenReturn(null);
+        when(clickHouseRepository.queryLatestCanonicalKline("BTC-USDT", "1m"))
+                .thenReturn(kline("BTC-USDT", "1m", "60000", "61000"));
+        assertEquals(QuoteAvailability.AVAILABLE, marketDataService.getRealtimePrice("BTC-USDT").getAvailability());
+
+        Map<String, Object> fallback = marketDataService.getFusedTicker("BTC-USDT");
+
+        assertEquals(QuoteAvailability.UNAVAILABLE, fallback.get("availability"));
+        assertEquals(MarketDataDTO.QuoteOrigin.HISTORICAL_KLINE, fallback.get("quoteOrigin"));
+        assertEquals(generation + 1, fallback.get("generatedAt"));
+        assertEquals(0, new BigDecimal("61000").compareTo((BigDecimal) fallback.get("fusedPrice")));
     }
 
     @Test
     void cachedFusedQuoteKeepsItsOriginalTimestampAcrossReadPaths() {
         Instant observed = Instant.parse("2026-04-16T12:00:00Z");
+        atTime(observed.plusSeconds(1));
         Map<String, Object> rolling = Map.of("okx", Map.of("status", "STALE", "effectiveFactor", 1));
         when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", 63000, "timestamp", observed.toString(),
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000, "timestamp", observed.toString(),
                         "sourceEventTimes", Map.of("okx", observed.minusSeconds(60).toEpochMilli()),
                         "sourceRollingTrust", rolling, "sourceTrust", Map.of("okx", 1))));
         when(symbolConfigMapper.selectList(any())).thenReturn(List.of(symbol("BTC-USDT", "BTC", "USDT")));
@@ -101,19 +258,20 @@ class MarketDataServiceImplTest {
     }
 
     @Test
-    void missingSnapshotTimestampIsUnknownRatherThanReadTime() {
+    void missingSnapshotTimestampIsRejectedRatherThanInvented() {
         when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
                 .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", 63000)));
 
-        assertNull(marketDataService.getRealtimePrice("BTC-USDT").getUpdateTime());
+        assertNull(marketDataService.getRealtimePrice("BTC-USDT"));
         assertNull(marketDataService.getFusedTicker("BTC-USDT").get("timestamp"));
     }
 
     @Test
     void sourceQuoteUsesExchangeEventTime() {
         Instant observed = Instant.parse("2026-04-16T12:00:00Z");
+        atTime(observed.plusSeconds(1));
         when(stringValueOperations.get(RedisKeys.buildMarketSourceStateKey("okx", "BTC-USDT")))
-                .thenReturn(JsonUtil.toJson(Map.of("price", 63000, "eventTime", observed.toEpochMilli())));
+                .thenReturn(availableSnapshot(Map.of("price", 63000, "eventTime", observed.toEpochMilli())));
 
         assertEquals(observed, marketDataService.getRealtimePrice("BTC-USDT", "okx").getUpdateTime());
     }
@@ -121,8 +279,9 @@ class MarketDataServiceImplTest {
     @Test
     void fusedTickerPassesOnTheThresholdsTheFusionUsed() {
         // FR-25
+        atTime(Instant.parse("2026-04-16T12:00:01Z"));
         when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", 63000, "timestamp", "2026-04-16T12:00:00Z",
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000, "timestamp", "2026-04-16T12:00:00Z",
                         "thresholds", Map.of("exclusionTrust", 0.2, "deviationSigma", 3.0,
                                 "deviationPenaltyPerSigma", 0.25, "deviationMaxPenalty", 0.8))));
 
@@ -132,11 +291,12 @@ class MarketDataServiceImplTest {
     }
 
     @Test
-    void priceOnlyFallbackDoesNotInventATimestamp() {
+    void priceOnlyFallbackCannotEstablishAnAvailableQuote() {
         when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT"))).thenReturn(null);
-        when(stringValueOperations.get(RedisKeys.buildMarketFusedPriceKey("BTC-USDT"))).thenReturn("63000");
+        lenient().when(stringValueOperations.get(RedisKeys.buildMarketFusedPriceKey("BTC-USDT"))).thenReturn("63000");
+        when(stringValueOperations.get(RedisKeys.buildPriceKey("BTC-USDT"))).thenReturn(null);
 
-        assertNull(marketDataService.getRealtimePrice("BTC-USDT").getUpdateTime());
+        assertNull(marketDataService.getRealtimePrice("BTC-USDT"));
         assertNull(marketDataService.getFusedTicker("BTC-USDT").get("timestamp"));
     }
 
@@ -194,7 +354,6 @@ class MarketDataServiceImplTest {
     @Test
     void legacyRedisPriceDoesNotAcquireKnownOrigin() {
         when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT"))).thenReturn(null);
-        when(stringValueOperations.get(RedisKeys.buildMarketFusedPriceKey("BTC-USDT"))).thenReturn(null);
         when(stringValueOperations.get(RedisKeys.buildPriceKey("BTC-USDT")))
                 .thenReturn("{\"symbol\":\"BTC-USDT\",\"price\":100}");
         assertEquals(MarketDataDTO.QuoteOrigin.UNKNOWN, marketDataService.getRealtimePrice("BTC-USDT").getQuoteOrigin());
@@ -204,7 +363,6 @@ class MarketDataServiceImplTest {
     @Test
     void historicalOriginSurvivesRedisAndLocalCacheCopies() {
         when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT"))).thenReturn(null);
-        when(stringValueOperations.get(RedisKeys.buildMarketFusedPriceKey("BTC-USDT"))).thenReturn(null);
         when(stringValueOperations.get(RedisKeys.buildPriceKey("BTC-USDT")))
                 .thenReturn(JsonUtil.toJson(MarketDataDTO.PriceData.builder().symbol("BTC-USDT")
                         .price(BigDecimal.ONE).quoteOrigin(MarketDataDTO.QuoteOrigin.HISTORICAL_KLINE).build()));
@@ -220,9 +378,9 @@ class MarketDataServiceImplTest {
                 "BTC-USDT", stats("65000", "60000", "120", "7440000"),
                 "ETH-BTC", stats("0.04", "0.02", "2", "0.06")));
         when(stringValueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", 63000)));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000)));
         when(stringValueOperations.get("market:fused:ETH-BTC"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", "0.03")));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", "0.03")));
 
         MarketDataDTO.MarketStatistics statistics = marketDataService.getMarketStatistics();
         assertNull(statistics.getTotalVolume24h());
@@ -236,7 +394,7 @@ class MarketDataServiceImplTest {
         when(clickHouseRepository.queryCanonical24hStatisticsBatch(any())).thenReturn(Map.of(
                 "BTC-USDT", stats("65000", "60000", "120", "7440000")));
         when(stringValueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", 63000)));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000)));
 
         MarketDataDTO.MarketStatistics statistics = marketDataService.getMarketStatistics();
         assertEquals(0, new BigDecimal("5").compareTo(statistics.getAvgChangePercent()));
@@ -255,9 +413,9 @@ class MarketDataServiceImplTest {
                 "ETH-USDT", stats("3300", "3000", "400", "1240000")));
 
         when(stringValueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("62000.12"))));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", new BigDecimal("62000.12"))));
         when(stringValueOperations.get("market:fused:ETH-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("3100.45"))));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", new BigDecimal("3100.45"))));
 
         List<MarketDataDTO> first = marketDataService.getMarketDataList();
         List<MarketDataDTO> second = marketDataService.getMarketDataList();
@@ -267,6 +425,11 @@ class MarketDataServiceImplTest {
         assertNotSame(first, second);
         assertNotSame(first.get(0), second.get(0));
         assertEquals(first.get(0).getSymbol(), second.get(0).getSymbol());
+        assertEquals(QuoteAvailability.AVAILABLE, second.get(0).getAvailability());
+        assertEquals(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT, second.get(0).getQuoteOrigin());
+        assertNotNull(second.get(0).getValidUntil());
+        assertEquals(first.get(0).getValidUntil(), second.get(0).getValidUntil());
+        assertEquals(first.get(0).getGeneratedAt(), second.get(0).getGeneratedAt());
 
         verify(symbolConfigMapper, times(1)).selectList(any());
         verify(clickHouseRepository, times(1)).queryCanonical24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"));
@@ -274,6 +437,53 @@ class MarketDataServiceImplTest {
         verify(clickHouseRepository, never()).query24hStatistics(anyString());
         verify(clickHouseRepository, never()).queryKlineByTimeOffset(anyString(), anyString(), anyInt());
         verify(okxApiFallbackService, never()).fetchTicker(anyString());
+    }
+
+    @Test
+    void quoteUpdatesPreserveListBatchingButWithdrawalAndRecoveryInvalidateIt() {
+        when(symbolConfigMapper.selectList(any())).thenReturn(List.of(symbol("BTC-USDT", "BTC", "USDT")));
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT")))
+                .thenReturn(Map.of("BTC-USDT", stats("65000", "60000", "120", "7440000")));
+        String available = availableSnapshot(Map.of("fusedPrice", 63000));
+        when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
+                .thenReturn(available, JsonUtil.toJson(Map.of("availability", "UNAVAILABLE",
+                        "generatedAt", testClock.getAsLong())), available);
+
+        assertEquals(QuoteAvailability.AVAILABLE, marketDataService.getMarketDataList().get(0).getAvailability());
+        marketDataService.onRealtimeQuoteChanged("BTC-USDT", QuoteAvailability.AVAILABLE);
+        assertEquals(QuoteAvailability.AVAILABLE, marketDataService.getMarketDataList().get(0).getAvailability());
+        marketDataService.onRealtimeQuoteChanged("ETH-USDT", QuoteAvailability.UNAVAILABLE);
+        assertEquals(QuoteAvailability.AVAILABLE, marketDataService.getMarketDataList().get(0).getAvailability());
+        verify(clickHouseRepository, times(1)).queryCanonical24hStatisticsBatch(List.of("BTC-USDT"));
+
+        marketDataService.onRealtimeQuoteChanged("BTC-USDT", QuoteAvailability.UNAVAILABLE);
+        assertEquals(QuoteAvailability.UNAVAILABLE, marketDataService.getMarketDataList().get(0).getAvailability());
+        marketDataService.onRealtimeQuoteChanged("BTC-USDT", QuoteAvailability.AVAILABLE);
+        assertEquals(QuoteAvailability.AVAILABLE, marketDataService.getMarketDataList().get(0).getAvailability());
+        verify(clickHouseRepository, times(3)).queryCanonical24hStatisticsBatch(List.of("BTC-USDT"));
+    }
+
+    @Test
+    void marketListProcessCacheDoesNotExtendAQuotesDeadline() {
+        long[] now = {Instant.parse("2026-11-12T08:00:00Z").toEpochMilli()};
+        testClock = () -> now[0];
+        ReflectionTestUtils.setField(marketDataService, "clock", testClock);
+        when(symbolConfigMapper.selectList(any())).thenReturn(List.of(symbol("BTC-USDT", "BTC", "USDT")));
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT")))
+                .thenReturn(Map.of("BTC-USDT", stats("65000", "60000", "120", "7440000")));
+        when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000, "validUntil", now[0] + 100)));
+
+        assertEquals(QuoteAvailability.AVAILABLE, marketDataService.getMarketDataList().get(0).getAvailability());
+        now[0] += 100;
+        MarketDataDTO unavailable = marketDataService.getMarketDataList().get(0);
+        assertEquals("BTC-USDT", unavailable.getSymbol());
+        assertEquals(QuoteAvailability.UNAVAILABLE, unavailable.getAvailability());
+        assertNull(unavailable.getPrice());
+        assertNull(unavailable.getTimestamp());
+        assertNull(unavailable.getChange24h());
+        assertNull(unavailable.getVolume24h());
+        verify(clickHouseRepository, times(2)).queryCanonical24hStatisticsBatch(List.of("BTC-USDT"));
     }
 
     @Test
@@ -302,9 +512,9 @@ class MarketDataServiceImplTest {
                 "BTC-USDT", stats("65000", "60000", "120", "7440000"),
                 "ETH-USDT", stats("3200", "3100", "400", "1240000")));
         when(stringValueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("63000"))));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", new BigDecimal("63000"))));
         when(stringValueOperations.get("market:fused:ETH-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("3000"))));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", new BigDecimal("3000"))));
 
         MarketDataDTO.MarketStatistics statistics = marketDataService.getMarketStatistics();
 
@@ -329,9 +539,9 @@ class MarketDataServiceImplTest {
                 "BTC-USDT", stats("65000", "60000", "120", "7440000"),
                 "ETH-USDT", stats("3300", "3000", "400", "1240000")));
         when(stringValueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("62000"))));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", new BigDecimal("62000"))));
         when(stringValueOperations.get("market:fused:ETH-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("3100"))));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", new BigDecimal("3100"))));
 
         List<MarketDataDTO.SymbolInfo> symbols = marketDataService.getEnabledSymbols();
 
@@ -367,7 +577,7 @@ class MarketDataServiceImplTest {
         when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT"))).thenReturn(Map.of(
                 "BTC-USDT", stats("65000", "60000", "120", "7440000")));
         when(stringValueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("63000"))));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", new BigDecimal("63000"))));
 
         MarketDataDTO marketData = marketDataService.get24hMarketData("BTC-USDT");
 
@@ -394,11 +604,37 @@ class MarketDataServiceImplTest {
     }
 
     @Test
+    void currentQuoteRemainsAvailableWithoutHistoricalStatistics() {
+        when(symbolConfigMapper.selectList(any())).thenReturn(List.of(symbol("BTC-USDT", "BTC", "USDT")));
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT"))).thenReturn(Map.of());
+        when(stringValueOperations.get(RedisKeys.buildMarketFusedStateKey("BTC-USDT")))
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000)));
+
+        MarketDataDTO single = marketDataService.get24hMarketData("BTC-USDT");
+        assertNotNull(single);
+        List<MarketDataDTO> listed = marketDataService.getMarketDataList();
+        assertEquals(1, listed.size());
+        for (MarketDataDTO quote : List.of(single, listed.get(0))) {
+            assertEquals(0, new BigDecimal("63000").compareTo(quote.getPrice()));
+            assertEquals(QuoteAvailability.AVAILABLE, quote.getAvailability());
+            assertEquals(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT, quote.getQuoteOrigin());
+            assertNotNull(quote.getValidUntil());
+            assertNull(quote.getChange24h());
+            assertNull(quote.getHigh24h());
+            assertNull(quote.getLow24h());
+            assertNull(quote.getVolume24h());
+            assertNull(quote.getQuoteVolume24h());
+        }
+        verify(okxApiFallbackService, never()).fetchTicker(anyString());
+        verify(clickHouseRepository, never()).queryLatestCanonicalKline(anyString(), anyString());
+    }
+
+    @Test
     void getRealtimePriceShouldReuseShortLivedSnapshotCache() {
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
         when(stringValueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("63000"))));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", new BigDecimal("63000"))));
 
         MarketDataDTO.PriceData first = marketDataService.getRealtimePrice("BTC-USDT");
         MarketDataDTO.PriceData second = marketDataService.getRealtimePrice("BTC-USDT");
@@ -415,7 +651,6 @@ class MarketDataServiceImplTest {
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
         when(stringValueOperations.get("market:fused:BTC-USDT")).thenReturn(null);
-        when(stringValueOperations.get("market:price:fused:BTC-USDT")).thenReturn(null);
         when(stringValueOperations.get(RedisKeys.buildPriceKey("BTC-USDT"))).thenReturn(JsonUtil.toJson(
                 MarketDataDTO.PriceData.builder()
                 .symbol("BTC-USDT")
@@ -436,7 +671,7 @@ class MarketDataServiceImplTest {
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
         when(stringValueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("63000"))));
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", new BigDecimal("63000"))));
 
         MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice("btcusdt");
 
@@ -501,6 +736,21 @@ class MarketDataServiceImplTest {
                 anyString(),
                 eq(30L),
                 eq(TimeUnit.SECONDS));
+    }
+
+    private void atTime(Instant now) {
+        testClock = now::toEpochMilli;
+        ReflectionTestUtils.setField(marketDataService, "clock", testClock);
+    }
+
+    private String availableSnapshot(Map<String, Object> fields) {
+        long now = testClock.getAsLong();
+        Map<String, Object> snapshot = new java.util.LinkedHashMap<>(fields);
+        snapshot.putIfAbsent("timestamp", Instant.ofEpochMilli(now).toString());
+        snapshot.putIfAbsent("validUntil", now + 60_000);
+        snapshot.putIfAbsent("generatedAt", now);
+        snapshot.put("availability", QuoteAvailability.AVAILABLE);
+        return JsonUtil.toJson(snapshot);
     }
 
     private SymbolConfig symbol(String symbol, String baseAsset, String quoteAsset) {

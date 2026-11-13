@@ -176,9 +176,9 @@ public class PaperTradingRealtimeFeedSource {
 
     private PaperTradingBarRequest latestTickerBar(String symbol, String interval,
             PaperTradingRealtimeFeedRequest request, String strategyType) {
-        MarketDataDTO.PriceData priceData = marketDataQueryPort.getRealtimePrice(symbol, "fused");
+        MarketDataDTO.PriceData priceData = marketDataQueryPort.getCurrentQuote(symbol, "fused");
         // 模拟盘的融合 tick 兜底必须来自真实融合快照，不能升级历史价或补造事件时间。
-        if (priceData == null || priceData.getPrice() == null || priceData.getPrice().signum() <= 0
+        if (priceData == null || !priceData.isRealtimeAvailable(DateTimeUtil.nowUtcInstant())
                 || priceData.getQuoteOrigin() != MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT
                 || priceData.getUpdateTime() == null
                 || priceData.getUpdateTime().isAfter(DateTimeUtil.nowUtcInstant())) {

@@ -14,6 +14,22 @@ function client() {
 const signal = (): AbortSignal => new AbortController().signal
 
 describe('fused price through the response envelope', () => {
+  it('reads an explicit no-price withdrawal as a successful state response', async () => {
+    server.use(
+      http.get('/api/market/price', () =>
+        HttpResponse.json({
+          code: 200,
+          data: {
+            symbol: 'BTC-USDT',
+            availability: 'UNAVAILABLE',
+            generatedAt: 123,
+          },
+        }),
+      ),
+    )
+    const quote = await fetchFusedQuote(client(), 'BTC-USDT', signal())
+    expect(quote).toMatchObject({ availability: 'UNAVAILABLE', generatedAt: 123, price: undefined })
+  })
   it('unwraps the envelope and keeps when each source last observed its price [A-W7-20]', async () => {
     server.use(http.get('/api/market/price', () => respondWith('market/price.btc')))
 

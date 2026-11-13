@@ -2,6 +2,7 @@ package com.crypto.api.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.crypto.common.market.QuoteAvailability;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -38,6 +39,16 @@ public class MarketDataDTO implements Serializable {
      * 最新价格
      */
     private BigDecimal price;
+
+    private QuoteOrigin quoteOrigin;
+    private QuoteAvailability availability;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    private Instant validUntil;
+    private Long generatedAt;
+
+    public QuoteAvailability getAvailability() {
+        return availability == null ? QuoteAvailability.UNAVAILABLE : availability;
+    }
 
     /**
      * 24小时涨跌幅(百分比)
@@ -78,6 +89,27 @@ public class MarketDataDTO implements Serializable {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class PriceData implements Serializable {
+        private QuoteAvailability availability;
+        /** 由输入事件确定的报价有效期，不代表缓存续期时间。 */
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        private Instant validUntil;
+        /** 本次快照计算的开始时刻，Unix 毫秒。 */
+        private Long generatedAt;
+
+        public QuoteAvailability getAvailability() {
+            return availability == null ? QuoteAvailability.UNAVAILABLE : availability;
+        }
+
+        public boolean isRealtimeAvailable(Instant now) {
+            return (getQuoteOrigin() == QuoteOrigin.FUSED_SNAPSHOT || getQuoteOrigin() == QuoteOrigin.SOURCE_SNAPSHOT)
+                    && price != null && price.signum() > 0
+                    && updateTime != null && updateTime.isAfter(Instant.EPOCH)
+                    && generatedAt != null && generatedAt > 0
+                    && getAvailability().currentUntil(validUntil, now)
+                    && validUntil.isAfter(updateTime)
+                    && validUntil.isAfter(Instant.ofEpochMilli(generatedAt));
+        }
+
         /** 旧缓存缺失来源时保持未知，不能根据请求参数推断实际来源。 */
         private QuoteOrigin quoteOrigin;
 

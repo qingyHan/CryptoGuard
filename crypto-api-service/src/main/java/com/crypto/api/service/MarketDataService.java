@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.crypto.api.dto.MarketDataDTO;
 import com.crypto.api.port.outbound.MarketDataQueryPort;
+import com.crypto.common.market.QuoteAvailability;
 
 import java.util.List;
 import java.util.Map;
@@ -103,4 +104,7 @@ public interface MarketDataService extends MarketDataQueryPort {
      * @return 融合行情明细
      */
     Map<String, Object> getFusedTicker(String symbol);
+    /** 更新本进程价格快照；列表只在资格撤回或恢复时提前失效。 */
+    void onRealtimeQuoteChanged(String symbol, QuoteAvailability availability);
+
 }

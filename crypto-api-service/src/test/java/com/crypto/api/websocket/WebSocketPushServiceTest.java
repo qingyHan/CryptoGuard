@@ -5,7 +5,9 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.JsonUtil;
+import com.crypto.common.market.QuoteAvailability;
 import com.crypto.api.listener.RedisMessageListener;
+import com.crypto.api.service.MarketDataService;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
@@ -28,7 +30,8 @@ class WebSocketPushServiceTest {
         SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
         var service = new WebSocketPushService(messagingTemplate);
         var listener = new RedisMessageListener(
-                mock(org.springframework.data.redis.listener.RedisMessageListenerContainer.class), service);
+                mock(org.springframework.data.redis.listener.RedisMessageListenerContainer.class), service,
+                mock(MarketDataService.class));
         Map<String, Object> payload = Map.of("symbol", "BTC-USDT", "price", 100,
                 "sourceRollingTrust", Map.of("okx", Map.of("status", "STALE", "effectiveFactor", 1)));
         var message = mock(org.springframework.data.redis.connection.Message.class);
@@ -36,6 +39,33 @@ class WebSocketPushServiceTest {
         when(message.getBody()).thenReturn(JsonUtil.toJson(payload).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         listener.onMessage(message, null);
         verify(messagingTemplate).convertAndSend("/topic/price/BTC-USDT", payload);
+    }
+
+    @Test
+    void snapshotWithdrawalAndRecoveryAreAllForwardedAndInvalidateReadCaches() {
+        var messaging = mock(SimpMessagingTemplate.class);
+        var market = mock(MarketDataService.class);
+        var listener = new RedisMessageListener(
+                mock(org.springframework.data.redis.listener.RedisMessageListenerContainer.class),
+                new WebSocketPushService(messaging), market);
+        long generation = System.currentTimeMillis();
+        var available = Map.<String, Object>of("symbol", "BTC-USDT", "price", 100,
+                "availability", "AVAILABLE", "generatedAt", generation, "validUntil", generation + 60_000);
+        var withdrawn = Map.<String, Object>of("symbol", "BTC-USDT",
+                "availability", "UNAVAILABLE", "generatedAt", generation + 1);
+        var recovered = Map.<String, Object>of("symbol", "BTC-USDT", "price", 101,
+                "availability", "AVAILABLE", "generatedAt", generation + 2, "validUntil", generation + 60_000);
+        for (var payload : java.util.List.of(available, withdrawn, recovered)) {
+            var message = mock(org.springframework.data.redis.connection.Message.class);
+            when(message.getChannel()).thenReturn("crypto:price".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            when(message.getBody()).thenReturn(JsonUtil.toJson(payload).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            listener.onMessage(message, null);
+        }
+        verify(messaging).convertAndSend("/topic/price/BTC-USDT", available);
+        verify(messaging).convertAndSend("/topic/price/BTC-USDT", withdrawn);
+        verify(messaging).convertAndSend("/topic/price/BTC-USDT", recovered);
+        verify(market, org.mockito.Mockito.times(2)).onRealtimeQuoteChanged("BTC-USDT", QuoteAvailability.AVAILABLE);
+        verify(market).onRealtimeQuoteChanged("BTC-USDT", QuoteAvailability.UNAVAILABLE);
     }
 
     @Test

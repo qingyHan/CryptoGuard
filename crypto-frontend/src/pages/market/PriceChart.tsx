@@ -43,7 +43,7 @@ const MOMENT = new Intl.DateTimeFormat('zh-CN', {
  */
 function withLatestQuote(candles: readonly Candle[], quote: FusedQuote | undefined, intervalMs: number): Candle[] {
   const last = candles.at(-1)
-  if (last === undefined || quote?.at === undefined) return [...candles]
+  if (last === undefined || quote?.at === undefined || quote.availability !== 'AVAILABLE') return [...candles]
   if (quote.at < last.openTime || quote.at >= last.openTime + intervalMs) return [...candles]
   const forming: Candle = {
     ...last,

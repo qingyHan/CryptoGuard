@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.api.port.outbound.MarketDataQueryPort;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
@@ -23,51 +24,9 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
- * 策略监控服务 - 用户自定义策略的实时监控引擎
- * 
- * 本服务是系统的重要组件，实现了用户在前端配置的预警策略的实时监控。
- * 与Flink的预警引擎不同，本服务从本地融合行情缓存/ClickHouse 快照读取价格，
- * 根据用户自定义的阈值和时间窗口进行检测，确保用户配置的策略能够被准确执行。
- * 
- * 核心功能：
- * 1. 策略读取：每10秒从MySQL数据库读取所有启用的策略配置
- * 2. 价格获取：从本地融合行情缓存获取实时市场价格，缺失时读取 ClickHouse 最新K线
- * 3. 历史缓存：维护价格历史缓存（保留2小时数据），用于计算涨跌幅
- * 4. 策略检测：根据用户配置的阈值和时间窗口检测价格异常
- * 5. 预警生成：满足条件时生成预警记录并保存到数据库
- * 6. 冷却机制：同一策略对同一币种，5分钟内只触发一次，避免重复预警
- * 
- * 支持的策略类型：
- * - PRICE_SPIKE（价格暴涨）：检测指定时间窗口内价格上涨超过阈值
- * - PRICE_DROP（价格暴跌）：检测指定时间窗口内价格下跌超过阈值
- * - VOLUME_ANOMALY（交易量异常）：基于最近1分钟成交量相对基准均值的倍数检测
- * - WHALE_TRADE（巨鲸交易）：基于最近1分钟成交额阈值检测大额成交代理信号
- * 
- * 工作流程：
- * 定时任务（@Scheduled，每10秒） → 读取启用的策略列表（从MySQL） → 
- * 获取当前市场价格（从本地行情链路） → 更新价格历史缓存 → 遍历每个策略：
- * 获取策略适用的币种列表 → 对每个币种：获取历史价格（根据策略的timeWindow参数） → 
- * 计算涨跌幅 = (当前价格 - 历史价格) / 历史价格 * 100 → 判断是否超过阈值 → 
- * 检查冷却期（避免重复预警） → 生成预警记录 → 保存预警到MySQL → 
- * 更新策略的触发次数和最后触发时间
- * 
- * 配置参数说明：
- * - threshold（阈值）：价格变化百分比，例如0.1表示0.1%，5表示5%
- * - timeWindow（时间窗口）：检测的时间范围（单位：分钟），例如1表示1分钟，60表示1小时
- * - symbols（交易对）：策略适用的币种，"*"表示所有支持的币种
- * 
- * 价格历史缓存机制：
- * - 使用ConcurrentHashMap存储每个币种的价格历史（线程安全）
- * - 每个价格点包含：时间戳（毫秒）、价格（BigDecimal）
- * - 自动清理超过2小时的历史数据，节省内存
- * - 支持根据时间窗口查找历史价格（用于计算涨跌幅）
- * 
- * 与Flink预警引擎的区别：
- * 特性对比：
- * - 数据源：Flink预警引擎使用Kafka交易流，策略监控服务使用融合行情/ClickHouse快照
- * - 配置来源：Flink预警引擎使用硬编码阈值，策略监控服务使用用户自定义配置
- * - 检测频率：Flink预警引擎是实时（毫秒级），策略监控服务是定时（10秒）
- * - 适用场景：Flink预警引擎适用于系统级预警（3%等固定规则），策略监控服务适用于用户个性化预警（0.1%等自定义规则）
+ * 按启用的用户策略检查行情并生成告警。
+ * 当前价格只使用具有有效资格的融合报价，不以历史参考触发实时策略；
+ * 规范 K 线另用于成交量及成交额检测。价格窗口保存在实例内，冷却期保存在 Redis。
  */
 @Slf4j
 @Service
@@ -78,7 +37,7 @@ public class StrategyMonitorService {
     private final AlertService alertService;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
     private final StringRedisTemplate stringRedisTemplate;
-    private final MarketDataService marketDataService;
+    private final MarketDataQueryPort marketDataQueryPort;
     private final SymbolConfigService symbolConfigService;
     
     // 价格历史缓存（用于计算涨跌幅）—— 使用 ConcurrentLinkedDeque 保证线程安全
@@ -100,13 +59,13 @@ public class StrategyMonitorService {
             AlertService alertService,
             ScheduledJobCoordinator scheduledJobCoordinator,
             StringRedisTemplate stringRedisTemplate,
-            MarketDataService marketDataService,
+            MarketDataQueryPort marketDataQueryPort,
             SymbolConfigService symbolConfigService) {
         this.strategyService = strategyService;
         this.alertService = alertService;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.stringRedisTemplate = stringRedisTemplate;
-        this.marketDataService = marketDataService;
+        this.marketDataQueryPort = marketDataQueryPort;
         this.symbolConfigService = symbolConfigService;
         
         log.info("StrategyMonitorService initialized - will check strategies every 10 seconds");
@@ -470,49 +429,21 @@ public class StrategyMonitorService {
     Map<String, BigDecimal> fetchCurrentPrices() {
         Map<String, BigDecimal> prices = new HashMap<>();
         List<String> missingSymbols = new ArrayList<>();
-        List<String> supportedSymbols = getSupportedSymbolsForMonitoring();
-        
-        // 优先从 Redis 读取 Collector 写入的融合价格
-        for (String symbol : supportedSymbols) {
-            BigDecimal cachedPrice = readFusedPriceFromRedis(symbol);
-            if (cachedPrice != null) {
-                prices.put(symbol, cachedPrice);
-            }
-        }
-        
-        // Redis 缺失时只使用本地行情服务，它内部会走 Redis 实时缓存和 ClickHouse 最新K线。
-        for (String symbol : supportedSymbols) {
-            if (!prices.containsKey(symbol)) {
-                try {
-                    MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol);
-                    BigDecimal price = priceData == null ? null : priceData.getPrice();
-                    if (price != null && price.compareTo(BigDecimal.ZERO) > 0) {
-                        prices.put(symbol, price);
-                    } else {
-                        missingSymbols.add(symbol);
-                    }
-                } catch (Exception e) {
+        for (String symbol : getSupportedSymbolsForMonitoring()) {
+            try {
+                MarketDataDTO.PriceData quote = marketDataQueryPort.getCurrentQuote(symbol, "fused");
+                if (quote != null && quote.isRealtimeAvailable(java.time.Instant.now())) {
+                    prices.put(symbol, quote.getPrice());
+                } else {
                     missingSymbols.add(symbol);
-                    log.debug("Local market price lookup failed for {}: {}", symbol, e.getMessage());
                 }
+            } catch (Exception failure) {
+                missingSymbols.add(symbol);
+                log.debug("Strategy quote lookup failed: symbol={}, type={}", symbol, failure.getClass().getSimpleName());
             }
         }
-
         warnMissingPricesIfNeeded(missingSymbols);
-        
         return prices;
-    }
-
-    private BigDecimal readFusedPriceFromRedis(String symbol) {
-        try {
-            String cachedPrice = stringRedisTemplate.opsForValue().get(
-                    RedisKeys.buildMarketFusedPriceKey(symbol));
-            BigDecimal price = toBigDecimal(cachedPrice);
-            return price != null && price.compareTo(BigDecimal.ZERO) > 0 ? price : null;
-        } catch (Exception e) {
-            log.debug("Redis fused price read failed for {}: {}", symbol, e.getMessage());
-            return null;
-        }
     }
 
     private void warnMissingPricesIfNeeded(List<String> missingSymbols) {
@@ -525,33 +456,6 @@ public class StrategyMonitorService {
         }
         lastMissingPriceWarnAtMs = now;
         log.warn("Strategy monitor skipped symbols without local market price: {}", missingSymbols);
-    }
-
-    private BigDecimal toBigDecimal(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof BigDecimal decimal) {
-            return decimal;
-        }
-        if (value instanceof Number number) {
-            return BigDecimal.valueOf(number.doubleValue());
-        }
-        if (value instanceof Map<?, ?> map) {
-            Object nestedValue = map.get("value");
-            if (nestedValue != null) {
-                return toBigDecimal(nestedValue);
-            }
-        }
-        String text = value.toString();
-        if (text == null || text.isBlank()) {
-            return null;
-        }
-        try {
-            return new BigDecimal(text.trim());
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     /**
@@ -609,7 +513,7 @@ public class StrategyMonitorService {
 
     private List<MarketDataDTO.KlineData> fetchRecentMinuteKlines(String symbol, int limit) {
         try {
-            MarketDataDTO.KlineResponse response = marketDataService.getKlineData(
+            MarketDataDTO.KlineResponse response = marketDataQueryPort.getKlineData(
                     MarketDataDTO.KlineQueryRequest.builder()
                             .symbol(symbol)
                             .interval("1m")

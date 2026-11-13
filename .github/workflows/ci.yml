@@ -29,6 +29,9 @@ jobs:
       - name: Java reactor tests, packages, coverage reports and ratcheted coverage floors
         run: mvn clean install
 
+      - name: Redis 7 quote projection integration gate
+        run: python3 tools/quality/verify_market_quote_redis.py
+
       - name: MySQL versioned migration integration gate
         run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=MysqlMigrationIntegrationTest test
 

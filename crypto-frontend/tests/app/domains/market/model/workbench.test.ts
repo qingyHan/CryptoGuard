@@ -81,6 +81,9 @@ describe('the market list [B-M7-14→M43]', () => {
       volume24h: 5036.718,
       quoteVolume24h: 410676441.69,
       at: Date.parse('2026-10-18T02:05:00Z'),
+      availability: 'UNKNOWN',
+      generatedAt: undefined,
+      validUntil: undefined,
     })
     expect(tickers[3]).toMatchObject({ change24h: undefined, high24h: undefined, volume24h: undefined })
   })

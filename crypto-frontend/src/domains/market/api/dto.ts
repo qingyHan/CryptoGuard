@@ -33,6 +33,9 @@ export function fusedSnapshotOf(data: unknown): FusedSnapshot {
     selectedSourceCount: field('selectedSourceCount'),
     sourceWeights: field('sourceWeights'),
     thresholds: field('thresholds'),
+    availability: field('availability'),
+    validUntil: field('validUntil'),
+    generatedAt: field('generatedAt'),
   }
 }
 

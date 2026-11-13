@@ -1,6 +1,8 @@
 package com.crypto.api.service;
 
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.common.market.QuoteAvailability;
+import java.time.Instant;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
@@ -71,22 +73,56 @@ class StrategyMonitorServiceTest {
     }
 
     @Test
-    void fetchCurrentPricesShouldPreferRedisFusedPrice() {
+    void fetchCurrentPricesRequiresQualifiedMarketSnapshotRatherThanBareRedisPrice() {
         StringRedisTemplate redisTemplate = mockRedisTemplateWithValueOps();
         when(redisTemplate.opsForValue().get("market:price:fused:BTC-USDT")).thenReturn("63000.50");
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).availability(QuoteAvailability.AVAILABLE)
+                .generatedAt(System.currentTimeMillis())
+                .updateTime(Instant.now()).validUntil(Instant.now().plusSeconds(60))
+                .symbol("BTC-USDT").price(new BigDecimal("63200"))
+                .build());
         StrategyMonitorService service = newService(
                 redisTemplate, mock(StrategyService.class), mock(AlertService.class));
 
         Map<String, BigDecimal> prices = service.fetchCurrentPrices();
 
-        Assertions.assertEquals(0, new BigDecimal("63000.50").compareTo(prices.get("BTC-USDT")));
-        verify(marketDataService, never()).getRealtimePrice("BTC-USDT");
+        Assertions.assertEquals(0, new BigDecimal("63200").compareTo(prices.get("BTC-USDT")));
+        verify(marketDataService).getCurrentQuote("BTC-USDT", "fused");
+        verify(redisTemplate.opsForValue(), never()).get("market:price:fused:BTC-USDT");
+    }
+
+    @Test
+    void strategyMonitoringRejectsHistoricalExpiredAndUnversionedSnapshots() {
+        Instant observed = Instant.now().minusSeconds(1);
+        StrategyMonitorService service = newService(mockRedisTemplateWithValueOps());
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused")).thenReturn(
+                MarketDataDTO.PriceData.builder().symbol("BTC-USDT").price(new BigDecimal("63000"))
+                        .quoteOrigin(MarketDataDTO.QuoteOrigin.HISTORICAL_KLINE)
+                        .generatedAt(System.currentTimeMillis())
+                        .availability(QuoteAvailability.AVAILABLE).validUntil(Instant.now().plusSeconds(60))
+                        .updateTime(Instant.now()).build(),
+                MarketDataDTO.PriceData.builder().symbol("BTC-USDT").price(new BigDecimal("63000"))
+                        .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT)
+                        .generatedAt(observed.toEpochMilli())
+                        .availability(QuoteAvailability.AVAILABLE).validUntil(Instant.now().minusMillis(1))
+                        .updateTime(observed).build(),
+                MarketDataDTO.PriceData.builder().symbol("BTC-USDT").price(new BigDecimal("63000"))
+                        .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT)
+                        .availability(QuoteAvailability.AVAILABLE).validUntil(Instant.now().plusSeconds(60))
+                        .updateTime(observed).build());
+        Assertions.assertTrue(service.fetchCurrentPrices().isEmpty());
+        Assertions.assertTrue(service.fetchCurrentPrices().isEmpty());
+        Assertions.assertTrue(service.fetchCurrentPrices().isEmpty());
     }
 
     @Test
     void fetchCurrentPricesShouldUseLocalMarketServiceWhenRedisPriceMissing() {
         StringRedisTemplate redisTemplate = mockRedisTemplateWithValueOps();
-        when(marketDataService.getRealtimePrice("ETH-USDT")).thenReturn(MarketDataDTO.PriceData.builder()
+        when(marketDataService.getCurrentQuote("ETH-USDT", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).availability(QuoteAvailability.AVAILABLE)
+                .generatedAt(System.currentTimeMillis())
+                .updateTime(Instant.now()).validUntil(Instant.now().plusSeconds(60))
                 .symbol("ETH-USDT")
                 .price(new BigDecimal("3200.25"))
                 .build());
@@ -95,7 +131,7 @@ class StrategyMonitorServiceTest {
         Map<String, BigDecimal> prices = service.fetchCurrentPrices();
 
         Assertions.assertEquals(0, new BigDecimal("3200.25").compareTo(prices.get("ETH-USDT")));
-        verify(marketDataService).getRealtimePrice("ETH-USDT");
+        verify(marketDataService).getCurrentQuote("ETH-USDT", "fused");
     }
 
     @Test
@@ -123,7 +159,10 @@ class StrategyMonitorServiceTest {
                 .userId(7L)
                 .build();
         when(strategyService.listEnabledStrategiesForMonitoring()).thenReturn(List.of(strategy));
-        when(marketDataService.getRealtimePrice("BTC-USDT")).thenReturn(MarketDataDTO.PriceData.builder()
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).availability(QuoteAvailability.AVAILABLE)
+                .generatedAt(System.currentTimeMillis())
+                .updateTime(Instant.now()).validUntil(Instant.now().plusSeconds(60))
                 .symbol("BTC-USDT")
                 .price(new BigDecimal("65000"))
                 .build());
@@ -165,7 +204,10 @@ class StrategyMonitorServiceTest {
                 .userId(8L)
                 .build();
         when(strategyService.listEnabledStrategiesForMonitoring()).thenReturn(List.of(strategy));
-        when(marketDataService.getRealtimePrice("ETH-USDT")).thenReturn(MarketDataDTO.PriceData.builder()
+        when(marketDataService.getCurrentQuote("ETH-USDT", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).availability(QuoteAvailability.AVAILABLE)
+                .generatedAt(System.currentTimeMillis())
+                .updateTime(Instant.now()).validUntil(Instant.now().plusSeconds(60))
                 .symbol("ETH-USDT")
                 .price(new BigDecimal("3200"))
                 .build());
@@ -201,7 +243,10 @@ class StrategyMonitorServiceTest {
                 .id(14L).strategyName("legacy no params").strategyType("WHALE_ALERT").symbols("ETH-USDT")
                 .parameters(Map.of("threshold", 5)).tenantId(1L).build();
         when(strategyService.listEnabledStrategiesForMonitoring()).thenReturn(List.of(belowRange, missing));
-        when(marketDataService.getRealtimePrice("ETH-USDT")).thenReturn(MarketDataDTO.PriceData.builder()
+        when(marketDataService.getCurrentQuote("ETH-USDT", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).availability(QuoteAvailability.AVAILABLE)
+                .generatedAt(System.currentTimeMillis())
+                .updateTime(Instant.now()).validUntil(Instant.now().plusSeconds(60))
                 .symbol("ETH-USDT")
                 .price(new BigDecimal("3200"))
                 .build());
@@ -231,7 +276,10 @@ class StrategyMonitorServiceTest {
                 .parameters(Map.of("threshold", 5))
                 .build();
         when(strategyService.listEnabledStrategiesForMonitoring()).thenReturn(List.of(strategy));
-        when(marketDataService.getRealtimePrice("BTC-USDT")).thenReturn(MarketDataDTO.PriceData.builder()
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).availability(QuoteAvailability.AVAILABLE)
+                .generatedAt(System.currentTimeMillis())
+                .updateTime(Instant.now()).validUntil(Instant.now().plusSeconds(60))
                 .symbol("BTC-USDT")
                 .price(new BigDecimal("65000"))
                 .build());

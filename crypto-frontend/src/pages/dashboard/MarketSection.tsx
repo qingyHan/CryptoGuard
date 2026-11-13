@@ -1,4 +1,12 @@
-import { COINS, exchangeOf, type Candle, type CandleInterval, type FusedQuote, type Ticker } from '@/domains/market'
+import {
+  COINS,
+  exchangeOf,
+  quoteReferenceLabel,
+  type Candle,
+  type CandleInterval,
+  type FusedQuote,
+  type Ticker,
+} from '@/domains/market'
 import { READABLE_CANDLES, TimeSeriesChart, type ChartSeries } from '@/shared/charts'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import { SegmentedControl, ToleranceBand, type BandReading } from '@/shared/ui'
@@ -24,11 +32,13 @@ function CoinReading({
   coin,
   quote,
   failed,
+  unavailable,
   change24h,
 }: {
   coin: Coin
   quote: FusedQuote | undefined
   failed: boolean
+  unavailable: boolean
   /** From the market list; pushes and the fused snapshot carry no 24-hour change. */
   change24h: number | undefined
 }): React.JSX.Element {
@@ -42,9 +52,14 @@ function CoinReading({
         </p>
       </header>
       {quote === undefined ? (
-        <p className="text-lg font-semibold text-text-3">{failed ? '报价暂不可用' : '读取中…'}</p>
+        <p className="text-lg font-semibold text-text-3">
+          {failed ? '报价暂不可用' : unavailable ? '暂无合格报价' : '读取中…'}
+        </p>
       ) : (
         <>
+          {quoteReferenceLabel(quote) !== undefined && (
+            <p className="text-xs text-warning-fg">{quoteReferenceLabel(quote)}</p>
+          )}
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <p className="text-readout leading-none font-normal tracking-tight text-text-1 tabular">
               {formatNumber(quote.price, digitsFor(quote.price))}
@@ -86,8 +101,8 @@ const INTERVALS: readonly { value: CandleInterval; label: string }[] = [
 
 export interface MarketSectionProps {
   tickers: readonly Ticker[] | undefined
-  btc: { quote: FusedQuote | undefined; failed: boolean }
-  eth: { quote: FusedQuote | undefined; failed: boolean }
+  btc: { quote: FusedQuote | undefined; failed: boolean; unavailable: boolean }
+  eth: { quote: FusedQuote | undefined; failed: boolean; unavailable: boolean }
   symbol: string
   onSymbol: (symbol: string) => void
   interval: CandleInterval
@@ -137,12 +152,14 @@ export function MarketSection({
           coin={bitcoin}
           quote={btc.quote}
           failed={btc.failed}
+          unavailable={btc.unavailable}
           change24h={tickers?.find((each) => each.symbol === bitcoin.symbol)?.change24h}
         />
         <CoinReading
           coin={ether}
           quote={eth.quote}
           failed={eth.failed}
+          unavailable={eth.unavailable}
           change24h={tickers?.find((each) => each.symbol === ether.symbol)?.change24h}
         />
       </div>

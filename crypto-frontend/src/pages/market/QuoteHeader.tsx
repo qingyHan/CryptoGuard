@@ -1,5 +1,6 @@
 import {
   partsOf,
+  quoteReferenceLabel,
   withPush,
   type FusedQuote,
   type QuoteOrigin,
@@ -36,6 +37,7 @@ export interface QuoteHeaderProps {
   quote: FusedQuote | undefined
   /** No quote could be read at all. */
   quoteFailed: boolean
+  quoteUnavailable: boolean
   ticker: Ticker | undefined
   comparison: SourceComparison | undefined
 }
@@ -44,7 +46,14 @@ export interface QuoteHeaderProps {
  * The current pair at a glance: its headline price and what it is, the day's change and range, how far
  * apart the sources are, and how much the fusion trusts itself. Anything unknown reads as a dash, never 0.
  */
-export function QuoteHeader({ symbol, quote, quoteFailed, ticker, comparison }: QuoteHeaderProps): React.JSX.Element {
+export function QuoteHeader({
+  symbol,
+  quote,
+  quoteFailed,
+  quoteUnavailable,
+  ticker,
+  comparison,
+}: QuoteHeaderProps): React.JSX.Element {
   const now = useNow()
   const { base, quote: currency } = partsOf(symbol)
   const day = ticker === undefined ? undefined : withPush(ticker, quote)
@@ -65,11 +74,16 @@ export function QuoteHeader({ symbol, quote, quoteFailed, ticker, comparison }: 
         </h2>
       </div>
       {quote === undefined ? (
-        <p className="text-lg font-semibold text-text-3">{quoteFailed ? '报价暂不可用，稍后会自动重试' : '读取中…'}</p>
+        <p className="text-lg font-semibold text-text-3">
+          {quoteFailed ? '报价暂不可用，稍后会自动重试' : quoteUnavailable ? '当前暂无合格报价' : '读取中…'}
+        </p>
       ) : (
         <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
           <div className="flex flex-col gap-1">
             <p className="text-xs text-text-3">{ORIGIN_TEXT[detail?.origin ?? 'unknown']}</p>
+            {quoteReferenceLabel(quote) !== undefined && (
+              <p className="text-xs text-warning-fg">{quoteReferenceLabel(quote)}</p>
+            )}
             <p className="text-readout leading-none font-normal tracking-tight text-text-1 tabular">
               {formatNumber(quote.price, digitsFor(quote.price))}
             </p>

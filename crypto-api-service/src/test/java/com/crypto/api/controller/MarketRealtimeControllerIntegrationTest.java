@@ -65,6 +65,83 @@ class MarketRealtimeControllerIntegrationTest {
     }
 
     @Test
+    void qualifiedPricePreservesDeadlineAndGenerationInTheHttpContract() throws Exception {
+        Instant deadline = Instant.ofEpochMilli(System.currentTimeMillis() + 60_000);
+        long generation = deadline.toEpochMilli() - 60_000;
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "fusedPrice", new BigDecimal("63000"),
+                "availability", "AVAILABLE", "validUntil", deadline, "generatedAt", generation,
+                "timestamp", Instant.ofEpochMilli(generation)));
+
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.price").value(63000))
+                .andExpect(jsonPath("$.data.availability").value("AVAILABLE"))
+                .andExpect(jsonPath("$.data.validUntil").value(deadline.toString()))
+                .andExpect(jsonPath("$.data.generatedAt").value(generation));
+    }
+
+    @Test
+    void getPriceReturnsAnExplicitWithdrawalRatherThanAZeroPriceOrMissingSymbol() throws Exception {
+        long generation = Instant.parse("2026-11-12T08:00:00Z").toEpochMilli();
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "availability", "UNAVAILABLE", "generatedAt", generation,
+                "timestamp", Instant.ofEpochMilli(generation)));
+
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.availability").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.generatedAt").value(generation))
+                .andExpect(jsonPath("$.data.price").doesNotExist());
+    }
+
+    @Test
+    void withdrawnSpreadHasNoInventedZeroMeasurements() throws Exception {
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "availability", "UNAVAILABLE", "generatedAt", 100L));
+        mockMvc.perform(get("/api/market/spread").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.availability").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.generatedAt").value(100))
+                .andExpect(jsonPath("$.data.highSourcePrice").doesNotExist())
+                .andExpect(jsonPath("$.data.lowSourcePrice").doesNotExist())
+                .andExpect(jsonPath("$.data.spread").doesNotExist())
+                .andExpect(jsonPath("$.data.spreadPercent").doesNotExist());
+    }
+
+    @Test
+    void spreadNeedsTwoPricesButKeepsTheMeasuredZeroOfTwoEqualPrices() throws Exception {
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(
+                Map.of("stdSymbol", "BTC-USDT", "sourcePrices", Map.of("okx", 100)),
+                Map.of("stdSymbol", "BTC-USDT", "sourcePrices", Map.of("okx", 100, "binance", 100)));
+        mockMvc.perform(get("/api/market/spread").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.highSourcePrice").value(100))
+                .andExpect(jsonPath("$.data.spread").doesNotExist())
+                .andExpect(jsonPath("$.data.spreadPercent").doesNotExist());
+        mockMvc.perform(get("/api/market/spread").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.spread").value(0))
+                .andExpect(jsonPath("$.data.spreadPercent").value(0));
+    }
+
+    @Test
+    void selectedSourcesDoNotInventQualityAndDoNotCountInvalidPricesAsQuotedSources() throws Exception {
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "fusedPrice", 100,
+                "sourcePrices", Map.of("okx", 100, "binance", 0, "bybit", "invalid"),
+                "confidence", 0.9));
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT").param("sources", "okx,binance,bybit"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.confidence").doesNotExist())
+                .andExpect(jsonPath("$.data.connectedSourceCount").value(1))
+                .andExpect(jsonPath("$.data.sourcePrices.okx").value(100))
+                .andExpect(jsonPath("$.data.sourcePrices.binance").doesNotExist())
+                .andExpect(jsonPath("$.data.sourcePrices.bybit").doesNotExist());
+    }
+
+    @Test
     void getPriceShouldReturnCanonicalSymbolAndNormalizedSource() throws Exception {
         when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
                 "stdSymbol", "BTC-USDT",

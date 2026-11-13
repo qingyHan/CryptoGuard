@@ -1,6 +1,5 @@
 package com.crypto.collector.service;
 
-import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.entity.TradeDlqEnvelope;
 import com.crypto.common.utils.JsonUtil;
@@ -8,7 +7,6 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import com.crypto.common.constants.KafkaTopics;
@@ -48,7 +46,7 @@ public class TradeEventProcessor {
     private static final int DEFAULT_HOT_KEY_SNAPSHOT_LIMIT = 5;
 
     private final KafkaTemplate<String, String>     kafkaTemplate;
-    private final StringRedisTemplate               redisTemplate;
+    private final SourceMarketStateWriter          sourceMarketStateWriter;
     private final LakehouseArchiveService           lakehouseArchiveService;
     private final LakehouseParquetArchiveService    lakehouseParquetArchiveService;
     /** DQ score / source 归一化的 SSOT；本类不再维护私有实现。 */
@@ -177,12 +175,12 @@ public class TradeEventProcessor {
 
     public TradeEventProcessor(
             KafkaTemplate<String, String> kafkaTemplate,
-            StringRedisTemplate redisTemplate,
+            SourceMarketStateWriter sourceMarketStateWriter,
             LakehouseArchiveService lakehouseArchiveService,
             LakehouseParquetArchiveService lakehouseParquetArchiveService,
             TradeEventEnricher tradeEventEnricher) {
         this.kafkaTemplate               = kafkaTemplate;
-        this.redisTemplate               = redisTemplate;
+        this.sourceMarketStateWriter     = sourceMarketStateWriter;
         this.lakehouseArchiveService     = lakehouseArchiveService;
         this.lakehouseParquetArchiveService = lakehouseParquetArchiveService;
         this.tradeEventEnricher          = tradeEventEnricher;
@@ -431,7 +429,7 @@ public class TradeEventProcessor {
             if ("binance".equals(source)) onBinanceFresh.accept(sourceSymbol, symbol);
 
             try {
-                updateSourceMarketState(symbol, source, tradeEvent);
+                sourceMarketStateWriter.write(tradeEvent);
                 DqMetricsService metrics = dqMetricsService;
                 if (metrics != null) {
                     metrics.updateDqMetrics(symbol, tradeEvent, 1);
@@ -635,44 +633,6 @@ public class TradeEventProcessor {
 
     // normalizeSource / computeDqScore 已迁移到 TradeEventEnricher（SSOT）。
 
-    /**
-     * 将实时价格、DQ 分数及来源心跳写入 Redis（2min / 5min TTL）。
-     */
-    private void updateSourceMarketState(String symbol, String source, TradeEvent event) {
-        long now = System.currentTimeMillis();
-
-        Map<String, Object> payload = new ConcurrentHashMap<>();
-        payload.put("symbol",      symbol);
-        payload.put("sourceSymbol",event.getSourceSymbol());
-        payload.put("source",      source);
-        payload.put("price",       event.getPrice());
-        payload.put("dqScore",     event.getDqScore());
-        payload.put("latencyMs",   event.getLatencyMs() == null ? 0L : event.getLatencyMs());
-        payload.put("eventTime",   event.getEventTime());
-        payload.put("ingestTime",  now);
-
-        // 每个 Redis SET 独立 try-catch，避免首个失败让后续 last_seen 缺失，
-        // 触发监控系统误判"数据源静默"。失败的具体 key 写 debug，整体由
-        // logRedisOperationFailure 限频汇总。
-        setRedisQuiet(RedisKeys.buildMarketSourceStateKey(source, symbol), JsonUtil.toJson(payload),
-                2, TimeUnit.MINUTES);
-        if (event.getPrice() != null) {
-            setRedisQuiet(RedisKeys.buildMarketSourcePriceKey(source, symbol), event.getPrice().toPlainString(),
-                    2, TimeUnit.MINUTES);
-        }
-        if (event.getDqScore() != null) {
-            setRedisQuiet(RedisKeys.buildMarketSourceDqKey(source, symbol), event.getDqScore().toPlainString(),
-                    2, TimeUnit.MINUTES);
-        }
-        setRedisQuiet(RedisKeys.buildSourceLastSeenKey(source, symbol), String.valueOf(now),
-                5, TimeUnit.MINUTES);
-        setRedisQuiet(RedisKeys.buildSourceLastSeenKey(source), String.valueOf(now), 5, TimeUnit.MINUTES);
-        if (event.getSourceSymbol() != null && !event.getSourceSymbol().isBlank()) {
-            setRedisQuiet(RedisKeys.buildSourceLastSeenKey(source, event.getSourceSymbol().trim()),
-                    String.valueOf(now), 5, TimeUnit.MINUTES);
-        }
-    }
-
     /** 同一来源产品的已发布身份命中时，拒绝重复归档与发布。 */
     private boolean isDuplicateEvent(TradeEvent event) {
         String sourceSymbol = event.getSourceSymbol();
@@ -692,21 +652,6 @@ public class TradeEventProcessor {
 
     public long getIngestDedupHits() {
         return ingestDedupHits.get();
-    }
-
-    private void setRedisQuiet(String key, String value, long ttl, TimeUnit unit) {
-        if (value == null) {
-            return;
-        }
-        try {
-            redisTemplate.opsForValue().set(key, value, ttl, unit);
-        } catch (Exception e) {
-            if (log.isDebugEnabled()) {
-                log.debug("Redis SET failed key={} err={}", key, e.getMessage());
-            }
-            // 累计计数；首次或限频窗口到才打 warn
-            redisFailureCounter.incrementAndGet();
-        }
     }
 
     private void logRedisOperationFailure(String stage, String source, String symbol, Exception e) {

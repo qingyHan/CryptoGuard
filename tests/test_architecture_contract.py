@@ -577,8 +577,12 @@ def test_cross_module_redis_market_and_health_keys_use_common_contract():
 
 
 def test_cross_module_redis_market_values_use_explicit_string_contract():
+    # 仅约束 Redis 客户端与写入所有权；载荷数值和 Lua 原子性由生产类行为测试验证。
     trade_processor = read(
         "crypto-collector/src/main/java/com/crypto/collector/service/TradeEventProcessor.java"
+    )
+    source_writer = read(
+        "crypto-collector/src/main/java/com/crypto/collector/service/SourceMarketStateWriter.java"
     )
     fusion_engine = read(
         "crypto-collector/src/main/java/com/crypto/collector/service/FusionPriceEngine.java"
@@ -593,13 +597,15 @@ def test_cross_module_redis_market_values_use_explicit_string_contract():
         "crypto-api-service/src/main/java/com/crypto/api/service/DqMetricsScheduler.java"
     )
 
-    for producer in [trade_processor, fusion_engine, collector_dq]:
+    for producer in [source_writer, fusion_engine, collector_dq]:
         assert "StringRedisTemplate" in producer
         assert "RedisTemplate<String, Object>" not in producer
 
-    assert "JsonUtil.toJson(payload)" in trade_processor
+    assert "SourceMarketStateWriter" in trade_processor
+    assert "RedisTemplate" not in trade_processor
+    assert "JsonUtil.toJson(" in source_writer
     assert "JsonUtil.fromJsonToMap(raw)" in fusion_engine
-    assert "JsonUtil.toJson(fusedPayload)" in fusion_engine
+    assert "JsonUtil.toJson(" in fusion_engine
     assert "StringRedisTemplate stringRedisTemplate" in api_market
     assert "stringRedisTemplate.opsForValue().get(" in api_market
     assert "StringRedisTemplate" in api_dq

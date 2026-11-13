@@ -27,13 +27,18 @@ function streamTicks(broker: Broker): { stop: () => { sent: number; lastBtc: num
       const [destination, subscription] = topics[sent % topics.length] ?? []
       if (destination === undefined || subscription === undefined) return
       const symbol = destination.slice('/topic/price/'.length)
+      const now = Date.now()
       price += Math.sin(sent / 7) * 3
       if (symbol === 'BTC-USDT') lastBtc = price
+      const quotedPrice = symbol === 'BTC-USDT' ? price : price / 20
       const body = JSON.stringify({
         stdSymbol: symbol,
-        fusedPrice: symbol === 'BTC-USDT' ? price : price / 20,
-        timestamp: new Date(Date.now()).toISOString(),
-        sourcePrices: { binance: price + 1, okx: price - 1 },
+        fusedPrice: quotedPrice,
+        timestamp: new Date(now).toISOString(),
+        generatedAt: now,
+        availability: 'AVAILABLE',
+        validUntil: now + 120_000,
+        sourcePrices: { binance: quotedPrice + 1, okx: quotedPrice - 1 },
         sourceTrust: { binance: 1, okx: 0.9 },
       })
       broker.socket.send(

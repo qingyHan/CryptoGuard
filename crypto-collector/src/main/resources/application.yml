@@ -154,6 +154,10 @@ collector:
   remediation:
     # 允许 collector 执行来自 API DQ 事件态的外部处置计划
     enabled: ${COLLECTOR_REMEDIATION_ENABLED:true}
+  quote:
+    # 有效期从来源事件时间计算，不随融合或缓存读取续期。
+    max-age-ms: ${MARKET_QUOTE_MAX_AGE_MS:120000}
+    max-future-skew-ms: ${MARKET_QUOTE_MAX_FUTURE_SKEW_MS:10000}
   fusion:
     enabled: ${COLLECTOR_FUSION_ENABLED:true}
     rolling-trust-max-age-ms: ${TRUST_ROLLING_MAX_AGE_MS:300000}

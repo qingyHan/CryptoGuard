@@ -4,6 +4,11 @@ import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.constants.SourceConstants;
 import com.crypto.common.metrics.RollingLongPercentile;
 import com.crypto.common.utils.JsonUtil;
+import com.crypto.common.market.MarketQuotePolicy;
+import com.crypto.common.market.QuoteAvailability;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -45,7 +50,6 @@ public class FusionPriceEngine {
     static final BigDecimal TRUST_DEFAULT = BigDecimal.ONE;
 
     private static final Map<String, BigDecimal> SOURCE_BASE_WEIGHTS = SourceConstants.SOURCE_BASE_WEIGHTS;
-    private static final BigDecimal DQ_FALLBACK_SCORE = new BigDecimal("0.70");
     private static final String SOURCE_TO_FUSED_P95_KEY = "monitor:latency:source_to_fused:p95";
     private static final int LATENCY_WINDOW_SIZE = 512;
 
@@ -71,6 +75,13 @@ public class FusionPriceEngine {
         rollingTrustMaxAgeMs = value;
     }
 
+    private static final DefaultRedisScript<Long> UPDATE_FUSED = new DefaultRedisScript<>();
+    static {
+        UPDATE_FUSED.setLocation(new ClassPathResource("lua/update-fused-quote.lua"));
+        UPDATE_FUSED.setResultType(Long.class);
+    }
+    private final MarketQuotePolicy quotePolicy;
+    private final MeterRegistry registry;
     private final StringRedisTemplate redisTemplate;
     private final SourceHealthService sourceHealthService;
     private final FusedTickerClickHouseWriter fusedTickerClickHouseWriter;
@@ -81,16 +92,13 @@ public class FusionPriceEngine {
     @Autowired
     public FusionPriceEngine(StringRedisTemplate redisTemplate,
                              SourceHealthService sourceHealthService,
-                             FusedTickerClickHouseWriter fusedTickerClickHouseWriter) {
+                             FusedTickerClickHouseWriter fusedTickerClickHouseWriter,
+                             MarketQuotePolicy quotePolicy, MeterRegistry registry) {
+        this.quotePolicy = quotePolicy;
+        this.registry = registry;
         this.redisTemplate = redisTemplate;
         this.sourceHealthService = sourceHealthService;
         this.fusedTickerClickHouseWriter = fusedTickerClickHouseWriter;
-    }
-
-    /** 仅用于单元测试：缺省 NoopFusedTickerClickHouseWriter，不进 Spring 容器。 */
-    FusionPriceEngine(StringRedisTemplate redisTemplate,
-                      SourceHealthService sourceHealthService) {
-        this(redisTemplate, sourceHealthService, new NoopFusedTickerClickHouseWriter());
     }
 
     /**
@@ -100,20 +108,23 @@ public class FusionPriceEngine {
      * @return 参与融合的有效来源数量
      */
     public int updateFusedMarketState(String symbol) {
+        long generatedAt = System.currentTimeMillis();
         List<SourceHealthService.SourceQuote> quotes = new ArrayList<>();
+        Map<String, Long> sourceValidUntil = new ConcurrentHashMap<>();
         Map<String, Long> sourceEventTimes = new ConcurrentHashMap<>();
         Map<String, RollingTrust> sourceRollingTrust = new ConcurrentHashMap<>();
         for (String source : SOURCE_BASE_WEIGHTS.keySet()) {
             String sourceStateKey = RedisKeys.buildMarketSourceStateKey(source, symbol);
             String raw = redisTemplate.opsForValue().get(sourceStateKey);
             SourceHealthService.SourceQuote quote = toSourceQuote(source, raw, symbol, sourceEventTimes,
-                    sourceRollingTrust);
+                    sourceRollingTrust, sourceValidUntil, generatedAt);
             if (quote != null) {
                 quotes.add(quote);
             }
         }
         sourceHealthService.updateSourceCoverageMetrics(symbol, quotes);
         if (quotes.isEmpty()) {
+            publishUnavailable(symbol, generatedAt);
             return 0;
         }
 
@@ -143,6 +154,10 @@ public class FusionPriceEngine {
 
         Instant timestamp = Instant.ofEpochMilli(fusionTimestamp);
         Map<String, Object> fusedPayload = new ConcurrentHashMap<>();
+        long validUntil = sourceValidUntil.values().stream().mapToLong(Long::longValue).min().orElseThrow();
+        fusedPayload.put("generatedAt", generatedAt);
+        fusedPayload.put("availability", QuoteAvailability.AVAILABLE);
+        fusedPayload.put("validUntil", validUntil);
         fusedPayload.put("stdSymbol",     symbol);
         fusedPayload.put("fusedPrice",    fusedPrice);
         fusedPayload.put("sourcePrices",  sourcePrices);
@@ -153,6 +168,9 @@ public class FusionPriceEngine {
         // 快照生成时间与输入事件时间分开，重复融合旧报价不能刷新源数据年龄。
         fusedPayload.put("sourceEventTimes", sourceEventTimes);
         fusedPayload.put("confidence",    confidence);
+        fusedPayload.put("connectedSourceCount", quotes.size());
+        // 未按用户筛选的快照观察全部支持来源；配置的预期连接数仍只用于覆盖率和置信度。
+        fusedPayload.put("selectedSourceCount", SOURCE_BASE_WEIGHTS.size());
         fusedPayload.put("timestamp",     timestamp.toString());
         // FR-25：本次融合实际使用的阈值，读方据此说明剔除与降权，不再各自写死
         fusedPayload.put("thresholds", Map.of(
@@ -161,10 +179,9 @@ public class FusionPriceEngine {
                 "deviationPenaltyPerSigma", deviationPenaltyPerSigma,
                 "deviationMaxPenalty", deviationMaxPenalty));
 
-        redisTemplate.opsForValue().set(
-                RedisKeys.buildMarketFusedPriceKey(symbol), fusedPrice.toPlainString(), 2, TimeUnit.MINUTES);
-        redisTemplate.opsForValue().set(
-                RedisKeys.buildMarketFusedStateKey(symbol), JsonUtil.toJson(fusedPayload), 2, TimeUnit.MINUTES);
+        if (!writeFusedState(symbol, generatedAt, true, validUntil, fusedPayload, fusedPrice)) {
+            return 0;
+        }
         // 以纯字符串写入（与 missing_rate/outlier_rate 等同口径）：避免 GenericJackson 类型化序列化
         // (["java.math.BigDecimal",..]) 在 api 侧按非 Number 反序列化导致 toDouble 解析失败 → DQ 评分恒 0。
         // 按交易对写入 hash；逐 symbol 调度不能再用单一字符串键互相覆盖。
@@ -182,11 +199,12 @@ public class FusionPriceEngine {
      * @param source 交易所名称
      * @param raw    Redis 原始数据
      * @param symbol 交易对符号
-     * @return 转换后的 SourceQuote 对象，如果转换失败则返回 {@code null}
+     * @return 合格的 SourceQuote；输入不合格或转换失败时返回 {@code null}
      */
     private SourceHealthService.SourceQuote toSourceQuote(String source, String raw, String symbol,
                                                           Map<String, Long> sourceEventTimes,
-                                                          Map<String, RollingTrust> sourceRollingTrust) {
+                                                          Map<String, RollingTrust> sourceRollingTrust,
+                                                          Map<String, Long> sourceValidUntil, long evaluatedAt) {
         if (raw == null) {
             return null;
         }
@@ -202,12 +220,20 @@ public class FusionPriceEngine {
                 eventTime = toLong(map.get("eventTime"));
             }
 
-            if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
-                return null;
+            var assessment = quotePolicy.assess(eventTime, price, dqScore, evaluatedAt);
+            Long storedDeadline = toLong(map.get("validUntil"));
+            long deadline = assessment.validUntil() == null ? 0L : assessment.validUntil();
+            MarketQuotePolicy.Status status = assessment.status();
+            if (assessment.current() && map.containsKey("validUntil")) {
+                if (storedDeadline == null) {
+                    status = MarketQuotePolicy.Status.INVALID_TIME;
+                } else {
+                    deadline = Math.min(deadline, storedDeadline);
+                    if (deadline <= evaluatedAt) status = MarketQuotePolicy.Status.STALE;
+                }
             }
-            if (dqScore == null) {
-                dqScore = DQ_FALLBACK_SCORE;
-            }
+            registry.counter("collector.fusion.quote.qualification", "source", source, "status", status.name()).increment();
+            if (status != MarketQuotePolicy.Status.CURRENT) return null;
 
             BigDecimal baseWeight = SOURCE_BASE_WEIGHTS.get(source);
             if (baseWeight == null) {
@@ -224,19 +250,22 @@ public class FusionPriceEngine {
             if (compositeTrust.compareTo(TRUST_BLOCK_THRESHOLD) <= 0) {
                 log.warn("数据源 [{}:{}] 综合信任度 {} 低于阈值 {}，融合权重归零",
                         source, symbol, compositeTrust, TRUST_BLOCK_THRESHOLD);
-                // 被阻断的数据源不能继续进入报价列表：否则它仍会抬高
-                // avgDq/coverage，并在无权重兜底时影响普通中位数。
+                // 被阻断的来源不能抬高报价覆盖率或平均质量分。
                 return null;
             }
             // 计算有效融合权重
             BigDecimal effectiveWeight = baseWeight.multiply(dqScore).multiply(compositeTrust);
-            if (eventTime != null && eventTime > 0L) {
-                sourceEventTimes.put(source, eventTime);
+            if (effectiveWeight.signum() <= 0) {
+                registry.counter("collector.fusion.quote.zero_weight", "source", source).increment();
+                return null;
             }
+            sourceEventTimes.put(source, eventTime);
+            sourceValidUntil.put(source, deadline);
 
             return new SourceHealthService.SourceQuote(source, price, dqScore, effectiveWeight, compositeTrust);
         } catch (Exception e) {
-            log.warn("解析数据源 [{}:{}] 原始行情数据失败: {}", source, symbol, e.getMessage());
+            registry.counter("collector.fusion.quote.errors", "source", source).increment();
+            log.warn("解析来源报价失败: source={}, symbol={}, type={}", source, symbol, e.getClass().getSimpleName());
             return null;
         }
     }
@@ -394,7 +423,7 @@ public class FusionPriceEngine {
      */
     private BigDecimal weightedMedianPrice(List<SourceHealthService.SourceQuote> quotes) {
         if (quotes == null || quotes.isEmpty()) {
-            return BigDecimal.ZERO;
+            throw new IllegalArgumentException("Weighted median requires qualified quotes");
         }
         // 1. 按价格升序排序
         List<SourceHealthService.SourceQuote> sorted = new ArrayList<>(quotes);
@@ -406,16 +435,8 @@ public class FusionPriceEngine {
             totalWeight = totalWeight.add(q.weight());
         }
 
-        // 3. 如果总权重为 0（例如所有源都被物理阻断或权重异常），退避为普通中位数
-        if (totalWeight.compareTo(BigDecimal.ZERO) <= 0) {
-            log.warn("多源价格融合时所有有效数据源的权重之和为 0，启用无加权普通中位数兜底！");
-            int mid = sorted.size() / 2;
-            if (sorted.size() % 2 == 1) {
-                return sorted.get(mid).price();
-            } else {
-                return sorted.get(mid - 1).price().add(sorted.get(mid).price())
-                        .divide(new BigDecimal("2"), 8, RoundingMode.HALF_UP);
-            }
+        if (totalWeight.signum() <= 0) {
+            throw new IllegalStateException("Qualified quotes must have positive total weight");
         }
 
         // 4. 计算加权中位数：寻找累计权重达到总权重一半的报价点
@@ -457,6 +478,46 @@ public class FusionPriceEngine {
             return Long.parseLong(String.valueOf(value));
         } catch (NumberFormatException ex) {
             return null;
+        }
+    }
+
+    private boolean writeFusedState(String symbol, long generatedAt, boolean available, long validUntil,
+                                    Map<String, Object> payload, BigDecimal price) {
+        Long result;
+        try {
+            // 不可用标记须覆盖旧计算可能持有的最长有效输入，包含允许的前向时钟偏差。
+            long retentionMs = quotePolicy.maxAgeMs() + quotePolicy.maxFutureSkewMs();
+            result = redisTemplate.execute(UPDATE_FUSED, List.of(
+                    RedisKeys.buildMarketFusedStateKey(symbol), RedisKeys.buildMarketFusedPriceKey(symbol)),
+                    String.valueOf(generatedAt), available ? "1" : "0", String.valueOf(validUntil),
+                    JsonUtil.toJson(payload), price == null ? "" : price.toPlainString(),
+                    String.valueOf(retentionMs));
+            if (result == null || (result != 0L && result != 1L && result != 2L)) {
+                throw new IllegalStateException("Fused quote update returned no recognized result");
+            }
+        } catch (RuntimeException failure) {
+            registry.counter("collector.fusion.state.errors").increment();
+            throw failure;
+        }
+        if (result == 0L) {
+            registry.counter("collector.fusion.state.superseded_or_expired").increment();
+            return false;
+        }
+        return true;
+    }
+
+    private void publishUnavailable(String symbol, long generatedAt) {
+        Map<String, Object> unavailable = new java.util.LinkedHashMap<>();
+        unavailable.put("symbol", symbol);
+        unavailable.put("stdSymbol", symbol);
+        unavailable.put("source", "fused");
+        unavailable.put("generatedAt", generatedAt);
+        unavailable.put("availability", QuoteAvailability.UNAVAILABLE);
+        unavailable.put("timestamp", Instant.ofEpochMilli(generatedAt).toString());
+        if (writeFusedState(symbol, generatedAt, false, 0L, unavailable, null)) {
+            redisTemplate.opsForHash().delete(RedisKeys.DQ_AVG_SCORE, symbol);
+            registry.counter("collector.fusion.unavailable").increment();
+            redisTemplate.convertAndSend(PRICE_CHANNEL, JsonUtil.toJson(unavailable));
         }
     }
 

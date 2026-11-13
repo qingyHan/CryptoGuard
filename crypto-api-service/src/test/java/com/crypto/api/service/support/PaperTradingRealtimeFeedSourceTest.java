@@ -2,6 +2,7 @@ package com.crypto.api.service.support;
 
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.common.market.QuoteAvailability;
 import com.crypto.api.service.strategy.StrategyLatestSignalParityTest;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
@@ -37,30 +38,53 @@ class PaperTradingRealtimeFeedSourceTest {
     @ParameterizedTest
     @EnumSource(value = MarketDataDTO.QuoteOrigin.class, names = {"UNKNOWN", "HISTORICAL_KLINE", "SOURCE_SNAPSHOT"})
     void tickerFallbackRejectsUnprovenFusedOrigin(MarketDataDTO.QuoteOrigin origin) {
-        when(marketDataService.getRealtimePrice("BTC-USDT", "fused"))
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused"))
                 .thenReturn(MarketDataDTO.PriceData.builder().symbol("BTC-USDT")
-                        .price(BigDecimal.ONE).quoteOrigin(origin).updateTime(Instant.now()).build());
+                        .price(BigDecimal.ONE).quoteOrigin(origin).availability(QuoteAvailability.AVAILABLE)
+                        .generatedAt(System.currentTimeMillis()).validUntil(Instant.now().plusSeconds(60))
+                        .updateTime(Instant.now()).build());
         assertThatThrownBy(() -> source()
                 .latestBar("BTC-USDT", "1m", null, "MANUAL", StrategyLatestSignalParityTest.params("MANUAL")))
                 .isInstanceOf(com.crypto.api.exception.BusinessException.class);
     }
 
     @Test
-    void tickerFallbackDoesNotInventMissingTime() {
-        when(marketDataService.getRealtimePrice("BTC-USDT", "fused"))
-                .thenReturn(MarketDataDTO.PriceData.builder().symbol("BTC-USDT")
-                        .price(BigDecimal.ONE).quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).build());
+    void tickerFallbackRejectsExpiredDeadlineDespiteRecentFusedTimestamp() {
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused"))
+                .thenReturn(MarketDataDTO.PriceData.builder().symbol("BTC-USDT").price(BigDecimal.ONE)
+                        .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).availability(QuoteAvailability.AVAILABLE)
+                        .generatedAt(Instant.now().minusSeconds(1).toEpochMilli())
+                        .updateTime(Instant.now().minusSeconds(1)).validUntil(Instant.now().minusMillis(1)).build());
         assertThatThrownBy(() -> source()
                 .latestBar("BTC-USDT", "1m", null, "MANUAL", StrategyLatestSignalParityTest.params("MANUAL")))
                 .isInstanceOf(com.crypto.api.exception.BusinessException.class);
+    }
+
+    @Test
+    void tickerFallbackDoesNotInventMissingTimeOrGeneration() {
+        Instant observed = Instant.now().minusSeconds(1);
+        for (boolean missingTime : List.of(true, false)) {
+            when(marketDataService.getCurrentQuote("BTC-USDT", "fused"))
+                    .thenReturn(MarketDataDTO.PriceData.builder().symbol("BTC-USDT")
+                            .price(BigDecimal.ONE).quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT)
+                            .generatedAt(missingTime ? observed.toEpochMilli() : null)
+                            .updateTime(missingTime ? null : observed)
+                            .availability(QuoteAvailability.AVAILABLE)
+                            .validUntil(observed.plusSeconds(60)).build());
+            assertThatThrownBy(() -> source()
+                    .latestBar("BTC-USDT", "1m", null, "MANUAL", StrategyLatestSignalParityTest.params("MANUAL")))
+                    .isInstanceOf(com.crypto.api.exception.BusinessException.class);
+        }
     }
 
     @Test
     void tickerFallbackRejectsFutureTime() {
-        when(marketDataService.getRealtimePrice("BTC-USDT", "fused"))
+        Instant futureTime = Instant.now().plusSeconds(3600);
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused"))
                 .thenReturn(MarketDataDTO.PriceData.builder().symbol("BTC-USDT")
                         .price(BigDecimal.ONE).quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT)
-                        .updateTime(Instant.now().plusSeconds(3600)).build());
+                        .availability(QuoteAvailability.AVAILABLE).generatedAt(System.currentTimeMillis())
+                        .validUntil(futureTime.plusSeconds(60)).updateTime(futureTime).build());
         assertThatThrownBy(() -> source()
                 .latestBar("BTC-USDT", "1m", null, "MANUAL", StrategyLatestSignalParityTest.params("MANUAL")))
                 .isInstanceOf(com.crypto.api.exception.BusinessException.class);
@@ -116,7 +140,7 @@ class PaperTradingRealtimeFeedSourceTest {
     @DisplayName("无 Kline 时降级读取 fused ticker，仍只生成 HOLD 模拟 Bar")
     void latestBar_shouldFallbackToFusedTickerWhenKlineIsMissing() {
         PaperTradingRealtimeFeedSource source = source();
-        Instant priceTime = Instant.parse("2026-06-19T08:44:00Z");
+        Instant priceTime = Instant.now().minusSeconds(1);
         when(marketDataService.getKlineData(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(MarketDataDTO.KlineResponse.builder()
                         .symbol("BTC-USDT")
@@ -124,11 +148,13 @@ class PaperTradingRealtimeFeedSourceTest {
                         .data(List.of())
                         .count(0)
                         .build());
-        when(marketDataService.getRealtimePrice("BTC-USDT", "fused"))
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused"))
                 .thenReturn(MarketDataDTO.PriceData.builder()
                         .symbol("BTC-USDT")
                         .price(new BigDecimal("63200.00"))
                         .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT)
+                        .availability(QuoteAvailability.AVAILABLE).validUntil(Instant.now().plusSeconds(60))
+                        .generatedAt(System.currentTimeMillis())
                         .updateTime(priceTime)
                         .build());
 
@@ -213,11 +239,13 @@ class PaperTradingRealtimeFeedSourceTest {
     @DisplayName("FR-18 策略账户无 K 线、退到融合 tick：没有 K 线就算不了策略，标为 STRATEGY_UNAVAILABLE")
     void strategyAccountOnTickerFallbackSaysSignalUnavailable() {
         klinesAnswer(List.of());
-        when(marketDataService.getRealtimePrice("BTC-USDT", "fused"))
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused"))
                 .thenReturn(MarketDataDTO.PriceData.builder().symbol("BTC-USDT")
                         .price(new BigDecimal("63200.00"))
                         .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT)
-                        .updateTime(Instant.parse("2026-06-19T08:44:00Z")).build());
+                        .availability(QuoteAvailability.AVAILABLE).validUntil(Instant.now().plusSeconds(60))
+                        .generatedAt(System.currentTimeMillis())
+                        .updateTime(Instant.now().minusSeconds(1)).build());
 
         PaperTradingBarRequest bar = source().latestBar("BTC-USDT", "1m",
                 PaperTradingRealtimeFeedRequest.builder().signal("BUY").build(), "RSI",

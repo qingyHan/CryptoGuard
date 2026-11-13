@@ -295,6 +295,43 @@ describe('market · the list’s states [B-M7-14→M43]', () => {
 })
 
 describe('market · the pair’s quote [B-M7-04] [B-M7-05]', () => {
+  it('withdraws a quote in the header and watchlist, keeps the candle history, then recovers on a newer calculation', async () => {
+    serveMarket()
+    const { realtime } = await renderMarket()
+    await within(quotePanel()).findByText('67,412.50')
+    const historySummary = (await within(chartPanel()).findByRole('figure')).textContent
+    await waitFor(() => {
+      expect(realtime.lastAuthorization()).toBe('Bearer refreshed-token-for-analyst')
+    })
+    act(() => {
+      realtime.connect()
+    })
+    const generation = Date.now()
+    act(() => {
+      realtime.deliver('/topic/price/BTC-USDT', {
+        symbol: 'BTC-USDT',
+        availability: 'UNAVAILABLE',
+        generatedAt: generation,
+      })
+    })
+    expect(await within(quotePanel()).findByText('当前暂无合格报价')).toBeInTheDocument()
+    expect(within(quotePanel()).queryByText('67,412.50')).not.toBeInTheDocument()
+    expect(within(watchlist()).getByRole('button', { name: /BTC/ })).toHaveTextContent('当前报价不可用')
+    expect(screen.getByRole('heading', { name: 'K 线' })).toBeInTheDocument()
+    expect(within(chartPanel()).getByRole('figure').textContent).toBe(historySummary)
+    act(() => {
+      realtime.deliver('/topic/price/BTC-USDT', {
+        symbol: 'BTC-USDT',
+        fusedPrice: 68_100,
+        timestamp: new Date(generation).toISOString(),
+        availability: 'AVAILABLE',
+        generatedAt: generation + 1,
+        validUntil: generation + 60_000,
+      })
+    })
+    expect(await within(quotePanel()).findByText('68,100.00')).toBeInTheDocument()
+    expect(within(watchlist()).getByRole('button', { name: /BTC/ })).toHaveTextContent('68,100.00 USDT')
+  })
   it('calls the price fused only for a fused snapshot, and gives the spread, confidence and quoted sources', async () => {
     serveMarket()
     await renderMarket()

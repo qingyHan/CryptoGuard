@@ -1,4 +1,4 @@
-import { COINS, movesOf, partsOf, usePushedQuote, withPush, type Ticker } from '@/domains/market'
+import { COINS, movesOf, partsOf, usePushedQuote, useQuoteExpiry, withPush, type Ticker } from '@/domains/market'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import { Button } from '@/shared/ui'
 
@@ -25,18 +25,20 @@ function Row({
   ticker,
   current,
   listFailed,
+  listPending,
   onSelect,
 }: {
   symbol: string
   ticker: Ticker | undefined
   current: boolean
   listFailed: boolean
+  listPending: boolean
   onSelect: (symbol: string) => void
 }): React.JSX.Element {
   const pushed = usePushedQuote(symbol)
-  const shown = ticker === undefined ? undefined : withPush(ticker, pushed)
-  const price = shown?.price ?? pushed?.price
-  const change = shown?.change24h
+  const shown = useQuoteExpiry(ticker === undefined ? pushed : withPush(ticker, pushed))
+  const price = shown?.price
+  const change = ticker?.change24h
   const { base, quote } = partsOf(symbol)
   return (
     <li>
@@ -58,9 +60,14 @@ function Row({
             {price === undefined
               ? listFailed
                 ? '价格暂不可用'
-                : '读取中…'
+                : listPending && pushed === undefined
+                  ? '读取中…'
+                  : '当前报价不可用'
               : `${formatNumber(price, digitsFor(price))} ${quote}`}
           </span>
+          {price !== undefined && shown !== undefined && shown.availability !== 'AVAILABLE' && (
+            <span className="text-xs text-warning-fg">参考价 · 当前有效性未确认</span>
+          )}
         </span>
         <span className={`text-sm font-semibold tabular ${change === undefined ? 'text-text-3' : changeTone(change)}`}>
           {change === undefined ? '--' : `${formatSigned(change, 2)}%`}
@@ -125,6 +132,7 @@ export function WatchList({
             ticker={bySymbol.get(symbol)}
             current={symbol === current}
             listFailed={listFailed}
+            listPending={tickers === undefined && !listFailed}
             onSelect={onSelect}
           />
         ))}
