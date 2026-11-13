@@ -38,7 +38,7 @@ import java.util.function.Supplier;
  * <ul>
  * <li>上限：每个用户进行中的任务数按库计数（跨实例）；本实例并发与排队由有界线程池限定，满则 503，不无限排队</li>
  * <li>身份：执行线程沿用提交者的安全上下文，运行记录归属与同步接口相同</li>
- * <li>取消：排队中的直接取消；执行中的登记取消并中断执行线程，在下一个检查点停止，不入库</li>
+ * <li>取消：排队或计算中的登记取消并在检查点停止；进入保存阶段后不再中断，由联合事务完成或回滚</li>
  * <li>失联：执行实例定期刷新心跳；心跳过期的进行中任务（实例崩溃或重启）标为失败，不会永远显示「执行中」</li>
  * </ul>
  */
@@ -55,8 +55,8 @@ public class BacktestJobService {
     private final Map<String, LocalJob> local = new ConcurrentHashMap<>();
 
     /**
-     * 本实例对一个任务的控制柄。取消靠中断执行线程实现，但开始保存结果后不再中断：运行记录即将或已经入库，
-     * 此时中断只会让「成功」写不进库，留下有运行记录却显示失败的任务。
+     * 本实例对一个任务的控制柄。取消靠中断执行线程实现，开始保存后交由数据库条件更新和联合事务裁决，
+     * 不再以用户取消中断持久化；真实写入故障仍回滚并结束为失败。
      */
     private static final class LocalJob {
         private Future<?> future;
@@ -102,6 +102,10 @@ public class BacktestJobService {
 
         synchronized boolean cancelling() {
             return cancelling;
+        }
+
+        synchronized boolean persisting() {
+            return persisting;
         }
     }
 
@@ -190,7 +194,7 @@ public class BacktestJobService {
             throw new BusinessException(BizCode.BACKTEST_JOB_FINISHED, "backtest job has already finished");
         }
         if (job.status() == BacktestJob.Status.QUEUED) {
-            // 还没开始：直接结束；若恰好已被线程领走，markRunning 会因 cancel_requested 失败而不执行
+            // 读取后可能已被领取：条件更新允许结束计算中的任务，但不能覆盖已进入保存的任务。
             store.markCancelled(jobId, clock.get());
         }
         interruptLocal(jobId);
@@ -205,20 +209,14 @@ public class BacktestJobService {
                 store.markCancelled(jobId, clock.get());
                 return;
             }
-            Map<String, Object> outcome = executor.execute(params, phase -> {
+            executor.executeJob(params, phase -> {
                 if (phase == BacktestJob.Phase.PERSISTING) {
                     handle.commit();
                 }
                 if (!store.markPhase(jobId, phase, clock.get())) {
                     throw new CancellationException("backtest job is no longer running");
                 }
-            });
-            BacktestJob.RunRef run = new BacktestJob.RunRef(String.valueOf(outcome.get("runId")),
-                    textOrNull(outcome.get("dataSource")), textOrNull(outcome.get("engineMode")),
-                    textOrNull(outcome.get("dataVersion")));
-            if (!store.markSucceeded(jobId, run, clock.get())) {
-                log.warn("Backtest job finished after it left RUNNING: jobId={}, runId={}", jobId, outcome.get("runId"));
-            }
+            }, jobId);
         } catch (CancellationException cancelled) {
             clearInterrupt();
             store.markCancelled(jobId, clock.get());
@@ -231,7 +229,8 @@ public class BacktestJobService {
             store.markFailed(jobId, BizCode.BACKTEST_PARAM_INVALID.getCode(), rejected.getMessage(), clock.get());
         } catch (RuntimeException failure) {
             // 连接池等底层调用会吞掉中断标记，再以自己的异常结束：取消与否以控制柄为准
-            if (clearInterrupt() | handle.cancelling()) {
+            boolean interrupted = clearInterrupt();
+            if (handle.cancelling() || (interrupted && !handle.persisting())) {
                 // 中断让底层调用以各自的异常结束：按取消处理
                 store.markCancelled(jobId, clock.get());
             } else {
@@ -296,10 +295,6 @@ public class BacktestJobService {
             throw new BusinessException(BizCode.BACKTEST_JOB_NOT_FOUND, "backtest job not found");
         }
         return job;
-    }
-
-    private static String textOrNull(Object value) {
-        return value == null ? null : String.valueOf(value);
     }
 
     private String toJson(BacktestParams params) {

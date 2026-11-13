@@ -16,6 +16,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @DisplayName("BacktestRunExecutor 校验（FR-12）")
 class BacktestRunExecutorTest {
@@ -55,5 +58,40 @@ class BacktestRunExecutorTest {
                 .hasMessageContaining("fastPeriod")
                 .extracting(ex -> ((BusinessException) ex).getHttpStatus().value()).isEqualTo(400);
         verify(data, never()).loadHistoricalKlines(any(), any());
+    }
+
+    @Test
+    void asynchronousExecutionCommitsTheJobWithTheRunBeforePublishingTheCache() {
+        var persistence = mock(BacktestRunPersistenceService.class);
+        var cache = mock(BacktestRunStore.class);
+        var runExecutor = new BacktestRunExecutor(data, cache, persistence, StrategyLatestSignalParityTest.registry());
+        when(data.loadHistoricalKlines(any(), any())).thenAnswer(invocation -> {
+            BacktestRunPersistenceService.BacktestDataMeta meta = invocation.getArgument(1);
+            meta.dataVersion = "bars-v1-sha256:" + "a".repeat(64);
+            return StrategyLatestSignalParityTest.series(200);
+        });
+
+        Map<String, Object> result = runExecutor.executeJob(params(), BacktestRunExecutor.Progress.NONE, "job-1");
+
+        var order = org.mockito.Mockito.inOrder(persistence, cache);
+        order.verify(persistence).persistJobRun(org.mockito.ArgumentMatchers.eq("job-1"),
+                org.mockito.ArgumentMatchers.eq((String) result.get("runId")), any(), any(), any());
+        order.verify(cache).put(org.mockito.ArgumentMatchers.eq((String) result.get("runId")), any());
+        verify(persistence, never()).persistRun(any(), any(), any(), any());
+        assertThat(result).containsEntry("dataVersion", "bars-v1-sha256:" + "a".repeat(64));
+    }
+
+    @Test
+    void failedCommitDoesNotPublishAnInMemorySuccess() {
+        var persistence = mock(BacktestRunPersistenceService.class);
+        var cache = mock(BacktestRunStore.class);
+        var runExecutor = new BacktestRunExecutor(data, cache, persistence, StrategyLatestSignalParityTest.registry());
+        when(data.loadHistoricalKlines(any(), any())).thenReturn(StrategyLatestSignalParityTest.series(200));
+        org.mockito.Mockito.doThrow(new IllegalStateException("commit failed"))
+                .when(persistence).persistJobRun(any(), any(), any(), any(), any());
+
+        assertThatThrownBy(() -> runExecutor.executeJob(params(), BacktestRunExecutor.Progress.NONE, "job-1"))
+                .isInstanceOf(IllegalStateException.class).hasMessage("commit failed");
+        verifyNoInteractions(cache);
     }
 }

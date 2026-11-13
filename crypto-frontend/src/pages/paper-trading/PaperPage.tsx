@@ -475,7 +475,7 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                 <p className="text-text-2">
                   策略 {snapshot.strategyType ?? '—'} · {snapshot.symbol ?? '—'} · {snapshot.interval ?? '—'}
                 </p>
-                <p className="text-text-2">
+                <p className="wrap-anywhere text-text-2">
                   数据版本 {snapshot.source.dataVersion ?? 'UNKNOWN'} · 代码版本{' '}
                   {snapshot.source.codeVersion ?? '未提供'}
                 </p>

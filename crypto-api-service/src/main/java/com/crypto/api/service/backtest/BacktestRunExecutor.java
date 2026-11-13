@@ -95,6 +95,15 @@ public class BacktestRunExecutor {
 
     /** 执行并入库，返回运行摘要（{@code runId} 等）。调用方须已在当前线程设置提交者的安全上下文。 */
     public Map<String, Object> execute(BacktestParams params, Progress progress) {
+        return execute(params, progress, null);
+    }
+
+    /** 异步任务与同步运行共用计算路径，任务成功状态由持久化事务一并提交。 */
+    public Map<String, Object> executeJob(BacktestParams params, Progress progress, String jobId) {
+        return execute(params, progress, java.util.Objects.requireNonNull(jobId, "jobId"));
+    }
+
+    private Map<String, Object> execute(BacktestParams params, Progress progress, String jobId) {
         validate(params);
         progress.enter(BacktestJob.Phase.LOADING_DATA);
         BacktestDataMeta dataMeta = new BacktestDataMeta();
@@ -110,7 +119,11 @@ public class BacktestRunExecutor {
 
         progress.enter(BacktestJob.Phase.PERSISTING);
         String runId = UUID.randomUUID().toString().replace("-", "");
-        persistenceService.persistRun(runId, params, result, dataMeta);
+        if (jobId == null) {
+            persistenceService.persistRun(runId, params, result, dataMeta);
+        } else {
+            persistenceService.persistJobRun(jobId, runId, params, result, dataMeta);
+        }
         backtestRunStore.put(runId, result);
 
         Map<String, Object> payload = new HashMap<>();

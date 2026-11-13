@@ -7,7 +7,7 @@ import { fulfillWith, serveBacktest, servePaper, serveWorkspaceShell } from './s
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
 const ACCOUNT = 'd9f9508c66234b12967fc72d0bf971b9'
 
-async function servePaperPage(page: Page) {
+async function servePaperPage(page: Page, dataVersion?: string) {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
@@ -15,8 +15,8 @@ async function servePaperPage(page: Page) {
   })
   await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
   await serveWorkspaceShell(page)
-  await serveBacktest(page)
-  const calls = await servePaper(page)
+  await serveBacktest(page, dataVersion)
+  const calls = await servePaper(page, dataVersion)
   return { ...calls, errors }
 }
 
@@ -53,12 +53,19 @@ test.describe('paper trading', () => {
     })
   }
 
-  test('fits a phone without scrolling sideways', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
-    await servePaperPage(page)
-    await page.goto(`/paper-trading?accountId=${ACCOUNT}`)
-    await expect(page.getByRole('region', { name: '实时喂数状态' })).toBeVisible()
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
-    expect((await axe(page)).violations).toEqual([])
-  })
+  for (const theme of ['dark', 'light'] as const) {
+    test(`fits a phone without scrolling sideways in the ${theme} theme`, async ({ page }) => {
+      const version = `bars-v1-sha256:${'a'.repeat(64)}`
+      await page.setViewportSize({ width: 390, height: 844 })
+      await servePaperPage(page, version)
+      await page.goto(`/paper-trading?accountId=${ACCOUNT}`)
+      await expect(page.getByRole('region', { name: '实时喂数状态' })).toBeVisible()
+      await expect(page.getByRole('complementary', { name: '来源回测' })).toContainText(version)
+      await expect(page.getByRole('region', { name: '运行标签' }).getByText(version, { exact: true })).toBeVisible()
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await page.screenshot({ path: test.info().outputPath(`input-version-${theme}.png`), fullPage: true })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+      expect((await axe(page)).violations).toEqual([])
+    })
+  }
 })

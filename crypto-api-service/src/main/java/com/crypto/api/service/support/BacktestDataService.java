@@ -14,11 +14,18 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 
 /**
@@ -39,6 +46,7 @@ import java.util.List;
 @Service
 public class BacktestDataService {
 
+    private static final String DATA_VERSION_FORMAT = "bars-v1-sha256:";
 
     private final ClickHouseRepository clickHouseRepository;
     private final JdbcTemplate clickHouseJdbcTemplate;
@@ -88,7 +96,7 @@ public class BacktestDataService {
                 bars = aggregateTradesToBars(ticks, params.getSymbol(), interval);
             }
             fillDataMeta(dataMeta, bars);
-            dataMeta.dataVersion = computeDataVersion(params, dataMeta);
+            dataMeta.dataVersion = computeDataVersion(params, dataMeta, bars);
             return bars;
         }
 
@@ -105,7 +113,7 @@ public class BacktestDataService {
         bars.sort(java.util.Comparator.comparing(KlineData::getOpenTime));
 
         fillDataMeta(dataMeta, bars);
-        dataMeta.dataVersion = computeDataVersion(params, dataMeta);
+        dataMeta.dataVersion = computeDataVersion(params, dataMeta, bars);
         return bars;
     }
 
@@ -267,30 +275,54 @@ public class BacktestDataService {
         meta.dataEnd   = bars.get(bars.size() - 1).getCloseTime();
     }
 
-    private String computeDataVersion(BacktestParams params, BacktestDataMeta meta) {
+    /** 哈希实际送入引擎的有序序列；排除装载时刻，数值不因数据库小数位数改变身份。 */
+    private String computeDataVersion(BacktestParams params, BacktestDataMeta meta, List<KlineData> bars) {
         try {
-            String seed = String.join("|",
-                    safe(params.getSymbol()), safe(meta.interval),
-                    safe(meta.dataSource), safe(meta.engineMode),
-                    String.valueOf(params.getStartTime()), String.valueOf(params.getEndTime()),
-                    String.valueOf(meta.dataCount), String.valueOf(meta.rawCount),
-                    String.valueOf(meta.dataStart), String.valueOf(meta.dataEnd));
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hashed = digest.digest(seed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hashed) sb.append(String.format("%02x", b));
-            return sb.substring(0, 16);
-        } catch (Exception e) {
-            return "unknown";
+            try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+                writeFingerprintField(output, DATA_VERSION_FORMAT);
+                writeFingerprintField(output, normalizeSymbol(params.getSymbol()));
+                writeFingerprintField(output, meta.interval);
+                writeFingerprintField(output, meta.dataSource);
+                writeFingerprintField(output, meta.engineMode);
+                output.writeLong(params.getStartTime());
+                output.writeLong(params.getEndTime());
+                output.writeInt(meta.rawCount);
+                output.writeInt(bars.size());
+                for (KlineData bar : bars) {
+                    writeFingerprintField(output, normalizeSymbol(bar.getSymbol()));
+                    writeFingerprintField(output, bar.getInterval());
+                    writeFingerprintField(output, bar.getOpenTime());
+                    writeFingerprintField(output, bar.getCloseTime());
+                    writeFingerprintField(output, bar.getOpen());
+                    writeFingerprintField(output, bar.getHigh());
+                    writeFingerprintField(output, bar.getLow());
+                    writeFingerprintField(output, bar.getClose());
+                    writeFingerprintField(output, bar.getVolume());
+                    writeFingerprintField(output, bar.getQuoteVolume());
+                    writeFingerprintField(output, bar.getTrades());
+                }
+            }
+            return DATA_VERSION_FORMAT + HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException | IOException ex) {
+            throw new IllegalStateException("Backtest input fingerprint could not be computed", ex);
         }
+    }
+
+    /** 长度前缀与独立空值标记避免字段分隔符或缺值形成相同编码。 */
+    private static void writeFingerprintField(DataOutputStream output, Object value) throws IOException {
+        if (value == null) {
+            output.writeInt(-1);
+            return;
+        }
+        String text = value instanceof BigDecimal decimal ? decimal.stripTrailingZeros().toString() : value.toString();
+        byte[] encoded = text.getBytes(StandardCharsets.UTF_8);
+        output.writeInt(encoded.length);
+        output.write(encoded);
     }
 
     private static String normalizeSymbol(String symbol) {
         return SymbolUtils.normalizeSymbol(symbol);
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value;
     }
 
     /** Value object representing a single raw trade tick. */

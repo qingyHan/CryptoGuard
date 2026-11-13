@@ -7,7 +7,6 @@ import com.crypto.api.security.AuthContext;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.BacktestRunStore;
-import com.crypto.api.service.BacktestService;
 import com.crypto.api.service.PaperTradingService;
 import com.crypto.api.service.support.BacktestDataService;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
@@ -61,9 +60,6 @@ class BacktestRunControllerIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
-
-    @MockitoBean
-    private BacktestService backtestService;
 
     @MockitoBean
     private BacktestDataService backtestDataService;
@@ -287,6 +283,23 @@ class BacktestRunControllerIntegrationTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(40002))
                 .andExpect(jsonPath("$.message").value("run not found"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EmptySource
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/trades", "/equity"})
+    void persistedReadFailureReturnsAnErrorWithoutLeakingDetails(String suffix) throws Exception {
+        String runId = "1234567890abcdef1234567890abcdef";
+        when(persistenceService.canAccessRun(runId)).thenReturn(true);
+        when(persistenceService.loadPersistedResult(runId)).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("synthetic private database detail"));
+
+        mockMvc.perform(get("/api/backtests/runs/" + runId + suffix)
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(503))
+                .andExpect(jsonPath("$.message").value("依赖服务暂不可用，请稍后重试"));
+        org.mockito.Mockito.verify(backtestRunStore, org.mockito.Mockito.never()).put(any(), any());
     }
 
     private RequestPostProcessor authenticatedContext(Long userId, Long tenantId, String... roles) {

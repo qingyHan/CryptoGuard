@@ -49,14 +49,16 @@ class InMemoryBacktestJobStore implements BacktestJobStore {
 
     @Override
     public synchronized boolean markPhase(String jobId, BacktestJob.Phase phase, LocalDateTime at) {
-        return update(jobId, job -> job.status() == BacktestJob.Status.RUNNING,
+        return update(jobId, job -> job.status() == BacktestJob.Status.RUNNING
+                        && job.phase() != BacktestJob.Phase.PERSISTING && !job.cancelRequested(),
                 job -> with(job, job.status(), phase, job.cancelRequested(), null, null, null, job.startedAt(),
                         null, at));
     }
 
     @Override
     public synchronized boolean markSucceeded(String jobId, BacktestJob.RunRef runId, LocalDateTime at) {
-        return update(jobId, job -> job.status() == BacktestJob.Status.RUNNING,
+        return update(jobId, job -> job.status() == BacktestJob.Status.RUNNING
+                        && job.phase() == BacktestJob.Phase.PERSISTING,
                 job -> with(job, BacktestJob.Status.SUCCEEDED, BacktestJob.Phase.DONE, job.cancelRequested(), runId,
                         null, null, job.startedAt(), at, at));
     }
@@ -70,7 +72,7 @@ class InMemoryBacktestJobStore implements BacktestJobStore {
 
     @Override
     public synchronized boolean markCancelled(String jobId, LocalDateTime at) {
-        return update(jobId, job -> job.status().active(),
+        return update(jobId, job -> job.status().active() && job.phase() != BacktestJob.Phase.PERSISTING,
                 job -> with(job, BacktestJob.Status.CANCELLED, BacktestJob.Phase.DONE, true, null, null, null,
                         job.startedAt(), at, at));
     }

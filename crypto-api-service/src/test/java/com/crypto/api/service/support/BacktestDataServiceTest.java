@@ -10,6 +10,9 @@ import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,7 +20,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -157,6 +163,108 @@ class BacktestDataServiceTest {
                 () -> service.loadHistoricalKlines(params, new BacktestDataMeta()));
 
         assertTrue(error.getMessage().contains(String.valueOf(limits.getTradeMaxRows())));
+    }
+
+    @ParameterizedTest
+    @MethodSource("inputRevisions")
+    void dataVersionDetectsContentRevisionsWithUnchangedCountsAndBoundaries(Consumer<KlineData> revise) {
+        LocalDateTime start = LocalDateTime.of(2026, 4, 20, 10, 0);
+        KlineData middle = bar("BTC-USDT", "1m", start.plusMinutes(1), new BigDecimal("100"));
+        List<KlineData> bars = List.of(bar("BTC-USDT", "1m", start, BigDecimal.TEN), middle,
+                bar("BTC-USDT", "1m", start.plusMinutes(2), BigDecimal.TEN));
+        when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
+                .thenReturn(bars);
+        BacktestParams params = versionParams("KLINE", "BAR");
+        String original = version(params);
+
+        revise.accept(middle);
+
+        assertThat(version(params)).isNotEqualTo(original);
+    }
+
+    private static Stream<Consumer<KlineData>> inputRevisions() {
+        return Stream.of(
+                bar -> bar.setOpen(new BigDecimal("99")),
+                bar -> bar.setHigh(new BigDecimal("101")),
+                bar -> bar.setLow(new BigDecimal("98")),
+                bar -> bar.setClose(new BigDecimal("102")),
+                bar -> bar.setVolume(new BigDecimal("2")),
+                bar -> bar.setQuoteVolume(new BigDecimal("200")),
+                bar -> bar.setTrades(2),
+                bar -> bar.setOpenTime(bar.getOpenTime().plusNanos(1)),
+                bar -> bar.setCloseTime(bar.getCloseTime().plusNanos(1)),
+                bar -> bar.setQuoteVolume(null));
+    }
+
+    @Test
+    void dataVersionIgnoresInsertionTimeDecimalScaleAndRepositoryRowOrder() {
+        LocalDateTime start = LocalDateTime.of(2026, 4, 20, 10, 0);
+        KlineData first = bar("BTC-USDT", "1m", start, new BigDecimal("100"));
+        KlineData last = bar("BTC-USDT", "1m", start.plusMinutes(1), new BigDecimal("101"));
+        when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
+                .thenReturn(List.of(last, first)).thenReturn(List.of(first, last));
+        BacktestParams params = versionParams("KLINE", "BAR");
+        String original = version(params);
+        first.setInsertTime(start.plusDays(1));
+        first.setOpen(new BigDecimal("100.000"));
+        first.setVolume(new BigDecimal("1.000"));
+
+        assertThat(version(params)).isEqualTo(original);
+        // 按版本化字节协议独立构造的固定向量，防止编码变化却沿用 v1 身份。
+        assertThat(original).isEqualTo(
+                "bars-v1-sha256:9d8fb7a09483677980d2c54efa8e61761f4069fc29a7ee72419c26359025066b");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"BAR,100,1", "BAR,110,2", "TICK,100,1", "TICK,110,2"})
+    void tradeConversionsFingerprintTheActualOrderedEngineInput(String mode, String price, String quantity) {
+        LocalDateTime start = LocalDateTime.of(2026, 4, 20, 10, 0);
+        List<BacktestDataService.TradeTick> original = List.of(
+                new BacktestDataService.TradeTick(start, new BigDecimal("100"), BigDecimal.ONE),
+                new BacktestDataService.TradeTick(start.plusSeconds(10), new BigDecimal("110"), BigDecimal.ONE));
+        List<BacktestDataService.TradeTick> revised = List.of(original.get(0),
+                new BacktestDataService.TradeTick(start.plusSeconds(10),
+                        new BigDecimal(price), new BigDecimal(quantity)));
+        when(clickHouseJdbcTemplate.queryForObject(contains("count()"), eq(Long.class), any(), any(), any()))
+                .thenReturn(2L);
+        when(clickHouseJdbcTemplate.query(contains("SELECT event_time"),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<BacktestDataService.TradeTick>>any(),
+                any(), any(), any())).thenReturn(original).thenReturn(original).thenReturn(revised);
+        BacktestParams params = versionParams("TRADE", mode);
+        String first = version(params);
+
+        assertThat(version(params)).isEqualTo(first);
+        assertThat(version(params)).isNotEqualTo(first);
+    }
+
+    @Test
+    void tickVersionPreservesExecutionOrderForSimultaneousTrades() {
+        LocalDateTime start = LocalDateTime.of(2026, 4, 20, 10, 0);
+        var first = new BacktestDataService.TradeTick(start, BigDecimal.TEN, BigDecimal.ONE);
+        var second = new BacktestDataService.TradeTick(start, BigDecimal.ONE, BigDecimal.TEN);
+        when(clickHouseJdbcTemplate.queryForObject(contains("count()"), eq(Long.class), any(), any(), any()))
+                .thenReturn(2L);
+        when(clickHouseJdbcTemplate.query(contains("SELECT event_time"),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<BacktestDataService.TradeTick>>any(),
+                any(), any(), any())).thenReturn(List.of(first, second)).thenReturn(List.of(second, first));
+        BacktestParams params = versionParams("TRADE", "TICK");
+        String original = version(params);
+
+        assertThat(version(params)).isNotEqualTo(original);
+    }
+
+    private BacktestParams versionParams(String source, String mode) {
+        LocalDateTime start = LocalDateTime.of(2026, 4, 20, 10, 0);
+        return BacktestParams.builder().symbol("BTC-USDT").interval("1m").dataSource(source).engineMode(mode)
+                .startTime(DateTimeUtil.utcDateTimeToTimestamp(start))
+                .endTime(DateTimeUtil.utcDateTimeToTimestamp(start.plusMinutes(3))).build();
+    }
+
+    private String version(BacktestParams params) {
+        BacktestDataMeta meta = new BacktestDataMeta();
+        new BacktestDataService(clickHouseRepository, clickHouseJdbcTemplate, limits)
+                .loadHistoricalKlines(params, meta);
+        return meta.dataVersion;
     }
 
     private KlineData bar(String symbol, String interval, LocalDateTime openTime, BigDecimal close) {

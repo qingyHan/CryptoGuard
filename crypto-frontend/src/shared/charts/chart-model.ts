@@ -1,6 +1,6 @@
 /**
- * A Lightweight Charts instance driven imperatively: series are matched by id, data is replaced only
- * when it changed shape and otherwise extended point by point, and the theme comes from the design
+ * A Lightweight Charts instance driven imperatively: series are matched by id, complete snapshots
+ * retain revisions while matching prefixes allow live updates, and the theme comes from the design
  * tokens and can be applied again without rebuilding the chart.
  */
 import {
@@ -181,11 +181,28 @@ interface Entry {
   priceLines: IPriceLine[]
   /** The markers and lines last drawn, to leave them alone when they did not change. */
   decorations: string
-  /** The first and last time and the length last given, to tell an extension from a new series. */
-  first: number | undefined
-  last: number | undefined
-  length: number
+  /** The values last given to the engine; a matching time range can still contain revised data. */
+  points: readonly RenderedPoint[]
 }
+
+interface RenderedPoint {
+  time: UTCTimestamp
+  open?: number
+  high?: number
+  low?: number
+  close?: number
+  value?: number
+  color?: string
+}
+
+const samePoint = (left: RenderedPoint, right: RenderedPoint): boolean =>
+  left.time === right.time &&
+  left.open === right.open &&
+  left.high === right.high &&
+  left.low === right.low &&
+  left.close === right.close &&
+  left.value === right.value &&
+  left.color === right.color
 
 export interface ChartModel {
   setSeries: (series: readonly ChartSeries[]) => void
@@ -309,35 +326,40 @@ export function createChartModel(container: HTMLElement, surface: string, initia
                 ? { time: secondsOf(point.at) }
                 : { time: secondsOf(point.at), value: point.value },
             )
-    const first = points[0]?.time
+    const previous = entry.points
+    const changed = points.findIndex((point, index) => {
+      const prior = previous[index]
+      return prior === undefined || !samePoint(prior, point)
+    })
+    if (points.length === previous.length && changed === -1) return
     const last = points.at(-1)
-    // The same series grown by at most one point (or its last point revised) is extended in place;
-    // anything else replaces the data.
+    const priorLast = previous.at(-1)
+    // Only a matching prefix and a valid last-point change can use the engine's live-update protocol.
     const grows =
-      entry.length > 0 &&
-      first === entry.first &&
+      previous.length > 0 &&
       last !== undefined &&
-      entry.last !== undefined &&
-      last.time >= entry.last &&
-      (points.length === entry.length || points.length === entry.length + 1)
+      priorLast !== undefined &&
+      ((points.length === previous.length && changed === previous.length - 1 && last.time === priorLast.time) ||
+        (points.length === previous.length + 1 && changed === previous.length && last.time > priorLast.time))
     if (grows) entry.api.update(last)
     else {
       entry.api.setData(points)
-      // New candles (or a marked line) fill the width, however few there are, or show the latest of
-      // many; an extension keeps the reader's view.
-      const { visibleBars } = options
-      if (spec.kind === 'candles' && visibleBars !== undefined && points.length > visibleBars) {
-        chart.timeScale().setVisibleLogicalRange({
-          from: points.length - visibleBars,
-          to: points.length - 1 + ROOM_AFTER_LATEST,
-        })
-      } else if (spec.kind === 'candles' || (spec.kind !== 'volume' && spec.markers !== undefined)) {
-        chart.timeScale().fitContent()
+      const sameTimeline =
+        points.length === previous.length && points.every((point, index) => point.time === previous[index]?.time)
+      // A value correction keeps the reader's view; a new window gets its initial readable range.
+      if (!sameTimeline) {
+        const { visibleBars } = options
+        if (spec.kind === 'candles' && visibleBars !== undefined && points.length > visibleBars) {
+          chart.timeScale().setVisibleLogicalRange({
+            from: points.length - visibleBars,
+            to: points.length - 1 + ROOM_AFTER_LATEST,
+          })
+        } else if (spec.kind === 'candles' || (spec.kind !== 'volume' && spec.markers !== undefined)) {
+          chart.timeScale().fitContent()
+        }
       }
     }
-    entry.first = first
-    entry.last = last?.time
-    entry.length = points.length
+    entry.points = points
   }
 
   /** Draws a series' markers (and a candle series' price lines) in the current colours, when they changed or `force`. */
@@ -397,9 +419,7 @@ export function createChartModel(container: HTMLElement, surface: string, initia
             markers: undefined,
             priceLines: [],
             decorations: '',
-            first: undefined,
-            last: undefined,
-            length: 0,
+            points: [],
           }
           entries.set(spec.id, entry)
           styleSeries(spec, entry.api)
@@ -423,9 +443,8 @@ export function createChartModel(container: HTMLElement, surface: string, initia
         const entry = entries.get(spec.id)
         if (entry === undefined) continue
         styleSeries(spec, entry.api)
-        // Volume bars carry their colour in the data, so they are written again in the new colours.
+        // Volume bars carry their colour in the data, so compare them against the new palette.
         if (spec.kind === 'volume') {
-          entry.length = 0
           write(spec, entry)
         }
         decorate(spec, entry, true)

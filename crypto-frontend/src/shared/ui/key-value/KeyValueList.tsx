@@ -12,7 +12,7 @@ export function KeyValueList({ items }: { items: readonly KeyValue[] }): React.J
       {items.map((item) => (
         <div key={item.key} className="contents">
           <dt className="text-text-3">{item.key}</dt>
-          <dd className="m-0 min-w-0 text-text-1">{item.value}</dd>
+          <dd className="m-0 min-w-0 wrap-anywhere text-text-1">{item.value}</dd>
         </div>
       ))}
     </dl>

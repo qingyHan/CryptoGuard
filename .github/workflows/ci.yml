@@ -35,6 +35,9 @@ jobs:
       - name: MySQL versioned migration integration gate
         run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=MysqlMigrationIntegrationTest test
 
+      - name: MySQL backtest commit and cancellation integration gate
+        run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=JdbcBacktestJobStoreIntegrationTest test
+
       - name: ClickHouse versioned migration integration gate
         run: |
           set -euo pipefail

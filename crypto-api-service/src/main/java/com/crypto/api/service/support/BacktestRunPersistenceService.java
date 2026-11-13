@@ -10,11 +10,13 @@ import com.crypto.api.repository.BacktestRunMapper;
 import com.crypto.api.repository.BacktestRunTagMapper;
 import com.crypto.api.port.outbound.BuildIdentityProvider;
 import com.crypto.api.security.CurrentUserContext;
+import com.crypto.api.service.backtest.BacktestJob;
+import com.crypto.api.service.backtest.BacktestJobStore;
 import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +25,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 
 /**
  * 回测运行持久化服务
@@ -31,7 +34,6 @@ import java.util.Map;
  * 并提供跨租户访问控制校验。
  * </p>
  */
-@Slf4j
 @Service
 public class BacktestRunPersistenceService {
 
@@ -43,17 +45,20 @@ public class BacktestRunPersistenceService {
     private final BuildIdentityProvider buildIdentityProvider;
     private final ObjectMapper objectMapper;
     private final BacktestRunSchemaSupport schemaSupport;
+    private final BacktestJobStore jobStore;
 
     public BacktestRunPersistenceService(BacktestRunMapper backtestRunMapper,
                                           BacktestRunTagMapper backtestRunTagMapper,
                                           BuildIdentityProvider buildIdentityProvider,
                                           ObjectMapper objectMapper,
-                                          BacktestRunSchemaSupport schemaSupport) {
+                                          BacktestRunSchemaSupport schemaSupport,
+                                          BacktestJobStore jobStore) {
         this.backtestRunMapper = backtestRunMapper;
         this.backtestRunTagMapper = backtestRunTagMapper;
         this.buildIdentityProvider = buildIdentityProvider;
         this.objectMapper = objectMapper;
         this.schemaSupport = schemaSupport;
+        this.jobStore = jobStore;
     }
 
     /**
@@ -63,8 +68,27 @@ public class BacktestRunPersistenceService {
      * 是后续授权读取及从回测创建模拟盘的可信来源，因此任一写入失败都必须回滚并向上
      * 传播，不能把仅内存结果伪装成已完成的持久化运行。</p>
      */
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional(transactionManager = "mysqlTransactionManager")
     public void persistRun(String runId, BacktestParams params, BacktestResult result, BacktestDataMeta dataMeta) {
+        writeRun(runId, params, result, dataMeta);
+    }
+
+    /** 任务成功引用、运行与来源标签在同一 MySQL 事务中提交，不向外暴露中间状态。 */
+    @Transactional(transactionManager = "mysqlTransactionManager")
+    public void persistJobRun(String jobId, String runId, BacktestParams params, BacktestResult result,
+            BacktestDataMeta dataMeta) {
+        BacktestJob.RunRef run = new BacktestJob.RunRef(runId, dataMeta.dataSource, dataMeta.engineMode,
+                dataMeta.dataVersion);
+        if (!jobStore.markSucceeded(jobId, run, DateTimeUtil.nowUtc())) {
+            throw new CancellationException("backtest job is no longer ready to commit");
+        }
+        writeRun(runId, params, result, dataMeta);
+    }
+
+    private void writeRun(String runId, BacktestParams params, BacktestResult result, BacktestDataMeta dataMeta) {
+        if (!schemaSupport.isResultJsonColumnAvailable()) {
+            throw new IllegalStateException("Backtest result schema is unavailable; apply the MySQL migrations first");
+        }
         Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.userIdOrNull();
         LocalDateTime start = toDateTime(params.getStartTime());
@@ -74,7 +98,7 @@ public class BacktestRunPersistenceService {
         BigDecimal finalCash = BigDecimal.valueOf(result.getFinalCapital());
         String paramsSnapshot = buildParamsSnapshot(params);
         String dataSnapshot = buildDataSnapshot(params, dataMeta);
-        String resultSnapshot = schemaSupport.isResultJsonColumnAvailable() ? resultJson(result) : null;
+        String resultSnapshot = resultJson(result);
         String codeVersion = buildIdentityProvider.getCodeVersion();
         String buildTime = buildIdentityProvider.getBuildTime();
         String paramsHash = computeParamsHash(paramsSnapshot, dataSnapshot, codeVersion);
@@ -116,16 +140,7 @@ public class BacktestRunPersistenceService {
      * <p>若历史记录尚未保存完整结果，则回退到摘要结果，避免旧数据完全不可读。</p>
      */
     public BacktestResult loadPersistedResult(String runId) {
-        try {
-            BacktestRun run = loadRunById(runId);
-            if (run == null) {
-                return null;
-            }
-            return restoreResult(run);
-        } catch (Exception ex) {
-            log.warn("Load persisted backtest run failed: runId={}, err={}", runId, ex.getMessage());
-            return null;
-        }
+        return restoreResult(loadRunById(runId));
     }
 
     /**
@@ -215,14 +230,12 @@ public class BacktestRunPersistenceService {
         }
         try {
             BacktestParams params = objectMapper.readValue(run.getParamsJson(), BacktestParams.class);
-            if (params.getSymbol() == null || params.getSymbol().isBlank()) {
-                return null;
+            if (params == null || params.getSymbol() == null || params.getSymbol().isBlank()) {
+                throw new IllegalStateException("Persisted backtest parameters are invalid: " + runId);
             }
             return new BacktestRunSource(run.getRunId(), params, extractDataVersion(run.getDataSnapshot()), run.getCodeVersion());
-        } catch (Exception ex) {
-            log.warn("Load persisted backtest source failed: runId={}, reason={}",
-                    runId, ex.getClass().getSimpleName());
-            return null;
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Persisted backtest parameters could not be decoded: " + runId, ex);
         }
     }
 
@@ -231,10 +244,21 @@ public class BacktestRunPersistenceService {
             return "UNKNOWN";
         }
         try {
-            String value = objectMapper.readTree(dataSnapshot).path("dataVersion").asText("");
+            var snapshot = objectMapper.readTree(dataSnapshot);
+            if (!snapshot.isObject()) {
+                throw new IllegalStateException("Persisted backtest manifest must be an object");
+            }
+            var version = snapshot.get("dataVersion");
+            if (version == null || version.isNull()) {
+                return "UNKNOWN";
+            }
+            if (!version.isTextual()) {
+                throw new IllegalStateException("Persisted backtest data version must be text");
+            }
+            String value = version.textValue();
             return value.isBlank() ? "UNKNOWN" : value;
-        } catch (Exception ex) {
-            return "UNKNOWN";
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Persisted backtest manifest could not be decoded", ex);
         }
     }
 
@@ -258,6 +282,9 @@ public class BacktestRunPersistenceService {
         if (resultJson != null && !resultJson.isBlank()) {
             try {
                 BacktestResult parsed = objectMapper.readValue(resultJson, BacktestResult.class);
+                if (parsed == null) {
+                    throw new IllegalStateException("Persisted backtest result must be an object: " + run.getRunId());
+                }
                 if (parsed.getTrades() == null) {
                     parsed.setTrades(new ArrayList<>());
                 }
@@ -265,9 +292,8 @@ public class BacktestRunPersistenceService {
                     parsed.setEquityCurve(new ArrayList<>());
                 }
                 return parsed;
-            } catch (Exception ex) {
-                log.warn("Deserialize persisted backtest result failed: runId={}, err={}",
-                        run.getRunId(), ex.getMessage());
+            } catch (JsonProcessingException ex) {
+                throw new IllegalStateException("Persisted backtest result could not be decoded: " + run.getRunId(), ex);
             }
         }
 
@@ -286,41 +312,37 @@ public class BacktestRunPersistenceService {
         if (params == null) {
             return;
         }
-        try {
-            LocalDateTime now = DateTimeUtil.nowUtc();
-            if (dataMeta != null) {
-                insertTagIfPresent(runId, "data_version", dataMeta.dataVersion, now);
-                insertTag(runId, "engine_mode", dataMeta.engineMode, now);
-                insertTag(runId, "data_source", dataMeta.dataSource, now);
-                insertTag(runId, "data_count", String.valueOf(dataMeta.dataCount), now);
-                if (dataMeta.rawCount > 0) {
-                    insertTag(runId, "raw_count", String.valueOf(dataMeta.rawCount), now);
-                }
-                if (dataMeta.dataStart != null) {
-                    insertTag(runId, "data_start", formatDateTime(dataMeta.dataStart), now);
-                }
-                if (dataMeta.dataEnd != null) {
-                    insertTag(runId, "data_end", formatDateTime(dataMeta.dataEnd), now);
-                }
-                insertTagIfPresent(runId, "code_version", dataMeta.codeVersion, now);
-                insertTagIfPresent(runId, "build_time", dataMeta.buildTime, now);
-                insertTagIfPresent(runId, "params_hash", dataMeta.paramsHash, now);
+        LocalDateTime now = DateTimeUtil.nowUtc();
+        if (dataMeta != null) {
+            insertTagIfPresent(runId, "data_version", dataMeta.dataVersion, now);
+            insertTag(runId, "engine_mode", dataMeta.engineMode, now);
+            insertTag(runId, "data_source", dataMeta.dataSource, now);
+            insertTag(runId, "data_count", String.valueOf(dataMeta.dataCount), now);
+            if (dataMeta.rawCount > 0) {
+                insertTag(runId, "raw_count", String.valueOf(dataMeta.rawCount), now);
             }
-            if (params.getStrategyParams() != null && !params.getStrategyParams().isEmpty()) {
-                String json = safeToJson(params.getStrategyParams());
-                insertTag(runId, "strategy_params", json, now);
+            if (dataMeta.dataStart != null) {
+                insertTag(runId, "data_start", formatDateTime(dataMeta.dataStart), now);
             }
-            if (params.getFeeRate() != null) {
-                insertTag(runId, "fee_rate", params.getFeeRate().toPlainString(), now);
+            if (dataMeta.dataEnd != null) {
+                insertTag(runId, "data_end", formatDateTime(dataMeta.dataEnd), now);
             }
-            if (params.getSlippageBps() != null) {
-                insertTag(runId, "slippage_bps", String.valueOf(params.getSlippageBps()), now);
-            }
-            if (params.getPositionSize() != null) {
-                insertTag(runId, "position_size", params.getPositionSize().toPlainString(), now);
-            }
-        } catch (Exception ex) {
-            log.debug("Persist run tags failed: {}", ex.getMessage());
+            insertTagIfPresent(runId, "code_version", dataMeta.codeVersion, now);
+            insertTagIfPresent(runId, "build_time", dataMeta.buildTime, now);
+            insertTagIfPresent(runId, "params_hash", dataMeta.paramsHash, now);
+        }
+        if (params.getStrategyParams() != null && !params.getStrategyParams().isEmpty()) {
+            String json = safeToJson(params.getStrategyParams());
+            insertTag(runId, "strategy_params", json, now);
+        }
+        if (params.getFeeRate() != null) {
+            insertTag(runId, "fee_rate", params.getFeeRate().toPlainString(), now);
+        }
+        if (params.getSlippageBps() != null) {
+            insertTag(runId, "slippage_bps", String.valueOf(params.getSlippageBps()), now);
+        }
+        if (params.getPositionSize() != null) {
+            insertTag(runId, "position_size", params.getPositionSize().toPlainString(), now);
         }
     }
 

@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+function timeOf(point: unknown): number {
+  if (typeof point !== 'object' || point === null || !('time' in point) || typeof point.time !== 'number')
+    throw new TypeError('The chart point needs a timestamp.')
+  return point.time
+}
+
 /** A stand-in for Lightweight Charts that records what the model asks of it. */
 const recorded = vi.hoisted(() => {
   interface SeriesOptions {
@@ -35,6 +41,13 @@ const recorded = vi.hoisted(() => {
       },
       update: (point: unknown) => {
         entry.updates.push(point)
+        const previous = entry.data.at(-1)
+        if (previous !== undefined && timeOf(point) < timeOf(previous))
+          throw new RangeError('A live update cannot replace an earlier chart point.')
+        entry.data =
+          previous !== undefined && timeOf(point) === timeOf(previous)
+            ? [...entry.data.slice(0, -1), point]
+            : [...entry.data, point]
       },
       applyOptions: (options: SeriesOptions) => {
         entry.options.push(options)
@@ -150,11 +163,138 @@ describe('chart model', () => {
     model.setSeries([{ id: 'score', kind: 'line', tone: 'brand', points: [...points, { at: minute(3), value: 4 }] }])
 
     const series = recorded.charts[0]?.series[0]
-    expect(series?.data).toHaveLength(3)
+    expect(series?.data).toEqual([
+      { time: minute(0) / 1000, value: 0 },
+      { time: minute(1) / 1000, value: 1 },
+      { time: minute(2) / 1000, value: 2 },
+      { time: minute(3) / 1000, value: 4 },
+    ])
     expect(series?.updates).toEqual([
       { time: minute(3) / 1000, value: 3 },
       { time: minute(3) / 1000, value: 4 },
     ])
+  })
+
+  it.each(['line', 'area'] as const)('shows an interior revision in a %s with unchanged time bounds', (kind) => {
+    const model = createChartModel(document.createElement('div'), 'ink-1', options)
+    const points = [0, 1, 2].map((index) => ({ at: minute(index), value: index }))
+    model.setSeries([{ id: 'score', kind, tone: 'brand', points }])
+    model.setSeries([
+      {
+        id: 'score',
+        kind,
+        tone: 'brand',
+        points: points.map((point, index) => ({ at: point.at, value: index === 1 ? 9 : point.value })),
+      },
+    ])
+
+    expect(recorded.charts[0]?.series[0]?.data).toEqual([
+      { time: minute(0) / 1000, value: 0 },
+      { time: minute(1) / 1000, value: 9 },
+      { time: minute(2) / 1000, value: 2 },
+    ])
+  })
+
+  it('shows revised historical candles without moving the reader’s view', () => {
+    const model = createChartModel(document.createElement('div'), 'ink-1', { ...options, visibleBars: 2 })
+    const points = [0, 1, 2].map(candle)
+    model.setSeries([{ id: 'price', kind: 'candles', points }])
+    const before = [...(recorded.charts[0]?.views ?? [])]
+    model.setSeries([
+      {
+        id: 'price',
+        kind: 'candles',
+        points: points.map((point, index) => (index === 1 ? Object.assign({}, point, { close: 1.8 }) : point)),
+      },
+    ])
+
+    expect(recorded.charts[0]?.series[0]?.data[1]).toMatchObject({ time: minute(1) / 1000, close: 1.8 })
+    expect(recorded.charts[0]?.views).toEqual(before)
+  })
+
+  it('shows a historical volume direction revision even when its amount did not change', () => {
+    const style = document.documentElement.style
+    style.setProperty('--cg-up', '#11aa44')
+    style.setProperty('--cg-down', '#dd3344')
+    try {
+      const model = createChartModel(document.createElement('div'), 'ink-1', options)
+      const points = [0, 1, 2].map((index) => ({ at: minute(index), value: 7, rising: false }))
+      model.setSeries([{ id: 'volume', kind: 'volume', points }])
+      model.setSeries([
+        {
+          id: 'volume',
+          kind: 'volume',
+          points: points.map((point, index) => ({
+            at: point.at,
+            value: point.value,
+            rising: index === 1 || point.rising,
+          })),
+        },
+      ])
+
+      expect(recorded.charts[0]?.series[0]?.data[1]).toEqual({ time: minute(1) / 1000, value: 7, color: '#11aa443d' })
+    } finally {
+      style.removeProperty('--cg-up')
+      style.removeProperty('--cg-down')
+    }
+  })
+
+  it('does not retain the old last point when a same-length sequence changes its last time', () => {
+    const model = createChartModel(document.createElement('div'), 'ink-1', options)
+    const points = [0, 1, 2].map((index) => ({ at: minute(index), value: index }))
+    model.setSeries([{ id: 'score', kind: 'line', tone: 'brand', points }])
+    model.setSeries([
+      {
+        id: 'score',
+        kind: 'line',
+        tone: 'brand',
+        points: [...points.slice(0, 2), { at: minute(3), value: 3 }],
+      },
+    ])
+
+    expect(recorded.charts[0]?.series[0]?.data).toEqual([
+      { time: minute(0) / 1000, value: 0 },
+      { time: minute(1) / 1000, value: 1 },
+      { time: minute(3) / 1000, value: 3 },
+    ])
+  })
+
+  it('keeps a correction to the former last point when a new point arrives with it', () => {
+    const model = createChartModel(document.createElement('div'), 'ink-1', options)
+    const points = [0, 1, 2].map((index) => ({ at: minute(index), value: index }))
+    model.setSeries([{ id: 'score', kind: 'line', tone: 'brand', points }])
+    model.setSeries([
+      {
+        id: 'score',
+        kind: 'line',
+        tone: 'brand',
+        points: [...points.slice(0, 2), { at: minute(2), value: 9 }, { at: minute(3), value: 3 }],
+      },
+    ])
+
+    expect(recorded.charts[0]?.series[0]?.data).toEqual([
+      { time: minute(0) / 1000, value: 0 },
+      { time: minute(1) / 1000, value: 1 },
+      { time: minute(2) / 1000, value: 9 },
+      { time: minute(3) / 1000, value: 3 },
+    ])
+  })
+
+  it('does not rewrite an unchanged sequence', () => {
+    const model = createChartModel(document.createElement('div'), 'ink-1', options)
+    const points = [0, 1, 2].map((index) => ({ at: minute(index), value: index }))
+    model.setSeries([{ id: 'score', kind: 'line', tone: 'brand', points }])
+    model.setSeries([
+      {
+        id: 'score',
+        kind: 'line',
+        tone: 'brand',
+        points: points.map((point) => ({ at: point.at, value: point.value })),
+      },
+    ])
+
+    expect(recorded.charts[0]?.series[0]?.data).toHaveLength(3)
+    expect(recorded.charts[0]?.series[0]?.updates).toEqual([])
   })
 
   it('replaces the data when the series moved on or shrank', () => {

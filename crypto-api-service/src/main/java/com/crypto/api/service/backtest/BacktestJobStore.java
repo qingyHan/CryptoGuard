@@ -22,16 +22,16 @@ public interface BacktestJobStore {
     /** QUEUED → RUNNING（未请求取消时）。 */
     boolean markRunning(String jobId, LocalDateTime at);
 
-    /** RUNNING 中推进阶段。 */
+    /** 未取消的 RUNNING 中推进阶段；进入 PERSISTING 后不再回退。 */
     boolean markPhase(String jobId, BacktestJob.Phase phase, LocalDateTime at);
 
-    /** 执行中 → 成功（RUNNING → SUCCEEDED）。 */
+    /** RUNNING/PERSISTING → SUCCEEDED；调用方与运行及来源写入共用 MySQL 事务。 */
     boolean markSucceeded(String jobId, BacktestJob.RunRef run, LocalDateTime at);
 
     /** 进行中 → FAILED。 */
     boolean markFailed(String jobId, int errorCode, String errorMessage, LocalDateTime at);
 
-    /** 进行中 → CANCELLED。 */
+    /** 尚未进入 PERSISTING 的进行中任务 → CANCELLED。 */
     boolean markCancelled(String jobId, LocalDateTime at);
 
     /** 进行中的任务登记取消请求；任务已结束时返回 false。 */

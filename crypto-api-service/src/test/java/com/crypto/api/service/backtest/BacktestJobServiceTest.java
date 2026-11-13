@@ -27,11 +27,13 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -62,13 +64,29 @@ class BacktestJobServiceTest {
     }
 
     private BacktestJobService service(ExecutorService executorService) {
+        return service(executorService, store);
+    }
+
+    private BacktestJobService service(ExecutorService executorService, BacktestJobStore jobStore) {
         pool = executorService;
-        return new BacktestJobService(store, executor, properties, new ObjectMapper(), executorService, now::get,
+        return new BacktestJobService(jobStore, executor, properties, new ObjectMapper(), executorService, now::get,
                 "api-test");
     }
 
     private BacktestJobService service() {
         return service(new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>()));
+    }
+
+    /** 计算出口替身模拟执行器的提交契约；真实运行、标签及状态的联合事务由 MySQL 集成测试验证。 */
+    private Map<String, Object> complete(String jobId, Map<String, Object> result) {
+        BacktestJob job = store.find(jobId).orElseThrow();
+        if (job.phase() != BacktestJob.Phase.PERSISTING) {
+            assertThat(store.markPhase(jobId, BacktestJob.Phase.PERSISTING, now.get())).isTrue();
+        }
+        assertThat(store.markSucceeded(jobId, new BacktestJob.RunRef((String) result.get("runId"),
+                (String) result.get("dataSource"), (String) result.get("engineMode"),
+                (String) result.get("dataVersion")), now.get())).isTrue();
+        return result;
     }
 
     private static BacktestParams params() {
@@ -91,13 +109,14 @@ class BacktestJobServiceTest {
     @DisplayName("提交即返回排队中的任务；执行线程沿用提交者身份，按阶段推进后成功并记下 runId")
     void submittedJobRunsAsTheSubmitterAndSucceeds() throws Exception {
         AtomicReference<Long> workerUser = new AtomicReference<>();
-        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
             workerUser.set(CurrentUserContext.userIdOrNull());
             BacktestRunExecutor.Progress progress = invocation.getArgument(1);
             progress.enter(BacktestJob.Phase.LOADING_DATA);
             progress.enter(BacktestJob.Phase.RUNNING_STRATEGY);
             progress.enter(BacktestJob.Phase.PERSISTING);
-            return Map.of("runId", "run-1", "dataSource", "clickhouse.kline_1m", "engineMode", "KLINE");
+            return complete(invocation.getArgument(2),
+                    Map.of("runId", "run-1", "dataSource", "KLINE", "engineMode", "BAR"));
         });
 
         BacktestJob submitted = service().submit(params());
@@ -107,7 +126,7 @@ class BacktestJobServiceTest {
         assertThat(submitted.userId()).isEqualTo(7L);
         BacktestJob done = await(submitted.jobId(), BacktestJob.Status.SUCCEEDED);
         assertThat(done.run()).as("数据来源随运行记下；后端没给的数据版本为 null")
-                .isEqualTo(new BacktestJob.RunRef("run-1", "clickhouse.kline_1m", "KLINE", null));
+                .isEqualTo(new BacktestJob.RunRef("run-1", "KLINE", "BAR", null));
         assertThat(done.phase()).isEqualTo(BacktestJob.Phase.DONE);
         assertThat(done.startedAt()).isEqualTo(T0);
         assertThat(done.finishedAt()).isEqualTo(T0);
@@ -132,9 +151,9 @@ class BacktestJobServiceTest {
     void perUserLimitIsEnforced() throws Exception {
         properties.setMaxActivePerUser(1);
         CountDownLatch release = new CountDownLatch(1);
-        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
             release.await();
-            return Map.of("runId", "run-1");
+            return complete(invocation.getArgument(2), Map.of("runId", "run-1"));
         });
         BacktestJobService service = service();
         service.submit(params());
@@ -158,9 +177,9 @@ class BacktestJobServiceTest {
     void fullQueueIsRejectedAndRecorded() throws Exception {
         properties.setMaxActivePerUser(5);
         CountDownLatch release = new CountDownLatch(1);
-        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
             release.await();
-            return Map.of("runId", "run-1");
+            return complete(invocation.getArgument(2), Map.of("runId", "run-1"));
         });
         BacktestJobService service = service(new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
                 new SynchronousQueue<>()));
@@ -178,7 +197,7 @@ class BacktestJobServiceTest {
     @Test
     @DisplayName("业务拒绝（如数据量超限）记下业务码与原因")
     void businessFailureKeepsItsReason() throws Exception {
-        when(executor.execute(any(), any())).thenThrow(new BusinessException(BizCode.BACKTEST_DATA_TOO_LARGE,
+        when(executor.executeJob(any(), any(), any())).thenThrow(new BusinessException(BizCode.BACKTEST_DATA_TOO_LARGE,
                 "kline rows 200000 exceed limit 100000"));
 
         BacktestJob job = service().submit(params());
@@ -191,7 +210,7 @@ class BacktestJobServiceTest {
     @Test
     @DisplayName("参数类拒绝（如 K 线不足预热）与同步接口一样按 400 类业务原因记下，不当作内部错误")
     void argumentRejectionKeepsItsReason() throws Exception {
-        when(executor.execute(any(), any())).thenThrow(new IllegalArgumentException(
+        when(executor.executeJob(any(), any(), any())).thenThrow(new IllegalArgumentException(
                 "Insufficient data for MACD Cross Strategy backtest (need >= 34 bars, got 1)"));
 
         BacktestJob job = service().submit(params());
@@ -205,7 +224,7 @@ class BacktestJobServiceTest {
     @Test
     @DisplayName("内部错误只记通用说明，不把异常细节写进对外可见的任务")
     void internalFailureDoesNotLeakDetails() throws Exception {
-        when(executor.execute(any(), any())).thenThrow(new IllegalStateException("jdbc:clickhouse://secret-host"));
+        when(executor.executeJob(any(), any(), any())).thenThrow(new IllegalStateException("jdbc:clickhouse://secret-host"));
 
         BacktestJob job = service().submit(params());
 
@@ -218,7 +237,7 @@ class BacktestJobServiceTest {
     @DisplayName("取消执行中的任务：中断执行线程，任务结束为已取消，不记 runId")
     void cancellingARunningJobInterruptsIt() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
-        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
             started.countDown();
             try {
                 Thread.sleep(10_000);
@@ -227,7 +246,7 @@ class BacktestJobServiceTest {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException("query interrupted");
             }
-            return Map.of("runId", "never");
+            return complete(invocation.getArgument(2), Map.of("runId", "never"));
         });
         BacktestJobService service = service();
         BacktestJob job = service.submit(params());
@@ -246,12 +265,12 @@ class BacktestJobServiceTest {
     void cancellingWhilePersistingIsTooLate() throws Exception {
         CountDownLatch persisting = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
             BacktestRunExecutor.Progress progress = invocation.getArgument(1);
             progress.enter(BacktestJob.Phase.PERSISTING);
             persisting.countDown();
             release.await();
-            return Map.of("runId", "run-stored");
+            return complete(invocation.getArgument(2), Map.of("runId", "run-stored"));
         });
         BacktestJobService service = service();
         BacktestJob job = service.submit(params());
@@ -267,13 +286,77 @@ class BacktestJobServiceTest {
     }
 
     @Test
+    void interruptedPersistenceFailureEndsAsFailedInsteadOfLeavingAnActiveJob() throws Exception {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
+            BacktestRunExecutor.Progress progress = invocation.getArgument(1);
+            progress.enter(BacktestJob.Phase.PERSISTING);
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("persistence interrupted before commit");
+        });
+
+        BacktestJob submitted = service().submit(params());
+
+        BacktestJob failed = await(submitted.jobId(), BacktestJob.Status.FAILED);
+        assertThat(failed.runId()).isNull();
+        assertThat(failed.errorCode()).isEqualTo(500);
+    }
+
+    @Test
+    void cancellationWithAQueuedSnapshotCannotOverwriteAWorkerThatHasEnteredPersistence() throws Exception {
+        CountDownLatch startWorker = new CountDownLatch(1);
+        CountDownLatch persisting = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        var single = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<Runnable>());
+        BacktestJobStore racingStore = mock(BacktestJobStore.class, org.mockito.AdditionalAnswers.delegatesTo(store));
+        BacktestJobService service = service(single, racingStore);
+        single.submit(() -> {
+            try {
+                startWorker.await();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
+            BacktestRunExecutor.Progress progress = invocation.getArgument(1);
+            progress.enter(BacktestJob.Phase.PERSISTING);
+            persisting.countDown();
+            assertThat(commit.await(5, TimeUnit.SECONDS)).isTrue();
+            return complete(invocation.getArgument(2), Map.of("runId", "run-after-old-snapshot"));
+        });
+        BacktestJob submitted = service.submit(params());
+        AtomicBoolean firstRead = new AtomicBoolean(true);
+        Thread canceller = Thread.currentThread();
+        doAnswer(invocation -> {
+            var snapshot = store.find(submitted.jobId());
+            if (Thread.currentThread() == canceller && firstRead.getAndSet(false)) {
+                startWorker.countDown();
+                assertThat(persisting.await(5, TimeUnit.SECONDS)).isTrue();
+            }
+            return snapshot;
+        }).when(racingStore).find(submitted.jobId());
+
+        try {
+            BacktestJob answered = service.cancel(submitted.jobId());
+
+            assertThat(answered.status()).isEqualTo(BacktestJob.Status.RUNNING);
+            assertThat(answered.phase()).isEqualTo(BacktestJob.Phase.PERSISTING);
+            assertThat(answered.cancelRequested()).isTrue();
+        } finally {
+            startWorker.countDown();
+            commit.countDown();
+        }
+        assertThat(await(submitted.jobId(), BacktestJob.Status.SUCCEEDED).runId())
+                .isEqualTo("run-after-old-snapshot");
+    }
+
+    @Test
     @DisplayName("取消排队中的任务：立即结束，之后也不会执行")
     void cancellingAQueuedJobEndsItBeforeItRuns() throws Exception {
         properties.setMaxActivePerUser(5);
         CountDownLatch release = new CountDownLatch(1);
-        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
             release.await();
-            return Map.of("runId", "run-1");
+            return complete(invocation.getArgument(2), Map.of("runId", "run-1"));
         });
         BacktestJobService service = service();
         BacktestJob first = service.submit(params());
@@ -286,14 +369,14 @@ class BacktestJobServiceTest {
         release.countDown();
         await(first.jobId(), BacktestJob.Status.SUCCEEDED);
         Thread.sleep(100);
-        verify(executor, times(1)).execute(any(), any());
+        verify(executor, times(1)).executeJob(any(), any(), any());
         assertThat(store.find(queued.jobId()).orElseThrow().status()).isEqualTo(BacktestJob.Status.CANCELLED);
     }
 
     @Test
     @DisplayName("已结束的任务不能再取消（409）")
     void finishedJobCannotBeCancelled() throws Exception {
-        when(executor.execute(any(), any())).thenReturn(Map.of("runId", "run-1"));
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> complete(invocation.getArgument(2), Map.of("runId", "run-1")));
         BacktestJobService service = service();
         BacktestJob job = service.submit(params());
         await(job.jobId(), BacktestJob.Status.SUCCEEDED);
@@ -306,7 +389,7 @@ class BacktestJobServiceTest {
     @Test
     @DisplayName("他人的任务对普通用户不可见（404）；同租户管理员可见，其他租户不可见")
     void jobsAreScopedToTheirOwner() throws Exception {
-        when(executor.execute(any(), any())).thenReturn(Map.of("runId", "run-1"));
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> complete(invocation.getArgument(2), Map.of("runId", "run-1")));
         BacktestJobService service = service();
         BacktestJob job = service.submit(params());
         await(job.jobId(), BacktestJob.Status.SUCCEEDED);
@@ -327,7 +410,7 @@ class BacktestJobServiceTest {
     @DisplayName("其他实例登记的取消由心跳执行")
     void heartbeatAppliesCancelsRequestedElsewhere() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
-        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
             started.countDown();
             try {
                 Thread.sleep(10_000);
@@ -335,7 +418,7 @@ class BacktestJobServiceTest {
                 // 与执行器的检查点一致：中断后以 CancellationException 结束
                 throw new CancellationException("backtest cancelled");
             }
-            return Map.of("runId", "never");
+            return complete(invocation.getArgument(2), Map.of("runId", "never"));
         });
         BacktestJobService service = service();
         BacktestJob job = service.submit(params());
@@ -353,9 +436,9 @@ class BacktestJobServiceTest {
     @DisplayName("心跳过期的他处任务判为失联失败；本实例仍在执行的任务不受影响")
     void staleJobsOfLostWorkersAreFailed() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
-        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
             release.await();
-            return Map.of("runId", "run-1");
+            return complete(invocation.getArgument(2), Map.of("runId", "run-1"));
         });
         BacktestJobService service = service();
         BacktestJob mine = service.submit(params());
@@ -381,12 +464,12 @@ class BacktestJobServiceTest {
     void aJobFailedMeanwhileStaysFailed() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+        when(executor.executeJob(any(), any(), any())).thenAnswer(invocation -> {
             started.countDown();
             release.await();
             BacktestRunExecutor.Progress progress = invocation.getArgument(1);
             progress.enter(BacktestJob.Phase.PERSISTING);
-            return Map.of("runId", "late");
+            return complete(invocation.getArgument(2), Map.of("runId", "late"));
         });
         BacktestJob job = service().submit(params());
         assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();

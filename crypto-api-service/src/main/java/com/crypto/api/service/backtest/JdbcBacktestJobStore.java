@@ -85,7 +85,7 @@ public class JdbcBacktestJobStore implements BacktestJobStore {
     public boolean markPhase(String jobId, BacktestJob.Phase phase, LocalDateTime at) {
         return jdbc.update("""
                 UPDATE backtest_jobs SET phase = ?, heartbeat_at = ?
-                WHERE job_id = ? AND status = 'RUNNING'
+                WHERE job_id = ? AND status = 'RUNNING' AND phase <> 'PERSISTING' AND cancel_requested = 0
                 """, phase.name(), at, jobId) == 1;
     }
 
@@ -94,7 +94,7 @@ public class JdbcBacktestJobStore implements BacktestJobStore {
         return jdbc.update("""
                 UPDATE backtest_jobs SET status = 'SUCCEEDED', phase = 'DONE', run_id = ?, data_source = ?,
                     engine_mode = ?, data_version = ?, finished_at = ?, heartbeat_at = ?
-                WHERE job_id = ? AND status = 'RUNNING'
+                WHERE job_id = ? AND status = 'RUNNING' AND phase = 'PERSISTING'
                 """, run.runId(), run.dataSource(), run.engineMode(), run.dataVersion(), at, at, jobId) == 1;
     }
 
@@ -112,7 +112,7 @@ public class JdbcBacktestJobStore implements BacktestJobStore {
         return jdbc.update("""
                 UPDATE backtest_jobs SET status = 'CANCELLED', phase = 'DONE', cancel_requested = 1, finished_at = ?,
                     heartbeat_at = ?
-                WHERE job_id = ? AND status IN ('QUEUED', 'RUNNING')
+                WHERE job_id = ? AND status IN ('QUEUED', 'RUNNING') AND phase <> 'PERSISTING'
                 """, at, at, jobId) == 1;
     }
 
