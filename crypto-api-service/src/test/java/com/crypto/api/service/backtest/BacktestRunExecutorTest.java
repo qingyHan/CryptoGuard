@@ -8,6 +8,8 @@ import com.crypto.api.service.support.BacktestDataService;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
 
@@ -58,6 +60,18 @@ class BacktestRunExecutorTest {
                 .hasMessageContaining("fastPeriod")
                 .extracting(ex -> ((BusinessException) ex).getHttpStatus().value()).isEqualTo(400);
         verify(data, never()).loadHistoricalKlines(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 10000, 20000, Integer.MAX_VALUE})
+    void invalidSlippageIsRejectedBeforeAnyDataReadInTheSharedTaskAndRunExecutor(int bps) {
+        var parameters = params();
+        parameters.setSlippageBps(bps);
+        assertThatThrownBy(() -> executor.execute(parameters, BacktestRunExecutor.Progress.NONE))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getHttpStatus().value()).isEqualTo(400))
+                .hasMessageContaining("slippageBps");
+        verifyNoInteractions(data);
     }
 
     @Test

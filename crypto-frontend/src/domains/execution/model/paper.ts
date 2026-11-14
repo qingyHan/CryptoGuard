@@ -1,8 +1,9 @@
 /**
  * Paper trading: an account the trading engine moves bar by bar on live prices (or bars written by
  * hand to debug), never sending an order. On a live bar the backend computes the account's strategy
- * signal on the recent bars, with the same implementation as a backtest; a manual account holds unless a
- * bar is written by hand. A feed's answer says whether the bar
+ * signal on the recent bars, with the same implementation as a backtest; a manual account holds unless
+ * an explicit current human signal is supplied. Recovery does not invent offline human instructions.
+ * A feed's answer says whether the bar
  * was taken: one at the same moment as the newest is a duplicate, an earlier one is stale. The backend lists the reader's accounts; a stopped account is read-only (a feed is
  * refused with 409) and a deleted one is gone from every read.
  */
@@ -10,6 +11,7 @@ import { isRecord, momentIn, numberIn, recordAt, textIn } from '@/shared/lib/fie
 
 import { resultFrom, type RunResult } from './result'
 import { paperFeedProgressFrom, type PaperFeedProgress } from './paper-feed'
+import { MAX_SLIPPAGE_BPS } from './execution-costs'
 
 interface PaperSource {
   runId: string
@@ -235,7 +237,8 @@ export function paperProblems(draft: PaperDraft): Partial<Record<PaperField, str
   const fee = numberOf(draft.feePct)
   if (!Number.isFinite(fee) || fee < 0 || fee > 10) problems.feePct = '手续费率须在 0–10% 之间'
   const slippage = numberOf(draft.slippageBps)
-  if (!Number.isSafeInteger(slippage) || slippage < 0) problems.slippageBps = '滑点须为不小于 0 的整数'
+  if (!Number.isSafeInteger(slippage) || slippage < 0 || slippage > MAX_SLIPPAGE_BPS)
+    problems.slippageBps = `滑点须为 0–${String(MAX_SLIPPAGE_BPS)} 的整数（bps）`
   const position = numberOf(draft.positionPct)
   if (!Number.isFinite(position) || position <= 0 || position > 100)
     problems.positionPct = '仓位比例须大于 0%、不超过 100%'

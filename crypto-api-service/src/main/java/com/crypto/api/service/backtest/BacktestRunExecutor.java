@@ -7,6 +7,7 @@ import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.strategy.TradingStrategyRegistry;
 import com.crypto.api.service.support.BacktestDataService;
+import com.crypto.api.service.support.BacktestTradingEngine;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestDataMeta;
 import com.crypto.common.entity.KlineData;
@@ -62,8 +63,7 @@ public class BacktestRunExecutor {
         if (params.getStrategyType() == null || params.getStrategyType().isBlank()) {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "strategyType is required");
         }
-        // 单字段校验交给 BacktestParams 上的 jakarta.validation 注解 + @Valid 处理；
-        // 这里只保留跨字段约束（start < end），避免与 DTO 声明重复。
+        // HTTP 单字段由 @Valid 校验；非 HTTP 的任务调用仍复核执行成本，跨字段约束在此处理。
         if (params.getStartTime() >= params.getEndTime()) {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid time range: start must be < end");
         }
@@ -87,6 +87,7 @@ public class BacktestRunExecutor {
                             + strategyRegistry.supportedTypes());
         }
         try {
+            BacktestTradingEngine.validateSlippage(params.getSlippageBps());
             strategyRegistry.resolve(strategyType).validateParams(params);
         } catch (IllegalArgumentException invalid) {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, invalid.getMessage());

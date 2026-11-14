@@ -4,11 +4,14 @@ import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 单元测试：BacktestTradingEngine
@@ -53,6 +56,55 @@ class BacktestTradingEngineTest {
     }
 
     // ─── next-bar 成交语义 ────────────────────────────────────────────────
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 10000, 20000, Integer.MAX_VALUE})
+    void invalidSlippageCannotCreateOrRestoreAnExecutionEngine(int bps) {
+        var invalid = params(INITIAL_CASH, ZERO_FEE, bps, FULL_POSITION);
+        assertThatThrownBy(() -> new BacktestTradingEngine("TEST", invalid))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("slippageBps");
+        var state = new BacktestTradingEngine("TEST", noFeeNoSlippage()).snapshotState();
+        assertThatThrownBy(() -> BacktestTradingEngine.restore("TEST", invalid, state))
+                .isInstanceOf(IllegalStateException.class)
+                .hasCauseInstanceOf(IllegalArgumentException.class);
+        assertThat(state.getResult().getTrades()).isEmpty();
+        assertThat(state.getCash()).isEqualByComparingTo(INITIAL_CASH);
+    }
+
+    @Test
+    void highestPositivePriceSlippageStillExecutesAValidRoundTrip() {
+        var engine = new BacktestTradingEngine("TEST", params(INITIAL_CASH, ZERO_FEE, 9999, FULL_POSITION));
+        bar(engine, 1000L, "100", "BUY");
+        bar(engine, 2000L, "100", "SELL");
+        bar(engine, 3000L, "100", "HOLD");
+        assertThat(engine.getResult().getTrades()).hasSize(2).allSatisfy(fill ->
+                assertThat(fill.getPrice()).isPositive());
+        assertThat(engine.getCash()).isPositive();
+    }
+
+    @Test
+    void omittedSlippageKeepsTheExistingFiveBpsDefault() {
+        var parameters = noFeeNoSlippage();
+        parameters.setSlippageBps(null);
+        var engine = new BacktestTradingEngine("TEST", parameters);
+        bar(engine, 1000L, "100", "BUY");
+        bar(engine, 2000L, "100", "HOLD");
+        assertThat(engine.getResult().getTrades()).singleElement().satisfies(fill ->
+                assertThat(fill.getPrice()).isEqualByComparingTo("100.05"));
+    }
+
+    @Test
+    void constantMarketRoundTripDisclosesItsCashLossAsSlippage() {
+        // 5050 / 101 = 50，买卖各损耗 50；这组金额不涉及数量舍入或市场盈亏。
+        var engine = new BacktestTradingEngine("TEST", params(INITIAL_CASH, ZERO_FEE, 100, new BigDecimal("0.505")));
+        bar(engine, 1000L, "100", "BUY");
+        bar(engine, 2000L, "100", "SELL");
+        bar(engine, 3000L, "100", "HOLD");
+
+        assertThat(engine.getCash()).isEqualByComparingTo("9900");
+        assertThat(engine.getTotalFees()).isZero();
+        assertThat(engine.getTotalSlippage()).isEqualByComparingTo(INITIAL_CASH.subtract(engine.getCash()));
+    }
 
     @Test
     @DisplayName(" 信号 bar 不成交，下一根 bar 的开盘价成交")

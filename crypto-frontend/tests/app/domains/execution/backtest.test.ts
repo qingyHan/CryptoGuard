@@ -47,6 +47,14 @@ describe('backtests · the catalogue', () => {
 })
 
 describe('backtests · the draft', () => {
+  it.each(['-1', '10000', '20000', '2147483647'])('rejects slippage %s before run submission', (slippageBps) => {
+    expect(backtestProblems({ ...newBacktestDraft(NOW), slippageBps })).toHaveProperty('slippageBps')
+  })
+
+  it.each(['0', '9999'])('accepts positive execution price boundaries at %s bps', (slippageBps) => {
+    expect(backtestProblems({ ...newBacktestDraft(NOW), slippageBps })).toEqual({})
+  })
+
   it('starts on MACD over the last day of 1-minute bars with the baseline money settings', () => {
     const draft = newBacktestDraft(NOW)
     expect(draft).toMatchObject({

@@ -28,6 +28,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessException;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
@@ -37,6 +40,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -76,6 +80,96 @@ class PaperTradingFeedIntegrationTest {
         SecurityContextHolder.clearContext();
         database.jdbc().update("DELETE FROM paper_trading_trade");
         database.jdbc().update("DELETE FROM paper_trading_position");
+    }
+
+    @Test
+    void executionResetIsAtomicAndPreservesIdentityAndStrategyConfiguration() {
+        login();
+        var persistence = persistence(trades);
+        String account = seed(persistence);
+        feed(persistence, market(), new PaperTradingFeedProperties()).feed(account, null);
+        String run = UUID.randomUUID().toString().replace("-", "");
+        seedExecutionReset(run);
+        try {
+            database.jdbc().execute("""
+                    CREATE TRIGGER reject_execution_reset BEFORE DELETE ON backtest_jobs FOR EACH ROW
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected reset failure'
+                    """);
+            try {
+                assertThatThrownBy(PaperTradingFeedIntegrationTest::resetExecutionData)
+                        .isInstanceOf(org.springframework.jdbc.datasource.init.ScriptException.class);
+                assertThat(lastBar(account)).isEqualTo(at(4));
+                assertThat(tradeCount(account)).isEqualTo(1);
+            } finally {
+                database.jdbc().execute("DROP TRIGGER reject_execution_reset");
+            }
+            resetExecutionData();
+            resetExecutionData();
+            for (String table : List.of("paper_trading_trade", "paper_trading_position", "backtest_jobs", "backtest_run_tags", "backtest_runs")) {
+                assertThat(database.jdbc().queryForObject("SELECT COUNT(*) FROM " + table, Integer.class))
+                        .as(table).isZero();
+            }
+            assertThat(database.jdbc().queryForObject("SELECT COUNT(*) FROM users WHERE username = 'execution-reset-sentinel'", Integer.class))
+                    .isEqualTo(1);
+            assertThat(database.jdbc().queryForObject("SELECT COUNT(*) FROM strategy_config WHERE strategy_name = 'execution-reset-sentinel'", Integer.class))
+                    .isEqualTo(1);
+        } finally {
+            database.jdbc().update("DELETE FROM users WHERE username = 'execution-reset-sentinel'");
+            database.jdbc().update("DELETE FROM strategy_config WHERE strategy_name = 'execution-reset-sentinel'");
+        }
+    }
+
+    @Test
+    void actualFillSlippageCostSurvivesTheAccountCommitAndRestart() {
+        login();
+        var persistence = persistence(trades);
+        String account = UUID.randomUUID().toString().replace("-", "");
+        var parameters = params();
+        parameters.setSlippageBps(100);
+        parameters.setPositionSize(new BigDecimal("0.505"));
+        persistence.saveSnapshot(PaperTradingEngine.start(account, "BTC-USDT", "MANUAL", parameters).snapshot());
+        var service = database.transactional(PaperTradingService.class, new PaperTradingService(persistence,
+                feed(persistence, market(), new PaperTradingFeedProperties()), mock(BacktestRunPersistenceService.class)));
+        var signals = List.of("BUY", "SELL", "HOLD");
+        for (int minute = 0; minute < signals.size(); minute++) {
+            var input = bar(minute, signals.get(minute));
+            input.setOpen(new BigDecimal("100"));
+            input.setClose(new BigDecimal("100"));
+            service.onBar(account, input);
+        }
+
+        var reloaded = persistence(trades).loadSnapshot(account);
+        assertThat(reloaded.getResult().getFinalCapital()).isEqualTo(9900d);
+        assertThat(reloaded.getResult().getTotalSlippage()).isEqualTo(100d);
+        assertThat(reloaded.getEngineState().getTotalSlippage()).isEqualByComparingTo("100");
+        assertThat(persistence.listTrades(account)).hasSize(2).allSatisfy(fill ->
+                assertThat(fill.getQuantity()).isEqualByComparingTo("50"));
+    }
+
+    private static void seedExecutionReset(String run) {
+        database.jdbc().update("""
+                INSERT INTO backtest_runs
+                    (run_id,tenant_id,user_id,strategy_type,symbol,interval_val,start_time,end_time,initial_cash)
+                VALUES (?,42,7,'MACD','BTC-USDT','1m',UTC_TIMESTAMP(),UTC_TIMESTAMP(),10000)
+                """, run);
+        database.jdbc().update("INSERT INTO backtest_run_tags (run_id,tag_key,tag_value) VALUES (?,'data_version','reset-test')", run);
+        database.jdbc().update("""
+                INSERT INTO backtest_jobs (job_id,tenant_id,status,phase,params_json,run_id,instance_id,created_at,heartbeat_at)
+                VALUES (?,42,'SUCCEEDED','DONE','{}',?,'reset-test',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+                """, run, run);
+        database.jdbc().update("INSERT INTO users (tenant_id,username,password_hash) VALUES (42,'execution-reset-sentinel','synthetic-unusable-hash')");
+        database.jdbc().update("""
+                INSERT INTO strategy_config (strategy_name,strategy_type,symbols,parameters)
+                VALUES ('execution-reset-sentinel','MACD','BTC-USDT','{}')
+                """);
+    }
+
+    private static void resetExecutionData() {
+        database.jdbc().execute((ConnectionCallback<Void>) connection -> {
+            ScriptUtils.executeSqlScript(connection, new FileSystemResource(
+                    Path.of("..", "docker", "mysql", "maintenance", "reset-execution-experiments.sql")));
+            return null;
+        });
     }
 
     @Test

@@ -45,7 +45,7 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
 
         BacktestTradingEngine engine = new BacktestTradingEngine(getStrategyName(), params);
         // 信号本 bar 登记、下一根 bar 开盘成交（engine.onBar 统一处理）。
-        // HOLD 也透传给引擎以重置边沿——与 BacktestService 各回测路径口径统一。
+        // HOLD 也透传给引擎，重置信号边沿。
         replay(klines, params, (current, sr) -> engine.onBar(
                 DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime()), current.getOpen(), current.getClose(),
                 sr == null ? HOLD : sr.signal(),

@@ -75,8 +75,9 @@ class PaperTradingControllerIntegrationTest {
         }).when(jwtAuthenticationFilter).doFilter(any(ServletRequest.class), any(ServletResponse.class), any(FilterChain.class));
     }
 
-    @Test
-    void startAccountShouldExposeUnversionedPaperTradingEndpoint() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"0,0", "9999.0,9999", "1e2,100", "null,"})
+    void startAccountShouldExposeUnversionedPaperTradingEndpoint(String raw, Integer expectedSlippage) throws Exception {
         when(paperTradingService.start(any(PaperTradingStartRequest.class))).thenReturn(snapshot("paper-abc"));
 
         mockMvc.perform(post("/api/paper-trading/accounts")
@@ -88,13 +89,16 @@ class PaperTradingControllerIntegrationTest {
                                   "strategyType":"MANUAL",
                                   "initialCash":10000,
                                   "feeRate":0,
-                                  "slippageBps":0,
+                                  "slippageBps":%s,
                                   "positionSize":1
                                 }
-                                """))
+                                """.formatted(raw)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accountId").value("paper-abc"))
                 .andExpect(jsonPath("$.data.advisoryOnly").value(true));
+        var captured = org.mockito.ArgumentCaptor.forClass(PaperTradingStartRequest.class);
+        org.mockito.Mockito.verify(paperTradingService).start(captured.capture());
+        org.assertj.core.api.Assertions.assertThat(captured.getValue().getSlippageBps()).isEqualTo(expectedSlippage);
     }
 
     @Test
@@ -285,6 +289,21 @@ class PaperTradingControllerIntegrationTest {
     void listAccountsRequiresAuthentication() throws Exception {
         mockMvc.perform(get("/api/paper-trading/accounts"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "-1", "10000", "20000", "2147483647", "-0.5", "1.5", "9999.5", "2147483648", "\"5\"", "true", "{}", "[]"
+    })
+    void invalidSlippageIsRejectedBeforeCreatingAnAccount(String raw) throws Exception {
+        mockMvc.perform(post("/api/paper-trading/accounts")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"symbol":"BTC-USDT","initialCash":10000,"slippageBps":%s}
+                                """.formatted(raw)))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoInteractions(paperTradingService);
     }
 
     private PaperTradingSnapshot snapshot(String accountId) {

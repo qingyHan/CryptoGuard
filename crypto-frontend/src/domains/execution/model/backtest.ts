@@ -1,11 +1,12 @@
 /**
  * Backtests: the strategies the engine runs, their parameters, a run's settings and the recent runs.
- * The backend replaces a strategy parameter that is out of range with its default without a word, so
- * every range here is the backend's own and is checked before a run is sent; the other settings are
- * checked as the backend checks them (a window of at most 31 days, a fee of at most 10%).
+ * Strategy and money settings are checked against the execution contract before a run is sent;
+ * invalid parameters are refused, not replaced with defaults. The window is at most 31 days,
+ * fees at most 10%, and integer slippage must leave a positive sell price.
  */
 import { normalizeSymbol } from '@/domains/market/model'
 import { isRecord, momentIn, numberIn, textIn } from '@/shared/lib/fields'
+import { MAX_SLIPPAGE_BPS } from './execution-costs'
 
 interface StrategyParameter {
   key: string
@@ -186,7 +187,7 @@ export function backtestProblems(draft: BacktestDraft): Partial<Record<BacktestF
   if (draft.initialCash.trim() === '' || !Number.isFinite(cash) || cash <= 0) problems.initialCash = '初始资金须大于 0'
   const fee = numberProblem(draft.feePct, '手续费率（%）', 0, 10, 4)
   if (fee !== undefined) problems.feePct = fee
-  const slippage = numberProblem(draft.slippageBps, '滑点（bps）', 0, 10_000, 0)
+  const slippage = numberProblem(draft.slippageBps, '滑点（bps）', 0, MAX_SLIPPAGE_BPS, 0)
   if (slippage !== undefined) problems.slippageBps = slippage
   const position = Number(draft.positionPct)
   if (draft.positionPct.trim() === '' || !Number.isFinite(position) || position <= 0 || position > 100) {

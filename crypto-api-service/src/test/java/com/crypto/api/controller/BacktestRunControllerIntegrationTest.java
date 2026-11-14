@@ -226,6 +226,22 @@ class BacktestRunControllerIntegrationTest {
                 .loadHistoricalKlines(any(BacktestParams.class), any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "-1", "10000", "20000", "2147483647", "-0.5", "1.5", "9999.5", "2147483648", "\"5\"", "true", "{}", "[]"
+    })
+    void invalidSlippageIsRejectedByTheHttpContractBeforeLoadingData(String raw) throws Exception {
+        mockMvc.perform(post("/api/backtests/runs")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"symbol":"BTC-USDT","strategyType":"MACD","startTime":1713830400000,
+                                 "endTime":1713834000000,"initialCash":10000,"slippageBps":%s}
+                                """.formatted(raw)))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoInteractions(strategyRegistry, backtestDataService, persistenceService, backtestRunStore);
+    }
+
     @Test
     @org.springframework.security.test.context.support.WithMockUser
     void runTagsAnswerTheStoredTagsOfAnAccessibleRun() throws Exception {

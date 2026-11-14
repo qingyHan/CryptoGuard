@@ -6,7 +6,6 @@ import com.crypto.api.controller.BacktestController;
 import com.crypto.api.controller.BacktestRunController;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.BacktestRunStore;
-import com.crypto.api.service.BacktestService;
 import com.crypto.api.service.PaperTradingService;
 import com.crypto.api.service.strategy.TradingStrategyRegistry;
 import com.crypto.api.service.support.BacktestDataService;
@@ -55,9 +54,6 @@ class BacktestsOpenApiContractTest {
     private final MockMvc mockMvc;
 
     @MockitoBean
-    private BacktestService backtestService;
-
-    @MockitoBean
     private BacktestDataService backtestDataService;
 
     @MockitoBean
@@ -89,6 +85,8 @@ class BacktestsOpenApiContractTest {
                 .andExpect(status().isOk())
                 // canonical（复数）路径存在
                 .andExpect(jsonPath("$.paths['/api/backtests/runs'].post").exists())
+                .andExpect(jsonPath("$.components.schemas.BacktestParams.properties.slippageBps.minimum").value(0))
+                .andExpect(jsonPath("$.components.schemas.BacktestParams.properties.slippageBps.maximum").value(9999))
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}/trades'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}/equity'].get").exists())

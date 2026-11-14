@@ -300,9 +300,17 @@ describe('paper trading · what is sent', () => {
     ).toEqual({
       initialCash: '初始资金须大于 0',
       feePct: '手续费率须在 0–10% 之间',
-      slippageBps: '滑点须为不小于 0 的整数',
+      slippageBps: '滑点须为 0–9999 的整数（bps）',
       positionPct: '仓位比例须大于 0%、不超过 100%',
     })
+  })
+
+  it.each(['-1', '10000', '20000', '2147483647'])('rejects slippage %s before account creation', (slippageBps) => {
+    expect(paperProblems({ ...newPaperDraft(), slippageBps })).toHaveProperty('slippageBps')
+  })
+
+  it.each(['0', '9999'])('accepts a positive execution price boundary at %s bps', (slippageBps) => {
+    expect(paperProblems({ ...newPaperDraft(), slippageBps })).toEqual({})
   })
 
   it('marks a bar written by hand as manual, with its signal [D-P7-13]', () => {
