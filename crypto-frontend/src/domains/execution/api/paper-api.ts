@@ -41,8 +41,8 @@ export function fetchPaperAccount(http: HttpClient, accountId: string, signal: A
 }
 
 /**
- * Moves the account to the newest live bar of `interval`; the backend decides the signal: the account's strategy on
- * the recent bars, or HOLD for a manual account.
+ * Advances through a bounded sequence of closed bars in the account's interval. The backend reports
+ * partial recovery or a gap; a manual account's past instructions are not invented during recovery.
  */
 export function feedRealtimeBar(
   http: HttpClient,
@@ -53,7 +53,7 @@ export function feedRealtimeBar(
   return http.send(paperEndpoints.feedRealtime, {
     signal,
     params: { accountId },
-    body: { interval, signalSource: 'SYSTEM' },
+    body: { interval },
     parse: paperSnapshotFrom,
   })
 }

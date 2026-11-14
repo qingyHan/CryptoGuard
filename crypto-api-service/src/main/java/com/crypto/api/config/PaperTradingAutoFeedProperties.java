@@ -7,8 +7,8 @@ import org.springframework.stereotype.Component;
 /**
  * 模拟盘后端自动喂数配置。
  *
- * <p>无人值守期间由后端定时把最新完整
- * 1m K 线喂给实时模式账户，保证 outcome 样本持续积累。</p>
+ * <p>后台按账户周期顺序推进已收盘输入；恢复及缺口单独记录，
+ * 不将离线补算当作在线决策样本。</p>
  */
 @Data
 @Component
@@ -18,9 +18,9 @@ public class PaperTradingAutoFeedProperties {
     /** 是否启用自动喂数（默认启用；关闭后仅前端手动喂数） */
     private boolean enabled = true;
 
-    /** 调度间隔（毫秒），与 1m K 线节奏对齐 */
+    /** 两轮调度的间隔（毫秒），各账户仍按自己的周期判断输入是否已收盘 */
     private long intervalMs = 60_000L;
 
-    /** 单轮最多处理的账户数（速率限制， 遗留硬要求） */
+    /** 单轮账户数上限，候选按独立尝试时间轮转 */
     private int maxAccountsPerCycle = 20;
 }

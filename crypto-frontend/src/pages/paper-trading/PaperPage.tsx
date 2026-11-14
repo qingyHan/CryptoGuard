@@ -38,6 +38,7 @@ import {
 } from '@/shared/ui'
 
 import { AccountForm } from './AccountForm'
+import { FeedProgress } from './FeedProgress'
 import { usePaper } from './use-paper'
 
 /** What the address says, as text; the page reads and checks it. */
@@ -91,7 +92,7 @@ function settingsText(snapshot: PaperSnapshot): string {
 }
 
 const MODE_TEXT: Readonly<Record<string, string>> = {
-  REALTIME: '实时模式（后端约每 60 秒推进）',
+  REALTIME: '实时模式（后端自动推进）',
   MANUAL_DEBUG: '调试模式（只认手动写入）',
 }
 
@@ -395,10 +396,12 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                     { key: '行情来源', value: snapshot.dataSource ?? '—' },
                   ]}
                 />
+                {snapshot.feedProgress !== undefined && (
+                  <FeedProgress progress={snapshot.feedProgress} realtime={snapshot.feedMode === 'REALTIME'} />
+                )}
                 {auto && snapshot.updatedAt !== undefined && (
                   <p className="text-xs text-text-3">
-                    后端约每 60 秒自动推进一次；本页每 60 秒只读刷新一次，上次更新 {formatAge(snapshot.updatedAt, now)}
-                    。
+                    后端按配置自动推进；本页每 60 秒只读刷新一次，上次更新 {formatAge(snapshot.updatedAt, now)}。
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2">
@@ -454,7 +457,8 @@ export function PaperPage({ platform, address, onAddress }: PaperPageProps): Rea
                 {debugging && !stopped && (
                   <section aria-label="调试写入" className="flex flex-col gap-2 border-t border-rule pt-3">
                     <p className="text-xs text-text-3">
-                      Bar 时间取点击时刻；写入后账户只认手动 Bar，之后时间更早的实时 Bar 会被跳过。
+                      Bar
+                      时间取点击时刻，写入后退出自动推进。调试时间不符合周期边界时，实时恢复会受阻；请使用新账户继续实时观察。
                     </p>
                     <DebugForm
                       disabled={paper.busy}

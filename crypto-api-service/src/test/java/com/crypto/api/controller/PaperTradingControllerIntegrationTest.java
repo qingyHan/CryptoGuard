@@ -4,11 +4,13 @@ import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.config.SecurityConfig;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.PaperTradingStartRequest;
+import com.crypto.api.dto.Trade;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.PaperTradingService;
 import com.crypto.api.service.support.PaperTradingSnapshot;
+import com.crypto.api.service.support.PaperTradingFeedProgress;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
@@ -126,8 +128,18 @@ class PaperTradingControllerIntegrationTest {
         snapshot.setInterval("1m");
         snapshot.setLastBarTimestamp(1713830400000L);
         snapshot.setDataFreshnessMs(1200L);
-        snapshot.setSignalSource("MODEL");
+        snapshot.setSignalSource("SYSTEM");
         snapshot.setDataSource("REALTIME_KLINE");
+        snapshot.setAccepted(true);
+        snapshot.setFeedProgress(new PaperTradingFeedProgress(PaperTradingFeedProgress.Status.GAP,
+                PaperTradingFeedProgress.Reason.MISSING_BAR, 1713830580000L, 1713830520000L,
+                1713830460000L, 1, 1, 1, 1713830580000L, 1713830400000L, 1713830400000L));
+        Trade fill = new Trade();
+        fill.setTimestamp(1713830400000L);
+        fill.setType("BUY");
+        fill.setCalculationMode(Trade.CalculationMode.RECOVERY);
+        fill.setCalculatedAt(1713830580000L);
+        snapshot.getResult().setTrades(List.of(fill));
         when(paperTradingService.feedRealtime(eq("paper-abc"), any())).thenReturn(snapshot);
 
         mockMvc.perform(post("/api/paper-trading/accounts/paper-abc/feed/realtime")
@@ -143,9 +155,30 @@ class PaperTradingControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.advisoryOnly").value(true))
                 .andExpect(jsonPath("$.data.feedMode").value("REALTIME"))
-                .andExpect(jsonPath("$.data.signalSource").value("MODEL"))
+                .andExpect(jsonPath("$.data.signalSource").value("SYSTEM"))
                 .andExpect(jsonPath("$.data.dataSource").value("REALTIME_KLINE"))
-                .andExpect(jsonPath("$.data.dataFreshnessMs").value(1200L));
+                .andExpect(jsonPath("$.data.dataFreshnessMs").value(1200L))
+                .andExpect(jsonPath("$.data.accepted").value(true))
+                .andExpect(jsonPath("$.data.feedProgress.status").value("GAP"))
+                .andExpect(jsonPath("$.data.feedProgress.reason").value("MISSING_BAR"))
+                .andExpect(jsonPath("$.data.feedProgress.processedBars").value(1))
+                .andExpect(jsonPath("$.data.feedProgress.lastRecoveryAt").value(1713830580000L))
+                .andExpect(jsonPath("$.data.result.trades[0].timestamp").value(1713830400000L))
+                .andExpect(jsonPath("$.data.result.trades[0].calculationMode").value("RECOVERY"))
+                .andExpect(jsonPath("$.data.result.trades[0].calculatedAt").value(1713830580000L));
+    }
+
+    @Test
+    void corruptStoredAccountIsAServerFailureWithoutExposingStoredDetails() throws Exception {
+        when(paperTradingService.get("paper-abc"))
+                .thenThrow(new IllegalStateException("Persisted paper trading engine state could not be decoded"));
+
+        mockMvc.perform(get("/api/paper-trading/accounts/paper-abc")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value(500))
+                .andExpect(jsonPath("$.message").value("服务器内部错误，请稍后重试"))
+                .andExpect(jsonPath("$.data").doesNotExist());
     }
 
     @Test

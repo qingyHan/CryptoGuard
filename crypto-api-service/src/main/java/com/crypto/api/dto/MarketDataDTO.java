@@ -314,6 +314,9 @@ public class MarketDataDTO implements Serializable {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class KlineQueryRequest implements Serializable {
+        /** 行情读取端口的统一单次条数上限。 */
+        public static final int MAX_LIMIT = 1000;
+
         /**
          * 交易对符号
          */

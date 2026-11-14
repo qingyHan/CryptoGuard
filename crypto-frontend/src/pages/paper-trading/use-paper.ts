@@ -13,6 +13,7 @@ import {
 } from '@/domains/execution'
 import { ApiError, refusalText } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
+import { feedFeedback } from './feed-feedback'
 
 const TIME = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -99,6 +100,12 @@ export function usePaper(platform: Platform, accountId: string | undefined): Pap
       )
       if (signal.aborted || shown.current !== accountId) return
       client.setQueryData(executionQueries.paperKey(accountId), after)
+      const progress = kind === 'realtime' ? after.feedProgress : undefined
+      if (progress !== undefined) {
+        const feedback = feedFeedback(progress)
+        setOutcome({ accountId, tone: feedback.tone, text: feedback.text })
+        if (!advanced(after) || progress.status !== 'current' || progress.recovered !== 0) return
+      }
       if (!advanced(after)) {
         setOutcome({
           accountId,
@@ -110,11 +117,12 @@ export function usePaper(platform: Platform, accountId: string | undefined): Pap
         })
         return
       }
-      setOutcome({
-        accountId,
-        tone: 'brand',
-        text: `已推进到 ${after.lastBarAt === undefined ? '—' : TIME.format(after.lastBarAt)} 的 Bar。`,
-      })
+      if (progress === undefined)
+        setOutcome({
+          accountId,
+          tone: 'brand',
+          text: `已推进到 ${after.lastBarAt === undefined ? '—' : TIME.format(after.lastBarAt)} 的 Bar。`,
+        })
       const event = paperSignalEvent(
         after,
         kind === 'realtime' || bar === undefined

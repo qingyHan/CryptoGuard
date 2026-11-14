@@ -8,5 +8,6 @@ public interface MarketDataQueryPort {
     /** 无合格报价时返回空，不读取历史兜底或展示用涨跌幅基准。 */
     MarketDataDTO.PriceData getCurrentQuote(String symbol, String source);
 
+    /** 单次条数不超过 {@link MarketDataDTO.KlineQueryRequest#MAX_LIMIT}，超额按该上限截断。 */
     MarketDataDTO.KlineResponse getKlineData(MarketDataDTO.KlineQueryRequest request);
 }

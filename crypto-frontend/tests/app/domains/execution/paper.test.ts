@@ -33,6 +33,116 @@ const point = (at: number, cash: number | undefined, position: number) => ({
 })
 
 describe('paper trading · reading an account', () => {
+  it('keeps persisted recovery separate from the bar and the actual calculation time', () => {
+    const checkedAt = 1_792_750_920_000
+    const snapshot = paperSnapshotFrom({
+      accountId: 'recovered',
+      feedProgress: {
+        status: 'GAP',
+        reason: 'MISSING_BAR',
+        evaluatedAt: checkedAt,
+        targetBarTimestamp: checkedAt - 60_000,
+        nextBarTimestamp: checkedAt - 120_000,
+        processedBars: 2,
+        recoveredBars: 2,
+        totalRecoveredBars: 4,
+        lastRecoveryAt: checkedAt,
+        lastRecoveryFrom: checkedAt - 240_000,
+        lastRecoveryTo: checkedAt - 180_000,
+      },
+      result: {
+        trades: [{ type: 'BUY', timestamp: checkedAt - 180_000, calculationMode: 'RECOVERY', calculatedAt: checkedAt }],
+      },
+    })
+    expect(snapshot.feedProgress).toMatchObject({
+      status: 'gap',
+      reason: 'missing-bar',
+      checkedAt,
+      processed: 2,
+      recovered: 2,
+      totalRecovered: 4,
+    })
+    expect(snapshot.result.fills[0]).toMatchObject({
+      at: checkedAt - 180_000,
+      calculation: { mode: 'recovery', at: checkedAt },
+    })
+    expect(snapshotOf('paper/started').feedProgress).toBeUndefined()
+    expect(snapshotOf('paper/fed.buy').result.fills.every((fill) => fill.calculation === undefined)).toBe(true)
+  })
+
+  it('does not turn unknown recovery states or invalid counters into successful synchronization', () => {
+    const progress = paperSnapshotFrom({
+      accountId: 'unknown-progress',
+      feedProgress: {
+        status: 'CURRENT',
+        reason: 'FUTURE_REASON',
+        processedBars: -1,
+        recoveredBars: 0.5,
+        totalRecoveredBars: Number.MAX_SAFE_INTEGER + 1,
+      },
+    }).feedProgress
+    expect(progress).toMatchObject({
+      status: undefined,
+      reason: undefined,
+      processed: undefined,
+      recovered: undefined,
+      totalRecovered: undefined,
+    })
+    expect(
+      paperSnapshotFrom({ accountId: 'future', feedProgress: { status: 'FUTURE_STATE' } }).feedProgress?.status,
+    ).toBeUndefined()
+  })
+
+  it.each([
+    { evaluatedAt: 0 },
+    { targetBarTimestamp: 0 },
+    { processedBars: undefined },
+    { recoveredBars: undefined },
+    { totalRecoveredBars: undefined },
+    { processedBars: 1, recoveredBars: 2 },
+    { recoveredBars: 2, totalRecoveredBars: 1 },
+    { status: 'FUTURE_STATE' },
+    { status: undefined },
+  ])('keeps a contradictory or incomplete progress observation unknown: %j', (invalid) => {
+    const progress = paperSnapshotFrom({
+      accountId: 'invalid-progress',
+      feedProgress: {
+        status: 'CURRENT',
+        evaluatedAt: 1_792_750_920_000,
+        targetBarTimestamp: 1_792_750_860_000,
+        processedBars: 2,
+        recoveredBars: 1,
+        totalRecoveredBars: 4,
+        ...invalid,
+      },
+    }).feedProgress
+    expect(progress?.status).toBeUndefined()
+  })
+
+  it.each(['CURRENT', [], 42])('does not treat a non-object progress payload as a valid observation: %j', (raw) => {
+    expect(paperSnapshotFrom({ accountId: 'invalid-progress-shape', feedProgress: raw }).feedProgress).toBeUndefined()
+  })
+
+  it('keeps unrecognized fill provenance unknown rather than relabeling it as realtime', () => {
+    const snapshot = paperSnapshotFrom({
+      accountId: 'provenance',
+      feedProgress: null,
+      result: {
+        trades: [
+          { type: 'BUY', calculationMode: 'REALTIME' },
+          { type: 'SELL', calculationMode: 'MANUAL_DEBUG' },
+          { type: 'BUY', calculationMode: 'FUTURE_MODE', calculatedAt: 1_792_750_920_000 },
+        ],
+      },
+    })
+    expect(snapshot.feedProgress).toBeUndefined()
+    expect(snapshot.result.fills.map((fill) => fill.calculation)).toEqual([
+      { mode: 'realtime', at: undefined },
+      { mode: 'debug', at: undefined },
+      { mode: undefined, at: 1_792_750_920_000 },
+    ])
+  })
+
   it('reads an account as the backend answers it, its result included', () => {
     const fed = snapshotOf('paper/fed.realtime')
     expect(fed).toMatchObject({

@@ -6,7 +6,10 @@ import com.crypto.api.dto.PaperTradingRealtimeFeedRequest;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.support.PaperTradingEngine;
 import com.crypto.api.service.support.PaperTradingPersistenceService;
-import com.crypto.api.service.support.PaperTradingRealtimeFeedSource;
+import com.crypto.api.service.support.PaperTradingFeedService;
+import com.crypto.api.service.support.PaperTradingFeedPlanner;
+import com.crypto.api.service.support.PaperTradingFeedPlan;
+import com.crypto.api.service.support.PaperTradingFeedProgress;
 import com.crypto.api.service.support.PaperTradingSnapshot;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,7 +37,7 @@ class PaperTradingServiceTest {
     private PaperTradingPersistenceService persistenceService;
 
     @Mock
-    private PaperTradingRealtimeFeedSource realtimeFeedSource;
+    private PaperTradingFeedService realtimeFeedSource;
 
     @Mock
     private BacktestRunPersistenceService backtestRunPersistenceService;
@@ -44,37 +47,48 @@ class PaperTradingServiceTest {
     void feedRealtime_shouldUseReadOnlyFeedSourceAndPersistAdvisorySnapshot() {
         PaperTradingEngine engine = PaperTradingEngine.start(
                 "paper-realtime", "BTC-USDT", "MACD", params());
-        when(persistenceService.loadEngineForUpdate("paper-realtime")).thenReturn(engine);
-        when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), any(), eq("MACD"), any()))
-                .thenReturn(PaperTradingBarRequest.builder()
+        when(persistenceService.loadSnapshot("paper-realtime")).thenReturn(engine.snapshot());
+        PaperTradingFeedPlanner planner = org.mockito.Mockito.mock(PaperTradingFeedPlanner.class);
+        var bar = PaperTradingBarRequest.builder()
                         .timestamp(1_000L)
                         .open(new BigDecimal("100"))
                         .close(new BigDecimal("101"))
                         .signal("BUY")
-                        .signalLabel("MODEL BUY")
+                        .signalLabel("MACD BUY")
                         .feedMode("REALTIME")
                         .interval("1m")
-                        .signalSource("MODEL")
+                        .signalSource("STRATEGY")
                         .dataSource("REALTIME_KLINE")
                         .dataFreshnessMs(250L)
-                        .build());
+                        .build();
+        when(planner.plan(any(), any())).thenReturn(new PaperTradingFeedPlan(
+                java.util.List.of(new PaperTradingFeedPlan.Bar(bar, false)),
+                new PaperTradingFeedProgress(PaperTradingFeedProgress.Status.CURRENT, null, 2_000L, 1_000L,
+                        61_000L, 1, 0, 0, null, null, null)));
+        var prepared = new PaperTradingPersistenceService.PreparedFeed(
+                com.crypto.api.entity.PaperTradingPosition.builder()
+                        .updatedAt(com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(2_000L)).build(),
+                java.util.List.of(), null, 0);
+        when(persistenceService.prepareFeed(org.mockito.ArgumentMatchers.isNull(), eq(0), any())).thenReturn(prepared);
 
         PaperTradingService service = new PaperTradingService(
-                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+                persistenceService, new PaperTradingFeedService(persistenceService, planner), backtestRunPersistenceService);
         PaperTradingSnapshot snapshot = service.feedRealtime(
                 "paper-realtime",
                 PaperTradingRealtimeFeedRequest.builder().interval("1m").build());
 
         assertThat(snapshot.isAdvisoryOnly()).isTrue();
         assertThat(snapshot.getFeedMode()).isEqualTo("REALTIME");
-        assertThat(snapshot.getSignalSource()).isEqualTo("MODEL");
+        assertThat(snapshot.getSignalSource()).isEqualTo("STRATEGY");
         assertThat(snapshot.getSignal()).isEqualTo("BUY");
         assertThat(snapshot.getDataSource()).isEqualTo("REALTIME_KLINE");
         assertThat(snapshot.getDataFreshnessMs()).isEqualTo(250L);
         assertThat(snapshot.getLastBarTimestamp()).isEqualTo(1_000L);
+        assertThat(snapshot.getUpdatedAt()).isEqualTo(2_000L);
 
         ArgumentCaptor<PaperTradingSnapshot> snapshotCaptor = ArgumentCaptor.forClass(PaperTradingSnapshot.class);
-        verify(persistenceService).saveSnapshot(snapshotCaptor.capture());
+        verify(persistenceService).prepareFeed(org.mockito.ArgumentMatchers.isNull(), eq(0), snapshotCaptor.capture());
+        verify(persistenceService).commitFeed(prepared);
         assertThat(snapshotCaptor.getValue()).isSameAs(snapshot);
     }
 
@@ -186,13 +200,13 @@ class PaperTradingServiceTest {
     @DisplayName("FR-17 停止与删除走持久层的加锁状态变更")
     void stopAndDelete_changeStatus() {
         PaperTradingSnapshot stopped = PaperTradingSnapshot.builder().accountId("a").status("STOPPED").build();
-        when(persistenceService.changeStatus("a", "STOPPED")).thenReturn(stopped);
+        when(persistenceService.stopAccount("a")).thenReturn(stopped);
         PaperTradingService service = new PaperTradingService(
                 persistenceService, realtimeFeedSource, backtestRunPersistenceService);
 
         assertThat(service.stop("a")).isSameAs(stopped);
         service.delete("a");
-        verify(persistenceService).changeStatus("a", "DELETED");
+        verify(persistenceService).deleteAccount("a");
     }
 
     @Test

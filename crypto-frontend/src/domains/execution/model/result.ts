@@ -16,6 +16,8 @@ export interface Fill {
   profit: number | undefined
   /** The strategy's reading that led to it: 「MACD=-50.91 Signal=-52.42」「FINAL CLOSE」. */
   signal: string | undefined
+  /** Paper execution provenance; older fills and backtests may not have it. */
+  calculation?: { mode: 'realtime' | 'recovery' | 'debug' | undefined; at: number | undefined } | undefined
 }
 
 export interface EquityPoint {
@@ -64,8 +66,22 @@ function fillFrom(fields: Fields): Fill | undefined {
     quantity: numberIn(fields, 'quantity'),
     profit: type === 'SELL' ? numberIn(fields, 'profit') : undefined,
     signal: textIn(fields, 'signal'),
+    ...(textIn(fields, 'calculationMode') === undefined && momentIn(fields, 'calculatedAt') === undefined
+      ? {}
+      : {
+          calculation: {
+            mode: CALCULATION_MODES.get(textIn(fields, 'calculationMode') ?? ''),
+            at: momentIn(fields, 'calculatedAt'),
+          },
+        }),
   }
 }
+
+const CALCULATION_MODES: ReadonlyMap<string, NonNullable<Fill['calculation']>['mode']> = new Map([
+  ['REALTIME', 'realtime'],
+  ['RECOVERY', 'recovery'],
+  ['MANUAL_DEBUG', 'debug'],
+])
 
 function pointFrom(fields: Fields): EquityPoint | undefined {
   const at = momentIn(fields, 'timestamp')

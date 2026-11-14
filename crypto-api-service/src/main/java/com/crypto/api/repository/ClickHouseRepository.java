@@ -32,6 +32,8 @@ import java.util.Map;
  */
 @Repository
 public class ClickHouseRepository {
+    /** canonical 与兼容读取共同保证的安全页容量，不是历史窗口的总行数上限。 */
+    public static final int KLINE_PAGE_SIZE = 50_000;
 
     private final ClickHouseKlineRepository klineRepository;
     private final ClickHouseMetadataRepository metadataRepository;

@@ -33,7 +33,6 @@ class ClickHouseKlineRepository {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private static final int DEFAULT_QUERY_LIMIT = 10_000;
-    private static final int MAX_QUERY_LIMIT = 50_000;
     // 聚合后的字段在外层投影，避免 ClickHouse 将同名别名替换进另一聚合函数。
     private static final String LATEST_KLINE_PROJECTION =
             "tupleElement(latest, 1) AS open_time, tupleElement(latest, 2) AS close_time, " +
@@ -488,7 +487,7 @@ class ClickHouseKlineRepository {
 
     private static int safeLimit(Integer limit) {
         int value = (limit == null || limit <= 0) ? DEFAULT_QUERY_LIMIT : limit;
-        return Math.min(value, MAX_QUERY_LIMIT);
+        return Math.min(value, ClickHouseRepository.KLINE_PAGE_SIZE);
     }
 
     private static Map<String, KlineData> orderByRequestedSymbols(

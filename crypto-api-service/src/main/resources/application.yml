@@ -200,6 +200,10 @@ crypto:
     tick-max-rows: ${BACKTEST_TICK_MAX_ROWS:100000}
     trade-max-rows: ${BACKTEST_TRADE_MAX_ROWS:300000}
     kline-max-rows: ${BACKTEST_KLINE_MAX_ROWS:100000}
+  paper-trading:
+    feed:
+      max-bars-per-batch: ${PAPER_TRADING_FEED_MAX_BARS_PER_BATCH:100}
+      strategy-window-bars: ${PAPER_TRADING_FEED_STRATEGY_WINDOW_BARS:500}
   security:
     # 可信反向代理网段（CIDR，逗号分隔）。仅当 TCP 对端落在这些网段内时才采信
     # X-Forwarded-For/X-Real-IP；直连请求一律以 remoteAddr 为准，防 XFF 伪造绕过限流/审计。

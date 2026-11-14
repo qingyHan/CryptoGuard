@@ -49,6 +49,12 @@ public class PaperTradingTrade implements Serializable {
     @TableField("`signal`")
     private String signal;
 
+    @TableField("calculation_mode")
+    private com.crypto.api.dto.Trade.CalculationMode calculationMode;
+
+    @TableField("calculated_at_ms")
+    private Long calculatedAt;
+
     @TableField("created_at")
     private LocalDateTime createdAt;
 }

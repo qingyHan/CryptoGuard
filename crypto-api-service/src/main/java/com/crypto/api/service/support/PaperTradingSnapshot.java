@@ -32,14 +32,16 @@ public class PaperTradingSnapshot {
     private String signalSource;
     private String dataSource;
     private Long dataFreshnessMs;
+    /** 实时推进与历史恢复的持久进度；旧账户未知时为空。 */
+    private PaperTradingFeedProgress feedProgress;
     private String sourceBacktestRunId;
     private String sourceDataVersion;
     private String sourceCodeVersion;
     /**
-     * 喂数应答中这根 Bar 是否被采纳（FR-22）；读取账户时不作答（null，JSON 中省略）。
+     * 本次喂数是否推进了至少一根 Bar；读取账户时不作答（null，JSON 中省略）。
      */
     private Boolean accepted;
-    /** 未采纳的原因：DUPLICATE（与最新一根同时刻）或 STALE（早于最新一根）。 */
+    /** 调试沿用 DUPLICATE / STALE；实时原因以 feedProgress 为准，无新 Bar 兼容返回 DUPLICATE。 */
     private String rejectReason;
     /** 账户的交易参数（FR-21）：手续费率（比例）、滑点（bps）与仓位比例。 */
     private BigDecimal feeRate;

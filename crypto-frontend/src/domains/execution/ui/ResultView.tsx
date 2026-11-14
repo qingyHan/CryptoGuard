@@ -69,6 +69,21 @@ const MARK: Readonly<Record<Fill['side'], Omit<ChartMarker, 'at'>>> = {
   SELL: { position: 'above', shape: 'arrow-down', tone: 'down' },
 }
 
+const CALCULATION_TEXT = { realtime: '实时计算', recovery: '离线恢复补算', debug: '手动调试' } as const
+
+function FillSignal({ fill }: { fill: Fill }): ReactNode {
+  if (fill.calculation === undefined) return fill.signal ?? '策略触发'
+  return (
+    <span className="flex flex-col gap-0.5 wrap-anywhere">
+      <span>{fill.signal ?? '策略触发'}</span>
+      <span className={`text-xs ${fill.calculation.mode === 'recovery' ? 'text-warning-fg' : 'text-text-3'}`}>
+        {fill.calculation.mode === undefined ? '计算来源未记录' : CALCULATION_TEXT[fill.calculation.mode]} ·{' '}
+        {fill.calculation.at === undefined ? '实际计算时间未记录' : `计算于 ${TIME.format(fill.calculation.at)}`}
+      </span>
+    </span>
+  )
+}
+
 export interface ResultViewProps {
   /** The metrics panel's title: 「回测结果统计」, 「模拟盘绩效」. */
   title: string
@@ -246,7 +261,9 @@ export function ResultView({
                         <span>盈亏 {fill.profit === undefined ? UNKNOWN : <Delta value={fill.profit} unit="" />}</span>
                       )}
                     </span>
-                    <span className="text-xs break-all text-text-3">{fill.signal ?? '策略触发'}</span>
+                    <span className="text-xs break-all text-text-3">
+                      <FillSignal fill={fill} />
+                    </span>
                   </>
                 )}
               />
@@ -291,7 +308,7 @@ export function ResultView({
                         <Delta value={fill.profit} unit="" />
                       ),
                   },
-                  { key: 'signal', header: '信号', render: (fill) => fill.signal ?? '策略触发' },
+                  { key: 'signal', header: '信号', render: (fill) => <FillSignal fill={fill} /> },
                 ]}
               />
             )}

@@ -2,6 +2,7 @@ package com.crypto.api.service.support;
 
 import com.crypto.common.entity.KlineData;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.exception.ClickHouseQueryException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -9,16 +10,26 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -90,6 +101,101 @@ class KlineAggregationServiceTest {
                         LocalDateTime.of(2025, 1, 1, 10, 0));
         assertThat(result.get(0).getVolume()).isEqualByComparingTo("1");
         assertThat(result.get(1).getVolume()).isEqualByComparingTo("1");
+    }
+
+    @Test
+    void aggregate_pagesMinutesWithoutDroppingEarlierBucketsOrSplittingTheirPrices() {
+        var start = LocalDateTime.of(2026, 1, 1, 0, 0);
+        int bars = 500;
+        int minutes = bars * service.getMinutesPerBar("4h");
+        serveMinutes(start, minutes, false);
+
+        var result = service.aggregate("BTC-USDT", "4h", start, start.plusMinutes(minutes).minusSeconds(1), bars);
+
+        assertThat(result.size()).isEqualTo(bars);
+        assertThat(result.getFirst().getOpenTime()).isEqualTo(start.plusHours((bars - 1L) * 4));
+        assertThat(result.getLast().getOpenTime()).isEqualTo(start);
+        assertThat(result).allSatisfy(bar -> {
+            long minute = ChronoUnit.MINUTES.between(start, bar.getOpenTime());
+            assertThat(bar.getOpen()).isEqualByComparingTo(BigDecimal.valueOf(minute + 1));
+            assertThat(bar.getClose()).isEqualByComparingTo(BigDecimal.valueOf(minute + 241));
+            assertThat(bar.getVolume()).isEqualByComparingTo("240");
+        });
+    }
+
+    @Test
+    void aggregate_preservesTheWholeWindowThroughTheRealRepositoryLegacyFallback() {
+        var origin = LocalDateTime.of(2026, 1, 1, 0, 0);
+        int minutes = 500 * service.getMinutesPerBar("4h");
+        var jdbc = mock(JdbcTemplate.class);
+        var sqlTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
+                any(Object[].class))).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0);
+            if (!sql.contains("FROM kline_data FINAL")) {
+                throw new DataAccessResourceFailureException("synthetic canonical outage");
+            }
+            Object[] bindings = (Object[]) invocation.getRawArguments()[2];
+            return minutePage(origin, minutes, LocalDateTime.parse((String) bindings[2], sqlTime),
+                    LocalDateTime.parse((String) bindings[3], sqlTime), (Integer) bindings[4]);
+        });
+
+        var actual = new KlineAggregationService(new ClickHouseRepository(jdbc, false));
+        var result = actual.aggregate("BTC-USDT", "4h", origin, origin.plusMinutes(minutes).minusSeconds(1), 500);
+
+        assertThat(result.size()).isEqualTo(500);
+        assertThat(result.getLast().getOpenTime()).isEqualTo(origin);
+        assertThat(result.getLast().getVolume()).isEqualByComparingTo("240");
+    }
+
+    @Test
+    void aggregate_keepsThePendingBucketWhenAnExactSourcePageExhaustsHistory() {
+        var start = LocalDateTime.of(2026, 1, 1, 0, 0);
+        int minutes = ClickHouseRepository.KLINE_PAGE_SIZE;
+        serveMinutes(start, minutes, false);
+
+        var result = service.aggregate("BTC-USDT", "4h", null, start.plusMinutes(minutes).minusSeconds(1), 500);
+
+        assertThat(result.size()).isEqualTo(Math.ceilDiv(minutes, 240));
+        assertThat(result.getLast().getOpenTime()).isEqualTo(start);
+        assertThat(result.getLast().getOpen()).isEqualByComparingTo("1");
+        assertThat(result.getLast().getVolume()).isEqualByComparingTo("240");
+    }
+
+    @Test
+    void aggregate_aLaterReadFailureCannotReturnAnApparentlyCompletePartialWindow() {
+        var start = LocalDateTime.of(2026, 1, 1, 0, 0);
+        int minutes = 500 * service.getMinutesPerBar("4h");
+        serveMinutes(start, minutes, true);
+
+        assertThatThrownBy(() -> service.aggregate("BTC-USDT", "4h", start,
+                start.plusMinutes(minutes).minusSeconds(1), 500)).isInstanceOf(ClickHouseQueryException.class);
+    }
+
+    private void serveMinutes(LocalDateTime origin, int count, boolean failAfterFirstPage) {
+        var reads = new AtomicInteger();
+        when(repository.queryCanonicalKlineData(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            if (reads.incrementAndGet() > 1 && failAfterFirstPage) {
+                throw new ClickHouseQueryException("synthetic-minute-page", new IllegalStateException("synthetic read failure"));
+            }
+            LocalDateTime from = invocation.getArgument(2);
+            LocalDateTime through = invocation.getArgument(3);
+            int limit = invocation.getArgument(4);
+            return minutePage(origin, count, from, through, limit);
+        });
+    }
+
+    private static List<KlineData> minutePage(LocalDateTime origin, int count, LocalDateTime from,
+            LocalDateTime through, int limit) {
+        int last = (int) Math.min(count - 1L, Math.floorDiv(ChronoUnit.SECONDS.between(origin, through), 60));
+        long firstAvailable = from == null ? 0 : ChronoUnit.MINUTES.between(origin, from);
+        int first = (int) Math.max(firstAvailable, last - limit + 1L);
+        return IntStream.rangeClosed(0, last - first).map(offset -> last - offset).mapToObj(minute ->
+                KlineData.builder().symbol("BTC-USDT").interval("1m")
+                        .openTime(origin.plusMinutes(minute)).closeTime(origin.plusMinutes(minute + 1L))
+                        .open(BigDecimal.valueOf(minute + 1L)).close(BigDecimal.valueOf(minute + 2L))
+                        .high(BigDecimal.valueOf(minute + 3L)).low(BigDecimal.valueOf(minute))
+                        .volume(BigDecimal.ONE).quoteVolume(BigDecimal.valueOf(minute + 2L)).trades(1).build()).toList();
     }
 
     // ── aggregateGroup – guard clauses ────────────────────────────────────────

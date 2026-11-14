@@ -11,6 +11,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
 
+import static com.crypto.api.dto.MarketDataDTO.KlineQueryRequest.MAX_LIMIT;
+import static com.crypto.api.repository.ClickHouseRepository.KLINE_PAGE_SIZE;
+
 /**
  * K线聚合服务
  * <p>
@@ -47,51 +50,64 @@ public class KlineAggregationService {
             return Collections.emptyList();
         }
 
-        int safeLimit = limit == null || limit <= 0 ? 100 : Math.min(limit, 1000);
-        // 以时间桶而不是返回行数决定分组；多取一个桶，避免首尾边界的稀疏分钟导致结果不足。
-        int minuteLimit = Math.min(100_000, safeLimit * minutesPerBar + minutesPerBar * 2);
-        List<KlineData> minuteData = clickHouseRepository.queryCanonicalKlineData(
-                symbol, "1m", startTime, endTime, minuteLimit);
-
-        if (minuteData.isEmpty()) {
-            log.debug("没有1分钟K线数据可供聚合: symbol={}", symbol);
-            return Collections.emptyList();
-        }
-
-        // 仓储可能返回不可变列表或异常行；先统一清洗再排序，确保聚合契约稳定且安全。
-        List<KlineData> validMinutes = minuteData.stream()
-                .filter(Objects::nonNull)
-                .filter(kline -> kline.getOpenTime() != null)
-                .sorted(Comparator.comparing(KlineData::getOpenTime))
-                .toList();
-
-        Map<LocalDateTime, List<KlineData>> buckets = new TreeMap<>();
-        for (KlineData kline : validMinutes) {
-            LocalDateTime bucketStart = bucketStart(kline.getOpenTime(), minutesPerBar);
-            buckets.computeIfAbsent(bucketStart, ignored -> new ArrayList<>()).add(kline);
-        }
-
-        List<KlineData> aggregatedList = new ArrayList<>(buckets.size());
-        for (Map.Entry<LocalDateTime, List<KlineData>> entry : buckets.entrySet()) {
-            List<KlineData> group = entry.getValue();
-            group.sort(Comparator.comparing(KlineData::getOpenTime));
-            KlineData aggregated = aggregateGroup(group, normalizedInterval);
-            if (aggregated != null) {
-                // 统一输出桶起点；稀疏分钟不会被错误地拼入下一个时间段。
-                aggregated.setOpenTime(entry.getKey());
-                aggregatedList.add(aggregated);
+        int safeLimit = limit == null || limit <= 0 ? 100 : Math.min(limit, MAX_LIMIT);
+        int minuteLimit = Math.min(KLINE_PAGE_SIZE, safeLimit * minutesPerBar + minutesPerBar * 2);
+        List<KlineData> aggregated = new ArrayList<>(safeLimit);
+        Map.Entry<LocalDateTime, List<KlineData>> pending = null;
+        LocalDateTime cursor = endTime;
+        int inspectedBuckets = 0;
+        long sourceRows = 0;
+        while (inspectedBuckets < safeLimit) {
+            List<KlineData> page = clickHouseRepository.queryCanonicalKlineData(
+                    symbol, "1m", startTime, cursor, minuteLimit);
+            if (page.isEmpty()) {
+                if (pending != null) appendBucket(aggregated, pending, normalizedInterval);
+                break;
             }
+            List<KlineData> validMinutes = page.stream().filter(Objects::nonNull)
+                    .filter(row -> row.getOpenTime() != null).toList();
+            if (validMinutes.isEmpty()) {
+                throw new IllegalStateException("Kline minute page has no usable timestamps");
+            }
+            sourceRows += validMinutes.size();
+            var buckets = new TreeMap<LocalDateTime, List<KlineData>>(Comparator.reverseOrder());
+            if (pending != null) buckets.put(pending.getKey(), pending.getValue());
+            pending = null;
+            for (KlineData row : validMinutes) {
+                buckets.computeIfAbsent(bucketStart(row.getOpenTime(), minutesPerBar), ignored -> new ArrayList<>()).add(row);
+            }
+            LocalDateTime earliest = validMinutes.stream().map(KlineData::getOpenTime)
+                    .min(Comparator.naturalOrder()).orElseThrow();
+            boolean more = page.size() >= minuteLimit && (startTime == null || earliest.isAfter(startTime));
+            LocalDateTime oldestBucket = bucketStart(earliest, minutesPerBar);
+            for (var bucket : buckets.entrySet()) {
+                if (more && bucket.getKey().equals(oldestBucket)) {
+                    // 不把页边界当桶边界；只携带尚未读完的最早桶，不保留整页分钟。
+                    pending = Map.entry(bucket.getKey(), bucket.getValue());
+                    continue;
+                }
+                appendBucket(aggregated, bucket, normalizedInterval);
+                if (++inspectedBuckets == safeLimit) break;
+            }
+            if (!more) break;
+            if (cursor != null && !earliest.isBefore(cursor)) {
+                throw new IllegalStateException("Kline minute cursor did not move backwards");
+            }
+            // 源是分钟桶，SQL 上界含端点；向前一秒排除本页最早分钟，避免重复累计。
+            cursor = earliest.minusSeconds(1);
         }
-
-        aggregatedList.sort(Comparator.comparing(KlineData::getOpenTime).reversed());
-        if (aggregatedList.size() > safeLimit) {
-            aggregatedList = aggregatedList.subList(0, safeLimit);
-        }
-
+        aggregated.sort(Comparator.comparing(KlineData::getOpenTime).reversed());
         log.debug("K线聚合完成: symbol={}, interval={}, 原始数据={}条, 聚合后={}条",
-                symbol, normalizedInterval, validMinutes.size(), aggregatedList.size());
+                symbol, normalizedInterval, sourceRows, aggregated.size());
+        return aggregated;
+    }
 
-        return aggregatedList;
+    private void appendBucket(List<KlineData> output, Map.Entry<LocalDateTime, List<KlineData>> bucket, String interval) {
+        KlineData aggregated = aggregateGroup(bucket.getValue(), interval);
+        if (aggregated != null) {
+            aggregated.setOpenTime(bucket.getKey());
+            output.add(aggregated);
+        }
     }
 
     private LocalDateTime bucketStart(LocalDateTime time, int minutesPerBar) {

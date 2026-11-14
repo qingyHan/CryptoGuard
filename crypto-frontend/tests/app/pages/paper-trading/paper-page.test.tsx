@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import 'vitest-canvas-mock'
 
 import { sample, type SampleName } from '@test/fixtures/samples'
+import { paperRecovery } from '@test/fixtures/paper-recovery'
 import { respondWith, runTagsFor } from '@test/msw/samples'
 import { server } from '@test/msw/server'
 import { renderRoute } from '@test/render-route'
@@ -24,6 +25,11 @@ function answer(name: SampleName, change: (data: Json) => Json = (data) => data)
   const { body } = sample(name)
   const data = isJson(body) && isJson(body['data']) ? body['data'] : {}
   return HttpResponse.json({ code: 200, message: 'Success', data: change(data) })
+}
+
+/** The captured account with the new recovery contract; its fills retain their market facts. */
+function recoveredAccount(state: 'GAP' | 'RECOVERING' | 'CURRENT' | 'WAITING', read = false): Response {
+  return HttpResponse.json(paperRecovery(state, ACCOUNT, read))
 }
 
 /** A promise the test resolves when it chooses. */
@@ -158,7 +164,7 @@ describe('paper trading page · opening', () => {
     await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
     const panel = await status()
     expect(panel).toHaveTextContent('Account e404eb26a934')
-    expect(panel).toHaveTextContent('实时模式（后端约每 60 秒推进）')
+    expect(panel).toHaveTextContent('实时模式（后端自动推进）')
     expect(panel).toHaveTextContent('数据新鲜度2 分钟（喂入时）')
     expect(panel).toHaveTextContent('信号来源SYSTEM')
     expect(panel).toHaveTextContent('行情来源REALTIME_KLINE')
@@ -271,7 +277,7 @@ describe('paper trading page · opening', () => {
     expect(within(panel).queryByRole('button', { name: '写入调试 Bar…' })).not.toBeInTheDocument()
     expect(within(panel).queryByRole('button', { name: '停止账户…' })).not.toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: '删除账户…' })).toBeEnabled()
-    expect(screen.queryByText(/后端约每 60 秒自动推进一次/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/后端按配置自动推进/)).not.toBeInTheDocument()
     expect(calls.requests).toEqual([`GET /api/paper-trading/accounts/${ACCOUNT}`])
   })
 })
@@ -429,6 +435,61 @@ describe('paper trading page · starting', () => {
 })
 
 describe('paper trading page · feeding', () => {
+  it.each([
+    ['GAP', '实时推进已受阻', '缺少下一根已收盘 K 线，未跳过缺口。'],
+    ['RECOVERING', '恢复计算中', '尚未追平'],
+    ['CURRENT', '上次检查已追平', '检查目标'],
+    ['WAITING', '等待已收盘数据', '缺少下一根已收盘 K 线，未跳过缺口。'],
+  ] as const)(
+    'discloses %s recovery and never records historical computation as a live decision',
+    async (state, label, detail) => {
+      const calls = servePaper({ realtime: () => recoveredAccount(state) })
+      await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+      const user = userEvent.setup()
+      await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+      const progress = await screen.findByRole('region', { name: '实时恢复进度' })
+      expect(progress).toHaveTextContent(label)
+      expect(progress).toHaveTextContent('已记录 4 根离线恢复补算，收益包含离线期间的假设成交。')
+      expect(progress).toHaveTextContent('实际计算于')
+      expect(screen.getAllByText(/^离线恢复补算 · 计算于/).length).toBeGreaterThan(0)
+      expect(calls.events).toEqual([])
+      expect(progress).toHaveTextContent(detail)
+      expect(within(await status()).queryByText(/后端已有同一时刻的 Bar/)).not.toBeInTheDocument()
+    },
+  )
+
+  it('reports a new ordinary advance after recovery, while retaining the historical disclosure', async () => {
+    const recovered = paperRecovery('CURRENT', ACCOUNT)
+    const calls = servePaper({
+      realtime: () =>
+        HttpResponse.json({
+          ...recovered,
+          data: {
+            ...recovered.data,
+            feedProgress: { ...recovered.data.feedProgress, processedBars: 1, recoveredBars: 0 },
+          },
+        }),
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await userEvent.setup().click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    const progress = await screen.findByRole('region', { name: '实时恢复进度' })
+    expect(progress).toHaveTextContent('上次检查已追平')
+    expect(progress).toHaveTextContent('已记录 4 根离线恢复补算')
+    await waitFor(() => {
+      expect(calls.events).toHaveLength(1)
+    })
+    expect(calls.events[0]).toMatchObject({ eventType: 'paper_trading_signal', symbol: 'BTC-USDT' })
+  })
+
+  it('shows the persisted recovery on a fresh read, without a feed action', async () => {
+    const calls = servePaper({ accounts: { [ACCOUNT]: () => recoveredAccount('GAP', true) } })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    const progress = await screen.findByRole('region', { name: '实时恢复进度' })
+    expect(progress).toHaveTextContent('实时推进已受阻')
+    expect(progress).toHaveTextContent('已记录 4 根离线恢复补算')
+    expect(calls.requests.every((request) => request.startsWith('GET '))).toBe(true)
+    expect(calls.events).toEqual([])
+  })
   it('pulls the newest live bar with the account’s own interval, says when it moved on, and reports it [D-P7-17] [D-P7-18] [D-P7-03]', async () => {
     const user = userEvent.setup()
     const calls = servePaper({
@@ -439,7 +500,7 @@ describe('paper trading page · feeding', () => {
     await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
     expect(await screen.findByText(/^已推进到 .* 的 Bar。$/)).toBeInTheDocument()
     expect(calls.requests.at(-1)).toBe(`POST /api/paper-trading/accounts/${ACCOUNT}/feed/realtime`)
-    expect(calls.bodies.at(-1)).toEqual({ interval: '5m', signalSource: 'SYSTEM' })
+    expect(calls.bodies.at(-1)).toEqual({ interval: '5m' })
     await waitFor(() => {
       expect(calls.events).toHaveLength(1)
     })
@@ -461,7 +522,7 @@ describe('paper trading page · feeding', () => {
     expect(calls.events).toEqual([])
     // The answer says it was not taken and is the account as it is (FR-41 keeps its feed fields): it is
     // shown as is, with no read again.
-    expect(await status()).toHaveTextContent('实时模式（后端约每 60 秒推进）')
+    expect(await status()).toHaveTextContent('实时模式（后端自动推进）')
     expect(await status()).toHaveTextContent('行情来源REALTIME_KLINE')
     expect(await status()).toHaveTextContent('手续费率 · 滑点 · 仓位0.10% · 5 bps · 95.00%')
     expect(calls.requests.filter((request) => request.startsWith('GET'))).toHaveLength(1)

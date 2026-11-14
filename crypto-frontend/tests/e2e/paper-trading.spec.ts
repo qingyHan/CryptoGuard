@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test'
 
 import { test } from './fixtures'
 import { fulfillWith, serveBacktest, servePaper, serveWorkspaceShell } from './samples'
+import { paperRecovery } from '../support/fixtures/paper-recovery'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
 const ACCOUNT = 'd9f9508c66234b12967fc72d0bf971b9'
@@ -21,6 +22,24 @@ async function servePaperPage(page: Page, dataVersion?: string) {
 }
 
 test.describe('paper trading', () => {
+  for (const theme of ['dark', 'light'] as const) {
+    test(`keeps the persisted gap and recovered fills readable on a phone in the ${theme} theme`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await servePaperPage(page)
+      await page.route('**/api/paper-trading/accounts/*', (route) =>
+        route.fulfill({ json: paperRecovery('GAP', ACCOUNT, true) }),
+      )
+      await page.goto(`/paper-trading?accountId=${ACCOUNT}`)
+      const progress = page.getByRole('region', { name: '实时恢复进度' })
+      await expect(progress).toContainText('实时推进已受阻')
+      await expect(progress).toContainText('收益包含离线期间的假设成交')
+      await expect(page.getByText(/^离线恢复补算 · 计算于/).first()).toBeVisible()
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+      expect((await axe(page)).violations).toEqual([])
+      await page.screenshot({ path: test.info().outputPath(`recovered-gap-${theme}.png`), fullPage: true })
+    })
+  }
   test('continues a backtest on paper, disclosing where it came from [D-P7-21] [D-P7-23]', async ({ page }) => {
     const { handOffs, errors } = await servePaperPage(page)
     await page.goto('/backtest?run=ec38359978774842b42aed75f317fb72')

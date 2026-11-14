@@ -1,7 +1,5 @@
 package com.crypto.api.service.backtest;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.port.outbound.BuildIdentityProvider;
@@ -12,31 +10,19 @@ import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestDataMeta;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.dockerjava.api.model.ExposedPort;
-import com.github.dockerjava.api.model.PortBinding;
-import com.github.dockerjava.api.model.Ports;
-import org.flywaydb.core.Flyway;
+import com.crypto.api.testfixture.MysqlTestDatabase;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
-import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
-import org.springframework.transaction.interceptor.TransactionInterceptor;
-import org.mybatis.spring.SqlSessionTemplate;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
 
 import java.nio.file.Path;
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
@@ -60,64 +46,29 @@ import static org.mockito.Mockito.when;
 @DisplayName("JdbcBacktestJobStore on MySQL（FR-13）")
 class JdbcBacktestJobStoreIntegrationTest {
 
-    private static final String ROOT_PASSWORD = "job-store-test-root-password";
     private static final Path MIGRATIONS = Path.of("..", "docker", "mysql", "migrations").toAbsolutePath().normalize();
     private static final LocalDateTime T0 = LocalDateTime.of(2026, 11, 4, 8, 0, 0, 123_000_000);
 
-    private static GenericContainer<?> mysql;
+    private static MysqlTestDatabase database;
     private static JdbcBacktestJobStore store;
     private static JdbcTemplate jdbc;
-    private static DriverManagerDataSource dataSource;
     private static BacktestRunMapper runs;
     private static BacktestRunTagMapper tags;
 
     @BeforeAll
     static void start() {
-        mysql = new GenericContainer<>(
-                "mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b")
-                .withEnv("MYSQL_ROOT_PASSWORD", ROOT_PASSWORD)
-                .withEnv("MYSQL_ROOT_HOST", "%")
-                .withEnv("MYSQL_DATABASE", "crypto_analysis")
-                .withExposedPorts(3306)
-                .withCreateContainerCmdModifier(command -> command.getHostConfig().withPortBindings(
-                        new PortBinding(Ports.Binding.bindIpAndPort("127.0.0.1", 0), new ExposedPort(3306))))
-                .waitingFor(Wait.forLogMessage(".*port: 3306  MySQL Community Server.*", 1)
-                        .withStartupTimeout(Duration.ofMinutes(3)));
-        mysql.start();
-        String url = "jdbc:mysql://" + mysql.getHost() + ":" + mysql.getMappedPort(3306)
-                + "/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC";
-        dataSource = new DriverManagerDataSource(url, "root", ROOT_PASSWORD);
-        jdbc = new JdbcTemplate(dataSource);
-        jdbc.execute("CREATE USER IF NOT EXISTS 'migration_runner'@'%' IDENTIFIED BY 'job-store-ddl'");
-        jdbc.execute("GRANT ALL PRIVILEGES ON crypto_analysis.* TO 'migration_runner'@'%'");
-        Flyway.configure()
-                .dataSource(url, "migration_runner", "job-store-ddl")
-                .locations("filesystem:" + MIGRATIONS)
-                .cleanDisabled(true)
-                .load()
-                .migrate();
+        database = MysqlTestDatabase.start();
+        jdbc = database.jdbc();
         store = new JdbcBacktestJobStore(jdbc);
-        var configuration = new MybatisConfiguration();
-        configuration.setMapUnderscoreToCamelCase(true);
-        configuration.setCacheEnabled(false);
-        configuration.addMapper(BacktestRunMapper.class);
-        configuration.addMapper(BacktestRunTagMapper.class);
-        var factory = new MybatisSqlSessionFactoryBean();
-        factory.setDataSource(dataSource);
-        factory.setConfiguration(configuration);
-        try {
-            var session = new SqlSessionTemplate(factory.getObject());
-            runs = session.getMapper(BacktestRunMapper.class);
-            tags = session.getMapper(BacktestRunTagMapper.class);
-        } catch (Exception ex) {
-            throw new IllegalStateException("Could not initialize backtest mappers", ex);
-        }
+        var session = database.mappers(BacktestRunMapper.class, BacktestRunTagMapper.class);
+        runs = session.getMapper(BacktestRunMapper.class);
+        tags = session.getMapper(BacktestRunTagMapper.class);
     }
 
     @AfterAll
     static void stop() {
-        if (mysql != null) {
-            mysql.stop();
+        if (database != null) {
+            database.close();
         }
     }
 
@@ -379,14 +330,7 @@ class JdbcBacktestJobStoreIntegrationTest {
         when(build.getBuildTime()).thenReturn("2026-11-13");
         var target = new BacktestRunPersistenceService(runs, tagMapper, build,
                 new ObjectMapper().findAndRegisterModules(), new BacktestRunSchemaSupport(jdbc), store);
-        var transaction = new TransactionInterceptor();
-        transaction.setTransactionManager(new DataSourceTransactionManager(dataSource));
-        transaction.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
-        transaction.afterPropertiesSet();
-        var factory = new ProxyFactory(target);
-        factory.setProxyTargetClass(true);
-        factory.addAdvice(transaction);
-        return (BacktestRunPersistenceService) factory.getProxy();
+        return database.transactional(BacktestRunPersistenceService.class, target);
     }
 
     private static BacktestParams params() {

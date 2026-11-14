@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.PageResult;
+import com.crypto.api.dto.Trade;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.entity.PaperTradingPosition;
@@ -21,6 +22,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -42,6 +45,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @DisplayName("PaperTradingPersistenceService")
 @ExtendWith(MockitoExtension.class)
@@ -170,8 +174,8 @@ class PaperTradingPersistenceServiceTest {
     }
 
     @Test
-    @DisplayName("loadEngine 从 engine_state_json 恢复可继续运行的 PaperTradingEngine")
-    void loadEngine_shouldRestoreEngineFromPersistedState() throws Exception {
+    @DisplayName("手动调试的加锁入口从 engine_state_json 恢复可继续运行的引擎")
+    void loadEngineForUpdate_shouldRestoreEngineFromPersistedState() throws Exception {
         PaperTradingEngine engine = PaperTradingEngine.start("paper-load", "BTC-USDT", "MANUAL", params());
         engine.onBar(bar(1_000L, "100", "100", "BUY"));
         String stateJson = objectMapper.writeValueAsString(engine.snapshotState());
@@ -187,7 +191,7 @@ class PaperTradingPersistenceServiceTest {
                 .status("RUNNING")
                 .build());
 
-        PaperTradingEngine restored = service.loadEngine("paper-load");
+        PaperTradingEngine restored = service.loadEngineForUpdate("paper-load");
         PaperTradingSnapshot snapshot = restored.onBar(bar(2_000L, "105", "105", "HOLD"));
 
         assertThat(snapshot.getAccountId()).isEqualTo("paper-load");
@@ -269,8 +273,8 @@ class PaperTradingPersistenceServiceTest {
     }
 
     @Test
-    @DisplayName("系统调度保存按 accountId 更新用户账户并保留原归属")
-    void saveSnapshotSystem_shouldUpdateUserOwnedPosition() {
+    @DisplayName("系统条件提交按 accountId 更新用户账户并保留原归属")
+    void commitFeedSystem_shouldUpdateUserOwnedPosition() {
         SecurityContextHolder.clearContext();
         PaperTradingSnapshot snapshot = PaperTradingEngine.start(
                 "paper-system-save", "BTC-USDT", "MANUAL", params()).snapshot();
@@ -279,10 +283,14 @@ class PaperTradingPersistenceServiceTest {
                 .accountId("paper-system-save")
                 .tenantId(999L)
                 .userId(555L)
+                .status("RUNNING")
+                .feedMode("REALTIME")
                 .tradeCount(0)
                 .build());
+        when(positionMapper.updateById(any(PaperTradingPosition.class))).thenReturn(1);
 
-        service.saveSnapshotSystem(snapshot);
+        var prepared = service.prepareFeed(null, 0, snapshot);
+        service.commitFeedSystem(prepared);
 
         ArgumentCaptor<PaperTradingPosition> captor = ArgumentCaptor.forClass(PaperTradingPosition.class);
         verify(positionMapper).updateById(captor.capture());
@@ -290,10 +298,206 @@ class PaperTradingPersistenceServiceTest {
         assertThat(captor.getValue().getUserId()).isEqualTo(555L);
 
         when(positionMapper.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> service.saveSnapshotSystem(snapshot))
+        assertThatThrownBy(() -> service.commitFeedSystem(prepared))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.getHttpStatus().value()).isEqualTo(404));
         verify(positionMapper, never()).insert(any(PaperTradingPosition.class));
+    }
+
+    @Test
+    void preparesTheCompleteRecoveryOutsideTheDatabaseAndCommitsItsProvenance() throws Exception {
+        PaperTradingEngine engine = PaperTradingEngine.start("prepared-feed", "BTC-USDT", "MANUAL", params());
+        engine.onBar(bar(1_000L, "100", "100", "BUY"));
+        PaperTradingSnapshot next = engine.onBar(bar(2_000L, "105", "106", "HOLD"));
+        Trade fill = next.getResult().getTrades().getFirst();
+        fill.setCalculationMode(Trade.CalculationMode.RECOVERY);
+        fill.setCalculatedAt(3_000L);
+        var progress = new PaperTradingFeedProgress(PaperTradingFeedProgress.Status.RECOVERING, null,
+                3_000L, 5_000L, 3_000L, 1, 1, 1, 3_000L, 2_000L, 2_000L);
+        next.setFeedProgress(progress);
+
+        var prepared = service.prepareFeed(1_000L, 0, next);
+
+        verifyNoInteractions(positionMapper, tradeMapper);
+        assertThat(objectMapper.readValue(prepared.position().getFeedProgressJson(), PaperTradingFeedProgress.class))
+                .isEqualTo(progress);
+        assertThat(objectMapper.readValue(prepared.position().getResultJson(), BacktestResult.class)
+                .getTrades().getFirst().getCalculatedAt()).isEqualTo(3_000L);
+        assertThat(prepared.trades()).singleElement().satisfies(trade -> {
+            assertThat(trade.getTradeIndex()).isZero();
+            assertThat(trade.getCalculationMode()).isEqualTo(Trade.CalculationMode.RECOVERY);
+            assertThat(trade.getCalculatedAt()).isEqualTo(3_000L);
+        });
+        PaperTradingPosition current = position("prepared-feed", "RUNNING");
+        current.setLastBarTimestamp(1_000L);
+        current.setLastFeedAttemptAt(java.time.LocalDateTime.of(2026, 1, 1, 0, 0));
+        when(positionMapper.selectOne(any())).thenReturn(current);
+        when(positionMapper.updateById(any(PaperTradingPosition.class))).thenReturn(1);
+
+        service.commitFeed(prepared);
+
+        verify(positionMapper).updateById(prepared.position());
+        verify(tradeMapper).insert(prepared.trades().getFirst());
+        assertThat(prepared.position().getLastBarTimestamp()).isEqualTo(2_000L);
+        assertThat(prepared.position().getTenantId()).isEqualTo(42L);
+        assertThat(prepared.position().getUserId()).isEqualTo(7L);
+        assertThat(prepared.position().getLastFeedAttemptAt()).isEqualTo(current.getLastFeedAttemptAt());
+    }
+
+    @Test
+    void aChangedCursorOrTradeCountRejectsThePreparedStateWithoutWritingIt() throws Exception {
+        PaperTradingSnapshot next = PaperTradingEngine.start("advanced-feed", "BTC-USDT", "MANUAL", params()).snapshot();
+        var prepared = service.prepareFeed(1_000L, 0, next);
+        PaperTradingPosition current = position("advanced-feed", "RUNNING");
+        current.setLastBarTimestamp(2_000L);
+        when(positionMapper.selectOne(any())).thenReturn(current);
+        assertThatThrownBy(() -> service.commitFeed(prepared)).isInstanceOfSatisfying(BusinessException.class,
+                error -> assertThat(error.getHttpStatus().value()).isEqualTo(409));
+        current.setLastBarTimestamp(1_000L);
+        current.setTradeCount(1);
+        assertThatThrownBy(() -> service.commitFeedSystem(prepared)).isInstanceOfSatisfying(BusinessException.class,
+                error -> assertThat(error.getHttpStatus().value()).isEqualTo(409));
+        verify(positionMapper, never()).updateById(any(PaperTradingPosition.class));
+        verifyNoInteractions(tradeMapper);
+    }
+
+    @Test
+    void systemCommitRechecksRealtimeModeUnderTheLockWhileAnExplicitUserRequestCanResumeIt() throws Exception {
+        var next = PaperTradingEngine.start("debug-opt-out", "BTC-USDT", "MANUAL", params()).snapshot();
+        next.setFeedMode("REALTIME");
+        var prepared = service.prepareFeed(null, 0, next);
+        var current = position("debug-opt-out", "RUNNING");
+        current.setFeedMode("MANUAL_DEBUG");
+        when(positionMapper.selectOne(any())).thenReturn(current);
+
+        assertThatThrownBy(() -> service.commitFeedSystem(prepared))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getHttpStatus().value()).isEqualTo(409));
+        assertThatThrownBy(() -> service.loadSnapshotSystem("debug-opt-out"))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getHttpStatus().value()).isEqualTo(409));
+        verify(positionMapper, never()).updateById(any(PaperTradingPosition.class));
+        verifyNoInteractions(tradeMapper);
+
+        when(positionMapper.updateById(any(PaperTradingPosition.class))).thenReturn(1);
+        service.commitFeed(prepared);
+        verify(positionMapper).updateById(prepared.position());
+        assertThat(prepared.position().getFeedMode()).isEqualTo("REALTIME");
+    }
+
+    @Test
+    void debugWritesPreserveTheLastRealtimeCheckAndRecordedRecoveryHistory() throws Exception {
+        var snapshot = PaperTradingEngine.start("debug-history", "BTC-USDT", "MANUAL", params()).snapshot();
+        var progress = new PaperTradingFeedProgress(PaperTradingFeedProgress.Status.CURRENT, null,
+                3_000L, 2_000L, 3_000L, 2, 1, 4, 3_000L, 1_000L, 1_000L);
+        PaperTradingPosition current = position("debug-history", "RUNNING");
+        current.setLastFeedAttemptAt(java.time.LocalDateTime.of(2026, 1, 1, 0, 0));
+        current.setFeedProgressJson(objectMapper.writeValueAsString(progress));
+        when(positionMapper.selectOne(any())).thenReturn(current);
+
+        service.saveSnapshot(snapshot);
+
+        ArgumentCaptor<PaperTradingPosition> saved = ArgumentCaptor.forClass(PaperTradingPosition.class);
+        verify(positionMapper).updateById(saved.capture());
+        assertThat(objectMapper.readValue(saved.getValue().getFeedProgressJson(), PaperTradingFeedProgress.class))
+                .isEqualTo(progress);
+        assertThat(snapshot.getFeedProgress()).isEqualTo(progress);
+        assertThat(saved.getValue().getLastFeedAttemptAt()).isEqualTo(current.getLastFeedAttemptAt());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"params", "engine", "result", "progress"})
+    void malformedPersistedJsonIsAnInternalDataFailure(String field) throws Exception {
+        PaperTradingPosition current = position("corrupt-paper", "RUNNING");
+        corruptField(current, field, "{");
+        when(positionMapper.selectOne(any())).thenReturn(current);
+        assertThatThrownBy(() -> service.loadSnapshot("corrupt-paper")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"params", "engine", "result", "progress"})
+    void explicitJsonNullDoesNotMasqueradeAsMissingHistory(String field) throws Exception {
+        PaperTradingPosition current = position("null-paper", "RUNNING");
+        corruptField(current, field, "null");
+        when(positionMapper.selectOne(any())).thenReturn(current);
+        assertThatThrownBy(() -> service.loadSnapshot("null-paper")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void anExplicitNullEngineCannotResetTheAccountForDebugTrading() throws Exception {
+        PaperTradingPosition current = position("null-engine", "RUNNING");
+        current.setEngineStateJson("null");
+        when(positionMapper.selectOne(any())).thenReturn(current);
+        assertThatThrownBy(() -> service.loadEngineForUpdate("null-engine")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"params", "engine", "result", "progress"})
+    void anEmptyObjectCannotSupplyImplicitCapitalOrReplaceKnownExecutionHistory(String field) throws Exception {
+        PaperTradingPosition current = position("empty-paper", "RUNNING");
+        corruptField(current, field, "{}");
+        when(positionMapper.selectOne(any())).thenReturn(current);
+        assertThatThrownBy(() -> service.loadSnapshot("empty-paper")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"totalFees", "totalSlippage", "returns", "previousSignal"})
+    void incompleteEngineStateCannotResetAccumulatedCostsOrSignalHistory(String field) throws Exception {
+        var current = position("incomplete-engine", "RUNNING");
+        var state = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(current.getEngineStateJson());
+        state.remove(field);
+        current.setEngineStateJson(objectMapper.writeValueAsString(state));
+        when(positionMapper.selectOne(any())).thenReturn(current);
+
+        assertThatThrownBy(() -> service.loadEngineForUpdate("incomplete-engine")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void aNestedEmptyResultCannotEraseEngineHistoryBehindAValidPublicResult() throws Exception {
+        var current = position("empty-engine-result", "RUNNING");
+        var state = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(current.getEngineStateJson());
+        state.putObject("result");
+        current.setEngineStateJson(objectMapper.writeValueAsString(state));
+        when(positionMapper.selectOne(any())).thenReturn(current);
+
+        assertThatThrownBy(() -> service.loadSnapshot("empty-engine-result")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"params", "snapshot"})
+    void anUnsupportedStoredIntervalIsAnInternalFailureRatherThanARequestError(String field) throws Exception {
+        var current = position("invalid-interval", "RUNNING");
+        if ("params".equals(field)) {
+            var params = objectMapper.readValue(current.getParamsJson(), BacktestParams.class);
+            params.setInterval("unsupported");
+            current.setParamsJson(objectMapper.writeValueAsString(params));
+        } else {
+            current.setInterval("unsupported");
+        }
+        when(positionMapper.selectOne(any())).thenReturn(current);
+
+        assertThatThrownBy(() -> service.loadSnapshot("invalid-interval")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void twoValidButDifferentSavedResultsCannotBeSilentlyReconciledForDebugExecution() throws Exception {
+        var current = position("divergent-result", "RUNNING");
+        var result = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(current.getResultJson());
+        result.put("finalCapital", 12_345);
+        current.setResultJson(objectMapper.writeValueAsString(result));
+        when(positionMapper.selectOne(any())).thenReturn(current);
+
+        assertThatThrownBy(() -> service.loadEngineForUpdate("divergent-result")).isInstanceOf(IllegalStateException.class);
+    }
+
+    private static void corruptField(PaperTradingPosition position, String field, String json) {
+        switch (field) {
+            case "params" -> position.setParamsJson(json);
+            case "engine" -> position.setEngineStateJson(json);
+            case "result" -> position.setResultJson(json);
+            case "progress" -> position.setFeedProgressJson(json);
+            default -> throw new IllegalArgumentException("unsupported fixture field");
+        }
     }
 
     @Test
@@ -309,8 +513,8 @@ class PaperTradingPersistenceServiceTest {
     }
 
     @Test
-    @DisplayName(" loadEngineSystem 不做用户上下文过滤（仅供调度器）")
-    void loadEngineSystem_shouldLoadWithoutUserContextFilter() throws Exception {
+    @DisplayName("后台准备快照无需用户上下文，仍保留账户状态")
+    void loadSnapshotSystem_shouldLoadWithoutUserContextFilter() throws Exception {
         SecurityContextHolder.clearContext();
         PaperTradingEngine engine = PaperTradingEngine.start("paper-sys", "BTC-USDT", "MANUAL", params());
         engine.onBar(bar(1_000L, "100", "100", "BUY"));
@@ -323,9 +527,10 @@ class PaperTradingPersistenceServiceTest {
                 .paramsJson(objectMapper.writeValueAsString(params()))
                 .engineStateJson(objectMapper.writeValueAsString(engine.snapshotState()))
                 .status("RUNNING")
+                .feedMode("REALTIME")
                 .build());
 
-        PaperTradingEngine restored = service.loadEngineSystem("paper-sys");
+        PaperTradingSnapshot restored = service.loadSnapshotSystem("paper-sys");
 
         assertThat(restored.getSymbol()).isEqualTo("BTC-USDT");
     }
@@ -432,7 +637,7 @@ class PaperTradingPersistenceServiceTest {
                     assertThat(business.getBizCode()).isEqualTo(BizCode.PAPER_ACCOUNT_STOPPED.getCode());
                     assertThat(business.getHttpStatus().value()).isEqualTo(409);
                 });
-        assertThatThrownBy(() -> service.loadEngineSystemForUpdate("paper-stopped"))
+        assertThatThrownBy(() -> service.loadSnapshotSystem("paper-stopped"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getBizCode())
                 .isEqualTo(BizCode.PAPER_ACCOUNT_STOPPED.getCode());
@@ -440,10 +645,10 @@ class PaperTradingPersistenceServiceTest {
 
     @Test
     @DisplayName("FR-17 调度系统路径也看不到已删除账户")
-    void loadEngineSystemForUpdate_deletedAccountIsNotFound() throws Exception {
+    void loadSnapshotSystem_deletedAccountIsNotFound() throws Exception {
         when(positionMapper.selectOne(any())).thenReturn(position("paper-deleted", "DELETED"));
 
-        assertThatThrownBy(() -> service.loadEngineSystemForUpdate("paper-deleted"))
+        assertThatThrownBy(() -> service.loadSnapshotSystem("paper-deleted"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getBizCode())
                 .isEqualTo(BizCode.BACKTEST_RUN_NOT_FOUND.getCode());
@@ -456,7 +661,7 @@ class PaperTradingPersistenceServiceTest {
         ArgumentCaptor<Wrapper<PaperTradingPosition>> wrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
         when(positionMapper.selectOne(wrapperCaptor.capture())).thenReturn(position("paper-run", "RUNNING"));
 
-        PaperTradingSnapshot stopped = service.changeStatus("paper-run", PaperTradingPersistenceService.STATUS_STOPPED);
+        PaperTradingSnapshot stopped = service.stopAccount("paper-run");
 
         assertThat(stopped.getStatus()).isEqualTo("STOPPED");
         LambdaQueryWrapper<PaperTradingPosition> wrapper =
@@ -470,9 +675,12 @@ class PaperTradingPersistenceServiceTest {
     @Test
     @DisplayName("FR-17 删除为软删除：状态改为 DELETED，成交与来源保留")
     void changeStatus_softDeletes() throws Exception {
-        when(positionMapper.selectOne(any())).thenReturn(position("paper-stop", "STOPPED"));
+        var current = position("paper-stop", "STOPPED");
+        current.setEngineStateJson("{");
+        current.setResultJson("null");
+        when(positionMapper.selectOne(any())).thenReturn(current);
 
-        service.changeStatus("paper-stop", PaperTradingPersistenceService.STATUS_DELETED);
+        service.deleteAccount("paper-stop");
 
         ArgumentCaptor<PaperTradingPosition> updated = ArgumentCaptor.forClass(PaperTradingPosition.class);
         verify(positionMapper).updateById(updated.capture());
@@ -486,7 +694,7 @@ class PaperTradingPersistenceServiceTest {
     void changeStatus_missingAccountIsNotFound() {
         when(positionMapper.selectOne(any())).thenReturn(null);
 
-        assertThatThrownBy(() -> service.changeStatus("paper-none", PaperTradingPersistenceService.STATUS_STOPPED))
+        assertThatThrownBy(() -> service.stopAccount("paper-none"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getBizCode())
                 .isEqualTo(BizCode.BACKTEST_RUN_NOT_FOUND.getCode());
@@ -560,6 +768,7 @@ class PaperTradingPersistenceServiceTest {
 
     private PaperTradingPosition position(String accountId, String status) throws Exception {
         PaperTradingEngine engine = PaperTradingEngine.start(accountId, "BTC-USDT", "MANUAL", params());
+        PaperTradingSnapshot snapshot = engine.snapshot();
         return PaperTradingPosition.builder()
                 .id(5L)
                 .accountId(accountId)
@@ -568,11 +777,12 @@ class PaperTradingPersistenceServiceTest {
                 .symbol("BTC-USDT")
                 .strategyType("MANUAL")
                 .status(status)
+                .feedMode("REALTIME")
                 .initialCash(new BigDecimal("10000"))
                 .tradeCount(0)
                 .paramsJson(objectMapper.writeValueAsString(params()))
-                .engineStateJson(objectMapper.writeValueAsString(engine.snapshotState()))
-                .resultJson(objectMapper.writeValueAsString(engine.snapshot().getResult()))
+                .engineStateJson(objectMapper.writeValueAsString(snapshot.getEngineState()))
+                .resultJson(objectMapper.writeValueAsString(snapshot.getResult()))
                 .build();
     }
 

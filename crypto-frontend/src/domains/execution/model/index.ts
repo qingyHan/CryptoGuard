@@ -18,6 +18,7 @@ export {
   type RecentRun,
 } from './backtest'
 export { drawdownOf, fillCounts, returnOf } from './result'
+export type { PaperFeedProgress, PaperFeedReason } from './paper-feed'
 export {
   advanced,
   holdingOf,

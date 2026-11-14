@@ -52,6 +52,9 @@ public class PaperTradingPosition implements Serializable {
     @TableField("feed_mode")
     private String feedMode;
 
+    @TableField("last_feed_attempt_at")
+    private LocalDateTime lastFeedAttemptAt;
+
     @TableField("`interval`")
     private String interval;
 
@@ -69,6 +72,9 @@ public class PaperTradingPosition implements Serializable {
 
     @TableField("data_freshness_ms")
     private Long dataFreshnessMs;
+
+    @TableField("feed_progress_json")
+    private String feedProgressJson;
 
     /** 创建账户的受权回测来源；手工创建账户为空。 */
     @TableField("source_backtest_run_id")

@@ -264,8 +264,8 @@ public class MarketDataServiceImpl implements MarketDataService {
         if (limit == null || limit <= 0) {
             limit = 100;
         }
-        if (limit > 1000) {
-            limit = 1000;
+        if (limit > MarketDataDTO.KlineQueryRequest.MAX_LIMIT) {
+            limit = MarketDataDTO.KlineQueryRequest.MAX_LIMIT;
         }
 
         List<KlineData> klineDataList;

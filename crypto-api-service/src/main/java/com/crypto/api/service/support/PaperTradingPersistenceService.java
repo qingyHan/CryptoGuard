@@ -14,6 +14,7 @@ import com.crypto.api.repository.PaperTradingPositionMapper;
 import com.crypto.api.repository.PaperTradingTradeMapper;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.utils.DateTimeUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 @Slf4j
 @Service
@@ -46,39 +48,29 @@ public class PaperTradingPersistenceService {
         this.objectMapper = objectMapper;
     }
 
-    @Transactional
+    @Transactional(transactionManager = "mysqlTransactionManager")
     public void saveSnapshot(PaperTradingSnapshot snapshot) {
-        saveSnapshot(snapshot, false);
-    }
-
-    /** 系统调度路径：按 accountId 加载并保留原账户归属。 */
-    @Transactional
-    public void saveSnapshotSystem(PaperTradingSnapshot snapshot) {
-        saveSnapshot(snapshot, true);
-    }
-
-    private void saveSnapshot(PaperTradingSnapshot snapshot, boolean systemLookup) {
         if (snapshot == null) {
             return;
         }
         try {
-            PaperTradingPosition existing = systemLookup
-                    ? selectSystemPosition(snapshot.getAccountId())
-                    : selectAccessiblePosition(snapshot.getAccountId());
-            if (systemLookup && existing == null) {
-                throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
-            }
+            PaperTradingPosition existing = selectAccessiblePosition(snapshot.getAccountId());
             Long tenantId = existing == null ? CurrentUserContext.requireTenantId() : existing.getTenantId();
             Long ownerId = existing == null ? CurrentUserContext.userIdOrNull() : existing.getUserId();
             int persistedTradeCount = existing == null || existing.getTradeCount() == null
                     ? 0
                     : Math.max(0, existing.getTradeCount());
+            if (existing != null && snapshot.getFeedProgress() == null && existing.getFeedProgressJson() != null) {
+                // 调试写入不抹掉最后一次实时检查和已记录的恢复历史。
+                snapshot.setFeedProgress(readRequiredJson(existing.getFeedProgressJson(), PaperTradingFeedProgress.class, "feed progress"));
+            }
             PaperTradingPosition entity = toPositionEntity(snapshot, tenantId, ownerId);
             if (existing == null) {
                 positionMapper.insert(entity);
             } else {
                 entity.setId(existing.getId());
                 entity.setCreatedAt(existing.getCreatedAt());
+                entity.setLastFeedAttemptAt(existing.getLastFeedAttemptAt());
                 // 状态只由 changeStatus 改变；引擎快照恒报 RUNNING，不能借保存把停止的账户改回运行。
                 entity.setStatus(existing.getStatus());
                 // 来源只在由受权回测创建时写入；后续实时快照不得丢失审计链。
@@ -112,11 +104,6 @@ public class PaperTradingPersistenceService {
         wrapper.last("LIMIT 1");
         PaperTradingPosition position = positionMapper.selectOne(wrapper);
         return position == null ? null : toSnapshot(position);
-    }
-
-    public PaperTradingEngine loadEngine(String accountId) {
-        PaperTradingPosition position = selectAccessiblePosition(accountId);
-        return restoreEngine(position);
     }
 
     /**
@@ -161,11 +148,18 @@ public class PaperTradingPersistenceService {
      * 因此不会出现「喂数读到 RUNNING、停止提交后又被喂数的保存覆盖」的交错。
      * 找不到（含已删除、无权访问）为 404；目标状态与当前相同时幂等。
      */
-    @Transactional
-    public PaperTradingSnapshot changeStatus(String accountId, String status) {
-        if (!STATUS_STOPPED.equals(status) && !STATUS_DELETED.equals(status)) {
-            throw new IllegalArgumentException("unsupported paper trading status change: " + status);
-        }
+    @Transactional(transactionManager = "mysqlTransactionManager")
+    public PaperTradingSnapshot stopAccount(String accountId) {
+        return toSnapshot(changeStatus(accountId, STATUS_STOPPED));
+    }
+
+    /** 软删除不需要恢复交易引擎；损坏的账户也必须能退出自动推进。 */
+    @Transactional(transactionManager = "mysqlTransactionManager")
+    public void deleteAccount(String accountId) {
+        changeStatus(accountId, STATUS_DELETED);
+    }
+
+    private PaperTradingPosition changeStatus(String accountId, String status) {
         PaperTradingPosition position = selectAccessiblePositionForUpdate(accountId);
         if (position == null) {
             throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
@@ -175,7 +169,7 @@ public class PaperTradingPersistenceService {
             position.setUpdatedAt(DateTimeUtil.nowUtc());
             positionMapper.updateById(position);
         }
-        return toSnapshot(position);
+        return position;
     }
 
     private static void requireRunning(PaperTradingPosition position) {
@@ -190,16 +184,16 @@ public class PaperTradingPersistenceService {
         }
     }
 
-    private PaperTradingAccountSummary toSummary(PaperTradingPosition position) {
-        BacktestResult result;
-        try {
-            result = position.getResultJson() == null || position.getResultJson().isBlank()
-                    ? null
-                    : objectMapper.readValue(position.getResultJson(), BacktestResult.class);
-        } catch (Exception ex) {
-            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
-                    "paper trading account result is invalid", ex);
+    private static void requireRealtime(PaperTradingPosition position) {
+        requireRunning(position);
+        if (!"REALTIME".equals(position.getFeedMode())) {
+            throw new BusinessException(BizCode.RESOURCE_CONFLICT,
+                    "paper trading account is not in realtime mode");
         }
+    }
+
+    private PaperTradingAccountSummary toSummary(PaperTradingPosition position) {
+        BacktestResult result = readResult(position);
         return PaperTradingAccountSummary.builder()
                 .accountId(position.getAccountId())
                 .symbol(position.getSymbol())
@@ -226,19 +220,12 @@ public class PaperTradingPersistenceService {
         if (position == null) {
             throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
         }
-        try {
-            BacktestParams params = objectMapper.readValue(position.getParamsJson(), BacktestParams.class);
-            BacktestTradingEngine.State state = objectMapper.readValue(
-                    position.getEngineStateJson(), BacktestTradingEngine.State.class);
-            return PaperTradingEngine.restore(position.getAccountId(), position.getSymbol(),
-                    position.getStrategyType(), params, state,
-                    new PaperTradingEngine.FeedState(position.getFeedMode(), position.getInterval(),
-                            position.getLastSignal(), position.getSignalSource(), position.getDataSource(),
-                            position.getDataFreshnessMs()));
-        } catch (Exception ex) {
-            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
-                    "paper trading account state is invalid", ex);
-        }
+        PaperTradingSnapshot snapshot = toSnapshot(position);
+        return PaperTradingEngine.restore(position.getAccountId(), position.getSymbol(),
+                position.getStrategyType(), snapshot.getParams(), snapshot.getEngineState(),
+                new PaperTradingEngine.FeedState(position.getFeedMode(), position.getInterval(),
+                        position.getLastSignal(), position.getSignalSource(), position.getDataSource(),
+                        position.getDataFreshnessMs()));
     }
 
     public PaperTradingSnapshot loadSnapshot(String accountId) {
@@ -247,6 +234,87 @@ public class PaperTradingPersistenceService {
             throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
         }
         return toSnapshot(position);
+    }
+
+    /** 仅供后台推进使用；准备与提交均确认账户仍选择自动推进。 */
+    public PaperTradingSnapshot loadSnapshotSystem(String accountId) {
+        PaperTradingPosition position = selectSystemPosition(accountId);
+        if (position == null) {
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+        }
+        requireRealtime(position);
+        return toSnapshot(position);
+    }
+
+    /** 已在事务外编码的账户及新增成交；不得在提交之后继续修改。 */
+    public record PreparedFeed(PaperTradingPosition position, List<PaperTradingTrade> trades,
+            Long expectedLastBarTimestamp, int expectedTradeCount) {
+        public PreparedFeed {
+            trades = List.copyOf(trades);
+        }
+    }
+
+    public PreparedFeed prepareFeed(Long expectedLastBarTimestamp, int previousCount, PaperTradingSnapshot next) {
+        try {
+            List<PaperTradingTrade> trades = new ArrayList<>();
+            List<Trade> all = next.getResult().getTrades();
+            if (all.size() < previousCount) {
+                throw new IllegalStateException("Prepared paper trading feed lost historical trades");
+            }
+            for (int index = previousCount; index < all.size(); index++) {
+                trades.add(toTradeEntity(next.getAccountId(), index, all.get(index), DateTimeUtil.nowUtc()));
+            }
+            return new PreparedFeed(toPositionEntity(next, null, null), trades,
+                    expectedLastBarTimestamp, previousCount);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw new IllegalStateException("Paper trading feed could not be serialized", invalid);
+        }
+    }
+
+    /** 写事务只核对起点与授权并提交本地数据；行情、计算及序列化均已完成。 */
+    @Transactional(transactionManager = "mysqlTransactionManager")
+    public void commitFeed(PreparedFeed prepared) {
+        commitFeed(prepared, false);
+    }
+
+    @Transactional(transactionManager = "mysqlTransactionManager")
+    public void commitFeedSystem(PreparedFeed prepared) {
+        commitFeed(prepared, true);
+    }
+
+    private void commitFeed(PreparedFeed prepared, boolean systemLookup) {
+        PaperTradingPosition next = prepared.position();
+        PaperTradingPosition current = systemLookup
+                ? selectSystemPositionForUpdate(next.getAccountId())
+                : selectAccessiblePositionForUpdate(next.getAccountId());
+        if (systemLookup) {
+            requireRealtime(current);
+        } else {
+            requireRunning(current);
+        }
+        int currentCount = current.getTradeCount() == null ? 0 : current.getTradeCount();
+        if (!Objects.equals(current.getLastBarTimestamp(), prepared.expectedLastBarTimestamp())
+                || currentCount != prepared.expectedTradeCount()) {
+            throw new BusinessException(BizCode.RESOURCE_CONFLICT,
+                    "paper trading account advanced while the feed was being prepared; refresh and retry");
+        }
+        next.setId(current.getId());
+        next.setTenantId(current.getTenantId());
+        next.setUserId(current.getUserId());
+        next.setCreatedAt(current.getCreatedAt());
+        next.setLastFeedAttemptAt(current.getLastFeedAttemptAt());
+        next.setUpdatedAt(DateTimeUtil.nowUtc());
+        next.setStatus(current.getStatus());
+        next.setSourceBacktestRunId(current.getSourceBacktestRunId());
+        next.setSourceDataVersion(current.getSourceDataVersion());
+        next.setSourceCodeVersion(current.getSourceCodeVersion());
+        next.setSourceOwnerKey(current.getSourceOwnerKey());
+        if (positionMapper.updateById(next) != 1) {
+            throw new IllegalStateException("Paper trading feed lost its locked account");
+        }
+        for (PaperTradingTrade trade : prepared.trades()) {
+            tradeMapper.insert(trade);
+        }
     }
 
     public List<Trade> listTrades(String accountId) {
@@ -270,21 +338,25 @@ public class PaperTradingPersistenceService {
                     .quantity(row.getQuantity())
                     .profit(row.getProfit())
                     .signal(row.getSignal())
+                    .calculationMode(row.getCalculationMode())
+                    .calculatedAt(row.getCalculatedAt())
                     .build());
         }
         return trades;
     }
 
     /**
-     * 自动喂数候选：至少手动实时喂过一次（feed_mode=REALTIME）的账户，
-     * 按 updated_at 升序公平轮转，limit 即调度器单轮上限。系统级查询，不做用户上下文过滤——
+     * 自动喂数候选：选择实时模式（feed_mode=REALTIME）且运行中的账户，
+     * 按最近尝试时间轮转，失败账户也不阻塞后续账户；同刻以 id 稳定排序。
+     * limit 即调度器单轮上限。系统级查询，不做用户上下文过滤——
      * 仅供 PaperTradingAutoFeedScheduler 使用。
      */
     public List<String> listRealtimeFeedCandidates(int limit) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getFeedMode, "REALTIME")
                 .eq(PaperTradingPosition::getStatus, STATUS_RUNNING)
-                .orderByAsc(PaperTradingPosition::getUpdatedAt)
+                .orderByAsc(PaperTradingPosition::getLastFeedAttemptAt)
+                .orderByAsc(PaperTradingPosition::getId)
                 .last("LIMIT " + Math.max(0, limit));
         List<PaperTradingPosition> rows = positionMapper.selectList(wrapper);
         if (rows == null || rows.isEmpty()) {
@@ -296,24 +368,16 @@ public class PaperTradingPersistenceService {
                 .toList();
     }
 
-    /**
-     * 免用户上下文加载引擎——仅供调度器使用；请求路径必须继续走 loadEngine。
-     */
-    public PaperTradingEngine loadEngineSystem(String accountId) {
-        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(PaperTradingPosition::getAccountId, accountId).last("LIMIT 1");
-        PaperTradingPosition position = positionMapper.selectOne(wrapper);
-        return restoreEngine(position);
+    /** 在耗时读取之前独立提交尝试；不改动账户的成交、恢复进度与业务更新时间。 */
+    @Transactional(transactionManager = "mysqlTransactionManager")
+    public boolean recordRealtimeFeedAttempt(String accountId) {
+        return positionMapper.recordRealtimeFeedAttempt(accountId) == 1;
     }
 
-    /** 系统调度器使用的 {@link #loadEngineForUpdate(String)} 变体。 */
-    public PaperTradingEngine loadEngineSystemForUpdate(String accountId) {
+    private PaperTradingPosition selectSystemPositionForUpdate(String accountId) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId).last("LIMIT 1 FOR UPDATE");
-        PaperTradingPosition position = positionMapper.selectOne(wrapper);
-        // 候选查询与加锁之间账户可能被停止或删除，加锁后再确认一次
-        requireRunning(position);
-        return restoreEngine(position);
+        return positionMapper.selectOne(wrapper);
     }
 
     private PaperTradingPosition selectAccessiblePositionForUpdate(String accountId) {
@@ -330,14 +394,14 @@ public class PaperTradingPersistenceService {
     }
 
     private PaperTradingSnapshot toSnapshot(PaperTradingPosition position) {
-        try {
-            BacktestParams params = objectMapper.readValue(position.getParamsJson(), BacktestParams.class);
-            BacktestTradingEngine.State state = objectMapper.readValue(
-                    position.getEngineStateJson(), BacktestTradingEngine.State.class);
-            BacktestResult result = position.getResultJson() == null || position.getResultJson().isBlank()
-                    ? null
-                    : objectMapper.readValue(position.getResultJson(), BacktestResult.class);
-            return PaperTradingSnapshot.builder()
+        BacktestParams params = readParams(position);
+        BacktestTradingEngine.State state = readEngineState(position);
+        BacktestResult result = readResult(position);
+        validateStoredInterval(position.getInterval());
+        if (result != null && !objectMapper.valueToTree(state.getResult()).equals(objectMapper.valueToTree(result))) {
+            throw new IllegalStateException("Persisted paper trading result does not match its engine state");
+        }
+        return PaperTradingSnapshot.builder()
                     .accountId(position.getAccountId())
                     .symbol(position.getSymbol())
                     .strategyType(position.getStrategyType())
@@ -352,6 +416,8 @@ public class PaperTradingPersistenceService {
                     .signalSource(position.getSignalSource())
                     .dataSource(position.getDataSource())
                     .dataFreshnessMs(position.getDataFreshnessMs())
+                    .feedProgress(position.getFeedProgressJson() == null ? null
+                            : readRequiredJson(position.getFeedProgressJson(), PaperTradingFeedProgress.class, "feed progress"))
                     .sourceBacktestRunId(position.getSourceBacktestRunId())
                     .sourceDataVersion(position.getSourceDataVersion())
                     .sourceCodeVersion(position.getSourceCodeVersion())
@@ -362,9 +428,73 @@ public class PaperTradingPersistenceService {
                     .positionSize(params.getPositionSize())
                     .updatedAt(epochMillisOrNull(position.getUpdatedAt()))
                     .build();
-        } catch (Exception ex) {
-            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
-                    "paper trading account snapshot is invalid", ex);
+    }
+
+    private BacktestParams readParams(PaperTradingPosition position) {
+        BacktestParams params = readRequiredJson(position.getParamsJson(), BacktestParams.class, "parameters");
+        if (params.getInitialCash() == null || params.getInitialCash().signum() <= 0) {
+            throw new IllegalStateException("Persisted paper trading initial capital is missing or invalid");
+        }
+        validateStoredInterval(params.getInterval());
+        return params;
+    }
+
+    private static void validateStoredInterval(String interval) {
+        try {
+            PaperTradingInterval.parse(interval);
+        } catch (BusinessException invalid) {
+            throw new IllegalStateException("Persisted paper trading interval is unsupported", invalid);
+        }
+    }
+
+    private BacktestTradingEngine.State readEngineState(PaperTradingPosition position) {
+        var json = readRequiredJson(position.getEngineStateJson(), JsonNode.class, "engine state");
+        validateStoredResult(json.path("result"));
+        try {
+            var state = objectMapper.treeToValue(json, BacktestTradingEngine.State.class);
+            if (state.getCash() == null || state.getPosition() == null || state.getQuantity() == null
+                    || state.getPositionCost() == null || state.getTotalFees() == null || state.getTotalSlippage() == null
+                    || state.getReturns() == null || state.getPreviousSignal() == null) {
+                throw new IllegalStateException("Persisted paper trading engine state is incomplete");
+            }
+            return state;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw new IllegalStateException("Persisted paper trading engine state could not be decoded", invalid);
+        }
+    }
+
+    private BacktestResult readResult(PaperTradingPosition position) {
+        String json = position.getResultJson();
+        if (json == null || json.isBlank()) return null;
+        try {
+            var result = objectMapper.readTree(json);
+            validateStoredResult(result);
+            return objectMapper.treeToValue(result, BacktestResult.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw new IllegalStateException("Persisted paper trading result could not be decoded", invalid);
+        }
+    }
+
+    private static void validateStoredResult(JsonNode result) {
+        // DTO 默认集合不能证明事实曾被保存；两份结果使用同一持久化协议。
+        if (!result.isObject() || !result.path("trades").isArray() || !result.path("equityCurve").isArray()
+                || !result.path("finalCapital").isNumber()) {
+            throw new IllegalStateException("Persisted paper trading result is incomplete");
+        }
+    }
+
+    private <T> T readRequiredJson(String json, Class<T> type, String field) {
+        if (json == null || json.isBlank()) {
+            throw new IllegalStateException("Persisted paper trading " + field + " is missing");
+        }
+        try {
+            T value = objectMapper.readValue(json, type);
+            if (value == null) {
+                throw new IllegalStateException("Persisted paper trading " + field + " must be an object");
+            }
+            return value;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw new IllegalStateException("Persisted paper trading " + field + " could not be decoded", invalid);
         }
     }
 
@@ -392,7 +522,7 @@ public class PaperTradingPersistenceService {
     }
 
     private PaperTradingPosition toPositionEntity(PaperTradingSnapshot snapshot, Long tenantId, Long ownerId)
-            throws Exception {
+            throws com.fasterxml.jackson.core.JsonProcessingException {
         BacktestResult result = snapshot.getResult();
         LocalDateTime now = DateTimeUtil.nowUtc();
         return PaperTradingPosition.builder()
@@ -411,6 +541,8 @@ public class PaperTradingPersistenceService {
                 .signalSource(snapshot.getSignalSource())
                 .dataSource(snapshot.getDataSource())
                 .dataFreshnessMs(snapshot.getDataFreshnessMs())
+                .feedProgressJson(snapshot.getFeedProgress() == null ? null
+                        : objectMapper.writeValueAsString(snapshot.getFeedProgress()))
                 .sourceBacktestRunId(snapshot.getSourceBacktestRunId())
                 .sourceDataVersion(snapshot.getSourceDataVersion())
                 .sourceCodeVersion(snapshot.getSourceCodeVersion())
@@ -433,17 +565,15 @@ public class PaperTradingPersistenceService {
         LocalDateTime now = DateTimeUtil.nowUtc();
         for (int i = persistedTradeCount; i < result.getTrades().size(); i++) {
             Trade trade = result.getTrades().get(i);
-            tradeMapper.insert(PaperTradingTrade.builder()
-                    .accountId(snapshot.getAccountId())
-                    .tradeIndex(i)
-                    .timestampMs(trade.getTimestamp())
-                    .type(trade.getType())
-                    .price(trade.getPrice())
-                    .quantity(trade.getQuantity())
-                    .profit(trade.getProfit())
-                    .signal(trade.getSignal())
-                    .createdAt(now)
-                    .build());
+            tradeMapper.insert(toTradeEntity(snapshot.getAccountId(), i, trade, now));
         }
+    }
+
+    private static PaperTradingTrade toTradeEntity(String accountId, int index, Trade trade, LocalDateTime createdAt) {
+        return PaperTradingTrade.builder().accountId(accountId).tradeIndex(index)
+                .timestampMs(trade.getTimestamp()).type(trade.getType()).price(trade.getPrice())
+                .quantity(trade.getQuantity()).profit(trade.getProfit()).signal(trade.getSignal())
+                .calculationMode(trade.getCalculationMode()).calculatedAt(trade.getCalculatedAt())
+                .createdAt(createdAt).build();
     }
 }

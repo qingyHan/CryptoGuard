@@ -9,6 +9,7 @@
 import { isRecord, momentIn, numberIn, recordAt, textIn } from '@/shared/lib/fields'
 
 import { resultFrom, type RunResult } from './result'
+import { paperFeedProgressFrom, type PaperFeedProgress } from './paper-feed'
 
 interface PaperSource {
   runId: string
@@ -46,6 +47,8 @@ export interface PaperSnapshot {
   dataSource: string | undefined
   /** How old the bar was when it was fed, in ms; a moment's value, it does not age. */
   freshnessMs: number | undefined
+  /** The backend's last realtime check and recorded recovery; absent in older accounts. */
+  feedProgress?: PaperFeedProgress | undefined
   /** The backtest it continues, when it was made from one. */
   source: PaperSource | undefined
   /** On a feed's answer: whether the bar was taken; undefined on a read of the account. */
@@ -81,6 +84,9 @@ export function paperSnapshotFrom(data: unknown): PaperSnapshot {
     signalSource: textIn(data, 'signalSource'),
     dataSource: textIn(data, 'dataSource'),
     freshnessMs: numberIn(data, 'dataFreshnessMs'),
+    ...(data['feedProgress'] === undefined || data['feedProgress'] === null
+      ? {}
+      : { feedProgress: paperFeedProgressFrom(data['feedProgress']) }),
     source:
       runId === undefined
         ? undefined
