@@ -170,17 +170,20 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             // 新增内部端点必须先声明数据范围，避免 token-only 访问策略悄然扩散。
             return reject(response, "internal_endpoint_not_classified");
         }
-        if (accessScope == AccessScope.USER) {
+        String encoded = request.getHeader("X-Cognition-Principal");
+        boolean principalProvided = encoded != null && !encoded.isBlank();
+        if (accessScope == AccessScope.USER || principalProvided) {
             if (principalSecrets.isEmpty()) {
                 return reject(response, "principal_signing_not_configured");
             }
-            String encoded = request.getHeader("X-Cognition-Principal");
             Map<String, Object> principal = verifyPrincipal(encoded);
             if (principal == null) {
                 // 内部 token 只证明 sidecar 身份，不能替代最终用户授权。
-                return reject(response, "principal_context_required");
+                return reject(response, accessScope == AccessScope.USER
+                        ? "principal_context_required"
+                        : "principal_context_invalid");
             }
-            // Alert lookup is a chat tool. Session management does not grant data access.
+            // 内部数据与工具回调仅允许对话上下文使用，会话管理 scope 不授予内部数据访问权。
             if (!CognitionPrincipalScope.CHAT.wireValue().equals(principal.get("scope"))) {
                 return reject(response, "principal_scope_invalid");
             }
@@ -188,14 +191,6 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
                 return reject(response, "principal_user_not_found");
             }
             request.setAttribute("cognitionPrincipal", principal);
-        } else {
-            Map<String, Object> principal = verifyPrincipal(request.getHeader("X-Cognition-Principal"));
-            if (principal != null) {
-                if (!setSecurityContext(principal)) {
-                    return reject(response, "principal_user_not_found");
-                }
-                request.setAttribute("cognitionPrincipal", principal);
-            }
         }
         return true;
     }

@@ -119,6 +119,24 @@ class InternalApiAuthInterceptorTest {
         assertFalse(userInterceptor.preHandle(detail, response, new Object()));
         assertEquals(401, response.getStatus());
         assertEquals(null, SecurityContextHolder.getContext().getAuthentication());
+
+        when(users.selectById(7L)).thenReturn(User.builder()
+                .id(7L).tenantId(2L).username("audit-user").status(1).build());
+        MockHttpServletRequest serviceWithSessionsScope = new MockHttpServletRequest("GET", "/api/internal/kline");
+        serviceWithSessionsScope.addHeader("X-Internal-Token", "active-java-api-token");
+        serviceWithSessionsScope.addHeader("X-Cognition-Principal", signedPrincipal("agent.sessions", 2L));
+        response = new MockHttpServletResponse();
+        assertFalse(userInterceptor.preHandle(serviceWithSessionsScope, response, new Object()));
+        assertEquals(401, response.getStatus());
+        assertEquals("{\"error\":\"principal_scope_invalid\"}", response.getContentAsString());
+
+        MockHttpServletRequest serviceWithTamperedPrincipal = new MockHttpServletRequest("GET", "/api/internal/kline");
+        serviceWithTamperedPrincipal.addHeader("X-Internal-Token", "active-java-api-token");
+        serviceWithTamperedPrincipal.addHeader("X-Cognition-Principal", "invalid.signature");
+        response = new MockHttpServletResponse();
+        assertFalse(userInterceptor.preHandle(serviceWithTamperedPrincipal, response, new Object()));
+        assertEquals(401, response.getStatus());
+        assertEquals("{\"error\":\"principal_context_invalid\"}", response.getContentAsString());
     }
 
     private String signedPrincipal(String scope, long tenantId) throws Exception {

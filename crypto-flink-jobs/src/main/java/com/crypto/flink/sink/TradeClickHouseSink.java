@@ -60,6 +60,19 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
         this.password = password;
     }
 
+    static String tradeIdForStorage(TradeEvent event) {
+        if (event == null) {
+            return "";
+        }
+        if (event.getTradeId() != null) {
+            return event.getTradeId().toString();
+        }
+        if (event.getSourceTradeId() != null && !event.getSourceTradeId().isBlank()) {
+            return event.getSourceTradeId().trim();
+        }
+        return "";
+    }
+
     @Override
     public SinkWriter<TradeEvent> createWriter(WriterInitContext context) throws IOException {
         return new TradeClickHouseSinkWriter(clickhouseUrl, password,
@@ -123,7 +136,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             statement.setString(3, event.getSymbol());
             statement.setTimestamp(4, toTimestamp(eventTime));
             statement.setTimestamp(5, toTimestamp(ingestTime));
-            statement.setString(6, event.getTradeId() == null ? "" : event.getTradeId().toString());
+            statement.setString(6, tradeIdForStorage(event));
             statement.setString(7,
                     Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY");
             statement.setBigDecimal(8, price);

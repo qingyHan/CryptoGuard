@@ -176,7 +176,7 @@ public final class KafkaTopics {
                         "TradeDlqEnvelope JSON",
                         TradeDlqEnvelope.class,
                         "collector",
-                        List.of("TradeEventProcessor"),
+                        List.of("TradeEventProcessor", "TradeIngestJob"),
                         List.of("DlqReplayJob"),
                         TopicLifecycle.MANUAL_REPLAY),
                 new TopicContract(

@@ -44,6 +44,19 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
         return event.resolvedEventId();
     }
 
+    static String tradeIdForStorage(TradeEvent event) {
+        if (event == null) {
+            return "";
+        }
+        if (event.getTradeId() != null) {
+            return event.getTradeId().toString();
+        }
+        if (event.getSourceTradeId() != null && !event.getSourceTradeId().isBlank()) {
+            return event.getSourceTradeId().trim();
+        }
+        return "";
+    }
+
     @Override
     public SinkWriter<TradeEvent> createWriter(WriterInitContext context) throws IOException {
         return new DwdSinkWriter(clickhouseUrl, password, context.getProcessingTimeService());
@@ -82,7 +95,7 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
             ps.setTimestamp(4, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(eventTime)));
             ps.setTimestamp(5, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(ingestTime)));
             ps.setString(6, eventIdForStorage(event));
-            ps.setString(7, event.getTradeId() == null ? "" : String.valueOf(event.getTradeId()));
+            ps.setString(7, tradeIdForStorage(event));
             ps.setString(8, Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY");
             ps.setBigDecimal(9, price);
             ps.setBigDecimal(10, quantity);

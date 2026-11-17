@@ -284,6 +284,78 @@ class ModelTrainingGovernanceServiceTest {
     }
 
     @Test
+    void shouldResolveRelativeArtifactPathInsideControlledOutputDirectoryAndRejectTraversal() throws Exception {
+        ModelProperties properties = enabledProperties();
+        ControlledModelTrainingExecutor executor = mock(ControlledModelTrainingExecutor.class);
+        ModelVersionRegistry registry = mock(ModelVersionRegistry.class);
+        ModelTrainingRunMapper runMapper = successfulRunMapper();
+        Path root = Files.createTempDirectory("controlled-training-root");
+        Files.createDirectories(root.resolve("tools/model"));
+        Files.writeString(root.resolve("tools/model/train_signal_model.py"), "# controlled test entry point\n");
+        when(executor.execute(any(), any(), any(), anyLong(), any())).thenAnswer(invocation -> {
+            Path requestedOutput = invocation.getArgument(1);
+            Files.createDirectories(requestedOutput);
+            Path requestedArtifact = requestedOutput.resolve("linear_signal_model_v1.json");
+            writeValidModel(requestedArtifact, "dl-v1.real-1");
+            Files.writeString(requestedOutput.resolve("model_registry_manifest.json"), """
+                    {
+                      "modelName":"dl-v1",
+                      "modelVersion":"dl-v1.real-1",
+                      "featureVersion":"technical-1m-v1",
+                      "trainingWindow":"2026-07-01..2026-07-31",
+                      "trainingDataset":"clickhouse://crypto_data/ads_feature_snapshot_1m+dws_kline_1m",
+                      "status":"TRAINED",
+                      "artifacts":{"model":"linear_signal_model_v1.json","modelSha256":"%s"},
+                      "metrics":{"accuracy":0.72},
+                      "dataset":{"source":"clickhouse","sampleCount":5000}
+                    }
+                    """.formatted(sha256(requestedArtifact)));
+            return new ControlledModelTrainingExecutor.ExecutionResult(true, 0, false, "ok");
+        });
+        when(registry.registerControlledCandidate(any(), any())).thenReturn(null);
+        ModelTrainingGovernanceService service = new ModelTrainingGovernanceService(properties, executor, registry,
+                runMapper, successfulShadowMapper());
+
+        ModelTrainingGovernanceService.TrainingRunSnapshot snapshot = service.startTrainingAtRepositoryRoot(
+                new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
+                        List.of("BTC-USDT"), 30, 30, 5_000),
+                "ops", root);
+
+        assertEquals("REGISTERED_CANDIDATE", snapshot.status(), snapshot.failureReason());
+
+        ControlledModelTrainingExecutor traversalExecutor = mock(ControlledModelTrainingExecutor.class);
+        when(traversalExecutor.execute(any(), any(), any(), anyLong(), any())).thenAnswer(invocation -> {
+            Path requestedOutput = invocation.getArgument(1);
+            Files.createDirectories(requestedOutput);
+            Path escapedArtifact = requestedOutput.getParent().resolve("escaped_model.json");
+            writeValidModel(escapedArtifact, "dl-v1.real-2");
+            Files.writeString(requestedOutput.resolve("model_registry_manifest.json"), """
+                    {
+                      "modelName":"dl-v1",
+                      "modelVersion":"dl-v1.real-2",
+                      "featureVersion":"technical-1m-v1",
+                      "trainingWindow":"2026-07-01..2026-07-31",
+                      "trainingDataset":"clickhouse://crypto_data/ads_feature_snapshot_1m+dws_kline_1m",
+                      "status":"TRAINED",
+                      "artifacts":{"model":"../escaped_model.json","modelSha256":"%s"},
+                      "metrics":{"accuracy":0.72},
+                      "dataset":{"source":"clickhouse","sampleCount":5000}
+                    }
+                    """.formatted(sha256(escapedArtifact)));
+            return new ControlledModelTrainingExecutor.ExecutionResult(true, 0, false, "ok");
+        });
+        ModelTrainingGovernanceService traversalService = new ModelTrainingGovernanceService(properties,
+                traversalExecutor, registry, runMapper, successfulShadowMapper());
+
+        ModelTrainingGovernanceService.TrainingRunSnapshot traversalSnapshot = traversalService.startTrainingAtRepositoryRoot(
+                new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-2", "1m",
+                        List.of("BTC-USDT"), 30, 30, 5_000),
+                "ops", root);
+        assertEquals("FAILED", traversalSnapshot.status());
+        assertEquals("TRAINING_ARTIFACT_INVALID", traversalSnapshot.failureCode());
+    }
+
+    @Test
     void registrationFailureClosesRunAndDeletesCandidateArtifacts() throws Exception {
         ModelProperties properties = enabledProperties();
         ControlledModelTrainingExecutor executor = mock(ControlledModelTrainingExecutor.class);

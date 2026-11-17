@@ -418,7 +418,8 @@ public class ModelTrainingGovernanceService {
                     || !"TRAINED".equals(text(manifest.get("status")))) {
                 throw new IllegalStateException("training manifest does not match the controlled request");
             }
-            Path model = Path.of(required(text(artifacts.get("model")), "manifest.artifacts.model")).normalize();
+            Path rawModelPath = Path.of(required(text(artifacts.get("model")), "manifest.artifacts.model"));
+            Path model = (rawModelPath.isAbsolute() ? rawModelPath : outputDirectory.resolve(rawModelPath)).normalize();
             if (!model.startsWith(outputDirectory) || !java.nio.file.Files.isRegularFile(model)) {
                 throw new IllegalStateException("training artifact escapes controlled output directory");
             }

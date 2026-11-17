@@ -1,6 +1,7 @@
 package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.entity.TradeDlqEnvelope;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
@@ -87,12 +88,34 @@ public class TradeIngestJob {
                                 .build()),
                 "trade-ingest-invalid").build();
         nonNullTrades.filter(event -> !event.isValid() || !TradeClickHouseSink.isPersistable(event))
-                .map(JsonUtil::toJson)
+                .map(TradeIngestJob::toDlqEnvelopeJson)
                 .returns(String.class)
                 .sinkTo(invalidTradeSink)
                 .name("Trade Invalid Input DLQ");
 
         env.execute("Trade Ingest Job");
+    }
+
+    public static String toDlqEnvelopeJson(TradeEvent event) {
+        return toDlqEnvelopeJson(event, System.currentTimeMillis());
+    }
+
+    public static String toDlqEnvelopeJson(TradeEvent event, long failedAtEpochMs) {
+        String key = event != null && event.getSymbol() != null && !event.getSymbol().isBlank()
+                ? event.getSymbol().trim()
+                : "UNKNOWN";
+        TradeDlqEnvelope envelope = TradeDlqEnvelope.builder()
+                .schemaVersion(TradeDlqEnvelope.SCHEMA_ID)
+                .originalTopic(KafkaTopics.CRYPTO_TRADES)
+                .originalKey(key)
+                .eventId(TradeEvent.stableEventId(event))
+                .payload(JsonUtil.toJson(event))
+                .failureType("ODS_PERSISTABILITY_REJECTED")
+                .failureMessage("TradeEvent rejected by TradeClickHouseSink.isPersistable")
+                .failedAtEpochMs(failedAtEpochMs)
+                .replayAttempts(0)
+                .build();
+        return JsonUtil.toJson(envelope);
     }
 
 }

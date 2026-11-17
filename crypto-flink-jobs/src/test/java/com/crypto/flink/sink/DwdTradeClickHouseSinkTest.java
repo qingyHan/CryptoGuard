@@ -36,4 +36,14 @@ class DwdTradeClickHouseSinkTest {
 
         assertEquals("exchange-native-id", DwdTradeClickHouseSink.eventIdForStorage(event));
     }
+
+    @Test
+    void tradeIdForStoragePreservesNonNumericSourceTradeId() {
+        TradeEvent bybitTrade = TradeEvent.builder()
+                .sourceExchange("BYBIT")
+                .sourceTradeId("20f43950-d8dd-5b31-9112-a178eb6023af")
+                .build();
+
+        assertEquals("20f43950-d8dd-5b31-9112-a178eb6023af", DwdTradeClickHouseSink.tradeIdForStorage(bybitTrade));
+    }
 }
