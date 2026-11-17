@@ -7,6 +7,8 @@ import pytest
 from crypto_cognition_sidecar.config import get_settings
 
 _ISOLATED_ENV_NAMES = (
+    "COGNITION_CEP_DEFAULT_SYMBOL",
+    "COGNITION_CEP_DEFAULT_SEQUENCE_WINDOW_MINUTES",
     "ENV",
     "COGNITION_LLM_PRIMARY_BASE_URL",
     "COGNITION_LLM_PRIMARY_MODEL",

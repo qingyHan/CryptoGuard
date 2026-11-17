@@ -5,14 +5,8 @@
  */
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 
-import { priceDigits, type AlertRecord } from './record'
-
-export interface Fact {
-  label: string
-  value: string
-  /** A reading worth the reader's attention (a wide arbitrage spread). */
-  notable?: boolean
-}
+import { priceDigits, type AlertRecord, type Fact } from './record'
+import { cepFacts } from './cep-facts'
 
 const numberOf = (value: unknown): number | undefined => {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
@@ -57,6 +51,8 @@ export function factsOf(record: AlertRecord): Fact[] {
   const { metadata } = record
   const facts: Fact[] = []
   switch (record.type) {
+    case 'CEP_RULE_MATCH':
+      return cepFacts(metadata)
     case 'PRICE_SPIKE':
     case 'PRICE_DROP':
       numeric(facts, '变动幅度', record.changePercent ?? metadata['changePercent'], percent)

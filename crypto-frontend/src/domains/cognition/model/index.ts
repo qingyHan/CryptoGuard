@@ -9,6 +9,8 @@ export {
   type ChatSession,
   type Replay,
   type RuleTrial,
+  RULE_TRIAL_STATUS_TEXT,
+  RULE_UNKNOWN_REASON_TEXT,
   type StoredMessage,
 } from './session'
 export { progressAfter, progressStart, type ToolRun, type TurnProgress } from './progress'

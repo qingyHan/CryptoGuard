@@ -72,7 +72,6 @@ class CognitionRouteOwnershipTest {
     void fallbackRoutesShouldDeclarePythonPathAndFallbackReason() {
         List<String> routes = List.of(
                 "/api/cognition/why/{alertId}",
-                "/api/cognition/cep/compile",
                 "/api/cognition/diagnose",
                 "/api/cognition/ops/diagnose",
                 "/api/cognition/report/monthly"
@@ -86,6 +85,14 @@ class CognitionRouteOwnershipTest {
             assertNotNull(policy.pythonPath(), route);
             assertFalse(policy.fallbackReason().isBlank(), route);
         }
+    }
+
+    @Test
+    void cepCompilerIsPythonOwnedWithoutJavaNaturalLanguageFallback() {
+        var policy = CognitionRouteOwnership.require("/api/cognition/cep/compile");
+        assertEquals(PYTHON_PRIMARY, policy.owner());
+        assertEquals("/api/cognition/cep/compile", policy.pythonPath());
+        assertFalse(policy.javaFallbackAllowed());
     }
 
     @Test

@@ -284,19 +284,38 @@ export function ruleTrialOf(data: unknown): RuleTrial {
   const matched = data['matchedTimes']
   if (!Array.isArray(matched) || !matched.every(isString)) throw new TypeError('The rule trial has no list of moments.')
   const limitations = data['limitations']
+  if (
+    limitations !== undefined &&
+    limitations !== null &&
+    (!Array.isArray(limitations) || !limitations.every(isString))
+  ) {
+    throw new TypeError('The rule trial has invalid limitations.')
+  }
+  const unknown = data['unknownReasons']
+  if (unknown !== undefined && unknown !== null && !isRecord(unknown)) {
+    throw new TypeError('The rule trial has invalid unknown observation counts.')
+  }
+  const unknownReasons = Object.entries(unknown ?? {}).map(([reason, count]) => {
+    if (!isCount(count)) throw new TypeError('The rule trial has an invalid unknown observation count.')
+    return { reason, count }
+  })
+  const matchedAt = matched.map((moment) => {
+    const at = utcMomentOf(moment)
+    if (at === undefined) throw new TypeError('The rule trial has an invalid match moment.')
+    return at
+  })
   return {
     status: data['status'],
     engine: text(data, 'engine'),
     sampleBars: present(data, 'sampleBars', isCount, 'a count'),
+    unknownBars: present(data, 'unknownBars', isCount, 'a count'),
+    unknownReasons,
     observedDays: numberOf(data, 'observedDays'),
     totalTriggers: present(data, 'totalTriggers', isCount, 'a count'),
     perDay: numberOf(data, 'triggerFrequencyPerDay'),
-    matchedAt: matched.flatMap((moment) => {
-      const at = utcMomentOf(moment)
-      return at === undefined ? [] : [at]
-    }),
+    matchedAt,
     diagnostics: text(data, 'diagnostics'),
-    limitations: Array.isArray(limitations) ? limitations.filter(isString) : [],
+    limitations: limitations ?? [],
   }
 }
 

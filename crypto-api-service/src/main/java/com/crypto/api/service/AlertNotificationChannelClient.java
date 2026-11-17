@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.crypto.api.config.NotificationProperties;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.web.client.RestTemplateBuilder;
@@ -117,6 +118,17 @@ public class AlertNotificationChannelClient {
         payload.put("alertType", alertRecord == null || alertRecord.getAlertType() == null
                 ? "" : alertRecord.getAlertType().name());
         payload.put("message", alertRecord == null ? "" : alertRecord.getMessage());
+        if (alertRecord != null && alertRecord.getAlertType() == AlertType.CEP_RULE_MATCH
+                && alertRecord.getMetadata() != null) {
+            Map<String, Object> ruleEvidence = new LinkedHashMap<>();
+            for (String key : java.util.List.of("schemaVersion", "ruleId", "ruleVersion", "definitionHash",
+                    "ruleName", "interval", "sequenceWindowMinutes", "matchedConditions", "matchSummary")) {
+                if (alertRecord.getMetadata().containsKey(key)) {
+                    ruleEvidence.put(key, alertRecord.getMetadata().get(key));
+                }
+            }
+            payload.put("ruleEvidence", ruleEvidence);
+        }
         payload.put("triggerTime", alertRecord == null ? null : alertRecord.getTriggerTime());
         payload.put("sentAt", DateTimeUtil.nowUtc());
         return payload;
@@ -148,6 +160,11 @@ public class AlertNotificationChannelClient {
         String severity = alertRecord == null || alertRecord.getSeverity() == null
                 ? "" : alertRecord.getSeverity().name();
         String message = alertRecord == null ? "" : safeString(alertRecord.getMessage());
+        if (alertRecord != null && alertRecord.getAlertType() == AlertType.CEP_RULE_MATCH
+                && alertRecord.getMetadata() != null
+                && alertRecord.getMetadata().get("matchSummary") instanceof String summary) {
+            message += "\n" + summary;
+        }
         return "[Crypto Alert] " + severity + " " + symbol
                 + (username == null || username.isBlank() ? "" : " @" + username)
                 + "\n" + message;

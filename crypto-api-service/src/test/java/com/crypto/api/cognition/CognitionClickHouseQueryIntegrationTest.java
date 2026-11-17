@@ -1,9 +1,9 @@
 package com.crypto.api.cognition;
 
 import com.crypto.cognition.cep.CepRuleDryRunService;
+import com.crypto.api.cognition.outbound.ClickHouseCepHistoryReader;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.common.utils.DateTimeUtil;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 认知模块直接访问 ClickHouse 的查询（CEP 试运行、反事实回放）在真实 ClickHouse 上的回归测试。
+ * CEP 历史事实出口与反事实查询在部署同版本 ClickHouse 上的回归测试。
  *
  * <p>FR-01：这两个查询曾把 {@link java.sql.Timestamp} 直接绑定到占位符，ClickHouse JDBC 把它展开为
  * 未加引号的字面量，服务端报语法错误，接口返回 500。Mock JdbcTemplate 的单元测试无法发现这一点。</p>
@@ -37,9 +37,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CognitionClickHouseQueryIntegrationTest {
 
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final String CEP_RULE = """
+            {"schemaVersion":2,"ruleName":"t","symbol":"BTC-USDT","interval":"1m",
+             "steps":[{"patternName":"current","conditions":[
+               {"conditionType":"PRICE_ABOVE","operator":"GREATER_THAN","value":"120"}]}]}
+            """;
 
     @Container
-    static final ClickHouseContainer CLICKHOUSE = new ClickHouseContainer("clickhouse/clickhouse-server:23.8");
+    static final ClickHouseContainer CLICKHOUSE = new ReviewClickHouseContainer();
+
+    /** 旧版容器库不设置镜像账户；显式联通临时账户，保留 24.11 的网络认证。 */
+    private static final class ReviewClickHouseContainer extends ClickHouseContainer {
+        private static final String TEST_USER = "cep_review";
+        private final String testPassword = java.util.UUID.randomUUID().toString();
+
+        private ReviewClickHouseContainer() {
+            super("clickhouse/clickhouse-server:24.11");
+            withEnv("CLICKHOUSE_USER", TEST_USER);
+            withEnv("CLICKHOUSE_PASSWORD", testPassword);
+        }
+
+        @Override
+        public String getUsername() {
+            return TEST_USER;
+        }
+
+        @Override
+        public String getPassword() {
+            return testPassword;
+        }
+    }
 
     private HikariDataSource dataSource;
     private JdbcTemplate jdbcTemplate;
@@ -102,22 +129,44 @@ class CognitionClickHouseQueryIntegrationTest {
     @Test
     @DisplayName("CEP 试运行能在真实 ClickHouse 上按时间范围读出 K 线并命中")
     void dryRunQueriesRealClickHouse() {
+        CepRuleDryRunService service = new CepRuleDryRunService(new ClickHouseCepHistoryReader(jdbcTemplate));
+        var empty = service.dryRun(CEP_RULE);
+        assertEquals(CepRuleDryRunService.ReplayStatus.INSUFFICIENT_DATA, empty.getStatus());
+        org.junit.jupiter.api.Assertions.assertNull(empty.getTriggerFrequencyPerDay());
         LocalDateTime base = DateTimeUtil.nowUtc().truncatedTo(ChronoUnit.MINUTES).minusHours(2);
         insertKline(base, 100);
         insertKline(base.plusMinutes(1), 150);
         // 范围外的数据不应被读入：确认时间条件真的生效，而不是把条件吞掉
         insertKline(DateTimeUtil.nowUtc().minusDays(40), 150);
 
-        CepRuleDryRunService service = new CepRuleDryRunService(jdbcTemplate, new ObjectMapper());
-        String rule = """
-            {"ruleName":"t","symbol":"BTC-USDT","interval":"1m","windowSizeMinutes":5,
-             "steps":[{"patternName":"current","conditionType":"PRICE_ABOVE","operator":"GREATER_THAN","value":"120"}]}
-            """;
-
-        CepRuleDryRunService.CepDryRunResult result = service.dryRun(rule);
+        CepRuleDryRunService.CepDryRunResult result = service.dryRun(CEP_RULE);
 
         assertEquals(2, result.getSampleBars());
         assertEquals(1, result.getTotalTriggers());
+        assertEquals(2, service.dryRun(CEP_RULE.replace("\"120\"", "\"99.999999999999999999\"")).getTotalTriggers());
+        jdbcTemplate.execute("DROP TABLE dws_kline_1m");
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> service.dryRun(CEP_RULE));
+    }
+
+    @Test
+    void cepUsesLatestWholeVersionBeforeMergeAndExcludesFormingBars() {
+        LocalDateTime base = DateTimeUtil.nowUtc().truncatedTo(ChronoUnit.MINUTES).minusHours(2);
+        jdbcTemplate.execute("SYSTEM STOP MERGES dws_kline_1m");
+        try {
+            insertKline(base, 150);
+            jdbcTemplate.update("INSERT INTO dws_kline_1m VALUES (?,?,?,?,?,?,?,?,?)",
+                    "BTC-USDT", base.format(DATE_TIME), base.plusMinutes(1).format(DATE_TIME),
+                    BigDecimal.valueOf(100), BigDecimal.valueOf(100), BigDecimal.valueOf(100), BigDecimal.valueOf(100), BigDecimal.TEN, 2L);
+            insertKline(base.plusMinutes(1), 150);
+            insertKline(DateTimeUtil.nowUtc().truncatedTo(ChronoUnit.MINUTES), 999);
+            assertEquals(4, jdbcTemplate.queryForObject("SELECT count() FROM dws_kline_1m", Integer.class));
+            var result = new CepRuleDryRunService(new ClickHouseCepHistoryReader(jdbcTemplate)).dryRun(CEP_RULE);
+            assertEquals(2, result.getSampleBars());
+            assertEquals(1, result.getTotalTriggers());
+            assertEquals(base.plusMinutes(2).format(DATE_TIME), result.getMatchedTimes().getFirst());
+        } finally {
+            jdbcTemplate.execute("SYSTEM START MERGES dws_kline_1m");
+        }
     }
 
     @Test

@@ -1,6 +1,12 @@
 import { useMemo } from 'react'
 
-import { utcSecondText, type Replay, type RuleTrial } from '@/domains/cognition'
+import {
+  RULE_TRIAL_STATUS_TEXT,
+  RULE_UNKNOWN_REASON_TEXT,
+  utcSecondText,
+  type Replay,
+  type RuleTrial,
+} from '@/domains/cognition'
 import { TimeSeriesChart, type ChartMarker, type ChartSeries } from '@/shared/charts'
 import { formatNumber } from '@/shared/lib/format'
 import { KeyValueList, Markdown, ScrollArea, Tag } from '@/shared/ui'
@@ -83,17 +89,39 @@ function RuleTrialReport({ trial }: { trial: RuleTrial }): React.JSX.Element {
     <div className="flex flex-col gap-2">
       <KeyValueList
         items={[
-          { key: '状态', value: trial.status },
-          { key: '引擎', value: trial.engine ?? unknown },
-          { key: '样本 K 线', value: trial.sampleBars === undefined ? unknown : `${String(trial.sampleBars)} 根` },
+          { key: '状态', value: RULE_TRIAL_STATUS_TEXT.get(trial.status) ?? '未识别状态' },
           {
-            key: '观测跨度',
+            key: '引擎',
+            value:
+              trial.engine === 'DETERMINISTIC_IR_V2_APPROXIMATION' ? '历史 K 线近似评估' : (trial.engine ?? unknown),
+          },
+          { key: '样本 K 线', value: trial.sampleBars === undefined ? unknown : `${String(trial.sampleBars)} 根` },
+          { key: '指标未知', value: trial.unknownBars === undefined ? unknown : `${String(trial.unknownBars)} 根` },
+          {
+            key: '可读数据时长',
             value: trial.observedDays === undefined ? unknown : `${formatNumber(trial.observedDays, 1)} 天`,
           },
           { key: '匹配次数', value: trial.totalTriggers === undefined ? unknown : String(trial.totalTriggers) },
-          { key: '日均触发', value: trial.perDay === undefined ? unknown : formatNumber(trial.perDay) },
+          {
+            key: '日均触发',
+            value:
+              trial.status === 'INCOMPLETE_DATA'
+                ? '数据不完整，无法确定'
+                : trial.perDay === undefined
+                  ? unknown
+                  : formatNumber(trial.perDay),
+          },
         ]}
       />
+      {trial.unknownReasons.length > 0 && (
+        <ul className="list-disc pl-5 text-xs text-text-2">
+          {trial.unknownReasons.map(({ reason, count }) => (
+            <li key={reason}>
+              {RULE_UNKNOWN_REASON_TEXT.get(reason) ?? '其他指标未知原因'}：{String(count)} 项
+            </li>
+          ))}
+        </ul>
+      )}
       {trial.diagnostics !== undefined && <p className="text-xs text-text-2">诊断：{trial.diagnostics}</p>}
       {trial.limitations.length > 0 && (
         <ul className="list-disc pl-5 text-xs text-text-2">

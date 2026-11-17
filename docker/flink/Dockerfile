@@ -1,5 +1,9 @@
 FROM flink:2.0.0-scala_2.12-java21
 
+# 提交器按 JSON 读取实例清单和规则版本，读取失败时禁止以空清单继续提交。
+RUN apt-get update && apt-get install -y --no-install-recommends jq \
+    && rm -rf /var/lib/apt/lists/*
+
 # Remove jdk.compiler exports that are unavailable in this runtime image and
 # keep the remaining required --add-opens/--add-exports flags intact.
 RUN set -eux; \

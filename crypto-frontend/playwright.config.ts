@@ -1,6 +1,11 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const PORT = 4173
+// Windows 可能把默认端口纳入系统保留范围；显式选择另一端口，不自动复用或跳转。
+const portSetting = process.env['CG_E2E_PORT'] ?? '4173'
+const PORT = Number(portSetting)
+if (!/^[1-9]\d*$/.test(portSetting) || !Number.isSafeInteger(PORT) || PORT > 65_535) {
+  throw new Error('CG_E2E_PORT must be an integer between 1 and 65535.')
+}
 const MEASURED = ['**/tick-stress.spec.ts', '**/long-table.spec.ts']
 // Lets environments with a preinstalled Chromium (CI images, sandboxes) skip `playwright install`.
 const executablePath = process.env['PLAYWRIGHT_CHROMIUM_EXECUTABLE']

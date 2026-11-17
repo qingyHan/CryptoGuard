@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { capturedStream } from '@test/fixtures/chat-stream'
+import { COMPILED_CEP_RULE } from '@test/fixtures/cep'
 import { respondWith } from '@test/msw/samples'
 import { server } from '@test/msw/server'
 import { renderRoute } from '@test/render-route'
@@ -493,17 +494,19 @@ describe('the investigation page', () => {
     const user = userEvent.setup()
     const served = serveCopilot()
     server.use(
-      http.post('/api/cognition/cep/compile', () => ok('{"name":"rise","pattern":"close > open"}')),
+      http.post('/api/cognition/cep/compile', () => ok(COMPILED_CEP_RULE)),
       http.post('/api/cognition/cep/dryrun', () =>
         ok({
-          status: 'OK',
-          engine: 'clickhouse-approximation',
+          status: 'INCOMPLETE_DATA',
+          engine: 'DETERMINISTIC_IR_V2_APPROXIMATION',
           sampleBars: 1440,
+          unknownBars: 2,
+          unknownReasons: { GAP: 2, constructor: 1 },
           observedDays: 1,
           totalTriggers: 2,
           triggerFrequencyPerDay: 2,
           matchedTimes: ['2026-10-21 03:00:00', '2026-10-21 05:30:00'],
-          diagnostics: '样本充足',
+          diagnostics: '部分 K 线缺失，不能确定完整频率',
           limitations: ['近似评估'],
         }),
       ),
@@ -517,7 +520,11 @@ describe('the investigation page', () => {
     await within(result).findByText('样本 K 线')
     expect(result).toHaveTextContent('本地结果 · 未保存到会话')
     expect(result).toHaveTextContent('不等价于 Flink 生产执行，也不表示规则已部署')
-    expect(result).toHaveTextContent('状态OK')
+    expect(result).toHaveTextContent('状态指标数据不完整')
+    expect(result).toHaveTextContent('指标未知2 根')
+    expect(result).toHaveTextContent('其他指标未知原因：1 项')
+    expect(result).toHaveTextContent('K 线缺根或未对齐：2 项')
+    expect(result).toHaveTextContent('日均触发数据不完整，无法确定')
     expect(result).toHaveTextContent('1440 根')
     expect(result).toHaveTextContent('触发时刻 2 个')
     expect(within(result).queryByRole('group', { name: '这条回答对你' })).not.toBeInTheDocument()

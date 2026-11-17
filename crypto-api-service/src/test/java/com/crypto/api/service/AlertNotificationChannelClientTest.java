@@ -26,6 +26,31 @@ class AlertNotificationChannelClientTest {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     @Test
+    void cepNotificationsPreserveExactRuleEvidenceWithoutUnrelatedMetadata() throws Exception {
+        var client = new AlertNotificationChannelClient(new NotificationProperties(), new RestTemplateBuilder());
+        var fact = com.crypto.common.cep.CepConditionEvidence.matched(0, "rise", 300_000,
+                new com.crypto.common.cep.CepRuleDefinition.Condition(
+                        com.crypto.common.cep.CepRuleDefinition.ConditionType.PRICE_SPIKE,
+                        com.crypto.common.cep.CepRuleDefinition.Operator.GREATER_THAN,
+                        new java.math.BigDecimal("1.000000000000000001"), 5),
+                new com.crypto.common.cep.CepMetricObservation(
+                        com.crypto.common.cep.CepMetricObservation.Status.AVAILABLE,
+                        new java.math.BigDecimal("200"), new java.math.BigDecimal("100"), 0, 300_000));
+        var alert = AlertRecord.builder().alertType(AlertType.CEP_RULE_MATCH).symbol("BTC-USDT")
+                .message("规则命中").metadata(Map.of("schemaVersion", 2, "ruleId", "cep-window",
+                        "matchedConditions", java.util.List.of(fact), "matchSummary", fact.description(),
+                        "unrelated", "not forwarded")).build();
+        var payload = client.preparePayload(AlertNotificationRoutingService.CHANNEL_WEBHOOK, alert, "operator");
+        var json = OBJECT_MAPPER.readTree(OBJECT_MAPPER.writeValueAsString(payload.get("ruleEvidence")));
+        assertEquals("CEP_RULE_MATCH", payload.get("alertType"));
+        assertEquals("1.000000000000000001", json.path("matchedConditions").get(0).path("threshold").asText());
+        assertEquals("200", json.path("matchedConditions").get(0).path("numerator").asText());
+        assertFalse(json.has("unrelated"));
+        assertTrue(client.preparePayload(AlertNotificationRoutingService.CHANNEL_TELEGRAM, alert, "operator")
+                .get("text").toString().endsWith(fact.description()));
+    }
+
+    @Test
     void telegramShouldUseNativeBotApiContractWithoutBearerHeader() throws Exception {
         AtomicReference<String> requestPath = new AtomicReference<>();
         AtomicReference<String> authorization = new AtomicReference<>();

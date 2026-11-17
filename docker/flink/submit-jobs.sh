@@ -118,96 +118,49 @@ log() {
 }
 
 fetch_jobs_json() {
-  curl -sf "${FLINK_API}/jobs/overview" 2>/dev/null || true
+  local payload
+  payload="$(curl -fsS "${FLINK_API}/jobs/overview")" || return 1
+  printf '%s' "${payload}" | jq -ec '
+    if (.jobs | type) == "array" and all(.jobs[];
+      (.name | type) == "string" and (.state | type) == "string" and
+      (.jid | type) == "string" and (.jid | test("^[0-9a-f]{32}$")))
+    then . else error("invalid Flink job inventory") end'
 }
 
 running_job_count() {
-  fetch_jobs_json \
-    | grep -o '"state":"RUNNING"' \
-    | grep -c . \
-    || true
+  local payload
+  payload="$(fetch_jobs_json)" || return 1
+  printf '%s' "${payload}" | jq '[.jobs[] | select(.state == "RUNNING")] | length'
 }
 
-# REST 层的作业状态在资源不足时仍可能是 RUNNING，但其任务会停留在
-# SCHEDULED/DEPLOYING。只有所有任务都已离开这些中间状态，才算真正部署完成。
+# RUNNING 但仍有待部署任务时，不能报告为完成部署；缺任务计数也不能猜成零。
 fully_running_job_count() {
-  fetch_jobs_json \
-    | sed 's/},{/}\
-{/g' \
-    | awk '
-      /"state":"RUNNING"/ &&
-      /"scheduled":0/ &&
-      /"deploying":0/ &&
-      /"initializing":0/ &&
-      /"created":0/ &&
-      /"reconciling":0/ { count++ }
-      END { print count + 0 }
-    '
+  local payload
+  payload="$(fetch_jobs_json)" || return 1
+  printf '%s' "${payload}" | jq '[.jobs[] | select(.state == "RUNNING" and
+    all(.tasks.scheduled, .tasks.deploying, .tasks.initializing, .tasks.created, .tasks.reconciling;
+      type == "number" and . == 0))] | length'
 }
 
 active_job_records() {
-  local job_name="$1"
-  local payload
-  payload="$(fetch_jobs_json)"
-  if [[ -z "${payload}" ]]; then
-    return 0
-  fi
-
-  echo "${payload}" \
-    | sed 's/},{/}\
-{/g' \
-    | grep -F "\"name\":\"${job_name}" \
-    | grep -E "\"state\":\"(${ACTIVE_STATES_REGEX})\"" \
-    || true
+  local job_name="$1" payload
+  payload="$(fetch_jobs_json)" || return 1
+  printf '%s' "${payload}" | jq -c --arg name "${job_name}" --arg states "${ACTIVE_STATES_REGEX}" \
+    '.jobs[] | select((.name | startswith($name)) and (.state | test("^(" + $states + ")$")))'
 }
 
-active_job_ids() {
-  local job_name="$1"
-  active_job_records "${job_name}" \
-    | sed -n 's/.*"jid":"\([^\"]*\)".*/\1/p' \
-    | sed '/^$/d'
-}
-
-job_has_active_instance() {
-  local job_name="$1"
-  local ids
-  ids="$(active_job_ids "${job_name}")"
-  [[ -n "${ids}" ]]
-}
-
+# records 是调用者同一轮已验证的清单，避免第二次读取失败时把状态误判为空。
 dedupe_active_jobs() {
-  local job_name="$1"
-  local records
-  records="$(active_job_records "${job_name}")"
-  if [[ -z "${records}" ]]; then
-    return 0
-  fi
-
-  local keep_id
-  keep_id="$(echo "${records}" \
-    | grep '"state":"RUNNING"' \
-    | sed -n 's/.*"jid":"\([^\"]*\)".*/\1/p' \
-    | head -n 1)"
-  if [[ -z "${keep_id}" ]]; then
-    keep_id="$(echo "${records}" \
-      | sed -n 's/.*"jid":"\([^\"]*\)".*/\1/p' \
-      | head -n 1)"
-  fi
-
-  local duplicate_ids
-  duplicate_ids="$(echo "${records}" \
-    | sed -n 's/.*"jid":"\([^\"]*\)".*/\1/p' \
-    | sed '/^$/d' \
-    | grep -Fvx "${keep_id}" || true)"
-  if [[ -z "${duplicate_ids}" ]]; then
-    return 0
-  fi
-
+  local job_name="$1" records="$2" keep_id duplicate_ids
+  [[ -n "${records}" ]] || return 0
+  keep_id="$(printf '%s\n' "${records}" | jq -sr '(map(select(.state == "RUNNING"))[0].jid) // .[0].jid')"
+  duplicate_ids="$(printf '%s\n' "${records}" | jq -r --arg keep "${keep_id}" 'select(.jid != $keep) | .jid')"
+  [[ -n "${duplicate_ids}" ]] || return 0
   log "Detected duplicate active jobs for ${job_name}; keeping ${keep_id} and cancelling extras."
   while IFS= read -r duplicate_id; do
     [[ -z "${duplicate_id}" ]] && continue
     log "Cancelling duplicate job ${duplicate_id} for ${job_name}"
-    "${FLINK_CLI}" cancel --jobmanager "${FLINK_JOBMANAGER}" "${duplicate_id}" || true
+    "${FLINK_CLI}" cancel --jobmanager "${FLINK_JOBMANAGER}" "${duplicate_id}" || return 1
   done <<< "${duplicate_ids}"
 }
 
@@ -286,9 +239,9 @@ run_and_record() {
   shift 2
   local output jid
   if [[ -n "${restore_path}" ]]; then
-    output="$("${FLINK_CLI}" run -d -s "${restore_path}" --jobmanager "${FLINK_JOBMANAGER}" "$@")"
+    output="$("${FLINK_CLI}" run -d -s "${restore_path}" --jobmanager "${FLINK_JOBMANAGER}" "$@")" || return 1
   else
-    output="$("${FLINK_CLI}" run -d --jobmanager "${FLINK_JOBMANAGER}" "$@")"
+    output="$("${FLINK_CLI}" run -d --jobmanager "${FLINK_JOBMANAGER}" "$@")" || return 1
   fi
   printf '%s\n' "${output}"
   jid="$(printf '%s' "${output}" | grep -oE '[0-9a-f]{32}' | tail -n 1 || true)"
@@ -304,9 +257,13 @@ submit_job_if_needed() {
   local job_name="$1"
   shift
 
-  dedupe_active_jobs "${job_name}"
-
-  if job_has_active_instance "${job_name}"; then
+  local records
+  if ! records="$(active_job_records "${job_name}")"; then
+    log "ERROR: job inventory is unavailable; submission aborted for ${job_name}."
+    return 1
+  fi
+  if [[ -n "${records}" ]]; then
+    dedupe_active_jobs "${job_name}" "${records}" || return 1
     log "Skip submit: ${job_name} already has an active instance."
     return 0
   fi
@@ -322,7 +279,7 @@ submit_job_if_needed() {
   fi
 
   log "Submitting job: ${job_name} (restoring from ${restore_path})"
-  run_and_record "${job_name}" "${restore_path}" "$@"
+  run_and_record "${job_name}" "${restore_path}" "$@" || return 1
   local jid state deadline=$((SECONDS + FLINK_RESTORE_VERIFY_SECONDS))
   jid="$(cat "${FLINK_JOB_REGISTRY_DIR}/.last-jid")"
   while (( SECONDS < deadline )); do
@@ -344,6 +301,25 @@ submit_job_if_needed() {
   log "WARN: ${job_name} restore from ${restore_path} still ${state:-UNKNOWN} after ${FLINK_RESTORE_VERIFY_SECONDS}s; next watch cycle will re-check."
 }
 
+# 部署名与 Java 运行时按相同原始文件 SHA-256 计算；不同文件不共享实例或 checkpoint 登记。
+submit_cep_job_if_needed() {
+  if [[ ! -r "${CEP_RULE_FILE}" ]]; then
+    log "ERROR: CEP rule file is not readable: ${CEP_RULE_FILE}"
+    return 1
+  fi
+  local file_hash job_name conflicting records schema_version
+  schema_version="$(jq -er '.schemaVersion | select(type == "number" and . == 2)' "${CEP_RULE_FILE}")" || return 1
+  file_hash="$(sha256sum "${CEP_RULE_FILE}" | cut -d ' ' -f 1)" || return 1
+  job_name="CEP Rule Runtime v${schema_version} ${file_hash:0:16} "
+  records="$(active_job_records "CEP Rule Runtime")" || return 1
+  conflicting="$(printf '%s\n' "${records}" | jq -c --arg name "${job_name}" 'select(.name | startswith($name) | not)')"
+  if [[ -n "${conflicting}" ]]; then
+    log "ERROR: another CEP definition is active; stop it explicitly before deploying this rule."
+    return 1
+  fi
+  submit_job_if_needed "${job_name}" "$@" --cep.rule.sha256 "${file_hash}"
+}
+
 submit_all_jobs_once() {
   log "Start idempotent submit workflow..."
 
@@ -352,8 +328,8 @@ submit_all_jobs_once() {
     return 1
   fi
 
-  wait_for_jobmanager
-  wait_for_taskmanager
+  wait_for_jobmanager || return 1
+  wait_for_taskmanager || return 1
   log "Topic routing: raw=${RAW_TRADE_TOPIC}, dwd=${DWD_TRADE_TOPIC}, dq-quarantine=${DQ_QUARANTINE_TOPIC}, kline-source=${KLINE_SOURCE_TOPIC}, feature-kline=${FEATURE_KLINE_TOPIC}, arbitrage-source=${ARBITRAGE_SOURCE_TOPIC}, depth-source=${DEPTH_SOURCE_TOPIC}, include-arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB}, include-depth=${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB}"
   log "Checkpoint routing: backend=${FLINK_STATE_BACKEND}, checkpoints=${FLINK_CHECKPOINTS_DIR}, savepoints=${FLINK_SAVEPOINTS_DIR}"
 
@@ -382,7 +358,7 @@ submit_all_jobs_once() {
     --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
     --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
     --debug.print.enabled "${DEBUG_PRINT_ENABLED}" \
-    --legacy.kline.sink.enabled "${LEGACY_KLINE_SINK_ENABLED}"
+    --legacy.kline.sink.enabled "${LEGACY_KLINE_SINK_ENABLED}" || return 1
 
   # 2. Realtime ADS feature snapshots. Consumes the Kline topic emitted by
   #    KlineAggregationJob and writes ads_feature_snapshot_1m.
@@ -403,7 +379,7 @@ submit_all_jobs_once() {
     --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
     --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
     --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
-    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}"
+    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" || return 1
 
   # 3. 原始交易数据落盘 ODS（回测和离线分析的唯一数据来源）
   submit_job_if_needed "Trade Ingest Job" \
@@ -420,7 +396,7 @@ submit_all_jobs_once() {
     --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
     --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
     --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
-    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
+    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" || return 1
 
   # 4. ODS→DWD 清洗去重（数据仓库分层的关键环节）
   submit_job_if_needed "DWD ETL Job" \
@@ -441,7 +417,7 @@ submit_all_jobs_once() {
     --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
     --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
     --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
-    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
+    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" || return 1
 
   # 5. DQ 隔离事件归因与自愈建议。Consumes crypto-trades-dq-quarantine and writes ads_dq_diagnosis.
   submit_job_if_needed "Dq Diagnostic & Self-Healing Job" \
@@ -460,7 +436,7 @@ submit_all_jobs_once() {
     --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
     --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
     --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
-    --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
+    --debug.print.enabled "${DEBUG_PRINT_ENABLED}" || return 1
 
   # 6. Source trust score rolling aggregation. Writes cognition:trust:{source}:{symbol} to Redis.
   submit_job_if_needed "Trust Score Rolling Job" \
@@ -478,7 +454,7 @@ submit_all_jobs_once() {
     --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
     --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
     --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
-    --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
+    --debug.print.enabled "${DEBUG_PRINT_ENABLED}" || return 1
 
   # 7. Cross-source verification. Writes suspect events to Kafka and ClickHouse evidence table.
   submit_job_if_needed "Cross Source Validator — Multi-Exchange Price Verification" \
@@ -501,7 +477,7 @@ submit_all_jobs_once() {
     --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
     --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
     --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
-    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}"
+    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" || return 1
 
   # ===================================================================
   # 可选作业（按需取消注释启用）
@@ -533,7 +509,7 @@ submit_all_jobs_once() {
       --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
       --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
       --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
-      --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}"
+      --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" || return 1
   else
     log "Skip optional job: Depth Liquidity Job disabled by FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB=${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB}"
   fi
@@ -560,18 +536,14 @@ submit_all_jobs_once() {
       --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
       --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
       --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
-      --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
+      --debug.print.enabled "${DEBUG_PRINT_ENABLED}" || return 1
   else
     log "Skip optional job: Cross-Exchange Arbitrage Job disabled by FLINK_INCLUDE_ARBITRAGE_JOB=${FLINK_INCLUDE_ARBITRAGE_JOB}"
   fi
 
-  # 10. 受版本控制的真实 Flink CEP NFA 作业。规则变更走 savepoint + 重提交，不做伪热更新。
+  # 10. 同一规则文件允许故障恢复；定义切换须先停止旧实例，以独立状态部署。
   if [[ "${FLINK_INCLUDE_CEP_JOB}" == "true" ]]; then
-    if [[ ! -r "${CEP_RULE_FILE}" ]]; then
-      log "CEP rule file is not readable: ${CEP_RULE_FILE}"
-      return 1
-    fi
-    submit_job_if_needed "CEP Rule Runtime" \
+    submit_cep_job_if_needed \
       --class com.crypto.flink.job.CepRuleRuntimeJob \
       "${FLINK_JAR_PATH}" \
       --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
@@ -587,7 +559,7 @@ submit_all_jobs_once() {
       --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
       --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
       --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
-      --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}"
+      --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" || return 1
   else
     log "Skip optional job: CEP Rule Runtime disabled by FLINK_INCLUDE_CEP_JOB=${FLINK_INCLUDE_CEP_JOB}"
   fi
@@ -609,17 +581,19 @@ main() {
     while true; do
       if ! submit_all_jobs_once; then
         log "Submit workflow failed; will retry after ${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}s."
+        sleep "${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}"
+        continue
       fi
 
       local running fully_running
-      running="$(running_job_count)"
-      running="${running:-0}"
-      fully_running="$(fully_running_job_count)"
-      fully_running="${fully_running:-0}"
-      if [[ "${fully_running}" -lt "${FLINK_EXPECTED_RUNNING_JOBS}" ]]; then
-        log "Fully deployed jobs below expected after submit: ${fully_running}/${FLINK_EXPECTED_RUNNING_JOBS} (RUNNING states=${running}); retry scheduled."
+      if running="$(running_job_count)" && fully_running="$(fully_running_job_count)"; then
+        if [[ "${fully_running}" -lt "${FLINK_EXPECTED_RUNNING_JOBS}" ]]; then
+          log "Fully deployed jobs below expected after submit: ${fully_running}/${FLINK_EXPECTED_RUNNING_JOBS} (RUNNING states=${running}); retry scheduled."
+        else
+          log "Fully deployed jobs healthy: ${fully_running}/${FLINK_EXPECTED_RUNNING_JOBS}."
+        fi
       else
-        log "Fully deployed jobs healthy: ${fully_running}/${FLINK_EXPECTED_RUNNING_JOBS}."
+        log "ERROR: job inventory is unavailable; deployment health is unknown."
       fi
       sleep "${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}"
     done

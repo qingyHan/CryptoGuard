@@ -106,7 +106,7 @@ class WhyResponse(BaseSchema):
 # CEP 编译契约
 class CepCompileRequest(BaseSchema):
     natural_language: str = Field(min_length=1, max_length=4_000)
-    default_symbol: str = Field(min_length=1, max_length=64)
+    default_symbol: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class CepCompileResponse(BaseSchema):

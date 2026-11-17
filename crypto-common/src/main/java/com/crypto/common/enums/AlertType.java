@@ -91,7 +91,10 @@ public enum AlertType {
     /**
      * 动量变化（价格动量绝对值超阈值，来自 EnhancedAlertEngine）
      */
-    MOMENTUM_SHIFT("MOMENTUM_SHIFT", "动量变化");
+    MOMENTUM_SHIFT("MOMENTUM_SHIFT", "动量变化"),
+
+    /** 有版本的 CEP 规则命中，实际指标逐项保存在元数据中。 */
+    CEP_RULE_MATCH("CEP_RULE_MATCH", "规则命中");
 
     private final String code;
     private final String description;

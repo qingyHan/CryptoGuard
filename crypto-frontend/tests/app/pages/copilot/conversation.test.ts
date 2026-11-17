@@ -603,9 +603,11 @@ describe('the conversation’s saved sessions', () => {
 })
 
 const TRIAL: RuleTrial = {
-  status: 'OK',
+  status: 'ADVISORY_PASS',
   engine: 'clickhouse-approximation',
   sampleBars: 1_440,
+  unknownBars: 0,
+  unknownReasons: [],
   observedDays: 1,
   totalTriggers: 2,
   perDay: 2,
@@ -691,7 +693,7 @@ describe('the local commands', () => {
     expect(replays).toHaveLength(0)
     expect(conversation.snapshot().draft).toBe('/replay 0xabc 昨天')
     expect(conversation.snapshot().messages).toMatchObject([
-      { role: 'notice', text: '请在 /rule 后写出规则，例如：/rule 5 分钟内上涨超过 2% 且成交量放大' },
+      { role: 'notice', text: '请在 /rule 后写出规则，例如：/rule 5 分钟内上涨超过 2% 且成交量至少 2 倍' },
       { role: 'notice', text: '时间写成「年-月-日 时:分」，例如 2026-10-21 11:35' },
     ])
   })

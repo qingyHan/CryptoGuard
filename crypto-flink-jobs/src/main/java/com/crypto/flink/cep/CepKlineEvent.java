@@ -1,6 +1,8 @@
 package com.crypto.flink.cep;
 
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.cep.CepMetricObservation;
+import com.crypto.common.cep.CepMetricSeries;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -33,9 +35,9 @@ public final class CepKlineEvent implements Serializable {
     private BigDecimal quoteVolume;
     private Integer trades;
     private long insertTimeMs;
-    private BigDecimal previousVolume;
+    private CepMetricObservation[] observations;
 
-    public CepKlineEvent(KlineData kline, BigDecimal previousVolume) {
+    public CepKlineEvent(KlineData kline) {
         if (kline == null || kline.getOpenTime() == null || kline.getCloseTime() == null) {
             throw new IllegalArgumentException("valid kline with open/close time is required");
         }
@@ -51,18 +53,11 @@ public final class CepKlineEvent implements Serializable {
         this.quoteVolume = kline.getQuoteVolume();
         this.trades = kline.getTrades();
         this.insertTimeMs = kline.getInsertTime() == null ? -1L : epochMillis(kline.getInsertTime());
-        this.previousVolume = previousVolume;
+        this.observations = new CepMetricObservation[0];
     }
 
-    public CepKlineEvent withPreviousVolume(BigDecimal prior) {
-        return new CepKlineEvent(
-                symbol, interval, openTimeMs, closeTimeMs, open, high, low, close,
-                volume, quoteVolume, trades, insertTimeMs, prior);
-    }
-
-    /** 保留 record 时代的读取契约，避免条件代码暴露 Lombok getter。 */
-    public BigDecimal previousVolume() {
-        return previousVolume;
+    public CepMetricSeries.Bar bar() {
+        return new CepMetricSeries.Bar(openTimeMs, open, high, low, close, volume);
     }
 
     public KlineData kline() {

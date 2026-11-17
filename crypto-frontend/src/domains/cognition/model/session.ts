@@ -27,6 +27,10 @@ export interface RuleTrial {
   status: string
   engine: string | undefined
   sampleBars: number | undefined
+  /** Distinct bars with any unavailable metric; omission stays unknown. */
+  unknownBars: number | undefined
+  /** Counts per condition evaluation; several may belong to the same bar. */
+  unknownReasons: readonly { reason: string; count: number }[]
   observedDays: number | undefined
   totalTriggers: number | undefined
   perDay: number | undefined
@@ -35,6 +39,21 @@ export interface RuleTrial {
   diagnostics: string | undefined
   limitations: readonly string[]
 }
+
+export const RULE_TRIAL_STATUS_TEXT: ReadonlyMap<string, string> = new Map([
+  ['INSUFFICIENT_DATA', '没有可评估数据'],
+  ['INCOMPLETE_DATA', '指标数据不完整'],
+  ['NO_MATCHES', '未观测到匹配'],
+  ['HIGH_FREQUENCY', '匹配频率偏高'],
+  ['ADVISORY_PASS', '已完成近似评估'],
+])
+
+export const RULE_UNKNOWN_REASON_TEXT: ReadonlyMap<string, string> = new Map([
+  ['INSUFFICIENT_HISTORY', '观察窗历史不足'],
+  ['GAP', 'K 线缺根或未对齐'],
+  ['INVALID_VALUE', '指标所需数值无效'],
+  ['ZERO_BASELINE', '成交量基线为零'],
+])
 
 /** `/replay`: the real and the counterfactual track around the moment, and what the backend makes of it. */
 export interface Replay {
@@ -88,7 +107,7 @@ export function commandOf(message: string): Command | undefined {
   if (text.startsWith('/rule')) {
     const rule = text.slice('/rule'.length).trim()
     if (rule === '')
-      return { kind: 'invalid', reason: '请在 /rule 后写出规则，例如：/rule 5 分钟内上涨超过 2% 且成交量放大' }
+      return { kind: 'invalid', reason: '请在 /rule 后写出规则，例如：/rule 5 分钟内上涨超过 2% 且成交量至少 2 倍' }
     if (rule.length > COMMAND_LIMITS.rule)
       return { kind: 'invalid', reason: `规则最多 ${String(COMMAND_LIMITS.rule)} 个字符` }
     return { kind: 'rule', text: rule }

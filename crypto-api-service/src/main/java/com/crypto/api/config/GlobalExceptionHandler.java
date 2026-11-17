@@ -4,6 +4,7 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.common.exception.DataValidationException;
+import com.crypto.cognition.cep.CepCompilationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -29,6 +30,15 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(CepCompilationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleCepCompilation(CepCompilationException exception) {
+        BizCode code = exception.failure() == CepCompilationException.Failure.INPUT_REJECTED
+                ? BizCode.INVALID_PARAMETER : BizCode.SERVICE_UNAVAILABLE;
+        log.warn("CEP compilation failed: reason={}", exception.failure());
+        return ResponseEntity.status(code.getHttpStatus())
+                .body(ApiResponse.error(code.getCode(), exception.getMessage()));
+    }
 
     /**
      * Bean Validation 校验失败（@Valid 触发）

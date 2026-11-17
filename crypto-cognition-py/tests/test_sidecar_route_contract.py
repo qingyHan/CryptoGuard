@@ -1,9 +1,17 @@
 from __future__ import annotations
 
-import pytest
+import json
 
-from crypto_cognition_sidecar.api.contracts import MonthlyReviewRequest, ReportAggregateRequest
+import pytest
+from fastapi import HTTPException
+
+from crypto_cognition_sidecar.api.contracts import (
+    CepCompileRequest,
+    MonthlyReviewRequest,
+    ReportAggregateRequest,
+)
 from crypto_cognition_sidecar.api.routes import cognition
+from crypto_cognition_sidecar.cep.compiler import CepCompilerUnavailableError
 from crypto_cognition_sidecar.main import app
 
 JAVA_REQUIRED_SIDECAR_PATHS = {
@@ -20,6 +28,29 @@ JAVA_REQUIRED_SIDECAR_PATHS = {
     "/api/cognition/dq/diagnose",
     "/api/cognition/ops/diagnose",
 }
+
+
+@pytest.mark.asyncio
+async def test_cep_uses_optional_default_and_safely_distinguishes_invalid_input_from_unavailable(
+    monkeypatch,
+):
+    response = await cognition.compile_cep(CepCompileRequest(natural_language="SOL 1小时成交量3倍"))
+    rule = json.loads(response.compiled_rule_json)
+    assert rule["symbol"] == "SOL-USDT"
+    assert rule["steps"][0]["conditions"][0]["observationWindowMinutes"] == 60
+    with pytest.raises(HTTPException) as rejected:
+        await cognition.compile_cep(CepCompileRequest(natural_language="BTC 48小时上涨1%"))
+    assert rejected.value.status_code == 400
+    assert rejected.value.detail == "cep_rule_invalid"
+
+    async def unavailable(**_kwargs):
+        raise CepCompilerUnavailableError("synthetic-private-upstream")
+
+    monkeypatch.setattr(cognition._cep_compiler, "compile", unavailable)
+    with pytest.raises(HTTPException) as failure:
+        await cognition.compile_cep(CepCompileRequest(natural_language="近期显著上涨"))
+    assert failure.value.status_code == 503
+    assert failure.value.detail == "cep_compiler_unavailable"
 
 
 def test_every_java_consumed_sidecar_path_is_registered() -> None:

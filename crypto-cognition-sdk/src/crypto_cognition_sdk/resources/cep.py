@@ -6,7 +6,7 @@ from crypto_cognition_sdk.resources.base import ApiResource
 
 
 class CepResource(ApiResource):
-    async def compile(self, rule: str, symbol: str = "BTCUSDT") -> str:
+    async def compile(self, rule: str, symbol: str | None = None) -> str:
         data = await self._data(
             "POST",
             "/api/cognition/cep/compile",

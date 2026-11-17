@@ -1,5 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
+import { CEP_MATCH_ALERT } from '../support/fixtures/cep'
 
 import { test } from './fixtures'
 import { fulfillWith, serveAlerts, serveWorkspaceShell } from './samples'
@@ -13,6 +14,62 @@ async function serve(page: Page): Promise<{ lists: string[]; events: unknown[] }
 }
 
 test.describe('alerts', () => {
+  test('shows each CEP condition and its own window without a last-bar substitute', async ({ page }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    const calls = await serve(page)
+    await page.route('**/api/alerts?*', (route) => {
+      const search = new URL(route.request().url()).searchParams
+      const records = [CEP_MATCH_ALERT].filter((record) =>
+        Object.entries({
+          lifecycleStatus: record.lifecycleStatus,
+          severity: record.severity,
+          alertType: record.alertType,
+        }).every(([key, value]) => !search.has(key) || search.get(key) === value),
+      )
+      if (search.get('size') !== '1') calls.lists.push(search.toString())
+      return route.fulfill({
+        json: {
+          code: 200,
+          data: {
+            current: 1,
+            size: Number(search.get('size') ?? '20'),
+            total: records.length,
+            pages: records.length,
+            records,
+            hasPrevious: false,
+            hasNext: false,
+          },
+        },
+      })
+    })
+    await page.route('**/api/alerts/15', (route) => route.fulfill({ json: { code: 200, data: CEP_MATCH_ALERT } }))
+    await page.goto('/alerts?alert=15')
+    const detail = page.getByRole('region', { name: '类型明细' })
+    await expect(detail).toContainText('累计涨幅')
+    await expect(detail).toContainText('(200 ÷ 100)%；阈值 > 1%；观察 5 分钟')
+    await expect(detail).toContainText('(2000 ÷ 1000) 倍；阈值 ≥ 2 倍；观察 5 分钟')
+    await expect(detail).not.toContainText('0.3937')
+    await page.getByRole('combobox', { name: '类型' }).selectOption('CEP_RULE_MATCH')
+    await expect.poll(() => calls.lists.at(-1)).toContain('alertType=CEP_RULE_MATCH')
+    async function capture(width: number, theme: 'dark' | 'light'): Promise<void> {
+      await page.setViewportSize({ width, height: 900 })
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await detail.scrollIntoViewIfNeeded()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+      expect(await detail.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+      await testInfo.attach(`cep-match-${theme}-${width}`, {
+        body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+        contentType: 'image/png',
+      })
+    }
+    await capture(1440, 'dark')
+    await capture(1440, 'light')
+    await capture(390, 'dark')
+    await capture(390, 'light')
+    expect((await axe(page)).violations).toEqual([])
+    expect(errors).toEqual([])
+  })
   test('keeps its conditions in the address, so a reload shows the same list', async ({ page }) => {
     const calls = await serve(page)
     await page.goto('/alerts')

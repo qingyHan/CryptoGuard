@@ -608,7 +608,7 @@ class CognitionControllerTest {
     }
 
     @Test
-    void compileCepRuleShouldExposeJavaFallbackMetadata() {
+    void compileCepRuleShouldReturnValidatedSidecarTextWithoutFallbackMetadata() {
         CognitionController.CepCompileRequest request = new CognitionController.CepCompileRequest();
         request.setSymbol("BTC-USDT");
         request.setRule("5分钟上涨超过3%");

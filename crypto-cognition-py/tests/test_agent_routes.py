@@ -17,7 +17,6 @@ from crypto_cognition_sidecar.agent.session_store import (
 )
 from crypto_cognition_sidecar.api.routes import agent as agent_router
 
-
 _CHAT_OWNER = ChatOwner(8, 7)
 
 

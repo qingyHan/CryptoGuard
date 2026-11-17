@@ -698,12 +698,12 @@ public class CognitionController {
     }
 
     /**
-     * 自然语言规则编译接口：将自然语言编译为 Flink CEP JSON IR，带 24h 滑窗硬防爆栏
+     * Python 编译自然语言，Java 校验 IR v2；不可用时明确失败。
      */
     @PostMapping("/cep/compile")
     @com.crypto.cognition.logging.RecordDecision(actionType = "CEP_CHANGE")
     public ApiResponse<String> compileCepRule(@Valid @RequestBody CepCompileRequest request) {
-        String symbol = request.getSymbol() != null ? request.getSymbol() : "BTCUSDT";
+        String symbol = request.getSymbol();
         log.info("自然语言规则编译请求: symbol={}, ruleLength={}", symbol,
                 request.getRule() == null ? 0 : request.getRule().length());
         String compiledJson = cepRuleCompiler.compile(request.getRule(), symbol);

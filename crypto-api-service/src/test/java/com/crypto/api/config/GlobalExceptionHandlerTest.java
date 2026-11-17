@@ -9,6 +9,9 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.exception.DataValidationException;
+import com.crypto.cognition.cep.CepCompilationException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -45,6 +48,19 @@ class GlobalExceptionHandlerTest {
     @BeforeEach
     void setUp() {
         handler = new GlobalExceptionHandler();
+    }
+
+    @ParameterizedTest
+    @EnumSource(CepCompilationException.Failure.class)
+    void cepFailuresKeepStableStatusAndDoNotExposeUpstreamCause(CepCompilationException.Failure failure) {
+        var exception = new CepCompilationException(failure, new RuntimeException("synthetic-private-upstream"));
+        var response = handler.handleCepCompilation(exception);
+        boolean invalidInput = failure == CepCompilationException.Failure.INPUT_REJECTED;
+        assertEquals(invalidInput ? 400 : 503, response.getStatusCode().value());
+        var body = Objects.requireNonNull(response.getBody());
+        assertEquals(invalidInput ? BizCode.INVALID_PARAMETER.getCode() : BizCode.SERVICE_UNAVAILABLE.getCode(), body.getCode());
+        assertEquals(exception.getMessage(), body.getMessage());
+        assertFalse(body.getMessage().contains("synthetic-private-upstream"));
     }
 
     // ─── Bean Validation ─────────────────────────────────────────────────────

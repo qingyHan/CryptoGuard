@@ -2,7 +2,33 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from prometheus_client import Counter
+
+
+class CepCompilationPath(StrEnum):
+    DETERMINISTIC = "deterministic"
+    MODEL = "model"
+    FAILED = "failed"
+
+
+class CepCompilationReason(StrEnum):
+    NONE = "none"
+    INPUT_INVALID = "input_invalid"
+    MODEL_UNAVAILABLE = "model_unavailable"
+    INVALID_MODEL_RULE = "invalid_model_rule"
+    CALL_FAILED = "call_failed"
+
+
+CEP_COMPILATIONS = Counter(
+    "cognition_cep_compilations", "Final CEP compilation path and outcome.", ("path", "reason")
+)
+
+
+def record_cep_compilation(path: CepCompilationPath, reason: CepCompilationReason) -> None:
+    CEP_COMPILATIONS.labels(path=path.value, reason=reason.value).inc()
+
 
 AGENT_TOOL_INVOCATIONS = Counter(
     "agent_tool_invocations",

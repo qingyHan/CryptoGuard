@@ -638,6 +638,91 @@ describe('alert model · edges', () => {
     ])
   })
 
+  it('shows CEP window evidence as exact fractions and never substitutes the last bar change', () => {
+    const condition = {
+      stepIndex: 0,
+      patternName: 'rise',
+      matchedAtMs: 300_000,
+      conditionType: 'PRICE_SPIKE',
+      operator: 'GREATER_THAN',
+      threshold: '1.000000000000000001',
+      observationWindowMinutes: 5,
+      numerator: '200',
+      denominator: '100',
+      startTimeMs: 0,
+      endTimeMs: 300_000,
+    }
+    const metadata = { schemaVersion: 2, matchedConditions: [condition] }
+    expect(facts('CEP_RULE_MATCH', metadata, { changePercent: 0.3937 })).toEqual([
+      { label: '步骤 1 · 条件 1', value: '累计涨幅；(200 ÷ 100)%；阈值 > 1.000000000000000001%；观察 5 分钟' },
+      { label: '条件 1 · 范围（UTC）', value: '1970-01-01T00:00:00.000Z 至 1970-01-01T00:05:00.000Z（结束不含）' },
+    ])
+    const price = {
+      ...condition,
+      stepIndex: 1,
+      conditionType: 'PRICE_BELOW',
+      operator: 'LESS_THAN_OR_EQUAL',
+      observationWindowMinutes: undefined,
+      threshold: '101',
+      numerator: '100',
+      denominator: '1',
+    }
+    expect(facts('CEP_RULE_MATCH', { schemaVersion: 2, matchedConditions: [condition, price] })).toHaveLength(4)
+    expect(facts('CEP_RULE_MATCH', { schemaVersion: 2, matchedConditions: [price] })[0]).toEqual({
+      label: '步骤 2 · 条件 1',
+      value: '收盘价；(100 ÷ 1)；阈值 ≤ 101',
+    })
+    expect(
+      facts('CEP_RULE_MATCH', { schemaVersion: 2, matchedConditions: [{ ...price, observationWindowMinutes: null }] }),
+    ).toHaveLength(2)
+    expect(
+      facts('CEP_RULE_MATCH', {
+        schemaVersion: 2,
+        matchedConditions: [{ ...condition, conditionType: 'VOLUME_ANOMALY', operator: 'GREATER_THAN_OR_EQUAL' }],
+      })[0],
+    ).toEqual({
+      label: '步骤 1 · 条件 1',
+      value: '相邻等长窗成交量倍数；(200 ÷ 100) 倍；阈值 ≥ 1.000000000000000001 倍；观察 5 分钟',
+    })
+    for (const damaged of [
+      { schemaVersion: 1, matchedConditions: [condition] },
+      {},
+      { schemaVersion: 2, matchedConditions: [] },
+      { schemaVersion: 2, matchedConditions: 'missing' },
+      ...[
+        null,
+        [],
+        { ...condition, conditionType: 'OTHER' },
+        { ...condition, conditionType: 'constructor' },
+        { ...condition, conditionType: null },
+        { ...condition, operator: 'OTHER' },
+        { ...condition, operator: 'toString' },
+        { ...condition, operator: null },
+        { ...condition, stepIndex: '0' },
+        { ...condition, stepIndex: -1 },
+        { ...condition, stepIndex: 0.1 },
+        { ...condition, threshold: 1 },
+        { ...condition, numerator: 'NaN' },
+        { ...condition, denominator: '0' },
+        { ...condition, denominator: '-1' },
+        { ...condition, denominator: 'x' },
+        { ...condition, startTimeMs: '0' },
+        { ...condition, startTimeMs: 0.1 },
+        { ...condition, endTimeMs: 9e15 },
+        { ...condition, endTimeMs: 0 },
+        { ...condition, matchedAtMs: 1 },
+        { ...condition, observationWindowMinutes: '5' },
+        { ...condition, observationWindowMinutes: 0.5 },
+        { ...condition, observationWindowMinutes: 0 },
+        { ...price, observationWindowMinutes: 5 },
+      ].map((value) => ({ schemaVersion: 2, matchedConditions: [condition, value] })),
+    ]) {
+      expect(facts('CEP_RULE_MATCH', damaged, { changePercent: 0.3937 })).toEqual([
+        { label: '命中证据', value: '缺失或无法读取' },
+      ])
+    }
+  })
+
   it('names missing evidence and sources, and sizes prices at the extremes', () => {
     expect(missingEvidenceText('project_evidence_timeout')).toBe('工具取证超时')
     expect(missingEvidenceText('project_evidence_empty')).toBe('未返回有效证据')
