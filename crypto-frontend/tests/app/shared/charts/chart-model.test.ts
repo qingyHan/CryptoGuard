@@ -21,7 +21,13 @@ const recorded = vi.hoisted(() => {
     markers: unknown[][]
     lines: { options: unknown; removed: boolean }[]
   }
-  const charts: { options: unknown[]; removed: boolean; series: SeriesRecord[]; views: unknown[] }[] = []
+  const charts: {
+    options: unknown[]
+    rightScale: unknown[]
+    removed: boolean
+    series: SeriesRecord[]
+    views: unknown[]
+  }[] = []
   /** A series definition: adding it to the latest chart records a new series there. */
   const series = (kind: string) => () => {
     const entry: SeriesRecord = { kind, data: [], updates: [], options: [], markers: [], lines: [] }
@@ -81,12 +87,22 @@ vi.mock('lightweight-charts', () => {
     ColorType: { Solid: 'solid' },
     CrosshairMode: { Magnet: 1 },
     createChart: (_container: HTMLElement, options: unknown) => {
-      const chart: (typeof recorded.charts)[number] = { options: [options], removed: false, series: [], views: [] }
+      const chart: (typeof recorded.charts)[number] = {
+        options: [options],
+        rightScale: [],
+        removed: false,
+        series: [],
+        views: [],
+      }
       recorded.charts.push(chart)
       return {
         addSeries: (definition: keyof typeof kinds) => kinds[definition](),
         removeSeries: () => undefined,
-        priceScale: () => ({ applyOptions: () => undefined }),
+        priceScale: (id: string) => ({
+          applyOptions: (next: unknown) => {
+            if (id === 'right') chart.rightScale.push(next)
+          },
+        }),
         timeScale: () => ({
           fitContent: () => {
             chart.views.push('fit')
@@ -295,6 +311,7 @@ describe('chart model', () => {
 
     expect(recorded.charts[0]?.series[0]?.data).toHaveLength(3)
     expect(recorded.charts[0]?.series[0]?.updates).toEqual([])
+    expect(recorded.charts[0]?.rightScale).toHaveLength(1)
   })
 
   it('replaces the data when the series moved on or shrank', () => {
@@ -318,6 +335,7 @@ describe('chart model', () => {
 
     expect(recorded.charts[0]?.series[0]?.data).toHaveLength(3)
     expect(recorded.charts[0]?.series[0]?.updates).toEqual([])
+    expect(recorded.charts[0]?.rightScale).toHaveLength(1)
   })
 
   it('keeps one point per second, the last one given, as the chart requires [A-R7-32→M69]', () => {

@@ -94,28 +94,8 @@ function RollingCell({ trust, now }: { trust: RollingTrust | undefined; now: num
   )
 }
 
-export interface SourceComparisonProps {
-  symbol: string
-  comparison: Comparison | undefined
-  /** The REST snapshot (weights, trust) could not be refreshed; what is shown is from before. */
-  snapshotFailed: boolean
-  sources: View<SourcesHealth>
-}
-
-/**
- * Each exchange behind the fused price, side by side: whether it is connected, whether it has a quote
- * and how far that is from the fused price, and whether the fusion took it in and with what weight.
- */
-export function SourceComparison({
-  symbol,
-  comparison,
-  snapshotFailed,
-  sources,
-}: SourceComparisonProps): React.JSX.Element {
-  const now = useNow()
-  const { base } = partsOf(symbol)
-  const rows = comparison?.rows ?? []
-  const readings: BandReading[] = rows.flatMap((row) =>
+function readingsOf(rows: readonly SourceComparisonRow[]): BandReading[] {
+  return rows.flatMap((row) =>
     row.offsetBps === undefined
       ? []
       : [
@@ -126,9 +106,10 @@ export function SourceComparison({
           },
         ],
   )
-  const priced = rows.filter((row) => row.price !== undefined)
-  const wide = useMediaQuery('(min-width: 768px)')
-  const columns: readonly SourceColumn[] = [
+}
+
+function columnsOf(sources: View<SourcesHealth>, now: number): readonly SourceColumn[] {
+  return [
     {
       key: 'source',
       header: '来源',
@@ -192,6 +173,63 @@ export function SourceComparison({
       render: (row) => <RollingCell trust={row.rollingTrust} now={now} />,
     },
   ]
+}
+
+function SourceCards({
+  label,
+  rows,
+  columns,
+}: {
+  label: string
+  rows: readonly SourceComparisonRow[]
+  columns: readonly SourceColumn[]
+}): React.JSX.Element {
+  return (
+    <ul aria-label={label} className="flex flex-col gap-2">
+      {rows.map((row) => (
+        <li key={row.name} className="rounded-control border border-rule bg-ink-1 p-3">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+            {columns.map((column) => {
+              const render = column.render
+              return (
+                <Fragment key={column.key}>
+                  <dt className="text-xs text-text-3">{column.header}</dt>
+                  <dd className="min-w-0">{render(row)}</dd>
+                </Fragment>
+              )
+            })}
+          </dl>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export interface SourceComparisonProps {
+  symbol: string
+  comparison: Comparison | undefined
+  /** The REST snapshot (weights, trust) could not be refreshed; what is shown is from before. */
+  snapshotFailed: boolean
+  sources: View<SourcesHealth>
+}
+
+/**
+ * Each exchange behind the fused price, side by side: whether it is connected, whether it has a quote
+ * and how far that is from the fused price, and whether the fusion took it in and with what weight.
+ */
+export function SourceComparison({
+  symbol,
+  comparison,
+  snapshotFailed,
+  sources,
+}: SourceComparisonProps): React.JSX.Element {
+  const now = useNow()
+  const { base } = partsOf(symbol)
+  const rows = comparison?.rows ?? []
+  const readings = readingsOf(rows)
+  const priced = rows.filter((row) => row.price !== undefined)
+  const wide = useMediaQuery('(min-width: 768px)')
+  const columns = columnsOf(sources, now)
   return (
     <section aria-labelledby="market-sources" className="flex flex-col gap-5 rounded-panel bg-ink-1 p-6 shadow-panel">
       <div className="flex flex-col gap-1">
@@ -218,21 +256,7 @@ export function SourceComparison({
           {wide ? (
             <Table caption={`${base} 各来源对比`} rowKey={(row) => row.name} rows={rows} columns={columns} />
           ) : (
-            // A phone: each source as a card, the same facts as the table's columns.
-            <ul aria-label={`${base} 各来源对比`} className="flex flex-col gap-2">
-              {rows.map((row) => (
-                <li key={row.name} className="rounded-control border border-rule bg-ink-1 p-3">
-                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
-                    {columns.map((column) => (
-                      <Fragment key={column.key}>
-                        <dt className="text-xs text-text-3">{column.header}</dt>
-                        <dd className="min-w-0">{column.render(row)}</dd>
-                      </Fragment>
-                    ))}
-                  </dl>
-                </li>
-              ))}
-            </ul>
+            <SourceCards label={`${base} 各来源对比`} rows={rows} columns={columns} />
           )}
           {snapshotFailed && <Caveat>权重与信任刷新失败，显示的是上次的快照。</Caveat>}
           {sources.failed && (

@@ -6,8 +6,14 @@ import {
   type CandleInterval,
   type FusedQuote,
 } from '@/domains/market'
-import { servesSignals } from '@/domains/analysis'
-import { READABLE_CANDLES, TimeSeriesChart, type ChartMarker, type ChartSeries } from '@/shared/charts'
+import { servesSignals, type PivotLevels } from '@/domains/analysis'
+import {
+  READABLE_CANDLES,
+  TimeSeriesChart,
+  type ChartMarker,
+  type ChartPriceLine,
+  type ChartSeries,
+} from '@/shared/charts'
 import { formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import { Button, SegmentedControl, Switch } from '@/shared/ui'
@@ -26,6 +32,7 @@ const INTERVALS: readonly { value: CandleInterval; label: string }[] = [
 ]
 
 const labelOf = (interval: string): string => INTERVALS.find((option) => option.value === interval)?.label ?? interval
+const formatPrice = (value: number): string => formatNumber(value, digitsFor(value))
 
 const MOMENT = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
@@ -37,34 +44,58 @@ const MOMENT = new Intl.DateTimeFormat('zh-CN', {
 })
 
 /**
- * The candles with the forming one brought up to the latest quote: a quote that falls within the last
+ * The price of a live quote that falls within the forming candle's span; undefined when the chart is
+ * viewing a past window, the quote is absent or withdrawn, or the quote belongs to another candle.
+ */
+function formingPriceOf(
+  candles: readonly Candle[] | undefined,
+  quote: FusedQuote | undefined,
+  intervalMs: number,
+  historical: boolean,
+): number | undefined {
+  if (candles === undefined || historical) return undefined
+  const last = candles.at(-1)
+  if (last === undefined || quote?.at === undefined || quote.availability !== 'AVAILABLE') return undefined
+  if (quote.at < last.openTime || quote.at >= last.openTime + intervalMs) return undefined
+  return quote.price
+}
+
+/**
+ * The candles with the forming one brought up to `formingPrice`: a quote that falls within the last
  * candle moves its close and stretches its range. A quote past it waits for the next read, which brings
  * the new candle.
  */
-function withLatestQuote(candles: readonly Candle[], quote: FusedQuote | undefined, intervalMs: number): Candle[] {
+function withLatestQuote(
+  candles: readonly Candle[] | undefined,
+  formingPrice: number | undefined,
+): readonly Candle[] | undefined {
+  if (candles === undefined || formingPrice === undefined) return candles
   const last = candles.at(-1)
-  if (last === undefined || quote?.at === undefined || quote.availability !== 'AVAILABLE') return [...candles]
-  if (quote.at < last.openTime || quote.at >= last.openTime + intervalMs) return [...candles]
+  if (last === undefined) return candles
   const forming: Candle = {
     ...last,
-    close: quote.price,
-    high: Math.max(last.high, quote.price),
-    low: Math.min(last.low, quote.price),
+    close: formingPrice,
+    high: Math.max(last.high, formingPrice),
+    low: Math.min(last.low, formingPrice),
   }
   return [...candles.slice(0, -1), forming]
 }
 
-function seriesOf(candles: readonly Candle[], markers: readonly ChartMarker[], reads: ChartReads): ChartSeries[] {
-  if (candles.length === 0) return []
+function linesOf(historical: boolean, showLevels: boolean, levels: PivotLevels | undefined): readonly ChartPriceLine[] {
+  return !historical && showLevels && levels !== undefined ? levelLines(levels) : []
+}
+
+function seriesOf(
+  candles: readonly Candle[] | undefined,
+  markers: readonly ChartMarker[],
+  lines: readonly ChartPriceLine[],
+): ChartSeries[] {
+  if (candles === undefined || candles.length === 0) return []
   const withVolume = candles.flatMap((candle) =>
     candle.volume === undefined
       ? []
       : [{ at: candle.openTime, value: candle.volume, rising: candle.close >= candle.open }],
   )
-  const lines =
-    reads.window === undefined && reads.shown.levels && reads.levels.data !== undefined
-      ? levelLines(reads.levels.data)
-      : []
   return [
     {
       id: 'candles',
@@ -160,36 +191,40 @@ export interface PriceChartProps {
   quote: FusedQuote | undefined
 }
 
-/**
- * The pair's candles and volume at the chosen interval, with the model's signals and the pivot levels
- * on top; the reader can drag and zoom back in time. Sent to a moment in the past, it shows the candles
- * around it and marks the one that holds it.
- */
-export function PriceChart({
-  platform,
+interface PriceChartPanelProps {
+  symbol: string
+  interval: CandleInterval
+  pointer: MomentPointer | undefined
+  onInterval: (interval: CandleInterval) => void
+  onLatest: () => void
+  reads: ChartReads
+  formingPrice: number | undefined
+}
+
+function PriceChartPanel({
   symbol,
   interval,
-  at,
   pointer,
   onInterval,
   onLatest,
-  quote,
-}: PriceChartProps): React.JSX.Element {
-  const reads = useChartReads(platform, symbol, interval, at)
-  const intervalMs = INTERVAL_MS[interval]
+  reads,
+  formingPrice,
+}: PriceChartPanelProps): React.JSX.Element {
+  const { show } = reads
   const historical = reads.window !== undefined
   const loaded = reads.candles.data
-  const shown = loaded === undefined ? undefined : historical ? [...loaded] : withLatestQuote(loaded, quote, intervalMs)
+  const shown = withLatestQuote(loaded, formingPrice)
   const focused =
-    reads.window === undefined || shown === undefined ? undefined : candleContaining(shown, reads.window.at, interval)
+    reads.window === undefined || loaded === undefined ? undefined : candleContaining(loaded, reads.window.at, interval)
   const placed =
-    historical || shown === undefined || reads.signals.data === undefined
+    historical || loaded === undefined || reads.signals.data === undefined
       ? []
-      : placeSignals(reads.signals.data.signals, shown, interval)
+      : placeSignals(reads.signals.data.signals, loaded, interval)
   const signalMarks = reads.shown.signals ? signalMarkers(placed) : []
   const momentMarks = focused === undefined ? [] : [momentMarker(focused.openTime)]
   const markers = historical ? momentMarks : signalMarks
-  const series = shown === undefined ? [] : seriesOf(shown, markers, reads)
+  const lines = linesOf(historical, reads.shown.levels, reads.levels.data)
+  const series = seriesOf(shown, markers, lines)
   const latest = shown?.at(-1)
   const latestSignal = placed.at(-1)?.signal
   const { base } = partsOf(symbol)
@@ -218,7 +253,7 @@ export function PriceChart({
             checked={reads.shown.signals}
             disabled={historical}
             onChange={(next) => {
-              reads.show('signals', next)
+              show('signals', next)
             }}
           />
           <Switch
@@ -227,7 +262,7 @@ export function PriceChart({
             checked={reads.shown.levels}
             disabled={historical || !levelsKnown}
             onChange={(next) => {
-              reads.show('levels', next)
+              show('levels', next)
             }}
           />
           <SegmentedControl
@@ -264,7 +299,7 @@ export function PriceChart({
           height={420}
           interactive
           visibleBars={READABLE_CANDLES}
-          valueFormat={(value) => formatNumber(value, digitsFor(value))}
+          valueFormat={formatPrice}
         />
       )}
       {!historical && (
@@ -287,5 +322,35 @@ export function PriceChart({
         </ul>
       )}
     </section>
+  )
+}
+
+/**
+ * The pair's candles and volume at the chosen interval, with the model's signals and the pivot levels
+ * on top; the reader can drag and zoom back in time. Sent to a moment in the past, it shows the candles
+ * around it and marks the one that holds it.
+ */
+export function PriceChart({
+  platform,
+  symbol,
+  interval,
+  at,
+  pointer,
+  onInterval,
+  onLatest,
+  quote,
+}: PriceChartProps): React.JSX.Element {
+  const reads = useChartReads(platform, symbol, interval, at)
+  const formingPrice = formingPriceOf(reads.candles.data, quote, INTERVAL_MS[interval], reads.window !== undefined)
+  return (
+    <PriceChartPanel
+      symbol={symbol}
+      interval={interval}
+      pointer={pointer}
+      onInterval={onInterval}
+      onLatest={onLatest}
+      reads={reads}
+      formingPrice={formingPrice}
+    />
   )
 }

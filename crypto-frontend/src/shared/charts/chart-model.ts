@@ -238,6 +238,7 @@ export function createChartModel(container: HTMLElement, surface: string, initia
   })
   const entries = new Map<string, Entry>()
   let specs: readonly ChartSeries[] = []
+  let volumeMargin: boolean | undefined
 
   const toneOf = (spec: ChartSeries): string =>
     spec.kind === 'candles' || spec.kind === 'volume' ? palette.tones.brand : palette.tones[spec.tone]
@@ -401,7 +402,10 @@ export function createChartModel(container: HTMLElement, surface: string, initia
       specs = next
       // Volume takes the bottom fifth; the price scale above it keeps clear of the bars.
       const withVolume = next.some((spec) => spec.kind === 'volume')
-      chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.08, bottom: withVolume ? 0.25 : 0.08 } })
+      if (withVolume !== volumeMargin) {
+        volumeMargin = withVolume
+        chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.08, bottom: withVolume ? 0.25 : 0.08 } })
+      }
       const wanted = new Set(next.map((spec) => spec.id))
       for (const [id, entry] of entries) {
         if (!wanted.has(id)) {
