@@ -70,6 +70,56 @@ async def test_data_quality_diagnosis_falls_back_for_uncontrolled_model_action(m
     assert response.cause == "unknown"
     assert response.suggested_action == "ignore"
     assert response.confidence == 0.0
+    assert response.execution_path == "DETERMINISTIC_FALLBACK"
+
+
+@pytest.mark.asyncio
+async def test_data_quality_deterministic_fallback_matches_java_dominant_count_and_actions(
+    monkeypatch,
+):
+    from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
+
+    async def fail_complete(**kwargs):
+        raise LlmUnavailableError("no provider")
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.diagnostics.data_quality.complete_llm", fail_complete
+    )
+
+    dominant_low_dq = await DataQualityDiagnoser().diagnose(
+        DqDiagnoseRequest(
+            symbol="BTC-USDT",
+            source="BINANCE",
+            eventTime=1_700_000_000_000,
+            totalCount=100,
+            clockSkewCount=0,
+            latencySpikeCount=0,
+            seqGapCount=0,
+            lowDqScoreCount=99,
+            invalidPayloadCount=1,
+            avgDqScore=0.2,
+        )
+    )
+    assert dominant_low_dq.cause == "low_dq_score"
+    assert dominant_low_dq.suggested_action == "quarantine"
+    assert dominant_low_dq.execution_path == "DETERMINISTIC_FALLBACK"
+    assert dominant_low_dq.degraded_reason == "LlmUnavailableError"
+
+    latency_only = await DataQualityDiagnoser().diagnose(
+        DqDiagnoseRequest(
+            symbol="BTC-USDT",
+            source="BINANCE",
+            eventTime=1_700_000_000_000,
+            totalCount=10,
+            clockSkewCount=0,
+            latencySpikeCount=3,
+            seqGapCount=0,
+            avgDqScore=0.8,
+        )
+    )
+    assert latency_only.cause == "latency_spike"
+    assert latency_only.suggested_action == "warn"
+    assert latency_only.execution_path == "DETERMINISTIC_FALLBACK"
 
 
 @pytest.mark.asyncio

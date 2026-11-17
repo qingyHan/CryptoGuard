@@ -110,6 +110,34 @@ class WhyEngineServiceTest {
     }
 
     @Test
+    void sidecarDeterministicTemplatePreservesFallbackExecutionPathAndOutcome() {
+        when(sidecarGateway.isEnabled()).thenReturn(true);
+        WhyResponse response = WhyResponse.builder()
+                .summary("[本地规则摘要] 本次收到以下待核验节点：MARKET_EVENT（来源未知）[trigger-evt-1]。")
+                .drivers(List.of())
+                .counterEvidence(List.of())
+                .analogies(List.of())
+                .model("local-template")
+                .executionPath("DETERMINISTIC_FALLBACK")
+                .degradedReason("llm_unavailable")
+                .build();
+        when(sidecarGateway.post(
+                eq("/api/cognition/why/analyze"),
+                any(),
+                eq(WhyResponse.class))).thenReturn(response);
+
+        WhyResponse result = service.analyze(trigger);
+
+        assertEquals("DETERMINISTIC_FALLBACK", result.getExecutionPath());
+        assertEquals("llm_unavailable", result.getDegradedReason());
+        assertEquals("UNAVAILABLE", result.getCollectionStatus().get("CASE_HISTORY"));
+        verify(outcomeRecorder).record(
+                CognitionSidecarOutcomeRecorder.Capability.WHY_ANALYSIS,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
+    }
+
+    @Test
     void disabledSidecarUsesDeterministicTemplate() {
         when(sidecarGateway.isEnabled()).thenReturn(false);
 

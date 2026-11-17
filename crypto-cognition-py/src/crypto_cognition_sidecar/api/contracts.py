@@ -55,8 +55,16 @@ class WhyRequest(BaseSchema):
     correlation_id: str | None = Field(default=None, max_length=128)
     # 查询完成不代表证据有效；旧请求未提供时保持未知，不补全为成功。
     collection_status: dict[
-        Literal["KLINE_SNAPSHOT", "ORDERBOOK_SNAPSHOT", "TRADE_BURST", "ON_CHAIN_EVENT",
-                "FEATURE", "CASE_HISTORY", "MODEL_PREDICTION", "PRICE_ANOMALY"],
+        Literal[
+            "KLINE_SNAPSHOT",
+            "ORDERBOOK_SNAPSHOT",
+            "TRADE_BURST",
+            "ON_CHAIN_EVENT",
+            "FEATURE",
+            "CASE_HISTORY",
+            "MODEL_PREDICTION",
+            "PRICE_ANOMALY",
+        ],
         Literal["RETURNED", "EMPTY", "UNAVAILABLE", "TIMEOUT", "BUSY"],
     ] = Field(default_factory=dict)
 
@@ -202,6 +210,8 @@ class DqDiagnoseResponse(BaseSchema):
     confidence: float = Field(ge=0.0, le=1.0)
     suggested_action: Literal["quarantine", "throttle", "warn", "ignore"]
     reason: str = Field(min_length=1, max_length=1000)
+    execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"] = "SIDECAR"
+    degraded_reason: str | None = Field(default=None, max_length=256)
 
 
 # 运行故障诊断契约
@@ -227,3 +237,5 @@ class OpsDiagnoseResponse(BaseSchema):
     confidence: float = Field(ge=0.0, le=1.0)
     suggested_action: str = Field(min_length=1, max_length=120)
     remediation_steps: list[str] = Field(default_factory=list, max_length=12)
+    execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"] = "SIDECAR"
+    degraded_reason: str | None = Field(default=None, max_length=256)

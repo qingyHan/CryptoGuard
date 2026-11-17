@@ -66,41 +66,36 @@ public class FeatureSourceImpl implements FeatureSource {
                 "  AND ts <= toDateTime(?) " +
                 "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
 
-        try {
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(
-                    sql,
-                    (rs, rowNum) -> {
-                        Map<String, Object> map = new HashMap<>();
-                        map.put("rsi", rs.getBigDecimal("rsi"));
-                        map.put("macd", rs.getBigDecimal("macd"));
-                        map.put("vol", rs.getBigDecimal("vol"));
-                        map.put("macd_ratio", rs.getBigDecimal("macd_ratio"));
-                        map.put("realized_volatility_20", rs.getBigDecimal("realized_volatility_20"));
-                        map.put("trend", rs.getString("trend"));
-                        map.put("feature_version", rs.getString("feature_version"));
-                        map.put("ts", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ts"));
-                        map.put("timeframe", rs.getString("timeframe"));
-                        map.put("closed_at", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "closed_at"));
-                        map.put("available_at", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "available_at"));
-                        map.put("feature_spec_digest", rs.getString("feature_spec_digest"));
-                        return map;
-                    },
-                    symbol,
-                    timeStr
-            );
+        List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(
+                sql,
+                (rs, rowNum) -> {
+                    Map<String, Object> map = new HashMap<>();
+                    map.put("rsi", rs.getBigDecimal("rsi"));
+                    map.put("macd", rs.getBigDecimal("macd"));
+                    map.put("vol", rs.getBigDecimal("vol"));
+                    map.put("macd_ratio", rs.getBigDecimal("macd_ratio"));
+                    map.put("realized_volatility_20", rs.getBigDecimal("realized_volatility_20"));
+                    map.put("trend", rs.getString("trend"));
+                    map.put("feature_version", rs.getString("feature_version"));
+                    map.put("ts", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ts"));
+                    map.put("timeframe", rs.getString("timeframe"));
+                    map.put("closed_at", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "closed_at"));
+                    map.put("available_at", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "available_at"));
+                    map.put("feature_spec_digest", rs.getString("feature_spec_digest"));
+                    return map;
+                },
+                symbol,
+                timeStr
+        );
 
-            if (rows.isEmpty()) {
-                log.info("未抓取到特征快照：交易对={}, 截止时间={}", symbol, timeStr);
-                return Collections.emptyMap();
-            }
-
-            Map<String, Object> result = rows.get(0);
-            log.info("成功抓取特征快照：交易对={}, ts={}, rsi={}", symbol, result.get("ts"), result.get("rsi"));
-            return result;
-        } catch (Exception e) {
-            log.error("从 ClickHouse 抓取特征快照发生异常：symbol={}, error={}", symbol, e.getMessage(), e);
+        if (rows.isEmpty()) {
+            log.info("未抓取到特征快照：交易对={}, 截止时间={}", symbol, timeStr);
             return Collections.emptyMap();
         }
+
+        Map<String, Object> result = rows.get(0);
+        log.info("成功抓取特征快照：交易对={}, ts={}, rsi={}", symbol, result.get("ts"), result.get("rsi"));
+        return result;
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {

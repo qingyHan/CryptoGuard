@@ -123,7 +123,19 @@ public class WhyEngineService {
             whyResponse.setNodes(rankedNodes);
             whyResponse.setCollectionStatus(java.util.Map.copyOf(graph.getCollectionStatus()));
             whyResponse.setCorrelationId(correlationId);
-            // 执行路径由 Java 编排层确认，不能信任 Sidecar/模型自行声明。
+            if ("DETERMINISTIC_FALLBACK".equals(whyResponse.getExecutionPath())) {
+                whyResponse.setExecutionPath("DETERMINISTIC_FALLBACK");
+                String degradedReason = whyResponse.getDegradedReason();
+                whyResponse.setDegradedReason(
+                        degradedReason == null || degradedReason.isBlank()
+                                ? "Python sidecar deterministic fallback"
+                                : degradedReason);
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
+                log.info("Why-Engine Sidecar 返回确定性模板降级: correlationId={}, reason={}",
+                        correlationId, whyResponse.getDegradedReason());
+                return whyResponse;
+            }
+            // 模型路径由服务端确认，不能信任模型自行声明其他执行路径。
             whyResponse.setExecutionPath("SIDECAR");
             whyResponse.setDegradedReason(null);
             

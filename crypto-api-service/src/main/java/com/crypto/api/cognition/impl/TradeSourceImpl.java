@@ -77,21 +77,16 @@ public class TradeSourceImpl implements TradeSource {
                 "  AND qty >= ? " +
                 "ORDER BY event_time DESC LIMIT 1000";
 
-        try {
-            List<TradeEvent> trades = clickHouseJdbcTemplate.query(
-                    sql,
-                    new TradeEventRowMapper(),
-                    symbol,
-                    startStr,
-                    endStr,
-                    thresholdVolume
-            );
-            log.info("成功抓取成交脉冲：交易对={}, 数量={}", symbol, trades.size());
-            return trades;
-        } catch (Exception e) {
-            log.error("从 ClickHouse 抓取成交脉冲发生异常：symbol={}, error={}", symbol, e.getMessage(), e);
-            return Collections.emptyList();
-        }
+        List<TradeEvent> trades = clickHouseJdbcTemplate.query(
+                sql,
+                new TradeEventRowMapper(),
+                symbol,
+                startStr,
+                endStr,
+                thresholdVolume
+        );
+        log.info("成功抓取成交脉冲：交易对={}, 数量={}", symbol, trades.size());
+        return trades;
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {

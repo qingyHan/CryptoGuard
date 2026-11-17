@@ -122,21 +122,32 @@ public class OpsCopilotService {
             if (!isValid(result)) {
                 recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
                 result = deterministicFallback(
-                        serviceName, errorMessage, cpuUsage, jvmHeapUsage, runtimeEvidenceJson);
+                        serviceName, errorMessage, cpuUsage, physicalMemoryUsage, jvmHeapUsage,
+                        runtimeEvidenceJson, "invalid_sidecar_response");
+            } else if ("DETERMINISTIC_FALLBACK".equals(result.getExecutionPath())) {
+                result.setExecutionPath("DETERMINISTIC_FALLBACK");
+                if (result.getDegradedReason() == null || result.getDegradedReason().isBlank()) {
+                    result.setDegradedReason("sidecar_deterministic_fallback");
+                }
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
             } else {
+                result.setExecutionPath("SIDECAR");
+                result.setDegradedReason(null);
                 outcomeRecorder.record(
                         CognitionSidecarOutcomeRecorder.Capability.OPS_DIAGNOSE,
                         CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
                         CognitionSidecarOutcomeRecorder.Reason.NONE);
             }
         } catch (Exception e) {
-            recordFallback(sidecarGateway.isEnabled()
+            boolean enabled = sidecarGateway.isEnabled();
+            recordFallback(enabled
                     ? CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED
                     : CognitionSidecarOutcomeRecorder.Reason.DISABLED);
             log.warn("Python Sidecar Ops 诊断失败，使用确定性规则: type={}",
                     e.getClass().getSimpleName());
             result = deterministicFallback(
-                    serviceName, errorMessage, cpuUsage, jvmHeapUsage, runtimeEvidenceJson);
+                    serviceName, errorMessage, cpuUsage, physicalMemoryUsage, jvmHeapUsage,
+                    runtimeEvidenceJson, enabled ? "sidecar_call_failed:" + e.getClass().getSimpleName() : "sidecar_disabled");
         }
 
         // 诊断记录独立持久化，存储故障不影响当前响应。
@@ -181,8 +192,10 @@ public class OpsCopilotService {
             String serviceName,
             String errorMessage,
             double cpuUsage,
+            double physicalMemoryUsage,
             double jvmHeapUsage,
-            String runtimeEvidenceJson) {
+            String runtimeEvidenceJson,
+            String degradedReason) {
         String normalizedError = errorMessage == null ? "" : errorMessage.toLowerCase(java.util.Locale.ROOT);
         if (normalizedError.contains("outofmemory") || jvmHeapUsage >= 90.0d) {
             return DiagnosisResult.builder()
@@ -192,6 +205,8 @@ public class OpsCopilotService {
                     .remediationSteps(List.of(
                             "先保存堆转储与 GC 日志，再决定是否重启实例。",
                             "核对服务内存上限、堆参数和最近一次稳定构建。"))
+                    .executionPath("DETERMINISTIC_FALLBACK")
+                    .degradedReason(degradedReason)
                     .build();
         }
         if (normalizedError.contains("timeout") || cpuUsage >= 90.0d) {
@@ -202,6 +217,20 @@ public class OpsCopilotService {
                     .remediationSteps(List.of(
                             "限制新请求并核对依赖延迟、线程池和 CPU 火焰图。",
                             "确认告警窗口恢复后再解除限流。"))
+                    .executionPath("DETERMINISTIC_FALLBACK")
+                    .degradedReason(degradedReason)
+                    .build();
+        }
+        if (physicalMemoryUsage >= 90.0d) {
+            return DiagnosisResult.builder()
+                    .cause("宿主机或容器物理内存压力达到危险区间，需要先保存运行时证据。")
+                    .confidence(0.80f)
+                    .suggestedAction("CAPTURE_RUNTIME_EVIDENCE")
+                    .remediationSteps(List.of(
+                            "保存运行时指标和线程/堆证据。",
+                            "确认容器内存上限与最近重启记录。"))
+                    .executionPath("DETERMINISTIC_FALLBACK")
+                    .degradedReason(degradedReason)
                     .build();
         }
         return DiagnosisResult.builder()
@@ -211,6 +240,8 @@ public class OpsCopilotService {
                 .remediationSteps(List.of(
                         "人工核对服务 " + serviceName + " 的受控日志与指标。",
                         "核对部署构建与实例证据：" + bounded(runtimeEvidenceJson, 2000)))
+                .executionPath("DETERMINISTIC_FALLBACK")
+                .degradedReason(degradedReason)
                 .build();
     }
 
@@ -298,5 +329,13 @@ public class OpsCopilotService {
         private String suggestedAction;
         /** 细化系统稳定性自愈步骤 */
         private List<String> remediationSteps;
+        /** 实际执行路径（SIDECAR 或 DETERMINISTIC_FALLBACK） */
+        @com.fasterxml.jackson.annotation.JsonProperty("executionPath")
+        @com.fasterxml.jackson.annotation.JsonAlias("execution_path")
+        private String executionPath;
+        /** 确定性降级原因码 */
+        @com.fasterxml.jackson.annotation.JsonProperty("degradedReason")
+        @com.fasterxml.jackson.annotation.JsonAlias("degraded_reason")
+        private String degradedReason;
     }
 }

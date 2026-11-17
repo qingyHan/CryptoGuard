@@ -7,7 +7,9 @@ public interface OpsRuntimeEvidenceProvider {
     RuntimeEvidence snapshot(String serviceName);
 
     record RuntimeEvidence(
+            String source,
             String provenance,
+            long observedAt,
             String serviceName,
             String codeVersion,
             String buildTime,
@@ -16,5 +18,28 @@ public interface OpsRuntimeEvidenceProvider {
             String runtimeName,
             long processStartTime,
             long uptimeMs) {
+        public RuntimeEvidence(
+                String provenance,
+                String serviceName,
+                String codeVersion,
+                String buildTime,
+                String instanceId,
+                String javaVersion,
+                String runtimeName,
+                long processStartTime,
+                long uptimeMs) {
+            this(
+                    "java-runtime-mxbean",
+                    provenance,
+                    System.currentTimeMillis(),
+                    serviceName,
+                    codeVersion,
+                    buildTime,
+                    instanceId,
+                    javaVersion,
+                    runtimeName,
+                    processStartTime,
+                    uptimeMs);
+        }
     }
 }

@@ -180,12 +180,18 @@ public class MonthlyReviewService {
                 recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
                 return generateLocalFallbackReport(userId, year, month, feedbackMetric);
             }
+            String markdown = responseDto.getReportMarkdown();
+            if (markdown.startsWith("# ⚠️ 月度认知复盘与诊断报告 (生成降级)")) {
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
+                log.info("Python Sidecar 月度复盘返回确定性降级报告");
+                return markdown;
+            }
             outcomeRecorder.record(
                     CognitionSidecarOutcomeRecorder.Capability.MONTHLY_REVIEW,
                     CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
                     CognitionSidecarOutcomeRecorder.Reason.NONE);
             log.info("Python Sidecar 月度认知复盘报告生成成功");
-            return responseDto.getReportMarkdown();
+            return markdown;
         } catch (Exception e) {
             recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
             log.warn("Python Sidecar 月度复盘失败，自动触发本地降级: type={}",

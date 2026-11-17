@@ -20,7 +20,9 @@ public class OpsRuntimeEvidenceAdapter implements OpsRuntimeEvidenceProvider {
     public RuntimeEvidence snapshot(String serviceName) {
         var runtime = ManagementFactory.getRuntimeMXBean();
         return new RuntimeEvidence(
-                "OBSERVED_DEPLOYMENT_RUNTIME",
+                "java-runtime-mxbean",
+                "OBSERVED",
+                System.currentTimeMillis(),
                 serviceName,
                 buildIdentityProvider.getCodeVersion(),
                 buildIdentityProvider.getBuildTime(),

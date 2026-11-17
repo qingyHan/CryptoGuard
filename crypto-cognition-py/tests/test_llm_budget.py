@@ -109,6 +109,26 @@ async def test_production_reservation_fails_closed_when_redis_is_down():
 
 
 @pytest.mark.asyncio
+async def test_non_prod_reservation_can_opt_into_fail_closed_policy():
+    controller = BudgetController()
+    controller._settings = SimpleNamespace(
+        is_prod=False,
+        budget=SimpleNamespace(
+            budget_daily_tokens=1000,
+            budget_monthly_tokens=5000,
+            budget_hard_limit=1.0,
+            budget_fail_open_on_redis_error=False,
+        ),
+    )
+    controller._client = AsyncMock(side_effect=RuntimeError("redis down"))
+
+    reservation = await controller.reserve(50)
+
+    assert reservation.allowed is False
+    assert reservation.tracked is False
+
+
+@pytest.mark.asyncio
 async def test_zero_reservation_does_not_touch_redis():
     redis = FakeRedis()
     controller = controller_with_redis(redis)

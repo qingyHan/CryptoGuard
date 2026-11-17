@@ -79,20 +79,15 @@ public class OnChainEventSourceImpl implements OnChainEventSource {
                 "  AND block_time <= toDateTime(?) " +
                 "ORDER BY block_time DESC LIMIT 1000";
 
-        try {
-            List<OnChainTransferEvent> events = clickHouseJdbcTemplate.query(
-                    sql,
-                    new OnChainTransferEventRowMapper(),
-                    symbol,
-                    startStr,
-                    endStr
-            );
-            log.info("成功抓取链上转账：交易对={}, 数量={}", symbol, events.size());
-            return events;
-        } catch (Exception e) {
-            log.error("从 ClickHouse 抓取链上转账发生异常：symbol={}, error={}", symbol, e.getMessage(), e);
-            return Collections.emptyList();
-        }
+        List<OnChainTransferEvent> events = clickHouseJdbcTemplate.query(
+                sql,
+                new OnChainTransferEventRowMapper(),
+                symbol,
+                startStr,
+                endStr
+        );
+        log.info("成功抓取链上转账：交易对={}, 数量={}", symbol, events.size());
+        return events;
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {

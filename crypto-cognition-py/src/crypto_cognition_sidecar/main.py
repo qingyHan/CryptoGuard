@@ -69,8 +69,9 @@ async def lifespan(app: FastAPI):
     # 数据库暂时不可达不应阻塞 liveness 和 facts-only 能力。
     s = get_settings()
     logger.info(
-        "Cognition-py starting: env=%s host=%s port=%s workers=%s",
+        "Cognition-py starting: env=%s budget_redis_policy=%s host=%s port=%s workers=%s",
         s.service.env,
+        "fail-closed" if s.budget_fail_closed else "fail-open",
         s.service.host,
         s.service.port,
         s.service.workers,

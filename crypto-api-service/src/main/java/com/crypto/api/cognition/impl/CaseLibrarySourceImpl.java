@@ -44,11 +44,6 @@ public class CaseLibrarySourceImpl implements CaseLibrarySource {
             return Collections.emptyList();
         }
         log.debug("API层历史案例召回转发：eventId={}, k={}", trigger.getEventId(), k);
-        try {
-            return caseLibraryService.recallTop(trigger, k);
-        } catch (Exception e) {
-            log.error("API层转发历史案例召回异常：eventId={}, error={}", trigger.getEventId(), e.getMessage(), e);
-            return Collections.emptyList();
-        }
+        return caseLibraryService.recallTop(trigger, k);
     }
 }

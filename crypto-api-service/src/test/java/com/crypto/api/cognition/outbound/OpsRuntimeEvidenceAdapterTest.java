@@ -25,7 +25,9 @@ class OpsRuntimeEvidenceAdapterTest {
 
         var evidence = new OpsRuntimeEvidenceAdapter(buildIdentity).snapshot("crypto-api-service");
 
-        assertEquals("OBSERVED_DEPLOYMENT_RUNTIME", evidence.provenance());
+        assertEquals("java-runtime-mxbean", evidence.source());
+        assertEquals("OBSERVED", evidence.provenance());
+        assertTrue(evidence.observedAt() > 0);
         assertEquals("crypto-api-service", evidence.serviceName());
         assertEquals("1.2.3", evidence.codeVersion());
         assertEquals("2026-07-30T00:00:00Z", evidence.buildTime());

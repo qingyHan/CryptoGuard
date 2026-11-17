@@ -53,6 +53,8 @@ class DataQualityDiagnoser:
             # 模型不得凭空创造原因；置信度可以表达影响程度，不能替代事实计数。
             if cause_count == 0:
                 raise ValueError("llm diagnosis is inconsistent with observed counts")
+            result.execution_path = "SIDECAR"
+            result.degraded_reason = None
             return result
         except (
             LlmUnavailableError,
@@ -62,31 +64,68 @@ class DataQualityDiagnoser:
             ValueError,
         ) as exc:
             logger.info("数据质量诊断使用确定性路径: %s", type(exc).__name__)
-            return _deterministic_diagnosis(request)
+            return _deterministic_diagnosis(request, degraded_reason=type(exc).__name__)
 
 
-def _deterministic_diagnosis(request: DqDiagnoseRequest) -> DqDiagnoseResponse:
-    """按计数优先级给出可审计事实，不把阈值包装成模型置信度。"""
-    total = max(1, request.total_count)
+def _deterministic_diagnosis(
+    request: DqDiagnoseRequest, degraded_reason: str = "llm_unavailable"
+) -> DqDiagnoseResponse:
+    """按主导异常计数与统一动作映射给出确定性诊断，与 Java DqDiagnosisService 保持等价。"""
     checks = (
-        ("invalid_payload", request.invalid_payload_count, "quarantine"),
-        ("seq_gap", request.seq_gap_count, "warn"),
-        ("clock_skew", request.clock_skew_count, "throttle"),
-        ("latency_spike", request.latency_spike_count, "throttle"),
-        ("low_dq_score", request.low_dq_score_count, "warn"),
-        ("unknown", request.unknown_reason_count, "ignore"),
+        (
+            "invalid_payload",
+            request.invalid_payload_count,
+            0.95,
+            "quarantine",
+            "规则自愈退避防线：检测到字段或时间戳不合法的数据。",
+        ),
+        (
+            "low_dq_score",
+            request.low_dq_score_count,
+            0.85,
+            "quarantine",
+            "规则自愈退避防线：检测到质量评分低于准入阈值的数据。",
+        ),
+        (
+            "clock_skew",
+            request.clock_skew_count,
+            0.90,
+            "throttle",
+            "规则自愈退避防线：检测到大量时钟偏置异常 (clock_skew)。",
+        ),
+        (
+            "latency_spike",
+            request.latency_spike_count,
+            0.85,
+            "warn",
+            "规则自愈退避防线：检测到网络延迟异常 (latency_spike)。",
+        ),
+        (
+            "seq_gap",
+            request.seq_gap_count,
+            0.80,
+            "quarantine",
+            "规则自愈退避防线：检测到序列递增不连续异常 (seq_gap)。",
+        ),
     )
-    cause, count, action = next((item for item in checks if item[1] > 0), ("unknown", 0, "ignore"))
-    confidence = min(1.0, count / total) if count else 0.0
-    reason = (
-        f"确定性诊断：{cause} 计数={count}，总数={request.total_count}，"
-        f"占比={confidence:.4f}；未使用 LLM。"
-    )
+    max_count = max(item[1] for item in checks)
+    if max_count <= 0:
+        return DqDiagnoseResponse(
+            cause="unknown",
+            confidence=0.0,
+            suggested_action="ignore",
+            reason="规则自愈退避防线：未识别出明显的数据异常特征模式。",
+            execution_path="DETERMINISTIC_FALLBACK",
+            degraded_reason=degraded_reason[:256],
+        )
+    cause, count, confidence, action, reason = next(item for item in checks if item[1] == max_count)
     return DqDiagnoseResponse(
         cause=cause,
         confidence=confidence,
         suggested_action=action,
-        reason=reason,
+        reason=f"{reason}（计数={count}，总数={request.total_count}）",
+        execution_path="DETERMINISTIC_FALLBACK",
+        degraded_reason=degraded_reason[:256],
     )
 
 
