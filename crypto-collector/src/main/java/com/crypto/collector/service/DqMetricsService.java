@@ -46,6 +46,7 @@ public class DqMetricsService {
     // ── Micrometer metrics ────────────────────────────────────────────────────
     private final Counter       tradeEventsCounter;
     private final Counter       outlierEventsCounter;
+    private final Counter       unverifiableEventsCounter;
     /**
      * Gauge backing values — single-element array used as a stable JDK-only
      * mutable reference; Micrometer holds a reference and reads index 0.
@@ -67,6 +68,9 @@ public class DqMetricsService {
         this.outlierEventsCounter = Counter.builder("collector.dq.outliers")
                 .description("Trade events flagged as price outliers")
                 .register(meterRegistry);
+        this.unverifiableEventsCounter = Counter.builder("collector.dq.unverifiable")
+                .description("Trade events without a qualified fused price benchmark for outlier evaluation")
+                .register(meterRegistry);
         Gauge.builder("collector.dq.outlier_rate", gaugeOutlierRate, g -> g[0])
                 .description("Rolling price outlier rate (0-1)")
                 .register(meterRegistry);
@@ -79,36 +83,43 @@ public class DqMetricsService {
 
     /**
      * 更新 DQ 离群率与数据源缺失率监控指标。
+     * <p>仅当存在有效融合价格基准时才将事件计入离群检测分母（{@code monitor:dq:total}）；
+     * 无基准事件单独计入 {@code collector.dq.unverifiable}，不稀释已检测离群率。</p>
      */
     public void updateDqMetrics(String symbol, TradeEvent event, int availableSources) {
         try {
             tradeEventsCounter.increment();
 
-            Long totalValue = redisTemplate.opsForValue().increment(RedisKeys.DQ_TOTAL, 1L);
-            if (totalValue == null) {
-                log.debug("Redis returned no value for DQ total increment; skip derived rates");
-                return;
-            }
-            long total = totalValue;
-            boolean outlier = isOutlier(symbol, event);
-            if (outlier) {
-                outlierEventsCounter.increment();
-            }
-            long outliers;
-            if (outlier) {
-                Long outlierValue = redisTemplate.opsForValue().increment(RedisKeys.DQ_OUTLIERS, 1L);
-                if (outlierValue == null) {
-                    log.debug("Redis returned no value for DQ outlier increment; skip derived rates");
+            OutlierAssessment assessment = assessOutlier(symbol, event);
+            if (assessment == OutlierAssessment.UNVERIFIABLE) {
+                unverifiableEventsCounter.increment();
+            } else {
+                Long totalValue = redisTemplate.opsForValue().increment(RedisKeys.DQ_TOTAL, 1L);
+                if (totalValue == null) {
+                    log.debug("Redis returned no value for DQ total increment; skip derived rates");
                     return;
                 }
-                outliers = outlierValue;
-            } else {
-                outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIERS));
-            }
+                long total = totalValue;
+                boolean outlier = assessment == OutlierAssessment.OUTLIER;
+                if (outlier) {
+                    outlierEventsCounter.increment();
+                }
+                long outliers;
+                if (outlier) {
+                    Long outlierValue = redisTemplate.opsForValue().increment(RedisKeys.DQ_OUTLIERS, 1L);
+                    if (outlierValue == null) {
+                        log.debug("Redis returned no value for DQ outlier increment; skip derived rates");
+                        return;
+                    }
+                    outliers = outlierValue;
+                } else {
+                    outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIERS));
+                }
 
-            double outlierRate = total > 0 ? (double) outliers / total : 0.0;
-            gaugeOutlierRate[0] = outlierRate;
-            redisTemplate.opsForValue().set(RedisKeys.DQ_OUTLIER_RATE, String.format("%.6f", outlierRate));
+                double outlierRate = total > 0 ? (double) outliers / total : 0.0;
+                gaugeOutlierRate[0] = outlierRate;
+                redisTemplate.opsForValue().set(RedisKeys.DQ_OUTLIER_RATE, String.format("%.6f", outlierRate));
+            }
 
             SourceHealthService.SymbolSourceHealth health = sourceHealthService.getSymbolHealth(symbol);
             int expectedSources = health != null ? health.expectedSources()
@@ -159,23 +170,35 @@ public class DqMetricsService {
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    boolean isOutlier(String symbol, TradeEvent event) {
+    enum OutlierAssessment {
+        NORMAL,
+        OUTLIER,
+        UNVERIFIABLE
+    }
+
+    OutlierAssessment assessOutlier(String symbol, TradeEvent event) {
         try {
             String fusedObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
             BigDecimal fused = fusionPriceEngine.toBigDecimal(fusedObj);
             if (fused == null || fused.compareTo(BigDecimal.ZERO) <= 0) {
-                return false;
+                return OutlierAssessment.UNVERIFIABLE;
             }
-            BigDecimal price = event.getPrice();
+            BigDecimal price = event == null ? null : event.getPrice();
             if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
-                return true;
+                return OutlierAssessment.OUTLIER;
             }
             BigDecimal deviation = price.subtract(fused).abs()
                     .divide(fused, 8, RoundingMode.HALF_UP);
-            return deviation.compareTo(PRICE_DEVIATION_THRESHOLD) > 0;
+            return deviation.compareTo(PRICE_DEVIATION_THRESHOLD) > 0
+                    ? OutlierAssessment.OUTLIER
+                    : OutlierAssessment.NORMAL;
         } catch (Exception e) {
-            return false;
+            return OutlierAssessment.UNVERIFIABLE;
         }
+    }
+
+    boolean isOutlier(String symbol, TradeEvent event) {
+        return assessOutlier(symbol, event) == OutlierAssessment.OUTLIER;
     }
 
 }

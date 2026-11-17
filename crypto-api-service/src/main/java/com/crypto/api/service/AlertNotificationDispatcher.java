@@ -110,11 +110,7 @@ public class AlertNotificationDispatcher {
         int deadLettered = 0;
         for (AlertNotificationDelivery candidate : candidates) {
             try {
-                String outcome = transaction.execute(tx -> {
-                    AlertNotificationDelivery row = mapper.selectOne(eligible(tenantId, userId, status)
-                            .eq("id", candidate.getId()).last("LIMIT 1 FOR UPDATE SKIP LOCKED"));
-                    return row == null ? null : deliver(row);
-                });
+                String outcome = dispatchCandidate(tenantId, userId, status, candidate.getId());
                 if (STATUS_DELIVERED.equals(outcome)) delivered++;
                 else if (STATUS_FAILED.equals(outcome)) failed++;
                 else if (STATUS_DEAD_LETTER.equals(outcome)) deadLettered++;
@@ -128,6 +124,84 @@ public class AlertNotificationDispatcher {
         }
         return Map.of("scanned", candidates.size(), "delivered", delivered,
                 "failed", failed, "deadLettered", deadLettered, "skipped", skipped, "retriedAt", clock.get());
+    }
+
+    private record ClaimedDelivery(String completedOutcome, AlertNotificationDelivery row, Map<String, Object> payload) {
+        static ClaimedDelivery completed(String outcome) {
+            return new ClaimedDelivery(outcome, null, null);
+        }
+
+        static ClaimedDelivery external(AlertNotificationDelivery row, Map<String, Object> payload) {
+            return new ClaimedDelivery(null, row, payload);
+        }
+    }
+
+    private String dispatchCandidate(Long tenantId, Long userId, String status, Long candidateId) {
+        ClaimedDelivery claimed = transaction.execute(tx -> {
+            AlertNotificationDelivery row = mapper.selectOne(eligible(tenantId, userId, status)
+                    .eq("id", candidateId).last("LIMIT 1 FOR UPDATE SKIP LOCKED"));
+            if (row == null) {
+                return null;
+            }
+            if (isExternalHttpChannel(row)) {
+                return claimExternalDelivery(row);
+            }
+            return ClaimedDelivery.completed(deliver(row));
+        });
+        if (claimed == null) {
+            return null;
+        }
+        if (claimed.completedOutcome() != null) {
+            return claimed.completedOutcome();
+        }
+        AlertNotificationDelivery row = claimed.row();
+        AlertNotificationChannelClient.DeliveryAttempt attempt;
+        try {
+            attempt = channelClient.sendPayload(
+                    row.getChannel(),
+                    claimed.payload(),
+                    row.getIdempotencyKey() == null ? "delivery:" + row.getId() : row.getIdempotencyKey());
+        } catch (Exception ex) {
+            attempt = AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION");
+        }
+        final AlertNotificationChannelClient.DeliveryAttempt finalAttempt = attempt;
+        return transaction.execute(tx -> finalizeDelivery(row, finalAttempt, clock.get()));
+    }
+
+    private boolean isExternalHttpChannel(AlertNotificationDelivery row) {
+        return !AlertNotificationDelivery.TYPE_ALERT_EVENT.equals(row.getNotificationType())
+                && !CHANNEL_IN_APP_WEBSOCKET.equals(row.getChannel());
+    }
+
+    private ClaimedDelivery claimExternalDelivery(AlertNotificationDelivery row) {
+        LocalDateTime now = clock.get();
+        if (!recipients.allows(row)) {
+            row.setDeliveryStatus(STATUS_SKIPPED);
+            row.setRoutingReason(AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
+            row.setNextAttemptAt(null);
+            row.setUpdatedAt(now);
+            if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务写回失败");
+            return ClaimedDelivery.completed(STATUS_SKIPPED);
+        }
+        Map<String, Object> payload = JsonUtil.fromJsonToMap(row.getPayloadJson());
+        if (payload.isEmpty()) {
+            return ClaimedDelivery.completed(
+                    finalizeDelivery(row, AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION"), now));
+        }
+        if (now.getHour() >= 22 || now.getHour() < 7) {
+            row.setNextAttemptAt((now.getHour() >= 22 ? now.toLocalDate().plusDays(1) : now.toLocalDate())
+                    .atTime(7, 0));
+            row.setDeliveryStatus(STATUS_PENDING);
+            row.setRoutingReason("QUIET_HOURS_DEFERRED");
+            row.setUpdatedAt(now);
+            if (mapper.updateById(row) != 1) throw new IllegalStateException("静默延期写回失败");
+            return ClaimedDelivery.completed(STATUS_PENDING);
+        }
+        // 在短事务内写入 30 秒认领租约并释放数据库连接，避免外送 HTTP 期间长时间占住行锁与连接。
+        row.setNextAttemptAt(now.plusSeconds(30));
+        row.setUpdatedAt(now);
+        if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务认领写回失败");
+        return ClaimedDelivery.external(row, payload);
     }
 
     private QueryWrapper<AlertNotificationDelivery> eligible(Long tenantId, Long userId, String status) {
@@ -193,6 +267,11 @@ public class AlertNotificationDispatcher {
         } catch (Exception ex) {
             attempt = AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION");
         }
+        return finalizeDelivery(row, attempt, now);
+    }
+
+    private String finalizeDelivery(AlertNotificationDelivery row,
+            AlertNotificationChannelClient.DeliveryAttempt attempt, LocalDateTime now) {
         int count = (row.getAttemptCount() == null ? 0 : row.getAttemptCount()) + 1;
         row.setAttemptCount(count);
         row.setDeliveredAt(STATUS_DELIVERED.equals(attempt.status()) ? now : null);

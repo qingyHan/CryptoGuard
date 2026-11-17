@@ -315,7 +315,7 @@ CREATE TABLE IF NOT EXISTS ads_dq_event_quarantine (
 ) ENGINE = ReplacingMergeTree(quarantined_at)
 PARTITION BY toYYYYMMDD(quarantined_at)
 ORDER BY (std_symbol, event_time, reason_code, cityHash64(raw_event_json))
-TTL quarantined_at + INTERVAL 60 DAY;
+TTL quarantined_at + INTERVAL 90 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_dq_metrics_1m (
     ts DateTime,

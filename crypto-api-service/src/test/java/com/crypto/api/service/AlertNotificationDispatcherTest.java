@@ -96,7 +96,9 @@ class AlertNotificationDispatcherTest {
         when(mapper.selectOne(any())).thenReturn(task);
         when(client.sendPayload(eq("WEBHOOK"), anyMap(), eq(task.getIdempotencyKey())))
                 .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("ACCEPTED"));
-        when(mapper.updateById(task)).thenReturn(0, 1);
+        // 第一次 retryFailedDeliveries：认领阶段 updateById 返回 1，外送成功后最终写回阶段 updateById 返回 0（抛异常回滚）；
+        // 第二次 retryFailedDeliveries：认领阶段与最终写回阶段均返回 1。
+        when(mapper.updateById(task)).thenReturn(1, 0, 1, 1);
 
         Map<String, Object> firstRun = dispatcher(noon).retryFailedDeliveries(1L, 42L, 10);
         assertEquals(0, firstRun.get("delivered"));

@@ -134,6 +134,32 @@ class AdminControllerContractIntegrationTest {
                 .andExpect(jsonPath("$.message").value("生命周期作业 不存在"));
     }
 
+    @Test
+    void nonPlatformTenantAdminCannotMutateGlobalLifecyclePolicyOrRunGlobalCleanup() throws Exception {
+        mockMvc.perform(put("/api/admin/lifecycle/policies/7")
+                        .with(authenticatedContext(2002L, 2L, "ROLE_ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "ttlDays":30,
+                                  "enabled":true
+                                }
+                                """))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/admin/lifecycle/jobs/run")
+                        .with(authenticatedContext(2002L, 2L, "ROLE_ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "jobType":"RETENTION_CYCLE",
+                                  "force":true,
+                                  "dryRun":true
+                                }
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
     private RequestPostProcessor authenticatedContext(Long userId, Long tenantId, String... roles) {
         List<String> roleList = List.of(roles);
         AuthContext authContext = AuthContext.builder()

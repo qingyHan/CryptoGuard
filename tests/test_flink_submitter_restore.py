@@ -17,6 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "docker" / "flink" / "submit-jobs.sh"
 BASH = shutil.which("bash")
+_IS_WSL_BASH = BASH is not None and "system32" in BASH.replace("/", "\\").lower()
 
 pytestmark = pytest.mark.skipif(
     BASH is None, reason="bash is required to exercise submit-jobs.sh"
@@ -24,6 +25,43 @@ pytestmark = pytest.mark.skipif(
 
 JID_OLD = "a" * 32
 JID_NEW = "b" * 32
+
+
+def _bash_path(path: Path) -> str:
+    posix = path.resolve().as_posix()
+    if _IS_WSL_BASH and len(posix) >= 3 and posix[1] == ":" and posix[2] == "/":
+        drive = posix[0].lower()
+        return f"/mnt/{drive}{posix[2:]}"
+    return posix
+
+
+def _run_bash(
+    script: str,
+    *,
+    exports: dict[str, str],
+    prepend_path: Path | None = None,
+    timeout: int = 60,
+) -> subprocess.CompletedProcess[str]:
+    lines: list[str] = []
+    if prepend_path is not None:
+        lines.append(f'export PATH="{_bash_path(prepend_path)}:$PATH"')
+    for key, value in exports.items():
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        lines.append(f'export {key}="{escaped}"')
+    lines.append(script)
+    full_script = "\n".join(lines) + "\n"
+    raw = subprocess.run(
+        [BASH, "-s"],
+        input=full_script.encode("utf-8"),
+        capture_output=True,
+        timeout=timeout,
+    )
+    return subprocess.CompletedProcess(
+        args=raw.args,
+        returncode=raw.returncode,
+        stdout=raw.stdout.decode("utf-8", errors="replace"),
+        stderr=raw.stderr.decode("utf-8", errors="replace"),
+    )
 
 
 def _write_exec(path: Path, body: str) -> None:
@@ -38,7 +76,7 @@ def _run(
     registry = checkpoints / ".job-registry"
     registry.mkdir(parents=True)
     (registry / "Kline_Aggregation_Job.jobs").write_text(
-        f"{JID_OLD} -\n", encoding="utf-8"
+        f"{JID_OLD} -\n", encoding="utf-8", newline="\n"
     )
     for n in (3, 12):
         chk = checkpoints / JID_OLD / f"chk-{n}"
@@ -47,7 +85,9 @@ def _run(
     (checkpoints / JID_OLD / "chk-13").mkdir()  # 未完成：没有 _metadata
     if failed_restore:
         (registry / "failed-restores").write_text(
-            f"{(checkpoints / JID_OLD / 'chk-12').as_posix()}\n", encoding="utf-8"
+            f"{_bash_path(checkpoints / JID_OLD / 'chk-12')}\n",
+            encoding="utf-8",
+            newline="\n",
         )
 
     bin_dir = tmp_path / "bin"
@@ -55,25 +95,25 @@ def _run(
     calls = tmp_path / "flink-calls"
     _write_exec(
         bin_dir / "flink",
-        f'echo "$*" >> "{calls.as_posix()}"\necho "Job has been submitted with JobID {JID_NEW}"\n',
+        f'echo "$*" >> "{_bash_path(calls)}"\necho "Job has been submitted with JobID {JID_NEW}"\n',
     )
     _write_exec(bin_dir / "curl", f'echo \'{{"jid":"{JID_NEW}","state":"{state}"}}\'\n')
 
-    env = {
-        **os.environ,
-        "PATH": f"{bin_dir.as_posix()}:{os.environ.get('PATH', '')}",
-        "FLINK_CLI": (bin_dir / "flink").as_posix(),
-        "CLICKHOUSE_PASSWORD": "unused",
-        "FLINK_CHECKPOINTS_DIR": "file://" + checkpoints.as_posix(),
-        "FLINK_RESTORE_VERIFY_SECONDS": "6",
-    }
     script = (
-        f'source "{SCRIPT.as_posix()}"\n'
+        f'source "{_bash_path(SCRIPT)}"\n'
         "active_job_records() { :; }\n"
         'submit_job_if_needed "Kline Aggregation Job" --class com.crypto.flink.job.KlineAggregationJob job.jar\n'
     )
-    result = subprocess.run(
-        [BASH, "-c", script], env=env, capture_output=True, text=True, timeout=60
+    result = _run_bash(
+        script,
+        exports={
+            "FLINK_CLI": _bash_path(bin_dir / "flink"),
+            "CLICKHOUSE_PASSWORD": "unused",
+            "FLINK_CHECKPOINTS_DIR": "file://" + _bash_path(checkpoints),
+            "FLINK_RESTORE_VERIFY_SECONDS": "6",
+        },
+        prepend_path=bin_dir,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     return calls.read_text(encoding="utf-8").splitlines(), result.stdout
@@ -84,7 +124,7 @@ def test_resubmission_restores_from_latest_completed_checkpoint(tmp_path: Path) 
 
     assert len(calls) == 1
     assert (
-        f"-s {(tmp_path / 'checkpoints' / JID_OLD / 'chk-12').as_posix()}" in calls[0]
+        f"-s {_bash_path(tmp_path / 'checkpoints' / JID_OLD / 'chk-12')}" in calls[0]
     )
     assert "Restored Kline Aggregation Job" in out
     registry = (
@@ -161,25 +201,25 @@ def test_cep_deployment_binds_file_and_refuses_unknown_or_conflicting_inventory(
     calls = tmp_path / "flink-calls"
     _write_exec(
         bin_dir / "flink",
-        f'echo "$*" >> "{calls.as_posix()}"\necho "Job has been submitted with JobID {JID_NEW}"\n',
+        f'echo "$*" >> "{_bash_path(calls)}"\necho "Job has been submitted with JobID {JID_NEW}"\n',
     )
     _write_exec(
         bin_dir / "curl",
         "exit 22\n"
         if inventory == "unavailable"
-        else f'cat "{payload_file.as_posix()}"\n',
+        else f'cat "{_bash_path(payload_file)}"\n',
     )
-    env = {
-        **os.environ,
-        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
-        "FLINK_CLI": str(bin_dir / "flink"),
-        "CEP_RULE_FILE": str(rule),
-        "CLICKHOUSE_PASSWORD": "synthetic-unused",
-        "FLINK_CHECKPOINTS_DIR": "file://" + str(tmp_path / "checkpoints"),
-    }
-    command = f'source "{SCRIPT.as_posix()}"\nsubmit_cep_job_if_needed --class com.crypto.flink.job.CepRuleRuntimeJob job.jar --cep.rule.file "{rule.as_posix()}"\n'
-    result = subprocess.run(
-        [BASH, "-c", command], env=env, capture_output=True, text=True, timeout=30
+    command = f'source "{_bash_path(SCRIPT)}"\nsubmit_cep_job_if_needed --class com.crypto.flink.job.CepRuleRuntimeJob job.jar --cep.rule.file "{_bash_path(rule)}"\n'
+    result = _run_bash(
+        command,
+        exports={
+            "FLINK_CLI": _bash_path(bin_dir / "flink"),
+            "CEP_RULE_FILE": _bash_path(rule),
+            "CLICKHOUSE_PASSWORD": "synthetic-unused",
+            "FLINK_CHECKPOINTS_DIR": "file://" + _bash_path(tmp_path / "checkpoints"),
+        },
+        prepend_path=bin_dir,
+        timeout=30,
     )
     submitted = calls.read_text().splitlines() if calls.exists() else []
     if inventory == "empty":
@@ -203,19 +243,19 @@ def test_watch_context_aborts_remaining_submissions_on_inventory_failure(
     jar = tmp_path / "job.jar"
     jar.touch()
     observations = tmp_path / "inventory-attempts"
-    command = f'''source "{SCRIPT.as_posix()}"
+    command = f'''source "{_bash_path(SCRIPT)}"
 wait_for_jobmanager() {{ :; }}
 wait_for_taskmanager() {{ :; }}
-active_job_records() {{ printf '%s\\n' "$1" >> "{observations.as_posix()}"; return 1; }}
+active_job_records() {{ printf '%s\\n' "$1" >> "{_bash_path(observations)}"; return 1; }}
 if submit_all_jobs_once; then exit 9; else exit 0; fi
 '''
-    env = {
-        **os.environ,
-        "CLICKHOUSE_PASSWORD": "synthetic-unused",
-        "FLINK_JAR_PATH": str(jar),
-    }
-    result = subprocess.run(
-        [BASH, "-c", command], env=env, capture_output=True, text=True, timeout=30
+    result = _run_bash(
+        command,
+        exports={
+            "CLICKHOUSE_PASSWORD": "synthetic-unused",
+            "FLINK_JAR_PATH": _bash_path(jar),
+        },
+        timeout=30,
     )
     assert result.returncode == 0, result.stderr
     assert observations.read_text().splitlines() == ["Kline Aggregation Job"]
@@ -225,22 +265,19 @@ def test_failed_watch_round_does_not_report_global_counts_as_deployment_health(
     tmp_path: Path,
 ) -> None:
     checked = tmp_path / "health-checked"
-    command = f'''source "{SCRIPT.as_posix()}"
+    command = f'''source "{_bash_path(SCRIPT)}"
 submit_all_jobs_once() {{ return 1; }}
-running_job_count() {{ touch "{checked.as_posix()}"; printf '7'; }}
-fully_running_job_count() {{ touch "{checked.as_posix()}"; printf '7'; }}
+running_job_count() {{ touch "{_bash_path(checked)}"; printf '7'; }}
+fully_running_job_count() {{ touch "{_bash_path(checked)}"; printf '7'; }}
 sleep() {{ exit 0; }}
 main
 '''
-    result = subprocess.run(
-        [BASH, "-c", command],
-        env={
-            **os.environ,
+    result = _run_bash(
+        command,
+        exports={
             "CLICKHOUSE_PASSWORD": "synthetic-unused",
             "FLINK_SUBMITTER_WATCH_MODE": "true",
         },
-        capture_output=True,
-        text=True,
         timeout=30,
     )
     assert result.returncode == 0, result.stderr
