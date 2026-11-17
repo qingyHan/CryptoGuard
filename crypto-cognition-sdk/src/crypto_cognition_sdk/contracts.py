@@ -47,7 +47,7 @@ class Analogy(ApiModel):
     similarity: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
 
     @model_validator(mode="after")
-    def validate_outcome(self) -> "Analogy":
+    def validate_outcome(self) -> Analogy:
         if self.outcome_status == "MATURED" and self.post_outcome_pct is None:
             raise ValueError("matured analogy must include post_outcome_pct")
         if self.outcome_status != "MATURED" and self.post_outcome_pct is not None:

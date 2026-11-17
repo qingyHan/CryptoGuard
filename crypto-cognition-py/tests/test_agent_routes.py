@@ -33,12 +33,16 @@ def _principal_request(scope: str, request_id: str, owner: ChatOwner = _CHAT_OWN
 
 
 async def _chat(req: agent_router.AgentChatRequest, *, user_id: int = _CHAT_OWNER.user_id):
-    request = _principal_request("agent.chat", req.request_id, ChatOwner(_CHAT_OWNER.tenant_id, user_id))
+    request = _principal_request(
+        "agent.chat", req.request_id, ChatOwner(_CHAT_OWNER.tenant_id, user_id)
+    )
     return await agent_router.chat(req, request)
 
 
 async def _stream_chat(req: agent_router.AgentChatRequest, *, user_id: int = _CHAT_OWNER.user_id):
-    request = _principal_request("agent.chat", req.request_id, ChatOwner(_CHAT_OWNER.tenant_id, user_id))
+    request = _principal_request(
+        "agent.chat", req.request_id, ChatOwner(_CHAT_OWNER.tenant_id, user_id)
+    )
     return await agent_router.stream_chat(req, request)
 
 
@@ -46,7 +50,9 @@ def test_stream_view_preserves_middle_extrema_and_all_candles():
     klines = [{"high": 100, "low": 90, "volume": 1} for _ in range(120)]
     klines[60] = {"high": 200, "low": 50, "volume": 999}
     response = AgentResponse(
-        session_id="session-snapshot", answer="事实", correlation_id="snapshot-test",
+        session_id="session-snapshot",
+        answer="事实",
+        correlation_id="snapshot-test",
         view_spec={"type": "KLINE_TREND", "data": {"klines": klines}},
     )
     payload = agent_router._stream_final_payload(response)
@@ -57,7 +63,9 @@ def test_stream_view_preserves_middle_extrema_and_all_candles():
 
 def test_oversized_stream_view_is_explicitly_omitted_not_sampled():
     response = AgentResponse(
-        session_id="session-snapshot", answer="事实", correlation_id="snapshot-test",
+        session_id="session-snapshot",
+        answer="事实",
+        correlation_id="snapshot-test",
         view_spec={"type": "KLINE_TREND", "data": {"klines": [{"raw": "x" * 70000}]}},
     )
     payload = agent_router._stream_final_payload(response)
@@ -257,8 +265,11 @@ async def test_chat_hands_the_structured_context_to_the_investigation(monkeypatc
             symbol="SOL-USDT",
             query="这条预警为什么触发",
             requestId="request-context-0001",
-            context={"kind": "ALERT", "alertId": "alert-1792480646268-22514184",
-                     "evidenceNodeIds": ["kline-SOL-USDT-15", "trades-SOL-15"]},
+            context={
+                "kind": "ALERT",
+                "alertId": "alert-1792480646268-22514184",
+                "evidenceNodeIds": ["kline-SOL-USDT-15", "trades-SOL-15"],
+            },
         )
     )
 
@@ -272,25 +283,36 @@ async def test_chat_hands_the_structured_context_to_the_investigation(monkeypatc
 
 
 def test_chat_context_is_validated():
-    base = dict(sessionId="session-ctx-2", symbol="BTC-USDT", query="q", requestId="request-context-0002")
+    base = dict(
+        sessionId="session-ctx-2", symbol="BTC-USDT", query="q", requestId="request-context-0002"
+    )
     with pytest.raises(ValueError, match="kind"):
         agent_router.AgentChatRequest(**base, context={"kind": "SOMETHING"})
     with pytest.raises(ValueError, match="alertId"):
         agent_router.AgentChatRequest(**base, context={"kind": "ALERT", "alertId": "../etc"})
     with pytest.raises(ValueError, match="evidenceNodeIds"):
-        agent_router.AgentChatRequest(**base, context={"evidenceNodeIds": [f"n-{i}" for i in range(21)]})
+        agent_router.AgentChatRequest(
+            **base, context={"evidenceNodeIds": [f"n-{i}" for i in range(21)]}
+        )
 
 
 def test_request_identity_covers_tenant_and_optional_context():
     plain = agent_router.AgentChatRequest(
-        sessionId="session-ctx-3", symbol="BTC-USDT", query="q", requestId="request-context-0003")
+        sessionId="session-ctx-3", symbol="BTC-USDT", query="q", requestId="request-context-0003"
+    )
     with_context = agent_router.AgentChatRequest(
-        sessionId="session-ctx-3", symbol="BTC-USDT", query="q", requestId="request-context-0003",
-        context={"kind": "MARKET"})
+        sessionId="session-ctx-3",
+        symbol="BTC-USDT",
+        query="q",
+        requestId="request-context-0003",
+        context={"kind": "MARKET"},
+    )
     fingerprint = agent_router._request_fingerprint(plain, _CHAT_OWNER)
     assert fingerprint == agent_router._request_fingerprint(plain.model_copy(), _CHAT_OWNER)
     assert fingerprint != agent_router._request_fingerprint(with_context, _CHAT_OWNER)
-    assert fingerprint != agent_router._request_fingerprint(plain, ChatOwner(9, _CHAT_OWNER.user_id))
+    assert fingerprint != agent_router._request_fingerprint(
+        plain, ChatOwner(9, _CHAT_OWNER.user_id)
+    )
 
 
 def test_checkpoint_namespace_distinguishes_tenants_and_sessions():
@@ -298,7 +320,9 @@ def test_checkpoint_namespace_distinguishes_tenants_and_sessions():
     assert thread_id != agent_router._checkpoint_thread_id(
         ChatOwner(9, _CHAT_OWNER.user_id), "session-one", "request-one"
     )
-    assert thread_id != agent_router._checkpoint_thread_id(_CHAT_OWNER, "session-two", "request-one")
+    assert thread_id != agent_router._checkpoint_thread_id(
+        _CHAT_OWNER, "session-two", "request-one"
+    )
     assert thread_id != "request-one"
 
 
@@ -649,7 +673,9 @@ async def test_stream_disconnect_cancels_producer_even_when_queue_is_full(monkey
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("spec_version", ["2.0", "2.4"])
-async def test_asgi_disconnect_cancels_running_turn_and_removes_partial_messages(monkeypatch, spec_version):
+async def test_asgi_disconnect_cancels_running_turn_and_removes_partial_messages(
+    monkeypatch, spec_version
+):
     store = FakeStore()
     started = asyncio.Event()
     cancelled = asyncio.Event()
@@ -665,7 +691,9 @@ async def test_asgi_disconnect_cancels_running_turn_and_removes_partial_messages
     monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
     monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: BlockingOrchestrator())
     request = agent_router.AgentChatRequest(
-        sessionId="session-asgi-disconnect", symbol="BTC-USDT", query="disconnect running turn",
+        sessionId="session-asgi-disconnect",
+        symbol="BTC-USDT",
+        query="disconnect running turn",
         requestId="request-asgi-disconnect-0001",
     )
     response = await _stream_chat(request)
@@ -683,12 +711,18 @@ async def test_asgi_disconnect_cancels_running_turn_and_removes_partial_messages
             raise OSError("client disconnected")
 
     scope = {
-        "type": "http", "asgi": {"version": "3.0", "spec_version": spec_version},
-        "http_version": "1.1", "method": "POST", "scheme": "http",
-        "path": "/api/cognition/agent/chat/stream", "headers": [], "query_string": b"",
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": spec_version},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/cognition/agent/chat/stream",
+        "headers": [],
+        "query_string": b"",
     }
     if spec_version == "2.4":
         from starlette.requests import ClientDisconnect
+
         with pytest.raises(ClientDisconnect):
             await asyncio.wait_for(response(scope, receive, send), timeout=2.0)
     else:

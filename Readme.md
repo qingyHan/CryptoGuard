@@ -6,21 +6,18 @@ CryptoGuard 是一个加密货币实时分析平台，当前聚焦“证据可�
 ## 当前运行形态
 
 - Java API：`crypto-api-service` 作为对外 HTTP/WebSocket 门面，保持无版本号 `/api/{resource}` 契约。
-- Python Agent Sidecar：`crypto-cognition-py` 承担 Agent/LLM 推理主路径；Java 不再持有 LLM 客户端，只保留公共网关、确定性能力与显式迁移期降级。
-- Flink：`crypto-flink-jobs` 负责实时 ETL、质量门禁、聚合与信号链路。
+- Python Agent Sidecar：`crypto-cognition-py` 承担 Agent/LLM 推理、自然语言编译与解释主路径；Java 负责认证授权、业务事实、执行校验、状态与持久化。
+- Flink：`crypto-flink-jobs` 负责实时 ETL、质量门禁、聚合、CEP 规则匹配与信号链路。
 - ClickHouse：承载 ODS/DWD/DWS/ADS 分层分析数据。
-- Vue3：`crypto-frontend` 提供行情、套利、告警、数据质量、Agent 与模拟盘工作台。
+- React 19 + TypeScript 7（由历史 Vue3 基线重建）：`crypto-frontend` 提供行情、套利、告警、数据质量、Agent、回测与模拟盘工作台。
 
 ## 项目文档入口
 
-- 当前技术解释体系：`document/README.md`
-- 项目定位、模块边界与真实数据流：`document/01-快速入门/`
-- Flink、存储、API、AI 与前端源码深析：`document/02-技术深析/`
-- 构建、部署、排障与模型发布：`document/03-实战指南/`
-- 面试表达与专项问答：`document/04-面试手册/`
-- 首要任务、技术债与运行验收：`document/05-治理与演进/`
+- 协作者与 Agent 最高规范入口：`AGENTS.md`、`docs/git-workflow.md`
+- 前端重建架构与领域契约：`docs/frontend-rebuild/`（`01-目标与原则.md` 至 `10-复盘与改进.md` 及 `domains/`）
+- 后端可靠性审查与整改交接：`docs/backend-review/06-全面审查.md`、`docs/backend-review/07-可靠性优化推进.md`、`docs/backend-review/08-可靠性整改交接.md`
 - AI 源码重建交接清单：`docs/development/ai-codebase-handoff.md`（接手入口，仍以当前源码为最高事实）。
-- 其余历史材料保留在 `docs/`，只作为检索线索，不能覆盖当前源码事实。
+- 其余历史材料（`document/` 及 `docs/` 早期记录）只作为检索线索，不能覆盖当前源码事实。
 
 ## 本地最小启动
 

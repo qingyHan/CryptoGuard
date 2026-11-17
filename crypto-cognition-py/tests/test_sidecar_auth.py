@@ -57,7 +57,9 @@ def _client(
     return TestClient(importlib.reload(main).app)
 
 
-def _principal_header(secret: str, *, user_id: int | None, scope: str, tenant_id: int | None = 8) -> str:
+def _principal_header(
+    secret: str, *, user_id: int | None, scope: str, tenant_id: int | None = 8
+) -> str:
     now = int(time.time())
     payload = {
         "expiresAt": now + 90,

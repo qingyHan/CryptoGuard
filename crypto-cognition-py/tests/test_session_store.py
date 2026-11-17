@@ -178,7 +178,11 @@ async def test_add_message_returns_chatmessage_with_role():
     conn.fetchval_result = 1
     store = _store_with(conn)
     msg = await store.add_message(
-        "sess-1", "user", "hello", request_id="request-0001", owner_token="owner-1",
+        "sess-1",
+        "user",
+        "hello",
+        request_id="request-0001",
+        owner_token="owner-1",
         owner=ChatOwner(8, 42),
     )
     assert isinstance(msg, ChatMessage)

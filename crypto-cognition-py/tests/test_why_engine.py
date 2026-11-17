@@ -58,11 +58,17 @@ async def test_why_service_and_linter():
         created_at=datetime.now(UTC),
     )
 
-    request = WhyRequest(trigger=event, ranked_nodes=[node1], correlation_id="test_why",
-                         collectionStatus={"CASE_HISTORY": "UNAVAILABLE"})
+    request = WhyRequest(
+        trigger=event,
+        ranked_nodes=[node1],
+        correlation_id="test_why",
+        collectionStatus={"CASE_HISTORY": "UNAVAILABLE"},
+    )
     assert request.collection_status == {"CASE_HISTORY": "UNAVAILABLE"}
     with pytest.raises(ValueError):
-        WhyRequest(trigger=event, ranked_nodes=[node1], collectionStatus={"CASE_HISTORY": "HEALTHY"})
+        WhyRequest(
+            trigger=event, ranked_nodes=[node1], collectionStatus={"CASE_HISTORY": "HEALTHY"}
+        )
     valid_node_ids = {node1.node_id}
     assert request.trigger.event_id == event.event_id
 

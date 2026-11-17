@@ -19,7 +19,7 @@
 | Java 包 | 全小写，按领域与适配层组织 | `service.kpi`、`cognition.outbound` |
 | Python 模块/函数/变量 | `snake_case` | `report_aggregation.py`、`recall_cases` |
 | Python 类型 | `CapWords` | `CognitionClient` |
-| Vue 组件/文件 | `UpperCamelCase` | `ModelOutcomePanel.vue` |
+| React 组件/文件 | `UpperCamelCase`（`.tsx`），领域/工具模块 `kebab-case.ts`（详见 `docs/frontend-rebuild/05-工程规范.md`） | `PriceChart.tsx`、`chart-model.ts` |
 | 配置/环境变量 | 小写点分层 / `UPPER_SNAKE_CASE` | `cognition.py.base-url` / `COGNITION_PY_INTERNAL_TOKEN` |
 
 缩写按普通单词参与命名：`HttpClient`、`DqDiagnosisService`，不使用 `HTTPClient` 或同一概念多种拼写。

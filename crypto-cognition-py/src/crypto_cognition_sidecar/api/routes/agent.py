@@ -437,9 +437,7 @@ def _stream_final_payload(response: AgentResponse) -> dict:
     compact_steps = []
     for step in payload.get("steps") or []:
         compact = {
-            key: value
-            for key, value in step.items()
-            if key not in {"observation", "actionInput"}
+            key: value for key, value in step.items() if key not in {"observation", "actionInput"}
         }
         if isinstance(compact.get("thought"), str):
             compact["thought"] = compact["thought"][:512]
@@ -453,7 +451,12 @@ def _stream_final_payload(response: AgentResponse) -> dict:
     if len(_sse_frame("final", envelope)) > _SSE_FRAME_LIMIT:
         payload.pop("viewSpec", None)
         payload["truncated"] = True
-    if len(_sse_frame("final", {"version": 1, "sequence": 1, "event": "final", "payload": payload})) > _SSE_FRAME_LIMIT:
+    if (
+        len(
+            _sse_frame("final", {"version": 1, "sequence": 1, "event": "final", "payload": payload})
+        )
+        > _SSE_FRAME_LIMIT
+    ):
         # 极端情况下步骤 thought 或其他扩展字段仍可能过大；保留终态合同
         # 的标识字段，完整内容可通过会话消息接口读取。
         payload["steps"] = []

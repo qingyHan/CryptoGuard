@@ -1,4 +1,6 @@
-# CryptoGuard 前端设计系统
+# CryptoGuard 前端设计系统（历史归档）
+
+> **注意**：`crypto-frontend/` 已整体从 Vue 3 + Element Plus 重建为 React 19 + TypeScript 7（禁止保留 `el-*` 类名或兼容层）。当前现行前端视觉语言、令牌与工程规范一律以 [`docs/frontend-rebuild/04-视觉语言与设计系统.md`](../frontend-rebuild/04-视觉语言与设计系统.md) 与 [`docs/frontend-rebuild/05-工程规范.md`](../frontend-rebuild/05-工程规范.md) 为准。本文仅作历史检索保留。
 
 > 状态：持续维护的设计约束；最近复核 2026-09-12。规范存在不等于全站已经验收。
 > 适用范围：`crypto-frontend/src/`

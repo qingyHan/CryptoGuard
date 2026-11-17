@@ -76,7 +76,9 @@ async def _session(store: ChatSessionStore, user_id: int = 42) -> str:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("spec_version", ["2.0", "2.4"])
-async def test_asgi_disconnect_releases_real_turn_and_allows_next_request(store, monkeypatch, spec_version):
+async def test_asgi_disconnect_releases_real_turn_and_allows_next_request(
+    store, monkeypatch, spec_version
+):
     from starlette.requests import ClientDisconnect, Request
 
     from crypto_cognition_sidecar.api.routes import agent as route
@@ -96,13 +98,18 @@ async def test_asgi_disconnect_releases_real_turn_and_allows_next_request(store,
     monkeypatch.setattr(route, "get_session_store", lambda: store)
     monkeypatch.setattr(route, "get_agent_orchestrator", lambda: BlockingOrchestrator())
     request = route.AgentChatRequest(
-        sessionId=session_id, symbol="BTC-USDT", query="取消回收验收",
+        sessionId=session_id,
+        symbol="BTC-USDT",
+        query="取消回收验收",
         requestId="request-disconnect-test",
     )
     http_request = Request({"type": "http"})
     http_request.state.principal_context = {
-        "principalType": "USER", "scope": "agent.chat", "requestId": request.request_id,
-        "tenantId": 8, "userId": 42,
+        "principalType": "USER",
+        "scope": "agent.chat",
+        "requestId": request.request_id,
+        "tenantId": 8,
+        "userId": 42,
     }
     response = await route.stream_chat(request, http_request)
 
@@ -116,9 +123,14 @@ async def test_asgi_disconnect_releases_real_turn_and_allows_next_request(store,
             raise OSError("client disconnected")
 
     scope = {
-        "type": "http", "asgi": {"version": "3.0", "spec_version": spec_version},
-        "http_version": "1.1", "method": "POST", "scheme": "http",
-        "path": "/api/cognition/agent/chat/stream", "headers": [], "query_string": b"",
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": spec_version},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/cognition/agent/chat/stream",
+        "headers": [],
+        "query_string": b"",
     }
     if spec_version == "2.4":
         with pytest.raises(ClientDisconnect):
@@ -129,12 +141,18 @@ async def test_asgi_disconnect_releases_real_turn_and_allows_next_request(store,
     assert cancelled.is_set()
     assert await store.get_messages(session_id, ChatOwner(8, 42)) == []
     async with store._pool.acquire() as conn:
-        assert await conn.fetchval(
-            "SELECT status FROM cog_chat_turn WHERE session_id=$1 AND request_id=$2",
-            session_id, request.request_id,
-        ) == "FAILED"
+        assert (
+            await conn.fetchval(
+                "SELECT status FROM cog_chat_turn WHERE session_id=$1 AND request_id=$2",
+                session_id,
+                request.request_id,
+            )
+            == "FAILED"
+        )
     # 新请求能立即获租约，不必等待旧RUNNING轮次过期。
-    next_claim = await store.begin_turn(session_id, "request-after-disconnect", "a" * 64, ChatOwner(8, 42))
+    next_claim = await store.begin_turn(
+        session_id, "request-after-disconnect", "a" * 64, ChatOwner(8, 42)
+    )
     assert next_claim.status == "CLAIMED"
     await store.fail_turn(session_id, "request-after-disconnect", next_claim.owner_token)
 
@@ -185,7 +203,9 @@ async def test_completed_turn_and_session_are_scoped_by_user_and_tenant(store):
     with pytest.raises(PermissionError):
         await store.begin_turn(session_id, "request-fallback", "a" * 64, other_tenant)
     assert not await store.delete_session(session_id, other_tenant)
-    assert any(row["session_id"] == session_id for row in await store.list_sessions(ChatOwner(8, 42)))
+    assert any(
+        row["session_id"] == session_id for row in await store.list_sessions(ChatOwner(8, 42))
+    )
     # 同时占用多个池连接，保证新旧连接均遵循同一编解码契约。
     async with store._pool.acquire() as first, store._pool.acquire() as second:
         for conn in (first, second):
@@ -457,9 +477,12 @@ async def test_legacy_migration_only_clears_sessions_without_a_trusted_owner():
 
         async with pool.acquire() as conn:
             for table in ("cog_chat_session", "cog_chat_message", "cog_chat_step", "cog_chat_turn"):
-                assert await conn.fetchval(
-                    f"SELECT count(*) FROM {table} WHERE session_id = $1", unscoped_session_id
-                ) == 0
+                assert (
+                    await conn.fetchval(
+                        f"SELECT count(*) FROM {table} WHERE session_id = $1", unscoped_session_id
+                    )
+                    == 0
+                )
             with pytest.raises(asyncpg.NotNullViolationError):
                 await conn.execute(
                     "INSERT INTO cog_chat_session(session_id, user_id, symbol) VALUES ($1, 42, 'BTC-USDT')",
@@ -500,7 +523,10 @@ async def test_legacy_migration_only_clears_sessions_without_a_trusted_owner():
 async def test_same_request_concurrent_claim_has_exactly_one_owner(store):
     session_id = await _session(store)
     claims = await asyncio.gather(
-        *[store.begin_turn(session_id, "request-concurrent", "a" * 64, ChatOwner(8, 42)) for _ in range(2)]
+        *[
+            store.begin_turn(session_id, "request-concurrent", "a" * 64, ChatOwner(8, 42))
+            for _ in range(2)
+        ]
     )
 
     assert [claim.status for claim in claims].count("CLAIMED") == 1

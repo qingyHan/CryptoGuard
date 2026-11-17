@@ -171,7 +171,9 @@ def _verify_principal_context(request: Request, active_secret: str) -> dict | No
         or expires_at <= int(time.time())
     ):
         return None
-    if principal_type == "USER" and not all(_positive_bigint(value) for value in (user_id, tenant_id)):
+    if principal_type == "USER" and not all(
+        _positive_bigint(value) for value in (user_id, tenant_id)
+    ):
         return None
     if principal_type == "SERVICE" and (user_id is not None or tenant_id is not None):
         return None
