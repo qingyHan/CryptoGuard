@@ -89,6 +89,27 @@ class ModelOutcomeRecommendationServiceTest {
         assertEquals("NO_DATA", service.recommend("BTC-USDT", 72, List.of(row)).get("status"));
     }
 
+    @Test
+    void recommendationHonorsConfiguredOutcomePromotionThresholds() {
+        ModelProperties properties = properties();
+        properties.getOutcome().setMinPromotionSampleCount(50);
+        properties.getOutcome().setMinPromotionHitRate(70.0d);
+        properties.getOutcome().setMinPromotionAlignedReturnBps(20.0d);
+        properties.getOutcome().setPromotionMarginBps(10.0d);
+        ModelOutcomeRecommendationService service = new ModelOutcomeRecommendationService(properties);
+
+        Map<String, Object> recommendation = service.recommend("BTC-USDT", 72, List.of(
+                Map.of("model_name", "linear-candidate", "model_version", "linear-candidate-version",
+                        "timeframe", "1m", "feature_version", "technical-1m", "price_basis", "NEXT_OPEN",
+                        "sample_count", 36L, "hit_rate", 68.0d, "avg_aligned_return_bps", 15.2d),
+                Map.of("model_name", "rule-baseline", "model_version", "rule-baseline-version",
+                        "timeframe", "1m", "feature_version", "technical-1m", "price_basis", "NEXT_OPEN",
+                        "sample_count", 40L, "hit_rate", 60.0d, "avg_aligned_return_bps", 8.0d)));
+
+        assertEquals("OBSERVE_CANARY", recommendation.get("status"));
+        assertEquals("canary-best-but-promotion-threshold-not-met", recommendation.get("reason"));
+    }
+
     private ModelProperties properties() {
         ModelProperties properties = new ModelProperties();
         properties.setBaselineModelName("rule-baseline");

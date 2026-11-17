@@ -302,6 +302,9 @@
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
                     <mainClass>com.crypto.api.ApiApplication</mainClass>
+                    <additionalProperties>
+                        <revision>${build.revision}</revision>
+                    </additionalProperties>
                 </configuration>
                 <executions>
                     <execution>

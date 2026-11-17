@@ -178,5 +178,9 @@ public class ModelProperties {
         private int lookbackHours = 24;
         private int batchLimit = 240;
         private double neutralThresholdBps = 8.0;
+        private int minPromotionSampleCount = 20;
+        private double minPromotionHitRate = 55.0d;
+        private double minPromotionAlignedReturnBps = 5.0d;
+        private double promotionMarginBps = 3.0d;
     }
 }

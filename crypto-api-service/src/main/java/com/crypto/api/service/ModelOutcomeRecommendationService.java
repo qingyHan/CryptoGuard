@@ -84,10 +84,21 @@ public class ModelOutcomeRecommendationService {
 
             if (recommendedModel.equals(modelProperties.getCanaryModelName()) && !baseline.isEmpty()) {
                 double baselineAlignedReturnBps = toDouble(baseline.get("avg_aligned_return_bps"));
-                if (bestSampleCount >= MIN_PROMOTION_SAMPLE_COUNT
-                        && bestHitRate >= MIN_PROMOTION_HIT_RATE
-                        && bestAlignedReturnBps >= MIN_PROMOTION_ALIGNED_RETURN_BPS
-                        && bestAlignedReturnBps >= baselineAlignedReturnBps + PROMOTION_MARGIN_BPS) {
+                ModelProperties.OutcomeThreshold outcome = modelProperties.getOutcome();
+                int minSamples = outcome == null || outcome.getMinPromotionSampleCount() <= 0
+                        ? MIN_PROMOTION_SAMPLE_COUNT : outcome.getMinPromotionSampleCount();
+                double minHitRate = outcome == null || !Double.isFinite(outcome.getMinPromotionHitRate())
+                        || outcome.getMinPromotionHitRate() <= 0.0d
+                        ? MIN_PROMOTION_HIT_RATE : outcome.getMinPromotionHitRate();
+                double minAlignedReturnBps = outcome == null || !Double.isFinite(outcome.getMinPromotionAlignedReturnBps())
+                        ? MIN_PROMOTION_ALIGNED_RETURN_BPS : outcome.getMinPromotionAlignedReturnBps();
+                double marginBps = outcome == null || !Double.isFinite(outcome.getPromotionMarginBps())
+                        || outcome.getPromotionMarginBps() < 0.0d
+                        ? PROMOTION_MARGIN_BPS : outcome.getPromotionMarginBps();
+                if (bestSampleCount >= minSamples
+                        && bestHitRate >= minHitRate
+                        && bestAlignedReturnBps >= minAlignedReturnBps
+                        && bestAlignedReturnBps >= baselineAlignedReturnBps + marginBps) {
                     status = "PROMOTE_CANARY";
                     reason = "canary-outperforms-baseline";
                     reasons.clear();

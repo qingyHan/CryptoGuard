@@ -24,7 +24,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SchedulingConfigTest {
 
     static final Set<String> THREADS = ConcurrentHashMap.newKeySet();
+    static final Set<String> NOTIFICATION_THREADS = ConcurrentHashMap.newKeySet();
     static CountDownLatch ran;
+    static CountDownLatch notificationRan;
 
     @Configuration
     @EnableScheduling
@@ -49,20 +51,33 @@ class SchedulingConfigTest {
             THREADS.add(Thread.currentThread().getName());
             ran.countDown();
         }
+
+        @Scheduled(fixedDelay = 50, scheduler = "notificationScheduler")
+        void dispatchNotification() {
+            NOTIFICATION_THREADS.add(Thread.currentThread().getName());
+            notificationRan.countDown();
+        }
     }
 
     @Test
-    @DisplayName("定时任务跑在专用的有界调度器上，不占用 WebSocket 代理的线程")
+    @DisplayName("定时任务跑在专用的有界调度器上，通知分发拥有独立调度线程且不占用 WebSocket 代理线程")
     void scheduledJobsRunOnTheirOwnScheduler() {
         THREADS.clear();
+        NOTIFICATION_THREADS.clear();
         ran = new CountDownLatch(3);
+        notificationRan = new CountDownLatch(2);
         new ApplicationContextRunner()
                 .withUserConfiguration(BrokerLikeContext.class, SchedulingConfig.class)
                 .run(context -> {
                     assertThat(ran.await(5, TimeUnit.SECONDS)).isTrue();
+                    assertThat(notificationRan.await(5, TimeUnit.SECONDS)).isTrue();
                     assertThat(THREADS).allMatch(name -> name.startsWith("scheduled-"));
+                    assertThat(NOTIFICATION_THREADS).allMatch(name -> name.startsWith("notification-dispatch-"));
                     ThreadPoolTaskScheduler scheduler = context.getBean("taskScheduler", ThreadPoolTaskScheduler.class);
                     assertThat(scheduler.getScheduledThreadPoolExecutor().getCorePoolSize()).isEqualTo(4);
+                    ThreadPoolTaskScheduler notificationScheduler = context.getBean("notificationScheduler",
+                            ThreadPoolTaskScheduler.class);
+                    assertThat(notificationScheduler.getScheduledThreadPoolExecutor().getCorePoolSize()).isEqualTo(1);
                 });
     }
 }

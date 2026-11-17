@@ -115,3 +115,38 @@ groups:
         annotations:
           summary: "JWT 撤销写入失败（用户以为已登出，token 实际仍有效）"
           description: "撤销记录未能写入 Redis，登出/吊销操作静默失效。请检查 Redis 可用性。"
+
+      - alert: CognitionEvidenceSourceDegraded
+        expr: sum(increase(cognition_evidence_source_degraded_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "认知证据源采集出现降级或超时"
+          description: "Why 归因证据图构建期间有证据源返回 UNAVAILABLE/TIMEOUT/BUSY，请排查 ClickHouse/PostgreSQL/Redis 依赖。"
+
+      - alert: StrategyMonitorSkipped
+        expr: sum(increase(strategy_monitor_skipped_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "策略监控引擎跳过判定"
+          description: "启用策略因无当前有效融合报价或参数不合规而跳过判定，请检查行情缓存或策略参数。"
+
+      - alert: NotificationDeliveryDeadLettered
+        expr: sum(increase(notification_delivery_dead_letter_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "告警通知投递耗尽重试进入死信"
+          description: "外部通知渠道重试达到最大上限进入 DEAD_LETTER，请检查通知网关或接收端。"
+
+      - alert: MarketQuoteHistoricalFallbackActive
+        expr: sum(increase(market_quote_fallback_historical_kline_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "行情展示降级为历史 K 线参考价"
+          description: "实时融合报价不可用，API 行情展示已回退至 ClickHouse 历史 K 线。"

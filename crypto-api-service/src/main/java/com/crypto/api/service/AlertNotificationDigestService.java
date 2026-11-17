@@ -114,7 +114,7 @@ public class AlertNotificationDigestService {
         wrapper.eq("notification_type", AlertNotificationDelivery.TYPE_ALERT_DIGEST)
                 .in("delivery_status", STATUS_PENDING, AlertNotificationRoutingService.STATUS_FAILED)
                 .lt("window_start", currentWindowStart)
-                .orderByAsc("created_at", "id")
+                .orderByAsc("updated_at", "id")
                 .last("LIMIT " + retryLimit);
         List<AlertNotificationDelivery> deliveries = safeList(deliveryMapper.selectList(wrapper));
         for (AlertNotificationDelivery delivery : deliveries) {
@@ -208,21 +208,39 @@ public class AlertNotificationDigestService {
 
     private AlertNotificationChannelClient.DeliveryAttempt deliverPersisted(
             AlertNotificationDelivery digest) {
-        if (AlertNotificationRoutingService.STATUS_DELIVERED.equals(digest.getDeliveryStatus())) {
+        if (AlertNotificationRoutingService.STATUS_DELIVERED.equals(digest.getDeliveryStatus())
+                || AlertNotificationDispatcher.STATUS_DEAD_LETTER.equals(digest.getDeliveryStatus())) {
             return AlertNotificationChannelClient.DeliveryAttempt.skipped("DIGEST_ALREADY_DELIVERED");
         }
         if (RECIPIENT_SCOPE_CHANGED.equals(digest.getRoutingReason())) {
             return AlertNotificationChannelClient.DeliveryAttempt.skipped(
                     AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
         }
-        AlertNotificationChannelClient.DeliveryAttempt attempt = recipients.allows(digest)
-                ? sendDigest(digest)
-                : AlertNotificationChannelClient.DeliveryAttempt.skipped(
-                        AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
         LocalDateTime now = nowUtc();
-        digest.setDeliveryStatus(attempt.status());
-        digest.setRoutingReason("DIGEST_" + attempt.reason());
-        digest.setDeliveredAt(AlertNotificationRoutingService.STATUS_DELIVERED.equals(attempt.status()) ? now : null);
+        if (!recipients.allows(digest)) {
+            AlertNotificationChannelClient.DeliveryAttempt skipped =
+                    AlertNotificationChannelClient.DeliveryAttempt.skipped(
+                            AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
+            digest.setDeliveryStatus(skipped.status());
+            digest.setRoutingReason("DIGEST_" + skipped.reason());
+            digest.setDeliveredAt(null);
+            digest.setUpdatedAt(now);
+            deliveryMapper.updateById(digest);
+            return skipped;
+        }
+        AlertNotificationChannelClient.DeliveryAttempt attempt = sendDigest(digest);
+        int count = (digest.getAttemptCount() == null ? 0 : digest.getAttemptCount()) + 1;
+        digest.setAttemptCount(count);
+        int maxAttempts = Math.max(1, properties.getMaxAttempts());
+        if (AlertNotificationRoutingService.STATUS_FAILED.equals(attempt.status()) && count >= maxAttempts) {
+            digest.setDeliveryStatus(AlertNotificationDispatcher.STATUS_DEAD_LETTER);
+            digest.setRoutingReason("DIGEST_MAX_ATTEMPTS_EXHAUSTED:" + attempt.reason());
+            digest.setDeliveredAt(null);
+        } else {
+            digest.setDeliveryStatus(attempt.status());
+            digest.setRoutingReason("DIGEST_" + attempt.reason());
+            digest.setDeliveredAt(AlertNotificationRoutingService.STATUS_DELIVERED.equals(attempt.status()) ? now : null);
+        }
         digest.setUpdatedAt(now);
         deliveryMapper.updateById(digest);
         return attempt;
@@ -234,7 +252,18 @@ public class AlertNotificationDigestService {
             return AlertNotificationChannelClient.DeliveryAttempt.failed("DIGEST_PAYLOAD_INVALID");
         }
         return channelClient.sendPayload(AlertNotificationRoutingService.CHANNEL_EMAIL, payload,
-                digest.getIdempotencyKey());
+                outboundIdempotencyKey(digest));
+    }
+
+    static String outboundIdempotencyKey(AlertNotificationDelivery digest) {
+        String baseKey = digest.getIdempotencyKey() == null || digest.getIdempotencyKey().isBlank()
+                ? "alert-digest:unknown"
+                : digest.getIdempotencyKey().trim();
+        if (digest.getTenantId() == null || digest.getUserId() == null) {
+            return baseKey;
+        }
+        String suffix = ":t" + digest.getTenantId() + ":u" + digest.getUserId();
+        return baseKey.endsWith(suffix) ? baseKey : baseKey + suffix;
     }
 
     private AlertNotificationDelivery findDigest(

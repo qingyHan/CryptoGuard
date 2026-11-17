@@ -323,6 +323,7 @@ public class FusionPriceEngine {
                     RedisKeys.buildTrustScoreEventTimeKey(source, symbol)));
             return qualifyRollingTrust(snapshot, System.currentTimeMillis(), rollingTrustMaxAgeMs);
         } catch (Exception e) {
+            registry.counter("collector.fusion.trust.degraded", "factor", "rolling_trust").increment();
             log.warn("滚动信任读取失败，使用默认因子: source={}, symbol={}, type={}",
                     source, symbol, e.getClass().getSimpleName());
             return new RollingTrust("ERROR", null, null, System.currentTimeMillis(), rollingTrustMaxAgeMs,
@@ -370,6 +371,7 @@ public class FusionPriceEngine {
                     deviationPenaltyPerSigma,
                     deviationMaxPenalty);
         } catch (Exception ex) {
+            registry.counter("collector.fusion.trust.degraded", "factor", "deviation_trust").increment();
             log.warn("读取跨源偏离信号失败，保持当前滚动信任分: source={}, symbol={}, type={}",
                     source, symbol, ex.getClass().getSimpleName());
             return BigDecimal.ONE;

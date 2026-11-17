@@ -67,15 +67,61 @@ class AlertNotificationDispatcherTest {
         when(mapper.updateById(task)).thenReturn(1);
         when(client.sendPayload(eq("WEBHOOK"), anyMap(), eq(task.getIdempotencyKey())))
                 .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.failed("TIMEOUT"));
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry registry =
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        AlertNotificationDispatcher meteredDispatcher = new AlertNotificationDispatcher(
+                mapper, realtime, client, new AlertNotificationRecipientAccess(users),
+                mock(PlatformTransactionManager.class), () -> noon, 8, registry);
 
-        assertEquals("FAILED", dispatcher(noon).deliver(task));
+        assertEquals("FAILED", meteredDispatcher.deliver(task));
         assertEquals(7, task.getAttemptCount());
         assertNotNull(task.getNextAttemptAt());
+        assertEquals(0.0d, registry.counter("notification.delivery.dead_letter", "channel", "WEBHOOK").count());
 
-        assertEquals("DEAD_LETTER", dispatcher(noon.plusHours(1)).deliver(task));
+        AlertNotificationDispatcher laterDispatcher = new AlertNotificationDispatcher(
+                mapper, realtime, client, new AlertNotificationRecipientAccess(users),
+                mock(PlatformTransactionManager.class), () -> noon.plusHours(1), 8, registry);
+        assertEquals("DEAD_LETTER", laterDispatcher.deliver(task));
         assertEquals(8, task.getAttemptCount());
         assertEquals("MAX_ATTEMPTS_EXHAUSTED:TIMEOUT", task.getRoutingReason());
         assertNull(task.getNextAttemptAt(), "死信不再排入重试");
+        assertEquals(1.0d, registry.counter("notification.delivery.dead_letter", "channel", "WEBHOOK").count());
+    }
+
+    @Test
+    void writebackFailureAfterExternalAcceptanceKeepsTaskRetryableWithSameIdempotencyKeyAndPartialBroadcastFailureRetries() {
+        AlertNotificationDelivery task = task("WEBHOOK");
+        task.setDeliveryStatus("FAILED");
+        when(mapper.selectList(any())).thenReturn(java.util.List.of(task));
+        when(mapper.selectOne(any())).thenReturn(task);
+        when(client.sendPayload(eq("WEBHOOK"), anyMap(), eq(task.getIdempotencyKey())))
+                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("ACCEPTED"));
+        when(mapper.updateById(task)).thenReturn(0, 1);
+
+        Map<String, Object> firstRun = dispatcher(noon).retryFailedDeliveries(1L, 42L, 10);
+        assertEquals(0, firstRun.get("delivered"));
+        assertEquals(1, firstRun.get("failed"));
+
+        task.setAttemptCount(0);
+        task.setDeliveryStatus("FAILED");
+        Map<String, Object> secondRun = dispatcher(noon.plusMinutes(1)).retryFailedDeliveries(1L, 42L, 10);
+        assertEquals(1, secondRun.get("delivered"));
+        verify(client, times(2)).sendPayload("WEBHOOK", Map.of("message", "原始通知"), task.getIdempotencyKey());
+
+        AlertRecord alert = AlertRecord.builder().id(8L).tenantId(1L)
+                .alertType(AlertType.ARBITRAGE_OPPORTUNITY).symbol("BTC-USDT")
+                .metadata(Map.of("minExchange", "okx", "maxExchange", "binance", "netSpreadPct", 0.12)).build();
+        AlertNotificationDelivery broadcast = task("ALERT_BROADCAST");
+        broadcast.setNotificationType("ALERT_EVENT");
+        broadcast.setUserId(null);
+        broadcast.setPayloadJson(JsonUtil.toJson(alert));
+        doThrow(new IllegalStateException("broker channel unavailable")).when(realtime).pushArbitrage(any());
+        when(mapper.updateById(broadcast)).thenReturn(1);
+
+        assertEquals("FAILED", dispatcher(noon).deliver(broadcast));
+        assertEquals(1, broadcast.getAttemptCount());
+        assertEquals("DELIVERY_EXCEPTION", broadcast.getRoutingReason());
+        assertNotNull(broadcast.getNextAttemptAt());
     }
 
     @Test

@@ -348,6 +348,16 @@ class AuthServiceTest {
         verify(refreshTokenMapper).update(isNull(), any());
     }
 
+    @Test
+    void logoutAndLogoutAllMustNotHoldDatabaseTransactionsAcrossRedisRevocation() throws Exception {
+        assertNull(AuthService.class.getMethod("logout", String.class)
+                .getAnnotation(org.springframework.transaction.annotation.Transactional.class));
+        assertNull(AuthService.class.getMethod("logout", String.class, String.class)
+                .getAnnotation(org.springframework.transaction.annotation.Transactional.class));
+        assertNull(AuthService.class.getMethod("logoutAll", Long.class)
+                .getAnnotation(org.springframework.transaction.annotation.Transactional.class));
+    }
+
     private static void initRefreshTokenTableInfo() {
         if (com.baomidou.mybatisplus.core.metadata.TableInfoHelper.getTableInfo(RefreshToken.class) == null) {
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(

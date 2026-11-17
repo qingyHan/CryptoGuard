@@ -321,6 +321,22 @@ class StrategyMonitorServiceTest {
 
         strategy.setParameters(Map.of("threshold", 900, "timeWindow", 60));
         Assertions.assertTrue(service.firstSkipOf(strategy), "参数改动后再报一次");
+
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry registry =
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        StrategyService strategyService = mock(StrategyService.class);
+        when(strategyService.listEnabledStrategiesForMonitoring()).thenReturn(List.of(strategy));
+        when(marketDataService.getCurrentQuote("BTC-USDT", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .quoteOrigin(MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT).availability(QuoteAvailability.AVAILABLE)
+                .generatedAt(System.currentTimeMillis())
+                .updateTime(Instant.now()).validUntil(Instant.now().plusSeconds(60))
+                .symbol("BTC-USDT").price(new BigDecimal("63200")).build());
+        StrategyMonitorService metered = new StrategyMonitorService(
+                strategyService, mock(AlertService.class), scheduledJobCoordinator,
+                mockRedisTemplateWithValueOps(), marketDataService, symbolConfigService, registry);
+        metered.monitorStrategies();
+        Assertions.assertEquals(1.0d,
+                registry.counter("strategy.monitor.skipped", "reason", "invalid_parameters").count());
     }
 
     private StrategyMonitorService newService(StringRedisTemplate redisTemplate) {

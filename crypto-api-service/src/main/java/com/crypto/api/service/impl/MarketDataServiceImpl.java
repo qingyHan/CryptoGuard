@@ -66,6 +66,7 @@ public class MarketDataServiceImpl implements MarketDataService {
     private final KlineAggregationService klineAggregationService;
     private final ObjectMapper objectMapper;
     private final Counter referenceLookupFailures;
+    private final Counter historicalKlineFallbacks;
     private final AtomicReference<CachedMarketDataList> marketDataListCache = new AtomicReference<>();
     // 使用带容量限制的缓存，防止极端情况下的内存膨胀
     private static final int MAX_REALTIME_PRICE_CACHE_SIZE = 200;
@@ -114,6 +115,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         this.klineAggregationService = klineAggregationService;
         this.objectMapper = objectMapper;
         this.referenceLookupFailures = registry.counter("market.quote.reference.errors");
+        this.historicalKlineFallbacks = registry.counter("market.quote.fallback.historical_kline");
     }
 
     /**
@@ -181,7 +183,11 @@ public class MarketDataServiceImpl implements MarketDataService {
     @Nullable
     private MarketDataDTO.PriceData loadFallbackPrice(String symbol, BigDecimal preferredBasePrice) {
         MarketDataDTO.PriceData historical = loadHistoricalPriceCache(symbol, preferredBasePrice);
-        return historical != null ? historical : loadPriceFromClickHouse(symbol, preferredBasePrice);
+        MarketDataDTO.PriceData fallback = historical != null ? historical : loadPriceFromClickHouse(symbol, preferredBasePrice);
+        if (fallback != null) {
+            historicalKlineFallbacks.increment();
+        }
+        return fallback;
     }
 
     @Nullable

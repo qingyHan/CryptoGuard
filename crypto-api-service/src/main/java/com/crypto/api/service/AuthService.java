@@ -248,7 +248,6 @@ public class AuthService {
         return jwtTokenProvider.getRefreshTokenTtlSeconds();
     }
 
-    @Transactional(noRollbackFor = RevocationStoreUnavailableException.class)
     public void logout(String refreshToken) {
         logout(refreshToken, null);
     }
@@ -257,57 +256,49 @@ public class AuthService {
      * 终止当前会话：撤销 refresh token，并在请求携带 access token 时立即加入 JWT 黑名单。
      * access token 不是数据库会话，不能只更新 refresh_tokens 表，否则泄露的 access token
      * 在自身过期前仍可调用受保护接口。
-     * <p>撤销存储不可用时，refresh 令牌在库中照常作废（不回滚），再以 503 如实告知 access 令牌的吊销没有记下。</p>
+     * <p>MySQL 刷新令牌更新先独立完成并立即释放连接，随后在事务外调用 Redis 吊销；
+     * 撤销存储不可用时，refresh 令牌在库中已作废，再以 503 如实告知 access 令牌的吊销没有记下。</p>
      */
-    @Transactional(noRollbackFor = RevocationStoreUnavailableException.class)
     public void logout(String refreshToken, String accessToken) {
-        RevocationStoreUnavailableException unrecorded = null;
-        if (refreshToken != null && !refreshToken.isBlank()) {
+        boolean hasRefreshToken = refreshToken != null && !refreshToken.isBlank();
+        if (hasRefreshToken) {
             String refreshTokenHash = hashRefreshToken(refreshToken);
             LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
             wrapper.eq(RefreshToken::getToken, refreshTokenHash)
                     .set(RefreshToken::getRevoked, 1)
                     .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
             refreshTokenMapper.update(null, wrapper);
-            unrecorded = revokeJwtRecording(refreshToken, unrecorded);
+        } else {
+            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (authentication != null && authentication.getName() != null) {
+                User user = findActiveUserByUsername(authentication.getName());
+                if (user != null) {
+                    LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
+                    wrapper.eq(RefreshToken::getUserId, user.getId())
+                            .eq(RefreshToken::getRevoked, 0)
+                            .set(RefreshToken::getRevoked, 1)
+                            .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
+                    refreshTokenMapper.update(null, wrapper);
+                }
+            }
         }
 
+        RevocationStoreUnavailableException unrecorded = null;
+        if (hasRefreshToken) {
+            unrecorded = revokeJwtRecording(refreshToken, unrecorded);
+        }
         if (accessToken != null && !accessToken.isBlank()) {
             unrecorded = revokeJwtRecording(accessToken, unrecorded);
         }
-
-        if (refreshToken != null && !refreshToken.isBlank()) {
-            if (unrecorded != null) {
-                throw unrecorded;
-            }
-            return;
-        }
-
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || authentication.getName() == null) {
-            return;
-        }
-        User user = findActiveUserByUsername(authentication.getName());
-        if (user == null) {
-            return;
-        }
-        LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
-        wrapper.eq(RefreshToken::getUserId, user.getId())
-                .eq(RefreshToken::getRevoked, 0)
-                .set(RefreshToken::getRevoked, 1)
-                .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
-        refreshTokenMapper.update(null, wrapper);
         if (unrecorded != null) {
             throw unrecorded;
         }
     }
 
-    /** 吊销一个令牌；撤销存储不可用时记下异常继续（其余作废照做），由调用方最后抛出。 */
     /**
      * 登出所有设备（FR-26）：作废该用户全部 refresh 令牌，并记下用户级吊销水位，此前签发的 access 令牌全部失效、
-     * 已建立的 WebSocket 会话断开。水位写不进时 refresh 令牌照常作废（不回滚），再以 503 如实告知。
+     * 已建立的 WebSocket 会话断开。MySQL 更新与 Redis 水位写入解耦，水位写不进时 refresh 令牌照常作废，再以 503 如实告知。
      */
-    @Transactional(noRollbackFor = RevocationStoreUnavailableException.class)
     public void logoutAll(Long userId) {
         if (jwtRevocationService == null) {
             throw new IllegalStateException("token revocation service is not configured");

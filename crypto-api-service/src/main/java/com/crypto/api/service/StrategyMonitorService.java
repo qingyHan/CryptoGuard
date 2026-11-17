@@ -10,7 +10,10 @@ import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.DateTimeUtil;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -39,6 +42,7 @@ public class StrategyMonitorService {
     private final StringRedisTemplate stringRedisTemplate;
     private final MarketDataQueryPort marketDataQueryPort;
     private final SymbolConfigService symbolConfigService;
+    private final MeterRegistry meterRegistry;
     
     // 价格历史缓存（用于计算涨跌幅）—— 使用 ConcurrentLinkedDeque 保证线程安全
     private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
@@ -61,12 +65,37 @@ public class StrategyMonitorService {
             StringRedisTemplate stringRedisTemplate,
             MarketDataQueryPort marketDataQueryPort,
             SymbolConfigService symbolConfigService) {
+        this(strategyService, alertService, scheduledJobCoordinator, stringRedisTemplate,
+                marketDataQueryPort, symbolConfigService, (MeterRegistry) null);
+    }
+
+    @Autowired
+    public StrategyMonitorService(StrategyService strategyService,
+            AlertService alertService,
+            ScheduledJobCoordinator scheduledJobCoordinator,
+            StringRedisTemplate stringRedisTemplate,
+            MarketDataQueryPort marketDataQueryPort,
+            SymbolConfigService symbolConfigService,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        this(strategyService, alertService, scheduledJobCoordinator, stringRedisTemplate,
+                marketDataQueryPort, symbolConfigService,
+                meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable());
+    }
+
+    StrategyMonitorService(StrategyService strategyService,
+            AlertService alertService,
+            ScheduledJobCoordinator scheduledJobCoordinator,
+            StringRedisTemplate stringRedisTemplate,
+            MarketDataQueryPort marketDataQueryPort,
+            SymbolConfigService symbolConfigService,
+            MeterRegistry meterRegistry) {
         this.strategyService = strategyService;
         this.alertService = alertService;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.stringRedisTemplate = stringRedisTemplate;
         this.marketDataQueryPort = marketDataQueryPort;
         this.symbolConfigService = symbolConfigService;
+        this.meterRegistry = meterRegistry;
         
         log.info("StrategyMonitorService initialized - will check strategies every 10 seconds");
     }
@@ -106,6 +135,7 @@ public class StrategyMonitorService {
             // 2. 获取当前市场数据
             Map<String, BigDecimal> currentPrices = fetchCurrentPrices();
             if (currentPrices.isEmpty()) {
+                recordSkipped("no_current_prices");
                 log.warn("Failed to fetch current prices");
                 return;
             }
@@ -136,6 +166,12 @@ public class StrategyMonitorService {
                 + java.util.Objects.hash(strategy.getStrategyType(), strategy.getParameters()));
     }
 
+    private void recordSkipped(String reason) {
+        if (meterRegistry != null) {
+            meterRegistry.counter("strategy.monitor.skipped", "reason", reason).increment();
+        }
+    }
+
     /**
      * 检测单个策略
      */
@@ -152,6 +188,7 @@ public class StrategyMonitorService {
         // FR-10：与校验共用参数规则；缺失或越界的旧配置不再换成默认值执行
         Optional<StrategyParameterRules.Values> checked = StrategyParameterRules.values(strategyType, params);
         if (checked.isEmpty()) {
+            recordSkipped("invalid_parameters");
             // 审查 R-06：同一策略的同一组参数只报一次（此前每 10 秒一条）；列表里已标出「参数不合规，未执行」
             if (firstSkipOf(strategy)) {
                 log.warn("策略参数不合规则或类型不执行，跳过: strategyId={}, type={}, problems={}",
@@ -167,6 +204,7 @@ public class StrategyMonitorService {
         for (String symbol : symbols) {
             BigDecimal currentPrice = currentPrices.get(symbol);
             if (currentPrice == null) {
+                recordSkipped("missing_symbol_price");
                 continue;
             }
             

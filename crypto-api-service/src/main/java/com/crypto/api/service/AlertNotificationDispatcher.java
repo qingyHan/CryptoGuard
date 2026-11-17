@@ -9,7 +9,9 @@ import com.crypto.common.entity.ArbitrageAlertEvent;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -38,6 +40,7 @@ public class AlertNotificationDispatcher {
     private final TransactionTemplate transaction;
     private final java.util.function.Supplier<LocalDateTime> clock;
     private final int maxAttempts;
+    private final MeterRegistry meterRegistry;
 
     /** C-09：尝试次数用尽、不再重试的投递。 */
     public static final String STATUS_DEAD_LETTER = "DEAD_LETTER";
@@ -46,9 +49,19 @@ public class AlertNotificationDispatcher {
     public AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
             RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
             AlertNotificationRecipientAccess recipients,
+            PlatformTransactionManager transactionManager, com.crypto.api.config.NotificationProperties properties,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        this(mapper, webSocketPushService, channelClient, recipients, transactionManager, DateTimeUtil::nowUtc,
+                properties.getMaxAttempts(),
+                meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable());
+    }
+
+    public AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
+            RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients,
             PlatformTransactionManager transactionManager, com.crypto.api.config.NotificationProperties properties) {
         this(mapper, webSocketPushService, channelClient, recipients, transactionManager, DateTimeUtil::nowUtc,
-                properties.getMaxAttempts());
+                properties.getMaxAttempts(), null);
     }
 
     AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
@@ -56,6 +69,14 @@ public class AlertNotificationDispatcher {
             AlertNotificationRecipientAccess recipients,
             PlatformTransactionManager transactionManager, java.util.function.Supplier<LocalDateTime> clock,
             int maxAttempts) {
+        this(mapper, webSocketPushService, channelClient, recipients, transactionManager, clock, maxAttempts, null);
+    }
+
+    AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
+            RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients,
+            PlatformTransactionManager transactionManager, java.util.function.Supplier<LocalDateTime> clock,
+            int maxAttempts, MeterRegistry meterRegistry) {
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("crypto.notification.max-attempts must be at least 1");
         }
@@ -66,10 +87,11 @@ public class AlertNotificationDispatcher {
         this.recipients = recipients;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
+        this.meterRegistry = meterRegistry;
         this.transaction.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    @Scheduled(fixedDelayString = "${crypto.notification.dispatch-interval-ms:1000}")
+    @Scheduled(fixedDelayString = "${crypto.notification.dispatch-interval-ms:1000}", scheduler = "notificationScheduler")
     public void dispatchPending() {
         dispatch(null, null, 50, STATUS_PENDING);
     }
@@ -179,6 +201,10 @@ public class AlertNotificationDispatcher {
             row.setDeliveryStatus(STATUS_DEAD_LETTER);
             row.setRoutingReason("MAX_ATTEMPTS_EXHAUSTED:" + attempt.reason());
             row.setNextAttemptAt(null);
+            if (meterRegistry != null) {
+                String channelTag = row.getChannel() == null || row.getChannel().isBlank() ? "UNKNOWN" : row.getChannel();
+                meterRegistry.counter("notification.delivery.dead_letter", "channel", channelTag).increment();
+            }
             log.warn("通知投递次数用尽，进入死信: id={}, channel={}, attempts={}", row.getId(), row.getChannel(), count);
         } else {
             row.setDeliveryStatus(attempt.status());

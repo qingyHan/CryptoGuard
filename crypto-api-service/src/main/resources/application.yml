@@ -243,6 +243,11 @@ crypto:
       windowMinutes: ${MODEL_DRIFT_WINDOW_MINUTES:60}
       warnThreshold: ${MODEL_DRIFT_WARN:1.5}
       alertThreshold: ${MODEL_DRIFT_ALERT:2.5}
+    outcome:
+      minPromotionSampleCount: ${MODEL_PROMOTION_MIN_SAMPLES:20}
+      minPromotionHitRate: ${MODEL_PROMOTION_MIN_HIT_RATE:55.0}
+      minPromotionAlignedReturnBps: ${MODEL_PROMOTION_MIN_ALIGNED_RETURN_BPS:5.0}
+      promotionMarginBps: ${MODEL_PROMOTION_MARGIN_BPS:3.0}
     gate:
       refreshEnabled: ${MODEL_GATE_REFRESH_ENABLED:true}
       refreshIntervalMs: ${MODEL_GATE_REFRESH_INTERVAL_MS:300000}
