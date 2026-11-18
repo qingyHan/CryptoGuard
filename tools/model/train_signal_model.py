@@ -39,7 +39,12 @@ FEATURE_SPEC_DIGEST = hashlib.sha256(
     b"rsi14|macdRatio=(ema12-ema26)/close|realizedVolatility20=log-return-stddev-ddof0|"
     b"trendBias|window=120|closed=closeTime|timezone=UTC"
 ).hexdigest()
-FEATURE_NAMES = ["normalizedRsi", "normalizedMacdRatio", "normalizedRealizedVolatility", "trendBias"]
+FEATURE_NAMES = [
+    "normalizedRsi",
+    "normalizedMacdRatio",
+    "normalizedRealizedVolatility",
+    "trendBias",
+]
 DEFAULT_SYMBOLS = ["BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT"]
 
 
@@ -81,7 +86,10 @@ def trend_to_bias(values: Iterable[str]) -> np.ndarray:
 
 
 def normalize_features(
-    rsi: np.ndarray, macd_ratio: np.ndarray, realized_volatility: np.ndarray, trend: Iterable[str]
+    rsi: np.ndarray,
+    macd_ratio: np.ndarray,
+    realized_volatility: np.ndarray,
+    trend: Iterable[str],
 ) -> np.ndarray:
     for name, values in (
         ("rsi14", rsi),
@@ -101,7 +109,12 @@ def normalize_features(
     )
     trend_bias = trend_to_bias(trend)
     return np.column_stack(
-        [normalized_rsi, normalized_macd_ratio, normalized_realized_volatility, trend_bias]
+        [
+            normalized_rsi,
+            normalized_macd_ratio,
+            normalized_realized_volatility,
+            trend_bias,
+        ]
     ).astype(np.float64)
 
 
@@ -117,7 +130,9 @@ def generate_synthetic_training_data(
         ["BULLISH", "BEARISH", "NEUTRAL"], n_samples, p=[0.35, 0.30, 0.35]
     )
 
-    features = normalize_features(rsi_raw, macd_ratio_raw, realized_volatility_raw, trend_raw)
+    features = normalize_features(
+        rsi_raw, macd_ratio_raw, realized_volatility_raw, trend_raw
+    )
     signal = (
         0.9 * features[:, 1]
         + 0.6 * features[:, 0]
@@ -203,7 +218,9 @@ def validate_clickhouse_base_url(base_url: str) -> str:
             f"ClickHouse URL host {hostname!r} is not allowlisted; "
             "set MODEL_TRAIN_ALLOWED_HOSTS explicitly for managed endpoints"
         )
-    return urlunsplit((parsed.scheme.lower(), parsed.netloc, parsed.path.rstrip("/"), "", ""))
+    return urlunsplit(
+        (parsed.scheme.lower(), parsed.netloc, parsed.path.rstrip("/"), "", "")
+    )
 
 
 def clickhouse_query_json_each_row(
@@ -220,7 +237,9 @@ def clickhouse_query_json_each_row(
     headers = {"Content-Type": "text/plain; charset=utf-8"}
     if user or password:
         credentials = f"{user or 'default'}:{password or ''}".encode("utf-8")
-        headers["Authorization"] = "Basic " + base64.b64encode(credentials).decode("ascii")
+        headers["Authorization"] = "Basic " + base64.b64encode(credentials).decode(
+            "ascii"
+        )
     request = Request(
         url,
         data=query.encode("utf-8"),
@@ -352,10 +371,14 @@ FORMAT JSONEachRow
         raise RuntimeError("ClickHouse returned no labeled training samples")
 
     # 决策时点用于时间切分，同一时点的交易对保持稳定顺序。
-    rows.sort(key=lambda row: (str(row["decisionTs"]), row["stdSymbol"], row["timeframe"]))
+    rows.sort(
+        key=lambda row: (str(row["decisionTs"]), row["stdSymbol"], row["timeframe"])
+    )
 
     rsi = np.asarray([float(row["rsi"]) for row in rows], dtype=np.float64)
-    macd_ratio = np.asarray([float(row["macd_ratio"]) for row in rows], dtype=np.float64)
+    macd_ratio = np.asarray(
+        [float(row["macd_ratio"]) for row in rows], dtype=np.float64
+    )
     realized_volatility = np.asarray(
         [float(row["realized_volatility_20"]) for row in rows], dtype=np.float64
     )
@@ -504,7 +527,9 @@ def model_metrics(model: LogisticRegression, x_train, y_train, x_test, y_test) -
     )
     print("\n=== 可部署逻辑回归模型评估 ===")
     print(f"  准确率: {accuracy:.4f}")
-    print(f"  模型系数: {dict(zip(FEATURE_NAMES, model.coef_[0].tolist(), strict=True))}")
+    print(
+        f"  模型系数: {dict(zip(FEATURE_NAMES, model.coef_[0].tolist(), strict=True))}"
+    )
     print(
         classification_report(
             y_test, y_pred, target_names=["DOWN", "UP"], zero_division=0
@@ -581,9 +606,7 @@ def export_model_json(
     return weights_data
 
 
-def deployed_model_metrics(
-    model_data: dict, x_train, y_train, x_test, y_test
-) -> dict:
+def deployed_model_metrics(model_data: dict, x_train, y_train, x_test, y_test) -> dict:
     """独立复算真正写入 JSON 的逻辑回归模型指标。"""
     weights = np.asarray(
         [model_data["linearWeights"][name] for name in FEATURE_NAMES],
@@ -645,7 +668,9 @@ def write_registry_manifest(
             "featurePreprocessingVersion",
             FEATURE_PREPROCESSING_VERSION,
         ),
-        "featureSpecDigest": dataset_metadata.get("featureSpecDigest", FEATURE_SPEC_DIGEST),
+        "featureSpecDigest": dataset_metadata.get(
+            "featureSpecDigest", FEATURE_SPEC_DIGEST
+        ),
         "trainingWindow": dataset_metadata.get("trainingWindow", ""),
         "trainingDataset": dataset_metadata.get("trainingDataset", ""),
         "status": "BOOTSTRAP"
@@ -750,10 +775,13 @@ def parse_args() -> argparse.Namespace:
         "--fallback-synthetic", action=argparse.BooleanOptionalAction, default=False
     )
     parser.add_argument("--output-dir", type=pathlib.Path, default=default_output)
-    parser.add_argument("--model-name", default=os.getenv("MODEL_TRAIN_NAME", "linear-candidate"))
+    parser.add_argument(
+        "--model-name", default=os.getenv("MODEL_TRAIN_NAME", "linear-candidate")
+    )
     parser.add_argument("--role", default=os.getenv("MODEL_TRAIN_ROLE", "canary"))
     parser.add_argument(
-        "--model-version", default=os.getenv("MODEL_TRAIN_VERSION", "linear-candidate-2026-08")
+        "--model-version",
+        default=os.getenv("MODEL_TRAIN_VERSION", "linear-candidate-2026-08"),
     )
     parser.add_argument(
         "--registered-by",
@@ -793,13 +821,13 @@ def main() -> None:
         model_data, x_train, y_train, x_test, y_test
     )
     if exported_metrics["accuracy"] != metrics["accuracy"]:
-        raise RuntimeError(
-            "Exported JSON model metrics diverge from trained model"
-        )
+        raise RuntimeError("Exported JSON model metrics diverge from trained model")
     metrics = exported_metrics
     model_data["metadata"]["deployedModelMetrics"] = metrics
     output_dir.mkdir(parents=True, exist_ok=True)
-    model_path.write_text(json.dumps(model_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    model_path.write_text(
+        json.dumps(model_data, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     print(f"JSON 模型已导出: {model_path}")
     print(f"  权重: {model_data['linearWeights']}")
 

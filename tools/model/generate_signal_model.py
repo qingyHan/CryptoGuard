@@ -14,7 +14,12 @@ from pathlib import Path
 
 FEATURE_PREPROCESSING_VERSION = "signal-feature-preprocess"
 FEATURE_SPEC_DIGEST = "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5"
-FEATURE_NAMES = ["normalizedRsi", "normalizedMacdRatio", "normalizedRealizedVolatility", "trendBias"]
+FEATURE_NAMES = [
+    "normalizedRsi",
+    "normalizedMacdRatio",
+    "normalizedRealizedVolatility",
+    "trendBias",
+]
 WEIGHTS = {
     "normalizedRsi": 0.6,
     "normalizedMacdRatio": 0.9,
@@ -51,7 +56,9 @@ def sha256(path: Path) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate a bootstrap JSON signal model.")
+    parser = argparse.ArgumentParser(
+        description="Generate a bootstrap JSON signal model."
+    )
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -90,10 +97,16 @@ def main() -> None:
             "modelSha256": sha256(model_path),
         },
         "metrics": {"provenance": "BOOTSTRAP", "promotionEligible": False},
-        "dataset": {"source": "bootstrap", "sampleCount": 0, "promotionEligible": False},
+        "dataset": {
+            "source": "bootstrap",
+            "sampleCount": 0,
+            "promotionEligible": False,
+        },
         "generatedAt": datetime.now(UTC).isoformat(),
     }
-    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
     print(f"JSON model artifacts written to {args.output_dir}")
 
 

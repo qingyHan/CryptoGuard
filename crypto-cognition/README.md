@@ -8,7 +8,7 @@
 - Java API 通过 `crypto-api-service` 暴露 `/api/cognition/**` 门面，并将 chat/session 类请求转发到 Python sidecar。
 - Java 侧只保留网关、确定性业务控制面、非 Agent legacy fallback 与数据服务边界。
 - 路由所有权以 `crypto-api-service/src/main/java/com/crypto/api/cognition/routing/CognitionRouteOwnership.java` 为准。
-- 当前边界以 `docs/adr/0002-python-sidecar.md` 和 `docs/architecture/system-overview.md` 为准。
+- 当前边界以 `docs/architecture/system-overview.md` 为准。
 
 ## 历史背景
 

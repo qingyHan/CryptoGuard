@@ -3,6 +3,7 @@
 这几条都属于"单看一个文件完全正常、跨文件才暴露"的缺口，
 单元测试覆盖不到，只能靠仓库级契约测试守住。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -19,28 +20,52 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_prometheus_discovers_optional_worker_without_static_down_target():
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    config = yaml.safe_load((ROOT / "docker/prometheus/prometheus.yml").read_text(encoding="utf-8"))
-    worker = next(job for job in config["scrape_configs"] if job["job_name"] == "flink-taskmanager")
+    config = yaml.safe_load(
+        (ROOT / "docker/prometheus/prometheus.yml").read_text(encoding="utf-8")
+    )
+    worker = next(
+        job
+        for job in config["scrape_configs"]
+        if job["job_name"] == "flink-taskmanager"
+    )
     assert compose["services"]["flink-taskmanager-2"]["profiles"] == ["scale"]
     assert worker["static_configs"] == [{"targets": ["flink-taskmanager:9249"]}]
-    assert worker["dns_sd_configs"] == [{
-        "names": ["flink-taskmanager-2"], "type": "A", "port": 9249, "refresh_interval": "30s"
-    }]
+    assert worker["dns_sd_configs"] == [
+        {
+            "names": ["flink-taskmanager-2"],
+            "type": "A",
+            "port": 9249,
+            "refresh_interval": "30s",
+        }
+    ]
+
 
 LAYERED_SCHEMA = ROOT / "docker" / "clickhouse" / "init" / "schema-00-layered.sql"
 K8S_BASE = ROOT / "deploy" / "k8s" / "base"
-COLLECTOR_YML = ROOT / "crypto-collector" / "src" / "main" / "resources" / "application.yml"
+COLLECTOR_YML = (
+    ROOT / "crypto-collector" / "src" / "main" / "resources" / "application.yml"
+)
 API_YML = ROOT / "crypto-api-service" / "src" / "main" / "resources" / "application.yml"
 KAFKA_TOPICS = (
-    ROOT / "crypto-common" / "src" / "main" / "java" / "com" / "crypto" / "common"
-    / "constants" / "KafkaTopics.java"
+    ROOT
+    / "crypto-common"
+    / "src"
+    / "main"
+    / "java"
+    / "com"
+    / "crypto"
+    / "common"
+    / "constants"
+    / "KafkaTopics.java"
 )
 COMPOSE = ROOT / "docker-compose.yml"
 FLINK_SUBMITTER = ROOT / "docker" / "flink" / "submit-jobs.sh"
 FLINK_CONFIG = ROOT / "docker" / "flink" / "config.yaml"
 PLATFORM_ENV = ROOT / ".env.example"
 STAGE_OVERLAY = ROOT / "deploy" / "k8s" / "overlays" / "stage"
-PRODUCTION_SECRET_MATERIALIZER = ROOT / "deploy" / "scripts" / "Set-K8sProductionSecrets.ps1"
+PRODUCTION_SECRET_MATERIALIZER = (
+    ROOT / "deploy" / "scripts" / "Set-K8sProductionSecrets.ps1"
+)
 LOCAL_API_SCRIPT = ROOT / "deploy" / "scripts" / "Start-LocalApiConstrained.ps1"
 
 
@@ -110,7 +135,9 @@ WORKLOAD_SECRET_ALLOWLISTS = {
 def test_token_rotation_reads_only_directional_token_inputs():
     """令牌轮换不得把数据库、LLM、通知或迁移凭据读入 PowerShell 内存。"""
     source = PRODUCTION_SECRET_MATERIALIZER.read_text(encoding="utf-8")
-    marker = "# 轮换只读取鉴权与主体签名凭据，避免把数据库、LLM 与通知凭据带入当前进程。"
+    marker = (
+        "# 轮换只读取鉴权与主体签名凭据，避免把数据库、LLM 与通知凭据带入当前进程。"
+    )
     assert source.count(marker) == 1, "token-only 输入分支必须保持唯一且可审计"
     token_branch = source.split(marker, 1)[1].split("} elseif ($clearOnly) {", 1)[0]
     resolved_names = set(
@@ -131,13 +158,15 @@ def test_token_rotation_reads_only_directional_token_inputs():
 
 def test_token_retirement_window_matches_deployed_refresh_lifetime():
     """生产 refresh token 寿命与 overlap 最短保留窗口必须是同一固定不变量。"""
-    configmap = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))
+    configmap = yaml.safe_load(
+        (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
+    )
     source = PRODUCTION_SECRET_MATERIALIZER.read_text(encoding="utf-8")
     match = re.search(r"\$JwtRefreshLifetimeMs\s*=\s*(\d+)L", source)
 
     assert match, "Secret materializer 必须声明可审计的 JWT refresh 等待窗口"
     assert int(configmap["data"]["JWT_REFRESH_EXPIRATION"]) == int(match.group(1))
-    assert 'Assert-LiveConfigMatches `' in source
+    assert "Assert-LiveConfigMatches `" in source
     assert '-Name "JWT_REFRESH_EXPIRATION" `' in source
     assert "-RequirePresent $true" in source
 
@@ -239,11 +268,14 @@ def test_clickhouse_tables_are_defined_exactly_once():
 
     for sql_file in sorted(init_dir.glob("*.sql")):
         for table in re.findall(
-            r"CREATE TABLE IF NOT EXISTS\s+([\w.]+)", sql_file.read_text(encoding="utf-8")
+            r"CREATE TABLE IF NOT EXISTS\s+([\w.]+)",
+            sql_file.read_text(encoding="utf-8"),
         ):
             definitions.setdefault(table, []).append(sql_file.name)
 
-    duplicates = {table: files for table, files in definitions.items() if len(files) > 1}
+    duplicates = {
+        table: files for table, files in definitions.items() if len(files) > 1
+    }
 
     assert not duplicates, "以下 ClickHouse 表被重复定义：" + "; ".join(
         f"{table} -> {files}" for table, files in duplicates.items()
@@ -265,8 +297,13 @@ def test_local_flink_runtime_is_safe_for_a_low_memory_java21_host():
 
     assert compose["flink-taskmanager-2"]["profiles"] == ["scale"]
     assert "flink-taskmanager-2" not in compose["flink-job-submitter"]["depends_on"]
-    assert compose["flink-jobmanager"]["deploy"]["resources"]["limits"]["memory"] == "896M"
-    assert compose["flink-taskmanager"]["deploy"]["resources"]["limits"]["memory"] == "1280M"
+    assert (
+        compose["flink-jobmanager"]["deploy"]["resources"]["limits"]["memory"] == "896M"
+    )
+    assert (
+        compose["flink-taskmanager"]["deploy"]["resources"]["limits"]["memory"]
+        == "1280M"
+    )
     assert config["jobmanager"]["memory"]["process"]["size"] == "768m"
     assert config["taskmanager"]["memory"]["process"]["size"] == "1152m"
     assert config["taskmanager"]["numberOfTaskSlots"] == 8
@@ -282,9 +319,12 @@ def test_default_core_flink_parallelism_fits_the_default_worker():
     environment = services["flink-job-submitter"]["environment"]
     script = FLINK_SUBMITTER.read_text(encoding="utf-8")
     names = (
-        "KLINE_AGGREGATION_PARALLELISM", "FEATURE_SNAPSHOT_PARALLELISM",
-        "TRADE_INGEST_PARALLELISM", "DWD_ETL_PARALLELISM",
-        "DQ_DIAGNOSTIC_PARALLELISM", "TRUST_SCORE_PARALLELISM",
+        "KLINE_AGGREGATION_PARALLELISM",
+        "FEATURE_SNAPSHOT_PARALLELISM",
+        "TRADE_INGEST_PARALLELISM",
+        "DWD_ETL_PARALLELISM",
+        "DQ_DIAGNOSTIC_PARALLELISM",
+        "TRUST_SCORE_PARALLELISM",
         "CROSS_SOURCE_VALIDATOR_PARALLELISM",
     )
     defaults = {}
@@ -300,7 +340,9 @@ def test_default_core_flink_parallelism_fits_the_default_worker():
 def test_rolling_trust_age_is_wired_across_runtime_inputs():
     """评分新鲜度是窗口年龄，不是 Redis TTL；各部署输入保持同一默认值。"""
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
-    config = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))["data"]
+    config = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))[
+        "data"
+    ]
     assert services["crypto-collector"]["environment"]["TRUST_ROLLING_MAX_AGE_MS"] == (
         "${TRUST_ROLLING_MAX_AGE_MS:-300000}"
     )
@@ -320,7 +362,10 @@ def test_postgres_password_is_shared_by_compose_and_local_api_runtime():
     assert api_env["COGNITION_CASELIB_DATASOURCE_PASSWORD"] == (
         "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
     )
-    assert '$env:COGNITION_CASELIB_DATASOURCE_PASSWORD = $env:POSTGRES_PASSWORD' in local_api
+    assert (
+        "$env:COGNITION_CASELIB_DATASOURCE_PASSWORD = $env:POSTGRES_PASSWORD"
+        in local_api
+    )
     assert 'throw "POSTGRES_PASSWORD must be set in $envPath' in local_api
 
 
@@ -330,10 +375,19 @@ def test_flink_state_volume_permissions_and_kline_parallelism_are_wired():
     submitter_text = FLINK_SUBMITTER.read_text(encoding="utf-8")
 
     assert 'user: "0:0"' in compose_text
-    assert "chown -R flink-user:flink-user /opt/flink/checkpoints /opt/flink/savepoints" in compose_text
+    assert (
+        "chown -R flink-user:flink-user /opt/flink/checkpoints /opt/flink/savepoints"
+        in compose_text
+    )
     assert "condition: service_completed_successfully" in compose_text
-    assert "KLINE_AGGREGATION_PARALLELISM: ${KLINE_AGGREGATION_PARALLELISM:-2}" in compose_text
-    assert 'KLINE_AGGREGATION_PARALLELISM="${KLINE_AGGREGATION_PARALLELISM:-2}"' in submitter_text
+    assert (
+        "KLINE_AGGREGATION_PARALLELISM: ${KLINE_AGGREGATION_PARALLELISM:-2}"
+        in compose_text
+    )
+    assert (
+        'KLINE_AGGREGATION_PARALLELISM="${KLINE_AGGREGATION_PARALLELISM:-2}"'
+        in submitter_text
+    )
     assert '--parallelism "${KLINE_AGGREGATION_PARALLELISM}"' in submitter_text
 
 
@@ -363,8 +417,14 @@ def test_depth_liquidity_feature_uses_one_root_switch_across_runtime_layers():
     submitter_text = FLINK_SUBMITTER.read_text(encoding="utf-8")
 
     assert "COLLECTOR_DEPTH_ENABLED=false" in env_text
-    assert "FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB: ${COLLECTOR_DEPTH_ENABLED:-false}" in compose_text
-    assert "RELEASE_GATE_DEPTH_LIQUIDITY_REQUIRED: ${COLLECTOR_DEPTH_ENABLED:-false}" in compose_text
+    assert (
+        "FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB: ${COLLECTOR_DEPTH_ENABLED:-false}"
+        in compose_text
+    )
+    assert (
+        "RELEASE_GATE_DEPTH_LIQUIDITY_REQUIRED: ${COLLECTOR_DEPTH_ENABLED:-false}"
+        in compose_text
+    )
     assert "com.crypto.flink.job.DepthLiquidityJob" in submitter_text
     assert 'FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB}" == "true"' in submitter_text
 
@@ -407,7 +467,10 @@ def test_cross_source_deviation_signal_is_wired_to_flink_and_collector():
     assert "CROSS_SOURCE_MIN_SOURCES=3" in env_text
     assert "TRUST_DEVIATION_PENALTY_PER_SIGMA=0.25" in env_text
     assert '--redis.host "${REDIS_HOST}"' in submitter_text
-    assert '--deviation.signal.ttl.seconds "${CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS}"' in submitter_text
+    assert (
+        '--deviation.signal.ttl.seconds "${CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS}"'
+        in submitter_text
+    )
     assert compose_text.count("CROSS_SOURCE_SIGMA_THRESHOLD:") >= 2
     assert "TRUST_DEVIATION_MAX_SIGNAL_AGE_MS:" in compose_text
 
@@ -427,11 +490,15 @@ def test_decision_quality_statistical_assumptions_are_explicitly_configured():
 def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
     kustomization = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
     job = (K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8")
-    migration_secret = (K8S_BASE / "mysql-migration-secret.yaml").read_text(encoding="utf-8")
+    migration_secret = (K8S_BASE / "mysql-migration-secret.yaml").read_text(
+        encoding="utf-8"
+    )
     policy = (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
     configmap = (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
     compose = COMPOSE.read_text(encoding="utf-8")
-    migrator_image = (ROOT / "docker/mysql/Dockerfile.migrator").read_text(encoding="utf-8")
+    migrator_image = (ROOT / "docker/mysql/Dockerfile.migrator").read_text(
+        encoding="utf-8"
+    )
     migration_readme = (ROOT / "docker/mysql/README.md").read_text(encoding="utf-8")
     api_deployment = (K8S_BASE / "api-deployment.yaml").read_text(encoding="utf-8")
     api_application = API_YML.read_text(encoding="utf-8")
@@ -447,9 +514,9 @@ def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
         / "config"
         / "MysqlSchemaHealthIndicator.java"
     ).read_text(encoding="utf-8")
-    principal_script = (ROOT / "docker/mysql/init/reconcile-app-principal.sh").read_text(
-        encoding="utf-8"
-    )
+    principal_script = (
+        ROOT / "docker/mysql/init/reconcile-app-principal.sh"
+    ).read_text(encoding="utf-8")
     prod_overlay = (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(
         encoding="utf-8"
     )
@@ -487,7 +554,10 @@ def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
     assert "image: crypto-mysql-migrator:1.0.0" in compose
     assert "mysql-principal-init:" in compose
     assert "container_name: crypto-mysql-principal-init" in compose
-    assert "mysql-principal-init:\n        condition: service_completed_successfully" in compose
+    assert (
+        "mysql-principal-init:\n        condition: service_completed_successfully"
+        in compose
+    )
     assert "FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis" in compose
     assert (
         "FLYWAY_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}"
@@ -500,8 +570,14 @@ def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
     assert "FLYWAY_USER: root" not in compose
     assert "FLYWAY_PASSWORD: ${MYSQL_ROOT_PASSWORD}" not in compose
     assert "MYSQL_ADMIN_PASSWORD: ${MYSQL_ROOT_PASSWORD}" in compose
-    assert "MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}" in compose
-    assert "MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}" in compose
+    assert (
+        "MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}"
+        in compose
+    )
+    assert (
+        "MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}"
+        in compose
+    )
     assert "condition: service_completed_successfully" in compose
     assert "FROM_BASE64" in principal_script
     assert "QUOTE(@migration_password)" in principal_script
@@ -544,7 +620,10 @@ def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
     assert "BINARY DEFINER = BINARY ?" in schema_health
     assert "BINARY object_owner = BINARY ?" in schema_health
     assert "CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER" in configmap
-    assert "CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER" in api_deployment or "envFrom:" in api_deployment
+    assert (
+        "CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER" in api_deployment
+        or "envFrom:" in api_deployment
+    )
     assert "schema_contract_mismatch" in schema_health
     assert not (ROOT / "docker/mysql/run-migrations.sh").exists()
 
@@ -599,11 +678,15 @@ def test_mysql_legacy_adoption_requires_explicit_verified_snapshot_and_supports_
     assert "finally" in content and "$previousEnvironment" in content
     assert "release-legacy-definers.sql" in content
     assert content.index("$source --check") < content.index("-e $releaseSql")
-    runner = (ROOT / "deploy/scripts/java/LegacyMysqlFlywayAdoption.java").read_text(encoding="utf-8")
+    runner = (ROOT / "deploy/scripts/java/LegacyMysqlFlywayAdoption.java").read_text(
+        encoding="utf-8"
+    )
     assert 'baselineVersion.equals("20260807")' in runner
     assert 'baselineVersion.equals("20260810.99")' not in runner
-    assert 'flyway.info().applied().length != 0' in runner
-    release = (ROOT / "docker/mysql/adoption/release-legacy-definers.sql").read_text(encoding="utf-8")
+    assert "flyway.info().applied().length != 0" in runner
+    release = (ROOT / "docker/mysql/adoption/release-legacy-definers.sql").read_text(
+        encoding="utf-8"
+    )
     statements = [line for line in release.splitlines() if line.startswith("DROP ")]
     assert statements == [
         "DROP VIEW IF EXISTS v_unread_alerts_summary;",
@@ -613,11 +696,24 @@ def test_mysql_legacy_adoption_requires_explicit_verified_snapshot_and_supports_
     pwsh = shutil.which("pwsh")
     if not pwsh:
         pytest.skip("PowerShell runtime unavailable")
-    fixture = ROOT / "crypto-api-service/src/test/resources/db/mysql/legacy-20260807/V20260807__released_schema.sql"
-    args = [pwsh, "-NoProfile", "-NonInteractive", "-File", str(script), "-BackupPath", str(fixture)]
+    fixture = (
+        ROOT
+        / "crypto-api-service/src/test/resources/db/mysql/legacy-20260807/V20260807__released_schema.sql"
+    )
+    args = [
+        pwsh,
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        str(script),
+        "-BackupPath",
+        str(fixture),
+    ]
     refused = subprocess.run(args + ["-WhatIf"], capture_output=True, timeout=30)
     assert refused.returncode != 0
-    dry_run = subprocess.run(args + ["-VerifiedReleasedSnapshot", "-WhatIf"], capture_output=True, timeout=30)
+    dry_run = subprocess.run(
+        args + ["-VerifiedReleasedSnapshot", "-WhatIf"], capture_output=True, timeout=30
+    )
     assert dry_run.returncode == 0, dry_run.stderr.decode(errors="replace")
 
 
@@ -672,11 +768,15 @@ def test_mysql_migration_versions_cannot_be_added_below_the_baseline_cutover():
     for name, expected_sha256 in immutable_cutover_files.items():
         migration = migration_dir / name
         assert migration.is_file(), name
-        assert hashlib.sha256(migration.read_bytes()).hexdigest() == expected_sha256, name
+        assert hashlib.sha256(migration.read_bytes()).hexdigest() == expected_sha256, (
+            name
+        )
 
 
 def test_mysql_migration_job_security_contract_matches_ci_runtime_smoke():
-    job = yaml.safe_load((K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8"))
+    job = yaml.safe_load(
+        (K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8")
+    )
     pod_spec = job["spec"]["template"]["spec"]
     container = pod_spec["containers"][0]
 
@@ -722,7 +822,9 @@ def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_b
         "crypto-mysql-migrator": "${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}",
     }
     parsed_overlay = yaml.safe_load(prod_overlay)
-    assert {image["name"]: image["digest"] for image in parsed_overlay["images"]} == image_contracts
+    assert {
+        image["name"]: image["digest"] for image in parsed_overlay["images"]
+    } == image_contracts
     assert all("newTag" not in image for image in parsed_overlay["images"])
     assert "path: deploy/releases/prod" in gitops
     release_kustomization = yaml.safe_load(
@@ -736,17 +838,25 @@ def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_b
     assert 'EnvName "CRYPTO_GIT_RELEASE_REF"' in readiness
     assert "refs/tags/crypto-prod-v<semver>" in readiness
     assert "& git -C $repoRoot show" in readiness
-    assert "git ls-remote $resolved.GitRepoUrl $resolved.GitReleaseRef $peeledReleaseRef" in readiness
-    assert "CRYPTO_GIT_REVISION must equal the commit selected by CRYPTO_GIT_RELEASE_REF" in readiness
+    assert (
+        "git ls-remote $resolved.GitRepoUrl $resolved.GitReleaseRef $peeledReleaseRef"
+        in readiness
+    )
+    assert (
+        "CRYPTO_GIT_REVISION must equal the commit selected by CRYPTO_GIT_RELEASE_REF"
+        in readiness
+    )
     assert "committed production bundle differs from the verified render" in readiness
-    assert "committed release kustomization must reference only manifests.yaml" in readiness
+    assert (
+        "committed release kustomization must reference only manifests.yaml"
+        in readiness
+    )
     assert "rendered manifest must not contain Secret resources" in readiness
     assert "$expectedImages = @(" in readiness
     assert "rendered manifest image set differs" in readiness
     assert "rendered manifest HPA set differs" in readiness
     assert "temporary production bundle bytes differ" in readiness
     assert "persisted production bundle failed client dry-run" in readiness
-
 
 
 def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply():
@@ -794,23 +904,31 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
         re.MULTILINE | re.DOTALL,
     )
     assert optional_match
-    optional_keys = set(re.findall(r'"([A-Z][A-Z0-9_]*)"', optional_match.group("body")))
+    optional_keys = set(
+        re.findall(r'"([A-Z][A-Z0-9_]*)"', optional_match.group("body"))
+    )
     rotation_match = re.search(
         r"\$rotationTokenKeys\s*=\s*@\((?P<body>.*?)^\)",
         materializer,
         re.MULTILINE | re.DOTALL,
     )
     assert rotation_match
-    rotation_keys = set(re.findall(r'"([A-Z][A-Z0-9_]*)"', rotation_match.group("body")))
+    rotation_keys = set(
+        re.findall(r'"([A-Z][A-Z0-9_]*)"', rotation_match.group("body"))
+    )
 
     assert set(application_secret["stringData"]) == (
         ordered_map_keys("applicationValues") | optional_keys | rotation_keys
     )
     assert set(migration_secret["stringData"]) == ordered_map_keys("migrationValues")
-    assert "COGNITION_CASELIB_DATASOURCE_PASSWORD" not in application_secret["stringData"]
+    assert (
+        "COGNITION_CASELIB_DATASOURCE_PASSWORD" not in application_secret["stringData"]
+    )
     api_container = api_deployment["spec"]["template"]["spec"]["containers"][0]
     case_password = next(
-        item for item in api_container["env"] if item["name"] == "COGNITION_CASELIB_DATASOURCE_PASSWORD"
+        item
+        for item in api_container["env"]
+        if item["name"] == "COGNITION_CASELIB_DATASOURCE_PASSWORD"
     )
     assert case_password["valueFrom"]["secretKeyRef"] == {
         "name": "crypto-secrets",
@@ -822,7 +940,7 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
     assert "if (-not $Apply)" in materializer
     assert "[switch]$RestartWorkloads" in materializer
     assert "-RestartWorkloads is required with -Apply" in materializer
-    assert 'CRYPTO_KUBE_CONTEXT (or -Context) is required' in materializer
+    assert "CRYPTO_KUBE_CONTEXT (or -Context) is required" in materializer
     assert "CRYPTO_EXPECTED_CLUSTER_SERVER" in materializer
     assert "CRYPTO_EXPECTED_NAMESPACE_UID" in materializer
     assert "config view --minify" in materializer
@@ -839,7 +957,10 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
     assert "[switch]$ActivateTokenRotation" in materializer
     assert "[switch]$FinalizeTokenRotation" in materializer
     assert "only one token rotation phase can be selected" in materializer
-    assert "Secret ownership takeover and token rotation must be separate operations" in materializer
+    assert (
+        "Secret ownership takeover and token rotation must be separate operations"
+        in materializer
+    )
     assert "I_HAVE_WAITED_FOR_OLD_JWT_TOKENS_TO_EXPIRE" in materializer
     assert "unfinished token rotation detected" in materializer
     assert "I_HAVE_PAUSED_ARGO_SECRET_MANAGEMENT" in materializer
@@ -872,7 +993,7 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
     assert "Get-ExistingWorkloads" in materializer
     assert "rollout restart $workload" in materializer
     assert "rollout status $workload" in materializer
-    assert "kind = \"Namespace\"" not in materializer
+    assert 'kind = "Namespace"' not in materializer
     assert "argocd.argoproj.io/sync-options: Prune=false" not in (
         K8S_BASE / "secret.yaml"
     ).read_text(encoding="utf-8")
@@ -911,7 +1032,9 @@ def test_compose_wires_temporary_rotation_tokens_to_validating_services():
 def test_collector_symbol_mapping_uses_internal_service_token_without_admin_login():
     compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
     collector_env = compose["services"]["crypto-collector"]["environment"]
-    configmap = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))
+    configmap = yaml.safe_load(
+        (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
+    )
 
     assert collector_env["SYMBOL_MAPPING_API_URL"].endswith(
         "/api/internal/symbol-mappings"
@@ -925,7 +1048,6 @@ def test_collector_symbol_mapping_uses_internal_service_token_without_admin_logi
     assert configmap["data"]["SYMBOL_MAPPING_API_URL"].endswith(
         "/api/internal/symbol-mappings"
     )
-
 
 
 def test_production_readiness_materializes_flyway_url_with_identity_verified_tls():
@@ -962,8 +1084,9 @@ def test_documentation_has_no_deleted_mysql_init_schema_reference():
         if stale_reference in path.read_text(encoding="utf-8")
     ]
 
-    assert not offenders, "documentation still points to deleted MySQL init schema: " + ", ".join(
-        offenders
+    assert not offenders, (
+        "documentation still points to deleted MySQL init schema: "
+        + ", ".join(offenders)
     )
 
 
@@ -974,7 +1097,9 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
     policy = (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
     configmap = (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
     secret = (K8S_BASE / "secret.yaml").read_text(encoding="utf-8")
-    prod_overlay = (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(encoding="utf-8")
+    prod_overlay = (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(
+        encoding="utf-8"
+    )
 
     for resource in [
         "cognition-py-deployment.yaml",
@@ -988,7 +1113,7 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
     assert "allowPrivilegeEscalation: false" in deployment
     assert "path: /health" in deployment
     assert "http://127.0.0.1:8090/ready" in deployment
-    assert 'X-Internal-Token: ${COGNITION_PY_INTERNAL_TOKEN}' in deployment
+    assert "X-Internal-Token: ${COGNITION_PY_INTERNAL_TOKEN}" in deployment
     assert "name: crypto-config" in deployment
     assert "name: crypto-secrets" in deployment
     assert "name: crypto-cognition-py" in service
@@ -1007,7 +1132,10 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
     assert "name: PG_PASSWORD" in deployment
     assert "key: POSTGRES_PASSWORD" in deployment
     assert "name: crypto-cognition-py\n    count: 2" in prod_overlay
-    assert "name: crypto-cognition-py\n    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py" in prod_overlay
+    assert (
+        "name: crypto-cognition-py\n    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py"
+        in prod_overlay
+    )
 
 
 def test_stage_replica_targets_fit_within_hpa_bounds():
@@ -1029,14 +1157,28 @@ def test_stage_replica_targets_fit_within_hpa_bounds():
 
 
 def test_stage_and_production_networking_are_explicit_and_production_like():
-    configmap = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))
+    configmap = yaml.safe_load(
+        (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
+    )
     ingress = yaml.safe_load((K8S_BASE / "ingress.yaml").read_text(encoding="utf-8"))
-    policies = list(yaml.safe_load_all((K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")))
-    stage = yaml.safe_load((STAGE_OVERLAY / "kustomization.yaml").read_text(encoding="utf-8"))
-    stage_config = yaml.safe_load((STAGE_OVERLAY / "configmap-patch.yaml").read_text(encoding="utf-8"))
-    stage_secret_patch = (STAGE_OVERLAY / "secret-delete-patch.yaml").read_text(encoding="utf-8")
+    policies = list(
+        yaml.safe_load_all(
+            (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
+        )
+    )
+    stage = yaml.safe_load(
+        (STAGE_OVERLAY / "kustomization.yaml").read_text(encoding="utf-8")
+    )
+    stage_config = yaml.safe_load(
+        (STAGE_OVERLAY / "configmap-patch.yaml").read_text(encoding="utf-8")
+    )
+    stage_secret_patch = (STAGE_OVERLAY / "secret-delete-patch.yaml").read_text(
+        encoding="utf-8"
+    )
     prod = yaml.safe_load(
-        (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(encoding="utf-8")
+        (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(
+            encoding="utf-8"
+        )
     )
     readiness = (ROOT / "deploy/scripts/Test-K8sProductionReadiness.ps1").read_text(
         encoding="utf-8"
@@ -1077,7 +1219,10 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     assert stage_config["data"]["ENV"] == "prod"
     assert stage_secret_patch.count("$patch: delete") == 2
     assert all("newTag" not in image and "digest" in image for image in stage["images"])
-    assert {patch["path"] if isinstance(patch, dict) else patch for patch in stage["patches"]} >= {
+    assert {
+        patch["path"] if isinstance(patch, dict) else patch
+        for patch in stage["patches"]
+    } >= {
         "configmap-patch.yaml",
         "secret-delete-patch.yaml",
         "collector-hpa-patch.yaml",
@@ -1104,17 +1249,24 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     for data, prefix in ((stage_config["data"], "STAGE_"),):
         assert data["CLICKHOUSE_HOST"] == f"${{{prefix}CLICKHOUSE_HOST}}"
         assert data["REDIS_HOST"] == f"${{{prefix}REDIS_HOST}}"
-        assert data["KAFKA_BOOTSTRAP_SERVERS"] == f"${{{prefix}KAFKA_BOOTSTRAP_SERVERS}}"
+        assert (
+            data["KAFKA_BOOTSTRAP_SERVERS"] == f"${{{prefix}KAFKA_BOOTSTRAP_SERVERS}}"
+        )
         assert data["PG_HOST"] == f"${{{prefix}POSTGRES_HOST}}"
     prod_config = yaml.safe_load(
-        (ROOT / "deploy/k8s/overlays/prod/configmap-patch.yaml").read_text(encoding="utf-8")
+        (ROOT / "deploy/k8s/overlays/prod/configmap-patch.yaml").read_text(
+            encoding="utf-8"
+        )
     )["data"]
     assert prod_config["CLICKHOUSE_HOST"] == "${CLICKHOUSE_HOST}"
     assert prod_config["REDIS_HOST"] == "${REDIS_HOST}"
     assert prod_config["KAFKA_BOOTSTRAP_SERVERS"] == "${KAFKA_BOOTSTRAP_SERVERS}"
     assert prod_config["PG_HOST"] == "${POSTGRES_HOST}"
     assert prod_config["KAFKA_BOOTSTRAP_SERVERS"] == "${KAFKA_BOOTSTRAP_SERVERS}"
-    assert stage_config["data"]["KAFKA_BOOTSTRAP_SERVERS"] == "${STAGE_KAFKA_BOOTSTRAP_SERVERS}"
+    assert (
+        stage_config["data"]["KAFKA_BOOTSTRAP_SERVERS"]
+        == "${STAGE_KAFKA_BOOTSTRAP_SERVERS}"
+    )
     for data in (stage_config["data"], prod_config):
         assert data["CLICKHOUSE_PORT"] == "8443"
         assert data["CLICKHOUSE_SECURE"] == "true"
@@ -1128,26 +1280,35 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
         assert "sslmode=verify-full" in data["COGNITION_CASELIB_DATASOURCE_URL"]
     for overlay in ("stage", "prod"):
         overlay_dir = ROOT / "deploy/k8s/overlays" / overlay
-        assert yaml.safe_load((overlay_dir / "external-clickhouse-egress-patch.yaml").read_text())[
-            0
-        ]["value"]["ports"] == [{"protocol": "TCP", "port": 8443}]
-        assert yaml.safe_load((overlay_dir / "external-redis-egress-patch.yaml").read_text())[0][
-            "value"
-        ]["ports"] == [{"protocol": "TCP", "port": 6380}]
-        assert yaml.safe_load((overlay_dir / "external-kafka-egress-patch.yaml").read_text())[0][
-            "value"
-        ]["ports"] == [{"protocol": "TCP", "port": 9093}]
+        assert yaml.safe_load(
+            (overlay_dir / "external-clickhouse-egress-patch.yaml").read_text()
+        )[0]["value"]["ports"] == [{"protocol": "TCP", "port": 8443}]
+        assert yaml.safe_load(
+            (overlay_dir / "external-redis-egress-patch.yaml").read_text()
+        )[0]["value"]["ports"] == [{"protocol": "TCP", "port": 6380}]
+        assert yaml.safe_load(
+            (overlay_dir / "external-kafka-egress-patch.yaml").read_text()
+        )[0]["value"]["ports"] == [{"protocol": "TCP", "port": 9093}]
 
-    api_application = (ROOT / "crypto-api-service/src/main/resources/application.yml").read_text()
-    collector_application = (ROOT / "crypto-collector/src/main/resources/application.yml").read_text()
-    sidecar_config = (ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/config.py").read_text()
+    api_application = (
+        ROOT / "crypto-api-service/src/main/resources/application.yml"
+    ).read_text()
+    collector_application = (
+        ROOT / "crypto-collector/src/main/resources/application.yml"
+    ).read_text()
+    sidecar_config = (
+        ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/config.py"
+    ).read_text()
     assert "${CLICKHOUSE_JDBC_URL:" in api_application
     assert "enabled: ${REDIS_SSL_ENABLED:false}" in api_application
     assert "security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}" in api_application
     assert "enabled: ${REDIS_SSL_ENABLED:false}" in collector_application
-    assert "security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}" in collector_application
+    assert (
+        "security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}"
+        in collector_application
+    )
     assert 'scheme = "rediss" if self.redis_ssl_enabled else "redis"' in sidecar_config
-    assert 'pg_sslmode: Literal[' in sidecar_config
+    assert "pg_sslmode: Literal[" in sidecar_config
     assert "clickhouse_secure: bool = False" in sidecar_config
 
     assert "function Test-BoundedIpv4Cidr" in readiness
@@ -1169,8 +1330,7 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     assert len(dns_egress) == 5
     assert all(rule.get("to") for rule in dns_egress)
     assert all(
-        rule["to"][0]["namespaceSelector"]["matchLabels"]
-        ["kubernetes.io/metadata.name"]
+        rule["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]
         == "kube-system"
         and rule["to"][0]["podSelector"]["matchLabels"]["k8s-app"] == "kube-dns"
         for rule in dns_egress
@@ -1178,9 +1338,9 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     assert "CRYPTO_INGRESS_HOST must be a non-placeholder" in readiness
     assert "MODEL_ARTIFACTS_RWX_STORAGE_CLASS must be an explicit" in readiness
 
-    stage_readiness = (
-        ROOT / "deploy/scripts/Test-K8sStageReadiness.ps1"
-    ).read_text(encoding="utf-8")
+    stage_readiness = (ROOT / "deploy/scripts/Test-K8sStageReadiness.ps1").read_text(
+        encoding="utf-8"
+    )
     assert "kubectl kustomize" in stage_readiness
     assert "--dry-run=client --validate=strict" in stage_readiness
     assert "stage render contains unresolved placeholders" in stage_readiness
@@ -1193,10 +1353,13 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     assert "must target the same host, port, and database" in stage_readiness
     assert "-notmatch 'sslMode=VERIFY_IDENTITY'" not in stage_readiness
     stage_tokens = set(
-        re.findall(r"\$\{[^}]+\}", "\n".join(
-            path.read_text(encoding="utf-8")
-            for path in (ROOT / "deploy/k8s/overlays/stage").glob("*.yaml")
-        ))
+        re.findall(
+            r"\$\{[^}]+\}",
+            "\n".join(
+                path.read_text(encoding="utf-8")
+                for path in (ROOT / "deploy/k8s/overlays/stage").glob("*.yaml")
+            ),
+        )
     )
     assert all(token in stage_readiness for token in stage_tokens)
 
@@ -1204,7 +1367,12 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
 def test_production_logging_uses_real_structured_json_encoder():
     """手写 pattern 无法可靠转义换行、反斜杠和异常栈，生产日志必须使用结构化编码器。"""
     logback = (
-        ROOT / "crypto-api-service" / "src" / "main" / "resources" / "logback-spring.xml"
+        ROOT
+        / "crypto-api-service"
+        / "src"
+        / "main"
+        / "resources"
+        / "logback-spring.xml"
     ).read_text(encoding="utf-8")
 
     assert "org.springframework.boot.logging.logback.StructuredLogEncoder" in logback
@@ -1260,20 +1428,34 @@ def test_long_running_compose_services_restart_after_docker_restart() -> None:
 
 def test_flink_job_secrets_are_not_passed_as_program_arguments():
     """C-10：程序参数会作为 GlobalJobParameters 出现在 Flink /jobs/{id}/config，密钥只能经环境变量传入。"""
-    submitter = (ROOT / "docker" / "flink" / "submit-jobs.sh").read_text(encoding="utf-8")
+    submitter = (ROOT / "docker" / "flink" / "submit-jobs.sh").read_text(
+        encoding="utf-8"
+    )
     assert "--clickhouse.password" not in submitter
     assert "--diagnose.api.token" not in submitter
     # 作业 main 在提交容器内执行，System.getenv 只看得到导出的变量
     assert re.search(r"^export DQ_DIAGNOSE_API_TOKEN\b", submitter, re.M)
     diagnostic_job = (
-        ROOT / "crypto-flink-jobs" / "src" / "main" / "java" / "com" / "crypto" / "flink" / "job"
+        ROOT
+        / "crypto-flink-jobs"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "crypto"
+        / "flink"
+        / "job"
         / "DqDiagnosticJob.java"
     ).read_text(encoding="utf-8")
     assert '"DQ_DIAGNOSE_API_TOKEN"' in diagnostic_job
 
 
 def _pipeline_alert(name: str) -> dict:
-    rules = yaml.safe_load((ROOT / "docker/prometheus/rules/pipeline-alerts.yml").read_text(encoding="utf-8"))
+    rules = yaml.safe_load(
+        (ROOT / "docker/prometheus/rules/pipeline-alerts.yml").read_text(
+            encoding="utf-8"
+        )
+    )
     for group in rules["groups"]:
         for rule in group["rules"]:
             if rule.get("alert") == name:
@@ -1283,9 +1465,10 @@ def _pipeline_alert(name: str) -> dict:
 
 def test_collector_lag_alert_fires_per_source_with_the_tag_the_collector_records():
     # N-15：全局 P99 会被其余来源的低延迟平均掉，单个交易所积压看不到
-    processor = (ROOT / "crypto-collector/src/main/java/com/crypto/collector/service/TradeEventProcessor.java").read_text(
-        encoding="utf-8"
-    )
+    processor = (
+        ROOT
+        / "crypto-collector/src/main/java/com/crypto/collector/service/TradeEventProcessor.java"
+    ).read_text(encoding="utf-8")
     assert '"collector.event.time.lag.ms"' in processor
     assert '.tag("source", key)' in processor
     rule = _pipeline_alert("CollectorEventTimeLagHigh")
@@ -1295,7 +1478,9 @@ def test_collector_lag_alert_fires_per_source_with_the_tag_the_collector_records
 
 
 def test_dwd_late_event_ratio_alert_uses_the_metric_names_the_flink_job_registers():
-    job = (ROOT / "crypto-flink-jobs/src/main/java/com/crypto/flink/job/DwdEtlJob.java").read_text(encoding="utf-8")
+    job = (
+        ROOT / "crypto-flink-jobs/src/main/java/com/crypto/flink/job/DwdEtlJob.java"
+    ).read_text(encoding="utf-8")
     group = re.search(r'DQ_METRIC_GROUP = "([a-z_]+)"', job).group(1)
     late = re.search(r'DQ_METRIC_LATE_EVENT_TOTAL = "([a-z_]+)"', job).group(1)
     total = re.search(r'DQ_METRIC_INPUT_TOTAL = "([a-z_]+)"', job).group(1)
@@ -1313,24 +1498,33 @@ def test_compose_runs_java_services_with_an_explicit_profile_at_info_level():
     for service in ("crypto-api", "crypto-collector"):
         environment = compose["services"][service]["environment"]
         assert environment.get("SPRING_PROFILES_ACTIVE"), service
-        assert environment.get("LOGGING_LEVEL_COM_CRYPTO", "").endswith("INFO}"), service
+        assert environment.get("LOGGING_LEVEL_COM_CRYPTO", "").endswith("INFO}"), (
+            service
+        )
 
 
 def test_only_nginx_can_publish_to_a_configurable_host_address():
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
-    assert services["crypto-frontend"]["ports"] == ["${HOST_BIND_IP:-127.0.0.1}:38000:8080"]
+    assert services["crypto-frontend"]["ports"] == [
+        "${HOST_BIND_IP:-127.0.0.1}:38000:8080"
+    ]
     for name, service in services.items():
         if name != "crypto-frontend":
-            assert all(port.startswith("127.0.0.1:") for port in service.get("ports", [])), name
+            assert all(
+                port.startswith("127.0.0.1:") for port in service.get("ports", [])
+            ), name
 
 
 def test_sidecar_audit_write_failures_are_counted_and_alerted():
-    logger = (ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/llm/call_logger.py").read_text(encoding="utf-8")
+    logger = (
+        ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/llm/call_logger.py"
+    ).read_text(encoding="utf-8")
     assert "logger.debug(" not in logger
     assert logger.count("record_llm_call_log_write_failure(") == 2
-    metrics = (ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/observability/metrics.py").read_text(
-        encoding="utf-8"
-    )
+    metrics = (
+        ROOT
+        / "crypto-cognition-py/src/crypto_cognition_sidecar/observability/metrics.py"
+    ).read_text(encoding="utf-8")
     assert '"cognition_llm_call_log_write_failures"' in metrics
     rule = _pipeline_alert("LlmCallAuditWriteFailing")
     assert "cognition_llm_call_log_write_failures_total" in rule["expr"]
@@ -1338,9 +1532,10 @@ def test_sidecar_audit_write_failures_are_counted_and_alerted():
 
 def test_concentrated_login_failures_alert_reads_the_counter_the_api_registers():
     # 审查 R-04：锁定按「账号 + 来源」后，同一账号来自多个来源的失败只告警不锁定，告警必须读到这个计数
-    limiter = (ROOT / "crypto-api-service/src/main/java/com/crypto/api/security/LoginAttemptLimiter.java").read_text(
-        encoding="utf-8"
-    )
+    limiter = (
+        ROOT
+        / "crypto-api-service/src/main/java/com/crypto/api/security/LoginAttemptLimiter.java"
+    ).read_text(encoding="utf-8")
     assert 'Counter.builder("auth.login.account.failure.alerts")' in limiter
     rule = _pipeline_alert("LoginFailuresConcentratedOnOneAccount")
     assert "auth_login_account_failure_alerts_total" in rule["expr"]

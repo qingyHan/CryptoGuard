@@ -64,7 +64,11 @@ class DiscoveryHandler(BaseHTTPRequestHandler):
             self._send({"apiVersion": "v1", "kind": "APIVersions", "versions": ["v1"]})
             return
         if path == "/apis":
-            groups = [api_group(*group_version.split("/", 1)) for group_version in GROUPS if group_version != "v1"]
+            groups = [
+                api_group(*group_version.split("/", 1))
+                for group_version in GROUPS
+                if group_version != "v1"
+            ]
             self._send({"apiVersion": "v1", "kind": "APIGroupList", "groups": groups})
             return
 
@@ -82,7 +86,15 @@ class DiscoveryHandler(BaseHTTPRequestHandler):
                     "singularName": "",
                     "namespaced": namespaced,
                     "kind": kind,
-                    "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"],
+                    "verbs": [
+                        "create",
+                        "delete",
+                        "get",
+                        "list",
+                        "patch",
+                        "update",
+                        "watch",
+                    ],
                 }
                 for name, kind, namespaced in GROUPS[group_version]
             ]

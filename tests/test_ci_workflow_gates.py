@@ -30,13 +30,23 @@ def test_frontend_ci_runs_full_playwright_regression():
     每个 npm 脚本都存在，含契约门禁与 e2e，e2e 脚本以 playwright test 开头。
     """
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    package_json = json.loads((ROOT / "crypto-frontend" / "package.json").read_text(encoding="utf-8"))
+    package_json = json.loads(
+        (ROOT / "crypto-frontend" / "package.json").read_text(encoding="utf-8")
+    )
     frontend_job = workflow.split("\n  frontend:\n", 1)[1]
     frontend_job = re.split(r"\n  [a-z][a-z0-9_-]*:\n", frontend_job, maxsplit=1)[0]
     scripts = re.findall(r"run: npm run ([A-Za-z0-9:_-]+)", frontend_job)
 
     assert package_json["scripts"]["test:e2e"].startswith("playwright test")
-    assert {"lint", "format:check", "typecheck", "test:unit", "build", "verify:contracts", "test:e2e"} <= set(scripts)
+    assert {
+        "lint",
+        "format:check",
+        "typecheck",
+        "test:unit",
+        "build",
+        "verify:contracts",
+        "test:e2e",
+    } <= set(scripts)
     missing = [script for script in scripts if script not in package_json["scripts"]]
     assert not missing, f"CI 调用了不存在的前端脚本：{missing}"
 
@@ -49,9 +59,14 @@ def test_ci_runs_repository_governance_tests():
     assert "--ignore=tests/test_production_powershell_behavior.py" in workflow
     assert "--ignore=tests/test_production_readiness_powershell_behavior.py" in workflow
     assert "name: Production Secret materializer behavior" in workflow
-    assert "python -m pytest tests/test_production_powershell_behavior.py -q" in workflow
+    assert (
+        "python -m pytest tests/test_production_powershell_behavior.py -q" in workflow
+    )
     assert "name: Production release readiness behavior" in workflow
-    assert "python -m pytest tests/test_production_readiness_powershell_behavior.py -q" in workflow
+    assert (
+        "python -m pytest tests/test_production_readiness_powershell_behavior.py -q"
+        in workflow
+    )
 
 
 def test_ci_qualifies_mysql_migrations_with_dedicated_principal_and_multiarch_base():
@@ -76,9 +91,9 @@ def test_ci_provides_local_discovery_for_offline_kubectl_client_dry_runs():
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     discovery_server = ROOT / "tests" / "fake_kubernetes_discovery_server.py"
 
-    readiness = (ROOT / "deploy" / "scripts" / "Test-K8sProductionReadiness.ps1").read_text(
-        encoding="utf-8"
-    )
+    readiness = (
+        ROOT / "deploy" / "scripts" / "Test-K8sProductionReadiness.ps1"
+    ).read_text(encoding="utf-8")
 
     assert discovery_server.is_file()
     assert workflow.count("tests/fake_kubernetes_discovery_server.py") == 2
@@ -123,7 +138,9 @@ def test_windows_script_gate_pins_kubectl_and_forbids_powershell_skips():
 def test_ci_syntax_checks_every_powershell_deployment_script():
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-    assert 'Get-ChildItem -LiteralPath "deploy/scripts" -Filter "*.ps1" -File' in workflow
+    assert (
+        'Get-ChildItem -LiteralPath "deploy/scripts" -Filter "*.ps1" -File' in workflow
+    )
     assert "[scriptblock]::Create" in workflow
 
 
@@ -169,7 +186,10 @@ def test_ci_enforces_declared_frontend_and_python_static_quality_gates():
     assert "uv sync --frozen --extra dev" in workflow
     assert "crypto-cognition-py/pyproject.toml" in workflow
     assert "uv run --frozen --extra dev ruff check src tests promptfoo" in workflow
-    assert "uv run --frozen --extra dev ruff format --check src tests promptfoo" in workflow
+    assert (
+        "uv run --frozen --extra dev ruff format --check src tests promptfoo"
+        in workflow
+    )
     assert "python -m ruff check src tests examples" in workflow
     assert "python -m ruff format --check src tests examples" in workflow
     assert "python tools/quality/source_conventions.py" in workflow
@@ -200,7 +220,9 @@ def test_core_e2e_specs_mock_auth_refresh_without_backend():
 
     for spec in core_specs:
         content = spec.read_text(encoding="utf-8")
-        assert "/api/auth/refresh" in content, f"{spec.name} must mock token refresh for CI e2e"
+        assert "/api/auth/refresh" in content, (
+            f"{spec.name} must mock token refresh for CI e2e"
+        )
 
 
 def test_protected_e2e_specs_mock_auth_refresh_without_backend():
@@ -211,7 +233,10 @@ def test_protected_e2e_specs_mock_auth_refresh_without_backend():
         if "/api/auth/refresh" not in content:
             missing.append(spec.name)
 
-    assert not missing, "E2E specs must mock token refresh for backend-free runs:\n" + "\n".join(missing)
+    assert not missing, (
+        "E2E specs must mock token refresh for backend-free runs:\n"
+        + "\n".join(missing)
+    )
 
 
 def test_every_e2e_spec_runs_behind_the_fixture_that_refuses_unanswered_api_calls():
@@ -225,7 +250,9 @@ def test_every_e2e_spec_runs_behind_the_fixture_that_refuses_unanswered_api_call
         for spec in e2e_specs()
         if "from './fixtures'" not in spec.read_text(encoding="utf-8")
     ]
-    assert not missing, "E2E specs must import test from ./fixtures:\n" + "\n".join(missing)
+    assert not missing, "E2E specs must import test from ./fixtures:\n" + "\n".join(
+        missing
+    )
 
 
 def test_protected_e2e_specs_isolate_realtime_transport_without_backend():
@@ -237,7 +264,10 @@ def test_protected_e2e_specs_isolate_realtime_transport_without_backend():
         if "serveWorkspaceShell" not in content and "routeWebSocket" not in content:
             missing.append(spec.name)
 
-    assert not missing, "Protected E2E specs must isolate realtime transport for backend-free runs:\n" + "\n".join(missing)
+    assert not missing, (
+        "Protected E2E specs must isolate realtime transport for backend-free runs:\n"
+        + "\n".join(missing)
+    )
 
 
 def test_public_entry_e2e_specs_do_not_fake_protected_session_dependencies():
@@ -256,6 +286,7 @@ def test_special_runtime_e2e_specs_keep_their_explicit_execution_boundaries():
     for spec in e2e_specs():
         content = spec.read_text(encoding="utf-8")
         assert "REAL_RUNTIME" not in content, spec.name
+
 
 def test_core_e2e_specs_do_not_keep_versioned_api_alias_mocks():
     core_specs = [*e2e_specs(), E2E_DIR / "samples.ts"]

@@ -31,12 +31,19 @@ def test_b11_inventory_documents_every_direct_production_legacy_reference():
     )
 
     missing = [path for path in expected_paths if path not in design]
-    assert not missing, "legacy inventory omits direct production legacy references: " + ", ".join(missing)
+    assert not missing, (
+        "legacy inventory omits direct production legacy references: "
+        + ", ".join(missing)
+    )
 
 
 def test_b11_preserves_dual_writers_and_distinguishes_tick_from_bars():
-    kline_job = read("crypto-flink-jobs/src/main/java/com/crypto/flink/job/KlineAggregationJob.java")
-    trade_sink = read("crypto-flink-jobs/src/main/java/com/crypto/flink/sink/TradeClickHouseSink.java")
+    kline_job = read(
+        "crypto-flink-jobs/src/main/java/com/crypto/flink/job/KlineAggregationJob.java"
+    )
+    trade_sink = read(
+        "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/TradeClickHouseSink.java"
+    )
     abstract_sink = read(
         "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/AbstractClickHouseSinkWriter.java"
     )
@@ -47,7 +54,9 @@ def test_b11_preserves_dual_writers_and_distinguishes_tick_from_bars():
     assert "INSERT INTO trade_details" in trade_sink
     assert "INSERT INTO ods_trade_raw" in trade_sink
     assert "writeSecondaryProjection(List<TradeEvent> committedRows)" in trade_sink
-    assert "Legacy trade_details projection skipped after canonical commit" in trade_sink
+    assert (
+        "Legacy trade_details projection skipped after canonical commit" in trade_sink
+    )
     assert "legacyStatement.executeBatch()" in trade_sink
     assert "writeSecondaryProjection(List.copyOf(buffer));" in abstract_sink
     assert "Secondary projection failed" not in abstract_sink
@@ -59,7 +68,14 @@ def test_b11_canonical_schema_and_characterization_rules_remain_explicit():
     schema = read("docker/clickhouse/init/schema-00-layered.sql")
     design = read("docs/plans/b11-legacy-dual-write-migration-design.md")
 
-    for table in ("ods_trade_raw", "dwd_trade_norm", "dws_kline_1m", "dws_kline_5m", "dws_kline_15m", "dws_kline_1h"):
+    for table in (
+        "ods_trade_raw",
+        "dwd_trade_norm",
+        "dws_kline_1m",
+        "dws_kline_5m",
+        "dws_kline_15m",
+        "dws_kline_1h",
+    ):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in schema
     for rule in (
         "`open_time >= start` 与 `open_time <= end`",

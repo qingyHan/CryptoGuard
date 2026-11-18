@@ -452,8 +452,7 @@ Flyway 13.2 的 validate 不检查已应用 B baseline 本体的变更；冻结 
 
 当前为本地 Docker 开发项目，尚无生产环境。核心市场 K 线按 symbol 汇总不同交易所成交，
 与 Collector 的加权中位数融合报价不同；成交量是已接入来源的汇总，不能作为单交易所可执行容量。
-来源未知的历史回灌不自动获得“可信复合来源”标签。告警来源、运营工作区、用户私有 Topic、
-统一 Kafka 解码与升级限制见 [ADR-0006](../adr/0006-market-alert-and-stream-boundaries.md)。
+来源未知的历史回灌不自动获得“可信复合来源”标签。
 Java 实时通道仅推送，业务命令走 REST；Redis 只订阅价格，告警先经过 Kafka 摄取与 MySQL 生命周期。
 
 - 融合权重为静态权重 × 当前 DQ × 滚动 DQ × 跨源偏离信任；`FusionPriceEngine` 使用加权中位数。

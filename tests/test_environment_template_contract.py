@@ -41,11 +41,13 @@ def test_environment_template_ownership_and_compose_mapping_are_documented():
 def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
     platform_text = PLATFORM_ENV.read_text(encoding="utf-8")
     compose_text = COMPOSE.read_text(encoding="utf-8")
-    configmap_text = (ROOT / "deploy/k8s/base/configmap.yaml").read_text(encoding="utf-8")
-    secret_text = (ROOT / "deploy/k8s/base/secret.yaml").read_text(encoding="utf-8")
-    materializer_text = (ROOT / "deploy/scripts/Set-K8sProductionSecrets.ps1").read_text(
+    configmap_text = (ROOT / "deploy/k8s/base/configmap.yaml").read_text(
         encoding="utf-8"
     )
+    secret_text = (ROOT / "deploy/k8s/base/secret.yaml").read_text(encoding="utf-8")
+    materializer_text = (
+        ROOT / "deploy/scripts/Set-K8sProductionSecrets.ps1"
+    ).read_text(encoding="utf-8")
     prod_secret_deletions = (
         ROOT / "deploy/k8s/overlays/prod/secret-delete-patch.yaml"
     ).read_text(encoding="utf-8")
@@ -84,12 +86,17 @@ def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
     assert not (ROOT / "deploy/k8s/overlays/prod/secret-patch.yaml").exists()
 
     assert "ALERT_NOTIFICATION_DIGEST_CRON=" in platform_text
-    assert 'ALERT_NOTIFICATION_DIGEST_CRON: "${ALERT_NOTIFICATION_DIGEST_CRON' in compose_text
+    assert (
+        'ALERT_NOTIFICATION_DIGEST_CRON: "${ALERT_NOTIFICATION_DIGEST_CRON'
+        in compose_text
+    )
     assert "ALERT_NOTIFICATION_DIGEST_CRON:" in configmap_text
 
 
 def test_depth_liquidity_switch_is_explicitly_fail_closed_in_kubernetes_baseline():
-    configmap_text = (ROOT / "deploy/k8s/base/configmap.yaml").read_text(encoding="utf-8")
+    configmap_text = (ROOT / "deploy/k8s/base/configmap.yaml").read_text(
+        encoding="utf-8"
+    )
 
     assert 'COLLECTOR_DEPTH_ENABLED: "false"' in configmap_text
     assert 'FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB: "false"' in configmap_text

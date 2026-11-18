@@ -15,7 +15,7 @@ Python 字典或列表，禁止提前 `json.dumps`。启动兼容迁移在事务
 保留原回答、步骤及图表快照；无效 JSON 导致事务回滚并拒绝初始化，不以空证据替代。
 已有数据升级前应备份三个 `cog_chat_*` 会话表；生产发布应先在备份恢复库演练迁移。
 
-架构决策见 [`docs/adr/0002-python-sidecar.md`](../docs/adr/0002-python-sidecar.md)。
+架构边界见 [`docs/architecture/system-overview.md`](../docs/architecture/system-overview.md)。
 
 ## 目录与职责
 

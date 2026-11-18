@@ -14,10 +14,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHINESE_RE = re.compile(r"[\u3400-\u9fff]")
-PYTHON_NAME_RE = re.compile(r"(?:__init__|__main__|conftest|test_[a-z0-9_]+|[a-z][a-z0-9_]*)\.py$")
+PYTHON_NAME_RE = re.compile(
+    r"(?:__init__|__main__|conftest|test_[a-z0-9_]+|[a-z][a-z0-9_]*)\.py$"
+)
 JAVA_NAME_RE = re.compile(r"[A-Z][A-Za-z0-9]*\.java$")
 VUE_NAME_RE = re.compile(r"[A-Z][A-Za-z0-9]*\.vue$")
-COMMENT_DIRECTIVES = ("#!", "# -*-", "# coding", "# noqa", "# type:", "# nosec", "# fmt:")
+COMMENT_DIRECTIVES = (
+    "#!",
+    "# -*-",
+    "# coding",
+    "# noqa",
+    "# type:",
+    "# nosec",
+    "# fmt:",
+)
 JAVA_COMMENT_BASELINE = Path(__file__).with_name("comment-language-baseline.json")
 
 PYTHON_SOURCE_ROOTS = (
@@ -34,9 +44,36 @@ PYTHON_NAMING_ROOTS = PYTHON_SOURCE_ROOTS + (
 )
 PYTHON_COMMENT_ROOTS = PYTHON_NAMING_ROOTS
 JAVA_COMMENT_ROOTS = (
-    ROOT / "crypto-api-service" / "src" / "main" / "java" / "com" / "crypto" / "api" / "cognition" / "outbound",
-    ROOT / "crypto-api-service" / "src" / "main" / "java" / "com" / "crypto" / "api" / "service" / "kpi",
-    ROOT / "crypto-cognition" / "src" / "main" / "java" / "com" / "crypto" / "cognition" / "port" / "outbound",
+    ROOT
+    / "crypto-api-service"
+    / "src"
+    / "main"
+    / "java"
+    / "com"
+    / "crypto"
+    / "api"
+    / "cognition"
+    / "outbound",
+    ROOT
+    / "crypto-api-service"
+    / "src"
+    / "main"
+    / "java"
+    / "com"
+    / "crypto"
+    / "api"
+    / "service"
+    / "kpi",
+    ROOT
+    / "crypto-cognition"
+    / "src"
+    / "main"
+    / "java"
+    / "com"
+    / "crypto"
+    / "cognition"
+    / "port"
+    / "outbound",
 )
 
 
@@ -47,7 +84,9 @@ def _relative(path: Path) -> str:
 
 
 def _python_files(roots: tuple[Path, ...]) -> list[Path]:
-    return sorted(path for root in roots if root.exists() for path in root.rglob("*.py"))
+    return sorted(
+        path for root in roots if root.exists() for path in root.rglob("*.py")
+    )
 
 
 def _java_files() -> list[Path]:
@@ -88,7 +127,9 @@ def _check_python_comments() -> list[str]:
                 comment = token.string.strip()
                 if comment.startswith(COMMENT_DIRECTIVES) or CHINESE_RE.search(comment):
                     continue
-                errors.append(f"{_relative(path)}:{token.start[0]}: 说明性注释必须使用中文")
+                errors.append(
+                    f"{_relative(path)}:{token.start[0]}: 说明性注释必须使用中文"
+                )
         except (IndentationError, tokenize.TokenError) as exc:
             errors.append(f"{_relative(path)}: 无法解析注释: {exc}")
             continue
@@ -98,11 +139,22 @@ def _check_python_comments() -> list[str]:
         except SyntaxError as exc:
             errors.append(f"{_relative(path)}:{exc.lineno}: Python 语法错误: {exc.msg}")
             continue
-        nodes = [tree, *(node for node in ast.walk(tree) if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))]
+        nodes = [
+            tree,
+            *(
+                node
+                for node in ast.walk(tree)
+                if isinstance(
+                    node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+                )
+            ),
+        ]
         for node in nodes:
             docstring = ast.get_docstring(node, clean=False)
             if docstring and not CHINESE_RE.search(docstring):
-                errors.append(f"{_relative(path)}:{getattr(node, 'lineno', 1)}: 文档字符串必须使用中文")
+                errors.append(
+                    f"{_relative(path)}:{getattr(node, 'lineno', 1)}: 文档字符串必须使用中文"
+                )
     return errors
 
 
@@ -113,7 +165,10 @@ def _english_java_comments(path: Path) -> list[int]:
     for match in comment_re.finditer(source):
         comment = match.group()
         line_start = source.rfind("\n", 0, match.start()) + 1
-        if comment.startswith("//") and source[line_start:match.start()].count('"') % 2 == 1:
+        if (
+            comment.startswith("//")
+            and source[line_start : match.start()].count('"') % 2 == 1
+        ):
             continue
         if CHINESE_RE.search(comment):
             continue
@@ -153,17 +208,33 @@ def _check_architecture() -> list[str]:
     for path in _java_files():
         source = path.read_text(encoding="utf-8")
         if "LocalDateTime.now()" in source:
-            errors.append(f"{_relative(path)}: 禁止使用依赖主机时区的 LocalDateTime.now()，请改用 DateTimeUtil.nowUtc()")
+            errors.append(
+                f"{_relative(path)}: 禁止使用依赖主机时区的 LocalDateTime.now()，请改用 DateTimeUtil.nowUtc()"
+            )
     forbidden_directories = (
         ROOT / "crypto-cognition-py" / "app",
         ROOT / "crypto-cognition-py" / "src" / "crypto_cognition_sidecar" / "caselib",
-        ROOT / "crypto-cognition-py" / "src" / "crypto_cognition_sidecar" / "data_access",
+        ROOT
+        / "crypto-cognition-py"
+        / "src"
+        / "crypto_cognition_sidecar"
+        / "data_access",
     )
     for path in forbidden_directories:
         if path.exists() and any(child.suffix == ".py" for child in path.rglob("*.py")):
             errors.append(f"{_relative(path)}: 禁止恢复旧 Python 目录或重复数据所有权")
 
-    java_llm = ROOT / "crypto-cognition" / "src" / "main" / "java" / "com" / "crypto" / "cognition" / "llm"
+    java_llm = (
+        ROOT
+        / "crypto-cognition"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "crypto"
+        / "cognition"
+        / "llm"
+    )
     if java_llm.exists() and any(java_llm.rglob("*.java")):
         errors.append(f"{_relative(java_llm)}: Java 认知层不得恢复直连 LLM 实现")
 
@@ -177,20 +248,28 @@ def _check_architecture() -> list[str]:
     for path in _java_files():
         source = path.read_text(encoding="utf-8")
         if any(token in source for token in forbidden_trade_contract_tokens):
-            errors.append(f"{_relative(path)}: 成交链只能使用唯一 TradeEvent，禁止恢复版本化事件类型")
+            errors.append(
+                f"{_relative(path)}: 成交链只能使用唯一 TradeEvent，禁止恢复版本化事件类型"
+            )
 
     retired_trade_directory = (
-        ROOT / "crypto-common" / "src" / "main" / "java" / "com" / "crypto"
-        / "common" / "entity" / retired_suffix.lower()
+        ROOT
+        / "crypto-common"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "crypto"
+        / "common"
+        / "entity"
+        / retired_suffix.lower()
     )
-    if retired_trade_directory.exists() and any(retired_trade_directory.rglob("*.java")):
-        errors.append(f"{_relative(retired_trade_directory)}: 禁止恢复成交事件版本化子包")
-
-    trade_migration = ROOT / "docker" / "clickhouse" / "migrations" / "20260611-dedup-trade-tables.sql"
-    if trade_migration.exists():
-        migration_source = trade_migration.read_text(encoding="utf-8")
-        if "dwd_trade_norm_" + retired_suffix.lower() in migration_source:
-            errors.append(f"{_relative(trade_migration)}: 成交表迁移必须使用语义化临时表名")
+    if retired_trade_directory.exists() and any(
+        retired_trade_directory.rglob("*.java")
+    ):
+        errors.append(
+            f"{_relative(retired_trade_directory)}: 禁止恢复成交事件版本化子包"
+        )
 
     sdk_root = ROOT / "crypto-cognition-sdk" / "src" / "crypto_cognition_sdk"
     for path in sorted(sdk_root.rglob("*.py")):

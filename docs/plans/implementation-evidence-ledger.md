@@ -370,7 +370,7 @@
 
 - 根因：旧 `COMPLETED` 无法证明通过新分钟完整性校验；只修正后续计算，仍会让旧结果从 Java 或 Sidecar 召回。另一个案例的数据源异常原来会中断整批回标。
 - 修正：成功回标写入 `outcome_version=case-minute-complete-v1`，非完成状态清空版本；Java 和 Sidecar 两条查询同时要求当前版本，返回载荷携带版本。数据源读取失败按案例转入 WAITING_DATA/超过期限的 DATA_UNAVAILABLE，其余案例继续处理。
-- 兼容迁移：`docker/postgres/migrations/V20260919__case_outcome_version.sql` 必须在新 API 部署前执行。仅新增可空列，不删除记录、不批量授予旧结果新资格。新建库初始化脚本同步字段。本地原案例表为空，迁移已执行；已有历史数据的环境须先保留备份，再针对明确案例重新执行当前口径计算，不能仅更新版本字符串。当前不提供自动重评全部旧案例的操作。
+- 兼容迁移：`docker/postgres/init/case-library-schema.sql` 已内置 `ADD COLUMN IF NOT EXISTS outcome_version` 兼容语句，在新 API 部署或启动时幂等生效。仅新增可空列，不删除记录、不批量授予旧结果新资格。本地原案例表为空，迁移已执行；已有历史数据的环境须先保留备份，再针对明确案例重新执行当前口径计算，不能仅更新版本字符串。当前不提供自动重评全部旧案例的操作。
 - 验证：CaseLibraryServiceTest 12、PgvectorClientTest 7、InternalDataControllerTest 26，共 45 项通过。真实本地 PostgreSQL 事务插入旧完成/当前完成/待数据三类样本，筛选仅返回当前完成；随后 ROLLBACK，确认残留测试行数为 0。这验证 SQL 门槛，不替代真实案例全链路验收。
 - 部署补记：API 及上游模块 Maven package 成功（测试已单独执行，打包时跳过）；本地 API 镜像 `f23519b3976b9a936e3e5dca776975a4cbe4626f7ce56a8d18f4fc1ba8eddd11` 已部署，容器 running/healthy、健康端点 HTTP 200、重启计数 0。保留管理员密码不重置、通知重试关闭与 640MB 最大堆；未重启其他服务或调用外部模型。文档合同 50 项与 diff 检查通过。
 - 边界：版本仅表示当前分钟窗口算法，不表示逐笔最大回撤、精确事件时刻收益或 AS_OF 可用性已解决；旧完成记录保留但不能召回。部分仓储异常仍被折叠为空集合，需继续治理错误与空结果的区别。本地案例表为空，尚不能声称真实完成案例已通过浏览器全链路验收。
@@ -705,8 +705,7 @@
 
 - **状态**：`IMPLEMENTED_OFFLINE + LOCAL_VERIFIED`（仅下述场景）；其他能力仍有 `RUNTIME_PENDING`。
 - **范围和非目标**：修复多源告警来源、工作区绑定、私有实时隔离、broker 注入、毒消息和解码器异常边界；不改撮合、真实交易、模型晋升及旧表数据。
-- **当前事实与研究设计**：根因与备选方案见 [ADR-0006](../adr/0006-market-alert-and-stream-boundaries.md)。
-  原系统将缺失来源补为 OKX、将个人告警广播到租户、允许客户端向 broker SEND，并由系统告警更新任意同类型策略。
+- **当前事实与研究设计**：原系统将缺失来源补为 OKX、将个人告警广播到租户、允许客户端向 broker SEND，并由系统告警更新任意同类型策略。
   当前保留复合成交 K 线口径、采用明确工作区绑定和私有 Topic，统一十个 Kafka 流作业的解码分支。
 - **失败模式、权限与数据/API 合同**：私有告警缺租户拒绝，来源未知保持 unknown；
   Kafka 格式错误保留原始 bytes 与坐标，业务校验仍属于领域门禁，下游异常传播以触发恢复。
@@ -839,7 +838,7 @@
 - **当前事实与研究设计**：Python Sidecar 已独占 `AgentOrchestrator`、证据门禁、模板降级与会话持久化，Java 为已认证公开网关，Vue 的 access token 仅在内存。ADR-0005 比较并拒绝 `EventSource` URL-token、Java 第二套 Agent 和首帧后盲目 JSON 重放；采用 `fetch` header SSE、Python-primary 语义与稳定的 client `sessionId`/`requestId`。
 - **失败模式、权限与数据/API 合同**：公开 `POST /api/cognition/chat/stream` 转发 Python `/api/cognition/agent/chat/stream`；JWT 仅在 `Authorization` header，网关才附加内部 token。协议固定 `session`、`step`、`delta`、`final`、`error`、`done`，envelope 为 `{version:1,sequence,event,payload}`，严格递增、64 KiB 上限、`done` 至多一次；当前 `delta` 是编排完成后的完整答案进度事件。Sidecar `cog_chat_turn` 以必填的 `(session_id, request_id)` 原子 claim：完成请求返回显式 `{schemaVersion:1,response:{...}}` 持久化 envelope，未知版本或损坏 payload 失败关闭；运行中返回 `409 chat_turn_in_progress`，失败/取消在同一事务中释放 `RUNNING` claim 并清理部分消息。PostgreSQL schema/index 初始化已移入 FastAPI lifespan，在开放流量前完成并失败启动；legacy `cog_chat_step` 在同一 advisory-lock 事务中保留顺序并入 message `steps` 后才删除旧表，orphan step 阻断启动。消息写入同时对 session 与对应 `RUNNING` turn 持有共享行锁，避免失败清理提交后再插入 orphan message。会话归属继续由 `userId` 隔离，跨用户返回不泄露存在性的 404。前端仅在连接建立前的明确 transport/header failure 且尚未消费任何协议帧时，使用同一 `sessionId`/`requestId` 回退 JSON；坏帧、sequence gap、未知事件或已经确认 session 后断流均失败关闭且不重放。
 - **RED → 实现 → GREEN**：Python 路由/存储测试覆盖有序唯一终态、跨用户拒绝、versioned 完成结果复用及损坏/未知版本拒绝、turn 原子 claim/完成/失败清理、未开始 stream 的 cancellation-shielded 回收、lifespan eager migration 与启动失败关闭；本机非 PostgreSQL Sidecar suite 覆盖率 81%，真实 LLM golden set 保持跳过。CI 则显式启动 PostgreSQL 16、注入 `TEST_POSTGRES_DSN` 并执行完整 Sidecar suite，因此 11 项 PostgreSQL 并发/迁移集成测试属于可执行 CI 门禁，而不是未接线规划。Java 定向测试覆盖路由所有权、必填 requestId 转发/拒绝、SSE 字节代理、header 前 503、并发活动流准入上限、Sidecar `Accept`/内部 token/metrics 与 OpenAPI；`POST_STREAM` handshake 只记 `accepted`，body 完成、idle timeout、读失败、中断、关闭失败和下游断连另记唯一 terminal lifecycle timer。OpenAPI baseline 与 `API.md` 已同步 stream media type 与 `requestId`；前端 定向测试覆盖认证 header、CRLF/multiline frame、序号间隙、重复/回退序号幂等忽略、缺失 `done`、error 终态及 fallback/no-replay；根治理测试通过。
-- **扩展审查**：协议 ADR [`0005-agent-authenticated-sse.md`](../adr/0005-agent-authenticated-sse.md) 已记录取消、回滚、复核触发器与安全边界；三运行时共用 `_run_persisted_chat` / `AgentOrchestrator.run`，避免 JSON/SSE 证据或 fallback 漂移。前端现在严格拒绝未知 event、错误 envelope、sequence gap 或 done 后事件，并按协议幂等忽略重复/回退 sequence，不再把坏帧误当完成结果。Java 透明转发 Sidecar bytes，不解析/改写 Agent 内容，关闭 `InputStream` 向上游传播取消。
+- **扩展审查**：协议契约已记录取消、回滚、复核触发器与安全边界；三运行时共用 `_run_persisted_chat` / `AgentOrchestrator.run`，避免 JSON/SSE 证据或 fallback 漂移。前端现在严格拒绝未知 event、错误 envelope、sequence gap 或 done 后事件，并按协议幂等忽略重复/回退 sequence，不再把坏帧误当完成结果。Java 透明转发 Sidecar bytes，不解析/改写 Agent 内容，关闭 `InputStream` 向上游传播取消。
 - **运行时后续**：`RUNTIME_PENDING`：真实 managed PostgreSQL qualification、真实 LLM 输出、反向代理缓冲、慢客户端背压、浏览器断连到 Sidecar 取消传播，以及受控真实 smoke。专用 `cognition.py.stream-idle-timeout-ms=180000`、Servlet async 240000ms 与 per-user `CognitionStreamAdmissionGuard` 已形成离线 timeout/容量合同；真实代理、长流和并发阈值仍需在目标环境验证，不能由 mock 外推。
 
 ## suspect 事件消费闭环

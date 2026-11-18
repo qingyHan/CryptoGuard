@@ -122,9 +122,7 @@ def test_resubmission_restores_from_latest_completed_checkpoint(tmp_path: Path) 
     calls, out = _run(tmp_path, "RUNNING")
 
     assert len(calls) == 1
-    assert (
-        f"-s {_bash_path(tmp_path / 'checkpoints' / JID_OLD / 'chk-12')}" in calls[0]
-    )
+    assert f"-s {_bash_path(tmp_path / 'checkpoints' / JID_OLD / 'chk-12')}" in calls[0]
     assert "Restored Kline Aggregation Job" in out
     registry = (
         tmp_path / "checkpoints" / ".job-registry" / "Kline_Aggregation_Job.jobs"
