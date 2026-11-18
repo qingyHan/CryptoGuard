@@ -476,7 +476,7 @@ Sidecar gateway 负责 budget → primary → secondary → template 降级（�
 
 ### 8.2 统一状态语义
 
-权威矩阵：`docs/design/workbench-state-matrix.md`。
+权威契约：`docs/frontend-rebuild/domains/`。
 
 每个工作台必须区分：
 

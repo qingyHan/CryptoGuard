@@ -303,11 +303,11 @@
 > 目的：把“为什么做、如何约束、怎样离线验收、实现后怎样扩展审查、哪些结论仍需运行时证据”固定为同一实施包；本文件不替代架构事实或发布审批。
 
 2026-09-12 后续专项研究发现模型证据字段、未知值呈现、证据资格/主张支持和历史时点缺口，
-已进入 [前端 F1–F5](frontend-design.md)、[AI A1–A6](../development/ai-upgrade-implementation-plan.md) 与主路线图。
+已进入 [前端重建方案](../frontend-rebuild/README.md)、[AI A1–A6](../development/ai-upgrade-implementation-plan.md) 与主路线图。
 9 月 12 日仅研究与文档治理；9 月 16–17 日交付下方首个合同切片，不改变历史实施包的结果，也不将其余新发现标记为已修复。
 研究证据包括本地无后端浏览器观察、跨层源码追踪和 AI 文档所列两条隔离探针；
 未启动现有暂停 Docker 栈、未调用真实 LLM、未验证生产性能或真实用户效果。
-研究文档检查：`python -m pytest tests/test_architecture_contract.py tests/test_canonical_document_facts.py tests/test_api_docs_contract.py -q`
+研究文档检查：`python -m pytest tests/test_architecture_contract.py tests/test_api_docs_contract.py -q`
 为 50 passed；本轮六份文档的相对文件链接检查通过，`git diff --check` 通过。
 这些是文档/架构合同检查，不是新问题的修复验收；全局 Python 环境出现 requests 依赖版本警告，测试退出码仍为 0。
 

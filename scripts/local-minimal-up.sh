@@ -235,7 +235,6 @@ ensure_env() {
 
   set_env_default MYSQL_ROOT_PASSWORD "local_mysql_root_$(random_secret)"
   set_env_default MYSQL_APP_PASSWORD "local_mysql_app_$(random_secret)"
-  set_env_default MYSQL_DATABASE "crypto_analysis"
   set_env_default CLICKHOUSE_DB "crypto_data"
   set_env_default CLICKHOUSE_USER "default"
   set_env_default CLICKHOUSE_PASSWORD "local_clickhouse_$(random_secret)"
