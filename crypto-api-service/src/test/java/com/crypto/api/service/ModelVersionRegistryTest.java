@@ -81,7 +81,8 @@ class ModelVersionRegistryTest {
 
         assertEquals("stat-v1.physical-v2", registry.modelVersion("stat-v1"));
         assertEquals("walk-forward-2026q2", registry.trainingWindow("stat-v1"));
-        var query = forClass(QueryWrapper.class);
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<QueryWrapper<ModelRegistryEntryEntity>> query = forClass(QueryWrapper.class);
         verify(entryMapper, times(2)).selectOne(query.capture());
         assertTrue(query.getAllValues().stream().allMatch(wrapper ->
                 wrapper.getSqlSegment().contains("status =")));

@@ -437,18 +437,4 @@ public class ArbitrageController {
             return null;
         }
     }
-
-    private int toInt(Object value, int fallback) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value == null) {
-            return fallback;
-        }
-        try {
-            return Integer.parseInt(String.valueOf(value));
-        } catch (Exception ex) {
-            return fallback;
-        }
-    }
 }

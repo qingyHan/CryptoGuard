@@ -48,7 +48,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = { UserPreferenceController.class, UserSymbolController.class, SymbolConfigController.class })
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
-@SuppressWarnings("null")
 class UserPreferenceAndSymbolConfigIntegrationTest {
 
     @Autowired

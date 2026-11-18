@@ -9,7 +9,6 @@ import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.repository.ModelShadowComparisonMapper;
 import com.crypto.api.repository.ModelTrainingRunMapper;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;
 

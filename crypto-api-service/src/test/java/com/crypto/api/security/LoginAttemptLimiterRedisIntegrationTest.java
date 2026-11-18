@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 审查 R-03：失败计数与窗口过期必须在真实 Redis 上一起写入，窗口不随后续失败延长。 */
 @Tag("integration")
+@SuppressWarnings("resource")
 class LoginAttemptLimiterRedisIntegrationTest {
 
     @Test

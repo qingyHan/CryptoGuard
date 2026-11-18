@@ -22,7 +22,6 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -39,7 +38,7 @@ public class StrategyLatestSignalParityTest {
         // 共享夹具：按需新建原型实例，并非每个用例都会解析策略
         ApplicationContext context = mock(ApplicationContext.class,
                 org.mockito.Mockito.withSettings().strictness(org.mockito.quality.Strictness.LENIENT));
-        when(context.getBean(any(Class.class))).thenAnswer(invocation -> {
+        when(context.getBean(org.mockito.ArgumentMatchers.<Class<?>>any())).thenAnswer(invocation -> {
             Class<?> type = invocation.getArgument(0);
             return type.getDeclaredConstructor().newInstance();
         });

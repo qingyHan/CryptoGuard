@@ -5,8 +5,6 @@ import org.springframework.http.server.PathContainer;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.pattern.PathPatternParser;
 
-import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -16,8 +14,6 @@ import java.util.Optional;
 @Component
 public class DeprecatedApiRegistry {
 
-    private static final ZonedDateTime DEFAULT_SUNSET_AT =
-            ZonedDateTime.of(2026, 9, 5, 0, 0, 0, 0, ZoneOffset.UTC);
     private static final PathPatternParser PATH_PATTERN_PARSER = new PathPatternParser();
 
     private final List<DeprecatedApiEndpoint> endpoints;

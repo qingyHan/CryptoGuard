@@ -86,7 +86,6 @@ public class ClickHouseConfig {
      * @return JdbcTemplate实例
      */
     @Bean(name = "clickHouseJdbcTemplate")
-    @SuppressWarnings("null")
     public JdbcTemplate clickHouseJdbcTemplate() {
         DataSource dataSource = clickHouseDataSource();
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);

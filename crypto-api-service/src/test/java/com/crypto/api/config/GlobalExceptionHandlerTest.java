@@ -161,7 +161,6 @@ class GlobalExceptionHandlerTest {
 
     @Test
     @DisplayName("不支持的 Content-Type → 415")
-    @SuppressWarnings("null")
     void handleMediaTypeNotSupported_returns415() {
         HttpMediaTypeNotSupportedException ex =
                 new HttpMediaTypeNotSupportedException(MediaType.TEXT_PLAIN, List.of(MediaType.APPLICATION_JSON));

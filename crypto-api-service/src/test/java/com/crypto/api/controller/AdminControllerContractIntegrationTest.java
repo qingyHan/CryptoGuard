@@ -39,7 +39,6 @@ import java.util.List;
 
 @WebMvcTest(controllers = { AdminSymbolController.class, AdminStorageController.class })
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
-@SuppressWarnings("null")
 class AdminControllerContractIntegrationTest {
 
     @Autowired

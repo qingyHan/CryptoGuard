@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("integration")
+@SuppressWarnings("resource")
 class MysqlMigrationIntegrationTest {
 
     private static final String ROOT_PASSWORD = "migration-test-root-password";

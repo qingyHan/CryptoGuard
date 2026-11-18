@@ -24,7 +24,6 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @Service
-@SuppressWarnings("null")
 public class OkxApiFallbackService {
 
     private final StringRedisTemplate redisTemplate;

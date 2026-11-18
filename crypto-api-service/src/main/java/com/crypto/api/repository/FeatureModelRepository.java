@@ -476,7 +476,6 @@ public class FeatureModelRepository {
         sql.append("ORDER BY ts DESC LIMIT ?");
         params.add(safeLimit);
         try {
-            @SuppressWarnings("null")
             var signalResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return signalResult;
         } catch (Exception e) {
@@ -508,7 +507,6 @@ public class FeatureModelRepository {
         sql.append("ORDER BY decided_at DESC, decision_id DESC LIMIT ?");
         params.add(safeLimit);
         try {
-            @SuppressWarnings("null")
             var signalResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return signalResult;
         } catch (Exception e) {
@@ -537,7 +535,6 @@ public class FeatureModelRepository {
         sql.append("ORDER BY ts DESC LIMIT ?");
         params.add(safeLimit);
         try {
-            @SuppressWarnings("null")
             var driftResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return driftResult;
         } catch (Exception e) {
@@ -573,7 +570,6 @@ public class FeatureModelRepository {
         sql.append("ORDER BY signal_ts DESC, horizon_minutes ASC LIMIT ?");
         params.add(safeLimit);
         try {
-            @SuppressWarnings("null")
             var outcomeResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return outcomeResult;
         } catch (Exception e) {
@@ -616,7 +612,6 @@ public class FeatureModelRepository {
         sql.append("ORDER BY o.signal_ts DESC, o.horizon_minutes ASC LIMIT ?");
         params.add(safeLimit);
         try {
-            @SuppressWarnings("null")
             var outcomeResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return outcomeResult;
         } catch (Exception e) {
@@ -680,7 +675,6 @@ public class FeatureModelRepository {
                 "ORDER BY hit_rate DESC, avg_aligned_return_bps DESC, sample_count DESC LIMIT ?");
         params.add(safeLimit);
         try {
-            @SuppressWarnings("null")
             var scorecards = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return scorecards;
         } catch (Exception e) {
@@ -731,7 +725,6 @@ public class FeatureModelRepository {
                 "ORDER BY hit_rate DESC, avg_aligned_return_bps DESC, sample_count DESC LIMIT ?");
         params.add(safeLimit);
         try {
-            @SuppressWarnings("null")
             var scorecards = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return scorecards;
         } catch (Exception e) {

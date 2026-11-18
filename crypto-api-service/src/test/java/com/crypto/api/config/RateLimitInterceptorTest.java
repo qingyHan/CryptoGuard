@@ -33,7 +33,6 @@ class RateLimitInterceptorTest {
     private final Map<String, Long> fakeRedisCounters = new HashMap<>();
 
     @BeforeEach
-    @SuppressWarnings("null")
     void setUp() {
         fakeRedisCounters.clear();
         redisTemplate = mock(StringRedisTemplate.class);
@@ -184,7 +183,6 @@ class RateLimitInterceptorTest {
         assertEquals(429, response.getStatus());
     }
 
-    @SuppressWarnings("null")
     @Test
     void shouldAllowFirstGeneralRequestWhenRedisDown() throws Exception {
         // Simulate Redis failure
@@ -203,7 +201,6 @@ class RateLimitInterceptorTest {
         assertTrue(allowed);
     }
 
-    @SuppressWarnings("null")
     @Test
     void redisOutageIsNotWaitedOnByEveryRequest() throws Exception {
         // N-10：此前 Redis 不可用时每个请求都先等满 Redis 命令超时（实测约 3 s）再走本地降级或拒绝
@@ -242,7 +239,6 @@ class RateLimitInterceptorTest {
                 any(String.class));
     }
 
-    @SuppressWarnings("null")
     @Test
     void shouldFailClosedForAuthWhenRedisDown() throws Exception {
         when(redisTemplate.execute(

@@ -43,7 +43,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = PaperTradingController.class)
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
-@SuppressWarnings("null")
 class PaperTradingControllerIntegrationTest {
 
     @Autowired

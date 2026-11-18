@@ -419,7 +419,7 @@ public class ModelGateMonitorService {
             case "KEEP_CURRENT" -> {
                 status = "FOLLOW_SCORECARD";
                 action = "FOLLOW_SELECTED_MODEL";
-                selectedModel = gate.selectedModel();
+                selectedModel = gate == null ? champion.modelName() : gate.selectedModel();
                 effectiveChampionModel = selectedModel;
                 challengerEligible = sameText(selectedModel, challenger.modelName());
                 automatedDecisionReady = true;

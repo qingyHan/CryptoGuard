@@ -33,7 +33,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = MarketDataController.class)
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
-@SuppressWarnings("null")
 class MarketDataControllerIntegrationTest {
 
     @Autowired

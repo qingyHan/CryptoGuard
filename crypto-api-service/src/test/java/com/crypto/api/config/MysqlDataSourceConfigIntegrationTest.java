@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @Tag("integration")
 @DisplayName("MySQL 数据源与 MyBatis 全局配置（C-03）")
+@SuppressWarnings("resource")
 class MysqlDataSourceConfigIntegrationTest {
 
     private static final String ROOT_PASSWORD = "c03-test-root-password";

@@ -37,7 +37,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = DataFlowMonitorController.class)
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, DataFlowMonitorService.class })
-@SuppressWarnings("null")
 class DataFlowMonitorControllerSecurityTest {
 
     @Autowired

@@ -16,7 +16,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * OpenAPI (Swagger) 配置
@@ -131,49 +130,49 @@ public class OpenApiConfig {
             return;
         }
         applySingleValueEnum(
-                kpiSchema.getProperties(),
+                kpiSchema,
                 "paperTradingOutcomeMode",
                 "CUMULATIVE_SNAPSHOT",
                 "Paper trading outcome is the simulated account cumulative snapshot, not fixed-horizon outcome."
         );
         applySingleValueEnum(
-                kpiSchema.getProperties(),
+                kpiSchema,
                 "paperTradingRiskMetricType",
                 "SNAPSHOT_MAX_DRAWDOWN",
                 "Paper trading risk uses cumulative max drawdown snapshot, not Max Adverse Excursion."
         );
         applySingleValueEnum(
-                kpiSchema.getProperties(),
+                kpiSchema,
                 "paperTradingFixedHorizonOutcomeMode",
                 "FIXED_HORIZON",
                 "Paper trading fixed-horizon outcome is derived from read-only kline replay."
         );
         applySingleValueEnum(
-                kpiSchema.getProperties(),
+                kpiSchema,
                 "paperTradingFixedHorizonRiskMetricType",
                 "MAX_ADVERSE_EXCURSION",
                 "Paper trading fixed-horizon risk uses Max Adverse Excursion."
         );
         applyStringEnum(
-                kpiSchema.getProperties(),
+                kpiSchema,
                 "paperTradingFixedHorizonReadinessStatus",
                 PAPER_TRADING_FIXED_HORIZON_READINESS_STATUS_VALUES,
                 "Paper trading fixed-horizon read-only replay readiness status."
         );
         applyStringEnum(
-                kpiSchema.getProperties(),
+                kpiSchema,
                 "paperTradingScopeFeedMode",
                 PAPER_TRADING_SCOPE_FEED_MODE_VALUES,
                 "Server-normalized paper trading feed mode scope used by the KPI response."
         );
         applyStringEnum(
-                kpiSchema.getProperties(),
+                kpiSchema,
                 "decisionQualityReadinessStatus",
                 DECISION_QUALITY_READINESS_STATUS_VALUES,
                 "Decision quality read-only readiness status for sample, outcome, and synthetic exposure checks."
         );
         applyStringEnum(
-                kpiSchema.getProperties(),
+                kpiSchema,
                 "decisionQualityScopeWindowAnchor",
                 DECISION_QUALITY_WINDOW_ANCHOR_VALUES,
                 "Decision quality selected window anchor echoed by the response."
@@ -186,13 +185,13 @@ public class OpenApiConfig {
             return;
         }
         applyStringEnum(
-                sourceSchema.getProperties(),
+                sourceSchema,
                 "decisionSource",
                 DECISION_QUALITY_SOURCE_VALUES,
                 "decision quality source bucket from the unified read model."
         );
         applyStringEnum(
-                sourceSchema.getProperties(),
+                sourceSchema,
                 "readinessStatus",
                 DECISION_QUALITY_READINESS_STATUS_VALUES,
                 "Decision quality source read-only readiness status for sample, outcome, and synthetic exposure checks."
@@ -205,19 +204,19 @@ public class OpenApiConfig {
             return;
         }
         applyStringEnum(
-                horizonSchema.getProperties(),
+                horizonSchema,
                 "decisionSource",
                 DECISION_QUALITY_SOURCE_VALUES,
                 "decision quality source bucket for the fixed outcome horizon."
         );
         applyStringEnum(
-                horizonSchema.getProperties(),
+                horizonSchema,
                 "statisticalStatus",
                 DECISION_QUALITY_HORIZON_STATISTICAL_STATUS_VALUES,
                 "Statistical readiness after excluding synthetic outcomes and enforcing the minimum sample size."
         );
         applyStringEnum(
-                horizonSchema.getProperties(),
+                horizonSchema,
                 "driftStatus",
                 DECISION_QUALITY_HORIZON_DRIFT_STATUS_VALUES,
                 "Paired-window mean net-return drift status."
@@ -271,27 +270,24 @@ public class OpenApiConfig {
     }
 
     private void applySingleValueEnum(
-            Map<String, Schema> properties,
+            Schema<?> schema,
             String fieldName,
             String enumValue,
             String description
     ) {
-        if (!properties.containsKey(fieldName)) {
-            return;
-        }
-        applyStringEnum(properties, fieldName, List.of(enumValue), description);
+        applyStringEnum(schema, fieldName, List.of(enumValue), description);
     }
 
     private void applyStringEnum(
-            Map<String, Schema> properties,
+            Schema<?> schema,
             String fieldName,
             List<String> enumValues,
             String description
     ) {
-        if (!properties.containsKey(fieldName)) {
+        if (schema.getProperties() == null || !schema.getProperties().containsKey(fieldName)) {
             return;
         }
-        properties.put(fieldName, new StringSchema()
+        schema.addProperty(fieldName, new StringSchema()
                 ._enum(enumValues)
                 .description(description));
     }

@@ -66,7 +66,6 @@ public class RedisSink implements Sink<KlineData> {
     private static final long HEARTBEAT_INTERVAL_MS = 5000L;
     private static final long IDLE_DATA_TIMEOUT_MS = 60_000L;
     private static final int THROUGHPUT_TTL_SECONDS = 300;
-    private static final long RATE_UPDATE_INTERVAL_MS = 1000L;
 
     private final String redisHost;
     private final int redisPort;

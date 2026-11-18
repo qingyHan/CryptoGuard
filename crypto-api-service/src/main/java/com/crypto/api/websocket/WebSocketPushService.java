@@ -125,7 +125,8 @@ public class WebSocketPushService implements RealtimeEventPublisher {
     private String alertDestination(AlertRecord alertRecord, String symbol) {
         String suffix = symbol == null ? "alerts" : "alerts/" + symbol.trim();
         Long tenantId = alertRecord == null ? null : alertRecord.getTenantId();
-        return alertScopeDestination(tenantId, alertRecord.getUserId(), suffix);
+        Long userId = alertRecord == null ? null : alertRecord.getUserId();
+        return alertScopeDestination(tenantId, userId, suffix);
     }
 
     private String alertScopeDestination(Long tenantId, Long userId, String suffix) {

@@ -51,7 +51,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = MonitorController.class)
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, SourceHealthEvidenceService.class })
-@SuppressWarnings("null")
 class MonitorControllerIntegrationTest {
 
     @Autowired

@@ -15,6 +15,10 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class SourceMarketStateWriterTest {
+    private static RedisScript<Long> anyLongScript() {
+        return any();
+    }
+
     @Test
     void portableProjectionCarriesOneAbsoluteDeadlineAndFailuresPropagate() {
         var redis = mock(StringRedisTemplate.class);
@@ -27,9 +31,9 @@ class SourceMarketStateWriterTest {
         List<String> keys = List.of("market:source:okx:BTC-USDT", "market:price:okx:BTC-USDT",
                 "market:dq:okx:BTC-USDT", "monitor:source:last_seen:okx:BTC-USDT", "monitor:source:last_seen:okx");
         ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
-        when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenReturn(1L);
+        when(redis.execute(anyLongScript(), anyList(), any(Object[].class))).thenReturn(1L);
         assertEquals(SourceMarketStateWriter.Result.UPDATED, writer.write(event));
-        verify(redis).execute(any(RedisScript.class), eq(keys), eq("1"), eq(String.valueOf(time)),
+        verify(redis).execute(anyLongScript(), eq(keys), eq("1"), eq(String.valueOf(time)),
                 eq(String.valueOf(time + 120_000)), payload.capture(), eq("100"), eq("0.95"), eq("300000"));
         var state = JsonUtil.fromJsonToMap(payload.getValue());
         assertEquals("BTC-USDT", state.get("symbol"));
@@ -37,7 +41,7 @@ class SourceMarketStateWriterTest {
         assertEquals(0, new BigDecimal("100").compareTo(new BigDecimal(state.get("price").toString())));
         assertEquals(0, new BigDecimal("0.95").compareTo(new BigDecimal(state.get("dqScore").toString())));
         assertEquals(time + 120_000, ((Number) state.get("validUntil")).longValue());
-        when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+        when(redis.execute(anyLongScript(), anyList(), any(Object[].class)))
                 .thenThrow(new IllegalStateException("unavailable"));
         assertThrows(IllegalStateException.class, () -> writer.write(event));
         assertEquals(1, registry.get("collector.source.quote.write").tag("result", "ERROR").counter().count());

@@ -22,7 +22,6 @@ import java.util.List;
  */
 @Slf4j
 @Component
-@SuppressWarnings("deprecation") // Scheduler remains attached to legacy Java report fallback until Python review fully owns it.
 public class NarrativeReportScheduler {
 
     static final String DAILY_TASK_NAME = "cognition-narrative-daily";

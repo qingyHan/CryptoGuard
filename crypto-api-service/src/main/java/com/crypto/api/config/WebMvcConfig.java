@@ -43,7 +43,6 @@ public class WebMvcConfig implements WebMvcConfigurer {
      * @param converters 消息转换器列表
      */
     @Override
-    @SuppressWarnings("null")
     public void extendMessageConverters(@NonNull List<HttpMessageConverter<?>> converters) {
         boolean hasByteArrayConverter = false;
         for (int i = 0; i < converters.size(); i++) {
@@ -68,7 +67,6 @@ public class WebMvcConfig implements WebMvcConfigurer {
     }
 
     @Override
-    @SuppressWarnings("null")
     public void addInterceptors(@NonNull InterceptorRegistry registry) {
         // 内部 API 统一鉴权，最高优先级，未通过直接拒绝（早于限流/审计）
         registry.addInterceptor(internalApiAuthInterceptor)

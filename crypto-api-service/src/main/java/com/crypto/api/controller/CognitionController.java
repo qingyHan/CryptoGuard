@@ -58,7 +58,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 
@@ -77,7 +76,6 @@ import com.crypto.cognition.report.MonthlyReviewService;
 @Slf4j
 @RestController
 @RequestMapping("/api/cognition")
-@SuppressWarnings("deprecation") // 路由所有权表仍需引用待退役的 Java 降级实现。
 public class CognitionController {
 
     /** 认知响应信封的 source（FR-37）：由 Sidecar 生成，或确定性降级。 */

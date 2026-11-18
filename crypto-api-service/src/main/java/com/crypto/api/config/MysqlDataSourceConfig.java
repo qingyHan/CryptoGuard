@@ -133,7 +133,6 @@ public class MysqlDataSourceConfig {
      */
     @Bean(name = "mysqlTransactionManager")
     @Primary
-    @SuppressWarnings("null")
     public DataSourceTransactionManager mysqlTransactionManager(DataSource mysqlDataSource) {
         return new DataSourceTransactionManager(mysqlDataSource);
     }
@@ -143,7 +142,6 @@ public class MysqlDataSourceConfig {
      */
     @Bean(name = "mysqlJdbcTemplate")
     @Primary
-    @SuppressWarnings("null")
     public JdbcTemplate mysqlJdbcTemplate(@Qualifier("mysqlDataSource") DataSource mysqlDataSource) {
         return new JdbcTemplate(mysqlDataSource);
     }

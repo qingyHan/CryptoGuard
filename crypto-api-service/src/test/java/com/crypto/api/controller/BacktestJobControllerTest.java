@@ -43,7 +43,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = BacktestJobController.class)
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
-@SuppressWarnings("null")
 class BacktestJobControllerTest {
 
     private static final String JOB = "0123456789abcdef0123456789abcdef";

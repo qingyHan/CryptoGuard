@@ -108,7 +108,6 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
      * 注册STOMP端点
      */
     @Override
-    @SuppressWarnings("null")
     public void registerStompEndpoints(@NonNull StompEndpointRegistry registry) {
         String[] origins = allowedOrigins.split(",");
         registry.addEndpoint("/ws")

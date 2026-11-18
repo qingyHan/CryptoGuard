@@ -93,7 +93,6 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     }
 
     @Override
-    @SuppressWarnings("null")
     public boolean preHandle(@NonNull HttpServletRequest request,
                              @NonNull HttpServletResponse response,
                              @NonNull Object handler) throws Exception {

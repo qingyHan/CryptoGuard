@@ -147,7 +147,10 @@ public class PaperTradingEngine {
     }
 
     private String rejectReason(Long timestamp) {
-        Long last = timestamp == null ? null : lastProcessedBarTimestamp();
+        if (timestamp == null) {
+            return null;
+        }
+        Long last = lastProcessedBarTimestamp();
         if (last == null) {
             return null;
         }

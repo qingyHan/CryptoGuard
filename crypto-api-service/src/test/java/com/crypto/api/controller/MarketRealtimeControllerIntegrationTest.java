@@ -32,7 +32,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = MarketRealtimeController.class)
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
-@SuppressWarnings("null")
 class MarketRealtimeControllerIntegrationTest {
 
     @Autowired
@@ -112,9 +111,9 @@ class MarketRealtimeControllerIntegrationTest {
 
     @Test
     void spreadNeedsTwoPricesButKeepsTheMeasuredZeroOfTwoEqualPrices() throws Exception {
-        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(
-                Map.of("stdSymbol", "BTC-USDT", "sourcePrices", Map.of("okx", 100)),
-                Map.of("stdSymbol", "BTC-USDT", "sourcePrices", Map.of("okx", 100, "binance", 100)));
+        when(marketDataService.getFusedTicker("BTC-USDT"))
+                .thenReturn(Map.of("stdSymbol", "BTC-USDT", "sourcePrices", Map.of("okx", 100)))
+                .thenReturn(Map.of("stdSymbol", "BTC-USDT", "sourcePrices", Map.of("okx", 100, "binance", 100)));
         mockMvc.perform(get("/api/market/spread").param("symbol", "BTC-USDT"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.highSourcePrice").value(100))

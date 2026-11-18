@@ -587,7 +587,10 @@ public class TradeEventProcessor {
     }
 
     private boolean isIngressPressureMode(BlockingDeque<PendingTrade> queue) {
-        int capacity = queue == null ? Math.max(1, ingressQueueCapacity) : queue.size() + queue.remainingCapacity();
+        if (queue == null) {
+            return false;
+        }
+        int capacity = queue.size() + queue.remainingCapacity();
         if (capacity <= 0) {
             return false;
         }

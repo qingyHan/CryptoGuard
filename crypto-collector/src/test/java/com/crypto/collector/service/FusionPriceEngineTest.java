@@ -58,7 +58,11 @@ class FusionPriceEngineTest {
                 key != null && key.startsWith("cognition:trust:deviation:")))).thenReturn(null);
         engine = new FusionPriceEngine(redisTemplate, sourceHealthService, fusedTickerClickHouseWriter,
                 new MarketQuotePolicy(120_000, 10_000), new SimpleMeterRegistry());
-        lenient().when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenReturn(1L);
+        lenient().when(redisTemplate.execute(anyLongScript(), anyList(), any(Object[].class))).thenReturn(1L);
+    }
+
+    private static RedisScript<Long> anyLongScript() {
+        return any();
     }
 
     private List<String> trustKeys(String source) {
@@ -92,7 +96,7 @@ class FusionPriceEngineTest {
         assertEquals("UNAVAILABLE", published.get("availability"));
         assertEquals("BTC-USDT", published.get("symbol"));
         assertTrue(!published.containsKey("price") && !published.containsKey("fusedPrice"));
-        verify(redisTemplate).execute(any(RedisScript.class),
+        verify(redisTemplate).execute(anyLongScript(),
                 eq(List.of("market:fused:BTC-USDT", "market:price:fused:BTC-USDT")),
                 anyString(), eq("0"), eq("0"), anyString(), eq(""), eq("130000"));
     }
@@ -112,7 +116,7 @@ class FusionPriceEngineTest {
         assertEquals(2, engine.updateFusedMarketState("BTC-USDT"));
 
         var payload = ArgumentCaptor.forClass(String.class);
-        verify(redisTemplate).execute(any(RedisScript.class),
+        verify(redisTemplate).execute(anyLongScript(),
                 eq(List.of("market:fused:BTC-USDT", "market:price:fused:BTC-USDT")),
                 anyString(), eq("1"), eq(String.valueOf(deadline)), payload.capture(), anyString(), anyString());
         var state = JsonUtil.fromJsonToMap(payload.getValue());
@@ -132,8 +136,9 @@ class FusionPriceEngineTest {
                         JsonUtil.toJson(Map.of("price", 100, "dqScore", 1, "eventTime", now)));
         when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(null);
         when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
-        when(valueOperations.multiGet(trustKeys("okx"))).thenReturn(
-                List.of("1", String.valueOf(now)), List.of("1", String.valueOf(now - 600_000)));
+        when(valueOperations.multiGet(trustKeys("okx")))
+                .thenReturn(List.of("1", String.valueOf(now)))
+                .thenReturn(List.of("1", String.valueOf(now - 600_000)));
         when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(1);
         when(sourceHealthService.coverageRatio(anyInt(), eq(1))).thenCallRealMethod();
         engine.updateFusedMarketState("BTC-USDT");
@@ -163,7 +168,7 @@ class FusionPriceEngineTest {
 
         assertEquals(1, engine.updateFusedMarketState("BTC-USDT"));
         ArgumentCaptor<String> captured = ArgumentCaptor.forClass(String.class);
-        verify(redisTemplate).execute(any(RedisScript.class),
+        verify(redisTemplate).execute(anyLongScript(),
                 eq(List.of("market:fused:BTC-USDT", "market:price:fused:BTC-USDT")), anyString(), eq("1"),
                 anyString(), captured.capture(), anyString(), anyString());
         Map<?, ?> trust = (Map<?, ?>) ((Map<?, ?>) JsonUtil.fromJsonToMap(captured.getValue())
@@ -230,7 +235,7 @@ class FusionPriceEngineTest {
                         && new BigDecimal("100").compareTo(snapshot.fusedPrice()) == 0
                         && snapshot.sourcePrices().size() == 2
                         && snapshot.sourceWeights().size() == 2));
-        verify(redisTemplate, times(2)).execute(any(RedisScript.class),
+        verify(redisTemplate, times(2)).execute(anyLongScript(),
                 eq(List.of("market:fused:BTC-USDT", "market:price:fused:BTC-USDT")),
                 anyString(), eq("1"), anyString(), anyString(), eq("100"), anyString());
         verify(hashOperations, times(2))
@@ -280,7 +285,7 @@ class FusionPriceEngineTest {
                 "融合边界延迟应来自报价 eventTime，而非固定常数或采集入口时间");
 
         ArgumentCaptor<String> stateCaptor = ArgumentCaptor.forClass(String.class);
-        verify(redisTemplate, times(2)).execute(any(RedisScript.class),
+        verify(redisTemplate, times(2)).execute(anyLongScript(),
                 eq(List.of("market:fused:BTC-USDT", "market:price:fused:BTC-USDT")), anyString(), eq("1"),
                 anyString(), stateCaptor.capture(), anyString(), anyString());
         for (String state : stateCaptor.getAllValues()) {
@@ -309,7 +314,7 @@ class FusionPriceEngineTest {
         engine.updateFusedMarketState("BTC-USDT");
 
         ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
-        verify(redisTemplate).execute(any(RedisScript.class),
+        verify(redisTemplate).execute(anyLongScript(),
                 eq(List.of("market:fused:BTC-USDT", "market:price:fused:BTC-USDT")), anyString(), eq("1"),
                 anyString(), payloadCaptor.capture(), anyString(), anyString());
         Object thresholds = JsonUtil.fromJsonToMap(payloadCaptor.getValue()).get("thresholds");
@@ -341,7 +346,7 @@ class FusionPriceEngineTest {
         engine.updateFusedMarketState("BTC-USDT");
 
         ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
-        verify(redisTemplate).execute(any(RedisScript.class),
+        verify(redisTemplate).execute(anyLongScript(),
                 eq(List.of("market:fused:BTC-USDT", "market:price:fused:BTC-USDT")), anyString(), eq("1"),
                 anyString(), payloadCaptor.capture(), anyString(), anyString());
         Map<String, Object> fusedPayload = JsonUtil.fromJsonToMap(payloadCaptor.getValue());

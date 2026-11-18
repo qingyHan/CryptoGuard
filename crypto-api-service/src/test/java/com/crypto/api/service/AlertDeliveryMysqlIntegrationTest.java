@@ -2,8 +2,6 @@ package com.crypto.api.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import com.crypto.api.entity.AlertNotificationDelivery;
-import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertIngestionReceiptMapper;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
 import com.crypto.api.repository.AlertRecordMapper;
@@ -35,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 /** 仅连接调用方显式提供的隔离 MySQL，验证真实事务、JSON 映射和并发领取。 */
 @EnabledIfSystemProperty(named = "test.alert.mysql.url", matches = ".+")
 @Timeout(120)
+@SuppressWarnings("resource")
 class AlertDeliveryMysqlIntegrationTest {
     @Test
     void rollbackReplayRestartAndConcurrentDispatchPreserveIntent() throws Exception {

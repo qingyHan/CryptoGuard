@@ -918,32 +918,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         return com.crypto.common.utils.SymbolUtils.normalizeSymbol(symbol.trim());
     }
 
-    private void closeOkxGroupMappings(List<String> groupSymbols) {
-        closeSharedMappings(clientMap, groupSymbols);
-    }
-
-    private void closeBinanceGroupMappings(List<String> groupSymbols) {
-        closeSharedMappings(binanceClientMap, groupSymbols);
-    }
-
-    private <T extends org.java_websocket.client.WebSocketClient> void closeSharedMappings(Map<String, T> mapping, List<String> groupSymbols) {
-        Set<T> clientsToClose = new LinkedHashSet<>();
-        for (String symbol : groupSymbols) {
-            T existing = mapping.remove(symbol);
-            if (existing != null) {
-                clientsToClose.add(existing);
-            }
-        }
-        clientsToClose.forEach(client -> {
-            try {
-                client.close();
-            } catch (Exception failure) {
-                log.debug("Best-effort shared client close failed: type={}",
-                        failure.getClass().getSimpleName());
-            }
-        });
-    }
-
     private <T extends org.java_websocket.client.WebSocketClient> boolean isSharedClientHealthy(
             Map<String, T> mapping,
             List<String> groupSymbols,
@@ -1230,10 +1204,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     private Object loadDqRemediationPayload() {
         return stringRedisTemplate == null ? null : stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
-    }
-
-    private String stringValue(Object value) {
-        return value == null ? "" : String.valueOf(value).trim();
     }
 
     private Map<String, Object> toMap(Object value) {

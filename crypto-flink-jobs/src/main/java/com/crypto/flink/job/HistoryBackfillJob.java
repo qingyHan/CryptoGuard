@@ -311,6 +311,8 @@ public class HistoryBackfillJob {
         if (stdSymbol == null || stdSymbol.isBlank() || openTime == null || closeTime == null) {
             return null;
         }
+        Object tradesField = row.getArity() > 10 ? row.getField(10) : null;
+        int trades = tradesField instanceof Number number ? Math.max(0, number.intValue()) : 0;
         return new DwsKlineInsert(
                 stdSymbol,
                 openTime,
@@ -321,8 +323,7 @@ public class HistoryBackfillJob {
                 (BigDecimal) row.getField(7),
                 sanitizeNonNegative((BigDecimal) row.getField(8), 8),
                 sanitizeNonNegative((BigDecimal) row.getField(9), 8),
-                row.getArity() > 10 && row.getField(10) != null
-                        ? Math.max(0, ((Number) row.getField(10)).intValue()) : 0);
+                trades);
     }
 
     static AdsFeatureInsert toAdsInsert(Row row, List<BigDecimal> closes) {

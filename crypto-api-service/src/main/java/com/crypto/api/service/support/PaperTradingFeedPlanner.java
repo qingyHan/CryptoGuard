@@ -87,8 +87,8 @@ public class PaperTradingFeedPlanner {
             return result(base, bars, Status.GAP, Reason.UNSUPPORTED_STRATEGY, now, target, next);
         }
         TradingStrategy strategy = manual ? null : strategies.resolve(type);
-        int required = manual ? 1 : strategy.requiredBars(params);
-        int window = manual ? 1 : Math.max(properties.getStrategyWindowBars(), required);
+        int required = strategy == null ? 1 : strategy.requiredBars(params);
+        int window = strategy == null ? 1 : Math.max(properties.getStrategyWindowBars(), required);
         int limit = next == null ? window : window + properties.getMaxBarsPerBatch() - 1;
         if (limit > MAX_LIMIT) {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
@@ -125,9 +125,10 @@ public class PaperTradingFeedPlanner {
                     .open(kline.getOpen()).close(kline.getClose()).interval(interval.value())
                     .dataSource("REALTIME_KLINE").feedMode("REALTIME")
                     .dataFreshnessMs(Math.max(0, now - next)).build();
-            if (manual) {
-                boolean instructed = !recovery && request != null && request.getSignal() != null && !request.getSignal().isBlank();
-                String signal = instructed ? request.getSignal().trim().toUpperCase(java.util.Locale.ROOT) : "HOLD";
+            if (strategy == null) {
+                String rawSignal = (!recovery && request != null) ? request.getSignal() : null;
+                boolean instructed = rawSignal != null && !rawSignal.isBlank();
+                String signal = instructed ? rawSignal.trim().toUpperCase(java.util.Locale.ROOT) : "HOLD";
                 if (!List.of("BUY", "SELL", "HOLD").contains(signal)) {
                     throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "unsupported paper trading signal");
                 }

@@ -48,7 +48,6 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
-@SuppressWarnings("null")
 public class MarketDataServiceImpl implements MarketDataService {
 
     private static final List<String> DEFAULT_MARKET_SYMBOLS = List.of(

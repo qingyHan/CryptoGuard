@@ -298,7 +298,6 @@ public class CaseLibraryService implements CaseLibrarySource {
                         }
                         double high = k.getHigh() != null ? k.getHigh().doubleValue() : k.getClose().doubleValue();
                         double low = k.getLow() != null ? k.getLow().doubleValue() : k.getClose().doubleValue();
-                        double close = k.getClose().doubleValue();
 
                         // 30 分钟区间的分钟 OHLC 回撤估计；同桶内高低点的先后次序不可知。
                         if (!kTime.isAfter(limit30m)) {

@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 /** 交易持久化的隔离数据库：真实迁移、MyBatis 与同源的生产事务代理。 */
+@SuppressWarnings("resource")
 public final class MysqlTestDatabase implements AutoCloseable {
     private static final String TEST_ROOT_PASSWORD = "execution-test-root-password";
     private final GenericContainer<?> container;

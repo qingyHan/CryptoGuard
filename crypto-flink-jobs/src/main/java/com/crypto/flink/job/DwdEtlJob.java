@@ -506,10 +506,6 @@ public class DwdEtlJob {
         private transient DeduplicationMetrics metrics;
         private final Duration stateTtl;
 
-        private TradeDeduplicator() {
-            this(Duration.ofHours(48));
-        }
-
         TradeDeduplicator(DeduplicationMetrics metrics) {
             this(Duration.ofHours(48), metrics);
         }

@@ -53,7 +53,8 @@ class PaperTradingEngineParityTest {
             snapshot = wrapped.onBar(request(bar));
         }
 
-        assertParity(finalizedResult(direct), snapshot.getResult());
+        assertThat(snapshot).isNotNull();
+        assertParity(finalizedResult(direct), java.util.Objects.requireNonNull(snapshot).getResult());
         assertThat(wrapped.snapshotState().getCash())
                 .as("现金状态必须一致")
                 .isEqualByComparingTo(direct.snapshotState().getCash());
@@ -78,7 +79,8 @@ class PaperTradingEngineParityTest {
             snapshot = wrapped.onBar(request(bar));
         }
 
-        assertParity(finalizedResult(direct), snapshot.getResult());
+        assertThat(snapshot).isNotNull();
+        assertParity(finalizedResult(direct), java.util.Objects.requireNonNull(snapshot).getResult());
     }
 
     @Test
@@ -96,7 +98,8 @@ class PaperTradingEngineParityTest {
         wrapped.onBar(request(new BarFixture(60_000L, "100", "101", "buy")));
         PaperTradingSnapshot snapshot = wrapped.onBar(request(new BarFixture(120_000L, "101", "104", "sell")));
 
-        assertParity(finalizedResult(direct), snapshot.getResult());
+        assertThat(snapshot).isNotNull();
+        assertParity(finalizedResult(direct), java.util.Objects.requireNonNull(snapshot).getResult());
     }
 
     /** 直喂路径补齐与封装层 snapshot() 相同的指标计算步骤，保证比较口径一致 */

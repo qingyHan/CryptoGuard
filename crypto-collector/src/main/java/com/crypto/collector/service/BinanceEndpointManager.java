@@ -22,7 +22,6 @@ import java.net.URI;
  */
 @Slf4j
 @Component
-@SuppressWarnings("null")
 public class BinanceEndpointManager {
 
     private static final String DEFAULT_BINANCE_WS_BASE_URL = "wss://stream.binance.com:9443";

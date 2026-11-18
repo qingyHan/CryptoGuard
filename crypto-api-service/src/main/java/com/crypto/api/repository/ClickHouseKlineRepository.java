@@ -86,7 +86,6 @@ class ClickHouseKlineRepository {
             if (endTime != null) paramList.add(toClickHouseDateTime(endTime));
             paramList.add(effectiveLimit);
 
-            @SuppressWarnings("null")
             List<KlineData> result = clickHouseJdbcTemplate.query(
                     sql.toString(),
                     new KlineDataRowMapper(),
@@ -135,7 +134,6 @@ class ClickHouseKlineRepository {
             if (endTime != null) paramList.add(toClickHouseDateTime(endTime));
             if (limit != null && limit > 0) paramList.add(limit);
 
-            @SuppressWarnings("null")
             List<KlineData> result = clickHouseJdbcTemplate.query(
                     sql.toString(),
                     new CanonicalKlineDataRowMapper(spec.interval()),

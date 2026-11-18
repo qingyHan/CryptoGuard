@@ -49,7 +49,6 @@ public class ModelTrainingGovernanceService {
 
     private final ModelProperties properties;
     private final ControlledModelTrainingExecutor executor;
-    private final ModelVersionRegistry modelVersionRegistry;
     private final ModelTrainingRunMapper trainingRunMapper;
     private final ModelShadowComparisonMapper shadowComparisonMapper;
     private final FeatureModelRepository featureModelRepository;
@@ -67,7 +66,6 @@ public class ModelTrainingGovernanceService {
             ObjectProvider<ModelTrainingPersistenceService> persistenceService) {
         this.properties = properties;
         this.executor = executor;
-        this.modelVersionRegistry = modelVersionRegistry;
         this.trainingRunMapper = trainingRunMapper == null ? null : trainingRunMapper.getIfAvailable();
         this.shadowComparisonMapper = shadowComparisonMapper == null ? null : shadowComparisonMapper.getIfAvailable();
         this.featureModelRepository = featureModelRepository == null ? null : featureModelRepository.getIfAvailable();
@@ -82,7 +80,6 @@ public class ModelTrainingGovernanceService {
             ModelShadowComparisonMapper shadowComparisonMapper) {
         this.properties = properties;
         this.executor = executor;
-        this.modelVersionRegistry = modelVersionRegistry;
         this.trainingRunMapper = trainingRunMapper;
         this.shadowComparisonMapper = shadowComparisonMapper;
         this.featureModelRepository = null;
@@ -100,7 +97,6 @@ public class ModelTrainingGovernanceService {
             ReadOnlyShadowComparisonExecutor shadowExecutor) {
         this.properties = properties;
         this.executor = executor;
-        this.modelVersionRegistry = modelVersionRegistry;
         this.trainingRunMapper = trainingRunMapper;
         this.shadowComparisonMapper = shadowComparisonMapper;
         this.featureModelRepository = featureModelRepository;
@@ -617,18 +613,6 @@ public class ModelTrainingGovernanceService {
                     "controlled training exceeded its full lifecycle timeout");
         }
         leaseCheck.assertUsable();
-    }
-
-    private String sha256(Path path) throws Exception {
-        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-        try (var input = java.nio.file.Files.newInputStream(path)) {
-            byte[] bytes = new byte[8192];
-            int read;
-            while ((read = input.read(bytes)) >= 0) {
-                digest.update(bytes, 0, read);
-            }
-        }
-        return java.util.HexFormat.of().formatHex(digest.digest());
     }
 
     private TrainingRunSnapshot toSnapshot(ModelTrainingRunEntity run,

@@ -99,7 +99,7 @@ public class DataFlowMonitorService {
             // 缺失或未来时间不能用读取时间代替，否则旧计数会被误判为新消息。
             boolean validMessageTime = received > 0 && lastMessageTs > 0L && lastMessageTs <= observedAt;
             Long lastMessageAgeMs = validMessageTime ? observedAt - lastMessageTs : null;
-            boolean stale = received > 0 && validMessageTime
+            boolean stale = received > 0 && lastMessageAgeMs != null
                     && lastMessageAgeMs > KAFKA_MESSAGE_STALE_THRESHOLD_MS;
             KafkaTopicMonitorService.TopicHealthSnapshot topicHealth = kafkaTopicMonitorService.evaluate();
 

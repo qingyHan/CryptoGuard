@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 显式连接本地验收库，仅执行一致性快照 SELECT，不建表、不写入或清理业务数据。 */
 @EnabledIfEnvironmentVariable(named = "TEST_MYSQL_PAGINATION_URL", matches = ".+")
+@SuppressWarnings("resource")
 class MysqlPaginationReadOnlyIntegrationTest {
     @Test
     void productionFactoryMustCountLimitAndFilterWithinSameSnapshot() throws Exception {
