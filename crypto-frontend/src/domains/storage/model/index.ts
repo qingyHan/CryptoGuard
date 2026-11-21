@@ -1,5 +1,6 @@
 export {
   isFinished,
+  latestJobOf,
   JOB_POLL_LIMIT_MS,
   JOB_POLL_MS,
   JOB_STATUS_TEXT,

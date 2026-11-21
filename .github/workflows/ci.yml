@@ -67,7 +67,24 @@ jobs:
             sleep 2
           done
           ch --query 'SELECT 1'
+          # 先建立上一版已登记的历史，验证真正的升级而不只是当前版本重复安装。
+          docker run --rm --network clickhouse-migration-test \
+            -e CLICKHOUSE_HOST=migration-clickhouse -e CLICKHOUSE_DB=release_schema \
+            -e CLICKHOUSE_PASSWORD=migration-test-password --entrypoint /bin/sh \
+            crypto-clickhouse-migrator:ci -c '
+              mkdir /tmp/prior-migrations
+              for schema in /migrations/schema-*.sql; do
+                if [ "${schema##*/}" \< schema-v202611210001-quarantine-retention.sql ]; then
+                  cp "$schema" /tmp/prior-migrations/
+                fi
+              done
+              /bin/sh /usr/local/bin/clickhouse-migrate /tmp/prior-migrations
+            '
+          ch --query "SELECT throwIf(position(create_table_query, 'toIntervalDay(60)') = 0) FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine'"
+          ch --query "INSERT INTO release_schema.ads_dq_event_quarantine (std_symbol, event_time, quarantined_at, reason_code, raw_event_json) VALUES ('AUDIT-USDT', now(), now(), 'UPGRADE_TEST', '{}')"
           migrate
+          ch --query "SELECT throwIf(position(create_table_query, 'toIntervalDay(90)') = 0) FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine'"
+          [[ $(ch --query 'SELECT count() FROM release_schema.ads_dq_event_quarantine') -eq 1 ]]
           expected=$(find docker/clickhouse/init -name 'schema-*.sql' | wc -l)
           [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
           [[ $(ch --query "SELECT count() FROM system.databases WHERE name = 'crypto_data'") -eq 0 ]]
@@ -102,6 +119,7 @@ jobs:
           docker build -f docker/mysql/Dockerfile.migrator -t crypto-mysql-migrator:ci .
           docker network create migration-test
           docker run -d --name migration-mysql --network migration-test \
+            -p 127.0.0.1::3306 \
             -e MYSQL_ROOT_PASSWORD=migration-test-password \
             -e MYSQL_DATABASE=crypto_analysis \
             "$MYSQL_IMAGE"
@@ -139,6 +157,11 @@ jobs:
               -e FLYWAY_PASSWORD=migration-test-ddl-password \
               crypto-mysql-migrator:ci "$command"
           done
+
+          port=$(docker port migration-mysql 3306/tcp | awk -F: '{print $NF}')
+          mvn -B -ntp -pl crypto-api-service -Dtest=AlertDeliveryMysqlIntegrationTest \
+            "-Dtest.alert.mysql.url=jdbc:mysql://127.0.0.1:${port}/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true" \
+            -Dtest.alert.mysql.user=root -Dtest.alert.mysql.password=migration-test-password test
 
       - name: MySQL migrator multi-architecture OCI layout
         run: |

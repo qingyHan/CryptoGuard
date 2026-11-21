@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.crypto.api.config.NotificationProperties;
 import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
@@ -19,15 +20,18 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Supplier;
 
 import static com.crypto.api.service.AlertNotificationRoutingService.*;
 
 /**
  * 已提交通知任务的唯一发送边界。每次只锁一条任务，其他副本跳过已锁行。
- * 外部调用受渠道超时约束；进程中断会释放事务锁，任务可重新领取。
+ * 外送前提交认领身份，外送后只允许当前持有者写回；进程中断后可在租约到期时接管。
  * 提供方不支持幂等时，发送成功但提交前崩溃仍可能重复，不能承诺恰好一次送达。
  */
 @Slf4j
@@ -41,6 +45,7 @@ public class AlertNotificationDispatcher {
     private final java.util.function.Supplier<LocalDateTime> clock;
     private final int maxAttempts;
     private final MeterRegistry meterRegistry;
+    private final Duration claimLease;
 
     /** C-09：尝试次数用尽、不再重试的投递。 */
     public static final String STATUS_DEAD_LETTER = "DEAD_LETTER";
@@ -53,7 +58,7 @@ public class AlertNotificationDispatcher {
             ObjectProvider<MeterRegistry> meterRegistryProvider) {
         this(mapper, webSocketPushService, channelClient, recipients, transactionManager, DateTimeUtil::nowUtc,
                 properties.getMaxAttempts(),
-                meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable());
+                meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable(), properties.getClaimLeaseMs());
     }
 
     public AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
@@ -61,7 +66,7 @@ public class AlertNotificationDispatcher {
             AlertNotificationRecipientAccess recipients,
             PlatformTransactionManager transactionManager, com.crypto.api.config.NotificationProperties properties) {
         this(mapper, webSocketPushService, channelClient, recipients, transactionManager, DateTimeUtil::nowUtc,
-                properties.getMaxAttempts(), null);
+                properties.getMaxAttempts(), null, properties.getClaimLeaseMs());
     }
 
     AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
@@ -77,9 +82,22 @@ public class AlertNotificationDispatcher {
             AlertNotificationRecipientAccess recipients,
             PlatformTransactionManager transactionManager, java.util.function.Supplier<LocalDateTime> clock,
             int maxAttempts, MeterRegistry meterRegistry) {
+        this(mapper, webSocketPushService, channelClient, recipients, transactionManager, clock,
+                maxAttempts, meterRegistry, new NotificationProperties().getClaimLeaseMs());
+    }
+
+    AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
+            RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients,
+            PlatformTransactionManager transactionManager, Supplier<LocalDateTime> clock,
+            int maxAttempts, MeterRegistry meterRegistry, long claimLeaseMs) {
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("crypto.notification.max-attempts must be at least 1");
         }
+        if (claimLeaseMs < 1) {
+            throw new IllegalArgumentException("crypto.notification.claim-lease-ms must be positive");
+        }
+        this.claimLease = Duration.ofMillis(claimLeaseMs);
         this.maxAttempts = maxAttempts;
         this.mapper = mapper;
         this.webSocketPushService = webSocketPushService;
@@ -165,7 +183,20 @@ public class AlertNotificationDispatcher {
             attempt = AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION");
         }
         final AlertNotificationChannelClient.DeliveryAttempt finalAttempt = attempt;
-        return transaction.execute(tx -> finalizeDelivery(row, finalAttempt, clock.get()));
+        return transaction.execute(tx -> {
+            AlertNotificationDelivery owned = mapper.selectOne(new QueryWrapper<AlertNotificationDelivery>()
+                    .eq("id", row.getId()).eq("claim_token", row.getClaimToken())
+                    .eq("delivery_status", status)
+                    .last("LIMIT 1 FOR UPDATE"));
+            if (owned == null) {
+                if (meterRegistry != null) {
+                    meterRegistry.counter("notification.delivery.ownership_lost").increment();
+                }
+                log.warn("通知认领已被接管，忽略旧执行者结果: deliveryId={}", row.getId());
+                return null;
+            }
+            return finalizeDelivery(owned, finalAttempt, clock.get(), false);
+        });
     }
 
     private boolean isExternalHttpChannel(AlertNotificationDelivery row) {
@@ -175,6 +206,7 @@ public class AlertNotificationDispatcher {
 
     private ClaimedDelivery claimExternalDelivery(AlertNotificationDelivery row) {
         LocalDateTime now = clock.get();
+        row.setClaimToken(null);
         if (!recipients.allows(row)) {
             row.setDeliveryStatus(STATUS_SKIPPED);
             row.setRoutingReason(AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
@@ -197,8 +229,15 @@ public class AlertNotificationDispatcher {
             if (mapper.updateById(row) != 1) throw new IllegalStateException("静默延期写回失败");
             return ClaimedDelivery.completed(STATUS_PENDING);
         }
-        // 在短事务内写入 30 秒认领租约并释放数据库连接，避免外送 HTTP 期间长时间占住行锁与连接。
-        row.setNextAttemptAt(now.plusSeconds(30));
+        int attempts = row.getAttemptCount() == null ? 0 : row.getAttemptCount();
+        if (attempts >= maxAttempts) {
+            return ClaimedDelivery.completed(finalizeDelivery(row,
+                    AlertNotificationChannelClient.DeliveryAttempt.failed("CLAIM_ATTEMPTS_EXHAUSTED"), now, false));
+        }
+        // 外送尝试先落账，崩溃或迟到结果不能使尝试次数回退。
+        row.setAttemptCount(attempts + 1);
+        row.setClaimToken(UUID.randomUUID().toString());
+        row.setNextAttemptAt(now.plus(claimLease));
         row.setUpdatedAt(now);
         if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务认领写回失败");
         return ClaimedDelivery.external(row, payload);
@@ -272,8 +311,14 @@ public class AlertNotificationDispatcher {
 
     private String finalizeDelivery(AlertNotificationDelivery row,
             AlertNotificationChannelClient.DeliveryAttempt attempt, LocalDateTime now) {
-        int count = (row.getAttemptCount() == null ? 0 : row.getAttemptCount()) + 1;
+        return finalizeDelivery(row, attempt, now, true);
+    }
+
+    private String finalizeDelivery(AlertNotificationDelivery row,
+            AlertNotificationChannelClient.DeliveryAttempt attempt, LocalDateTime now, boolean countAttempt) {
+        int count = (row.getAttemptCount() == null ? 0 : row.getAttemptCount()) + (countAttempt ? 1 : 0);
         row.setAttemptCount(count);
+        row.setClaimToken(null);
         row.setDeliveredAt(STATUS_DELIVERED.equals(attempt.status()) ? now : null);
         if (STATUS_FAILED.equals(attempt.status()) && count >= maxAttempts) {
             // C-09：次数用尽进入死信，保留载荷与最后一次失败原因，不再排入重试

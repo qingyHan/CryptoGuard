@@ -1,6 +1,8 @@
 package com.crypto.api.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -23,6 +25,9 @@ import java.time.LocalDateTime;
 public class LifecycleJobRun implements Serializable {
 
     private static final long serialVersionUID = 1L;
+    public static final String STATUS_RUNNING = "RUNNING";
+    public static final String STATUS_SUCCESS = "SUCCESS";
+    public static final String STATUS_FAILED = "FAILED";
 
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
@@ -39,22 +44,33 @@ public class LifecycleJobRun implements Serializable {
     @TableField("status")
     private String status;
 
+    @JsonIgnore
+    @TableField(value = "claim_token", updateStrategy = FieldStrategy.ALWAYS)
+    private String claimToken;
+
+    @JsonIgnore
+    @TableField(value = "lease_until", updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDateTime leaseUntil;
+
+    @TableField("attempt_count")
+    private Integer attemptCount;
+
     @TableField("start_at")
     private LocalDateTime startAt;
 
-    @TableField("end_at")
+    @TableField(value = "end_at", updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime endAt;
 
-    @TableField("bytes_before")
+    @TableField(value = "bytes_before", updateStrategy = FieldStrategy.ALWAYS)
     private Long bytesBefore;
 
-    @TableField("bytes_after")
+    @TableField(value = "bytes_after", updateStrategy = FieldStrategy.ALWAYS)
     private Long bytesAfter;
 
-    @TableField("reclaimed_bytes")
+    @TableField(value = "reclaimed_bytes", updateStrategy = FieldStrategy.ALWAYS)
     private Long reclaimedBytes;
 
-    @TableField("error_summary")
+    @TableField(value = "error_summary", updateStrategy = FieldStrategy.ALWAYS)
     private String errorSummary;
 
     @TableField("created_by")

@@ -43,11 +43,16 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'backtest_jobs'
                   AND INDEX_NAME = 'uk_backtest_job_id' AND NON_UNIQUE = 0
               ) AS backtest_jobs_ready,
-              2 = (
+              3 = (
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'alert_notification_deliveries'
-                  AND COLUMN_NAME IN ('attempt_count', 'next_attempt_at')
+                  AND COLUMN_NAME IN ('attempt_count', 'next_attempt_at', 'claim_token')
               ) AS alert_outbox_ready,
+              3 = (
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'lifecycle_job_runs'
+                  AND COLUMN_NAME IN ('claim_token', 'lease_until', 'attempt_count')
+              ) AS lifecycle_claim_ready,
               EXISTS (
                 SELECT 1 FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'alert_records'

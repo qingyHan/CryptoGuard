@@ -26,6 +26,8 @@ public class StorageGovernanceProperties {
      * 自动任务最大重试次数
      */
     private int maxRetries = 2;
+    /** 中断清理超过有效期后可由新执行者重新执行。 */
+    private long lifecycleLeaseMs = 300000;
 
     /**
      * Lakehouse ODS 路径

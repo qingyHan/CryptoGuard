@@ -148,7 +148,7 @@ function serveStorage(options: Options = {}) {
     user: 'auth/refresh.ok',
   }
   server.use(
-    http.post('/api/auth/refresh', () => respondWith(refresh[options.role ?? 'admin'])),
+    http.post('/api/auth/refresh', () => respondWith(refresh[options.role ?? 'ops'])),
     http.get('/api/admin/storage/overview', () => {
       calls.reads += 1
       return next('overview', options.overview, answer('storage/overview.captured'))()
@@ -197,6 +197,17 @@ async function startCleanup(user: ReturnType<typeof userEvent.setup>): Promise<H
 }
 
 describe('storage page · reading', () => {
+  it('a tenant administrator can read but cannot change global policies or run clean-up', async () => {
+    const calls = serveStorage({ role: 'admin' })
+    await renderStorage()
+    expect(await screen.findByRole('region', { name: '容量与风险' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '执行清理' })).toBeDisabled()
+    expect(screen.queryAllByRole('button', { name: /编辑/ })).toHaveLength(0)
+    expect(screen.getByText(/修改全局保留策略和执行清理需要运维权限/)).toBeInTheDocument()
+    expect(calls.saves).toEqual([])
+    expect(calls.runs).toEqual([])
+  })
+
   it('leads with the volume risk and its trend, then the stores, policies and latest run [E-G7-12→M76] [E-G7-14] [E-G7-17]', async () => {
     const calls = serveStorage()
     await renderStorage()
@@ -679,7 +690,11 @@ describe('storage page · clean-up', () => {
   it('stops asking after ten minutes and says where to look', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) })
+    let recovered = false
+    const overview = dataOf('storage/overview.captured')
+    const completed = { ...dataOf('storage/run.ok'), jobId: dataOf('storage/run.running')['jobId'], attemptCount: 2 }
     const calls = serveStorage({
+      overview: [() => ok(recovered ? { ...overview, latestJob: completed } : overview)],
       run: [answer('storage/preview.ok'), answer('storage/run.running')],
       job: [answer('storage/run.running')],
     })
@@ -699,6 +714,15 @@ describe('storage page · clean-up', () => {
     })
     expect(calls.jobs).toHaveLength(asked)
     expect(within(flow).getByRole('button', { name: '完成' })).toBeInTheDocument()
+    await user.click(within(flow).getByRole('button', { name: '完成' }))
+    recovered = true
+    await user.click(screen.getByRole('button', { name: '刷新' }))
+    const latest = screen.getByRole('region', { name: '最新作业' })
+    expect(await within(latest).findByText('成功')).toBeInTheDocument()
+    expect(within(latest).getByText('执行轮次')).toBeInTheDocument()
+    expect(within(latest).getByText('库表用量 清理前 / 后')).toBeInTheDocument()
+    expect(within(latest).getByText('2')).toBeInTheDocument()
+    expect(within(latest).getByText(/可能重复清理/)).toBeInTheDocument()
   }, 60_000)
 })
 

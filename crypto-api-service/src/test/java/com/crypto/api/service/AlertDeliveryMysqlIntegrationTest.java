@@ -6,6 +6,15 @@ import com.crypto.api.repository.AlertIngestionReceiptMapper;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.repository.UserMapper;
+import com.crypto.api.repository.LifecycleJobRunMapper;
+import com.crypto.api.repository.DataRetentionPolicyMapper;
+import com.crypto.api.repository.StorageUsageSnapshotMapper;
+import com.crypto.api.entity.DataRetentionPolicy;
+import com.crypto.api.entity.LifecycleJobRun;
+import com.crypto.api.entity.StorageUsageSnapshot;
+import com.crypto.api.config.StorageGovernanceProperties;
+import com.crypto.api.entity.AlertNotificationDelivery;
+import com.crypto.api.entity.User;
 import com.crypto.api.repository.UserSymbolPreferenceMapper;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.api.service.impl.AlertServiceImpl;
@@ -23,9 +32,20 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.List;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.time.LocalDateTime;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import com.alibaba.druid.pool.DruidDataSource;
+import org.springframework.dao.DataAccessResourceFailureException;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,6 +55,254 @@ import static org.mockito.ArgumentMatchers.any;
 @Timeout(120)
 @SuppressWarnings("resource")
 class AlertDeliveryMysqlIntegrationTest {
+    @Test
+    void lifecycleRejectsTransactionalCallersAndReleasesPoolBeforeExternalWork() throws Exception {
+        try (var dataSource = new DruidDataSource()) {
+            dataSource.setUrl(System.getProperty("test.alert.mysql.url"));
+            dataSource.setUsername(System.getProperty("test.alert.mysql.user", "root"));
+            dataSource.setPassword(System.getProperty("test.alert.mysql.password"));
+            dataSource.setMaxActive(2);
+            dataSource.setMaxWait(1000);
+            Flyway.configure().dataSource(dataSource).locations("filesystem:"
+                    + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+            dataSource.setMaxActive(1);
+            var config = new MybatisConfiguration();
+            config.setMapUnderscoreToCamelCase(true);
+            config.setCacheEnabled(false);
+            config.addMapper(LifecycleJobRunMapper.class);
+            var sqlFactory = new MybatisSqlSessionFactoryBean();
+            sqlFactory.setDataSource(dataSource);
+            sqlFactory.setConfiguration(config);
+            var runs = new SqlSessionTemplate(sqlFactory.getObject()).getMapper(LifecycleJobRunMapper.class);
+            var policies = mock(DataRetentionPolicyMapper.class);
+            when(policies.selectList(any())).thenReturn(List.of(DataRetentionPolicy.builder()
+                    .layer("CLICKHOUSE_KLINE_DATA").ttlDays(30).enabled(1).build()));
+            var jdbc = new JdbcTemplate(dataSource);
+            var external = mock(JdbcTemplate.class);
+            when(external.update(anyString(), any(Object.class))).thenAnswer(call -> {
+                assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+                assertFalse(TransactionSynchronizationManager.isSynchronizationActive());
+                assertEquals(0, dataSource.getActiveCount());
+                assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM lifecycle_job_runs WHERE created_by = 222 AND status = 'RUNNING'", Integer.class));
+                assertEquals(0, dataSource.getActiveCount());
+                throw new DataAccessResourceFailureException("synthetic external failure");
+            });
+            var properties = new StorageGovernanceProperties();
+            properties.setSnapshotEnabled(false);
+            var manager = new DataSourceTransactionManager(dataSource);
+            var snapshots = mock(StorageUsageSnapshotMapper.class);
+            var target = new StorageGovernanceService(policies, runs, snapshots, jdbc, external, properties,
+                    new StorageLifecycleJobStore(runs, snapshots, manager, properties));
+            assertThrows(IllegalStateException.class, () -> new TransactionTemplate(manager).execute(tx ->
+                    target.triggerLifecycleJob("RETENTION_CYCLE", "manual", 222L, true, false)));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM lifecycle_job_runs WHERE created_by = 222", Integer.class));
+            var result = target.triggerLifecycleJob("RETENTION_CYCLE", "manual", 222L, true, false);
+            assertNotNull(result);
+            assertEquals("FAILED", result.getStatus());
+            assertEquals("CLICKHOUSE_KLINE_DATA: DataAccessResourceFailureException", result.getErrorSummary());
+            assertEquals("FAILED", jdbc.queryForObject("SELECT status FROM lifecycle_job_runs WHERE job_id = ?", String.class, result.getJobId()));
+            verify(external).update(contains("SETTINGS mutations_sync = 1"), any(Object.class));
+            runs.deleteById(result.getId());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void expiredHttpClaimCannotOverwriteItsSuccessor(boolean successorSucceeds) throws Exception {
+        var database = deliveryDatabase();
+        var deliveries = database.deliveries();
+        var manager = database.manager();
+        var users = mock(UserMapper.class);
+        when(users.selectById(42L)).thenReturn(User.builder().id(42L).tenantId(1L).username("claim-test").status(1).build());
+        var recipients = new AlertNotificationRecipientAccess(users);
+        var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
+        var row = retryableDelivery(now.get());
+        deliveries.insert(row);
+        var slow = mock(AlertNotificationChannelClient.class);
+        var fast = mock(AlertNotificationChannelClient.class);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(slow.sendPayload(any(), any(), any())).thenAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            entered.countDown();
+            assertTrue(release.await(15, TimeUnit.SECONDS));
+            return successorSucceeds ? AlertNotificationChannelClient.DeliveryAttempt.failed("OLD_TIMEOUT")
+                    : AlertNotificationChannelClient.DeliveryAttempt.delivered("OLD_ACCEPTED");
+        });
+        when(fast.sendPayload(any(), any(), any())).thenAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            return successorSucceeds ? AlertNotificationChannelClient.DeliveryAttempt.delivered("NEW_ACCEPTED")
+                    : AlertNotificationChannelClient.DeliveryAttempt.failed("NEW_FAILED");
+        });
+        var realtime = mock(RealtimeEventPublisher.class);
+        var first = new AlertNotificationDispatcher(deliveries, realtime, slow, recipients, manager, now::get, 8);
+        var second = new AlertNotificationDispatcher(deliveries, realtime, fast, recipients, manager, now::get, 8);
+        try (var pool = Executors.newFixedThreadPool(1)) {
+            var running = pool.submit(() -> first.retryFailedDeliveries(1L, 42L, 1));
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+            var claimed = deliveries.selectById(row.getId());
+            assertNotNull(claimed.getClaimToken());
+            assertEquals(1, claimed.getAttemptCount());
+            now.set(now.get().plusSeconds(31));
+            second.retryFailedDeliveries(1L, 42L, 1);
+            release.countDown();
+            assertEquals(1, running.get(10, TimeUnit.SECONDS).get("skipped"));
+        } finally {
+            release.countDown();
+        }
+        var result = deliveries.selectById(row.getId());
+        assertEquals(successorSucceeds ? "DELIVERED" : "FAILED", result.getDeliveryStatus());
+        assertEquals(successorSucceeds ? "NEW_ACCEPTED" : "NEW_FAILED", result.getRoutingReason());
+        assertEquals(2, result.getAttemptCount());
+        assertNull(result.getClaimToken());
+        verify(slow).sendPayload(any(), any(), eq(row.getIdempotencyKey()));
+        verify(fast).sendPayload(any(), any(), eq(row.getIdempotencyKey()));
+        deliveries.deleteById(row.getId());
+    }
+
+    @Test
+    void acceptedHttpDeliveryCanBeReclaimedAfterWritebackFailureAndRestart() throws Exception {
+        var database = deliveryDatabase();
+        var deliveries = database.deliveries();
+        var faulty = mock(AlertNotificationDeliveryMapper.class, delegatesTo(deliveries));
+        var writes = new AtomicInteger();
+        doAnswer(call -> {
+            if (writes.incrementAndGet() == 2) throw new DataAccessResourceFailureException("synthetic final write failure");
+            return deliveries.updateById((AlertNotificationDelivery) call.getArgument(0));
+        }).when(faulty).updateById(any(AlertNotificationDelivery.class));
+        var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
+        var row = retryableDelivery(now.get());
+        deliveries.insert(row);
+        var client = mock(AlertNotificationChannelClient.class);
+        when(client.sendPayload(any(), any(), any())).thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("ACCEPTED"));
+        var recipients = recipientAccess();
+        var first = new AlertNotificationDispatcher(faulty, mock(RealtimeEventPublisher.class), client, recipients,
+                database.manager(), now::get, 8);
+        assertEquals(1, first.retryFailedDeliveries(1L, 42L, 1).get("failed"));
+        var claimed = deliveries.selectById(row.getId());
+        assertEquals("FAILED", claimed.getDeliveryStatus());
+        assertNotNull(claimed.getClaimToken());
+        assertEquals(1, claimed.getAttemptCount());
+        now.set(now.get().plusSeconds(31));
+        var restarted = new AlertNotificationDispatcher(deliveries, mock(RealtimeEventPublisher.class), client, recipients,
+                database.manager(), now::get, 8);
+        assertEquals(1, restarted.retryFailedDeliveries(1L, 42L, 1).get("delivered"));
+        assertEquals(2, deliveries.selectById(row.getId()).getAttemptCount());
+        assertNull(deliveries.selectById(row.getId()).getClaimToken());
+        verify(client, times(2)).sendPayload(any(), any(), eq(row.getIdempotencyKey()));
+        deliveries.deleteById(row.getId());
+    }
+
+    @Test
+    void lostWorkersConsumeAttemptBudgetAndCannotSendAfterItIsExhausted() throws Exception {
+        var database = deliveryDatabase();
+        var deliveries = database.deliveries();
+        var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
+        var row = retryableDelivery(now.get());
+        deliveries.insert(row);
+        var client = mock(AlertNotificationChannelClient.class);
+        when(client.sendPayload(any(), any(), any())).thenThrow(new AssertionError("synthetic worker loss after claim"));
+        var dispatcher = new AlertNotificationDispatcher(deliveries, mock(RealtimeEventPublisher.class), client, recipientAccess(),
+                database.manager(), now::get, 2);
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            assertThrows(AssertionError.class, () -> dispatcher.retryFailedDeliveries(1L, 42L, 1));
+            assertEquals(attempt, deliveries.selectById(row.getId()).getAttemptCount());
+            now.set(now.get().plusSeconds(31));
+        }
+        assertEquals(1, dispatcher.retryFailedDeliveries(1L, 42L, 1).get("deadLettered"));
+        var exhausted = deliveries.selectById(row.getId());
+        assertEquals("DEAD_LETTER", exhausted.getDeliveryStatus());
+        assertEquals(2, exhausted.getAttemptCount());
+        assertNull(exhausted.getClaimToken());
+        assertNull(exhausted.getNextAttemptAt());
+        verify(client, times(2)).sendPayload(any(), any(), any());
+        deliveries.deleteById(row.getId());
+    }
+
+    @Test
+    void interruptedLifecycleIsRecoveredUnderTheSameIdAndOldOwnerCannotPublish() throws Exception {
+        var database = deliveryDatabase();
+        var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
+        var properties = new StorageGovernanceProperties();
+        properties.setLifecycleLeaseMs(1000);
+        var brokenSnapshots = mock(StorageUsageSnapshotMapper.class, delegatesTo(database.snapshots()));
+        doThrow(new DataAccessResourceFailureException("synthetic snapshot write failure"))
+                .when(brokenSnapshots).insert(any(StorageUsageSnapshot.class));
+        var firstStore = new StorageLifecycleJobStore(database.runs(), brokenSnapshots, database.manager(), properties, now::get);
+        var policies = mock(DataRetentionPolicyMapper.class);
+        when(policies.selectList(any())).thenReturn(List.of(DataRetentionPolicy.builder()
+                .layer("CLICKHOUSE_KLINE_DATA").ttlDays(30).enabled(1).build()));
+        var external = mock(JdbcTemplate.class);
+        var jdbc = new JdbcTemplate(database.manager().getDataSource());
+        when(external.update(anyString(), any(Object.class))).thenAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isSynchronizationActive());
+            return 0;
+        });
+        var first = new StorageGovernanceService(policies, database.runs(), database.snapshots(), jdbc, external, properties, firstStore);
+        assertThrows(DataAccessResourceFailureException.class,
+                () -> first.triggerLifecycleJob("RETENTION_CYCLE", "manual", 333L, true, false));
+        var run = database.runs().selectOne(new QueryWrapper<LifecycleJobRun>()
+                .eq("created_by", 333L).eq("status", "RUNNING"));
+        assertNotNull(run);
+        assertNotNull(run.getClaimToken());
+        assertEquals(1, run.getAttemptCount());
+        var abandoned = new StorageLifecycleJobStore.Claim(run, run.getClaimToken());
+        now.set(now.get().plusSeconds(2));
+        var restartedStore = new StorageLifecycleJobStore(database.runs(), database.snapshots(), database.manager(), properties, now::get);
+        var restarted = new StorageGovernanceService(policies, database.runs(), database.snapshots(), jdbc, external, properties, restartedStore);
+        var recovered = restarted.recoverExpiredLifecycleJob();
+        assertNotNull(recovered);
+        assertEquals(run.getJobId(), recovered.getJobId());
+        assertEquals("SUCCESS", recovered.getStatus());
+        assertEquals(2, recovered.getAttemptCount());
+        run.setStatus("FAILED");
+        assertThrows(StorageLifecycleJobStore.OwnershipLostException.class, () -> firstStore.complete(abandoned, null));
+        var finalRun = database.runs().selectById(run.getId());
+        assertEquals("SUCCESS", finalRun.getStatus());
+        assertEquals(2, finalRun.getAttemptCount());
+        assertNull(finalRun.getClaimToken());
+        assertNull(finalRun.getLeaseUntil());
+        assertNull(restarted.recoverExpiredLifecycleJob());
+        verify(external, times(2)).update(contains("SETTINGS mutations_sync = 1"), any(Object.class));
+        database.runs().deleteById(run.getId());
+    }
+
+    private record DeliveryDatabase(AlertNotificationDeliveryMapper deliveries, DataSourceTransactionManager manager,
+            LifecycleJobRunMapper runs, StorageUsageSnapshotMapper snapshots) {}
+
+    private DeliveryDatabase deliveryDatabase() throws Exception {
+        var dataSource = new DriverManagerDataSource(System.getProperty("test.alert.mysql.url"),
+                System.getProperty("test.alert.mysql.user", "root"), System.getProperty("test.alert.mysql.password"));
+        Flyway.configure().dataSource(dataSource).locations("filesystem:"
+                + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+        var config = new MybatisConfiguration();
+        config.setMapUnderscoreToCamelCase(true);
+        config.setCacheEnabled(false);
+        config.addMapper(AlertNotificationDeliveryMapper.class);
+        config.addMapper(LifecycleJobRunMapper.class);
+        config.addMapper(StorageUsageSnapshotMapper.class);
+        var factory = new MybatisSqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setConfiguration(config);
+        var session = new SqlSessionTemplate(factory.getObject());
+        return new DeliveryDatabase(session.getMapper(AlertNotificationDeliveryMapper.class), new DataSourceTransactionManager(dataSource),
+                session.getMapper(LifecycleJobRunMapper.class), session.getMapper(StorageUsageSnapshotMapper.class));
+    }
+
+    private AlertNotificationRecipientAccess recipientAccess() {
+        var users = mock(UserMapper.class);
+        when(users.selectById(42L)).thenReturn(User.builder().id(42L).tenantId(1L).username("claim-test").status(1).build());
+        return new AlertNotificationRecipientAccess(users);
+    }
+
+    private AlertNotificationDelivery retryableDelivery(LocalDateTime now) {
+        return AlertNotificationDelivery.builder().tenantId(1L).userId(42L).username("claim-test")
+                .alertId("claim-" + UUID.randomUUID()).symbol("TEST-USDT").severity("HIGH")
+                .notificationType(AlertNotificationDelivery.TYPE_ALERT).channel("WEBHOOK")
+                .deliveryStatus("FAILED").payloadJson("{\"message\":\"synthetic\"}")
+                .idempotencyKey("claim-" + UUID.randomUUID()).attemptCount(0).createdAt(now).updatedAt(now).build();
+    }
+
     @Test
     void rollbackReplayRestartAndConcurrentDispatchPreserveIntent() throws Exception {
         String url = System.getProperty("test.alert.mysql.url");

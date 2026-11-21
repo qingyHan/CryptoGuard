@@ -83,15 +83,12 @@ public class AdminStorageController {
     private void requirePlatformMaintenanceAccess() {
         AuthContext context = CurrentUserContext.get();
         if (context == null) {
-            return;
+            throw BusinessException.unauthenticated("缺少有效的租户身份");
         }
         if (CurrentUserContext.isOps()) {
             return;
         }
-        if (CurrentUserContext.isAdmin() && Long.valueOf(1L).equals(context.getTenantId())) {
-            return;
-        }
-        throw BusinessException.forbidden("仅平台运维或默认平台租户管理员可执行全局生命周期变更与清理");
+        throw BusinessException.forbidden("仅平台运维可执行全局生命周期变更与清理");
     }
 
     @GetMapping("/lifecycle/jobs/{jobId}")

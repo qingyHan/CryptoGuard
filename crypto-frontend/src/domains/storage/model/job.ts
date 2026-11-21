@@ -22,6 +22,9 @@ export interface LifecycleJob {
   /** Lakehouse files deleted; MySQL and ClickHouse are not counted. */
   reclaimedBytes: number | undefined
   errorSummary: string | undefined
+  /** Includes restarted executions; older servers may not report it. */
+  attemptCount?: number | undefined
+  updatedAt?: number | undefined
 }
 
 const STATUSES: Readonly<Record<string, JobStatus>> = { SUCCESS: 'success', FAILED: 'failed', RUNNING: 'running' }
@@ -38,6 +41,8 @@ export function jobFrom(fields: Fields): LifecycleJob {
     bytesAfter: countIn(fields, 'bytesAfter'),
     reclaimedBytes: countIn(fields, 'reclaimedBytes'),
     errorSummary: textIn(fields, 'errorSummary'),
+    attemptCount: countIn(fields, 'attemptCount'),
+    updatedAt: momentIn(fields, 'updatedAt'),
   }
 }
 
@@ -51,6 +56,29 @@ export function jobAnswerFrom(data: unknown): LifecycleJob {
 
 /** A run is over once it succeeded or failed. */
 export const isFinished = (job: LifecycleJob): boolean => job.status === 'success' || job.status === 'failed'
+
+/** A refreshed overview can finish, or restart, the same run after this page stopped following it. */
+export function latestJobOf(
+  started: LifecycleJob | undefined,
+  listed: LifecycleJob | undefined,
+): LifecycleJob | undefined {
+  if (started === undefined) return listed
+  if (listed === undefined) return started
+  if (listed.jobId === started.jobId) {
+    if (
+      listed.attemptCount !== undefined &&
+      started.attemptCount !== undefined &&
+      listed.attemptCount !== started.attemptCount
+    )
+      return listed.attemptCount > started.attemptCount ? listed : started
+    if (listed.updatedAt !== undefined && started.updatedAt !== undefined && listed.updatedAt !== started.updatedAt)
+      return listed.updatedAt > started.updatedAt ? listed : started
+    return isFinished(listed) && !isFinished(started) ? listed : started
+  }
+  if (listed.startAt === undefined) return started
+  if (started.startAt === undefined) return listed
+  return listed.startAt > started.startAt ? listed : started
+}
 
 export const JOB_STATUS_TEXT: Readonly<Record<JobStatus, string>> = {
   success: '成功',

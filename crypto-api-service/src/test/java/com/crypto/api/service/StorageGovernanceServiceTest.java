@@ -2,15 +2,20 @@ package com.crypto.api.service;
 
 import com.crypto.api.config.StorageGovernanceProperties;
 import com.crypto.api.entity.DataRetentionPolicy;
+import com.crypto.api.entity.LifecycleJobRun;
+import com.crypto.api.entity.StorageUsageSnapshot;
 import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,15 +25,26 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 
 @ExtendWith(MockitoExtension.class)
 class StorageGovernanceServiceTest {
+
+    @BeforeEach
+    void allowAuditWrites() {
+        lenient().when(lifecycleJobRunMapper.insert(any(LifecycleJobRun.class))).thenReturn(1);
+        lenient().when(lifecycleJobRunMapper.updateById(any(LifecycleJobRun.class))).thenReturn(1);
+        lenient().when(lifecycleJobRunMapper.update(any(LifecycleJobRun.class), any())).thenReturn(1);
+        lenient().when(storageUsageSnapshotMapper.insert(any(StorageUsageSnapshot.class))).thenReturn(1);
+    }
 
     @Mock
     private DataRetentionPolicyMapper dataRetentionPolicyMapper;
@@ -54,6 +70,8 @@ class StorageGovernanceServiceTest {
         StorageGovernanceService service = buildService(
                 tempDir.resolve("missing-report.json"),
                 tempDir.resolve("no-such-volume").toString());
+        when(lifecycleJobRunMapper.selectOne(any())).thenReturn(LifecycleJobRun.builder()
+                .jobId("synthetic-recovered").status("SUCCESS").bytesBefore(1000L).bytesAfter(800L).attemptCount(2).build());
 
         Map<String, Object> overview = service.getStorageOverview();
         Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
@@ -61,6 +79,10 @@ class StorageGovernanceServiceTest {
         assertEquals("UNKNOWN", risk.get("level"));
         assertEquals("data-volume-path-missing", risk.get("reason"));
         assertEquals("UNAVAILABLE", risk.get("auditReportStatus"));
+        Map<?, ?> job = (Map<?, ?>) overview.get("latestJob");
+        assertEquals(1000L, job.get("bytesBefore"));
+        assertEquals(800L, job.get("bytesAfter"));
+        assertEquals(2, job.get("attemptCount"));
     }
 
     @Test
@@ -122,7 +144,7 @@ class StorageGovernanceServiceTest {
                 storageUsageSnapshotMapper,
                 mysqlJdbcTemplate,
                 clickHouseJdbcTemplate,
-                properties);
+                properties, jobStore());
         LocalDateTime bucketTs = LocalDateTime.of(2026, 4, 20, 19, 35, 0);
         when(storageUsageSnapshotMapper.selectOne(any()))
                 .thenReturn(com.crypto.api.entity.StorageUsageSnapshot.builder()
@@ -138,7 +160,7 @@ class StorageGovernanceServiceTest {
     @Test
     void databaseCountsMustNotBecomeReclaimedBytesInPreviewOrCleanup() {
         var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
-                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties());
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties(), jobStore());
         var policy = com.crypto.api.entity.DataRetentionPolicy.builder()
                 .layer("MYSQL_API_AUDIT_LOGS").ttlDays(30).enabled(1).build();
         when(dataRetentionPolicyMapper.selectList(any())).thenReturn(List.of(policy));
@@ -150,6 +172,20 @@ class StorageGovernanceServiceTest {
         verify(mysqlJdbcTemplate, never()).update(anyString(), any(Object.class));
         var cleanup = service.triggerLifecycleJob("RETENTION_CYCLE", "manual", 1L, true, false);
         assertEquals(0L, cleanup.getReclaimedBytes());
+    }
+
+    @Test
+    void completionWriteFailurePropagatesAfterIntentWasPersisted() {
+        var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties(), jobStore());
+        when(lifecycleJobRunMapper.update(any(LifecycleJobRun.class), any())).thenAnswer(call -> {
+            LifecycleJobRun run = call.getArgument(0);
+            if ("RUNNING".equals(run.getStatus())) return 1;
+            throw new DataAccessResourceFailureException("synthetic completion failure");
+        });
+        assertThrows(DataAccessResourceFailureException.class,
+                () -> service.triggerLifecycleJob("RETENTION_CYCLE", "manual", 1L, true, true));
+        verify(lifecycleJobRunMapper).insert(any(LifecycleJobRun.class));
     }
 
     /** 迁移里写入 data_retention_policies 的全部层（INSERT 的 VALUES 元组首项）。 */
@@ -189,7 +225,7 @@ class StorageGovernanceServiceTest {
     @Test
     void anEnabledPolicyWithoutATableFailsTheJobInsteadOfDoingNothing() {
         var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
-                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties());
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties(), jobStore());
         var policy = DataRetentionPolicy.builder().layer("CLICKHOUSE_NO_SUCH_TABLE").ttlDays(30).enabled(1).build();
         when(dataRetentionPolicyMapper.selectList(any())).thenReturn(List.of(policy));
         when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
@@ -203,7 +239,7 @@ class StorageGovernanceServiceTest {
     @Test
     void clickHousePreviewUsesSecondPrecisionAndSanitizedFailureSummary() {
         var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
-                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties());
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties(), jobStore());
         var policy = DataRetentionPolicy.builder().layer("CLICKHOUSE_KLINE_DATA").ttlDays(30).enabled(1).build();
         when(dataRetentionPolicyMapper.selectList(any())).thenReturn(List.of(policy));
         when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
@@ -220,7 +256,7 @@ class StorageGovernanceServiceTest {
     @Test
     void missingMeasurementsRemainUnknownAndVolumeIsNotDoubleCounted() {
         var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
-                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties());
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties(), jobStore());
         when(mysqlJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(100L);
         when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(200L);
         var overview = service.getStorageOverview();
@@ -236,7 +272,7 @@ class StorageGovernanceServiceTest {
     @Test
     void policyUpdateDoesNotPretendToApplyDatabaseDdl() {
         var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
-                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties());
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties(), jobStore());
         var policy = com.crypto.api.entity.DataRetentionPolicy.builder().id(1L)
                 .layer("CLICKHOUSE_ODS_TRADE_RAW").ttlDays(30).enabled(1).build();
         when(dataRetentionPolicyMapper.selectById(1L)).thenReturn(policy);
@@ -245,6 +281,11 @@ class StorageGovernanceServiceTest {
         verify(clickHouseJdbcTemplate, never()).execute(anyString());
         org.junit.jupiter.api.Assertions.assertThrows(com.crypto.api.exception.BusinessException.class,
                 () -> service.updatePolicy(1L, 14, "zstd", null, null, true, 1L));
+    }
+
+    private StorageLifecycleJobStore jobStore() {
+        return new StorageLifecycleJobStore(lifecycleJobRunMapper, storageUsageSnapshotMapper,
+                mock(PlatformTransactionManager.class), new StorageGovernanceProperties());
     }
 
     private StorageGovernanceService buildService(Path auditReportPath, String dataVolumePath) {
@@ -284,6 +325,6 @@ class StorageGovernanceServiceTest {
                 storageUsageSnapshotMapper,
                 mysqlJdbcTemplate,
                 clickHouseJdbcTemplate,
-                properties);
+                properties, jobStore());
     }
 }

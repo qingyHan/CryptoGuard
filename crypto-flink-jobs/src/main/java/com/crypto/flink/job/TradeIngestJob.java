@@ -88,7 +88,7 @@ public class TradeIngestJob {
                                 .build()),
                 "trade-ingest-invalid").build();
         nonNullTrades.filter(event -> !event.isValid() || !TradeClickHouseSink.isPersistable(event))
-                .map(TradeIngestJob::toDlqEnvelopeJson)
+                .map(event -> toDlqEnvelopeJson(event, tradeSourceTopic, System.currentTimeMillis()))
                 .returns(String.class)
                 .sinkTo(invalidTradeSink)
                 .name("Trade Invalid Input DLQ");
@@ -96,17 +96,16 @@ public class TradeIngestJob {
         env.execute("Trade Ingest Job");
     }
 
-    public static String toDlqEnvelopeJson(TradeEvent event) {
-        return toDlqEnvelopeJson(event, System.currentTimeMillis());
-    }
-
-    public static String toDlqEnvelopeJson(TradeEvent event, long failedAtEpochMs) {
+    public static String toDlqEnvelopeJson(TradeEvent event, String sourceTopic, long failedAtEpochMs) {
+        if (sourceTopic == null || sourceTopic.isBlank()) {
+            throw new IllegalArgumentException("DLQ 来源 topic 不能为空");
+        }
         String key = event != null && event.getSymbol() != null && !event.getSymbol().isBlank()
                 ? event.getSymbol().trim()
                 : "UNKNOWN";
         TradeDlqEnvelope envelope = TradeDlqEnvelope.builder()
                 .schemaVersion(TradeDlqEnvelope.SCHEMA_ID)
-                .originalTopic(KafkaTopics.CRYPTO_TRADES)
+                .originalTopic(sourceTopic)
                 .originalKey(key)
                 .eventId(TradeEvent.stableEventId(event))
                 .payload(JsonUtil.toJson(event))

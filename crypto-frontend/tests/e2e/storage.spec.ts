@@ -64,7 +64,7 @@ test.describe('storage governance', () => {
   })
 
   test('draws the volume against its thresholds and runs the dry run from the clean-up', async ({ page }) => {
-    const served = await serveStoragePage(page)
+    const served = await serveStoragePage(page, { role: 'ops' })
     await page.goto('/storage-governance')
     const chart = page.getByRole('figure', { name: '数据卷用量趋势' })
     await expect(chart.locator('canvas').first()).toBeVisible()
@@ -81,6 +81,8 @@ test.describe('storage governance', () => {
   test('the panels sit on the raised surface in the dark theme [E-G7-32→M76]', async ({ page }) => {
     await serveStoragePage(page)
     await page.goto('/storage-governance')
+    await expect(page.getByRole('region', { name: '容量与风险' })).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('storage-light.png'), fullPage: true })
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
     const capacity = page.getByRole('region', { name: '容量与风险' })
     await expect(capacity).toBeVisible()
@@ -95,6 +97,7 @@ test.describe('storage governance', () => {
     expect(colours.raised).not.toBe(colours.page)
     await expect(capacity).toHaveCSS('background-color', colours.raised)
     await expect(page.getByRole('region', { name: '库表用量' })).toHaveCSS('background-color', colours.raised)
+    await page.screenshot({ path: test.info().outputPath('storage-dark.png'), fullPage: true })
   })
 
   test('opens at the top when reached from a page scrolled down [E-G7-33]', async ({ page }) => {
@@ -118,7 +121,7 @@ test.describe('storage governance', () => {
     test(`meets WCAG 2.1 AA with the page, the clean-up and the policy editor in the ${theme} theme`, async ({
       page,
     }) => {
-      await serveStoragePage(page)
+      await serveStoragePage(page, { role: 'ops' })
       await page.goto('/storage-governance')
       await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
       await expect(page.getByRole('table', { name: 'ClickHouse 保留策略' })).toBeVisible()

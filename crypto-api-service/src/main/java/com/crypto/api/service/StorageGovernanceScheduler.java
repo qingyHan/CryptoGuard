@@ -21,6 +21,7 @@ public class StorageGovernanceScheduler {
 
     private static final String AUTO_LIFECYCLE_JOB_NAME = "storage-governance-auto-lifecycle";
     private static final String SNAPSHOT_JOB_NAME = "storage-governance-snapshot";
+    private static final String RECOVERY_JOB_NAME = "storage-governance-recovery";
 
     private final StorageGovernanceService storageGovernanceService;
     private final StorageGovernanceProperties properties;
@@ -70,6 +71,11 @@ public class StorageGovernanceScheduler {
                 }
             }
         }
+    }
+
+    @Scheduled(fixedDelayString = "${crypto.storage.recovery-interval-ms:60000}")
+    public void recoverInterruptedLifecycle() {
+        scheduledJobCoordinator.run(RECOVERY_JOB_NAME, storageGovernanceService::recoverExpiredLifecycleJob);
     }
 
     @Scheduled(fixedRateString = "${crypto.storage.snapshotIntervalMs:300000}")

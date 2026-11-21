@@ -6,6 +6,8 @@ import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.job.TradeIngestJob;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 
@@ -57,17 +59,20 @@ class TradeClickHouseSinkTest {
         assertEquals("", TradeClickHouseSink.tradeIdForStorage(missing));
     }
 
-    @Test
-    void invalidTradesAreWrappedIntoReplayableDlqEnvelopes() {
+    @ParameterizedTest
+    @ValueSource(strings = {KafkaTopics.CRYPTO_TRADES, "crypto-trades-stage"})
+    void invalidTradesAreWrappedIntoReplayableDlqEnvelopes(String sourceTopic) {
         TradeEvent event = validEvent(0x1_0000_0000L);
         event.setSourceExchange("BYBIT");
         event.setSourceSymbol("BTCUSDT");
         event.setSourceTradeId("20f43950-d8dd-5b31-9112-a178eb6023af");
 
-        String dlqJson = TradeIngestJob.toDlqEnvelopeJson(event, 1_710_000_005_000L);
+        String dlqJson = TradeIngestJob.toDlqEnvelopeJson(event, sourceTopic, 1_710_000_005_000L);
         TradeDlqEnvelope envelope = JsonUtil.fromJsonOrThrow(dlqJson, TradeDlqEnvelope.class);
 
-        assertTrue(envelope.isReplayable(KafkaTopics.CRYPTO_TRADES));
+        assertTrue(envelope.isReplayable(sourceTopic));
+        assertEquals(KafkaTopics.CRYPTO_TRADES.equals(sourceTopic), envelope.isReplayable(KafkaTopics.CRYPTO_TRADES));
+        assertFalse(envelope.isReplayable("unrelated-topic"));
         assertEquals("BTC-USDT", envelope.getOriginalKey());
         assertEquals(TradeEvent.stableEventId(event), envelope.getEventId());
         TradeEvent payload = JsonUtil.fromJsonOrThrow(envelope.getPayload(), TradeEvent.class);

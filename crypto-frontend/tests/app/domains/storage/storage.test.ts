@@ -5,6 +5,7 @@ import {
   bytesText,
   exhaustionOf,
   isFinished,
+  latestJobOf,
   policiesByStore,
   policyDraftOf,
   policyError,
@@ -329,6 +330,30 @@ describe('storage · policies', () => {
 })
 
 describe('storage · runs', () => {
+  it('uses refreshed outcomes and recovery rounds without reviving old reports', () => {
+    const running = jobFrom({ jobId: 'same', status: 'RUNNING', attemptCount: 1, updatedAt: 1000 })
+    const finished = jobFrom({ jobId: 'same', status: 'SUCCESS', attemptCount: 1, updatedAt: 2000 })
+    const resumed = jobFrom({ jobId: 'same', status: 'RUNNING', attemptCount: 2, updatedAt: 1500 })
+    expect(latestJobOf(undefined, finished)).toBe(finished)
+    expect(latestJobOf(running, undefined)).toBe(running)
+    expect(latestJobOf(running, finished)).toBe(finished)
+    expect(latestJobOf(finished, running)).toBe(finished)
+    expect(latestJobOf(finished, resumed)).toBe(resumed)
+    expect(latestJobOf(resumed, finished)).toBe(resumed)
+    const old = jobFrom({ jobId: 'same', status: 'RUNNING' })
+    const oldFinished = jobFrom({ jobId: 'same', status: 'SUCCESS' })
+    expect(latestJobOf(old, oldFinished)).toBe(oldFinished)
+    expect(latestJobOf(oldFinished, old)).toBe(oldFinished)
+    expect(latestJobOf(old, old)).toBe(old)
+    const other = jobFrom({ jobId: 'other' })
+    expect(latestJobOf(old, other)).toBe(old)
+    const later = jobFrom({ jobId: 'other', startAt: 2000 })
+    const earlier = jobFrom({ jobId: 'earlier', startAt: 1000 })
+    expect(latestJobOf(old, later)).toBe(later)
+    expect(latestJobOf(earlier, later)).toBe(later)
+    expect(latestJobOf(later, earlier)).toBe(later)
+  })
+
   it('reads a run, its status in any case; one without an id is not an answer', () => {
     expect(jobAnswerFrom(dataOf('storage/run.failed'))).toMatchObject({
       jobId: 'LCJ-20261101080100-e5f6a7b8',
@@ -339,6 +364,8 @@ describe('storage · runs', () => {
       errorSummary: 'CLICKHOUSE_DWD_TRADE_NORM: DataAccessResourceFailureException',
     })
     expect(jobFrom({ status: 'Running' }).status).toBe('running')
+    expect(jobFrom({ attemptCount: 2 }).attemptCount).toBe(2)
+    expect(jobFrom({}).attemptCount).toBeUndefined()
     expect(jobFrom({ status: 'QUEUED' }).status).toBe('unknown')
     expect(() => jobAnswerFrom({ status: 'SUCCESS' })).toThrow(TypeError)
     expect(() => jobAnswerFrom('x')).toThrow(TypeError)

@@ -33,6 +33,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.nio.file.NoSuchFileException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 存储治理服务
@@ -43,9 +45,9 @@ public class StorageGovernanceService {
 
     private static final DateTimeFormatter JOB_ID_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
-    private static final String JOB_STATUS_RUNNING = "RUNNING";
-    private static final String JOB_STATUS_SUCCESS = "SUCCESS";
-    private static final String JOB_STATUS_FAILED = "FAILED";
+    private static final String JOB_STATUS_RUNNING = LifecycleJobRun.STATUS_RUNNING;
+    private static final String JOB_STATUS_SUCCESS = LifecycleJobRun.STATUS_SUCCESS;
+    private static final String JOB_STATUS_FAILED = LifecycleJobRun.STATUS_FAILED;
     private static final String JOB_TYPE_RETENTION_CYCLE = "RETENTION_CYCLE";
     private static final Set<String> JOB_STATUS_ACTIVE_OR_DONE = Set.of(JOB_STATUS_RUNNING, JOB_STATUS_SUCCESS);
 
@@ -55,6 +57,7 @@ public class StorageGovernanceService {
     private final JdbcTemplate mysqlJdbcTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final StorageGovernanceProperties properties;
+    private final StorageLifecycleJobStore jobStore;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -63,13 +66,14 @@ public class StorageGovernanceService {
             StorageUsageSnapshotMapper storageUsageSnapshotMapper,
             @Qualifier("mysqlJdbcTemplate") JdbcTemplate mysqlJdbcTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
-            StorageGovernanceProperties properties) {
+            StorageGovernanceProperties properties, StorageLifecycleJobStore jobStore) {
         this.dataRetentionPolicyMapper = dataRetentionPolicyMapper;
         this.lifecycleJobRunMapper = lifecycleJobRunMapper;
         this.storageUsageSnapshotMapper = storageUsageSnapshotMapper;
         this.mysqlJdbcTemplate = mysqlJdbcTemplate;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.properties = properties;
+        this.jobStore = jobStore;
     }
 
     public List<DataRetentionPolicy> listPolicies() {
@@ -119,12 +123,12 @@ public class StorageGovernanceService {
         return lifecycleJobRunMapper.selectOne(wrapper);
     }
 
-    @Transactional
     public LifecycleJobRun triggerLifecycleJob(String jobType,
             String triggerMode,
             Long createdBy,
             boolean force,
             boolean dryRun) {
+        requireDetachedExecution();
         String normalizedJobType = dryRun ? "RETENTION_PREVIEW" : normalizeJobType(jobType);
         String normalizedTrigger = normalizeTriggerMode(triggerMode);
         LocalDateTime now = DateTimeUtil.nowUtc();
@@ -146,21 +150,35 @@ public class StorageGovernanceService {
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
-        lifecycleJobRunMapper.insert(run);
+        return executeLifecycle(jobStore.create(run));
+    }
 
-        UsageSnapshot before = collectUsageSnapshot();
-        run.setBytesBefore(before.totalBytes());
-        run.setUpdatedAt(DateTimeUtil.nowUtc());
-        lifecycleJobRunMapper.updateById(run);
+    public LifecycleJobRun recoverExpiredLifecycleJob() {
+        requireDetachedExecution();
+        StorageLifecycleJobStore.Claim claim = jobStore.claimExpired();
+        if (claim != null) {
+            log.warn("生命周期任务租约过期，自动重新执行: jobId={}, attempt={}",
+                    claim.run().getJobId(), claim.run().getAttemptCount());
+        }
+        return claim == null ? null : executeLifecycle(claim);
+    }
 
+    private LifecycleJobRun executeLifecycle(StorageLifecycleJobStore.Claim claim) {
+        LifecycleJobRun run = claim.run();
+        boolean dryRun = "RETENTION_PREVIEW".equals(run.getJobType());
         List<String> errors = new ArrayList<>();
         long reclaimedBytesByDeletion = 0L;
+        StorageUsageSnapshot snapshot = null;
         try {
+            UsageSnapshot before = collectUsageSnapshot();
+            run.setBytesBefore(before.totalBytes());
+            jobStore.heartbeat(claim);
             List<DataRetentionPolicy> enabledPolicies = listEnabledPolicies();
             for (DataRetentionPolicy policy : enabledPolicies) {
                 if (policy == null || policy.getLayer() == null || policy.getTtlDays() == null) {
                     continue;
                 }
+                jobStore.heartbeat(claim);
                 try {
                     reclaimedBytesByDeletion += applyPolicy(policy, dryRun);
                 } catch (Exception ex) {
@@ -170,6 +188,7 @@ public class StorageGovernanceService {
             }
 
             UsageSnapshot after = collectUsageSnapshot();
+            jobStore.heartbeat(claim);
             run.setBytesAfter(after.totalBytes());
             // 数据库返回的行数不是字节，后台合并/新写入也不能归因于本次清理。
             run.setReclaimedBytes(dryRun ? 0L : reclaimedBytesByDeletion);
@@ -177,21 +196,40 @@ public class StorageGovernanceService {
             run.setStatus(errors.isEmpty() ? JOB_STATUS_SUCCESS : JOB_STATUS_FAILED);
             run.setErrorSummary(errors.isEmpty() ? null : boundedErrorSummary(String.join("; ", errors)));
             run.setUpdatedAt(DateTimeUtil.nowUtc());
-            lifecycleJobRunMapper.updateById(run);
-
             if (properties.isSnapshotEnabled()) {
-                saveSnapshot(after, buildSnapshotMetadata(normalizedTrigger, run.getJobId()));
+                snapshot = buildSnapshot(after, buildSnapshotMetadata(run.getTriggerMode(), run.getJobId()), DateTimeUtil.nowUtc());
             }
+        } catch (StorageLifecycleJobStore.OwnershipLostException lost) {
+            return currentLifecycleRun(run.getJobId());
         } catch (Exception ex) {
             run.setStatus(JOB_STATUS_FAILED);
             run.setEndAt(DateTimeUtil.nowUtc());
             run.setErrorSummary(ex.getClass().getSimpleName());
             run.setUpdatedAt(DateTimeUtil.nowUtc());
-            lifecycleJobRunMapper.updateById(run);
-            log.error("Lifecycle job failed: {}", ex.getMessage(), ex);
+            log.error("生命周期任务执行失败，已提交的跨系统清理不会回滚: jobId={}", run.getJobId(), ex);
         }
-
+        // 审计意图在外部操作前已独立提交；最终记录失败不能被包装为执行成功。
+        try {
+            jobStore.complete(claim, snapshot);
+        } catch (StorageLifecycleJobStore.OwnershipLostException lost) {
+            return currentLifecycleRun(run.getJobId());
+        }
         return run;
+    }
+
+    private LifecycleJobRun currentLifecycleRun(String jobId) {
+        log.warn("生命周期执行身份已失效，返回当前任务状态: jobId={}", jobId);
+        LifecycleJobRun current = getJob(jobId);
+        if (current == null) throw new IllegalStateException("生命周期任务记录不存在: " + jobId);
+        return current;
+    }
+
+    private static void requireDetachedExecution() {
+        // 同步作用域即使没有实际事务，也可能让 MyBatis 将连接保留到整个清理结束。
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                || TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("生命周期清理不能在事务或事务同步作用域中执行");
+        }
     }
 
     public Map<String, Object> getStorageOverview() {
@@ -217,8 +255,12 @@ public class StorageGovernanceService {
             latestJobInfo.put("triggerMode", latestJob.getTriggerMode());
             latestJobInfo.put("startAt", latestJob.getStartAt());
             latestJobInfo.put("endAt", latestJob.getEndAt());
+            latestJobInfo.put("bytesBefore", latestJob.getBytesBefore());
+            latestJobInfo.put("bytesAfter", latestJob.getBytesAfter());
             latestJobInfo.put("reclaimedBytes", latestJob.getReclaimedBytes());
             latestJobInfo.put("errorSummary", latestJob.getErrorSummary());
+            latestJobInfo.put("attemptCount", latestJob.getAttemptCount());
+            latestJobInfo.put("updatedAt", latestJob.getUpdatedAt());
         }
 
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -371,7 +413,7 @@ public class StorageGovernanceService {
             return 0L;
         }
         String deleteSql = "ALTER TABLE " + mapping.table() +
-                " DELETE WHERE " + mapping.timeColumn() + " < ?";
+                " DELETE WHERE " + mapping.timeColumn() + " < ? SETTINGS mutations_sync = 1";
         clickHouseJdbcTemplate.update(deleteSql, expireBefore);
         return 0L;
     }
@@ -395,14 +437,18 @@ public class StorageGovernanceService {
         LocalDateTime expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays);
         try (var stream = Files.walk(path)) {
             for (Path file : stream.filter(Files::isRegularFile).toList()) {
-                FileTime modifiedAt = Files.getLastModifiedTime(file);
-                LocalDateTime modifiedTime = LocalDateTime.ofInstant(modifiedAt.toInstant(), DateTimeUtil.UTC_ZONE);
-                if (modifiedTime.isAfter(expireBefore)) {
-                    continue;
-                }
-                long size = Files.size(file);
-                if (!dryRun && Files.deleteIfExists(file)) {
-                    reclaimed += size;
+                try {
+                    FileTime modifiedAt = Files.getLastModifiedTime(file);
+                    LocalDateTime modifiedTime = LocalDateTime.ofInstant(modifiedAt.toInstant(), DateTimeUtil.UTC_ZONE);
+                    if (modifiedTime.isAfter(expireBefore)) {
+                        continue;
+                    }
+                    long size = Files.size(file);
+                    if (!dryRun && Files.deleteIfExists(file)) {
+                        reclaimed += size;
+                    }
+                } catch (NoSuchFileException removed) {
+                    // 重跑或并行清理已删除的文件无需再次计入回收量。
                 }
             }
         } catch (IOException ex) {
@@ -615,6 +661,12 @@ public class StorageGovernanceService {
     }
 
     private StorageUsageSnapshot saveSnapshot(UsageSnapshot usage, String metadata, LocalDateTime ts) {
+        StorageUsageSnapshot snapshot = buildSnapshot(usage, metadata, ts);
+        if (snapshot != null) storageUsageSnapshotMapper.insert(snapshot);
+        return snapshot;
+    }
+
+    private StorageUsageSnapshot buildSnapshot(UsageSnapshot usage, String metadata, LocalDateTime ts) {
         if (usage == null) {
             return null;
         }
@@ -625,7 +677,7 @@ public class StorageGovernanceService {
                 ? calculateGrowthRate(previousTotal, usage.totalBytes()) : null;
         LocalDateTime snapshotTs = ts == null ? DateTimeUtil.nowUtc() : ts.withNano(0);
 
-        StorageUsageSnapshot snapshot = StorageUsageSnapshot.builder()
+        return StorageUsageSnapshot.builder()
                 .ts(snapshotTs)
                 .mysqlBytes(usage.mysqlBytes())
                 .clickhouseBytes(usage.clickhouseBytes())
@@ -636,8 +688,6 @@ public class StorageGovernanceService {
                 .metadata(metadata)
                 .createdAt(DateTimeUtil.nowUtc())
                 .build();
-        storageUsageSnapshotMapper.insert(snapshot);
-        return snapshot;
     }
 
     private StorageUsageSnapshot findSnapshotAt(LocalDateTime ts) {

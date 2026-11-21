@@ -142,6 +142,14 @@ groups:
           summary: "告警通知投递耗尽重试进入死信"
           description: "外部通知渠道重试达到最大上限进入 DEAD_LETTER，请检查通知网关或接收端。"
 
+      - alert: NotificationDeliveryOwnershipLost
+        expr: sum(increase(notification_delivery_ownership_lost_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "通知认领被接管，旧结果已拒绝写回"
+          description: "检查外送耗时、工作进程暂停和认领有效期；提供方不支持幂等时可能重复送达。"
+
       - alert: MarketQuoteHistoricalFallbackActive
         expr: sum(increase(market_quote_fallback_historical_kline_total[5m])) > 0
         for: 5m
