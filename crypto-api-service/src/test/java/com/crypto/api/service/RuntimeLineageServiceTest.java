@@ -71,7 +71,7 @@ class RuntimeLineageServiceTest {
         assertEquals("STALE", nodes.get("WebSocket Push").get("status"));
         assertEquals("IDLE", nodes.get("ads_arbitrage_alerts").get("status"));
         assertEquals("RUNNING", nodes.get("ads_signal_outcome_eval_1m").get("status"));
-        assertEquals("RUNNING", nodes.get("ads_model_signal_active_1m").get("status"));
+        assertEquals("RUNNING", nodes.get("ads_model_active_decision").get("status"));
         assertEquals("RUNNING", nodes.get("crypto-liquidity (Kafka)").get("status"));
         assertEquals("RUNNING", nodes.get("Liquidity Fusion Job").get("status"));
         assertEquals("RUNNING", nodes.get("dws_liquidity_1m").get("status"));
@@ -168,8 +168,8 @@ class RuntimeLineageServiceTest {
                 "dws_fused_ticker_1s", new LatencyMonitorService.LatencySnapshot("dws_fused_ticker_1s", "ts", now.minusSeconds(4), 4L, "HEALTHY"),
                 "dws_liquidity_1m", new LatencyMonitorService.LatencySnapshot("dws_liquidity_1m", "ts", now.minusSeconds(15), 15L, "HEALTHY"),
                 "ads_feature_snapshot_1m", new LatencyMonitorService.LatencySnapshot("ads_feature_snapshot_1m", "ts", now.minusSeconds(45), 45L, "HEALTHY"),
-                "ads_model_signal_1m", new LatencyMonitorService.LatencySnapshot("ads_model_signal_1m", "signal_ts", now.minusSeconds(80), 80L, "HEALTHY"),
-                "ads_model_signal_active_1m", new LatencyMonitorService.LatencySnapshot("ads_model_signal_active_1m", "ts", now.minusSeconds(40), 40L, "HEALTHY")
+                "ads_model_signal_1m", new LatencyMonitorService.LatencySnapshot("ads_model_signal_1m", "decided_at", now.minusSeconds(80), 80L, "HEALTHY"),
+                "ads_model_active_decision", new LatencyMonitorService.LatencySnapshot("ads_model_active_decision", "decided_at", now.minusSeconds(40), 40L, "HEALTHY")
         );
     }
 }

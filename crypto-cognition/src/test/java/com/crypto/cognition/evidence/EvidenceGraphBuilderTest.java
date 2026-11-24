@@ -64,12 +64,20 @@ class EvidenceGraphBuilderTest {
     @Test
     void collectionStatusSeparatesFailureEmptyAndReturnedData() {
         when(caseLibrarySource.recallTop(any(), anyInt())).thenThrow(new IllegalStateException("secret-sql"));
+        when(tradeSource.burstNear(any(), anyLong())).thenThrow(new RuntimeException("clickhouse-down"));
+        when(featureSource.snapshotAt(any())).thenThrow(new RuntimeException("feature-down"));
+        when(onChainEventSource.eventsNear(any(), any())).thenThrow(new RuntimeException("onchain-down"));
+        when(suspectSource.suspectNear(any())).thenThrow(new RuntimeException("suspect-down"));
         when(klineSource.windowAround(any(), anyInt(), anyInt())).thenReturn(createMockKlines());
         when(orderbookSource.latestNear(any())).thenReturn(Map.of("available", false, "error", "offline"));
         EvidenceGraph graph = builder.buildFor(trigger);
         assertEquals("UNAVAILABLE", graph.getCollectionStatus().get("CASE_HISTORY"));
         assertEquals("UNAVAILABLE", graph.getCollectionStatus().get("ORDERBOOK_SNAPSHOT"));
-        assertEquals("EMPTY", graph.getCollectionStatus().get("TRADE_BURST"));
+        assertEquals("UNAVAILABLE", graph.getCollectionStatus().get("TRADE_BURST"));
+        assertEquals("UNAVAILABLE", graph.getCollectionStatus().get("FEATURE"));
+        assertEquals("UNAVAILABLE", graph.getCollectionStatus().get("ON_CHAIN_EVENT"));
+        assertEquals("UNAVAILABLE", graph.getCollectionStatus().get("PRICE_ANOMALY"));
+        assertEquals("EMPTY", graph.getCollectionStatus().get("MODEL_PREDICTION"));
         assertEquals("RETURNED", graph.getCollectionStatus().get("KLINE_SNAPSHOT"));
         assertEquals(8, graph.getCollectionStatus().size());
         assertTrue(graph.nodesByType(NodeType.CASE_HISTORY).isEmpty());

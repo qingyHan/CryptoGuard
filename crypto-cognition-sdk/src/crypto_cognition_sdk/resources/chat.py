@@ -1,7 +1,7 @@
 """提供 Agent 对话与会话资源。"""
 
-from uuid import uuid4
 from urllib.parse import quote
+from uuid import uuid4
 
 from pydantic import TypeAdapter
 

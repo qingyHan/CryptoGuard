@@ -214,7 +214,6 @@ public class LakehouseParquetArchiveService {
         }
     }
 
-    @SuppressWarnings("deprecation")
     private void writeParquet(List<TradeEvent> records, java.nio.file.Path path) throws Exception {
         if (records == null || records.isEmpty()) {
             return;

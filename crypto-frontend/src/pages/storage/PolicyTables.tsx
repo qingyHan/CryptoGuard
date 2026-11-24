@@ -165,6 +165,7 @@ export function JobFacts({ job }: { job: LifecycleJob }): React.JSX.Element {
         items={[
           { key: '状态', value: <JobStatusTag job={job} /> },
           { key: '作业类型', value: jobTypeText(job) },
+          ...(job.attemptCount === undefined ? [] : [{ key: '执行轮次', value: String(job.attemptCount) }]),
           {
             key: '触发方式',
             value:
@@ -202,6 +203,7 @@ export function JobFacts({ job }: { job: LifecycleJob }): React.JSX.Element {
           {job.errorSummary}
         </p>
       )}
+      <p className="text-xs text-text-3">中断的任务会自动重跑，可能重复清理；以下删除量仅统计最近一次执行。</p>
       <p className="text-xs text-text-3">
         「确认删除文件量」只统计 Lakehouse 实际删除的文件；MySQL 与 ClickHouse 的删除不计入，ClickHouse
         的空间由后台回收。

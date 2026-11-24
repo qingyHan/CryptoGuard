@@ -154,6 +154,10 @@ collector:
   remediation:
     # 允许 collector 执行来自 API DQ 事件态的外部处置计划
     enabled: ${COLLECTOR_REMEDIATION_ENABLED:true}
+  quote:
+    # 有效期从来源事件时间计算，不随融合或缓存读取续期。
+    max-age-ms: ${MARKET_QUOTE_MAX_AGE_MS:120000}
+    max-future-skew-ms: ${MARKET_QUOTE_MAX_FUTURE_SKEW_MS:10000}
   fusion:
     enabled: ${COLLECTOR_FUSION_ENABLED:true}
     rolling-trust-max-age-ms: ${TRUST_ROLLING_MAX_AGE_MS:300000}
@@ -166,7 +170,7 @@ collector:
       max-signal-age-ms: ${TRUST_DEVIATION_MAX_SIGNAL_AGE_MS:120000}
     clickhouse:
       enabled: ${COLLECTOR_FUSION_CLICKHOUSE_ENABLED:true}
-      # 库名必须是 crypto_data（ClickHouse 分层建表脚本创建的库）。
+      # JDBC URL 中的库名应与发布迁移目标一致。
       # 曾误写成 MySQL 的库名 crypto_analysis，容器里靠 CLICKHOUSE_JDBC_URL 覆盖掩盖了问题，
       # 但本地裸跑 collector 会连到一个不存在的库。
       url: ${CLICKHOUSE_JDBC_URL:jdbc:clickhouse://localhost:8123/crypto_data}

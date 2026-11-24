@@ -43,21 +43,17 @@ export function fetchSuspects(http: HttpClient, query: SuspectQuery, signal: Abo
   return http.send(dqEndpoints.suspects, { signal, query: suspectParams(query), parse: suspectFrom })
 }
 
-export function applyOverride(http: HttpClient, draft: OverrideDraft, operator: string): Promise<DqControlPatch> {
-  return http.send(dqEndpoints.override, { body: overrideBody(draft, operator), parse: overrideAnswerFrom })
+export function applyOverride(http: HttpClient, draft: OverrideDraft): Promise<DqControlPatch> {
+  return http.send(dqEndpoints.override, { body: overrideBody(draft), parse: overrideAnswerFrom })
 }
 
-export function releaseOverride(http: HttpClient, draft: ReleaseDraft, operator: string): Promise<DqControlPatch> {
-  return http.send(dqEndpoints.release, { body: releaseBody(draft, operator), parse: overrideAnswerFrom })
+export function releaseOverride(http: HttpClient, draft: ReleaseDraft): Promise<DqControlPatch> {
+  return http.send(dqEndpoints.release, { body: releaseBody(draft), parse: overrideAnswerFrom })
 }
 
-export function acknowledgeIncident(
-  http: HttpClient,
-  draft: AcknowledgeDraft,
-  operator: string,
-): Promise<DqControlPatch> {
+export function acknowledgeIncident(http: HttpClient, draft: AcknowledgeDraft): Promise<DqControlPatch> {
   return http.send(dqEndpoints.acknowledge, {
-    body: acknowledgeBody(draft, operator),
+    body: acknowledgeBody(draft),
     parse: acknowledgementAnswerFrom,
   })
 }

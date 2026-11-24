@@ -1,8 +1,11 @@
 package com.crypto.api.dto;
 
+import com.crypto.api.serialization.ExactIntegerDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -27,6 +30,7 @@ public class PaperTradingStartRequest implements Serializable {
 
     private String interval;
 
+    @jakarta.validation.constraints.NotNull(message = "初始资金不能为空")
     @DecimalMin(value = "0", inclusive = false, message = "初始资金必须大于0")
     private BigDecimal initialCash;
 
@@ -35,6 +39,8 @@ public class PaperTradingStartRequest implements Serializable {
     private BigDecimal feeRate;
 
     @Min(value = 0, message = "滑点不能为负数")
+    @Max(value = BacktestParams.MAX_SLIPPAGE_BPS, message = "滑点必须小于10000 bps")
+    @JsonDeserialize(using = ExactIntegerDeserializer.class)
     private Integer slippageBps;
 
     @DecimalMin(value = "0", inclusive = false, message = "仓位比例必须大于0")

@@ -228,26 +228,102 @@ class CollectorLeadershipCoordinatorTest {
         Assertions.assertEquals("peer-node", coordinator.getObservedLeaderInstanceId());
     }
 
+    /**
+     * N-03：续约请求失败（Redis 不可达）时所有权未知，不能据此判定已失去主节点。
+     * 本地租约截止时间以续约请求发出时刻为起点（保守早于 Redis 端过期），在截止前留出安全余量，
+     * 余量内继续采集并尽快重试；超过余量才隔离。Redis 明确返回「不是你的锁」时仍立即隔离
+     * （见 testRenewFailureObservePeer）。
+     */
     @Test
-    void renewFailureShouldFenceImmediatelyWhenCurrentOwnerCannotBeObserved() {
+    void unreachableRedisWithinLeaseKeepsLeadershipAndRetriesSoon() {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        coordinator = new CollectorLeadershipCoordinator(stringRedisTemplate, clock::get);
         coordinator.configure(true, "lock-key", 30000, 10000, 5000, "instance-a");
-        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class)))
-                .thenReturn(true);
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
         coordinator.reconcileLeadershipOnce();
+        AtomicBoolean lostCalled = new AtomicBoolean(false);
+        coordinator.registerListener(lostRecorder(lostCalled));
         when(stringRedisTemplate.execute(
                 org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
                 org.mockito.ArgumentMatchers.<java.util.List<String>>any(),
                 any(), any(), any())).thenThrow(new IllegalStateException("redis unavailable"));
-        when(stringValueOperations.get("lock-key"))
-                .thenAnswer(call -> {
-                    Assertions.assertFalse(coordinator.isLeadershipActive(), "查询远端持有者前必须先隔离写入");
-                    throw new IllegalStateException("redis unavailable");
-                });
 
+        clock.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(10));
+        coordinator.reconcileLeadershipOnce();
+
+        Assertions.assertTrue(coordinator.isLeadershipActive());
+        Assertions.assertFalse(lostCalled.get());
+        Assertions.assertEquals("DEGRADED", coordinator.getLeadershipStatus());
+        Assertions.assertTrue(coordinator.currentLeadershipPollIntervalMs() <= 2_000L,
+                "续约失败后应尽快重试，而不是等满续约周期");
+    }
+
+    @Test
+    void unreachableRedisPastSafetyMarginFencesBeforeRemoteExpiry() {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        coordinator = new CollectorLeadershipCoordinator(stringRedisTemplate, clock::get);
+        coordinator.configure(true, "lock-key", 30000, 10000, 5000, "instance-a");
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        coordinator.reconcileLeadershipOnce();
+        AtomicBoolean lostCalled = new AtomicBoolean(false);
+        coordinator.registerListener(lostRecorder(lostCalled));
+        when(stringRedisTemplate.execute(
+                org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                org.mockito.ArgumentMatchers.<java.util.List<String>>any(),
+                any(), any(), any())).thenThrow(new IllegalStateException("redis unavailable"));
+        when(stringValueOperations.get("lock-key")).thenAnswer(call -> {
+            Assertions.assertFalse(coordinator.isLeadershipActive(), "查询远端持有者前必须先隔离写入");
+            throw new IllegalStateException("redis unavailable");
+        });
+
+        // TTL 30s、安全余量 3s：27s 时仍无法续约即隔离，早于 Redis 端可能的过期时刻。
+        clock.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(27));
         coordinator.reconcileLeadershipOnce();
 
         Assertions.assertFalse(coordinator.isLeadershipActive());
+        Assertions.assertTrue(lostCalled.get());
         Assertions.assertEquals("STANDBY", coordinator.getLeadershipStatus());
         Assertions.assertEquals("ownership-lost", coordinator.getLeadershipReason());
+    }
+
+    @Test
+    void renewalSucceedingAfterTransientFailureRestoresNormalCadence() {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        coordinator = new CollectorLeadershipCoordinator(stringRedisTemplate, clock::get);
+        coordinator.configure(true, "lock-key", 30000, 10000, 5000, "instance-a");
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        coordinator.reconcileLeadershipOnce();
+        when(stringRedisTemplate.execute(
+                org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                org.mockito.ArgumentMatchers.<java.util.List<String>>any(),
+                any(), any(), any()))
+                .thenThrow(new IllegalStateException("redis unavailable"))
+                .thenReturn(1L);
+
+        clock.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(10));
+        coordinator.reconcileLeadershipOnce();
+        clock.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(12));
+        coordinator.reconcileLeadershipOnce();
+
+        Assertions.assertTrue(coordinator.isLeadershipActive());
+        Assertions.assertEquals("LEADER", coordinator.getLeadershipStatus());
+        Assertions.assertEquals(10_000L, coordinator.currentLeadershipPollIntervalMs());
+        clock.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(41));
+        Assertions.assertTrue(coordinator.isLeadershipActive(), "成功续约从 12s 起重新计算 30s 租约");
+    }
+
+    private static LeadershipListener lostRecorder(AtomicBoolean lostCalled) {
+        return new LeadershipListener() {
+            @Override
+            public void onLeadershipAcquired(String reason) {}
+            @Override
+            public void onLeadershipLost(String reason) {
+                lostCalled.set(true);
+            }
+            @Override
+            public void onLeadershipStatusChanged(String status, String reason, boolean active,
+                                                  String observedLeaderInstanceId, String observedLeaderRunId,
+                                                  long lastRenewAtMs, long lastTransitionAtMs) {}
+        };
     }
 }

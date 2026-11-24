@@ -66,7 +66,6 @@ public class CollectorMonitorDaemon {
 
     // ── Dependencies ──────────────────────────────────────────────────────────
 
-    private final OkxApiProperties      okxApiProperties;
     private final BinanceProperties     binanceProperties;
     private final BybitProperties       bybitProperties;
     private final SourceHealthService   sourceHealthService;
@@ -95,7 +94,6 @@ public class CollectorMonitorDaemon {
             ReconnectDelegate reconnectDelegate,
             AtomicLong messageCount,
             long sourceReconnectStaleMs) {
-        this.okxApiProperties        = okxApiProperties;
         this.binanceProperties       = binanceProperties;
         this.bybitProperties         = bybitProperties;
         this.sourceHealthService     = sourceHealthService;

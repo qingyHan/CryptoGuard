@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,17 +20,19 @@ def test_compose_defaults_python_sidecar_to_dev_for_local_stack():
 def test_compose_requires_postgres_password_authentication():
     compose = read("docker-compose.yml")
 
-    assert "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}" in compose
+    assert (
+        "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+        in compose
+    )
     assert "POSTGRES_HOST_AUTH_METHOD" not in compose
 
 
 def test_local_postgres_host_port_is_configurable_and_avoids_default_service_port_collision():
-    compose = read("docker-compose.yml")
+    postgres = yaml.safe_load(read("docker-compose.yml"))["services"]["postgres"]
     script = read("scripts/local-minimal-up.sh")
 
-    assert '${POSTGRES_HOST_PORT:-15432}:5432' in compose
+    assert postgres["ports"] == ["127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"]
     assert 'set_env_default POSTGRES_HOST_PORT "15432"' in script
-    assert '${HOST_BIND_IP:-127.0.0.1}:5432:5432' not in compose
 
 
 def test_local_minimal_skip_build_requires_all_runtime_jars():
@@ -45,8 +49,8 @@ def test_local_minimal_skip_build_requires_all_runtime_jars():
 
 def test_complete_local_startup_requires_flink_submission_unless_explicitly_relaxed():
     script = read("scripts/local-minimal-up.sh")
-    assert '${STRICT_FLINK_SUBMIT:-true}' in script
-    assert 'STRICT_FLINK_SUBMIT=false 仅保留前端/API 调试' in script
+    assert "${STRICT_FLINK_SUBMIT:-true}" in script
+    assert "STRICT_FLINK_SUBMIT=false 仅保留前端/API 调试" in script
 
 
 def test_python_sidecar_image_excludes_local_virtualenv_from_build_context():
@@ -56,15 +60,53 @@ def test_python_sidecar_image_excludes_local_virtualenv_from_build_context():
     assert "__pycache__/" in dockerignore
 
 
-def test_compose_reapplies_clickhouse_schema_before_schema_consumers_start():
-    compose = read("docker-compose.yml")
-
-    assert "clickhouse-migrator:" in compose
-    assert "entrypoint:\n      - /bin/sh\n      - -c\n      - |" in compose
-    assert "clickhouse-client --database crypto_data --multiquery" in compose
-    assert 'CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}' in compose
-    assert '--password "$${CLICKHOUSE_PASSWORD}"' in compose
-    assert "clickhouse-migrator:\n        condition: service_completed_successfully" in compose
+def test_compose_uses_a_single_clickhouse_schema_target_before_consumers_start():
+    services = yaml.safe_load(read("docker-compose.yml"))["services"]
+    database = services["clickhouse"]["environment"]["CLICKHOUSE_DB"]
+    migrator = services["clickhouse-migrator"]
+    assert database == "${CLICKHOUSE_DB:-crypto_data}"
+    assert all(
+        "/docker-entrypoint-initdb.d" not in mount
+        for mount in services["clickhouse"]["volumes"]
+    )
+    assert migrator["build"]["dockerfile"] == "docker/clickhouse/Dockerfile.migrator"
+    assert migrator["environment"]["CLICKHOUSE_DB"] == database
+    assert (
+        migrator["environment"]["CLICKHOUSE_PASSWORD"]
+        == "${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}"
+    )
+    for consumer in ("crypto-api", "crypto-cognition-py", "flink-jobmanager"):
+        assert (
+            services[consumer]["depends_on"]["clickhouse-migrator"]["condition"]
+            == "service_completed_successfully"
+        )
+    for service, variable in (
+        ("crypto-api", "CLICKHOUSE_JDBC_URL"),
+        ("crypto-collector", "CLICKHOUSE_JDBC_URL"),
+        ("flink-job-submitter", "CLICKHOUSE_URL"),
+    ):
+        assert f"/{database}" in services[service]["environment"][variable]
+    assert (
+        services["crypto-cognition-py"]["environment"]["CLICKHOUSE_DATABASE"]
+        == database
+    )
+    assert not {
+        "CLICKHOUSE_HOST",
+        "CLICKHOUSE_PORT",
+        "CLICKHOUSE_HTTP_URL",
+        "CLICKHOUSE_DATABASE",
+    } & (services["crypto-api"]["environment"].keys())
+    user = services["clickhouse"]["environment"]["CLICKHOUSE_USER"]
+    for service in (
+        "clickhouse-migrator",
+        "crypto-api",
+        "crypto-collector",
+        "crypto-cognition-py",
+        "flink-job-submitter",
+        "flink-taskmanager",
+        "flink-taskmanager-2",
+    ):
+        assert services[service]["environment"]["CLICKHOUSE_USER"] == user
 
 
 def test_agent_runtime_budget_is_bounded_and_exceeds_java_gateway_timeout():
@@ -80,12 +122,17 @@ def test_paper_trading_persists_the_applied_signal_for_outcome_replay():
     mysql_schema = read("docker/mysql/migrations/B20260810_99__baseline_schema.sql")
 
     assert "last_signal VARCHAR(16)" in mysql_schema
-    assert "sp_add_column_if_missing('paper_trading_position', 'last_signal'" in mysql_schema
+    assert (
+        "sp_add_column_if_missing('paper_trading_position', 'last_signal'"
+        in mysql_schema
+    )
 
 
 def test_clickhouse_runtime_uses_the_project_utc_time_contract():
     compose = read("docker-compose.yml")
-    clickhouse_service = compose[compose.index("  clickhouse:"):compose.index("  clickhouse-migrator:")]
+    clickhouse_service = compose[
+        compose.index("  clickhouse:") : compose.index("  clickhouse-migrator:")
+    ]
 
     assert "TZ: UTC" in clickhouse_service
     assert "TZ: Asia/Shanghai" not in clickhouse_service
@@ -113,7 +160,10 @@ def test_readme_documents_production_config_redlines():
     ]
     missing = [term for term in required_terms if term not in readme]
 
-    assert not missing, "Readme.md must document production config redlines; missing: " + ", ".join(missing)
+    assert not missing, (
+        "Readme.md must document production config redlines; missing: "
+        + ", ".join(missing)
+    )
 
 
 def test_env_example_documents_prod_required_secrets_and_forbidden_defaults():
@@ -139,8 +189,9 @@ def test_env_example_documents_prod_required_secrets_and_forbidden_defaults():
     ]
     missing = [term for term in required_terms if term not in env_example]
 
-    assert not missing, ".env.example must list production secrets and forbidden defaults; missing: " + ", ".join(
-        missing
+    assert not missing, (
+        ".env.example must list production secrets and forbidden defaults; missing: "
+        + ", ".join(missing)
     )
     assert "JAVA_INTERNAL_TOKEN" not in env_example
 
@@ -164,8 +215,9 @@ def test_k8s_prod_excludes_secrets_and_materializer_declares_p4_runtime_values()
     ]
     missing = [term for term in required_terms if term not in materializer]
 
-    assert not missing, "prod Secret materializer must declare runtime values; missing: " + ", ".join(
-        missing
+    assert not missing, (
+        "prod Secret materializer must declare runtime values; missing: "
+        + ", ".join(missing)
     )
     assert "- path: secret-delete-patch.yaml" in prod_overlay
     assert secret_deletions.count("$patch: delete") == 2
@@ -191,8 +243,9 @@ def test_k8s_secret_template_documents_no_blank_prod_secrets():
     ]
     missing = [term for term in required_terms if term not in secret_template]
 
-    assert not missing, "base k8s secret template must document all production secret placeholders; missing: " + ", ".join(
-        missing
+    assert not missing, (
+        "base k8s secret template must document all production secret placeholders; missing: "
+        + ", ".join(missing)
     )
     assert "JAVA_INTERNAL_TOKEN" not in secret_template
 
@@ -206,4 +259,7 @@ def test_k8s_prod_overlay_forces_java_prod_profile():
 def test_java_prod_profile_disables_local_scheduler_fallback_by_default():
     production = read("crypto-api-service/src/main/resources/application-prod.yml")
 
-    assert "fallback-local-on-error: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_LOCAL_ON_ERROR:false}" in production
+    assert (
+        "fallback-local-on-error: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_LOCAL_ON_ERROR:false}"
+        in production
+    )

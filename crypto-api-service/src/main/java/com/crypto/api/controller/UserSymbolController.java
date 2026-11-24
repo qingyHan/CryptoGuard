@@ -34,7 +34,7 @@ public class UserSymbolController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return ApiResponse.success(userSymbolPreferenceService.getUserSymbolPreferenceView(tenantId, userId));
     }
 
@@ -44,15 +44,11 @@ public class UserSymbolController {
         if (userId == null) {
             throw BusinessException.unauthenticated("Unauthorized");
         }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        try {
-            List<String> selected = userSymbolPreferenceService.replaceUserSymbols(
-                    tenantId,
-                    userId,
-                    request == null ? List.of() : request.getSymbols());
-            return ApiResponse.success(Map.of("selectedSymbols", selected));
-        } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        Long tenantId = CurrentUserContext.requireTenantId();
+        List<String> selected = userSymbolPreferenceService.replaceUserSymbols(
+                tenantId,
+                userId,
+                request == null ? List.of() : request.getSymbols());
+        return ApiResponse.success(Map.of("selectedSymbols", selected));
     }
 }

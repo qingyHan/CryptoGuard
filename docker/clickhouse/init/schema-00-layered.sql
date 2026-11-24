@@ -1,16 +1,4 @@
--- ========================================
--- ODS / DWD / DWS / ADS 分层的唯一规范 schema
--- 使用场景：
--- 1. ClickHouse Docker 初始化目录（`/docker-entrypoint-initdb.d`）
--- 2. API 的 ClickHouseSchemaInitializer classpath 初始化
---
--- 注意：
--- Docker 可能独立执行本文件，因此数据库选择语句必须保持自包含。
--- ========================================
-
-CREATE DATABASE IF NOT EXISTS crypto_data;
-
-USE crypto_data;
+-- 分层基线由发布迁移应用到指定数据库。API 读取声明进行启动校验。
 
 CREATE TABLE IF NOT EXISTS ods_trade_raw (
     exchange String CODEC(ZSTD(3)),
@@ -533,6 +521,7 @@ CREATE TABLE IF NOT EXISTS cog_kpi_event (
     latency_ms Nullable(UInt64) CODEC(T64, ZSTD(3)),         -- alert_view_duration / alert_action 类含
     client_ts Nullable(Int64) CODEC(DoubleDelta, ZSTD(3)),  -- 客户端时钟（毫秒）
     extra_json String DEFAULT '' CODEC(ZSTD(3)),
+    event_origin LowCardinality(String) DEFAULT 'UNKNOWN',
     INDEX idx_kpi_type event_type TYPE set(10) GRANULARITY 4,
     INDEX idx_kpi_alert alert_id TYPE bloom_filter(0.01) GRANULARITY 4
 ) ENGINE = MergeTree
@@ -540,15 +529,15 @@ PARTITION BY toYYYYMM(event_time)
 ORDER BY (event_time, event_type, alert_id)
 TTL toDateTime(event_time) + INTERVAL 180 DAY;
 
+ALTER TABLE cog_kpi_event
+    ADD COLUMN IF NOT EXISTS event_origin LowCardinality(String) DEFAULT 'UNKNOWN';
+
 -- 决策建议级 trace read model
 -- 从既有 KPI 事件中标准化建议、反馈和证据交互锚点，供后续 outcome/反馈对账复用。
--- 这些 read model 会随 既定口径演进，启动时先按依赖倒序刷新 view 定义，避免旧 volume 保留过期 SQL。
-DROP VIEW IF EXISTS ads_decision_quality_horizon_fact;
-DROP VIEW IF EXISTS ads_decision_quality_fact;
-DROP VIEW IF EXISTS ads_paper_trading_fixed_horizon_outcome_1m;
-DROP VIEW IF EXISTS ads_decision_trace_event;
+-- 这些 read model 会随既定口径演进：启动时以 CREATE OR REPLACE VIEW 原地替换定义，避免旧 volume 保留过期 SQL，
+-- 也不会像先 DROP 再 CREATE 那样在重启期间短暂缺失（C-12）。
 
-CREATE VIEW IF NOT EXISTS ads_decision_trace_event AS
+CREATE OR REPLACE VIEW ads_decision_trace_event AS
 SELECT
     event_time,
     event_type,
@@ -658,15 +647,12 @@ SELECT
     JSONExtractString(extra_json, 'outcomeLabel') AS outcome_label,
     if(JSONHas(extra_json, 'outcomeEvaluatedAt'), JSONExtractInt(extra_json, 'outcomeEvaluatedAt'), NULL) AS outcome_evaluated_at_ms
 FROM cog_kpi_event
-WHERE event_type IN (
-    'agent_chat_response',
-    'agent_chat_feedback',
-    'paper_trading_signal',
-    'alert_brief_generated',
-    'alert_action',
-    'alert_view_duration',
-    'evidence_drilldown'
-)
+WHERE (event_origin = 'SERVER' AND event_type IN (
+    'agent_chat_response', 'paper_trading_signal', 'alert_brief_generated'
+))
+OR (event_origin = 'CLIENT' AND event_type IN (
+    'agent_chat_feedback', 'alert_action', 'alert_view_duration', 'evidence_drilldown'
+))
 UNION ALL
 SELECT
     model_signal.ts AS event_time,
@@ -760,7 +746,7 @@ FROM ads_signal_outcome_eval_1m model_outcome;
 
 -- Paper Trading 建议级 1m fixed-horizon outcome read model
 -- 只读 replay：从建议触发 Bar 与下一根 1m Kline 计算收益、方向对齐收益与 MAE；不写回 KPI，不执行交易。
-CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m AS
+CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m AS
 SELECT
     base.decision_trace_id,
     base.symbol,
@@ -854,7 +840,7 @@ FROM (
 
 -- 决策建议级质量 fact read model
 -- 一条 decision_trace_id 汇总建议、反馈、证据交互与 outcome 锚点状态；不计算新的金融结果。
-CREATE VIEW IF NOT EXISTS ads_decision_quality_fact AS
+CREATE OR REPLACE VIEW ads_decision_quality_fact AS
 SELECT
     decision_trace_id,
     argMaxIf(source_decision_source, tuple(event_time, source_decision_trigger_ts_ms), source_decision_source != '') AS decision_source,
@@ -975,7 +961,7 @@ GROUP BY decision_trace_id;
 -- 固定 horizon 决策质量事实
 -- 与兼容视图 ads_decision_quality_fact 分离：后者每个 trace 只保留最新 outcome，不能用于跨 horizon 比较。
 -- 本视图保持一条 decision_trace_id + outcome_horizon_minutes 一行，并复用建议级元数据。
-CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact AS
+CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact AS
 SELECT
     base.decision_trace_id,
     base.decision_source,

@@ -6,6 +6,7 @@ import com.crypto.api.dto.LifecyclePolicyUpdateRequest;
 import com.crypto.api.entity.DataRetentionPolicy;
 import com.crypto.api.entity.LifecycleJobRun;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.security.AuthContext;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.StorageGovernanceService;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -52,6 +53,7 @@ public class AdminStorageController {
     @PutMapping("/lifecycle/policies/{policyId}")
     public ApiResponse<DataRetentionPolicy> updateLifecyclePolicy(@PathVariable Long policyId,
             @Valid @RequestBody LifecyclePolicyUpdateRequest request) {
+        requirePlatformMaintenanceAccess();
         DataRetentionPolicy updated = storageGovernanceService.updatePolicy(
                 policyId,
                 request == null ? null : request.getTtlDays(),
@@ -68,6 +70,7 @@ public class AdminStorageController {
 
     @PostMapping("/lifecycle/jobs/run")
     public ApiResponse<LifecycleJobRun> runLifecycleJob(@Valid @RequestBody(required = false) LifecycleJobRunRequest request) {
+        requirePlatformMaintenanceAccess();
         LifecycleJobRun run = storageGovernanceService.triggerLifecycleJob(
                 request == null ? null : request.getJobType(),
                 "manual",
@@ -75,6 +78,17 @@ public class AdminStorageController {
                 request != null && Boolean.TRUE.equals(request.getForce()),
                 request != null && Boolean.TRUE.equals(request.getDryRun()));
         return ApiResponse.success(run);
+    }
+
+    private void requirePlatformMaintenanceAccess() {
+        AuthContext context = CurrentUserContext.get();
+        if (context == null) {
+            throw BusinessException.unauthenticated("缺少有效的租户身份");
+        }
+        if (CurrentUserContext.isOps()) {
+            return;
+        }
+        throw BusinessException.forbidden("仅平台运维可执行全局生命周期变更与清理");
     }
 
     @GetMapping("/lifecycle/jobs/{jobId}")

@@ -41,6 +41,7 @@
 # Docker
 Dockerfile text eol=lf
 docker-compose*.yml text
+docker/clickhouse/init/*.sql text eol=lf
 
 # Kubernetes
 *.yaml text

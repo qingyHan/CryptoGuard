@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.MediaType;
@@ -39,6 +40,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -48,7 +51,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = MonitorController.class)
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, SourceHealthEvidenceService.class })
-@SuppressWarnings("null")
 class MonitorControllerIntegrationTest {
 
     @Autowired
@@ -155,6 +157,51 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").value(false))
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.stale").value(true))
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.lastSeenAgeMs").value(-1));
+    }
+
+    @Test
+    @WithMockUser
+    @SuppressWarnings("unchecked")
+    void dqWithoutMeasurementsReportsUnknownInsteadOfAPerfectScore() throws Exception {
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(stringRedisTemplate.opsForHash()).thenReturn(hash);
+        when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of());
+
+        // FR-48：采集端两分钟无评分时，均值、缺失率、异常率、覆盖率都未知
+        mockMvc.perform(get("/api/monitor/dq"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.measured").value(false))
+                .andExpect(jsonPath("$.data.avgScore").doesNotExist())
+                .andExpect(jsonPath("$.data.missingRate").doesNotExist())
+                .andExpect(jsonPath("$.data.outlierRate").doesNotExist())
+                .andExpect(jsonPath("$.data.coverage").doesNotExist());
+    }
+
+    @Test
+    @WithMockUser
+    @SuppressWarnings("unchecked")
+    void dqWithMeasurementsReportsThem() throws Exception {
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(stringRedisTemplate.opsForHash()).thenReturn(hash);
+        when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of("a", "0.8", "b", "0.6"));
+        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.DQ_MISSING_RATE)).thenReturn("0.1");
+        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.DQ_OUTLIER_RATE)).thenReturn("0");
+
+        mockMvc.perform(get("/api/monitor/dq"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.measured").value(true))
+                .andExpect(jsonPath("$.data.avgScore").value(0.7))
+                .andExpect(jsonPath("$.data.outlierRate").value(0.0))
+                .andExpect(jsonPath("$.data.coverage").value(0.9));
+    }
+
+    @Test
+    @WithMockUser
+    void latencyWithoutMeasurementReportsUnknownInsteadOfZero() throws Exception {
+        // FR-49：源→融合 p95 的 Redis 键不存在时为未知，不是 0 ms
+        mockMvc.perform(get("/api/monitor/latency"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sourceToFusedP95Ms").doesNotExist());
     }
 
     @Test
@@ -508,7 +555,8 @@ class MonitorControllerIntegrationTest {
     }
 
     @Test
-    @WithMockUser
+    // 处置历史含操作人等运维信息，N-11 起只给 ADMIN / OPS；普通用户被拒由 dqOperatorRecordsAreForbiddenToRegularUsers 覆盖
+    @WithMockUser(roles = "OPS")
     void dqRemediationHistoryShouldExposeRecentChanges() throws Exception {
         when(dqIncidentMonitorService.getRecentRemediationAudits(10)).thenReturn(List.of(
                 Map.of(
@@ -569,6 +617,50 @@ class MonitorControllerIntegrationTest {
     }
 
     @Test
+    @WithMockUser(username = "ops-amy", roles = "OPS")
+    void manualOverrideOperatorIsTheAuthenticatedUserNotTheRequestBody() throws Exception {
+        // FR-29：审计里的操作人曾直接取自请求体，可被伪造
+        org.mockito.ArgumentCaptor<DqIncidentMonitorService.DqManualOverrideCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(DqIncidentMonitorService.DqManualOverrideCommand.class);
+        when(dqIncidentMonitorService.applyManualOverride(captor.capture())).thenReturn(
+                DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("test"));
+
+        mockMvc.perform(post("/api/monitor/dq/remediation/manual")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"operator":"someone-else","note":"containment","ticketId":"INC-1",
+                                 "exchange":"okx","suppressedSymbols":["SOL-USDT"],"holdMs":60000}
+                                """))
+                .andExpect(status().isOk());
+
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().operator()).isEqualTo("ops-amy");
+    }
+
+    @Test
+    @WithMockUser(username = "ops-amy", roles = "OPS")
+    void dqWriteRequestsWithoutRequiredFieldsAreRejected() throws Exception {
+        // FR-46：原因、工单、整所暂停的交易所曾可为空，由服务端回落为占位值
+        String[][] cases = {
+                {"/api/monitor/dq/remediation/manual", "{\"ticketId\":\"INC-1\",\"suppressedSymbols\":[\"BTC-USDT\"]}"},
+                {"/api/monitor/dq/remediation/manual", "{\"note\":\"x\",\"suppressedSymbols\":[\"BTC-USDT\"]}"},
+                {"/api/monitor/dq/remediation/manual", "{\"note\":\"x\",\"ticketId\":\"INC-1\",\"pauseExchange\":true}"},
+                {"/api/monitor/dq/remediation/manual", "{\"note\":\"x\",\"ticketId\":\"INC-1\"}"},
+                {"/api/monitor/dq/remediation/manual/release", "{}"},
+                {"/api/monitor/dq/incident/ack", "{\"note\":\"   \"}"},
+                {"/api/monitor/dq/incident/ack", "{\"note\":\"" + "x".repeat(201) + "\"}"},
+        };
+        for (String[] item : cases) {
+            mockMvc.perform(post(item[0]).contentType(MediaType.APPLICATION_JSON).content(item[1]))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(post("/api/monitor/dq/incident/ack")).andExpect(status().isBadRequest());
+
+        verify(dqIncidentMonitorService, never()).applyManualOverride(any());
+        verify(dqIncidentMonitorService, never()).releaseManualOverride(any());
+        verify(dqIncidentMonitorService, never()).acknowledgeIncident(any());
+    }
+
+    @Test
     @WithMockUser(roles = "OPS")
     void acknowledgeDqIncidentShouldExposeAckPayload() throws Exception {
         when(dqIncidentMonitorService.acknowledgeIncident(any())).thenReturn(
@@ -598,5 +690,34 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.operator").value("ops-amy"))
                 .andExpect(jsonPath("$.data.ticketId").value("INC-43"))
                 .andExpect(jsonPath("$.data.incidentStatus").value("ALERT"));
+    }
+
+    // ─── N-11：DQ 处置与确认的历史（含操作人、工单、备注）只给 ADMIN / OPS ──────
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/monitor/dq/remediation/history", "/api/monitor/dq/remediation/manual/history",
+            "/api/monitor/dq/incident/ack/history", "/api/monitor/dq/incident/lifecycle/history",
+            "/api/monitor/dq/remediation/manual", "/api/monitor/dq/incident/ack"})
+    @WithMockUser
+    void dqOperatorRecordsAreForbiddenToRegularUsers(String path) throws Exception {
+        mockMvc.perform(get(path)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void dqOperatorRecordsAreOpenToOperators() throws Exception {
+        org.mockito.Mockito.when(dqIncidentMonitorService.getRecentAcknowledgementAudits(20))
+                .thenReturn(java.util.List.of());
+        mockMvc.perform(get("/api/monitor/dq/incident/ack/history")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .user("ops").roles("OPS")))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser
+    void dqIncidentStateStaysReadableForRegularUsers() throws Exception {
+        // 运行总览的事件态与处置计划普通用户在用，不含运维信息
+        mockMvc.perform(get("/api/monitor/dq/remediation")).andExpect(status().isOk());
     }
 }

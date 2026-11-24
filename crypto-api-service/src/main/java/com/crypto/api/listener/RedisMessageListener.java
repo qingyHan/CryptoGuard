@@ -1,7 +1,9 @@
 package com.crypto.api.listener;
 
 import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.api.service.MarketDataService;
 import com.crypto.common.utils.JsonUtil;
+import com.crypto.common.market.QuoteAvailability;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
@@ -25,6 +27,7 @@ public class RedisMessageListener implements MessageListener {
 
     private final RedisMessageListenerContainer listenerContainer;
     private final WebSocketPushService webSocketPushService;
+    private final MarketDataService marketDataService;
 
     // Redis频道名称常量
     private static final String PRICE_CHANNEL = "crypto:price";
@@ -33,12 +36,14 @@ public class RedisMessageListener implements MessageListener {
      * 构造函数
      * @param listenerContainer 订阅Redis频道容器
      * @param webSocketPushService WebSocket推送服务
+     * @param marketDataService 行情读服务，接收报价变化后失效进程缓存
      */
     public RedisMessageListener(
             RedisMessageListenerContainer listenerContainer,
-            WebSocketPushService webSocketPushService) {
+            WebSocketPushService webSocketPushService, MarketDataService marketDataService) {
         this.listenerContainer = listenerContainer;
         this.webSocketPushService = webSocketPushService;
+        this.marketDataService = marketDataService;
     }
 
     /**
@@ -86,6 +91,8 @@ public class RedisMessageListener implements MessageListener {
 
             if (priceData != null && priceData.containsKey("symbol")) {
                 String symbol = (String) priceData.get("symbol");
+
+                marketDataService.onRealtimeQuoteChanged(symbol, QuoteAvailability.fromWire(priceData.get("availability")));
 
                 // 推送到对应交易对的价格主题
                 webSocketPushService.pushPriceUpdate(symbol, priceData);

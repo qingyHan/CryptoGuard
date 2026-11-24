@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 
 import { capturedStream } from '../support/fixtures/chat-stream.ts'
+import { COMPILED_CEP_RULE } from '../support/fixtures/cep.ts'
 import { test } from './fixtures'
 import { fulfillWith, serveAlerts, serveWorkspaceShell } from './samples'
 
@@ -55,6 +56,79 @@ const overflow = (page: Page): Promise<{ sideways: number; down: number }> =>
   }))
 
 test.describe('investigation page', () => {
+  test('keeps compiler failures distinct and discloses unknown metrics in a rule replay', async ({
+    page,
+  }, testInfo) => {
+    const { errors, turns } = await serveCopilot(page)
+    let available = false
+    let trials = 0
+    await page.route('**/api/cognition/cep/compile', (route) =>
+      route.fulfill({
+        status: available ? 200 : 503,
+        contentType: 'application/json',
+        body: available
+          ? envelope(COMPILED_CEP_RULE)
+          : JSON.stringify({ code: 10004, message: '规则编译服务暂时不可用', data: null }),
+      }),
+    )
+    // 合成的 IR v2 契约变体：不是项目数据库或线上 Flink 的观测结果。
+    await page.route('**/api/cognition/cep/dryrun', (route) => {
+      trials++
+      return route.fulfill({
+        contentType: 'application/json',
+        body: envelope({
+          status: 'INCOMPLETE_DATA',
+          engine: 'DETERMINISTIC_IR_V2_APPROXIMATION',
+          sampleBars: 1440,
+          unknownBars: 2,
+          unknownReasons: { GAP: 2 },
+          observedDays: 1,
+          totalTriggers: 2,
+          triggerFrequencyPerDay: null,
+          matchedTimes: ['2026-11-14 03:00:00', '2026-11-14 05:30:00'],
+          diagnostics: '部分指标因缺根而未知，不能据此确定完整触发率。',
+          limitations: ['历史快照可能包含后续修订，不能恢复线上消息到达及水位。'],
+        }),
+      })
+    })
+    await page.goto('/copilot')
+    const conversation = page.getByRole('region', { name: '研判对话' })
+    const composer = conversation.getByRole('textbox', { name: '研判问题' })
+    await composer.fill('/rule BTC5分钟上涨超过1%且成交量2倍')
+    await conversation.getByRole('button', { name: '发送' }).click()
+    const reports = conversation.getByRole('article', { name: '规则试算结果' })
+    await expect(reports.first()).toContainText('规则编译失败')
+    expect(trials).toBe(0)
+    await expect(reports.first().getByText('匹配次数', { exact: true })).toHaveCount(0)
+    available = true
+    await composer.fill('/rule BTC5分钟上涨超过1%且成交量2倍')
+    await conversation.getByRole('button', { name: '发送' }).click()
+    await expect(reports).toHaveCount(2)
+    const report = reports.last()
+    await expect(report).toContainText('指标数据不完整')
+    await expect(report).toContainText('K 线缺根或未对齐：2 项')
+    await expect(report).toContainText('历史 K 线近似评估')
+    await expect(report).toContainText('数据不完整，无法确定')
+    expect(trials).toBe(1)
+    expect(turns).toHaveLength(0)
+    async function capture(width: number, theme: 'dark' | 'light'): Promise<void> {
+      await page.setViewportSize({ width, height: 900 })
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await report.getByText('指标未知', { exact: true }).scrollIntoViewIfNeeded()
+      expect((await overflow(page)).sideways).toBeLessThanOrEqual(0)
+      await testInfo.attach(`cep-incomplete-${theme}-${width}`, {
+        body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+        contentType: 'image/png',
+      })
+    }
+    await capture(1440, 'dark')
+    await capture(1440, 'light')
+    await capture(390, 'dark')
+    await capture(390, 'light')
+    expect((await axe(page)).violations).toEqual([])
+    expect(errors).toEqual([])
+  })
+
   test('opens on its own, the conversation within the screen and the saved conversations beside it [C-C7-82→M59]', async ({
     page,
   }) => {

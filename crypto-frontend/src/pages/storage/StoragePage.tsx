@@ -1,9 +1,11 @@
 import { ArrowClockwiseIcon } from '@phosphor-icons/react/dist/csr/ArrowClockwise'
 import { BroomIcon } from '@phosphor-icons/react/dist/csr/Broom'
 import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
+import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 
-import { TREND_RANGES, type LifecycleJob, type RetentionPolicy, type TrendDays } from '@/domains/storage'
+import { latestJobOf, TREND_RANGES, type RetentionPolicy, type TrendDays } from '@/domains/storage'
+import { hasAnyRole, sessionQueries } from '@/domains/session'
 import { useNow } from '@/shared/lib/clock'
 import { failureText } from '@/shared/lib/errors'
 import { formatAge } from '@/shared/lib/format'
@@ -34,13 +36,6 @@ const DEFAULT_DAYS: TrendDays = 7
 const daysOf = (address: StorageAddress): TrendDays =>
   TREND_RANGES.find((range) => String(range.days) === address.days)?.days ?? DEFAULT_DAYS
 
-/** The later of two reports of a run: the one started here, or the latest the backend lists. */
-function latestOf(started: LifecycleJob | undefined, listed: LifecycleJob | undefined): LifecycleJob | undefined {
-  if (started === undefined) return listed
-  if (listed === undefined || listed.jobId === started.jobId) return started
-  return (listed.startAt ?? 0) > (started.startAt ?? 0) ? listed : started
-}
-
 /**
  * Storage governance: is there room left, and can the clean-up be run safely. The data volume's risk,
  * its trend against the thresholds and when it would be full lead; below are each store's figures, the
@@ -50,12 +45,14 @@ function latestOf(started: LifecycleJob | undefined, listed: LifecycleJob | unde
 export function StoragePage({ platform, address, onAddress }: StoragePageProps): React.JSX.Element {
   const days = daysOf(address)
   const storage = useStorage(platform, days)
-  const actions = useStorageActions(platform, storage.denied, storage.deniedAt)
+  const profile = useQuery(sessionQueries.me(platform)).data
+  const canMaintain = profile !== undefined && hasAnyRole(profile.roles, ['OPS'])
+  const actions = useStorageActions(platform, storage.denied || !canMaintain, storage.deniedAt)
   const now = useNow()
   const [editing, setEditing] = useState<RetentionPolicy | undefined>(undefined)
   const [cleaning, setCleaning] = useState(false)
   // A refusal ends whatever was about to be done.
-  if (storage.denied && (editing !== undefined || cleaning)) {
+  if ((storage.denied || !canMaintain) && (editing !== undefined || cleaning)) {
     setEditing(undefined)
     setCleaning(false)
   }
@@ -66,7 +63,7 @@ export function StoragePage({ platform, address, onAddress }: StoragePageProps):
   const overview = storage.denied ? undefined : storage.overview.data
   const policies = storage.denied ? undefined : storage.policies.data
   const trend = storage.denied ? undefined : storage.trend.data
-  const job = storage.denied ? undefined : latestOf(actions.job, overview?.latestJob)
+  const job = storage.denied ? undefined : latestJobOf(actions.job, overview?.latestJob)
   const running = job?.status === 'running' && !actions.gaveUp && !actions.refused
   const fetching = storage.overview.isFetching || storage.trend.isFetching || storage.policies.isFetching
   const enabled = (policies ?? []).filter((policy) => policy.enabled)
@@ -91,7 +88,7 @@ export function StoragePage({ platform, address, onAddress }: StoragePageProps):
             <Button
               size="sm"
               variant="primary"
-              disabled={storage.denied || policies === undefined || actions.busy || running}
+              disabled={!canMaintain || storage.denied || policies === undefined || actions.busy || running}
               title={running ? '已有清理作业在运行，结束后才能再次清理' : undefined}
               onClick={() => {
                 setCleaning(true)
@@ -103,6 +100,13 @@ export function StoragePage({ platform, address, onAddress }: StoragePageProps):
           </>
         }
       />
+      {!storage.denied && !canMaintain && (
+        <p className="text-sm text-text-2">
+          {profile === undefined
+            ? '身份尚未确认，暂不能修改全局保留策略或执行清理。'
+            : '当前账号仅可查看；修改全局保留策略和执行清理需要运维权限。'}
+        </p>
+      )}
       {!storage.denied && (
         <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
           <span>最近读取 {readAt === 0 ? '—' : formatAge(readAt, now)}</span>
@@ -166,7 +170,7 @@ export function StoragePage({ platform, address, onAddress }: StoragePageProps):
                     <p className="text-sm text-text-3">读取中…</p>
                   )
                 ) : (
-                  <PolicyTables policies={policies} onEdit={setEditing} busy={actions.busy} />
+                  <PolicyTables policies={policies} onEdit={canMaintain ? setEditing : undefined} busy={actions.busy} />
                 )}
               </Panel>
             </div>

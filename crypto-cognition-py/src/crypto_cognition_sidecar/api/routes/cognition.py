@@ -21,6 +21,7 @@ from crypto_cognition_sidecar.api.contracts import (
     WhyResponse,
 )
 from crypto_cognition_sidecar.cep import CepRuleCompiler
+from crypto_cognition_sidecar.cep.compiler import CepCompilerUnavailableError
 from crypto_cognition_sidecar.diagnostics import DataQualityDiagnoser, OperationsDiagnoser
 from crypto_cognition_sidecar.reporting import MonthlyReviewer, ReportAggregator
 from crypto_cognition_sidecar.why_engine.why_service import get_why_engine_service
@@ -51,7 +52,13 @@ async def compile_cep(request: CepCompileRequest) -> CepCompileResponse:
         )
         return CepCompileResponse(compiled_rule_json=compiled)
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="cep_rule_invalid"
+        ) from e
+    except CepCompilerUnavailableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="cep_compiler_unavailable"
+        ) from e
 
 
 @router.post("/review/monthly", response_model=MonthlyReviewResponse)

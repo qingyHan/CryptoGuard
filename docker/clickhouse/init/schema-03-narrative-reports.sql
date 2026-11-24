@@ -1,5 +1,5 @@
 -- 叙事性日报与周报历史记录表
-CREATE TABLE IF NOT EXISTS crypto_data.cog_narrative_reports (
+CREATE TABLE IF NOT EXISTS cog_narrative_reports (
     report_id String,
     report_type Enum8('DAILY'=1, 'WEEKLY'=2),
     title String,

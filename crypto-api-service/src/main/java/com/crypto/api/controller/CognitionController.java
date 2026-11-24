@@ -1,10 +1,12 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.cognition.routing.CognitionPrincipalScope;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.exception.BizCode;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.CognitionKpiQueryService;
@@ -13,6 +15,7 @@ import com.crypto.api.service.DqDiagnosisService;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.api.cognition.routing.CognitionRouteOwnership;
 import com.crypto.api.security.CurrentUserContext;
+import com.crypto.cognition.logging.DecisionPrincipal;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
@@ -20,6 +23,8 @@ import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.logging.FeedbackRequest;
+import com.crypto.cognition.logging.FeedbackEvent;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.sandbox.ReplayShareService;
 import com.crypto.cognition.why.WhyEngineService;
@@ -46,11 +51,13 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.Locale;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 
@@ -69,8 +76,11 @@ import com.crypto.cognition.report.MonthlyReviewService;
 @Slf4j
 @RestController
 @RequestMapping("/api/cognition")
-@SuppressWarnings("deprecation") // 路由所有权表仍需引用待退役的 Java 降级实现。
 public class CognitionController {
+
+    /** 认知响应信封的 source（FR-37）：由 Sidecar 生成，或确定性降级。 */
+    static final String SOURCE_SIDECAR = "SIDECAR";
+    static final String SOURCE_FALLBACK = "DETERMINISTIC_FALLBACK";
 
     private static final int CHAT_MESSAGE_MAX_LENGTH = 8_000;
     private static final int KPI_EVENT_EXTRA_MAX_LENGTH = 16_384;
@@ -142,18 +152,7 @@ public class CognitionController {
     public ApiResponse<WhyResponse> getWhyAnalysis(@PathVariable("alertId") String alertId) {
         log.info("接收到 Why-Engine 追因分析请求，alertId={}", alertId);
 
-        AlertRecord alert = null;
-        try {
-            Long id = Long.parseLong(alertId);
-            alert = alertService.getAlertById(id);
-        } catch (NumberFormatException e) {
-            alert = alertService.getAlertByExternalId(alertId);
-        }
-
-        if (alert == null) {
-            log.warn("未找到对应的预警记录，alertId={}", alertId);
-            throw BusinessException.notFound("预警记录");
-        }
+        AlertRecord alert = requireAccessibleAlert(alertId);
         if (alert.getTriggerTime() == null) {
             // 追因查询必须围绕真实发生时间取证；不能用当前时间伪造历史窗口。
             log.warn("预警缺少触发时间，拒绝构建追因证据图，alertId={}", alertId);
@@ -187,18 +186,72 @@ public class CognitionController {
             }
         }
 
-        return ApiResponse.success(whyResponse);
+        ApiResponse<WhyResponse> response = ApiResponse.success(whyResponse);
+        if (whyResponse != null && whyResponse.getExecutionPath() != null) {
+            // FR-37：降级口径统一在信封；data 内的 execution_path / degraded_reason 保留一个版本
+            boolean fallback = SOURCE_FALLBACK.equals(whyResponse.getExecutionPath());
+            response.withFallbackMetadata(whyResponse.getExecutionPath(),
+                    fallback ? whyResponse.getDegradedReason() : null);
+        }
+        return response;
     }
 
     /**
      * 上报风控决策反馈埋点日志。
      */
     @PostMapping("/feedback")
-    @com.crypto.cognition.logging.RecordDecision(actionType = "SIGNAL_VERDICT")
     public ApiResponse<Void> submitFeedback(@Valid @RequestBody FeedbackRequest request) {
-        log.info("接收到风控决策反馈上报请求: alertId={}, action={}", request.getAlertId(), request.getDecisionAction());
-        feedbackLogger.logFeedbackAsync(request);
+        LocalDateTime receivedAt = DateTimeUtil.nowUtc();
+        FeedbackEvent.DecisionAction action = feedbackAction(request.getDecisionAction());
+        AlertRecord alert = requireAccessibleAlert(request.getAlertId());
+        if (alert.getAlertId() == null || alert.getAlertId().isBlank()
+                || alert.getSymbol() == null || alert.getSymbol().isBlank() || alert.getTriggerTime() == null) {
+            throw BusinessException.badRequest("预警缺少有效的反馈事实");
+        }
+        LocalDateTime readTime = request.getReadTime();
+        // 浏览器仅上报整秒，比较时保留同一秒内的合法查阅。
+        if (readTime == null || readTime.isBefore(alert.getTriggerTime().truncatedTo(ChronoUnit.SECONDS))
+                || readTime.isAfter(receivedAt) || alert.getTriggerTime().isAfter(receivedAt)) {
+            throw BusinessException.badRequest("反馈查阅时间须位于预警触发与服务端接收之间");
+        }
+        FeedbackEvent event = new FeedbackEvent(
+                alert.getAlertId(), alert.getSymbol(), alert.getTriggerTime(), readTime, receivedAt, action,
+                request.getUserFeedback() == null ? "" : request.getUserFeedback());
+        try {
+            feedbackLogger.logFeedbackAsync(event);
+        } catch (RejectedExecutionException e) {
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "认知反馈暂不可提交，请稍后重试", e);
+        }
         return ApiResponse.success(null);
+    }
+
+    private AlertRecord requireAccessibleAlert(String alertId) {
+        if (alertId == null || alertId.isBlank()) {
+            throw BusinessException.badRequest("预警标识不能为空");
+        }
+        String identifier = alertId.trim();
+        Long id = null;
+        try {
+            id = Long.parseLong(identifier);
+        } catch (NumberFormatException ignored) {
+            // 业务标识使用独立查询。
+        }
+        AlertRecord alert = id == null ? alertService.getAlertByExternalId(identifier) : alertService.getAlertById(id);
+        if (alert == null) {
+            throw BusinessException.notFound("预警记录");
+        }
+        return alert;
+    }
+
+    private static FeedbackEvent.DecisionAction feedbackAction(String value) {
+        if (value != null) {
+            try {
+                return FeedbackEvent.DecisionAction.valueOf(value.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+                // 业务校验使用稳定的公开提示。
+            }
+        }
+        throw BusinessException.badRequest("不支持的反馈动作");
     }
 
     /**
@@ -314,6 +367,33 @@ public class CognitionController {
         private String requestId;
         @Pattern(regexp = "^(agent|facts_only)$")
         private String mode = "agent";
+        /** FR-02：从哪类页面发起（与侧车 ChatContext.kind 同一组取值）。 */
+        @Pattern(regexp = "^(GENERAL|ALERT|MARKET|ARBITRAGE|DATA_QUALITY|OPERATIONS|ANALYSIS)$")
+        private String kind;
+        /** FR-02：针对的预警业务 id。 */
+        @Size(max = 64)
+        @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+        private String alertId;
+        /** FR-02：针对的证据节点，至多 20 个。 */
+        @Size(max = 20)
+        private List<@Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String> evidenceNodeIds;
+    }
+
+    /** 把请求中的结构化上下文按侧车 ChatContext 的字段转出；一项都没有时不带（FR-02）。 */
+    private static void putContext(Map<String, Object> payload, ChatRequest request) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        if (request.getKind() != null) {
+            context.put("kind", request.getKind());
+        }
+        if (request.getAlertId() != null) {
+            context.put("alertId", request.getAlertId());
+        }
+        if (request.getEvidenceNodeIds() != null && !request.getEvidenceNodeIds().isEmpty()) {
+            context.put("evidenceNodeIds", List.copyOf(request.getEvidenceNodeIds()));
+        }
+        if (!context.isEmpty()) {
+            payload.put("context", context);
+        }
     }
 
     /**
@@ -328,22 +408,24 @@ public class CognitionController {
             return ResponseEntity.badRequest().body(ApiResponse.error(400, "对话 requestId 不能为空"));
         }
         Long userId = requireAuthenticatedUserId();
-        Map<String, Object> payload = new HashMap<>(4);
+        Map<String, Object> payload = new HashMap<>(8);
         payload.put("sessionId", request.getSessionId());
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
         payload.put("requestId", request.getRequestId());
         payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
+        putContext(payload, request);
         // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
         CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, request.getRequestId(), "agent.chat");
+                userId, request.getRequestId(), CognitionPrincipalScope.CHAT);
         ResponseEntity<ApiResponse<JsonNode>> response = forwardToPyPreservingConflict(
                 () -> postToPy(pythonPath("/api/cognition/chat"), payload, principal),
                 "对话");
         if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null
                 && response.getBody().getData() != null) {
             recordServerAgentResponse(request, response.getBody().getData());
+            markChatSource(response.getBody());
         }
         return response;
     }
@@ -384,20 +466,21 @@ public class CognitionController {
             return ResponseEntity.badRequest().build();
         }
         Long userId = requireAuthenticatedUserId();
+        CognitionPyClient.PrincipalContext principal = principalContext(
+                userId, request.getRequestId(), CognitionPrincipalScope.CHAT);
         CognitionStreamAdmissionGuard.Permit permit = streamAdmissionGuard.tryAcquire(userId);
         if (permit == null) {
             return ResponseEntity.status(429).build();
         }
-        Map<String, Object> payload = new HashMap<>(5);
+        Map<String, Object> payload = new HashMap<>(8);
         payload.put("sessionId", request.getSessionId());
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
         payload.put("requestId", request.getRequestId());
         payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
+        putContext(payload, request);
         // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
-        CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, request.getRequestId(), "agent.chat");
         try {
             var upstream = postStreamToPy(
                     pythonPath("/api/cognition/chat/stream"), payload, principal);
@@ -441,7 +524,7 @@ public class CognitionController {
     public ApiResponse<JsonNode> listSessions() {
         Long userId = requireAuthenticatedUserId();
         CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, UUID.randomUUID().toString(), "agent.sessions");
+                userId, UUID.randomUUID().toString(), CognitionPrincipalScope.SESSIONS);
         return forwardToPy(
                 () -> getFromPy(pythonPath("/api/cognition/chat/sessions"), principal), "会话列表");
     }
@@ -454,7 +537,7 @@ public class CognitionController {
         requireValidSessionId(sessionId);
         Long userId = requireAuthenticatedUserId();
         CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, UUID.randomUUID().toString(), "agent.sessions");
+                userId, UUID.randomUUID().toString(), CognitionPrincipalScope.SESSIONS);
         return forwardToPy(
                 () -> getFromPy(
                         pythonPath("/api/cognition/chat/sessions/{sessionId}/messages",
@@ -470,7 +553,7 @@ public class CognitionController {
         requireValidSessionId(sessionId);
         Long userId = requireAuthenticatedUserId();
         CognitionPyClient.PrincipalContext principal = principalContext(
-                userId, UUID.randomUUID().toString(), "agent.sessions");
+                userId, UUID.randomUUID().toString(), CognitionPrincipalScope.SESSIONS);
         return forwardToPyPreservingConflict(
                 () -> deleteFromPy(pythonPath("/api/cognition/chat/sessions/{sessionId}",
                         Map.of("sessionId", sessionId)), principal),
@@ -486,11 +569,12 @@ public class CognitionController {
     }
 
     private CognitionPyClient.PrincipalContext principalContext(
-            Long userId, String requestId, String scope) {
+            Long userId, String requestId, CognitionPrincipalScope scope) {
         if (userId == null) {
             throw BusinessException.unauthenticated("缺少有效登录用户上下文");
         }
-        return CognitionPyClient.PrincipalContext.user(userId, requestId, scope);
+        return CognitionPyClient.PrincipalContext.user(
+                userId, CurrentUserContext.requireTenantId(), requestId, scope);
     }
 
     private JsonNode postToPy(String path, Object payload,
@@ -546,6 +630,24 @@ public class CognitionController {
                 : "cognition_request_rejected";
     }
 
+    /**
+     * FR-37：对话是否降级为模板写在信封（与 Why 同一口径）；data 内的 isTemplateFallback 保留一个版本。
+     * Sidecar 没有给出该标记时不猜。
+     */
+    private static void markChatSource(ApiResponse<JsonNode> body) {
+        JsonNode data = body.getData().has("data") ? body.getData().get("data") : body.getData();
+        JsonNode flag = data.path("isTemplateFallback");
+        if (!flag.isBoolean()) {
+            return;
+        }
+        if (flag.booleanValue()) {
+            JsonNode reason = data.path("fallbackReason");
+            body.withFallbackMetadata(SOURCE_FALLBACK, reason.isTextual() ? reason.textValue() : null);
+        } else {
+            body.withFallbackMetadata(SOURCE_SIDECAR, null);
+        }
+    }
+
     /** 仅将服务端已接收的 Sidecar 响应写入 Agent 质量事实。 */
     private void recordServerAgentResponse(ChatRequest request, JsonNode response) {
         JsonNode data = response.has("data") ? response.get("data") : response;
@@ -594,12 +696,12 @@ public class CognitionController {
     }
 
     /**
-     * 自然语言规则编译接口：将自然语言编译为 Flink CEP JSON IR，带 24h 滑窗硬防爆栏
+     * Python 编译自然语言，Java 校验 IR v2；不可用时明确失败。
      */
     @PostMapping("/cep/compile")
     @com.crypto.cognition.logging.RecordDecision(actionType = "CEP_CHANGE")
     public ApiResponse<String> compileCepRule(@Valid @RequestBody CepCompileRequest request) {
-        String symbol = request.getSymbol() != null ? request.getSymbol() : "BTCUSDT";
+        String symbol = request.getSymbol();
         log.info("自然语言规则编译请求: symbol={}, ruleLength={}", symbol,
                 request.getRule() == null ? 0 : request.getRule().length());
         String compiledJson = cepRuleCompiler.compile(request.getRule(), symbol);
@@ -800,8 +902,8 @@ public class CognitionController {
             @RequestParam("year") int year,
             @RequestParam("month") int month) {
         Long userId = requireAuthenticatedUserId();
-        log.info("接收到手动触发生成月度报告请求: userId={}, period={}-{}", userId, year, month);
-        String report = monthlyReviewService.generateMonthlyReport(userId, year, month);
+        var principal = new DecisionPrincipal(CurrentUserContext.requireTenantId(), userId);
+        String report = monthlyReviewService.generateMonthlyReport(principal, year, month);
         return ApiResponse.success(report);
     }
 

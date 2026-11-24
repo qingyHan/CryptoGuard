@@ -21,6 +21,8 @@
     "tests/support/fixtures/alert-totals.ts",
     "tests/support/fixtures/chat-stream.ts",
     "tests/support/fixtures/analysis.ts",
+    "tests/support/fixtures/paper-recovery.ts",
+    "tests/support/fixtures/cep.ts",
     // Inlined into index.html by vite.config.ts.
     "src/shared/lib/storage/appearance.ts",
     // Read by the realtime topic contract check.

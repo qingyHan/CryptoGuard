@@ -6,8 +6,6 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.ArbitrageAlertEvent;
 import com.crypto.common.entity.DqRejectedTradeEvent;
-import com.crypto.common.enums.AlertType;
-import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;

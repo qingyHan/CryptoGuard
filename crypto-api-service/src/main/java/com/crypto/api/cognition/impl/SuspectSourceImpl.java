@@ -72,19 +72,14 @@ public class SuspectSourceImpl implements SuspectSource {
                 "  AND timestamp <= toDateTime(?) " +
                 "ORDER BY timestamp DESC LIMIT 100";
 
-        try {
-            List<Map<String, Object>> results = clickHouseJdbcTemplate.queryForList(
-                    sql,
-                    symbol,
-                    startStr,
-                    endStr
-            );
-            log.info("成功抓取价格共识偏离可疑事件：交易对={}, 数量={}", symbol, results.size());
-            return results;
-        } catch (Exception e) {
-            log.error("从 ClickHouse 抓取价格共识偏离可疑事件发生异常：symbol={}, error={}", symbol, e.getMessage(), e);
-            return Collections.emptyList();
-        }
+        List<Map<String, Object>> results = clickHouseJdbcTemplate.queryForList(
+                sql,
+                symbol,
+                startStr,
+                endStr
+        );
+        log.info("成功抓取价格共识偏离可疑事件：交易对={}, 数量={}", symbol, results.size());
+        return results;
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {

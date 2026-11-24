@@ -11,9 +11,10 @@ services:
   kafka:
     image: confluentinc/cp-kafka:7.8.0
     container_name: crypto-kafka
+    restart: unless-stopped
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:19092:9092"
-      - "${HOST_BIND_IP:-127.0.0.1}:29092:29092"
+      - "127.0.0.1:19092:9092"
+      - "127.0.0.1:29092:29092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: "broker,controller"
@@ -77,6 +78,7 @@ services:
   mysql:
     image: mysql:8.0
     container_name: crypto-mysql
+    restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
@@ -84,7 +86,7 @@ services:
       TZ: Asia/Shanghai
       LANG: C.UTF-8
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:23307:3306"
+      - "127.0.0.1:23307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
       # Database/schema DDL and application principals are provisioned by the
@@ -144,6 +146,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: crypto-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_DB: crypto_analysis
       POSTGRES_USER: postgres
@@ -152,7 +155,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       TZ: Asia/Shanghai
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-15432}:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       # 首次启动时自动执行 /docker-entrypoint-initdb.d/*.sql：启用 pgvector 扩展 + 建 cog_case_library
@@ -195,17 +198,17 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:24.11
     container_name: crypto-clickhouse
+    restart: unless-stopped
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-crypto_data}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       TZ: UTC
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_HTTP_HOST_PORT:-18123}:8123"
-      - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
+      - "127.0.0.1:${CLICKHOUSE_HTTP_HOST_PORT:-18123}:8123"
+      - "127.0.0.1:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
-      - ./docker/clickhouse/init:/docker-entrypoint-initdb.d
       - ./docker/clickhouse/users.d/default-user-overrides.xml:/etc/clickhouse-server/users.d/zz-default-user-overrides.xml:ro
       # MergeTree 启动容错（broken parts 阈值放宽到 500，防硬重启卡死整表/全库元数据查询）
       - ./docker/clickhouse/config.d/merge_tree.xml:/etc/clickhouse-server/config.d/zz-merge-tree.xml:ro
@@ -215,31 +218,22 @@ services:
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      test: ["CMD", "wget", "--spider", "-q", "http://clickhouse:8123/ping"]
       interval: 10s
       timeout: 5s
       retries: 5
     logging: *default-logging
 
   clickhouse-migrator:
-    image: clickhouse/clickhouse-server:24.11
+    build:
+      context: .
+      dockerfile: docker/clickhouse/Dockerfile.migrator
     container_name: crypto-clickhouse-migrator
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        set -eu
-        for schema in /migrations/*.sql; do
-          echo "[clickhouse-migrator] applying $${schema}"
-          clickhouse-client --database crypto_data --multiquery --host clickhouse \
-            --user "$${CLICKHOUSE_USER}" --password "$${CLICKHOUSE_PASSWORD}" < "$${schema}"
-        done
-        echo "[clickhouse-migrator] schema applied successfully"
     environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-crypto_data}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
-    volumes:
-      - ./docker/clickhouse/init:/migrations:ro
     networks:
       - crypto-network
     depends_on:
@@ -254,8 +248,9 @@ services:
   redis:
     image: redis:7-alpine
     container_name: crypto-redis
+    restart: unless-stopped
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-17379}:6379"
+      - "127.0.0.1:${REDIS_HOST_PORT:-17379}:6379"
     command:
       - /bin/sh
       - -c
@@ -319,7 +314,7 @@ services:
     # machine 重启后自动恢复 Flink 流处理层，避免数据管道停摆
     restart: unless-stopped
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:18081:8081"
+      - "127.0.0.1:18081:8081"
     command: jobmanager
     environment:
       TZ: UTC
@@ -347,8 +342,8 @@ services:
         condition: service_completed_successfully
       mysql:
         condition: service_healthy
-      clickhouse:
-        condition: service_healthy
+      clickhouse-migrator:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     logging: *default-logging
@@ -363,6 +358,7 @@ services:
     command: taskmanager
     environment:
       TZ: UTC
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
@@ -398,6 +394,7 @@ services:
     command: taskmanager
     environment:
       TZ: UTC
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
@@ -447,7 +444,8 @@ services:
       DQ_DIAGNOSTIC_PARALLELISM: ${DQ_DIAGNOSTIC_PARALLELISM:-1}
       TRUST_SCORE_PARALLELISM: ${TRUST_SCORE_PARALLELISM:-1}
       CROSS_SOURCE_VALIDATOR_PARALLELISM: ${CROSS_SOURCE_VALIDATOR_PARALLELISM:-1}
-      CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
+      CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/${CLICKHOUSE_DB:-crypto_data}?serverTimezone=UTC
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
       REDIS_HOST: redis
@@ -483,6 +481,8 @@ services:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink:/opt/flink/scripts:ro
       - ./docker/flink/rules:/opt/flink/rules:ro
+      # 提交器读取 checkpoint 卷以便补提交时从最近的 checkpoint 恢复，并写入作业登记表（N-05）
+      - flink-checkpoints:/opt/flink/checkpoints
     networks:
       - crypto-network
     depends_on:
@@ -512,6 +512,10 @@ services:
     restart: unless-stopped
     environment:
       TZ: UTC
+      # 显式指定 profile：本地栈用 dev（明文 Cookie、放开 actuator 供 Prometheus 抓取），但 com.crypto 默认 INFO；
+      # 需要排查时用 LOGGING_LEVEL_COM_CRYPTO=DEBUG 临时调高。
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      LOGGING_LEVEL_COM_CRYPTO: ${LOGGING_LEVEL_COM_CRYPTO:-INFO}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       # Redis配置 - 用于监控统计
       REDIS_HOST: redis
@@ -538,11 +542,13 @@ services:
       TRUST_DEVIATION_MAX_PENALTY: ${TRUST_DEVIATION_MAX_PENALTY:-0.80}
       TRUST_DEVIATION_MAX_SIGNAL_AGE_MS: ${TRUST_DEVIATION_MAX_SIGNAL_AGE_MS:-120000}
       TRUST_ROLLING_MAX_AGE_MS: ${TRUST_ROLLING_MAX_AGE_MS:-300000}
+      MARKET_QUOTE_MAX_AGE_MS: ${MARKET_QUOTE_MAX_AGE_MS:-120000}
+      MARKET_QUOTE_MAX_FUTURE_SKEW_MS: ${MARKET_QUOTE_MAX_FUTURE_SKEW_MS:-10000}
       # 配置4组主流交易对监控：BTC、ETH、BNB、SOL
       OKX_SYMBOLS: BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT
       # ClickHouse 连接（融合价格写入 + DQ 指标 sink）—— 缺这三项时 collector 会一直 Connection refused localhost
-      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/crypto_data
-      CLICKHOUSE_USER: default
+      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/${CLICKHOUSE_DB:-crypto_data}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
     networks:
       - crypto-network
@@ -558,11 +564,10 @@ services:
       crypto-api:
         condition: service_healthy
     healthcheck:
-      # 由 `pgrep java`（JVM 存活即通过，掩盖 Spring 上下文已崩的"假健康"）
-      # 升级为 HTTP 存活探测：/collector/health 能返回即证明应用真正在服务。
-      # 注意：采集业务态（UP/DEGRADED/DOWN，受交易所可达性影响）由该端点 body 暴露给
-      # 监控层，不作为容器存活判据——否则 dev 环境无外网时会被反复重启（无意义）。
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8081/collector/health || exit 1"]
+      # 就绪探测（N-13）：/collector/ready 只在采集真正写入 Kafka（主节点最近 120s 有 broker
+      # 确认）或另有实例持有主节点锁时返回 200。compose 不会因 unhealthy 重启容器，只如实标记；
+      # Kubernetes 的 liveness 仍使用 /collector/health，避免无外网环境被反复重启。
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8081/collector/ready || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -580,9 +585,13 @@ services:
     container_name: crypto-api
     restart: unless-stopped
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:18080:8080"
+      - "127.0.0.1:18080:8080"
     environment:
       TZ: UTC
+      # 显式指定 profile：本地栈用 dev（明文 Cookie、放开 actuator 供 Prometheus 抓取），但 com.crypto 默认 INFO；
+      # 需要排查时用 LOGGING_LEVEL_COM_CRYPTO=DEBUG 临时调高。
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      LOGGING_LEVEL_COM_CRYPTO: ${LOGGING_LEVEL_COM_CRYPTO:-INFO}
       # MySQL配置
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
@@ -590,13 +599,9 @@ services:
       CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}@%
       MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
       # ClickHouse配置
-      CLICKHOUSE_HOST: clickhouse
-      CLICKHOUSE_PORT: 8123
-      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
+      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/${CLICKHOUSE_DB:-crypto_data}?serverTimezone=UTC
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
-      CLICKHOUSE_HTTP_URL: http://clickhouse:8123
-      CLICKHOUSE_DATABASE: crypto_data
       # 人工受控训练默认关闭；启用仍只能注册 CANDIDATE，不会自动审批或晋升。
       CRYPTO_MODEL_TRAINING_ENABLED: ${CRYPTO_MODEL_TRAINING_ENABLED:-false}
       CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE: ${CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE:-/usr/local/bin/python3}
@@ -665,6 +670,8 @@ services:
       ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:-}
       ALERT_TELEGRAM_TIMEOUT_MS: ${ALERT_TELEGRAM_TIMEOUT_MS:-3000}
       # 固定 horizon 质量报告：只读统计阈值和成本假设，不触发交易或模型晋升。
+      PAPER_TRADING_FEED_MAX_BARS_PER_BATCH: ${PAPER_TRADING_FEED_MAX_BARS_PER_BATCH:-100}
+      PAPER_TRADING_FEED_STRATEGY_WINDOW_BARS: ${PAPER_TRADING_FEED_STRATEGY_WINDOW_BARS:-500}
       DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT: ${DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT:-30}
       DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS: ${DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:-10.0}
       DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS: ${DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:-20.0}
@@ -731,11 +738,13 @@ services:
       dockerfile: Dockerfile
     container_name: crypto-cognition-py
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:18090:8090"
+      - "127.0.0.1:18090:8090"
     environment:
       ENV: ${COGNITION_PY_ENV:-dev}
       LOG_LEVEL: ${COGNITION_PY_LOG_LEVEL:-info}
       WORKERS: ${COGNITION_PY_WORKERS:-1}
+      COGNITION_CEP_DEFAULT_SYMBOL: ${COGNITION_CEP_DEFAULT_SYMBOL:-BTC-USDT}
+      COGNITION_CEP_DEFAULT_SEQUENCE_WINDOW_MINUTES: ${COGNITION_CEP_DEFAULT_SEQUENCE_WINDOW_MINUTES:-10}
       # LLM API (OpenAI-compatible)
       # LLM 是可选能力；缺少 provider 时 Sidecar 仍可运行 facts-only/模板路径。
       COGNITION_LLM_PRIMARY_BASE_URL: ${LLM_PRIMARY_BASE_URL:-}
@@ -758,9 +767,9 @@ services:
       PG_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: 8123
-      CLICKHOUSE_USER: default
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
-      CLICKHOUSE_DATABASE: crypto_data
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DB:-crypto_data}
       # Java callback
       JAVA_API_BASE_URL: http://crypto-api:8080
       JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
@@ -810,6 +819,7 @@ services:
       dockerfile: Dockerfile
     container_name: crypto-frontend
     ports:
+      # 对外访问统一经过 Nginx，运维和后端直连端口保留在回环地址。
       - "${HOST_BIND_IP:-127.0.0.1}:38000:8080"
     volumes:
       # 仅挂载 Nginx 配置文件
@@ -843,7 +853,7 @@ services:
       - ./docker/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:9090:9090"
+      - "127.0.0.1:9090:9090"
     networks:
       - crypto-network
     restart: unless-stopped
@@ -863,7 +873,7 @@ services:
       - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${GRAFANA_HOST_PORT:-3001}:3000"
+      - "127.0.0.1:${GRAFANA_HOST_PORT:-3001}:3000"
     networks:
       - crypto-network
     restart: unless-stopped

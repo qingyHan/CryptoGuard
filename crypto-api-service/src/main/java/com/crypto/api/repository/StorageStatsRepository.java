@@ -50,6 +50,7 @@ public class StorageStatsRepository {
             "ads_onchain_exchange_flow_1h");
 
     private static final Set<String> ALLOWED_TABLES = Set.of(
+            "ads_model_active_decision",
             "trade_details",
             "kline_data",
             "ods_trade_raw",
@@ -241,6 +242,12 @@ public class StorageStatsRepository {
     }
 
     private boolean isAllowedTimeColumn(String table, String column) {
+        if ("ads_model_active_decision".equals(table)) {
+            return "decided_at".equals(column);
+        }
+        if ("ads_model_signal_1m".equals(table) && "decided_at".equals(column)) {
+            return true;
+        }
         if ("dws_depth_liquidity_1m".equals(table)) {
             return "window_end".equals(column);
         }

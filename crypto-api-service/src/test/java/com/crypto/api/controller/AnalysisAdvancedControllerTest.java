@@ -20,8 +20,10 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
@@ -86,6 +88,53 @@ class AnalysisAdvancedControllerTest {
 
         assertEquals(40002, exception.getBizCode());
         assertEquals("run not found: missing-run", exception.getMessage());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void qualityReportKeepsOperatorDetailsForOpsOnly() {
+        // 审查 R-01：quality-report 与隔离台汇总给出同样 6 段运维记录，此前对所有登录用户原样返回操作人、备注与工单
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        when(dqIncidentMonitorService.getCurrentAcknowledgement()).thenReturn(new DqIncidentMonitorService.DqIncidentAcknowledgement(
+                true, "ops-ben", "acked", "INC-42", "ALERT", "degraded", 1L, 2L));
+        when(dqIncidentMonitorService.getRecentManualOverrideAudits(10)).thenReturn(List.of(Map.of(
+                "changeType", "ACTIVATED", "operator", "ops-amy", "next", Map.of("note", "n", "ticketId", "INC-1"))));
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                mock(AnalysisService.class), mock(BacktestRunStore.class), mock(BacktestRunPersistenceService.class),
+                mock(ClickHouseRepository.class), dqIncidentMonitorService,
+                mock(ModelOutcomeRecommendationService.class), mock(ModelGateMonitorService.class));
+
+        try {
+            signIn("ROLE_USER");
+            Map<String, Object> asUser = controller.qualityReport(120).getData();
+            assertNotNull(asUser);
+            Map<String, Object> ack = (Map<String, Object>) asUser.get("acknowledgement");
+            assertEquals("ALERT", ack.get("incidentStatus"));
+            assertFalse(ack.containsKey("operator"));
+            assertFalse(ack.containsKey("note"));
+            assertFalse(ack.containsKey("ticketId"));
+            Map<String, Object> audit = ((List<Map<String, Object>>) asUser.get("manualOverrideHistory")).get(0);
+            assertFalse(audit.containsKey("operator"));
+            assertFalse(((Map<String, Object>) audit.get("next")).containsKey("ticketId"));
+
+            signIn("ROLE_OPS");
+            Map<String, Object> asOps = controller.qualityReport(120).getData();
+            assertNotNull(asOps);
+            assertInstanceOf(DqIncidentMonitorService.DqIncidentAcknowledgement.class, asOps.get("acknowledgement"));
+            assertEquals("ops-ben", ((DqIncidentMonitorService.DqIncidentAcknowledgement) asOps.get("acknowledgement")).operator());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    private static void signIn(String role) {
+        com.crypto.api.security.AuthContext context = com.crypto.api.security.AuthContext.builder()
+                .userId(2001L).tenantId(1L).username("tester").roles(List.of(role)).build();
+        org.springframework.security.authentication.UsernamePasswordAuthenticationToken authentication =
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("tester", "N/A",
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(role)));
+        authentication.setDetails(context);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 
     @Test
@@ -164,6 +213,38 @@ class AnalysisAdvancedControllerTest {
     }
 
     @Test
+    void modelOutcomesWithoutSamplesReportUnknownInsteadOfZero() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                analysisService, mock(BacktestRunStore.class), mock(BacktestRunPersistenceService.class),
+                mock(ClickHouseRepository.class), mock(DqIncidentMonitorService.class),
+                mock(ModelOutcomeRecommendationService.class), modelGateMonitorService);
+        when(analysisService.getModelSignalOutcomes("BTC-USDT", "nope", null, 120)).thenReturn(List.of());
+        when(modelGateMonitorService.getCurrentOrEvaluateGate(org.mockito.ArgumentMatchers.eq("BTC-USDT"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(
+                new ModelGateMonitorService.ModelGateSnapshot(
+                        "BTC-USDT", 24, "stat-v1", "dl-v1", "NO_DATA", "", "stat-v1",
+                        "NO_DATA", "HOLD_BASELINE", false, 0L, null, null,
+                        List.of("no-scorecard-data"), Map.of(), 1_713_600_000_000L));
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of());
+
+        Map<String, Object> data = controller.modelOutcomes("BTC-USDT", "nope", null, 120).getData();
+
+        assertEquals(0, data.get("sampleCount"));
+        // FR-05：没有样本时命中率、平均收益、覆盖率都未知，不能写成 0
+        assertNull(data.get("hitRate"));
+        assertNull(data.get("avgReturnBps"));
+        assertNull(data.get("avgAlignedReturnBps"));
+        assertNull(data.get("avgMaxAdverseExcursionBps"));
+        assertNull(data.get("outcomeCoverage"));
+        assertNull(data.get("horizonMinutes"));
+        ModelGateMonitorService.ModelGateSnapshot gate = (ModelGateMonitorService.ModelGateSnapshot) data.get("gate");
+        assertNull(gate.hitRate());
+        assertNull(gate.avgAlignedReturnBps());
+    }
+
+    @Test
     void modelOutcomesShouldExposeHitRateAndAlignedReturnSummary() {
         AnalysisService analysisService = mock(AnalysisService.class);
         BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
@@ -227,7 +308,8 @@ class AnalysisAdvancedControllerTest {
 
         List<Map<String, Object>> scorecards = List.of(
                 Map.of("model_name", "dl-v1", "horizon_minutes", 15, "hit_rate", 70.0d));
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 24, 12)).thenReturn(scorecards);
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(24), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(scorecards);
         when(modelOutcomeRecommendationService.recommend("BTC-USDT", 24, scorecards)).thenReturn(Map.of(
                 "status", "PROMOTE_CANARY",
                 "recommendedModel", "dl-v1"));
@@ -266,7 +348,8 @@ class AnalysisAdvancedControllerTest {
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
 
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(List.of(
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(
                 Map.of("model_name", "stat-v1", "horizon_minutes", 15, "hit_rate", 62.5d)));
         when(modelOutcomeRecommendationService.recommend("BTC-USDT", 72, List.of(
                 Map.of("model_name", "stat-v1", "horizon_minutes", 15, "hit_rate", 62.5d)))).thenReturn(Map.of(
@@ -293,6 +376,51 @@ class AnalysisAdvancedControllerTest {
         assertInstanceOf(Map.class, data.get("recommendation"));
         assertInstanceOf(ModelGateMonitorService.ModelGateSnapshot.class, data.get("gate"));
         assertInstanceOf(List.class, data.get("items"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"4h", "1d", "1M", "bogus"})
+    void modelSignalsRefuseATimeframeTheyDoNotServeInsteadOfAnsweringWith1m(String timeframe) {
+        // FR-24：此前不支持的 timeframe 被静默改成 1m，前端在 4 小时、日线图上标的是 1 分钟信号
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                analysisService, mock(BacktestRunStore.class), mock(BacktestRunPersistenceService.class),
+                mock(ClickHouseRepository.class), mock(DqIncidentMonitorService.class),
+                mock(ModelOutcomeRecommendationService.class), modelGateMonitorService);
+
+        BusinessException refused = assertThrows(BusinessException.class,
+                () -> controller.modelSignals("BTC-USDT", null, timeframe, 120));
+
+        assertEquals(400, refused.getHttpStatus().value());
+        assertEquals(true, refused.getMessage().contains(timeframe) && refused.getMessage().contains("1h"),
+                refused.getMessage());
+        verify(analysisService, never()).getActiveModelSignals(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+        verify(modelGateMonitorService, never()).getCurrentOrEvaluateGate(any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    void modelDriftSaysTheThresholdsItsStatesAreJudgedBy() {
+        // FR-04：漂移状态按配置的阈值判定，阈值此前不随响应返回
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        com.crypto.api.config.ModelProperties properties = new com.crypto.api.config.ModelProperties();
+        properties.getDrift().setWarnThreshold(1.2);
+        properties.getDrift().setAlertThreshold(2.0);
+        properties.getDrift().setWindowMinutes(90);
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                analysisService, mock(BacktestRunStore.class), mock(BacktestRunPersistenceService.class),
+                mock(ClickHouseRepository.class), null, mock(DqIncidentMonitorService.class),
+                mock(ModelOutcomeRecommendationService.class), modelGateMonitorService, properties);
+        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 72)).thenReturn(
+                new ModelGateMonitorService.ModelGateSnapshot(
+                        "BTC-USDT", 72, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
+                        "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
+                        List.of(), Map.of(), 1_713_600_000_000L));
+
+        Map<String, Object> data = controller.modelDrift("BTC-USDT", null, 48).getData();
+
+        assertEquals(Map.of("warn", 1.2, "alert", 2.0, "windowMinutes", 90), data.get("thresholds"));
     }
 
     @Test
@@ -324,7 +452,8 @@ class AnalysisAdvancedControllerTest {
                 "status", "KEEP_BASELINE",
                 "recommendedModel", "stat-v1"));
 
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(List.of(
+        when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
+                org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(
                 Map.of(
                         "model_name", "stat-v1",
                         "horizon_minutes", 15,
@@ -675,7 +804,7 @@ class AnalysisAdvancedControllerTest {
         AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 onChainAnalyticsRepository, dqIncidentMonitorService,
-                modelOutcomeRecommendationService, modelGateMonitorService);
+                modelOutcomeRecommendationService, modelGateMonitorService, new com.crypto.api.config.ModelProperties());
         when(onChainAnalyticsRepository.queryExchangeFlowSummary("BTC-USDT", 72)).thenReturn(Map.of(
                 "std_symbol", "BTC-USDT",
                 "netflow_usd", 1_250_000.0d,

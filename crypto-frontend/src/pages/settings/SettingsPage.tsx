@@ -5,7 +5,14 @@ import { UserCircleIcon } from '@phosphor-icons/react/dist/csr/UserCircle'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { SignOutDialog, hasAnyRole, roleLabel, sessionQueries, type UserProfile } from '@/domains/session'
+import {
+  SignOutDialog,
+  SignOutEverywhere,
+  hasAnyRole,
+  roleLabel,
+  sessionQueries,
+  type UserProfile,
+} from '@/domains/session'
 import type { Platform } from '@/shared/lib/platform'
 import { Avatar, Button, PageHeader, Tag } from '@/shared/ui'
 
@@ -88,6 +95,7 @@ export function SettingsPage({ platform }: SettingsPageProps): React.JSX.Element
                   <SignOutIcon size={16} aria-hidden="true" />
                   退出登录
                 </Button>
+                <SignOutEverywhere platform={platform} />
               </div>
               <p className="flex gap-2.5 bg-ink-2 px-6 py-3.5 text-sm text-text-2">
                 <ShieldCheckIcon

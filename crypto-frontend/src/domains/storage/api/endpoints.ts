@@ -1,6 +1,6 @@
 import { endpoint } from '@/shared/lib/http'
 
-/** Storage governance (backend AdminStorageController): ROLE_ADMIN or ROLE_OPS, reads and writes alike. */
+/** Storage governance: ADMIN/OPS may read; global policy changes and clean-up require OPS. */
 export const storageEndpoints = {
   /** Storage in use, the data volume's risk and the latest clean-up run. */
   overview: endpoint('GET', '/admin/storage/overview'),

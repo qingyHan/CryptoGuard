@@ -69,6 +69,21 @@ const MARK: Readonly<Record<Fill['side'], Omit<ChartMarker, 'at'>>> = {
   SELL: { position: 'above', shape: 'arrow-down', tone: 'down' },
 }
 
+const CALCULATION_TEXT = { realtime: '实时计算', recovery: '离线恢复补算', debug: '手动调试' } as const
+
+function FillSignal({ fill }: { fill: Fill }): ReactNode {
+  if (fill.calculation === undefined) return fill.signal ?? '策略触发'
+  return (
+    <span className="flex flex-col gap-0.5 wrap-anywhere">
+      <span>{fill.signal ?? '策略触发'}</span>
+      <span className={`text-xs ${fill.calculation.mode === 'recovery' ? 'text-warning-fg' : 'text-text-3'}`}>
+        {fill.calculation.mode === undefined ? '计算来源未记录' : CALCULATION_TEXT[fill.calculation.mode]} ·{' '}
+        {fill.calculation.at === undefined ? '实际计算时间未记录' : `计算于 ${TIME.format(fill.calculation.at)}`}
+      </span>
+    </span>
+  )
+}
+
 export interface ResultViewProps {
   /** The metrics panel's title: 「回测结果统计」, 「模拟盘绩效」. */
   title: string
@@ -81,13 +96,6 @@ export interface ResultViewProps {
   caveat?: ReactNode
   /** What becomes of a position still open, for the closed rounds: a backtest closes it at the end, a paper account does not. */
   openPosition: string
-  /** Replaces the backend's total return and final capital, when they are known to be wrong. */
-  overrides?: {
-    totalReturnPct: number | undefined
-    finalCapital: number | undefined
-    annualizedReturnPct: number | undefined
-    note: string
-  }
 }
 
 /**
@@ -102,7 +110,6 @@ export function ResultView({
   initialCash,
   caveat,
   openPosition,
-  overrides,
 }: ResultViewProps): React.JSX.Element {
   const wide = useMediaQuery('(min-width: 768px)')
   const counts = fillCounts(result)
@@ -114,9 +121,9 @@ export function ResultView({
     result.totalFees === undefined && result.totalSlippage === undefined
       ? undefined
       : (result.totalFees ?? 0) + (result.totalSlippage ?? 0)
-  const totalReturn = overrides === undefined ? result.totalReturnPct : overrides.totalReturnPct
-  const finalCapital = overrides === undefined ? result.finalCapital : overrides.finalCapital
-  const annualized = overrides === undefined ? result.annualizedReturnPct : overrides.annualizedReturnPct
+  const totalReturn = result.totalReturnPct
+  const finalCapital = result.finalCapital
+  const annualized = result.annualizedReturnPct
   const series: ChartSeries[] = [
     {
       id: 'equity',
@@ -133,7 +140,6 @@ export function ResultView({
       <Panel title={title} primary {...(tools === undefined ? {} : { tools })}>
         <div className="flex flex-col gap-5">
           {caveat}
-          {overrides !== undefined && <p className="text-xs text-warning-fg">{overrides.note}</p>}
           <div className="grid gap-6 lg:grid-cols-3">
             <MetricGroup
               title="收益"
@@ -255,7 +261,9 @@ export function ResultView({
                         <span>盈亏 {fill.profit === undefined ? UNKNOWN : <Delta value={fill.profit} unit="" />}</span>
                       )}
                     </span>
-                    <span className="text-xs break-all text-text-3">{fill.signal ?? '策略触发'}</span>
+                    <span className="text-xs break-all text-text-3">
+                      <FillSignal fill={fill} />
+                    </span>
                   </>
                 )}
               />
@@ -300,7 +308,7 @@ export function ResultView({
                         <Delta value={fill.profit} unit="" />
                       ),
                   },
-                  { key: 'signal', header: '信号', render: (fill) => fill.signal ?? '策略触发' },
+                  { key: 'signal', header: '信号', render: (fill) => <FillSignal fill={fill} /> },
                 ]}
               />
             )}

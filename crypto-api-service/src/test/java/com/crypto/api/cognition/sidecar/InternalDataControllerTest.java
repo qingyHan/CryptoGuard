@@ -9,6 +9,7 @@ import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.security.AuthContext;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.DqDiagnosisService;
 import com.crypto.api.service.LatencyMonitorService;
@@ -17,7 +18,9 @@ import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.cognition.evidence.source.ModelPredictionSource;
+import com.crypto.common.entity.AlertRecord;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -26,6 +29,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -48,6 +53,18 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class InternalDataControllerTest {
 
+    @AfterEach
+    void clearPrincipal() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void authenticateAlertReader(List<String> roles) {
+        var authentication = new UsernamePasswordAuthenticationToken("audit-user", null, List.of());
+        authentication.setDetails(AuthContext.builder()
+                .userId(7L).tenantId(2L).username("audit-user").roles(roles).build());
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+
     @Test
     void arbitrageEnvelopeMatchesTheSharedPythonContract() throws Exception {
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
@@ -65,6 +82,7 @@ class InternalDataControllerTest {
 
     @Test
     void collectionSourcesAreDeclaredAtTheFactBoundaryEvenWhenEmpty() {
+        authenticateAlertReader(List.of("ROLE_USER"));
         when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
                 .thenReturn(List.of());
         when(alertRecordMapper.selectList(anyAlertQuery())).thenReturn(List.of());
@@ -280,6 +298,7 @@ class InternalDataControllerTest {
 
     @Test
     void getAlertsShouldNotLogOrReturnSensitiveFailurePayload() {
+        authenticateAlertReader(List.of("ROLE_USER"));
         InternalDataController controller = newController();
         when(alertRecordMapper.selectList(anyAlertQuery()))
                 .thenThrow(sensitiveFailure("alert_record"));
@@ -377,6 +396,7 @@ class InternalDataControllerTest {
 
     @Test
     void getAlertByIdShouldNotLogOrReturnSensitiveFailurePayload() {
+        authenticateAlertReader(List.of("ROLE_USER"));
         InternalDataController controller = newController();
         when(alertService.getAlertById(42L))
                 .thenThrow(sensitiveFailure("alert_record"));
@@ -388,6 +408,25 @@ class InternalDataControllerTest {
         Map<?, ?> body = (Map<?, ?>) response.getBody();
         assertEquals("internal_data_unavailable", body.get("error"));
         assertEquals("RuntimeException", body.get("errorType"));
+    }
+
+    @Test
+    void alertCallbacksRequireTenantAndHideOtherTenantsFromAdministrators() {
+        InternalDataController controller = newController();
+        assertEquals(401, ((ResponseEntity<?>) controller.getAlerts(null, null, null, 10)).getStatusCode().value());
+        assertEquals(401, ((ResponseEntity<?>) controller.getAlertById("42")).getStatusCode().value());
+        verifyNoInteractions(alertRecordMapper, alertService);
+
+        authenticateAlertReader(List.of("ROLE_ADMIN"));
+        var outsideTenant = AlertRecord.builder().tenantId(3L).build();
+        var insideTenant = AlertRecord.builder().tenantId(2L).build();
+        when(alertService.getAlertById(42L)).thenReturn(outsideTenant);
+        when(alertService.getAlertByExternalId("foreign-alert")).thenReturn(outsideTenant);
+        when(alertService.getAlertByExternalId("local-alert")).thenReturn(insideTenant);
+
+        assertEquals(404, ((ResponseEntity<?>) controller.getAlertById("42")).getStatusCode().value());
+        assertEquals(404, ((ResponseEntity<?>) controller.getAlertById("foreign-alert")).getStatusCode().value());
+        assertEquals(insideTenant, controller.getAlertById("local-alert"));
     }
 
     @Test

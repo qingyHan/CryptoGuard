@@ -9,8 +9,15 @@ import sys
 from pathlib import Path
 
 EXPECTED_SCHEMA_VERSION = "signal-feature-preprocess"
-EXPECTED_FEATURE_SPEC_DIGEST = "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5"
-EXPECTED_FEATURE_NAMES = ["normalizedRsi", "normalizedMacdRatio", "normalizedRealizedVolatility", "trendBias"]
+EXPECTED_FEATURE_SPEC_DIGEST = (
+    "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5"
+)
+EXPECTED_FEATURE_NAMES = [
+    "normalizedRsi",
+    "normalizedMacdRatio",
+    "normalizedRealizedVolatility",
+    "trendBias",
+]
 
 
 def sha256(path: Path) -> str:
@@ -79,7 +86,10 @@ def check_manifest(models_dir: Path, strict: bool) -> list[str]:
             errors.append(f"manifest hash mismatch: {kind}")
     dataset = manifest.get("dataset") or {}
     if str(dataset.get("source", "")).lower() in {"bootstrap", "synthetic"}:
-        if manifest.get("status") != "BOOTSTRAP" or dataset.get("promotionEligible") is not False:
+        if (
+            manifest.get("status") != "BOOTSTRAP"
+            or dataset.get("promotionEligible") is not False
+        ):
             errors.append("bootstrap artifact must not be promotion eligible")
     return errors
 
@@ -98,7 +108,9 @@ def main() -> None:
     )
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
-    errors = check_model(args.models_dir / "signal_model.json") + check_manifest(args.models_dir, args.strict)
+    errors = check_model(args.models_dir / "signal_model.json") + check_manifest(
+        args.models_dir, args.strict
+    )
     if errors:
         for error in errors:
             print(f"[fail] {error}")

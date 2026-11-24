@@ -111,8 +111,8 @@ public class AlertNotificationRoutingService {
 
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void enqueueAlert(AlertRecord alertRecord) {
-        if (alertRecord == null) {
-            throw new IllegalArgumentException("通知任务必须关联告警");
+        if (alertRecord == null || alertRecord.getTenantId() == null || alertRecord.getTenantId() <= 0) {
+            throw new IllegalArgumentException("通知任务必须关联具有有效租户的告警");
         }
         AlertNotificationDelivery event = newDelivery(alertRecord, alertRecord.getUserId(), null,
                 "ALERT_BROADCAST", STATUS_PENDING, "ALERT_COMMITTED",
@@ -149,6 +149,7 @@ public class AlertNotificationRoutingService {
     }
 
     public Map<String, Object> getNotificationOverview(Long tenantId, Long userId, int limit) {
+        requireRecipient(tenantId, userId);
         int safeLimit = Math.max(5, Math.min(limit, 100));
         List<AlertNotificationDelivery> deliveries = listDeliveries(tenantId, userId, safeLimit);
         List<String> subscriptions = listSubscribedSymbols(tenantId, userId);
@@ -162,6 +163,9 @@ public class AlertNotificationRoutingService {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("recentDelivered", delivered);
         summary.put("recentFailed", failed);
+        // C-09：次数用尽、不再重试的投递
+        summary.put("recentDeadLettered", deliveries.stream()
+                .filter(row -> AlertNotificationDispatcher.STATUS_DEAD_LETTER.equals(row.getDeliveryStatus())).count());
         summary.put("recentSkipped", skipped);
         summary.put("recentPending", deliveries.stream()
                 .filter(row -> STATUS_PENDING.equals(row.getDeliveryStatus())).count());
@@ -192,61 +196,59 @@ public class AlertNotificationRoutingService {
         return payload;
     }
 
-    public List<AlertNotificationDelivery> listDeliveries(Long tenantId, Long userId, int limit) {
+    private List<AlertNotificationDelivery> listDeliveries(Long tenantId, Long userId, int limit) {
         int safeLimit = Math.max(1, Math.min(limit, 200));
         QueryWrapper<AlertNotificationDelivery> wrapper = new QueryWrapper<>();
-        wrapper.ne("notification_type", AlertNotificationDelivery.TYPE_ALERT_EVENT);
-        if (tenantId != null) {
-            wrapper.eq("tenant_id", tenantId);
-        }
-        if (userId != null) {
-            wrapper.and(qw -> qw.eq("user_id", userId).or().isNull("user_id"));
-        }
+        wrapper.ne("notification_type", AlertNotificationDelivery.TYPE_ALERT_EVENT)
+                .eq("tenant_id", tenantId)
+                .and(qw -> qw.eq("user_id", userId).or().isNull("user_id"));
         wrapper.orderByDesc("created_at", "id").last("LIMIT " + safeLimit);
         return deliveryMapper.selectList(wrapper);
     }
 
     @Transactional
     public boolean markDeliveryRead(Long tenantId, Long userId, Long deliveryId) {
-        if (deliveryId == null || deliveryId <= 0 || userId == null) {
+        requireRecipient(tenantId, userId);
+        if (deliveryId == null || deliveryId <= 0) {
             return false;
         }
         LocalDateTime now = nowUtc();
         UpdateWrapper<AlertNotificationDelivery> wrapper = new UpdateWrapper<>();
         wrapper.eq("id", deliveryId)
+                .eq("tenant_id", tenantId)
                 .eq("user_id", userId)
                 .in("delivery_status", STATUS_DELIVERED, STATUS_READ)
                 .eq("channel", CHANNEL_IN_APP_WEBSOCKET)
                 .set("delivery_status", STATUS_READ)
                 .set("read_at", now)
                 .set("updated_at", now);
-        if (tenantId != null) {
-            wrapper.eq("tenant_id", tenantId);
-        }
         return deliveryMapper.update(null, wrapper) > 0;
     }
 
     public Map<String, Object> retryFailedDeliveries(Long tenantId, Long userId, int limit) {
+        requireRecipient(tenantId, userId);
         return dispatcher.retryFailedDeliveries(tenantId, userId, limit);
     }
 
+    Map<String, Object> retryFailedDeliveriesSystem(int limit) {
+        return dispatcher.retryFailedDeliveries(null, null, limit);
+    }
+
     public List<AlertNotificationRule> listNotificationRules(Long tenantId, Long userId) {
+        requireRecipient(tenantId, userId);
         if (ruleMapper == null) {
             return List.of();
         }
         QueryWrapper<AlertNotificationRule> wrapper = new QueryWrapper<>();
-        if (tenantId != null) {
-            wrapper.eq("tenant_id", tenantId);
-        }
-        if (userId != null) {
-            wrapper.and(qw -> qw.isNull("user_id").or().eq("user_id", userId));
-        }
+        wrapper.eq("tenant_id", tenantId)
+                .and(qw -> qw.isNull("user_id").or().eq("user_id", userId));
         wrapper.orderByAsc("user_id", "id");
         return ruleMapper.selectList(wrapper);
     }
 
     @Transactional
     public AlertNotificationRule saveNotificationRule(Long tenantId, Long userId, Map<String, Object> request) {
+        requireRecipient(tenantId, userId);
         if (ruleMapper == null) {
             throw new IllegalStateException("alert notification rule mapper is unavailable");
         }
@@ -255,7 +257,7 @@ public class AlertNotificationRoutingService {
         Long id = parseLong(safeRequest.get("id"));
         AlertNotificationRule rule = AlertNotificationRule.builder()
                 .id(id)
-                .tenantId(tenantId == null ? 1L : tenantId)
+                .tenantId(tenantId)
                 .userId(userId)
                 .name(safeString(safeRequest.get("name"), "default-" + safeString(safeRequest.get("channel"), CHANNEL_WEBHOOK)))
                 .symbolPattern(safeString(safeRequest.get("symbolPattern"), "*"))
@@ -273,12 +275,8 @@ public class AlertNotificationRoutingService {
         } else {
             UpdateWrapper<AlertNotificationRule> wrapper = new UpdateWrapper<>();
             wrapper.eq("id", rule.getId())
-                    .eq("tenant_id", rule.getTenantId());
-            if (rule.getUserId() == null) {
-                wrapper.isNull("user_id");
-            } else {
-                wrapper.eq("user_id", rule.getUserId());
-            }
+                    .eq("tenant_id", tenantId)
+                    .eq("user_id", userId);
             int updated = ruleMapper.update(rule, wrapper);
             if (updated <= 0) {
                 throw new AccessDeniedException("Notification rule is not accessible");
@@ -289,25 +287,28 @@ public class AlertNotificationRoutingService {
 
     @Transactional
     public boolean deleteNotificationRule(Long tenantId, Long userId, Long ruleId) {
+        requireRecipient(tenantId, userId);
         if (ruleMapper == null || ruleId == null || ruleId <= 0) {
             return false;
         }
         QueryWrapper<AlertNotificationRule> wrapper = new QueryWrapper<>();
-        wrapper.eq("id", ruleId);
-        if (tenantId != null) {
-            wrapper.eq("tenant_id", tenantId);
-        }
-        if (userId != null) {
-            wrapper.eq("user_id", userId);
-        }
+        wrapper.eq("id", ruleId)
+                .eq("tenant_id", tenantId)
+                .eq("user_id", userId);
         return ruleMapper.delete(wrapper) > 0;
     }
 
+    private static void requireRecipient(Long tenantId, Long userId) {
+        if (tenantId == null || tenantId <= 0 || userId == null || userId <= 0) {
+            throw new AccessDeniedException("通知操作需要有效的租户和用户");
+        }
+    }
+
     private List<UserRouteTarget> resolveTargets(AlertRecord alertRecord) {
-        Long tenantId = alertRecord.getTenantId() == null ? 1L : alertRecord.getTenantId();
+        Long tenantId = alertRecord.getTenantId();
         if (alertRecord.getUserId() != null) {
             User user = userMapper.selectById(alertRecord.getUserId());
-            if (!isEligibleUser(user, tenantId)) {
+            if (!AlertNotificationRecipientAccess.isEligible(user, tenantId)) {
                 return List.of();
             }
             return List.of(new UserRouteTarget(user.getId(), user.getUsername()));
@@ -346,30 +347,15 @@ public class AlertNotificationRoutingService {
 
         return userIds.stream()
                 .map(usersById::get)
-                .filter(user -> isEligibleUser(user, tenantId))
+                .filter(user -> AlertNotificationRecipientAccess.isEligible(user, tenantId))
                 .map(user -> new UserRouteTarget(user.getId(), user.getUsername()))
                 .toList();
     }
 
-    private boolean isEligibleUser(User user, Long tenantId) {
-        if (user == null || user.getUsername() == null || user.getUsername().isBlank()) {
-            return false;
-        }
-        if (!Objects.equals(tenantId, user.getTenantId())) {
-            return false;
-        }
-        return user.getStatus() == null || user.getStatus() == 1;
-    }
-
     private List<String> listSubscribedSymbols(Long tenantId, Long userId) {
-        if (userId == null) {
-            return List.of();
-        }
         QueryWrapper<UserSymbolPreference> wrapper = new QueryWrapper<>();
-        if (tenantId != null) {
-            wrapper.eq("tenant_id", tenantId);
-        }
-        wrapper.eq("user_id", userId)
+        wrapper.eq("tenant_id", tenantId)
+                .eq("user_id", userId)
                 .orderByAsc("sort_order", "id");
         return symbolPreferenceMapper.selectList(wrapper).stream()
                 .map(UserSymbolPreference::getSymbol)
@@ -401,9 +387,8 @@ public class AlertNotificationRoutingService {
         if (ruleMapper == null || alertRecord == null || target == null) {
             return EXTERNAL_CHANNELS;
         }
-        Long tenantId = alertRecord.getTenantId() == null ? 1L : alertRecord.getTenantId();
         QueryWrapper<AlertNotificationRule> wrapper = new QueryWrapper<>();
-        wrapper.eq("tenant_id", tenantId)
+        wrapper.eq("tenant_id", alertRecord.getTenantId())
                 .eq("enabled", true)
                 .and(qw -> qw.isNull("user_id").or().eq("user_id", target.userId()))
                 .orderByDesc("user_id")
@@ -612,7 +597,7 @@ public class AlertNotificationRoutingService {
             payload.put("notificationId", key);
         }
         return AlertNotificationDelivery.builder()
-                .tenantId(alertRecord.getTenantId() == null ? 1L : alertRecord.getTenantId())
+                .tenantId(alertRecord.getTenantId())
                 .userId(userId)
                 .username(username)
                 .alertRecordId(alertRecord.getId())

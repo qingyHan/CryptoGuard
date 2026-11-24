@@ -1,21 +1,33 @@
 {
   "ruleId": "btc-drop-volume",
-  "ruleVersion": "rule-2026-08",
+  "ruleVersion": "2026.11.ir2.1",
   "ruleName": "BTC 跌幅超过 2% 后放量 3 倍",
   "symbol": "BTC-USDT",
-  "windowSizeMinutes": 5,
   "steps": [
     {
       "patternName": "drop",
-      "conditionType": "PRICE_DROP",
-      "operator": "GREATER_THAN",
-      "value": "2.0"
+      "conditions": [
+        {
+          "conditionType": "PRICE_DROP",
+          "operator": "GREATER_THAN",
+          "value": "2.0",
+          "observationWindowMinutes": 1
+        }
+      ]
     },
     {
       "patternName": "volume",
-      "conditionType": "VOLUME_ANOMALY",
-      "operator": "GREATER_THAN_OR_EQUAL",
-      "value": "3.0"
+      "conditions": [
+        {
+          "conditionType": "VOLUME_ANOMALY",
+          "operator": "GREATER_THAN_OR_EQUAL",
+          "value": "3.0",
+          "observationWindowMinutes": 1
+        }
+      ]
     }
-  ]
+  ],
+  "schemaVersion": 2,
+  "interval": "1m",
+  "sequenceWindowMinutes": 5
 }

@@ -5,11 +5,13 @@ import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.PaperTradingBarRequest;
 import com.crypto.api.service.support.PaperTradingEngine;
 import com.crypto.api.service.support.PaperTradingPersistenceService;
-import com.crypto.api.service.support.PaperTradingRealtimeFeedSource;
+import com.crypto.api.service.support.PaperTradingFeedService;
+import com.crypto.api.service.support.PaperTradingFeedProgress;
 import com.crypto.api.service.support.PaperTradingSnapshot;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,10 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -44,7 +44,7 @@ class PaperTradingAutoFeedSchedulerTest {
     @Mock
     private PaperTradingPersistenceService persistenceService;
     @Mock
-    private PaperTradingRealtimeFeedSource realtimeFeedSource;
+    private PaperTradingFeedService realtimeFeedSource;
     @Mock
     private KpiEventService kpiEventService;
     @Mock
@@ -61,6 +61,11 @@ class PaperTradingAutoFeedSchedulerTest {
         scheduler = new PaperTradingAutoFeedScheduler(
                 persistenceService, realtimeFeedSource, kpiEventService,
                 properties, coordinator, meterRegistry);
+    }
+
+    @AfterEach
+    void closeMetrics() {
+        meterRegistry.close();
     }
 
     @Test
@@ -95,51 +100,44 @@ class PaperTradingAutoFeedSchedulerTest {
     @Test
     @DisplayName("幂等：bar 时间戳未推进时不喂数、不保存、不写 KPI")
     void internal_shouldSkipWhenBarNotNewerThanLastFed() {
-        PaperTradingEngine engine = engineWithLastBar("acc-idem", 2_000L);
         when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-idem"));
-        when(persistenceService.loadEngineSystemForUpdate("acc-idem")).thenReturn(engine);
-        when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString()))
-                .thenReturn(realtimeKlineBar(2_000L));
+        when(persistenceService.recordRealtimeFeedAttempt("acc-idem")).thenReturn(true);
+        when(realtimeFeedSource.feedSystem("acc-idem")).thenReturn(feedResult("acc-idem", 2_000L,
+                PaperTradingFeedProgress.Status.CURRENT, 0, 0));
 
         scheduler.runAutoFeedInternal();
 
-        verify(persistenceService, never()).saveSnapshotSystem(any());
         verifyNoInteractions(kpiEventService);
         assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "skipped_no_new_bar").count())
                 .isEqualTo(1.0);
     }
 
     @Test
-    @DisplayName("无人值守只接受 REALTIME_KLINE：FUSED_TICKER 回退 bar 被拒喂")
-    void internal_shouldRejectFusedTickerFallbackBars() {
-        PaperTradingEngine engine = engineWithLastBar("acc-tick", 2_000L);
+    @DisplayName("没有已收盘输入时记录等待，不把报价补造为 K 线或写 KPI")
+    void internal_shouldReportWaitingForClosedKline() {
         when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-tick"));
-        when(persistenceService.loadEngineSystemForUpdate("acc-tick")).thenReturn(engine);
-        PaperTradingBarRequest tickerBar = realtimeKlineBar(9_000L);
-        tickerBar.setDataSource("FUSED_TICKER");
-        when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString()))
-                .thenReturn(tickerBar);
+        when(persistenceService.recordRealtimeFeedAttempt("acc-tick")).thenReturn(true);
+        when(realtimeFeedSource.feedSystem("acc-tick")).thenReturn(feedResult("acc-tick", 2_000L,
+                PaperTradingFeedProgress.Status.WAITING, 0, 0));
 
         scheduler.runAutoFeedInternal();
 
-        verify(persistenceService, never()).saveSnapshotSystem(any());
         verifyNoInteractions(kpiEventService);
-        assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "skipped_no_kline").count())
+        assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "waiting").count())
                 .isEqualTo(1.0);
     }
 
     @Test
     @DisplayName("新 bar 喂数成功：保存快照并写出与前端同构的 KPI 事件")
     void internal_shouldFeedNewBarAndRecordContractCompliantKpiEvent() {
-        PaperTradingEngine engine = engineWithLastBar("acc-feed", 2_000L);
         when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-feed"));
-        when(persistenceService.loadEngineSystemForUpdate("acc-feed")).thenReturn(engine);
-        when(realtimeFeedSource.latestBar(eq("BTC-USDT"), eq("1m"), isNull(), eq("MANUAL")))
-                .thenReturn(realtimeKlineBar(3_000L));
+        when(persistenceService.recordRealtimeFeedAttempt("acc-feed")).thenReturn(true);
+        when(realtimeFeedSource.feedSystem("acc-feed")).thenReturn(feedResult("acc-feed", 3_000L,
+                PaperTradingFeedProgress.Status.CURRENT, 1, 0));
 
         scheduler.runAutoFeedInternal();
 
-        verify(persistenceService).saveSnapshotSystem(any(PaperTradingSnapshot.class));
+        verify(realtimeFeedSource).feedSystem("acc-feed");
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> extraCaptor = ArgumentCaptor.forClass(Map.class);
@@ -173,20 +171,66 @@ class PaperTradingAutoFeedSchedulerTest {
     void internal_shouldIsolatePerAccountFailures() {
         when(persistenceService.listRealtimeFeedCandidates(anyInt()))
                 .thenReturn(List.of("acc-bad", "acc-good"));
-        when(persistenceService.loadEngineSystemForUpdate("acc-bad"))
+        when(persistenceService.recordRealtimeFeedAttempt("acc-bad")).thenReturn(true);
+        when(persistenceService.recordRealtimeFeedAttempt("acc-good")).thenReturn(true);
+        when(realtimeFeedSource.feedSystem("acc-bad"))
                 .thenThrow(new IllegalStateException("corrupted state"));
-        PaperTradingEngine good = engineWithLastBar("acc-good", 2_000L);
-        when(persistenceService.loadEngineSystemForUpdate("acc-good")).thenReturn(good);
-        when(realtimeFeedSource.latestBar(anyString(), anyString(), isNull(), anyString()))
-                .thenReturn(realtimeKlineBar(3_000L));
+        when(realtimeFeedSource.feedSystem("acc-good")).thenReturn(feedResult("acc-good", 3_000L,
+                PaperTradingFeedProgress.Status.CURRENT, 1, 0));
 
         scheduler.runAutoFeedInternal();
 
-        verify(persistenceService).saveSnapshotSystem(any(PaperTradingSnapshot.class));
+        verify(realtimeFeedSource).feedSystem("acc-good");
         assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "failed").count())
                 .isEqualTo(1.0);
         assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "fed").count())
                 .isEqualTo(1.0);
+    }
+
+    @Test
+    void historicalRecoveryIsMeasuredWithoutEmittingLiveDecisionKpi() {
+        when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-recovery"));
+        when(persistenceService.recordRealtimeFeedAttempt("acc-recovery")).thenReturn(true);
+        when(realtimeFeedSource.feedSystem("acc-recovery")).thenReturn(feedResult("acc-recovery", 3_000L,
+                PaperTradingFeedProgress.Status.RECOVERING, 4, 4));
+        scheduler.runAutoFeedInternal();
+        verifyNoInteractions(kpiEventService);
+        assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "recovered").count()).isEqualTo(1);
+        assertThat(meterRegistry.counter("paper_trading.auto_feed.bars", "kind", "recovered").count()).isEqualTo(4);
+    }
+
+    @Test
+    void partialProgressBeforeAGapIsNotReportedAsASynchronizedLiveDecision() {
+        when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-gap"));
+        when(persistenceService.recordRealtimeFeedAttempt("acc-gap")).thenReturn(true);
+        when(realtimeFeedSource.feedSystem("acc-gap")).thenReturn(feedResult("acc-gap", 3_000L,
+                PaperTradingFeedProgress.Status.GAP, 2, 2));
+        scheduler.runAutoFeedInternal();
+        verifyNoInteractions(kpiEventService);
+        assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "gap").count()).isEqualTo(1);
+        assertThat(meterRegistry.counter("paper_trading.auto_feed.bars", "kind", "processed").count()).isEqualTo(2);
+    }
+
+    @Test
+    void candidateThatLeftRealtimeModeIsSkippedBeforeMarketOrKpiWork() {
+        when(persistenceService.listRealtimeFeedCandidates(anyInt())).thenReturn(List.of("acc-debug"));
+
+        scheduler.runAutoFeedInternal();
+
+        verify(persistenceService).recordRealtimeFeedAttempt("acc-debug");
+        verifyNoInteractions(realtimeFeedSource, kpiEventService);
+        assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "skipped_inactive").count())
+                .isEqualTo(1);
+    }
+
+    private PaperTradingSnapshot feedResult(String accountId, long at, PaperTradingFeedProgress.Status status,
+            int processed, int recovered) {
+        PaperTradingSnapshot snapshot = engineWithLastBar(accountId, at).snapshot();
+        snapshot.setAccepted(processed > 0);
+        snapshot.setFeedProgress(new PaperTradingFeedProgress(status, null, 5_000L, 4_000L, 4_000L,
+                processed, recovered, recovered, recovered == 0 ? null : 5_000L,
+                recovered == 0 ? null : 1_000L, recovered == 0 ? null : at));
+        return snapshot;
     }
 
     private PaperTradingEngine engineWithLastBar(String accountId, long lastBarTimestamp) {

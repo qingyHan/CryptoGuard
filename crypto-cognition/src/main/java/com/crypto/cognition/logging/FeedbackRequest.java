@@ -1,6 +1,8 @@
 package com.crypto.cognition.logging;
 
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -17,24 +19,27 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 public class FeedbackRequest {
 
-    /** 预警记录 ID */
+    /** 预警记录 ID 或业务 ID */
+    @NotBlank
     @Size(max = 128)
     private String alertId;
 
-    /** 交易对 (如 BTC) */
+    /** 兼容客户端字段，持久化时使用预警交易对。 */
     @Size(max = 64)
     private String symbol;
 
-    /** 预警触发时间 */
+    /** 兼容客户端字段，持久化时使用预警触发时间。 */
     private LocalDateTime alertTime;
 
     /** 用户查阅（追因抽屉打开）时间 */
+    @NotNull
     private LocalDateTime readTime;
 
-    /** 用户做出决策时间 */
+    /** 兼容客户端字段，持久化时使用服务端接收时间。 */
     private LocalDateTime decisionTime;
 
-    /** 决策动作 (ACCEPT / REJECT / HOLD) */
+    /** 决策动作 */
+    @NotBlank
     @Size(max = 32)
     private String decisionAction;
 

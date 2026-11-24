@@ -7,10 +7,10 @@ import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -97,45 +97,48 @@ public class CounterfactualReplayService {
                 throw new IllegalArgumentException("excludeWhaleTxHash is required");
             }
             String queryTxSql = "SELECT amount_usd FROM dwd_onchain_transfer_norm FINAL " +
-                    "WHERE tx_hash = ? AND std_symbol = ? AND block_time >= ? AND block_time <= ? " +
+                    "WHERE tx_hash = ? AND std_symbol = ? AND block_time >= toDateTime(?, 'UTC') AND block_time <= toDateTime(?, 'UTC') " +
                     "ORDER BY block_time DESC, log_index DESC LIMIT 1";
-            double excludedVolumeUsd;
+            List<Double> valList;
             try {
-                List<Double> valList = clickHouseJdbcTemplate.query(
+                valList = clickHouseJdbcTemplate.query(
                         queryTxSql,
                         (rs, rowNum) -> rs.getDouble("amount_usd"),
                         excludeWhaleTxHash,
                         canonicalSymbol,
-                        DateTimeUtil.toUtcTimestamp(startTime),
-                        DateTimeUtil.toUtcTimestamp(endTime));
-                if (valList.isEmpty() || valList.getFirst() == null
-                        || !Double.isFinite(valList.getFirst()) || valList.getFirst() <= 0) {
-                    throw new IllegalStateException("excluded transfer evidence not found");
-                }
-                excludedVolumeUsd = valList.getFirst();
-                log.info("找到链上转账观测记录: hashLength={}, 金额=${}", excludeWhaleTxHash.length(), excludedVolumeUsd);
-            } catch (Exception e) {
+                        DateTimeUtil.format(startTime),
+                        DateTimeUtil.format(endTime));
+            } catch (DataAccessException e) {
                 throw new IllegalStateException("excluded transfer evidence unavailable", e);
             }
+            // 指定的转账在目标时间窗口内不存在是调用方输入问题，与查询失败区分开。
+            if (valList.isEmpty() || valList.getFirst() == null
+                    || !Double.isFinite(valList.getFirst()) || valList.getFirst() <= 0) {
+                throw new IllegalArgumentException(
+                        "excluded transfer not found within 30 minutes of targetTime for this symbol");
+            }
+            double excludedVolumeUsd = valList.getFirst();
+            log.info("找到链上转账观测记录: hashLength={}, 金额=${}", excludeWhaleTxHash.length(), excludedVolumeUsd);
 
             // 3. 从 ClickHouse 查询前后 60 分钟的 1m K线
             String queryKlineSql = "SELECT open_time, close, volume FROM dws_kline_1m FINAL " +
-                    "WHERE std_symbol = ? AND open_time >= ? AND open_time <= ? " +
+                    "WHERE std_symbol = ? AND open_time >= toDateTime(?, 'UTC') AND open_time <= toDateTime(?, 'UTC') " +
                     "ORDER BY open_time ASC";
 
             List<RawPoint> rawPoints = clickHouseJdbcTemplate.query(queryKlineSql, (rs, rowNum) -> {
                 RawPoint p = new RawPoint();
-                p.setTime(DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("open_time")));
+                // ClickHouse DateTime 存的是 UTC 墙钟；按 LocalDateTime 读取，避免 JVM 默认时区参与换算。
+                p.setTime(rs.getObject("open_time", LocalDateTime.class));
                 p.setPrice(rs.getDouble("close"));
                 p.setVolume(rs.getDouble("volume"));
                 return p;
-            }, canonicalSymbol, DateTimeUtil.toUtcTimestamp(startTime), DateTimeUtil.toUtcTimestamp(endTime));
+            }, canonicalSymbol, DateTimeUtil.format(startTime), DateTimeUtil.format(endTime));
 
             rawPoints.removeIf(point -> point == null || point.getTime() == null
                     || !Double.isFinite(point.getPrice()) || point.getPrice() <= 0
                     || !Double.isFinite(point.getVolume()) || point.getVolume() < 0);
             if (rawPoints.isEmpty()) {
-                throw new IllegalStateException("No dws_kline_1m data found for replay window: symbol="
+                throw new IllegalArgumentException("No dws_kline_1m data found for replay window: symbol="
                         + canonicalSymbol + ", start=" + startTime + ", end=" + endTime);
             }
 
@@ -209,6 +212,8 @@ public class CounterfactualReplayService {
                     .modelAssumptions(assumptions)
                     .build();
 
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (RuntimeException e) {
             log.error("反事实回放模拟发生异常", e);
             throw new RuntimeException("Counterfactual replay simulation failed: " + e.getMessage(), e);

@@ -10,6 +10,9 @@ public interface CognitionSidecarOutcomeRecorder {
 
     void record(Capability capability, ExecutionPath executionPath, Reason reason);
 
+    default void recordEvidenceSourceDegraded(String source, String status) {
+    }
+
     enum Capability {
         WHY_ANALYSIS("why_analysis"),
         CEP_COMPILE("cep_compile"),

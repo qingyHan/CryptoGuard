@@ -1,8 +1,18 @@
 package com.crypto.api.config;
 
-import com.crypto.api.security.JwtTokenProvider;
+import org.springframework.web.socket.handler.WebSocketHandlerDecorator;
+import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
+import org.springframework.web.socket.WebSocketSession;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.context.annotation.Bean;
+import com.crypto.api.websocket.WebSocketSessionRegistry;
+import com.crypto.api.websocket.WebSocketPushService;
 import com.crypto.api.security.JwtRevocationService;
 import com.crypto.api.security.AuthContext;
+import com.crypto.api.security.JwtAccessAuthentication;
+import com.crypto.api.security.RevocationStoreUnavailableException;
+import org.springframework.dao.DataAccessException;
+import org.springframework.messaging.MessageDeliveryException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
@@ -16,13 +26,11 @@ import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
 import jakarta.annotation.PostConstruct;
-import java.util.List;
 
 /**
  * WebSocket STOMP配置。
@@ -40,12 +48,36 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Value("${websocket.allowed-origins:" + DEFAULT_ORIGINS + "}")
     private String allowedOrigins;
 
-    private final JwtTokenProvider jwtTokenProvider;
-    private final JwtRevocationService revocationService;
+    private final JwtAccessAuthentication accessAuthentication;
+    private final WebSocketSessionRegistry sessionRegistry;
 
-    public WebSocketConfig(JwtTokenProvider jwtTokenProvider, JwtRevocationService revocationService) {
-        this.jwtTokenProvider = jwtTokenProvider;
-        this.revocationService = revocationService;
+    public WebSocketConfig(JwtAccessAuthentication accessAuthentication, JwtRevocationService revocationService) {
+        this.accessAuthentication = accessAuthentication;
+        this.sessionRegistry = new WebSocketSessionRegistry(revocationService, accessAuthentication);
+    }
+
+    /** 会话与令牌的登记：吊销事件与周期巡检据此断开令牌已失效的会话。 */
+    @Bean
+    public WebSocketSessionRegistry webSocketSessionRegistry() {
+        return sessionRegistry;
+    }
+
+    @Override
+    public void configureWebSocketTransport(@NonNull WebSocketTransportRegistration registration) {
+        registration.addDecoratorFactory(handler -> new WebSocketHandlerDecorator(handler) {
+            @Override
+            public void afterConnectionEstablished(@NonNull WebSocketSession session) throws Exception {
+                sessionRegistry.opened(session);
+                super.afterConnectionEstablished(session);
+            }
+
+            @Override
+            public void afterConnectionClosed(@NonNull WebSocketSession session, @NonNull CloseStatus closeStatus)
+                    throws Exception {
+                sessionRegistry.closed(session.getId());
+                super.afterConnectionClosed(session, closeStatus);
+            }
+        });
     }
 
     /**
@@ -76,7 +108,6 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
      * 注册STOMP端点
      */
     @Override
-    @SuppressWarnings("null")
     public void registerStompEndpoints(@NonNull StompEndpointRegistry registry) {
         String[] origins = allowedOrigins.split(",");
         registry.addEndpoint("/ws")
@@ -99,41 +130,27 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
                 if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
                     String authHeader = accessor.getFirstNativeHeader("Authorization");
-                    if (authHeader != null && authHeader.startsWith("Bearer ")) {
-                        String token = authHeader.substring(7);
-                         if (jwtTokenProvider.validateToken(token)
-                                 && JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(jwtTokenProvider.getTokenType(token))
-                                 && jwtTokenProvider.getJti(token) != null
-                                 && !jwtTokenProvider.getJti(token).isBlank()
-                                 && !revocationService.isRevoked(jwtTokenProvider.getJti(token))) {
-                             String username = jwtTokenProvider.getUsername(token);
-                             List<String> roles = jwtTokenProvider.getRoles(token).stream()
-                                     .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase())
-                                     .toList();
-                             List<SimpleGrantedAuthority> authorities = roles.stream()
-                                     .map(SimpleGrantedAuthority::new)
-                                     .toList();
-
-                             UsernamePasswordAuthenticationToken auth =
-                                     new UsernamePasswordAuthenticationToken(username, null, authorities);
-                             auth.setDetails(AuthContext.builder()
-                                     .userId(jwtTokenProvider.getUserId(token))
-                                     .tenantId(jwtTokenProvider.getTenantId(token))
-                                     .username(username)
-                                     .roles(roles)
-                                     .build());
-                             accessor.setUser(auth);
-                            log.debug("WebSocket STOMP CONNECT 鉴权成功: user={}", username);
-                        } else {
-                            log.warn("WebSocket STOMP CONNECT 鉴权失败: invalid JWT token");
-                            throw new org.springframework.messaging.MessageDeliveryException("Invalid JWT token");
-                        }
-                    } else {
-                        // 所有实时数据都要求已认证会话。
-                        log.warn("WebSocket STOMP CONNECT 拒绝匿名连接：无 Authorization 头");
-                        throw new org.springframework.messaging.MessageDeliveryException(
-                                "WebSocket connection requires JWT authentication");
+                    if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+                        throw new MessageDeliveryException("WebSocket connection requires JWT authentication");
                     }
+                    JwtAccessAuthentication.Access access;
+                    try {
+                        access = accessAuthentication.authenticate(authHeader.substring(7));
+                    } catch (DataAccessException | RevocationStoreUnavailableException unavailable) {
+                        throw new MessageDeliveryException("Authentication backend unavailable");
+                    }
+                    if (access == null) {
+                        throw new MessageDeliveryException("Invalid JWT token");
+                    }
+                    if (!sessionRegistry.authenticated(accessor.getSessionId(), access)) {
+                        throw new MessageDeliveryException("WebSocket session cannot be authenticated");
+                    }
+                    AuthContext account = access.account();
+                    var brokerIdentity = UsernamePasswordAuthenticationToken.authenticated(
+                            WebSocketPushService.notificationUserKey(account.getTenantId(), account.getUserId()),
+                            null, access.authentication().getAuthorities());
+                    brokerIdentity.setDetails(account);
+                    accessor.setUser(brokerIdentity);
                 }
                 // 实时通道只负责服务端推送。客户端不能直接向 broker 主题注入伪造业务事件。
                 if (accessor != null && StompCommand.SEND.equals(accessor.getCommand())) {
@@ -142,6 +159,13 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 }
                 // 订阅访问范围必须来自认证主体，不能仅凭可猜测的主题路径。
                 if (accessor != null && StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+                    // 订阅前复查令牌与账户权限，避免在巡检间隔内新增越权订阅。
+                    if (!sessionRegistry.canSubscribe(accessor.getSessionId())) {
+                        log.warn("拒绝实时订阅，无法确认会话授权: sessionId={}",
+                                accessor.getSessionId());
+                        throw new org.springframework.messaging.MessageDeliveryException(
+                                "Token revoked or expired");
+                    }
                     String dest = accessor.getDestination();
                     java.security.Principal user = accessor.getUser();
                     if (!(user instanceof org.springframework.security.core.Authentication authentication)
@@ -157,7 +181,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         });
     }
 
-    /** 实时订阅按公共、租户、用户和管理员范围校验。 */
+    /**
+     * 实时订阅按公共、租户、用户和管理员范围校验。公共主题只列 WebSocketPushService 实际发送的
+     * （FR-33：/topic/market、/topic/dq、/topic/notification、/topic/heartbeat 无发布者，已移出）。
+     */
     private boolean isDestinationAllowed(String dest, java.security.Principal user) {
         if (dest.startsWith("/topic/tenant/")) {
             return isTenantDestinationAllowed(dest, user);
@@ -173,12 +200,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
             return topicMatches(dest, "/topic/alerts")
                     || topicMatches(dest, "/topic/alert-brief")
                     || topicMatches(dest, "/topic/price")
-                    || topicMatches(dest, "/topic/market")
                     || topicMatches(dest, "/topic/arbitrage")
-                    || topicMatches(dest, "/topic/dq")
                     || topicMatches(dest, "/topic/dq-quarantine")
-                    || topicMatches(dest, "/topic/notification")
-                    || topicMatches(dest, "/topic/heartbeat")
                     // /topic/system：系统级广播（WebSocketPushService 推送），此前 ACL 漏配
                     // 导致客户端订阅被拒 → STOMP ERROR 帧拆毁整条实时连接。
                     || topicMatches(dest, "/topic/system")

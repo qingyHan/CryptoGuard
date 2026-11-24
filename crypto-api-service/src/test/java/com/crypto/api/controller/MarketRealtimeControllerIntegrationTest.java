@@ -32,7 +32,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = MarketRealtimeController.class)
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
-@SuppressWarnings("null")
 class MarketRealtimeControllerIntegrationTest {
 
     @Autowired
@@ -62,6 +61,83 @@ class MarketRealtimeControllerIntegrationTest {
             chain.doFilter(request, response);
             return null;
         }).when(jwtAuthenticationFilter).doFilter(any(ServletRequest.class), any(ServletResponse.class), any(FilterChain.class));
+    }
+
+    @Test
+    void qualifiedPricePreservesDeadlineAndGenerationInTheHttpContract() throws Exception {
+        Instant deadline = Instant.ofEpochMilli(System.currentTimeMillis() + 60_000);
+        long generation = deadline.toEpochMilli() - 60_000;
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "fusedPrice", new BigDecimal("63000"),
+                "availability", "AVAILABLE", "validUntil", deadline, "generatedAt", generation,
+                "timestamp", Instant.ofEpochMilli(generation)));
+
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.price").value(63000))
+                .andExpect(jsonPath("$.data.availability").value("AVAILABLE"))
+                .andExpect(jsonPath("$.data.validUntil").value(deadline.toString()))
+                .andExpect(jsonPath("$.data.generatedAt").value(generation));
+    }
+
+    @Test
+    void getPriceReturnsAnExplicitWithdrawalRatherThanAZeroPriceOrMissingSymbol() throws Exception {
+        long generation = Instant.parse("2026-11-12T08:00:00Z").toEpochMilli();
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "availability", "UNAVAILABLE", "generatedAt", generation,
+                "timestamp", Instant.ofEpochMilli(generation)));
+
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.availability").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.generatedAt").value(generation))
+                .andExpect(jsonPath("$.data.price").doesNotExist());
+    }
+
+    @Test
+    void withdrawnSpreadHasNoInventedZeroMeasurements() throws Exception {
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "availability", "UNAVAILABLE", "generatedAt", 100L));
+        mockMvc.perform(get("/api/market/spread").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.availability").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.generatedAt").value(100))
+                .andExpect(jsonPath("$.data.highSourcePrice").doesNotExist())
+                .andExpect(jsonPath("$.data.lowSourcePrice").doesNotExist())
+                .andExpect(jsonPath("$.data.spread").doesNotExist())
+                .andExpect(jsonPath("$.data.spreadPercent").doesNotExist());
+    }
+
+    @Test
+    void spreadNeedsTwoPricesButKeepsTheMeasuredZeroOfTwoEqualPrices() throws Exception {
+        when(marketDataService.getFusedTicker("BTC-USDT"))
+                .thenReturn(Map.of("stdSymbol", "BTC-USDT", "sourcePrices", Map.of("okx", 100)))
+                .thenReturn(Map.of("stdSymbol", "BTC-USDT", "sourcePrices", Map.of("okx", 100, "binance", 100)));
+        mockMvc.perform(get("/api/market/spread").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.highSourcePrice").value(100))
+                .andExpect(jsonPath("$.data.spread").doesNotExist())
+                .andExpect(jsonPath("$.data.spreadPercent").doesNotExist());
+        mockMvc.perform(get("/api/market/spread").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.spread").value(0))
+                .andExpect(jsonPath("$.data.spreadPercent").value(0));
+    }
+
+    @Test
+    void selectedSourcesDoNotInventQualityAndDoNotCountInvalidPricesAsQuotedSources() throws Exception {
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "fusedPrice", 100,
+                "sourcePrices", Map.of("okx", 100, "binance", 0, "bybit", "invalid"),
+                "confidence", 0.9));
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT").param("sources", "okx,binance,bybit"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.confidence").doesNotExist())
+                .andExpect(jsonPath("$.data.connectedSourceCount").value(1))
+                .andExpect(jsonPath("$.data.sourcePrices.okx").value(100))
+                .andExpect(jsonPath("$.data.sourcePrices.binance").doesNotExist())
+                .andExpect(jsonPath("$.data.sourcePrices.bybit").doesNotExist());
     }
 
     @Test
@@ -102,6 +178,23 @@ class MarketRealtimeControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.price").value(63000))
                 .andExpect(jsonPath("$.data.quoteOrigin").value("UNKNOWN"))
                 .andExpect(jsonPath("$.data.timestamp").doesNotExist());
+    }
+
+    @Test
+    void getPricePassesOnTheFusionThresholdsAndLeavesThemOutWhenTheSnapshotHasNone() throws Exception {
+        // FR-25：融合快照带的阈值要到达前端读的 /market/price
+        when(marketDataService.getFusedTicker("BTC-USDT")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT", "fusedPrice", new BigDecimal("63000"),
+                "thresholds", Map.of("exclusionTrust", new BigDecimal("0.2"), "deviationSigma", new BigDecimal("3.0"))));
+        mockMvc.perform(get("/api/market/price").param("symbol", "BTC-USDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.thresholds.exclusionTrust").value(0.2))
+                .andExpect(jsonPath("$.data.thresholds.deviationSigma").value(3.0));
+
+        when(marketDataService.getFusedTicker("ETH-USDT")).thenReturn(Map.of(
+                "stdSymbol", "ETH-USDT", "fusedPrice", new BigDecimal("3000")));
+        mockMvc.perform(get("/api/market/price").param("symbol", "ETH-USDT"))
+                .andExpect(jsonPath("$.data.thresholds").doesNotExist());
     }
 
     @Test
@@ -213,6 +306,19 @@ class MarketRealtimeControllerIntegrationTest {
                 .andExpect(jsonPath("$.message").value("price not found for symbol: btcusdt"));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"unsupported", "okx", "binance"})
+    void getKlineShouldRejectSourcesItCannotServe(String source) throws Exception {
+        // N-14：K 线只有融合口径；此前 source 被忽略，okx 还会原样回显，读者以为拿到的是单所 K 线
+        mockMvc.perform(get("/api/market/kline")
+                        .param("symbol", "BTCUSDT")
+                        .param("source", source)
+                        .param("interval", "1m"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("fused")));
+        verify(marketDataService, org.mockito.Mockito.never()).getKlineData(any());
+    }
+
     @Test
     void getKlineShouldNormalizeSourceInResponse() throws Exception {
         when(marketDataService.getKlineData(any())).thenReturn(MarketDataDTO.KlineResponse.builder()
@@ -233,7 +339,7 @@ class MarketRealtimeControllerIntegrationTest {
 
         mockMvc.perform(get("/api/market/kline")
                         .param("symbol", "BTCUSDT")
-                        .param("source", "unsupported")
+                        .param("source", "FUSED")
                         .param("interval", "1m"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))

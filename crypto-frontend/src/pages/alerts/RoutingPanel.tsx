@@ -235,6 +235,11 @@ export function RoutingPanel({ platform }: { platform: Platform }): React.JSX.El
                 { label: '最近投递成功', value: formatNumber(data.summary.delivered, 0) },
                 { label: '待读通知', value: formatNumber(data.summary.unread, 0) },
                 { label: '失败', value: formatNumber(data.summary.failed, 0) },
+                {
+                  label: '已放弃',
+                  value:
+                    data.summary.deadLettered === undefined ? '未提供' : formatNumber(data.summary.deadLettered, 0),
+                },
                 { label: '跳过', value: formatNumber(data.summary.skipped, 0) },
                 { label: '重试积压', value: formatNumber(data.summary.retryBacklog, 0) },
                 { label: '等待发送', value: formatNumber(data.summary.pending, 0) },

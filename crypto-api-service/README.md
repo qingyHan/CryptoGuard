@@ -32,11 +32,9 @@ crypto-api-service
 - **弱密钥 fail-fast**：在启动期利用 `@PostConstruct` 触发 `SecurityConfigProperties` 强验证。一旦检测到密钥缺省、短于 256 位或含有默认 dev 弱口令，强制停止 Spring 容器启动，消灭线上安全隐患。
 - **动态注销黑名单**：新增 `JwtRevocationService`。用户登出或 token 吊销时，提取 JWT 唯一标识（`jti`），存入 Redis 黑名单，生存时间（TTL）精准设置为 Token 的剩余有效时间，确保状态零开销同步。
 
-### 3. 表名转义防 SQL 注入机制 (`ClickHouseSchemaInitializer.java`)
-- **动态 SQL 固防**：为防止通过修改数据库配置或动态表初始化传入恶意表名，在 `ClickHouseSchemaInitializer` 中引入严格的标识符净化过滤：
-  - 必须完全匹配正则表达式 `^[A-Za-z_][A-Za-z0-9_]*$`。
-  - 标识符长度严格限制在 96 个字符以内。
-  - 强制采用双反引号包裹进行表名转义，杜绝任何 SQL 注入可能。
+### 3. ClickHouse 启动校验
+
+`ClickHouseSchemaInitializer` 只读取当前数据库的表、视图和列元数据。Compose 先执行模式初始化，直接启动 API 或在 Kubernetes 使用外部 ClickHouse 时，应先准备对应版本的模式。若存量表需要改引擎或键，按停写迁移流程操作。 [存量迁移说明](../docker/clickhouse/migrations/README.md)
 
 ### 4. 毒丸防阻塞 Kafka 容错保障 (`KafkaConsumerConfig.java`)
 - **死信路由 (DLQ/DLT)**：在 `KafkaConsumerConfig` 中配置 `DefaultErrorHandler` 并结合 `DeadLetterPublishingRecoverer`。

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -80,6 +81,40 @@ class FeatureSnapshotJobTest {
         assertNotNull(snapshot);
         assertEquals(120, snapshot.getLookbackBars());
         assertEquals(LocalDateTime.of(2026, 4, 16, 10, 20), snapshot.getSourceWindowStart());
+    }
+
+    @Test
+    void featureWindowKeepsTheNewestVersionOfABar() {
+        // C-06：同一根 K 线的修正版与旧版乱序到达时，旧版不得覆盖修正版（按 insertTime 比较版本）
+        FeatureSnapshotJob.FeatureWindow window = new FeatureSnapshotJob.FeatureWindow();
+        LocalDateTime open = LocalDateTime.of(2026, 4, 16, 10, 0);
+        window.add(bar(open, "101", LocalDateTime.of(2026, 4, 16, 10, 2)), 30);
+        window.add(bar(open, "100", LocalDateTime.of(2026, 4, 16, 10, 1)), 30);
+        assertEquals(0, new BigDecimal("101").compareTo(window.toKlines().get(0).getClose()), "older version overwrote");
+
+        window.add(bar(open, "99", null), 30);
+        assertEquals(0, new BigDecimal("101").compareTo(window.toKlines().get(0).getClose()),
+                "an unversioned late value overwrote a versioned one");
+
+        window.add(bar(open, "102", LocalDateTime.of(2026, 4, 16, 10, 3)), 30);
+        assertEquals(0, new BigDecimal("102").compareTo(window.toKlines().get(0).getClose()));
+    }
+
+    @Test
+    void newerVersionRuleMatchesTheCepJob() {
+        LocalDateTime open = LocalDateTime.of(2026, 4, 16, 10, 0);
+        assertTrue(FeatureSnapshotJob.replaces(null, bar(open, "1", null)));
+        FeatureSnapshotJob.KlinePoint unversioned = FeatureSnapshotJob.KlinePoint.from(bar(open, "1", null),
+                "BTC-USDT", "1m", open);
+        assertFalse(FeatureSnapshotJob.replaces(unversioned, bar(open, "2", null)), "two unversioned: first stays");
+        assertTrue(FeatureSnapshotJob.replaces(unversioned, bar(open, "2", open.plusMinutes(1))));
+    }
+
+    private static KlineData bar(LocalDateTime open, String close, LocalDateTime insertTime) {
+        return KlineData.builder().symbol("BTCUSDT").interval("1m").openTime(open).closeTime(open.plusSeconds(59))
+                .open(new BigDecimal(close)).high(new BigDecimal(close)).low(new BigDecimal(close))
+                .close(new BigDecimal(close)).volume(BigDecimal.ONE).quoteVolume(BigDecimal.ONE).trades(1)
+                .insertTime(insertTime).build();
     }
 
     @Test

@@ -1,9 +1,8 @@
-import { ApiError } from '@/shared/lib/errors'
-import { isRecord } from '@/shared/lib/fields'
 import type { HttpClient } from '@/shared/lib/http'
 
 import { strategyBody, type StrategyDraft } from '../model/draft'
-import { savedStrategyOf, strategiesFrom, StrategyRefused, type Strategy } from '../model/strategy'
+import { previewOf, type StrategyPreview } from '../model/preview'
+import { problemsOf, savedStrategyOf, strategiesFrom, StrategyRefused, type Strategy } from '../model/strategy'
 import { strategyEndpoints } from './endpoints'
 
 /** A write that answers with no data (`ApiResponse<Void>`). */
@@ -12,19 +11,13 @@ function emptyOf(data: unknown): undefined {
   return undefined
 }
 
-function validOf(data: unknown): true {
-  if (!isRecord(data) || data['valid'] !== true)
-    throw new TypeError('The validation did not say the strategy is valid.')
-  return true
-}
-
 export function fetchStrategies(http: HttpClient, signal: AbortSignal): Promise<Strategy[]> {
   return http.send(strategyEndpoints.list, { signal, parse: strategiesFrom })
 }
 
 /**
- * Checks the strategy with the backend, then creates or updates it. A refusal of the check is a
- * `StrategyRefused`; `stored` keeps the parameters of a type that is not edited here.
+ * Checks the strategy with the backend, then creates or updates it. Problems the check found are a
+ * `StrategyRefused` carrying them; `stored` keeps the parameters of a type that is not edited here.
  */
 export async function saveStrategy(
   http: HttpClient,
@@ -32,15 +25,22 @@ export async function saveStrategy(
   stored: Readonly<Record<string, unknown>>,
 ): Promise<Strategy> {
   const body = strategyBody(draft, stored)
-  try {
-    await http.send(strategyEndpoints.validate, { body, parse: validOf })
-  } catch (error) {
-    if (error instanceof ApiError && error.kind === 'business') throw new StrategyRefused({ cause: error })
-    throw error
-  }
+  const problems = await http.send(strategyEndpoints.validate, { body, parse: problemsOf })
+  if (problems.length > 0) throw new StrategyRefused(problems)
   return draft.id === undefined
     ? http.send(strategyEndpoints.create, { body, parse: savedStrategyOf })
     : http.send(strategyEndpoints.update, { params: { id: draft.id }, body, parse: savedStrategyOf })
+}
+
+/** Replays the draft's type and parameters on one pair over the last `hours` (FR-42). */
+export function previewStrategy(
+  http: HttpClient,
+  draft: StrategyDraft,
+  symbol: string,
+  hours: number,
+): Promise<StrategyPreview> {
+  const { strategyType, parameters } = strategyBody(draft)
+  return http.send(strategyEndpoints.preview, { body: { strategyType, symbol, parameters, hours }, parse: previewOf })
 }
 
 export function removeStrategy(http: HttpClient, id: number): Promise<undefined> {

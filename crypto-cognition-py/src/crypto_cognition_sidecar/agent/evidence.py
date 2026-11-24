@@ -34,7 +34,11 @@ def runtime_evidence_payload(payload: dict) -> dict:
             "available": False,
             "status": "UNKNOWN",
             "missingReason": "invalid_flags",
-            **{key: payload[key] for key in ("source", "provenance", "retrievedAt") if key in payload},
+            **{
+                key: payload[key]
+                for key in ("source", "provenance", "retrievedAt")
+                if key in payload
+            },
         }
     result = dict(payload)
     for key in RUNTIME_SIGNALS:

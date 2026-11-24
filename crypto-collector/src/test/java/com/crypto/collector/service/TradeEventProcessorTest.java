@@ -9,8 +9,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -34,7 +32,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -42,6 +39,43 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class TradeEventProcessorTest {
+
+    @Test
+    void ingressDeduplicationUsesEventIdentityBeforeArchivingAndPublishing() {
+        processor = newProcessor();
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        TradeEvent first = event(101L);
+        TradeEvent remappedReplay = event(101L);
+        remappedReplay.setSymbol("BTC-USDC");
+        TradeEvent otherInstrument = event(101L);
+        otherInstrument.setSourceSymbol("BTC-USDT-SWAP");
+        TradeEvent bybitFirst = event(102L);
+        bybitFirst.setSourceExchange("bybit");
+        bybitFirst.setTradeId(null);
+        bybitFirst.setSourceTradeId("native-a");
+        TradeEvent bybitSecond = JsonUtil.fromJsonOrThrow(JsonUtil.toJson(bybitFirst), TradeEvent.class);
+        bybitSecond.setSourceTradeId("native-b");
+        TradeEvent bybitReplay = JsonUtil.fromJsonOrThrow(JsonUtil.toJson(bybitFirst), TradeEvent.class);
+        TradeEvent firstOrder = event(103L);
+        firstOrder.setTradeId(null);
+        firstOrder.setBuyerOrderId(1001L);
+        TradeEvent otherOrder = JsonUtil.fromJsonOrThrow(JsonUtil.toJson(firstOrder), TradeEvent.class);
+        otherOrder.setBuyerOrderId(1002L);
+        TradeEvent delayedReplay = JsonUtil.fromJsonOrThrow(JsonUtil.toJson(firstOrder), TradeEvent.class);
+        delayedReplay.setEventTime(firstOrder.getEventTime() + 1L);
+
+        List.of(first, remappedReplay, otherInstrument, bybitFirst, bybitSecond,
+                bybitReplay, firstOrder, otherOrder, delayedReplay).forEach(processor::process);
+
+        ArgumentCaptor<TradeEvent> archived = ArgumentCaptor.forClass(TradeEvent.class);
+        verify(lakehouseArchiveService, org.mockito.Mockito.times(6)).append(archived.capture(), anyString());
+        assertEquals(List.of(first.getEventId(), otherInstrument.getEventId(), bybitFirst.getEventId(),
+                        bybitSecond.getEventId(), firstOrder.getEventId(), otherOrder.getEventId()),
+                archived.getAllValues().stream().map(TradeEvent::getEventId).toList());
+        verify(kafkaTemplate, org.mockito.Mockito.times(6)).send(any(org.springframework.messaging.Message.class));
+        assertEquals(3, processor.getIngestDedupHits());
+    }
 
     @Test
     void fencedEventMustNotPoisonDedupWhenReplayedAfterRecovery() {
@@ -125,24 +159,12 @@ class TradeEventProcessorTest {
     @Mock
     private KafkaTemplate<String, String> kafkaTemplate;
     @Mock
-    private StringRedisTemplate redisTemplate;
+    private SourceMarketStateWriter sourceMarketStateWriter;
     @Mock
     private LakehouseArchiveService lakehouseArchiveService;
     @Mock
     private LakehouseParquetArchiveService lakehouseParquetArchiveService;
-    // 新增的依赖；测试用真实实例以保留 normalizeSource / DQ 行为
-    private final TradeEventEnricher tradeEventEnricher = new TradeEventEnricher(null) {
-        @Override
-        public boolean enrich(TradeEvent event) {
-            if (event.getSourceExchange() != null) {
-                event.setSourceExchange(normalizeSource(event.getSourceExchange()));
-            }
-            if (event.getDqScore() == null) {
-                event.setDqScore(computeDqScore(event));
-            }
-            return event.getSymbol() != null && !event.getSymbol().isEmpty();
-        }
-    };
+    private final TradeEventEnricher tradeEventEnricher = new TradeEventEnricher(mock(SymbolMappingClient.class));
 
     private TradeEventProcessor processor;
 
@@ -240,29 +262,42 @@ class TradeEventProcessorTest {
     }
 
     @Test
-    void sourceMarketStateShouldUsePortableJsonAndNumericStrings() {
+    void egressLagIsRecordedPerSourceSoOneLaggingExchangeIsVisible() {
+        // N-15：此前只有一个不带标签的汇总，Binance 单源积压被其余来源的低延迟平均掉，告警看不到
         processor = newProcessor();
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry registry =
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        processor.setMeterRegistry(registry);
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        TradeEvent okx = event(81L);
+        TradeEvent binance = event(82L);
+        binance.setSourceExchange("binance");
+        binance.setEventTime(System.currentTimeMillis() - 30_000L);
+
+        processor.process(okx);
+        processor.process(binance);
+
+        io.micrometer.core.instrument.DistributionSummary okxLag =
+                registry.get("collector.event.time.lag.ms").tag("source", "okx").summary();
+        io.micrometer.core.instrument.DistributionSummary binanceLag =
+                registry.get("collector.event.time.lag.ms").tag("source", "binance").summary();
+        assertEquals(1L, okxLag.count());
+        assertEquals(1L, binanceLag.count());
+        assertTrue(okxLag.max() < 10_000d);
+        assertTrue(binanceLag.max() >= 30_000d);
+    }
+
+    @Test
+    void sourceMarketStateReceivesCanonicalEventWithoutOwningRedisWrites() {
+        processor = newProcessor();
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
         TradeEvent tradeEvent = event(1L);
-        tradeEvent.setDqScore(new BigDecimal("0.95"));
-
-        ReflectionTestUtils.invokeMethod(
-                processor, "updateSourceMarketState", "BTC-USDT", "okx", tradeEvent);
-
-        @SuppressWarnings("unchecked")
-        ValueOperations<String, String> valueOperations =
-                (ValueOperations<String, String>) redisTemplate.opsForValue();
-        ArgumentCaptor<String> stateCaptor = ArgumentCaptor.forClass(String.class);
-        verify(valueOperations).set(
-                eq("market:source:okx:BTC-USDT"), stateCaptor.capture(), eq(2L), eq(TimeUnit.MINUTES));
-        Map<String, Object> state = JsonUtil.fromJsonToMap(stateCaptor.getValue());
-        assertEquals("BTC-USDT", state.get("symbol"));
-        assertEquals("okx", state.get("source"));
-        assertEquals(0, new BigDecimal("100").compareTo(new BigDecimal(String.valueOf(state.get("price")))));
-        assertEquals(0, new BigDecimal("0.95").compareTo(new BigDecimal(String.valueOf(state.get("dqScore")))));
-        verify(valueOperations).set(
-                eq("market:price:okx:BTC-USDT"), eq("100"), eq(2L), eq(TimeUnit.MINUTES));
-        verify(valueOperations).set(
-                eq("market:dq:okx:BTC-USDT"), eq("0.95"), eq(2L), eq(TimeUnit.MINUTES));
+        processor.process(tradeEvent);
+        verify(sourceMarketStateWriter).write(tradeEvent);
+        assertTrue(tradeEvent.getEventId() != null && !tradeEvent.getEventId().isBlank());
+        verify(lakehouseArchiveService).append(eq(tradeEvent), anyString());
     }
 
     @Test
@@ -318,13 +353,10 @@ class TradeEventProcessorTest {
     private TradeEventProcessor newProcessor() {
         TradeEventProcessor tradeEventProcessor = new TradeEventProcessor(
                 kafkaTemplate,
-                redisTemplate,
+                sourceMarketStateWriter,
                 lakehouseArchiveService,
                 lakehouseParquetArchiveService,
                 tradeEventEnricher);
-
-        ValueOperations<String, String> valueOperations = mock();
-        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
         ReflectionTestUtils.setField(tradeEventProcessor, "redisErrorLogIntervalMs", 30_000L);
         ReflectionTestUtils.setField(tradeEventProcessor, "ingressPressureThresholdRatio", 0.95d);

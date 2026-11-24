@@ -11,7 +11,7 @@ import java.util.List;
  * <p>
  * 定义所有回测策略的统一契约，支持策略注册、发现和多态调用。
  * 遵循开闭原则（OCP）：新增策略只需实现本接口并注册为 Spring Bean，
- * 无需修改 {@code BacktestService} 的任何已有逻辑。
+ * 由注册表发现，执行器使用同一入口调用。
  * </p>
  *
  * <h3>设计模式</h3>
@@ -48,4 +48,21 @@ public interface TradingStrategy {
      * @throws IllegalArgumentException 当 {@code klines} 数量不足时
      */
     BacktestResult run(List<KlineData> klines, BacktestParams params);
+
+    /**
+     * 计算最后一根 K 线的信号：与 {@link #run} 同一套预热与逐根循环，因此在同一 K 线序列上与回测
+     * 在该根给出的信号相同（模拟盘按此计算策略信号，FR-18）。
+     *
+     * @throws IllegalArgumentException K 线不足 {@link #requiredBars} 根，或最后一根没有收盘价
+     */
+    AbstractTradingStrategy.SignalResult latestSignal(List<KlineData> klines, BacktestParams params);
+
+    /**
+     * 校验策略参数（FR-12）：越界、无法解析或相互矛盾时抛出 {@link IllegalArgumentException} 并指明参数。
+     * 提交回测（含任务）时在载入数据之前调用。
+     */
+    void validateParams(BacktestParams params);
+
+    /** 让最后一根 K 线得到信号所需的最少 K 线数（含预热，随策略参数变化）。 */
+    int requiredBars(BacktestParams params);
 }

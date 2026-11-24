@@ -14,7 +14,6 @@ import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Properties;
@@ -58,6 +57,19 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
     public TradeClickHouseSink(String clickhouseUrl, String password) {
         this.clickhouseUrl = clickhouseUrl;
         this.password = password;
+    }
+
+    static String tradeIdForStorage(TradeEvent event) {
+        if (event == null) {
+            return "";
+        }
+        if (event.getTradeId() != null) {
+            return event.getTradeId().toString();
+        }
+        if (event.getSourceTradeId() != null && !event.getSourceTradeId().isBlank()) {
+            return event.getSourceTradeId().trim();
+        }
+        return "";
     }
 
     @Override
@@ -123,7 +135,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             statement.setString(3, event.getSymbol());
             statement.setTimestamp(4, toTimestamp(eventTime));
             statement.setTimestamp(5, toTimestamp(ingestTime));
-            statement.setString(6, event.getTradeId() == null ? "" : event.getTradeId().toString());
+            statement.setString(6, tradeIdForStorage(event));
             statement.setString(7,
                     Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY");
             statement.setBigDecimal(8, price);

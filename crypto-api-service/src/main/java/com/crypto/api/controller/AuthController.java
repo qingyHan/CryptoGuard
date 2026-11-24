@@ -35,13 +35,19 @@ public class AuthController {
     private static final String DEFAULT_REFRESH_COOKIE_NAME = "crypto_refresh_token";
 
     private final AuthService authService;
+    private final com.crypto.api.security.LoginAttemptLimiter loginAttemptLimiter;
+    private final com.crypto.api.config.ClientIpResolver clientIpResolver;
     private final String refreshCookieName;
     private final boolean refreshCookieSecure;
 
     public AuthController(AuthService authService,
+            com.crypto.api.security.LoginAttemptLimiter loginAttemptLimiter,
+            com.crypto.api.config.ClientIpResolver clientIpResolver,
             @Value("${crypto.auth.refresh-cookie-name:crypto_refresh_token}") String refreshCookieName,
             @Value("${crypto.auth.refresh-cookie-secure:false}") boolean refreshCookieSecure) {
         this.authService = authService;
+        this.loginAttemptLimiter = loginAttemptLimiter;
+        this.clientIpResolver = clientIpResolver;
         this.refreshCookieName = refreshCookieName == null || refreshCookieName.isBlank()
                 ? DEFAULT_REFRESH_COOKIE_NAME : refreshCookieName;
         this.refreshCookieSecure = refreshCookieSecure;
@@ -49,8 +55,18 @@ public class AuthController {
 
     @PostMapping("/login")
     public ApiResponse<AuthTokenResponse> login(@Valid @RequestBody LoginRequest request,
-            HttpServletResponse httpResponse) {
-        AuthTokenResponse tokenResponse = authService.login(request);
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        // C-14 / 审查 R-04：按账号与来源地址限流，补在按 IP 的请求限流之上
+        String clientIp = clientIpResolver.resolve(httpRequest);
+        loginAttemptLimiter.requireAllowed(request.getUsername(), clientIp);
+        AuthTokenResponse tokenResponse;
+        try {
+            tokenResponse = authService.login(request);
+        } catch (org.springframework.security.core.AuthenticationException rejected) {
+            loginAttemptLimiter.recordFailure(request.getUsername(), clientIp);
+            throw rejected;
+        }
+        loginAttemptLimiter.reset(request.getUsername(), clientIp);
         writeRefreshCookie(tokenResponse, httpResponse);
         return ApiResponse.success("登录成功", tokenResponse);
     }
@@ -89,6 +105,18 @@ public class AuthController {
         }
         clearRefreshCookie(httpResponse);
         return ApiResponse.success("logout success", null);
+    }
+
+    /** 登出所有设备（FR-26）：需已登录；该用户此前的全部会话失效，本设备的 refresh Cookie 一并清除。 */
+    @PostMapping("/logout-all")
+    public ApiResponse<Void> logoutAll(HttpServletResponse httpResponse) {
+        Long userId = com.crypto.api.security.CurrentUserContext.userIdOrNull();
+        if (userId == null) {
+            throw com.crypto.api.exception.BusinessException.unauthenticated("缺少有效登录用户上下文");
+        }
+        authService.logoutAll(userId);
+        clearRefreshCookie(httpResponse);
+        return ApiResponse.success("logout-all success", null);
     }
 
     @GetMapping("/me")

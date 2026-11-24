@@ -1,5 +1,6 @@
 package com.crypto.cognition.report;
 
+import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
@@ -7,9 +8,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.util.*;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static com.crypto.cognition.testsupport.MockitoGenericSupport.anyResultSetExtractor;
@@ -21,6 +25,10 @@ import static org.mockito.Mockito.*;
  *
  */
 class MonthlyReviewServiceTest {
+
+    private static final long TENANT_ID = 8L;
+    private static final LocalDateTime MAY_START = LocalDateTime.of(2026, 5, 1, 0, 0);
+    private static final LocalDateTime JUNE_START = LocalDateTime.of(2026, 6, 1, 0, 0);
 
     private JdbcTemplate mysqlJdbcTemplate;
     private JdbcTemplate clickHouseJdbcTemplate;
@@ -62,23 +70,10 @@ class MonthlyReviewServiceTest {
         )).thenReturn(new MonthlyReviewService.FeedbackMetric("AVAILABLE", 10L, 0.80f));
 
         // 模拟 MySQL 决策轨迹查询
-        List<Map<String, Object>> mockHistory = new ArrayList<>();
-        Map<String, Object> record = new LinkedHashMap<>();
-        record.put("actionType", "SIGNAL_VERDICT");
-        record.put("actionDetail", "Accepted signal");
-        record.put("featureSnapshot", "{}");
-        record.put("createdAt", "2026-05-21 12:00:00");
-        mockHistory.add(record);
-
-        when(mysqlJdbcTemplate.query(
-                contains("decision_journals"),
-                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
-                eq(userId),
-                eq("2026-05")
-        )).thenReturn(mockHistory);
+        stubHistory(userId, List.of(Map.of("actionType", "SIGNAL_VERDICT", "actionDetail", "Accepted signal")));
 
         // When
-        String report = monthlyReviewService.generateMonthlyReport(userId, year, month);
+        String report = monthlyReviewService.generateMonthlyReport(new DecisionPrincipal(TENANT_ID, userId), year, month);
 
         // Then
         assertNotNull(report);
@@ -90,7 +85,8 @@ class MonthlyReviewServiceTest {
         // 验证 ClickHouse 是否落库成功
         ArgumentCaptor<Object> argCaptor = ArgumentCaptor.forClass(Object.class);
         verify(clickHouseJdbcTemplate).update(
-                contains("INSERT INTO crypto_data.user_monthly_reports"),
+                contains("INSERT INTO crypto_data.tenant_monthly_reports"),
+                argCaptor.capture(),
                 argCaptor.capture(),
                 argCaptor.capture(),
                 argCaptor.capture(),
@@ -102,12 +98,8 @@ class MonthlyReviewServiceTest {
 
         List<Object> values = argCaptor.getAllValues();
         assertNotNull(values.get(0)); // report_id
-        assertEquals(userId, values.get(1)); // user_id
-        assertEquals("2026-05", values.get(2)); // year_month
-        assertEquals(report, values.get(3)); // content
-        assertEquals("AVAILABLE", values.get(4));
-        assertEquals(10L, values.get(5));
-        assertEquals(0.80f, (Float) values.get(6), 0.01f);
+        assertEquals(List.of(TENANT_ID, userId, "2026-05", report, "AVAILABLE", 10L, 0.80f),
+                values.subList(1, values.size()));
     }
 
     @Test
@@ -131,15 +123,10 @@ class MonthlyReviewServiceTest {
         )).thenReturn(new MonthlyReviewService.FeedbackMetric("AVAILABLE", 20L, 0.70f));
 
         // 模拟 MySQL 决策轨迹查询为空
-        when(mysqlJdbcTemplate.query(
-                anyString(),
-                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
-                eq(userId),
-                anyString()
-        )).thenReturn(Collections.emptyList());
+        stubHistory(userId, List.of());
 
         // When
-        String report = monthlyReviewService.generateMonthlyReport(userId, year, month);
+        String report = monthlyReviewService.generateMonthlyReport(new DecisionPrincipal(TENANT_ID, userId), year, month);
 
         // Then
         assertNotNull(report);
@@ -150,8 +137,9 @@ class MonthlyReviewServiceTest {
 
         // HTTP 失败后仍落库，但保留真实指标语义，不生成认知评分。
         verify(clickHouseJdbcTemplate, times(1)).update(
-                contains("INSERT INTO crypto_data.user_monthly_reports"),
+                contains("INSERT INTO crypto_data.tenant_monthly_reports"),
                 anyString(),
+                eq(TENANT_ID),
                 eq(userId),
                 eq("2026-05"),
                 eq(report),
@@ -174,20 +162,37 @@ class MonthlyReviewServiceTest {
                 anyInt()
         )).thenReturn(MonthlyReviewService.FeedbackMetric.noSample());
 
-        when(mysqlJdbcTemplate.query(
-                anyString(),
-                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
-                anyLong(),
-                anyString()
-        )).thenReturn(Collections.emptyList());
+        stubHistory(userId, List.of());
 
         // When
-        String report = monthlyReviewService.generateMonthlyReport(userId, 2026, 5);
+        String report = monthlyReviewService.generateMonthlyReport(new DecisionPrincipal(TENANT_ID, userId), 2026, 5);
 
         // Then
         assertNotNull(report);
         assertTrue(report.contains("全局建议接受率**: `不可用（NO_SAMPLE）`"));
         assertTrue(report.contains("不是个人胜率、收益率或认知评分"));
         assertFalse(report.contains("75.00%"));
+    }
+
+    @Test
+    void shouldStopBeforeGeneratingAReportWhenDecisionHistoryIsUnavailable() {
+        long userId = 42L;
+        when(mysqlJdbcTemplate.query(
+                contains("WHERE tenant_id = ? AND user_id = ?"),
+                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
+                eq(TENANT_ID), eq(userId), eq(MAY_START), eq(JUNE_START)
+        )).thenThrow(new DataAccessResourceFailureException("journal unavailable"));
+
+        assertThrows(DataAccessResourceFailureException.class, () ->
+                monthlyReviewService.generateMonthlyReport(new DecisionPrincipal(TENANT_ID, userId), 2026, 5));
+        verifyNoInteractions(sidecarGateway, clickHouseJdbcTemplate);
+    }
+
+    private void stubHistory(long userId, List<Map<String, Object>> history) {
+        when(mysqlJdbcTemplate.query(
+                contains("WHERE tenant_id = ? AND user_id = ?"),
+                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
+                eq(TENANT_ID), eq(userId), eq(MAY_START), eq(JUNE_START)
+        )).thenReturn(history);
     }
 }

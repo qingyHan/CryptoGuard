@@ -11,15 +11,25 @@ def read(path: str) -> str:
 
 
 def test_alert_presentation_and_filters_cover_backend_types():
-    """告警枚举变化必须同步标签与筛选项，跨模块检查由仓库治理测试承担。"""
+    """告警枚举变化必须同步标签与筛选项，跨模块检查由仓库治理测试承担。
+
+    C-15：前端已由 Vue 重建为 React，原断言读取的 useAlertPresentation.js、AlertsManagementCard.vue 已删除；
+    同一约束改为断言 React 的结构：筛选类型表 ALERT_TYPES 与后端枚举一致、每个类型都有中文标签、
+    筛选器的选项由 ALERT_TYPES 生成。
+    """
     backend = read("crypto-common/src/main/java/com/crypto/common/enums/AlertType.java")
-    presentation = read("crypto-frontend/src/composables/useAlertPresentation.js")
-    labels = presentation.split("export const alertTypeOptions", 1)[0]
+    model = read("crypto-frontend/src/domains/alerts/model/alert.ts")
     backend_types = set(re.findall(r'^\s+([A-Z_]+)\("', backend, re.MULTILINE))
-    frontend_types = set(re.findall(r'^\s+([A-Z_]+):', labels, re.MULTILINE))
-    assert frontend_types == backend_types
-    assert 'v-for="option in alertTypeOptions"' in read(
-        "crypto-frontend/src/features/alerts/components/AlertsManagementCard.vue"
+    filter_block = model.split("export const ALERT_TYPES = [", 1)[1].split(
+        "] as const", 1
+    )[0]
+    filter_types = set(re.findall(r"'([A-Z_]+)'", filter_block))
+    label_block = model.split("const ALERT_TYPE_TEXT", 1)[1].split("\n}\n", 1)[0]
+    labelled_types = set(re.findall(r"^\s+([A-Z_]+):", label_block, re.MULTILINE))
+    assert filter_types == backend_types
+    assert backend_types <= labelled_types
+    assert "options={ALERT_TYPES.map(" in read(
+        "crypto-frontend/src/pages/alerts/AlertFilters.tsx"
     )
 
 
@@ -27,7 +37,9 @@ def test_spring_beans_with_test_constructors_declare_the_injection_constructor()
     """多构造器 Bean 必须声明注入构造器，避免 Spring 回退寻找不存在的无参构造器。"""
     java_root = ROOT / "crypto-api-service" / "src" / "main" / "java"
     offenders: list[str] = []
-    stereotype = re.compile(r"@(Service|Component|Repository|Controller|RestController|Configuration)\b")
+    stereotype = re.compile(
+        r"@(Service|Component|Repository|Controller|RestController|Configuration)\b"
+    )
 
     for path in java_root.rglob("*.java"):
         source = path.read_text(encoding="utf-8")
@@ -47,7 +59,9 @@ def test_spring_beans_with_test_constructors_declare_the_injection_constructor()
         if len(constructors) > 1 and not public_no_arg and "@Autowired" not in source:
             offenders.append(str(path.relative_to(ROOT)))
 
-    assert not offenders, "Spring beans have ambiguous constructors: " + ", ".join(offenders)
+    assert not offenders, "Spring beans have ambiguous constructors: " + ", ".join(
+        offenders
+    )
 
 
 def test_docs_use_semantic_directories_instead_of_phase_diaries():
@@ -102,12 +116,18 @@ def test_implemented_offline_roadmap_items_have_complete_evidence_packages():
         "运行时后续",
     )
     packages = ledger.split("\n## ")[1:]
-    implemented_packages = [package for package in packages if "**状态**：`IMPLEMENTED_OFFLINE" in package]
+    implemented_packages = [
+        package for package in packages if "**状态**：`IMPLEMENTED_OFFLINE" in package
+    ]
 
-    assert implemented_packages, "实施证据台账必须至少包含一个 IMPLEMENTED_OFFLINE 实施包"
+    assert implemented_packages, (
+        "实施证据台账必须至少包含一个 IMPLEMENTED_OFFLINE 实施包"
+    )
     for package in implemented_packages:
         title, _, body = package.partition("\n")
-        missing = [section for section in required_sections if f"**{section}**" not in body]
+        missing = [
+            section for section in required_sections if f"**{section}**" not in body
+        ]
         assert not missing, f"{title} 缺少实施证据字段: {', '.join(missing)}"
         assert "`RUNTIME_PENDING`" in body, f"{title} 必须明确真实运行边界"
 
@@ -118,7 +138,9 @@ def test_roadmap_and_review_link_to_implementation_evidence_ledger():
 
     assert "implementation-evidence-ledger.md" in roadmap
     assert "implementation-evidence-ledger.md" in review
-    assert "b10-backtest-paper-trading-design.md" in read("docs/plans/implementation-evidence-ledger.md")
+    assert "b10-backtest-paper-trading-design.md" in read(
+        "docs/plans/implementation-evidence-ledger.md"
+    )
 
 
 def test_root_readme_describes_current_runtime_shape():
@@ -157,7 +179,10 @@ def test_cognition_sdk_readme_uses_java_public_api_contract():
     ]
     offenders = [term for term in unsupported_current_terms if term in readme]
 
-    assert not offenders, "SDK README keeps unsupported current architecture terms: " + ", ".join(offenders)
+    assert not offenders, (
+        "SDK README keeps unsupported current architecture terms: "
+        + ", ".join(offenders)
+    )
     assert "/api/cognition/chat" in readme
     assert "CRYPTO_API_TOKEN" in readme
     assert "X-Internal-Token" not in readme
@@ -173,7 +198,10 @@ def test_cognition_py_readme_uses_current_python_primary_scope():
     ]
     offenders = [term for term in unsupported_current_terms if term in readme]
 
-    assert not offenders, "Python sidecar README keeps unsupported current architecture terms: " + ", ".join(offenders)
+    assert not offenders, (
+        "Python sidecar README keeps unsupported current architecture terms: "
+        + ", ".join(offenders)
+    )
     assert "AI 编排 Sidecar" in readme
     assert "/api/cognition/agent" in readme
     assert "X-Internal-Token" in readme
@@ -185,16 +213,21 @@ def test_cognition_py_package_metadata_matches_python_sidecar_scope():
     unsupported_current_terms = ["Multi-Agent"]
     offenders = [term for term in unsupported_current_terms if term in pyproject]
 
-    assert not offenders, "Python sidecar metadata keeps unsupported current architecture terms: " + ", ".join(
-        offenders
+    assert not offenders, (
+        "Python sidecar metadata keeps unsupported current architecture terms: "
+        + ", ".join(offenders)
     )
     assert "Python AI Sidecar" in pyproject
 
 
 def test_signal_outcome_schema_exposes_mae_fact_column():
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
-    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
-    repository = read("crypto-api-service/src/main/java/com/crypto/api/repository/FeatureModelRepository.java")
+    release_gate = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
+    )
+    repository = read(
+        "crypto-api-service/src/main/java/com/crypto/api/repository/FeatureModelRepository.java"
+    )
 
     assert "max_adverse_excursion_bps Decimal(12, 4)" in ddl
     assert "ALTER TABLE ads_signal_outcome_eval_1m" in ddl
@@ -205,8 +238,14 @@ def test_signal_outcome_schema_exposes_mae_fact_column():
 
 def test_packaged_model_identity_is_canonical_and_not_historical():
     """当前运行身份必须与随包工件一致，历史 stat-v1 只能留在迁移/夹具中。"""
-    manifest = json.loads(read("crypto-api-service/src/main/resources/models/model_registry_manifest.json"))
-    signal_model = json.loads(read("crypto-api-service/src/main/resources/models/signal_model.json"))
+    manifest = json.loads(
+        read(
+            "crypto-api-service/src/main/resources/models/model_registry_manifest.json"
+        )
+    )
+    signal_model = json.loads(
+        read("crypto-api-service/src/main/resources/models/signal_model.json")
+    )
     application = read("crypto-api-service/src/main/resources/application.yml")
 
     assert manifest["modelName"] == "linear-candidate"
@@ -218,9 +257,16 @@ def test_packaged_model_identity_is_canonical_and_not_historical():
         ROOT / "crypto-api-service" / "src" / "main" / "java",
         ROOT / "crypto-api-service" / "src" / "main" / "resources",
     ):
-        offenders = [str(file.relative_to(ROOT)) for file in path.rglob("*") if file.is_file()
-                     and "stat-v1" in file.read_text(encoding="utf-8", errors="ignore")]
-        assert not offenders, "historical stat-v1 identity leaked into runtime sources: " + ", ".join(offenders)
+        offenders = [
+            str(file.relative_to(ROOT))
+            for file in path.rglob("*")
+            if file.is_file()
+            and "stat-v1" in file.read_text(encoding="utf-8", errors="ignore")
+        ]
+        assert not offenders, (
+            "historical stat-v1 identity leaked into runtime sources: "
+            + ", ".join(offenders)
+        )
 
 
 def test_alert_and_quality_outputs_are_replay_safe():
@@ -237,8 +283,10 @@ def test_alert_and_quality_outputs_are_replay_safe():
         assert engine in statement
 
 
-def test_clickhouse_schema_initializer_migrates_replay_sensitive_outputs():
-    initializer = read("crypto-api-service/src/main/java/com/crypto/api/service/ClickHouseSchemaInitializer.java")
+def test_clickhouse_schema_validator_checks_replay_sensitive_outputs():
+    initializer = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/ClickHouseSchemaInitializer.java"
+    )
     for table in (
         "ads_dq_event_quarantine",
         "ads_dq_metrics_1m",
@@ -250,9 +298,11 @@ def test_clickhouse_schema_initializer_migrates_replay_sensitive_outputs():
 
 def test_decision_trace_event_read_model_normalizes_existing_kpi_events():
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
-    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
+    release_gate = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
+    )
 
-    assert "CREATE VIEW IF NOT EXISTS ads_decision_trace_event" in ddl
+    assert "CREATE OR REPLACE VIEW ads_decision_trace_event" in ddl
     assert "cog_kpi_event" in ddl
     assert "UNION ALL" in ddl
     assert "FROM ads_model_signal_1m model_signal" in ddl
@@ -337,8 +387,14 @@ def test_decision_trace_event_read_model_normalizes_existing_kpi_events():
     assert "'FIXED_HORIZON'" in ddl
     assert "'MAX_ADVERSE_EXCURSION'" in ddl
     assert "event_type = 'paper_trading_signal'" in ddl
-    assert "event_type IN ('alert_action', 'alert_view_duration', 'evidence_drilldown', 'alert_brief_generated')" in ddl
-    assert "event_type IN ('agent_chat_response', 'paper_trading_signal', 'alert_brief_generated')" in ddl
+    assert (
+        "event_type IN ('alert_action', 'alert_view_duration', 'evidence_drilldown', 'alert_brief_generated')"
+        in ddl
+    )
+    assert (
+        "event_type IN ('agent_chat_response', 'paper_trading_signal', 'alert_brief_generated')"
+        in ddl
+    )
     assert "JSONExtractBool(extra_json, 'isAdvisoryOnly')" in ddl
     assert "'SYNTHETIC'" in ddl
     assert "AS outcome_provenance" in ddl
@@ -353,12 +409,16 @@ def test_decision_trace_event_read_model_normalizes_existing_kpi_events():
 
 def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id():
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
-    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
+    release_gate = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
+    )
 
-    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_fact" in ddl
-    trace_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_trace_event")
-    fixed_horizon_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m")
-    fact_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact")
+    assert "CREATE OR REPLACE VIEW ads_decision_quality_fact" in ddl
+    trace_view_index = ddl.index("CREATE OR REPLACE VIEW ads_decision_trace_event")
+    fixed_horizon_view_index = ddl.index(
+        "CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m"
+    )
+    fact_view_index = ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_fact")
     assert trace_view_index < fixed_horizon_view_index < fact_view_index
     assert "FROM ads_decision_trace_event" in ddl
     assert "SELECT * FROM ads_decision_trace_event" not in ddl
@@ -459,14 +519,14 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
 
 
 def test_decision_quality_read_models_are_recreated_for_existing_volumes():
+    """已有 volume 上的视图定义随 schema 刷新。
+
+    C-12：此前用「先按依赖倒序 DROP VIEW、再 CREATE VIEW IF NOT EXISTS」实现，重启期间视图短暂缺失，原断言
+    断言的正是这种先删后建；现改为 CREATE OR REPLACE VIEW 原地替换，同样刷新旧定义且视图不会缺失。
+    断言改为：没有 DROP VIEW，四个视图都用 CREATE OR REPLACE，并按依赖顺序创建。
+    """
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
 
-    dependent_view_order = [
-        "ads_decision_quality_horizon_fact",
-        "ads_decision_quality_fact",
-        "ads_paper_trading_fixed_horizon_outcome_1m",
-        "ads_decision_trace_event",
-    ]
     create_view_order = [
         "ads_decision_trace_event",
         "ads_paper_trading_fixed_horizon_outcome_1m",
@@ -474,26 +534,26 @@ def test_decision_quality_read_models_are_recreated_for_existing_volumes():
         "ads_decision_quality_horizon_fact",
     ]
 
-    drop_indexes = []
-    for view in dependent_view_order:
-        drop_statement = f"DROP VIEW IF EXISTS {view}"
-        create_statement = f"CREATE VIEW IF NOT EXISTS {view}"
-        assert drop_statement in ddl
-        assert create_statement in ddl
-        assert ddl.index(drop_statement) < ddl.index(create_statement)
-        drop_indexes.append(ddl.index(drop_statement))
-
-    assert drop_indexes == sorted(drop_indexes)
-    create_indexes = [ddl.index(f"CREATE VIEW IF NOT EXISTS {view}") for view in create_view_order]
+    for view in create_view_order:
+        assert f"DROP VIEW IF EXISTS {view}" not in ddl
+        assert f"CREATE VIEW IF NOT EXISTS {view}" not in ddl
+        assert f"CREATE OR REPLACE VIEW {view} AS" in ddl
+    create_indexes = [
+        ddl.index(f"CREATE OR REPLACE VIEW {view}") for view in create_view_order
+    ]
     assert create_indexes == sorted(create_indexes)
 
 
 def test_decision_quality_horizon_fact_preserves_each_outcome_window():
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
-    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
+    release_gate = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
+    )
 
-    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact" in ddl
-    horizon_view = ddl[ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact"):]
+    assert "CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact" in ddl
+    horizon_view = ddl[
+        ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact") :
+    ]
     assert "FROM ads_decision_quality_fact base" in horizon_view
     assert "FROM ads_decision_trace_event" in horizon_view
     assert "FROM ads_paper_trading_fixed_horizon_outcome_1m" in horizon_view
@@ -527,7 +587,9 @@ def test_decision_quality_horizon_fact_preserves_each_outcome_window():
 
 
 def test_cross_module_redis_market_and_health_keys_use_common_contract():
-    redis_keys = read("crypto-common/src/main/java/com/crypto/common/constants/RedisKeys.java")
+    redis_keys = read(
+        "crypto-common/src/main/java/com/crypto/common/constants/RedisKeys.java"
+    )
     assert "buildMarketSourceStateKey" in redis_keys
     assert "buildMarketFusedPriceKey" in redis_keys
     assert "buildSourceLastSeenKey" in redis_keys
@@ -573,12 +635,18 @@ def test_cross_module_redis_market_and_health_keys_use_common_contract():
             for literal in forbidden_literals:
                 if literal in text:
                     violations.append(f"{source_file.relative_to(ROOT)}: {literal}")
-    assert not violations, "跨模块 Redis key 不得在生产代码中硬编码:\n" + "\n".join(violations)
+    assert not violations, "跨模块 Redis key 不得在生产代码中硬编码:\n" + "\n".join(
+        violations
+    )
 
 
 def test_cross_module_redis_market_values_use_explicit_string_contract():
+    # 仅约束 Redis 客户端与写入所有权；载荷数值和 Lua 原子性由生产类行为测试验证。
     trade_processor = read(
         "crypto-collector/src/main/java/com/crypto/collector/service/TradeEventProcessor.java"
+    )
+    source_writer = read(
+        "crypto-collector/src/main/java/com/crypto/collector/service/SourceMarketStateWriter.java"
     )
     fusion_engine = read(
         "crypto-collector/src/main/java/com/crypto/collector/service/FusionPriceEngine.java"
@@ -593,13 +661,15 @@ def test_cross_module_redis_market_values_use_explicit_string_contract():
         "crypto-api-service/src/main/java/com/crypto/api/service/DqMetricsScheduler.java"
     )
 
-    for producer in [trade_processor, fusion_engine, collector_dq]:
+    for producer in [source_writer, fusion_engine, collector_dq]:
         assert "StringRedisTemplate" in producer
         assert "RedisTemplate<String, Object>" not in producer
 
-    assert "JsonUtil.toJson(payload)" in trade_processor
+    assert "SourceMarketStateWriter" in trade_processor
+    assert "RedisTemplate" not in trade_processor
+    assert "JsonUtil.toJson(" in source_writer
     assert "JsonUtil.fromJsonToMap(raw)" in fusion_engine
-    assert "JsonUtil.toJson(fusedPayload)" in fusion_engine
+    assert "JsonUtil.toJson(" in fusion_engine
     assert "StringRedisTemplate stringRedisTemplate" in api_market
     assert "stringRedisTemplate.opsForValue().get(" in api_market
     assert "StringRedisTemplate" in api_dq
@@ -630,7 +700,10 @@ def test_cross_module_redis_market_values_use_explicit_string_contract():
     for source_root in source_roots:
         for source_file in source_root.rglob("*.java"):
             text = source_file.read_text(encoding="utf-8")
-            if "RedisTemplate<String, Object>" in text or "GenericJackson2JsonRedisSerializer" in text:
+            if (
+                "RedisTemplate<String, Object>" in text
+                or "GenericJackson2JsonRedisSerializer" in text
+            ):
                 object_template_violations.append(str(source_file.relative_to(ROOT)))
     assert not object_template_violations, (
         "生产代码不得恢复带 Java 类型元数据的 Redis 对象模板:\n"
@@ -644,16 +717,19 @@ def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
     assert "decision_trigger_ts_ms AS source_decision_trigger_ts_ms" in ddl
     assert "min(source_decision_trigger_ts_ms) AS decision_trigger_ts_ms" in ddl
     assert "tuple(event_time, source_decision_trigger_ts_ms)" in ddl
-    assert "tuple(event_time, decision_trigger_ts_ms)" not in ddl[
-        ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact"):
-    ]
+    assert (
+        "tuple(event_time, decision_trigger_ts_ms)"
+        not in ddl[ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_fact") :]
+    )
 
 
 def test_paper_trading_fixed_horizon_outcome_view_replays_one_minute_klines():
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
-    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
+    release_gate = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
+    )
 
-    assert "CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m" in ddl
+    assert "CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m" in ddl
     assert "FROM ads_decision_trace_event" in ddl
     assert "INNER JOIN dws_kline_1m entry" in ddl
     assert "INNER JOIN dws_kline_1m exit" in ddl
@@ -702,8 +778,12 @@ def test_paper_trading_fixed_horizon_outcome_view_replays_one_minute_klines():
 
 
 def test_latency_sensitive_kline_and_feature_sinks_do_not_wait_for_checkpoint_flush():
-    dws_sink = read("crypto-flink-jobs/src/main/java/com/crypto/flink/sink/DwsKlineClickHouseSink.java")
-    feature_sink = read("crypto-flink-jobs/src/main/java/com/crypto/flink/sink/FeatureSnapshotClickHouseSink.java")
+    dws_sink = read(
+        "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/DwsKlineClickHouseSink.java"
+    )
+    feature_sink = read(
+        "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/FeatureSnapshotClickHouseSink.java"
+    )
 
     for sink in (dws_sink, feature_sink):
         assert "BATCH_SIZE = 100" in sink

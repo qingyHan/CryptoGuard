@@ -1,6 +1,7 @@
 package com.crypto.api.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -74,7 +75,11 @@ public class AlertNotificationDelivery implements Serializable {
     @TableField("attempt_count")
     private Integer attemptCount;
 
-    @TableField("next_attempt_at")
+    @JsonIgnore
+    @TableField(value = "claim_token", updateStrategy = FieldStrategy.ALWAYS)
+    private String claimToken;
+
+    @TableField(value = "next_attempt_at", updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime nextAttemptAt;
 
     @TableField("window_start")

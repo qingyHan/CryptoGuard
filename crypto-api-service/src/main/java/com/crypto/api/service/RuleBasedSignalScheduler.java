@@ -1,12 +1,14 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
-import com.crypto.api.dto.ActiveModelSignalRecord;
+import com.crypto.api.dto.ModelDecisionRecord;
 import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.utils.DateTimeUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,13 +18,20 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * 基于规则的特征评分调度器
@@ -37,6 +46,8 @@ import java.util.Objects;
 @Slf4j
 @Service
 public class RuleBasedSignalScheduler {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final String INFERENCE_JOB_NAME = "rule-based-signal-inference";
     private static final String DRIFT_JOB_NAME = "rule-based-drift-monitor";
@@ -87,8 +98,10 @@ public class RuleBasedSignalScheduler {
             return;
         }
 
-        List<ModelSignalRecord> signals = new ArrayList<>();
-        List<ActiveModelSignalRecord> activeSignals = new ArrayList<>();
+        String baselineModel = properties.getBaselineModelName();
+        String canaryModel = properties.getCanaryModelName();
+        ModelVersionRegistry.InferenceIdentity baselineIdentity = modelVersionRegistry.inferenceIdentity(baselineModel);
+        ModelVersionRegistry.InferenceIdentity canaryIdentity = modelVersionRegistry.inferenceIdentity(canaryModel);
         for (Map<String, Object> row : snapshots) {
             FeatureSnapshot snapshot = FeatureSnapshot.from(row);
             if (!snapshot.isValid()) {
@@ -102,89 +115,87 @@ public class RuleBasedSignalScheduler {
 
             ModelGateMonitorService.ModelGateSnapshot gateSnapshot =
                     modelGateMonitorService.getCurrentOrEvaluateGate(snapshot.symbol(), Math.max(24, gateLookbackHours));
-            String baselineModel = properties.getBaselineModelName();
-            String canaryModel = properties.getCanaryModelName();
             String selectedModel = gateSnapshot.selectedModel() == null || gateSnapshot.selectedModel().isBlank()
                     ? baselineModel
                     : gateSnapshot.selectedModel();
 
-            BigDecimal baselineScore = toScore(computeBaselineScore(snapshot));
-            String baselineSignal = toSignal(baselineScore);
-            ModelSignalRecord baselineRecord = new ModelSignalRecord(
-                    snapshot.symbol(),
-                    snapshot.timeframe(),
-                    snapshot.ts(),
-                    baselineModel,
-                    baselineSignal,
-                    baselineScore,
-                    modelVersionRegistry.modelVersion(baselineModel),
-                    snapshot.featureVersion(),
-                    snapshot.ts(),
-                    modelVersionRegistry.trainingWindow(baselineModel));
-            if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), baselineModel, snapshot.ts())) {
-                signals.add(baselineRecord);
+            Map<String, Object> input = modelPredictionClient.snapshotPayload(snapshot.toPredictionSnapshot());
+            String inputJson = json(input);
+            DecisionContext context = decisionContext(snapshot, gateSnapshot, selectedModel, input, baselineIdentity, canaryIdentity);
+            if (context.hash().equals(featureModelRepository.queryLatestDecisionContext(snapshot.symbol(), snapshot.timeframe()))) {
+                continue;
+            }
+            if (snapshot.availableAt().isAfter(DateTimeUtil.nowUtc())) {
+                log.warn("Feature snapshot is not yet available: symbol={}, ts={}", snapshot.symbol(), snapshot.ts());
+                continue;
             }
 
-            ModelSignalRecord canaryRecord = null;
-            boolean canarySampled = properties.getCanaryRatio() > 0 && isCanary(snapshot);
+            BigDecimal baselineScore = toScore(computeBaselineScore(snapshot));
+            BigDecimal canaryScore = null;
             boolean canarySelected = canaryModel != null && canaryModel.equalsIgnoreCase(selectedModel);
-            if ((properties.getCanaryRatio() > 0 && canarySampled) || canarySelected) {
-                BigDecimal canaryScore = computeCanaryScore(snapshot);
+            if ((properties.getCanaryRatio() > 0 && isCanary(snapshot)) || canarySelected) {
+                canaryScore = computeCanaryScore(snapshot, canaryIdentity);
                 if (canaryScore == null) {
-                    log.warn("候选模型不可用，跳过候选信号: symbol={}, ts={}", snapshot.symbol(), snapshot.ts());
-                } else {
-                    String canarySignal = toSignal(canaryScore);
-                    canaryRecord = new ModelSignalRecord(
-                            snapshot.symbol(),
-                            snapshot.timeframe(),
-                            snapshot.ts(),
-                            canaryModel,
-                            canarySignal,
-                            canaryScore,
-                            modelVersionRegistry.modelVersion(canaryModel),
-                            snapshot.featureVersion(),
-                            snapshot.ts(),
-                            modelVersionRegistry.trainingWindow(canaryModel));
-                    if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), canaryModel, snapshot.ts())) {
-                        signals.add(canaryRecord);
-                    }
+                    log.warn("Candidate model unavailable: symbol={}, ts={}", snapshot.symbol(), snapshot.ts());
                 }
             }
-
-            ModelSignalRecord activeRecord = resolveActiveRecord(selectedModel, baselineRecord, canaryRecord);
-            if (activeRecord == null) {
+            LocalDateTime decidedAt = DateTimeUtil.nowUtc().truncatedTo(ChronoUnit.MILLIS);
+            LocalDateTime signalTs = decidedAt.truncatedTo(ChronoUnit.SECONDS);
+            ModelSignalRecord baselineRecord = signalRecord(snapshot, baselineModel, baselineScore, signalTs, baselineIdentity);
+            ModelSignalRecord canaryRecord = canaryScore == null ? null : signalRecord(snapshot, canaryModel, canaryScore, signalTs, canaryIdentity);
+            ModelSignalRecord selectedRecord = resolveActiveRecord(selectedModel, baselineRecord, canaryRecord);
+            if (selectedRecord == null) {
                 continue;
             }
-            ActiveModelSignalRecord nextActiveSignal = new ActiveModelSignalRecord(
-                    activeRecord.stdSymbol(),
-                    activeRecord.timeframe(),
-                    activeRecord.ts(),
-                    activeRecord.modelName(),
-                    activeRecord.signal(),
-                    activeRecord.score(),
-                    gateSnapshot.gateStatus(),
-                    gateSnapshot.gateAction(),
-                    gateSnapshot.recommendationStatus(),
-                    DateTimeUtil.nowUtc(),
-                    activeRecord.modelVersion(),
-                    activeRecord.featureVersion(),
-                    activeRecord.featureTs(),
-                    activeRecord.trainingWindow());
-            Map<String, Object> currentActiveSignal =
-                    featureModelRepository.queryLatestActiveModelSignal(snapshot.symbol(), snapshot.timeframe(), snapshot.ts());
-            if (sameActiveSignal(currentActiveSignal, nextActiveSignal)) {
-                continue;
-            }
-            activeSignals.add(nextActiveSignal);
+            List<ModelSignalRecord> signals = canaryRecord == null ? List.of(baselineRecord) : List.of(baselineRecord, canaryRecord);
+            featureModelRepository.insertModelDecision(new ModelDecisionRecord(
+                    UUID.randomUUID().toString(), context.hash(), context.json(), decidedAt, snapshot.snapshotDigest(), inputJson,
+                    signals, selectedRecord.modelName(), gateSnapshot.gateStatus(), gateSnapshot.gateAction(), gateSnapshot.recommendationStatus()));
         }
+    }
 
-        if (!signals.isEmpty()) {
-            featureModelRepository.insertModelSignals(signals);
-            log.debug("Model inference wrote {} raw signals", signals.size());
+    private ModelSignalRecord signalRecord(FeatureSnapshot snapshot, String model, BigDecimal score,
+            LocalDateTime signalTs, ModelVersionRegistry.InferenceIdentity identity) {
+        return new ModelSignalRecord(snapshot.symbol(), snapshot.timeframe(), signalTs, model, toSignal(score), score,
+                identity.modelVersion(), snapshot.featureVersion(), snapshot.ts(), identity.trainingWindow());
+    }
+
+    private DecisionContext decisionContext(FeatureSnapshot snapshot, ModelGateMonitorService.ModelGateSnapshot gate,
+            String selectedModel, Map<String, Object> input,
+            ModelVersionRegistry.InferenceIdentity baseline, ModelVersionRegistry.InferenceIdentity canary) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        Map<String, Object> inputIdentity = new LinkedHashMap<>(input);
+        // 同一内容的重新投递可以刷新可用时间，不因此生成新的业务决策。
+        inputIdentity.remove("availableAt");
+        context.put("input", inputIdentity);
+        context.put("featureVersion", snapshot.featureVersion());
+        context.put("baselineIdentity", List.of(baseline.modelVersion(), baseline.trainingWindow(), baseline.artifactSha256()));
+        context.put("canaryIdentity", List.of(canary.modelVersion(), canary.trainingWindow(), canary.artifactSha256()));
+        context.put("baselineModel", properties.getBaselineModelName());
+        context.put("canaryModel", properties.getCanaryModelName());
+        context.put("canaryRatio", properties.getCanaryRatio());
+        context.put("selectedModel", selectedModel);
+        context.put("gateStatus", gate.gateStatus());
+        context.put("gateAction", gate.gateAction());
+        context.put("recommendationStatus", gate.recommendationStatus());
+        context.put("buyThreshold", properties.getSignal().getBuyThreshold());
+        context.put("sellThreshold", properties.getSignal().getSellThreshold());
+        String serialized = json(context);
+        try {
+            return new DecisionContext(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(serialized.getBytes(StandardCharsets.UTF_8))), serialized);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is required for decision identity", ex);
         }
-        if (!activeSignals.isEmpty()) {
-            featureModelRepository.insertActiveModelSignals(activeSignals);
-            log.debug("Model inference wrote {} active signals", activeSignals.size());
+    }
+
+    private record DecisionContext(String hash, String json) {}
+
+    private static String json(Map<String, Object> value) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Cannot serialize model decision input", ex);
         }
     }
 
@@ -200,34 +211,6 @@ public class RuleBasedSignalScheduler {
             }
         }
         return null;
-    }
-
-    private boolean sameActiveSignal(Map<String, Object> current, ActiveModelSignalRecord next) {
-        if (current == null || current.isEmpty() || next == null) {
-            return false;
-        }
-        return sameText(current.get("model_name"), next.modelName())
-                && sameText(current.get("timeframe"), next.timeframe())
-                && sameText(current.get("signal"), next.signal())
-                && sameText(current.get("gate_status"), next.gateStatus())
-                && sameText(current.get("gate_action"), next.gateAction())
-                && sameText(current.get("recommendation_status"), next.recommendationStatus())
-                && sameText(current.get("model_version"), next.modelVersion())
-                && sameText(current.get("feature_version"), next.featureVersion())
-                && sameText(current.get("training_window"), next.trainingWindow())
-                && sameScore(current.get("score"), next.score());
-    }
-
-    private boolean sameText(Object left, String right) {
-        String leftText = asString(left);
-        String rightText = right == null ? "" : right;
-        return leftText != null && leftText.trim().equalsIgnoreCase(rightText.trim());
-    }
-
-    private boolean sameScore(Object left, BigDecimal right) {
-        BigDecimal leftScore = asBigDecimal(left);
-        BigDecimal rightScore = right == null ? BigDecimal.ZERO : right;
-        return leftScore.compareTo(rightScore) == 0;
     }
 
     @Scheduled(fixedRateString = "${crypto.model.driftIntervalMs:3600000}")
@@ -347,12 +330,12 @@ public class RuleBasedSignalScheduler {
     /**
      * 候选模型评分；模型未就绪返回空值，调用方不会写入伪造候选信号。
      */
-    private BigDecimal computeCanaryScore(FeatureSnapshot snapshot) {
+    private BigDecimal computeCanaryScore(FeatureSnapshot snapshot, ModelVersionRegistry.InferenceIdentity identity) {
         ModelPredictionClient client = this.modelPredictionClient;
         if (client == null) {
             return null;
         }
-        String artifactDigest = modelVersionRegistry.artifactSha256(properties.getCanaryModelName());
+        String artifactDigest = identity.artifactSha256();
         if (artifactDigest == null || artifactDigest.isBlank()) {
             return null;
         }
@@ -616,23 +599,6 @@ public class RuleBasedSignalScheduler {
         }
         double parsed = asDouble(value);
         return Double.isFinite(parsed) ? parsed : null;
-    }
-
-    private static BigDecimal asBigDecimal(Object value) {
-        if (value instanceof BigDecimal decimal) {
-            return decimal;
-        }
-        if (value instanceof Number number) {
-            return BigDecimal.valueOf(number.doubleValue()).setScale(6, RoundingMode.HALF_UP);
-        }
-        if (value == null) {
-            return BigDecimal.ZERO;
-        }
-        try {
-            return new BigDecimal(String.valueOf(value)).setScale(6, RoundingMode.HALF_UP);
-        } catch (Exception e) {
-            return BigDecimal.ZERO;
-        }
     }
 
     private static LocalDateTime asTime(Object value) {

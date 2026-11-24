@@ -6,7 +6,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.StrategyConfig;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.StrategyConfigMapper;
+import com.crypto.api.service.StrategyParameterRules;
 import com.crypto.api.service.SymbolConfigService;
 import com.crypto.api.service.StrategyService;
 import com.crypto.api.security.CurrentUserContext;
@@ -64,6 +66,24 @@ public class StrategyServiceImpl implements StrategyService {
         return PageResult.of(resultPage);
     }
 
+    /** 不分页列表的硬上限：超过时拒绝，而不是只给一部分（FR-47）。 */
+    public static final int UNPAGED_LIMIT = 1000;
+
+    @Override
+    public List<StrategyConfig> listAllStrategies() {
+        LambdaQueryWrapper<StrategyConfig> counted = new LambdaQueryWrapper<>();
+        applyTenantFilter(counted);
+        long total = strategyConfigMapper.selectCount(counted);
+        if (total > UNPAGED_LIMIT) {
+            throw BusinessException.badRequest("策略共 " + total + " 条，超过不分页上限 " + UNPAGED_LIMIT
+                    + " 条，请带 current 与 size 分页读取");
+        }
+        LambdaQueryWrapper<StrategyConfig> listed = new LambdaQueryWrapper<>();
+        applyTenantFilter(listed);
+        listed.orderByDesc(StrategyConfig::getCreatedAt);
+        return strategyConfigMapper.selectList(listed);
+    }
+
     @Override
     public List<StrategyConfig> getStrategiesByType(String strategyType) {
         QueryWrapper<StrategyConfig> wrapper = new QueryWrapper<>();
@@ -102,20 +122,13 @@ public class StrategyServiceImpl implements StrategyService {
     @Override
     @Transactional
     public StrategyConfig createStrategy(StrategyDTO strategyDTO) {
-        // 验证策略配置
-        if (!validateStrategy(strategyDTO)) {
-            throw new DataValidationException("Invalid strategy configuration");
-        }
-        String normalizedSymbols = normalizeAndValidateSymbols(strategyDTO.getSymbols());
-        if (normalizedSymbols == null) {
-            throw new DataValidationException("Invalid symbols: " + strategyDTO.getSymbols());
-        }
+        String normalizedSymbols = requireValid(strategyDTO);
 
         // enabled 字段：DTO 已声明为 Boolean，直接使用
         Boolean enabled = strategyDTO.getEnabled() != null ? strategyDTO.getEnabled() : false;
         
         // 转换为实体
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.userIdOrNull();
         StrategyConfig strategy = StrategyConfig.builder()
                 .strategyName(strategyDTO.getStrategyName())
@@ -156,14 +169,7 @@ public class StrategyServiceImpl implements StrategyService {
             throw new DataValidationException("Strategy not accessible: id=" + id);
         }
 
-        // 验证策略配置
-        if (!validateStrategy(strategyDTO)) {
-            throw new DataValidationException("Invalid strategy configuration");
-        }
-        String normalizedSymbols = normalizeAndValidateSymbols(strategyDTO.getSymbols());
-        if (normalizedSymbols == null) {
-            throw new DataValidationException("Invalid symbols: " + strategyDTO.getSymbols());
-        }
+        String normalizedSymbols = requireValid(strategyDTO);
 
         // 更新字段
         existing.setStrategyName(strategyDTO.getStrategyName());
@@ -212,6 +218,20 @@ public class StrategyServiceImpl implements StrategyService {
         if (!isAuthorized(existing)) {
             return false;
         }
+        if (Boolean.TRUE.equals(enabled) && !StrategyParameterRules.executes(existing.getStrategyType())) {
+            // FR-39：引擎不执行的旧类型，启用后永不触发
+            throw BusinessException.conflict("策略类型 " + existing.getStrategyType() + " 引擎不执行，不能启用");
+        }
+        if (Boolean.TRUE.equals(enabled)) {
+            // 审查 R-06：参数不合规的旧策略引擎会跳过（FR-10），启用后永不触发；拒绝并点名问题
+            List<StrategyParameterRules.Problem> problems =
+                    StrategyParameterRules.check(existing.getStrategyType(), existing.getParameters());
+            if (!problems.isEmpty()) {
+                throw BusinessException.conflict("参数不合规，不能启用：" + problems.stream()
+                        .map(StrategyParameterRules.Problem::message)
+                        .collect(java.util.stream.Collectors.joining("；")));
+            }
+        }
         StrategyConfig config = new StrategyConfig();
         config.setId(id);
         config.setEnabled(enabled);
@@ -256,7 +276,7 @@ public class StrategyServiceImpl implements StrategyService {
 
     @Override
     public List<Map<String, Object>> countByType() {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long tenantId = CurrentUserContext.requireTenantId();
         return strategyConfigMapper.countByType(
                 tenantId,
                 CurrentUserContext.userIdOrNull(),
@@ -272,57 +292,39 @@ public class StrategyServiceImpl implements StrategyService {
     }
 
     @Override
-    public boolean validateStrategy(StrategyDTO strategyDTO) {
-        if (strategyDTO == null) {
-            log.warn("Strategy DTO is null");
-            return false;
+    public List<StrategyParameterRules.Problem> checkStrategy(StrategyDTO strategyDTO) {
+        List<StrategyParameterRules.Problem> problems = new ArrayList<>();
+        if (strategyDTO.getStrategyName() == null || strategyDTO.getStrategyName().isBlank()) {
+            problems.add(new StrategyParameterRules.Problem("strategyName", "REQUIRED", "策略名称必填"));
         }
+        if (strategyDTO.getStrategyType() == null || strategyDTO.getStrategyType().isBlank()) {
+            problems.add(new StrategyParameterRules.Problem("strategyType", "REQUIRED", "策略类型必填"));
+        } else {
+            problems.addAll(StrategyParameterRules.check(strategyDTO.getStrategyType(), strategyDTO.getParameters()));
+        }
+        if (strategyDTO.getSymbols() == null || strategyDTO.getSymbols().isBlank()) {
+            problems.add(new StrategyParameterRules.Problem("symbols", "REQUIRED", "交易对必填"));
+        } else if (normalizeAndValidateSymbols(strategyDTO.getSymbols()) == null) {
+            problems.add(new StrategyParameterRules.Problem("symbols", "NOT_COLLECTABLE",
+                    "交易对不在可采集范围内：" + strategyDTO.getSymbols()));
+        }
+        return problems;
+    }
 
-        if (strategyDTO.getStrategyName() == null || strategyDTO.getStrategyName().trim().isEmpty()) {
-            log.warn("Strategy name is required");
-            return false;
+    /** 不合格时以全部问题拒绝（FR-09：此前只说「Invalid strategy configuration」）；合格时返回规范化的交易对。 */
+    private String requireValid(StrategyDTO strategyDTO) {
+        List<StrategyParameterRules.Problem> problems = checkStrategy(strategyDTO);
+        if (!problems.isEmpty()) {
+            throw new DataValidationException("Invalid strategy configuration: " + problems.stream()
+                    .map(problem -> problem.field() + " " + problem.message())
+                    .collect(java.util.stream.Collectors.joining("；")));
         }
-
-        if (strategyDTO.getStrategyType() == null || strategyDTO.getStrategyType().trim().isEmpty()) {
-            log.warn("Strategy type is required");
-            return false;
-        }
-
-        // 验证策略类型 - 支持前端使用的类型
-        String type = strategyDTO.getStrategyType();
-        // 支持的类型：前端类型和后端类型
-        boolean isValidType = type.equals("PRICE_SPIKE") || type.equals("PRICE_DROP") 
-                || type.equals("PRICE_ALERT") || type.equals("VOLUME_ANOMALY")
-                || type.equals("VOLUME_ALERT") || type.equals("WHALE_TRADE")
-                || type.equals("WHALE_ALERT") || type.equals("VOLATILITY_ALERT");
-        
-        if (!isValidType) {
-            log.warn("Invalid strategy type: {}", type);
-            return false;
-        }
-
-        if (strategyDTO.getSymbols() == null || strategyDTO.getSymbols().trim().isEmpty()) {
-            log.warn("Symbols are required");
-            return false;
-        }
-        if (normalizeAndValidateSymbols(strategyDTO.getSymbols()) == null) {
-            log.warn("Invalid symbols, not in collectable pool: {}", strategyDTO.getSymbols());
-            return false;
-        }
-
-        if (strategyDTO.getParameters() == null || strategyDTO.getParameters().isEmpty()) {
-            log.warn("Parameters are required");
-            return false;
-        }
-
-        return true;
+        return normalizeAndValidateSymbols(strategyDTO.getSymbols());
     }
 
     private void applyTenantFilter(QueryWrapper<StrategyConfig> wrapper) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null) {
-            wrapper.eq("tenant_id", tenantId);
-        }
+        Long tenantId = CurrentUserContext.requireTenantId();
+        wrapper.eq("tenant_id", tenantId);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull("user_id").or().eq("user_id", userId));
@@ -330,10 +332,8 @@ public class StrategyServiceImpl implements StrategyService {
     }
 
     private void applyTenantFilter(LambdaQueryWrapper<StrategyConfig> wrapper) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null) {
-            wrapper.eq(StrategyConfig::getTenantId, tenantId);
-        }
+        Long tenantId = CurrentUserContext.requireTenantId();
+        wrapper.eq(StrategyConfig::getTenantId, tenantId);
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull(StrategyConfig::getUserId).or().eq(StrategyConfig::getUserId, userId));
@@ -341,21 +341,8 @@ public class StrategyServiceImpl implements StrategyService {
     }
 
     private boolean isAuthorized(StrategyConfig strategy) {
-        if (strategy == null) {
-            return false;
-        }
-        if (CurrentUserContext.isAdmin()) {
-            return true;
-        }
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId == null || strategy.getTenantId() == null || !tenantId.equals(strategy.getTenantId())) {
-            return false;
-        }
-        Long userId = CurrentUserContext.userIdOrNull();
-        if (strategy.getUserId() == null) {
-            return true;
-        }
-        return userId != null && userId.equals(strategy.getUserId());
+        return strategy != null
+                && CurrentUserContext.canAccessTenantResource(strategy.getTenantId(), strategy.getUserId());
     }
 
     private String normalizeAndValidateSymbols(String rawSymbols) {

@@ -9,7 +9,8 @@ cd "${ROOT_DIR}"
 MODE="${1:-up}"
 
 FRONTEND_MODE="${FRONTEND_MODE:-npm}"
-FRONTEND_HOST="${FRONTEND_HOST:-0.0.0.0}"
+# Vite 的开发代理可访问 API 直连地址，仅供本机使用。
+FRONTEND_HOST="127.0.0.1"
 FRONTEND_NPM_PORT="${FRONTEND_NPM_PORT:-5173}"
 FRONTEND_NPM_PID_FILE="${FRONTEND_NPM_PID_FILE:-${ROOT_DIR}/tmp/frontend-vite.pid}"
 FRONTEND_NPM_LOG_FILE="${FRONTEND_NPM_LOG_FILE:-${ROOT_DIR}/tmp/frontend-vite.log}"
@@ -39,6 +40,7 @@ INFRA_SERVICES=(
 INIT_SERVICES=(
   kafka-topic-init
   mysql-migrator
+  clickhouse-migrator
 )
 
 APP_SERVICES=(
@@ -233,7 +235,6 @@ ensure_env() {
 
   set_env_default MYSQL_ROOT_PASSWORD "local_mysql_root_$(random_secret)"
   set_env_default MYSQL_APP_PASSWORD "local_mysql_app_$(random_secret)"
-  set_env_default MYSQL_DATABASE "crypto_analysis"
   set_env_default CLICKHOUSE_DB "crypto_data"
   set_env_default CLICKHOUSE_USER "default"
   set_env_default CLICKHOUSE_PASSWORD "local_clickhouse_$(random_secret)"
@@ -677,12 +678,17 @@ SQL
 }
 
 start_init_services() {
-  log "执行 Kafka topic 与 MySQL schema 初始化..."
+  log "执行 Kafka topic 初始化及数据库迁移..."
   compose up -d --build "${INIT_SERVICES[@]}"
 
   wait_container_completed crypto-kafka-topic-init "Kafka topic 初始化" 180 || {
     compose logs --tail=120 kafka-topic-init || true
     die "Kafka topic 初始化失败。"
+  }
+
+  wait_container_completed crypto-clickhouse-migrator "ClickHouse 模式迁移" "${READY_TIMEOUT_SECONDS}" || {
+    compose logs --tail=120 clickhouse-migrator || true
+    die "ClickHouse 模式迁移未完成。"
   }
 
   if wait_container_completed crypto-mysql-migrator "MySQL schema 初始化" 240; then

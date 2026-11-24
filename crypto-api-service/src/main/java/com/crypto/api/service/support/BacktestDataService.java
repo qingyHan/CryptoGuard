@@ -1,6 +1,9 @@
 package com.crypto.api.service.support;
 
+import com.crypto.api.config.BacktestLimitsProperties;
 import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestDataMeta;
 import com.crypto.common.entity.KlineData;
@@ -11,11 +14,18 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 
 /**
@@ -36,15 +46,18 @@ import java.util.List;
 @Service
 public class BacktestDataService {
 
-    private static final int MAX_BACKTEST_ROWS = 1_000_000;
+    private static final String DATA_VERSION_FORMAT = "bars-v1-sha256:";
 
     private final ClickHouseRepository clickHouseRepository;
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final BacktestLimitsProperties limits;
 
     public BacktestDataService(ClickHouseRepository clickHouseRepository,
-            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            BacktestLimitsProperties limits) {
         this.clickHouseRepository = clickHouseRepository;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.limits = limits;
     }
 
     // ── Public API ────────────────────────────────────────────────────────────
@@ -71,17 +84,19 @@ public class BacktestDataService {
         dataMeta.interval   = interval;
 
         if ("TRADE".equalsIgnoreCase(dataSource)) {
-            List<TradeTick> ticks = loadHistoricalTrades(params);
+            boolean tick = "TICK".equalsIgnoreCase(engineMode);
+            List<TradeTick> ticks = loadHistoricalTrades(params,
+                    tick ? limits.getTickMaxRows() : limits.getTradeMaxRows(), tick ? "TICK" : "成交聚合");
             dataMeta.rawCount = ticks.size();
             List<KlineData> bars;
-            if ("TICK".equalsIgnoreCase(engineMode)) {
+            if (tick) {
                 dataMeta.interval = "tick";
                 bars = convertTicksToBars(ticks, params.getSymbol());
             } else {
                 bars = aggregateTradesToBars(ticks, params.getSymbol(), interval);
             }
             fillDataMeta(dataMeta, bars);
-            dataMeta.dataVersion = computeDataVersion(params, dataMeta);
+            dataMeta.dataVersion = computeDataVersion(params, dataMeta, bars);
             return bars;
         }
 
@@ -90,12 +105,15 @@ public class BacktestDataService {
                 interval,
                 DateTimeUtil.timestampToUtcDateTime(params.getStartTime()),
                 DateTimeUtil.timestampToUtcDateTime(params.getEndTime()),
-                MAX_BACKTEST_ROWS);
+                limits.getKlineMaxRows() + 1);
+        if (bars.size() > limits.getKlineMaxRows()) {
+            throw tooLarge("K 线", "根", limits.getKlineMaxRows(), null);
+        }
         bars = new ArrayList<>(bars);
         bars.sort(java.util.Comparator.comparing(KlineData::getOpenTime));
 
         fillDataMeta(dataMeta, bars);
-        dataMeta.dataVersion = computeDataVersion(params, dataMeta);
+        dataMeta.dataVersion = computeDataVersion(params, dataMeta, bars);
         return bars;
     }
 
@@ -120,20 +138,40 @@ public class BacktestDataService {
 
     // ── Private implementation ────────────────────────────────────────────────
 
-    private List<TradeTick> loadHistoricalTrades(BacktestParams params) {
+    private List<TradeTick> loadHistoricalTrades(BacktestParams params, int maxRows, String modeLabel) {
         String dbSymbol = normalizeSymbol(params.getSymbol());
         String startStr = DateTimeUtil.timestampToUtcString(params.getStartTime());
         String endStr   = DateTimeUtil.timestampToUtcString(params.getEndTime());
-        String sql = "SELECT event_time, price, quantity FROM trade_details " +
-                "WHERE symbol = ? AND event_time >= ? AND event_time <= ? " +
-                "ORDER BY event_time ASC LIMIT " + MAX_BACKTEST_ROWS;
-        return clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
-            LocalDateTime eventTime = com.crypto.common.utils.DateTimeUtil
-                    .dateToUtcDateTime(rs.getTimestamp("event_time"));
+        // 读 DWD（ReplacingMergeTree 按 event_id 去重，FINAL 保证读到去重后的结果）。legacy trade_details
+        // 是普通 MergeTree，Flink at-least-once 重放的重复行会让回测重复成交（C-07）。
+        String where = "FROM dwd_trade_norm FINAL WHERE std_symbol = ? AND event_time >= ? AND event_time <= ? ";
+        // 先计数再载入：超预算时在占用任何内存之前拒绝，避免整段成交进入堆后才失败。
+        Long total = clickHouseJdbcTemplate.queryForObject(
+                "SELECT count() " + where, Long.class, dbSymbol, startStr, endStr);
+        if (total != null && total > maxRows) {
+            throw tooLarge(modeLabel + "成交", "笔", maxRows, total);
+        }
+        // 计数与载入之间仍可能有新成交写入，多取一行用于识别，不做静默截断。
+        String sql = "SELECT event_time, price, qty AS quantity " + where +
+                "ORDER BY event_time ASC, exchange ASC, event_id ASC LIMIT " + (maxRows + 1);
+        List<TradeTick> ticks = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
+            // ClickHouse 存 UTC 墙钟，按 LocalDateTime 读取，避免 JVM 默认时区参与换算。
+            LocalDateTime eventTime = rs.getObject("event_time", LocalDateTime.class);
             BigDecimal price = rs.getBigDecimal("price");
             BigDecimal qty   = rs.getBigDecimal("quantity");
             return new TradeTick(eventTime, price, qty);
         }, dbSymbol, startStr, endStr);
+        if (ticks.size() > maxRows) {
+            throw tooLarge(modeLabel + "成交", "笔", maxRows, null);
+        }
+        return ticks;
+    }
+
+    private static BusinessException tooLarge(String what, String unit, int limit, Long actual) {
+        String actualText = actual == null ? "超过" + limit + unit : "共 " + actual + " " + unit;
+        return new BusinessException(BizCode.BACKTEST_DATA_TOO_LARGE,
+                "回测数据量超过上限：该区间的" + what + actualText + "，上限为 " + limit + " " + unit
+                        + "。请缩短时间范围，或改用更粗的 K 线周期。");
     }
 
     private List<KlineData> aggregateTradesToBars(List<TradeTick> ticks, String symbol, String interval) {
@@ -237,30 +275,54 @@ public class BacktestDataService {
         meta.dataEnd   = bars.get(bars.size() - 1).getCloseTime();
     }
 
-    private String computeDataVersion(BacktestParams params, BacktestDataMeta meta) {
+    /** 哈希实际送入引擎的有序序列；排除装载时刻，数值不因数据库小数位数改变身份。 */
+    private String computeDataVersion(BacktestParams params, BacktestDataMeta meta, List<KlineData> bars) {
         try {
-            String seed = String.join("|",
-                    safe(params.getSymbol()), safe(meta.interval),
-                    safe(meta.dataSource), safe(meta.engineMode),
-                    String.valueOf(params.getStartTime()), String.valueOf(params.getEndTime()),
-                    String.valueOf(meta.dataCount), String.valueOf(meta.rawCount),
-                    String.valueOf(meta.dataStart), String.valueOf(meta.dataEnd));
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hashed = digest.digest(seed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hashed) sb.append(String.format("%02x", b));
-            return sb.substring(0, 16);
-        } catch (Exception e) {
-            return "unknown";
+            try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+                writeFingerprintField(output, DATA_VERSION_FORMAT);
+                writeFingerprintField(output, normalizeSymbol(params.getSymbol()));
+                writeFingerprintField(output, meta.interval);
+                writeFingerprintField(output, meta.dataSource);
+                writeFingerprintField(output, meta.engineMode);
+                output.writeLong(params.getStartTime());
+                output.writeLong(params.getEndTime());
+                output.writeInt(meta.rawCount);
+                output.writeInt(bars.size());
+                for (KlineData bar : bars) {
+                    writeFingerprintField(output, normalizeSymbol(bar.getSymbol()));
+                    writeFingerprintField(output, bar.getInterval());
+                    writeFingerprintField(output, bar.getOpenTime());
+                    writeFingerprintField(output, bar.getCloseTime());
+                    writeFingerprintField(output, bar.getOpen());
+                    writeFingerprintField(output, bar.getHigh());
+                    writeFingerprintField(output, bar.getLow());
+                    writeFingerprintField(output, bar.getClose());
+                    writeFingerprintField(output, bar.getVolume());
+                    writeFingerprintField(output, bar.getQuoteVolume());
+                    writeFingerprintField(output, bar.getTrades());
+                }
+            }
+            return DATA_VERSION_FORMAT + HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException | IOException ex) {
+            throw new IllegalStateException("Backtest input fingerprint could not be computed", ex);
         }
+    }
+
+    /** 长度前缀与独立空值标记避免字段分隔符或缺值形成相同编码。 */
+    private static void writeFingerprintField(DataOutputStream output, Object value) throws IOException {
+        if (value == null) {
+            output.writeInt(-1);
+            return;
+        }
+        String text = value instanceof BigDecimal decimal ? decimal.stripTrailingZeros().toString() : value.toString();
+        byte[] encoded = text.getBytes(StandardCharsets.UTF_8);
+        output.writeInt(encoded.length);
+        output.write(encoded);
     }
 
     private static String normalizeSymbol(String symbol) {
         return SymbolUtils.normalizeSymbol(symbol);
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value;
     }
 
     /** Value object representing a single raw trade tick. */

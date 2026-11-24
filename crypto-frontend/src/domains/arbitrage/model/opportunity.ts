@@ -123,25 +123,25 @@ export function opportunityFrom(fields: Fields): Opportunity | undefined {
 
 /**
  * A pushed opportunity (`ArbitrageAlertEvent`): camelCase only, `spreadPct` a ratio (0.005 is 0.5%),
- * no cost breakdown. The independent job's spread is gross. A main-pipeline event has none: the
- * backend reads `spreadPct` from the alert, which the pipeline never writes (it writes the net and
- * gross spreads), and sends 0 — never a real value, since the pipeline only alerts on a net spread
- * above 0. Its spread is unknown until the opportunity is read. An event without a pair or a finite
- * spread is dropped.
+ * no cost breakdown. The independent job's spread is gross; a main-pipeline event's is the net spread
+ * the pipeline wrote. A main-pipeline event without one (an alert written without its spread) keeps
+ * its spread unknown until the opportunity is read. An event without a pair, or an independent-job
+ * event without a finite spread, is dropped.
  */
 export function opportunityFromPush(message: unknown): Opportunity | undefined {
   if (!isRecord(message)) return undefined
   const raw = textIn(message, 'symbol')
   const ratio = numberIn(message, 'spreadPct')
-  if (raw === undefined || ratio === undefined) return undefined
+  const pushedSource = textIn(message, 'sourceType') ?? 'independent_job'
+  if (raw === undefined || (ratio === undefined && pushedSource !== 'mainline_alert')) return undefined
   const symbol = normalizeSymbol(raw) ?? raw
   const low = textIn(message, 'lowExchange')
   const high = textIn(message, 'highExchange')
   const route = low !== undefined && high !== undefined ? { low, high } : undefined
   const detectedAt = momentIn(message, 'detectedAt')
-  const sourceType = textIn(message, 'sourceType') ?? 'independent_job'
-  const spreadMissing = sourceType === 'mainline_alert' && ratio === 0
-  const spreadPct = spreadMissing ? undefined : ratio * 100
+  const sourceType = pushedSource
+  const spreadMissing = ratio === undefined
+  const spreadPct = ratio === undefined ? undefined : ratio * 100
   const basis = sourceType === 'mainline_alert' ? 'NET' : sourceType === 'independent_job' ? 'GROSS' : undefined
   return {
     key: keyOf(symbol, detectedAt, route),

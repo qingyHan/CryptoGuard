@@ -192,7 +192,17 @@ describe('http client · response envelope (behaviour 2)', () => {
 
     await expect(client.send(getThing, { parse })).resolves.toBe('parsed')
     expect(parse).toHaveBeenCalledTimes(1)
-    expect(parse).toHaveBeenCalledWith({ id: 7, name: 'BTC' })
+    expect(parse).toHaveBeenCalledWith({ id: 7, name: 'BTC' }, { source: undefined, fallbackReason: undefined })
+  })
+
+  it('hands parse who produced the answer, from the envelope’s source and fallbackReason [FR-37→M92]', async () => {
+    const { client } = setup(() =>
+      json({ code: 200, data: { x: 1 }, source: 'DETERMINISTIC_FALLBACK', fallbackReason: 'no_provider' }),
+    )
+    const parse = vi.fn<(data: unknown) => string>(() => 'parsed')
+
+    await client.send(getThing, { parse })
+    expect(parse).toHaveBeenCalledWith({ x: 1 }, { source: 'DETERMINISTIC_FALLBACK', fallbackReason: 'no_provider' })
   })
 
   it('hands undefined to parse for business code 204', async () => {
@@ -200,7 +210,7 @@ describe('http client · response envelope (behaviour 2)', () => {
     const parse = vi.fn<(data: unknown) => string>(() => 'empty')
 
     await expect(client.send(getThing, { parse })).resolves.toBe('empty')
-    expect(parse).toHaveBeenCalledWith(undefined)
+    expect(parse).toHaveBeenCalledWith(undefined, { source: undefined, fallbackReason: undefined })
   })
 
   it.each([
@@ -214,7 +224,7 @@ describe('http client · response envelope (behaviour 2)', () => {
 
       await expect(client.send(target, { parse })).resolves.toBe('nothing')
       expect(parse).toHaveBeenCalledTimes(1)
-      expect(parse).toHaveBeenCalledWith(undefined)
+      expect(parse).toHaveBeenCalledWith(undefined, { source: undefined, fallbackReason: undefined })
     },
   )
 
@@ -255,7 +265,7 @@ describe('http client · response envelope (behaviour 2)', () => {
     const parse = vi.fn<(data: unknown) => unknown>(identity)
 
     await expect(client.send(bareThing, { parse })).resolves.toEqual({ status: 'UP', code: 418 })
-    expect(parse).toHaveBeenCalledWith({ status: 'UP', code: 418 })
+    expect(parse).toHaveBeenCalledWith({ status: 'UP', code: 418 }, { source: undefined, fallbackReason: undefined })
   })
 })
 

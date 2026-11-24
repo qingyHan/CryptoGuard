@@ -46,40 +46,34 @@ public class FeedbackLogger {
     /**
      * 异步记录用户决策反馈。
      *
-     * @param request 反馈请求 DTO
+     * @param event 已校验的反馈事件
      */
-    public void logFeedbackAsync(FeedbackRequest request) {
-        if (request == null) {
-            log.warn("拒绝记录空的风控决策反馈请求");
-            return;
-        }
-
+    @RecordDecision(actionType = "SIGNAL_VERDICT")
+    public void logFeedbackAsync(FeedbackEvent event) {
         try {
             CompletableFuture.runAsync(() -> {
                 try {
-                    long latencyMs = 0;
-                    if (request.getAlertTime() != null && request.getDecisionTime() != null) {
-                        latencyMs = Duration.between(request.getAlertTime(), request.getDecisionTime()).toMillis();
-                    }
-
+                    long latencyMs = Duration.between(event.alertTime(), event.decisionTime()).toMillis();
                     clickHouseJdbcTemplate.update(INSERT_SQL,
-                            request.getAlertId(),
-                            request.getSymbol(),
-                            request.getAlertTime(),
-                            request.getReadTime(),
-                            request.getDecisionTime(),
-                            request.getDecisionAction(),
+                            event.alertId(),
+                            event.symbol(),
+                            event.alertTime(),
+                            event.readTime(),
+                            event.decisionTime(),
+                            event.decisionAction().name(),
                             latencyMs,
-                            request.getUserFeedback());
+                            event.userFeedback());
 
-                    log.info("风控决策反馈已成功异步落库: alertId={}, symbol={}, action={}, latency={}ms",
-                            request.getAlertId(), request.getSymbol(), request.getDecisionAction(), latencyMs);
+                    log.info("认知反馈已写入: alertId={}, symbol={}, action={}, latencyMs={}",
+                            event.alertId(), event.symbol(), event.decisionAction(), latencyMs);
                 } catch (Exception e) {
-                    log.warn("风控决策反馈写入 ClickHouse 失败（不影响核心交易链路）: {}", e.getMessage());
+                    log.warn("认知反馈写入失败: alertId={}, failureType={}",
+                            event.alertId(), e.getClass().getSimpleName());
                 }
             }, asyncExecutor);
         } catch (RejectedExecutionException e) {
-            log.warn("风控决策反馈队列已满，丢弃本次异步记录: alertId={}", request.getAlertId());
+            log.warn("认知反馈写入队列已满: alertId={}", event.alertId());
+            throw e;
         }
     }
 }

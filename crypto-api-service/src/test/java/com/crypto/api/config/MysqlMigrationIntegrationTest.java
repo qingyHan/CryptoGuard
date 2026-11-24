@@ -20,6 +20,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.LinkedHashSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("integration")
+@SuppressWarnings("resource")
 class MysqlMigrationIntegrationTest {
 
     private static final String ROOT_PASSWORD = "migration-test-root-password";
@@ -49,11 +52,18 @@ class MysqlMigrationIntegrationTest {
             mysql.start();
 
             Flyway first = flyway(mysql, MIGRATIONS);
+            Set<String> planned = pendingVersions(first);
             first.migrate();
             Map<String, MigrationRow> firstHistory = readHistory(mysql);
 
-            assertEquals(9, firstHistory.size());
+            assertEquals(planned, firstHistory.keySet());
             assertTrue(firstHistory.get("20260917").success());
+            assertTrue(firstHistory.get("20261104").success());
+            assertTrue(firstHistory.get("20261108").success());
+            assertTrue(firstHistory.get("20261108.1").success());
+            assertTrue(firstHistory.get("20261110").success());
+            assertTrue(firstHistory.get("20261114").success());
+            assertTrue(firstHistory.get("20261114.1").success());
             MigrationRow baseline = firstHistory.get("20260810.99");
             assertNotNull(baseline);
             assertEquals("B20260810_99__baseline_schema.sql", baseline.script());
@@ -123,18 +133,35 @@ class MysqlMigrationIntegrationTest {
                 }
             });
             releaseLegacyDefiners(legacyMysql);
+            execute(legacyMysql, """
+                    INSERT INTO decision_journals (id, user_id, action_type, action_detail)
+                    VALUES ('legacy-journal-scope', 42, 'SIGNAL_VERDICT', '{}')
+                    """);
+            Set<String> planned = pendingVersions(adopted);
+            planned.add("20260807");
             adopted.migrate();
             flyway(cleanMysql, MIGRATIONS).migrate();
 
             Map<String, MigrationRow> history = readHistory(legacyMysql);
-            assertEquals(12, history.size());
+            assertEquals(planned, history.keySet());
             assertTrue(history.get("20260917").success());
+            assertTrue(history.get("20261104").success());
+            assertTrue(history.get("20261108").success());
+            assertTrue(history.get("20261108.1").success());
+            assertTrue(history.get("20261110").success());
+            assertTrue(history.get("20261114").success());
+            assertTrue(history.get("20261114.1").success());
             assertTrue(history.get("20260807").success());
             assertTrue(history.get("20260808").success());
             assertTrue(history.get("20260809").success());
             assertTrue(history.get("20260810").success());
             assertTrue(history.get("20260811").success());
             assertSchemaIsCurrent(legacyMysql);
+            assertEquals(1, scalarLong(legacyMysql, """
+                    SELECT COUNT(*) FROM decision_journals
+                    WHERE id = 'legacy-journal-scope' AND user_id = 42 AND tenant_id IS NULL
+                    """));
+            execute(legacyMysql, "DELETE FROM decision_journals WHERE id = 'legacy-journal-scope'");
             assertEquals(readSchemaSignature(cleanMysql), readSchemaSignature(legacyMysql));
             assertEquals(readStableDataSignature(cleanMysql), readStableDataSignature(legacyMysql));
             assertEquals(1, runAdoptionPreflight(legacyMysql));
@@ -742,6 +769,48 @@ class MysqlMigrationIntegrationTest {
     }
 
     private void assertSchemaIsCurrent(GenericContainer<?> mysql) throws Exception {
+        assertEquals(1, scalarLong(mysql, """
+                SELECT COUNT(*) FROM information_schema.columns
+                WHERE table_schema = 'crypto_analysis' AND table_name = 'paper_trading_position'
+                  AND column_name = 'last_feed_attempt_at' AND column_type = 'datetime(3)' AND is_nullable = 'YES'
+                """));
+        assertEquals(4, scalarLong(mysql, """
+                SELECT COUNT(*) FROM information_schema.statistics
+                WHERE table_schema = 'crypto_analysis' AND table_name = 'paper_trading_position'
+                  AND index_name = 'idx_paper_feed_attempt'
+                  AND ((seq_in_index = 1 AND column_name = 'feed_mode')
+                    OR (seq_in_index = 2 AND column_name = 'status')
+                    OR (seq_in_index = 3 AND column_name = 'last_feed_attempt_at')
+                    OR (seq_in_index = 4 AND column_name = 'id'))
+                """));
+        assertEquals(1, scalarLong(mysql, """
+                SELECT COUNT(*) FROM information_schema.columns
+                WHERE table_schema = 'crypto_analysis' AND table_name = 'paper_trading_position'
+                  AND column_name = 'feed_progress_json' AND column_type = 'text' AND is_nullable = 'YES'
+                """));
+        assertEquals(2, scalarLong(mysql, """
+                SELECT COUNT(*) FROM information_schema.columns
+                WHERE table_schema = 'crypto_analysis' AND table_name = 'paper_trading_trade'
+                  AND is_nullable = 'YES'
+                  AND ((column_name = 'calculation_mode' AND column_type = 'varchar(24)')
+                    OR (column_name = 'calculated_at_ms' AND column_type = 'bigint'))
+                """));
+        assertEquals(3, scalarLong(mysql, """
+                SELECT COUNT(*) FROM information_schema.statistics
+                WHERE table_schema = 'crypto_analysis'
+                  AND table_name = 'decision_journals'
+                  AND index_name = 'idx_decision_journal_scope_time'
+                  AND ((seq_in_index = 1 AND column_name = 'tenant_id')
+                    OR (seq_in_index = 2 AND column_name = 'user_id')
+                    OR (seq_in_index = 3 AND column_name = 'created_at'))
+                """));
+        assertEquals(1, scalarLong(mysql, """
+                SELECT COUNT(*) FROM information_schema.statistics
+                WHERE table_schema = 'crypto_analysis'
+                  AND table_name = 'backtest_jobs'
+                  AND index_name = 'uk_backtest_job_id'
+                  AND non_unique = 0
+                """));
         assertTrue(tableExists(mysql, "model_training_runs"));
         assertTrue(tableExists(mysql, "model_shadow_comparisons"));
         assertEquals(1, scalarLong(mysql, """
@@ -788,6 +857,14 @@ class MysqlMigrationIntegrationTest {
     private boolean tableExists(GenericContainer<?> mysql, String table) throws Exception {
         return scalarLong(mysql, "SELECT COUNT(*) FROM information_schema.tables "
                 + "WHERE table_schema = 'crypto_analysis' AND table_name = '" + table + "'") == 1;
+    }
+
+    private Set<String> pendingVersions(Flyway flyway) {
+        Set<String> versions = new LinkedHashSet<>();
+        for (var migration : flyway.info().pending()) {
+            versions.add(migration.getVersion().getVersion());
+        }
+        return versions;
     }
 
     private long updateAs(GenericContainer<?> mysql, String username, String password, String sql)

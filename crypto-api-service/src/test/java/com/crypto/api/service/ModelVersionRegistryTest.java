@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.entity.ModelRegistryAudit;
@@ -25,6 +27,30 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ModelVersionRegistryTest {
+
+    @Test
+    void inferenceIdentityKeepsArtifactAndVersionFromOneRegistryRead() {
+        ModelRegistryEntryMapper mapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryEntryEntity old = ModelRegistryEntryEntity.builder().modelVersion("v1")
+                .trainingWindow("window-1").artifactSha256("a".repeat(64)).build();
+        ModelRegistryEntryEntity next = ModelRegistryEntryEntity.builder().modelVersion("v2")
+                .trainingWindow("window-2").artifactSha256("b".repeat(64)).build();
+        when(mapper.selectOne(any())).thenReturn(old, next);
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), mapper, null);
+
+        assertEquals(new ModelVersionRegistry.InferenceIdentity("v1", "window-1", "a".repeat(64)), registry.inferenceIdentity("candidate"));
+        assertEquals(new ModelVersionRegistry.InferenceIdentity("v2", "window-2", "b".repeat(64)), registry.inferenceIdentity("candidate"));
+        verify(mapper, times(2)).selectOne(any());
+    }
+
+    @Test
+    void inferenceIdentityDoesNotUseConfigurationWhenRegistryReadFails() {
+        ModelRegistryEntryMapper mapper = mock(ModelRegistryEntryMapper.class);
+        when(mapper.selectOne(any())).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("unavailable"));
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), mapper, null);
+
+        assertThrows(org.springframework.dao.DataAccessResourceFailureException.class, () -> registry.inferenceIdentity("candidate"));
+    }
 
     @Test
     void mutationMethodsShouldBeTransactional() throws NoSuchMethodException {
@@ -55,7 +81,8 @@ class ModelVersionRegistryTest {
 
         assertEquals("stat-v1.physical-v2", registry.modelVersion("stat-v1"));
         assertEquals("walk-forward-2026q2", registry.trainingWindow("stat-v1"));
-        var query = forClass(QueryWrapper.class);
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<QueryWrapper<ModelRegistryEntryEntity>> query = forClass(QueryWrapper.class);
         verify(entryMapper, times(2)).selectOne(query.capture());
         assertTrue(query.getAllValues().stream().allMatch(wrapper ->
                 wrapper.getSqlSegment().contains("status =")));
@@ -236,7 +263,7 @@ class ModelVersionRegistryTest {
         ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+        BusinessException error = assertThrows(BusinessException.class,
                 () -> registry.registerModelArtifact(new ModelVersionRegistry.ModelRegistryRegistration(
                         "candidate", "dl-v1", "dl-v1.bypass", "technical-1m-v1",
                         "2026-04-01..2026-04-30", "s3://models/bypass.json", "sha256-bypass",
@@ -252,7 +279,7 @@ class ModelVersionRegistryTest {
         ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> registry.registerModelArtifact(
+        BusinessException error = assertThrows(BusinessException.class, () -> registry.registerModelArtifact(
                 new ModelVersionRegistry.ModelRegistryRegistration(
                         "canary",
                         "dl-v1",
@@ -288,7 +315,8 @@ class ModelVersionRegistryTest {
         verify(auditMapper, never()).insert(any());
 
         ModelVersionRegistry.ModelRegistryRegistration changed = registrationFor(existing, "sha256-different");
-        assertThrows(IllegalStateException.class, () -> registry.registerModelArtifact(changed));
+        assertEquals(BizCode.RESOURCE_CONFLICT.getCode(),
+                assertThrows(BusinessException.class, () -> registry.registerModelArtifact(changed)).getBizCode());
         verify(entryMapper, never()).updateById(any());
     }
 
@@ -369,10 +397,11 @@ class ModelVersionRegistryTest {
                 registryEntry("canary", "dl-v1", "dl-v1.unapproved", "TRAINED", LocalDateTime.now())));
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> registry.promoteModelArtifact(
+        BusinessException error = assertThrows(BusinessException.class, () -> registry.promoteModelArtifact(
                 new ModelVersionRegistry.ModelRegistryTransitionRequest(
                         "canary", "dl-v1", "dl-v1.unapproved", "mlops", "bypass approval")));
 
+        assertEquals(BizCode.RESOURCE_CONFLICT.getCode(), error.getBizCode());
         assertTrue(error.getMessage().contains("requires status [APPROVED]"));
     }
 
@@ -384,10 +413,11 @@ class ModelVersionRegistryTest {
                 registryEntry("canary", "dl-v1", "dl-v1.registered", "REGISTERED", LocalDateTime.now())));
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> registry.rollbackModelArtifact(
+        BusinessException error = assertThrows(BusinessException.class, () -> registry.rollbackModelArtifact(
                 new ModelVersionRegistry.ModelRegistryTransitionRequest(
                         "canary", "dl-v1", "dl-v1.registered", "mlops", "invalid rollback")));
 
+        assertEquals(BizCode.RESOURCE_CONFLICT.getCode(), error.getBizCode());
         assertTrue(error.getMessage().contains("requires status [RETIRED]"));
     }
 

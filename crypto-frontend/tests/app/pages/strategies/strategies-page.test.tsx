@@ -38,6 +38,12 @@ function listWith(change: (rows: Json[]) => Json[] = (rows) => rows): Response {
   const rows = isJson(body) && Array.isArray(body['data']) ? body['data'].filter(isJson) : []
   return HttpResponse.json({ code: 200, message: 'Success', data: change(rows) })
 }
+/** The R-06 capture (strategy 2 stored with an out-of-range threshold), with `change` applied to its rows. */
+function nonCompliantWith(change: (rows: Json[]) => Json[] = (rows) => rows): Response {
+  const { body } = sample('strategies/list.non-compliant')
+  const rows = isJson(body) && Array.isArray(body['data']) ? body['data'].filter(isJson) : []
+  return HttpResponse.json({ code: 200, message: 'Success', data: change(rows) })
+}
 const refused = (): Response =>
   HttpResponse.json({ code: 403, message: 'Access Denied', success: false }, { status: 403 })
 const broken = (): Response =>
@@ -297,6 +303,45 @@ describe('strategies page · switching', () => {
 })
 
 describe('strategies page · creating and editing', () => {
+  it('replays the draft on one of its pairs and says how often it would have fired, and that the data was short [FR-42→M100]', async () => {
+    const user = userEvent.setup()
+    serveStrategies()
+    const bodies: unknown[] = []
+    server.use(
+      http.post('/api/strategies/preview', async ({ request }) => {
+        bodies.push(await request.json())
+        return respondWith('strategies/preview.whale')
+      }),
+    )
+    await renderStrategies()
+    await table()
+    await user.click(screen.getByRole('button', { name: '新建策略' }))
+    const drawer = await screen.findByRole('dialog', { name: '新建策略' })
+    await user.selectOptions(within(drawer).getByRole('combobox', { name: '策略类型' }), 'WHALE_TRADE')
+    await user.click(within(drawer).getByRole('switch', { name: '全部交易对' }))
+    const preview = within(drawer).getByRole('region', { name: '预览命中' })
+    await user.click(within(preview).getByRole('button', { name: '回放最近 24 小时' }))
+
+    expect(await within(preview).findByText('BTC-USDT 最近 6 小时会触发 3 次')).toBeInTheDocument()
+    expect(preview).toHaveTextContent('口径：1m 收盘价回放，冷却 5 分钟。')
+    expect(preview).toHaveTextContent('数据不全：只回放到 17 根 1 分钟 K 线（应有 360 根）')
+    expect(bodies[0]).toMatchObject({ strategyType: 'WHALE_TRADE', parameters: { minAmount: 100000 }, hours: 24 })
+  })
+
+  it('says why the backend refused a preview, in its words [FR-42→M100]', async () => {
+    const user = userEvent.setup()
+    serveStrategies()
+    server.use(http.post('/api/strategies/preview', () => respondWith('strategies/preview.refused')))
+    await renderStrategies()
+    await table()
+    await user.click(screen.getByRole('button', { name: '新建策略' }))
+    const drawer = await screen.findByRole('dialog', { name: '新建策略' })
+    await user.click(within(drawer).getByRole('switch', { name: '全部交易对' }))
+    const preview = within(drawer).getByRole('region', { name: '预览命中' })
+    await user.click(within(preview).getByRole('button', { name: '回放最近 24 小时' }))
+    expect(await within(preview).findByRole('alert')).toHaveTextContent(/^预览失败：.*threshold 须在 0\.1 到 50 之间/)
+  })
+
   it('checks the draft here, then with the backend, then creates it with numbers, pairs and its state', async () => {
     const user = userEvent.setup()
     const { writes } = serveStrategies()
@@ -339,7 +384,7 @@ describe('strategies page · creating and editing', () => {
     expect(screen.queryByRole('dialog', { name: '新建策略' })).not.toBeInTheDocument()
   })
 
-  it('says the backend found the strategy invalid without pretending to know which part, and saves nothing', async () => {
+  it('shows each problem the backend’s check found, in its words, and saves nothing [FR-09→M91]', async () => {
     const user = userEvent.setup()
     const { writes } = serveStrategies({ validate: () => respondWith('strategies/validate.refused') })
     await renderStrategies()
@@ -350,7 +395,11 @@ describe('strategies page · creating and editing', () => {
     await user.click(within(drawer).getByRole('switch', { name: '全部交易对' }))
     await user.click(within(drawer).getByRole('button', { name: '创建' }))
     expect(await within(drawer).findByText('后端判定配置无效')).toBeInTheDocument()
-    expect(within(drawer).getByText(/后端只返回「配置无效」，没有说明是哪一项/)).toBeInTheDocument()
+    expect(
+      within(drawer).getByText('threshold 须在 0.1 到 50 之间，收到：60；交易对不在可采集范围内：DOGE-USDT', {
+        exact: false,
+      }),
+    ).toBeInTheDocument()
     expect(writes.map((write) => write.path)).toEqual(['/api/strategies/validate'])
     expect(writes[0]?.body).toMatchObject({ symbols: '*' })
   })
@@ -381,9 +430,10 @@ describe('strategies page · creating and editing', () => {
     })
   })
 
-  it('shows a type the engine does not run read-only, saves its parameters as they are, and lets it be switched off only', async () => {
+  it('shows a type the engine does not run read-only, submits it as stored, and shows why the backend refuses it [FR-39→M91]', async () => {
     const user = userEvent.setup()
     const { writes } = serveStrategies({
+      validate: () => respondWith('strategies/validate.unsupported'),
       lists: [
         () =>
           listWith((rows) => [
@@ -404,27 +454,32 @@ describe('strategies page · creating and editing', () => {
     expect(legacy).toHaveTextContent('波动率预警（旧类型）')
     expect(legacy).toHaveTextContent('全部交易对')
     expect(legacy).toHaveTextContent('window 30')
-    expect(legacy).toHaveTextContent('后端不执行此类型')
     // On, it can be switched off.
     expect(within(legacy).getByRole('switch', { name: '启用 旧波动率' })).toBeEnabled()
     await user.click(within(legacy).getByRole('button', { name: '编辑 旧波动率' }))
     const drawer = await screen.findByRole('dialog', { name: '编辑策略：旧波动率' })
     expect(within(drawer).getByRole('combobox', { name: /^策略类型/ })).toBeDisabled()
     expect(
-      within(drawer).getByText('这是旧版本的类型：后端不执行它，参数不能在这里修改，保存时原样保留；不能启用。'),
+      within(drawer).getByText('这是旧版本的类型：参数不能在这里修改，保存时原样提交，由后端判断是否接受。'),
     ).toBeInTheDocument()
     await user.click(within(drawer).getByRole('button', { name: '保存' }))
-    await screen.findByText(/已保存/)
-    expect(writes.at(-1)?.body).toMatchObject({
+    expect(
+      await within(drawer).findByText('策略类型 VOLATILITY_ALERT 引擎不执行，不能保存；已有的这类策略可以停用或删除', {
+        exact: false,
+      }),
+    ).toBeInTheDocument()
+    expect(writes.map((write) => write.path)).toEqual(['/api/strategies/validate'])
+    expect(writes[0]?.body).toMatchObject({
       strategyType: 'VOLATILITY_ALERT',
       symbols: '*',
       parameters: { window: 30 },
     })
   })
 
-  it('cannot switch on a type the engine does not run', async () => {
+  it('switching on a type the engine does not run shows the backend’s refusal and switches back [FR-39→M91]', async () => {
     const user = userEvent.setup()
-    serveStrategies({
+    const { writes } = serveStrategies({
+      toggle: () => respondWith('strategies/toggle.unrun'),
       lists: [
         () =>
           listWith((rows) => [
@@ -442,10 +497,50 @@ describe('strategies page · creating and editing', () => {
     })
     await renderStrategies()
     const legacy = await row('旧价格')
-    expect(within(legacy).getByRole('switch', { name: '启用 旧价格' })).toBeDisabled()
-    await user.click(within(legacy).getByRole('button', { name: '编辑 旧价格' }))
-    const drawer = await screen.findByRole('dialog', { name: '编辑策略：旧价格' })
-    expect(within(drawer).getByRole('switch', { name: '启用' })).toBeDisabled()
+    const toggle = within(legacy).getByRole('switch', { name: '启用 旧价格' })
+    await user.click(toggle)
+    expect(await within(legacy).findByRole('alert')).toHaveTextContent(
+      '启用失败：策略类型 PRICE_ALERT 引擎不执行，不能启用',
+    )
+    expect(toggle).not.toBeChecked()
+    expect(writes).toMatchObject([{ method: 'PUT', path: '/api/strategies/9/toggle', search: '?enabled=true' }])
+  })
+
+  it('marks a strategy whose stored parameters the engine skips, and shows why switching it on is refused [R-06→M106]', async () => {
+    const user = userEvent.setup()
+    let switches = 0
+    const { writes } = serveStrategies({
+      // Read again once switched off: the same capture with strategy 2 off
+      lists: [
+        () => nonCompliantWith(),
+        () => nonCompliantWith((rows) => rows.map((each) => (each['id'] === 2 ? { ...each, enabled: false } : each))),
+      ],
+      // Switching off is answered as before; switching on is refused
+      toggle: () =>
+        ++switches === 1 ? respondWith('strategies/toggled') : respondWith('strategies/toggle.non-compliant'),
+    })
+    await renderStrategies()
+    const skipped = await row('ETH 价格暴跌预警')
+    const mark = within(skipped).getByText('参数不合规，未执行')
+    expect(mark).toHaveAttribute('title', 'threshold 须在 0.1 到 50 之间，收到：80')
+    expect(within(await row('BTC 价格暴涨监控')).queryByText(/参数不合规/)).not.toBeInTheDocument()
+
+    const toggle = within(skipped).getByRole('switch', { name: '启用 ETH 价格暴跌预警' })
+    await user.click(toggle)
+    // Off: still marked, since switching it on will be refused
+    await waitFor(() => {
+      expect(within(skipped).getByTitle('threshold 须在 0.1 到 50 之间，收到：80')).toHaveTextContent(/^参数不合规：/)
+    })
+    expect(toggle).not.toBeChecked()
+
+    await user.click(toggle)
+    expect(await within(skipped).findByRole('alert')).toHaveTextContent(
+      '启用失败：参数不合规，不能启用：threshold 须在 0.1 到 50 之间，收到：80',
+    )
+    expect(writes).toMatchObject([
+      { method: 'PUT', path: '/api/strategies/2/toggle', search: '?enabled=false' },
+      { method: 'PUT', path: '/api/strategies/2/toggle', search: '?enabled=true' },
+    ])
   })
 
   it('edits an older type the engine runs as its twin, with the twin’s parameters, and keeps its type', async () => {
@@ -469,7 +564,6 @@ describe('strategies page · creating and editing', () => {
     await renderStrategies()
     const legacy = await row('旧巨鲸')
     expect(legacy).toHaveTextContent('最小金额 200,000 USDT')
-    expect(legacy).not.toHaveTextContent('后端不执行此类型')
     await user.click(within(legacy).getByRole('button', { name: '编辑 旧巨鲸' }))
     const drawer = await screen.findByRole('dialog', { name: '编辑策略：旧巨鲸' })
     expect(within(drawer).getByRole('combobox', { name: /^策略类型/ })).toBeDisabled()

@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.entity.ModelRegistryAudit;
@@ -140,6 +142,29 @@ public class ModelVersionRegistry {
         return "";
     }
 
+    public record InferenceIdentity(String modelVersion, String trainingWindow, String artifactSha256) {}
+
+    /** 单次读取绑定推断工件与记账版本；读取失败向调度器传播。 */
+    public InferenceIdentity inferenceIdentity(String modelName) {
+        ModelRegistryEntryEntity entry = registryEntryMapper == null || isBlank(modelName) ? null
+                : registryEntryMapper.selectOne(new QueryWrapper<ModelRegistryEntryEntity>()
+                        .eq("model_name", modelName.trim()).eq("status", "ACTIVE")
+                        .orderByDesc("promoted_at").orderByDesc("updated_at").last("LIMIT 1"));
+        if (entry != null) {
+            if (isBlank(entry.getModelVersion()) || isBlank(entry.getTrainingWindow())) {
+                throw new IllegalStateException("Active model registry identity is incomplete");
+            }
+            return new InferenceIdentity(entry.getModelVersion().trim(), entry.getTrainingWindow().trim(),
+                    blankTo(entry.getArtifactSha256(), ""));
+        }
+        boolean canary = same(modelName, properties.getCanaryModelName());
+        return new InferenceIdentity(
+                blankTo(canary ? properties.getCanaryModelVersion() : properties.getBaselineModelVersion(), modelName + "-unversioned"),
+                blankTo(canary ? properties.getCanaryTrainingWindow() : properties.getBaselineTrainingWindow(),
+                        canary ? "training-window-unavailable" : "deterministic-rule-spec"),
+                registryEntryMapper != null ? "" : blankTo(canary ? properties.getCanaryArtifactSha256() : properties.getBaselineArtifactSha256(), ""));
+    }
+
     public RegistryReadiness evaluateReadiness() {
         List<String> reasons = new ArrayList<>();
         PhysicalRegistryReadResult physicalRead = physicalRows();
@@ -268,7 +293,7 @@ public class ModelVersionRegistry {
     public PhysicalModelRegistryEntry registerModelArtifact(ModelRegistryRegistration registration) {
         ModelRegistryRegistration safe = sanitizeRegistration(registration);
         if ("CANDIDATE".equals(safe.status()) || "candidate".equals(safe.role())) {
-            throw new IllegalArgumentException(
+            throw BusinessException.badRequest(
                     "candidate registration requires a validated controlled training run");
         }
         return registerSanitized(safe);
@@ -287,7 +312,7 @@ public class ModelVersionRegistry {
 
     private PhysicalModelRegistryEntry registerSanitized(ModelRegistryRegistration safe) {
         if (registryEntryMapper == null) {
-            throw new IllegalStateException("physical model registry mapper unavailable");
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "模型注册服务暂不可用");
         }
         LocalDateTime now = DateTimeUtil.nowUtc();
         ModelRegistryEntryEntity existing = registryEntryMapper.selectOne(
@@ -298,11 +323,11 @@ public class ModelVersionRegistry {
                         .last("LIMIT 1 FOR UPDATE"));
         if (existing != null) {
             if (!REGISTRATION_STATUSES.contains(normalizeStatus(existing.getStatus()))) {
-                throw new IllegalStateException("model registry entry cannot be changed through registration from status "
+                throw BusinessException.conflict("model registry entry cannot be changed through registration from status "
                         + normalizeStatus(existing.getStatus()));
             }
             if (!sameRegistration(existing, safe)) {
-                throw new IllegalStateException(
+                throw BusinessException.conflict(
                         "model registry version is immutable; use a new modelVersion for different artifact or provenance");
             }
             return toPhysicalEntry(existing);
@@ -411,11 +436,11 @@ public class ModelVersionRegistry {
 
     private ModelRegistryRegistration sanitizeRegistration(ModelRegistryRegistration registration) {
         if (registration == null) {
-            throw new IllegalArgumentException("model registry registration is required");
+            throw BusinessException.badRequest("model registry registration is required");
         }
         String role = blankTo(registration.role(), "canary").toLowerCase(Locale.ROOT);
         if (!List.of("baseline", "canary", "candidate", "shadow").contains(role)) {
-            throw new IllegalArgumentException("unsupported model registry role: " + role);
+            throw BusinessException.badRequest("unsupported model registry role: " + role);
         }
         String modelName = required(registration.modelName(), "modelName");
         String modelVersion = required(registration.modelVersion(), "modelVersion");
@@ -426,7 +451,7 @@ public class ModelVersionRegistry {
         String trainingDataset = required(registration.trainingDataset(), "trainingDataset");
         String status = blankTo(registration.status(), "REGISTERED").toUpperCase(Locale.ROOT);
         if (!REGISTRATION_STATUSES.contains(status)) {
-            throw new IllegalArgumentException("unsupported model registry registration status: " + status);
+            throw BusinessException.badRequest("unsupported model registry registration status: " + status);
         }
         String operator = blankTo(registration.operator(), "system");
         String metricsJson = blankTo(registration.metricsJson(), "{}");
@@ -439,11 +464,11 @@ public class ModelVersionRegistry {
     private ModelRegistryTransitionRequest sanitizeTransitionRequest(ModelRegistryTransitionRequest request,
             String defaultReason) {
         if (request == null) {
-            throw new IllegalArgumentException("model registry transition request is required");
+            throw BusinessException.badRequest("model registry transition request is required");
         }
         String role = blankTo(request.role(), "").toLowerCase(Locale.ROOT);
         if (!role.isBlank() && !List.of("baseline", "canary", "candidate", "shadow").contains(role)) {
-            throw new IllegalArgumentException("unsupported model registry role: " + role);
+            throw BusinessException.badRequest("unsupported model registry role: " + role);
         }
         String modelName = required(request.modelName(), "modelName");
         String modelVersion = required(request.modelVersion(), "modelVersion");
@@ -454,7 +479,7 @@ public class ModelVersionRegistry {
 
     private void ensurePhysicalRegistryAvailable() {
         if (registryEntryMapper == null) {
-            throw new IllegalStateException("physical model registry mapper unavailable");
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "模型注册服务暂不可用");
         }
     }
 
@@ -469,11 +494,10 @@ public class ModelVersionRegistry {
         }
         List<ModelRegistryEntryEntity> rows = registryEntryMapper.selectList(query);
         if (rows == null || rows.isEmpty()) {
-            throw new IllegalArgumentException("model registry entry not found: "
-                    + request.modelName() + "/" + request.modelVersion());
+            throw BusinessException.notFound("模型注册记录");
         }
         if (rows.size() > 1) {
-            throw new IllegalArgumentException("model registry entry is ambiguous; role is required");
+            throw BusinessException.badRequest("model registry entry is ambiguous; role is required");
         }
         return rows.get(0);
     }
@@ -481,7 +505,7 @@ public class ModelVersionRegistry {
     private void requireStatus(ModelRegistryEntryEntity entry, String action, Set<String> allowedStatuses) {
         String currentStatus = normalizeStatus(entry == null ? null : entry.getStatus());
         if (!allowedStatuses.contains(currentStatus)) {
-            throw new IllegalStateException("model registry action " + action + " requires status "
+            throw BusinessException.conflict("model registry action " + action + " requires status "
                     + allowedStatuses + " but was " + currentStatus);
         }
     }
@@ -621,7 +645,7 @@ public class ModelVersionRegistry {
 
     private void persistAudit(ModelRegistryEntryEntity entry, String changeType, String reason, String operator) {
         if (registryAuditMapper == null) {
-            throw new IllegalStateException("physical model registry audit mapper unavailable");
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "模型注册服务暂不可用");
         }
         if (entry == null) {
             throw new IllegalArgumentException("model registry audit entry is required");
@@ -816,7 +840,7 @@ public class ModelVersionRegistry {
 
     private static String required(String value, String field) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(field + " is required");
+            throw BusinessException.badRequest(field + " is required");
         }
         return value.trim();
     }

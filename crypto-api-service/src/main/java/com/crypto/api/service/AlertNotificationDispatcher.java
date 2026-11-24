@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.crypto.api.config.NotificationProperties;
 import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
@@ -9,7 +10,9 @@ import com.crypto.common.entity.ArbitrageAlertEvent;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -17,14 +20,18 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Supplier;
 
 import static com.crypto.api.service.AlertNotificationRoutingService.*;
 
 /**
  * 已提交通知任务的唯一发送边界。每次只锁一条任务，其他副本跳过已锁行。
- * 外部调用受渠道超时约束；进程中断会释放事务锁，任务可重新领取。
+ * 外送前提交认领身份，外送后只允许当前持有者写回；进程中断后可在租约到期时接管。
  * 提供方不支持幂等时，发送成功但提交前崩溃仍可能重复，不能承诺恰好一次送达。
  */
 @Slf4j
@@ -33,33 +40,81 @@ public class AlertNotificationDispatcher {
     private final AlertNotificationDeliveryMapper mapper;
     private final RealtimeEventPublisher webSocketPushService;
     private final AlertNotificationChannelClient channelClient;
+    private final AlertNotificationRecipientAccess recipients;
     private final TransactionTemplate transaction;
     private final java.util.function.Supplier<LocalDateTime> clock;
+    private final int maxAttempts;
+    private final MeterRegistry meterRegistry;
+    private final Duration claimLease;
+
+    /** C-09：尝试次数用尽、不再重试的投递。 */
+    public static final String STATUS_DEAD_LETTER = "DEAD_LETTER";
 
     @Autowired
     public AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
             RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
-            PlatformTransactionManager transactionManager) {
-        this(mapper, webSocketPushService, channelClient, transactionManager, DateTimeUtil::nowUtc);
+            AlertNotificationRecipientAccess recipients,
+            PlatformTransactionManager transactionManager, com.crypto.api.config.NotificationProperties properties,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        this(mapper, webSocketPushService, channelClient, recipients, transactionManager, DateTimeUtil::nowUtc,
+                properties.getMaxAttempts(),
+                meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable(), properties.getClaimLeaseMs());
+    }
+
+    public AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
+            RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients,
+            PlatformTransactionManager transactionManager, com.crypto.api.config.NotificationProperties properties) {
+        this(mapper, webSocketPushService, channelClient, recipients, transactionManager, DateTimeUtil::nowUtc,
+                properties.getMaxAttempts(), null, properties.getClaimLeaseMs());
     }
 
     AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
             RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
-            PlatformTransactionManager transactionManager, java.util.function.Supplier<LocalDateTime> clock) {
+            AlertNotificationRecipientAccess recipients,
+            PlatformTransactionManager transactionManager, java.util.function.Supplier<LocalDateTime> clock,
+            int maxAttempts) {
+        this(mapper, webSocketPushService, channelClient, recipients, transactionManager, clock, maxAttempts, null);
+    }
+
+    AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
+            RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients,
+            PlatformTransactionManager transactionManager, java.util.function.Supplier<LocalDateTime> clock,
+            int maxAttempts, MeterRegistry meterRegistry) {
+        this(mapper, webSocketPushService, channelClient, recipients, transactionManager, clock,
+                maxAttempts, meterRegistry, new NotificationProperties().getClaimLeaseMs());
+    }
+
+    AlertNotificationDispatcher(AlertNotificationDeliveryMapper mapper,
+            RealtimeEventPublisher webSocketPushService, AlertNotificationChannelClient channelClient,
+            AlertNotificationRecipientAccess recipients,
+            PlatformTransactionManager transactionManager, Supplier<LocalDateTime> clock,
+            int maxAttempts, MeterRegistry meterRegistry, long claimLeaseMs) {
+        if (maxAttempts < 1) {
+            throw new IllegalArgumentException("crypto.notification.max-attempts must be at least 1");
+        }
+        if (claimLeaseMs < 1) {
+            throw new IllegalArgumentException("crypto.notification.claim-lease-ms must be positive");
+        }
+        this.claimLease = Duration.ofMillis(claimLeaseMs);
+        this.maxAttempts = maxAttempts;
         this.mapper = mapper;
         this.webSocketPushService = webSocketPushService;
         this.channelClient = channelClient;
+        this.recipients = recipients;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
+        this.meterRegistry = meterRegistry;
         this.transaction.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    @Scheduled(fixedDelayString = "${crypto.notification.dispatch-interval-ms:1000}")
+    @Scheduled(fixedDelayString = "${crypto.notification.dispatch-interval-ms:1000}", scheduler = "notificationScheduler")
     public void dispatchPending() {
         dispatch(null, null, 50, STATUS_PENDING);
     }
 
-    public Map<String, Object> retryFailedDeliveries(Long tenantId, Long userId, int limit) {
+    Map<String, Object> retryFailedDeliveries(Long tenantId, Long userId, int limit) {
         return dispatch(tenantId, userId, Math.max(1, Math.min(limit, 100)), STATUS_FAILED);
     }
 
@@ -70,15 +125,13 @@ public class AlertNotificationDispatcher {
         int delivered = 0;
         int failed = 0;
         int skipped = 0;
+        int deadLettered = 0;
         for (AlertNotificationDelivery candidate : candidates) {
             try {
-                String outcome = transaction.execute(tx -> {
-                    AlertNotificationDelivery row = mapper.selectOne(eligible(tenantId, userId, status)
-                            .eq("id", candidate.getId()).last("LIMIT 1 FOR UPDATE SKIP LOCKED"));
-                    return row == null ? null : deliver(row);
-                });
+                String outcome = dispatchCandidate(tenantId, userId, status, candidate.getId());
                 if (STATUS_DELIVERED.equals(outcome)) delivered++;
                 else if (STATUS_FAILED.equals(outcome)) failed++;
+                else if (STATUS_DEAD_LETTER.equals(outcome)) deadLettered++;
                 else skipped++;
             } catch (RuntimeException ex) {
                 // 写回失败必须回滚；原任务保持可领取，而不是被误记为成功。
@@ -88,7 +141,106 @@ public class AlertNotificationDispatcher {
             }
         }
         return Map.of("scanned", candidates.size(), "delivered", delivered,
-                "failed", failed, "skipped", skipped, "retriedAt", clock.get());
+                "failed", failed, "deadLettered", deadLettered, "skipped", skipped, "retriedAt", clock.get());
+    }
+
+    private record ClaimedDelivery(String completedOutcome, AlertNotificationDelivery row, Map<String, Object> payload) {
+        static ClaimedDelivery completed(String outcome) {
+            return new ClaimedDelivery(outcome, null, null);
+        }
+
+        static ClaimedDelivery external(AlertNotificationDelivery row, Map<String, Object> payload) {
+            return new ClaimedDelivery(null, row, payload);
+        }
+    }
+
+    private String dispatchCandidate(Long tenantId, Long userId, String status, Long candidateId) {
+        ClaimedDelivery claimed = transaction.execute(tx -> {
+            AlertNotificationDelivery row = mapper.selectOne(eligible(tenantId, userId, status)
+                    .eq("id", candidateId).last("LIMIT 1 FOR UPDATE SKIP LOCKED"));
+            if (row == null) {
+                return null;
+            }
+            if (isExternalHttpChannel(row)) {
+                return claimExternalDelivery(row);
+            }
+            return ClaimedDelivery.completed(deliver(row));
+        });
+        if (claimed == null) {
+            return null;
+        }
+        if (claimed.completedOutcome() != null) {
+            return claimed.completedOutcome();
+        }
+        AlertNotificationDelivery row = claimed.row();
+        AlertNotificationChannelClient.DeliveryAttempt attempt;
+        try {
+            attempt = channelClient.sendPayload(
+                    row.getChannel(),
+                    claimed.payload(),
+                    row.getIdempotencyKey() == null ? "delivery:" + row.getId() : row.getIdempotencyKey());
+        } catch (Exception ex) {
+            attempt = AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION");
+        }
+        final AlertNotificationChannelClient.DeliveryAttempt finalAttempt = attempt;
+        return transaction.execute(tx -> {
+            AlertNotificationDelivery owned = mapper.selectOne(new QueryWrapper<AlertNotificationDelivery>()
+                    .eq("id", row.getId()).eq("claim_token", row.getClaimToken())
+                    .eq("delivery_status", status)
+                    .last("LIMIT 1 FOR UPDATE"));
+            if (owned == null) {
+                if (meterRegistry != null) {
+                    meterRegistry.counter("notification.delivery.ownership_lost").increment();
+                }
+                log.warn("通知认领已被接管，忽略旧执行者结果: deliveryId={}", row.getId());
+                return null;
+            }
+            return finalizeDelivery(owned, finalAttempt, clock.get(), false);
+        });
+    }
+
+    private boolean isExternalHttpChannel(AlertNotificationDelivery row) {
+        return !AlertNotificationDelivery.TYPE_ALERT_EVENT.equals(row.getNotificationType())
+                && !CHANNEL_IN_APP_WEBSOCKET.equals(row.getChannel());
+    }
+
+    private ClaimedDelivery claimExternalDelivery(AlertNotificationDelivery row) {
+        LocalDateTime now = clock.get();
+        row.setClaimToken(null);
+        if (!recipients.allows(row)) {
+            row.setDeliveryStatus(STATUS_SKIPPED);
+            row.setRoutingReason(AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
+            row.setNextAttemptAt(null);
+            row.setUpdatedAt(now);
+            if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务写回失败");
+            return ClaimedDelivery.completed(STATUS_SKIPPED);
+        }
+        Map<String, Object> payload = JsonUtil.fromJsonToMap(row.getPayloadJson());
+        if (payload.isEmpty()) {
+            return ClaimedDelivery.completed(
+                    finalizeDelivery(row, AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION"), now));
+        }
+        if (now.getHour() >= 22 || now.getHour() < 7) {
+            row.setNextAttemptAt((now.getHour() >= 22 ? now.toLocalDate().plusDays(1) : now.toLocalDate())
+                    .atTime(7, 0));
+            row.setDeliveryStatus(STATUS_PENDING);
+            row.setRoutingReason("QUIET_HOURS_DEFERRED");
+            row.setUpdatedAt(now);
+            if (mapper.updateById(row) != 1) throw new IllegalStateException("静默延期写回失败");
+            return ClaimedDelivery.completed(STATUS_PENDING);
+        }
+        int attempts = row.getAttemptCount() == null ? 0 : row.getAttemptCount();
+        if (attempts >= maxAttempts) {
+            return ClaimedDelivery.completed(finalizeDelivery(row,
+                    AlertNotificationChannelClient.DeliveryAttempt.failed("CLAIM_ATTEMPTS_EXHAUSTED"), now, false));
+        }
+        // 外送尝试先落账，崩溃或迟到结果不能使尝试次数回退。
+        row.setAttemptCount(attempts + 1);
+        row.setClaimToken(UUID.randomUUID().toString());
+        row.setNextAttemptAt(now.plus(claimLease));
+        row.setUpdatedAt(now);
+        if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务认领写回失败");
+        return ClaimedDelivery.external(row, payload);
     }
 
     private QueryWrapper<AlertNotificationDelivery> eligible(Long tenantId, Long userId, String status) {
@@ -103,10 +255,23 @@ public class AlertNotificationDispatcher {
 
     String deliver(AlertNotificationDelivery row) {
         LocalDateTime now = clock.get();
+        // 账户查询失败交由分发事务回滚，留待后续重新领取。
+        if (!recipients.allows(row)) {
+            row.setDeliveryStatus(STATUS_SKIPPED);
+            row.setRoutingReason(AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
+            row.setNextAttemptAt(null);
+            row.setUpdatedAt(now);
+            if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务写回失败");
+            return STATUS_SKIPPED;
+        }
         AlertNotificationChannelClient.DeliveryAttempt attempt;
         try {
             if (AlertNotificationDelivery.TYPE_ALERT_EVENT.equals(row.getNotificationType())) {
                 AlertRecord alert = JsonUtil.fromJsonOrThrow(row.getPayloadJson(), AlertRecord.class);
+                if (!Objects.equals(row.getTenantId(), alert.getTenantId())
+                        || !Objects.equals(row.getUserId(), alert.getUserId())) {
+                    throw new IllegalArgumentException("告警事件与通知任务的归属不一致");
+                }
                 webSocketPushService.pushAlert(alert);
                 webSocketPushService.pushAlertToSymbol(alert.getSymbol(), alert);
                 if (alert.getUserId() == null) {
@@ -121,7 +286,7 @@ public class AlertNotificationDispatcher {
                 Map<String, Object> payload = JsonUtil.fromJsonToMap(row.getPayloadJson());
                 if (payload.isEmpty()) throw new IllegalArgumentException("通知载荷为空，禁止重建伪造内容");
                 if (CHANNEL_IN_APP_WEBSOCKET.equals(row.getChannel())) {
-                    attempt = webSocketPushService.pushToUser(row.getUsername(), payload)
+                    attempt = webSocketPushService.pushToUser(row.getTenantId(), row.getUserId(), payload)
                             ? AlertNotificationChannelClient.DeliveryAttempt.delivered("BROKER_ACCEPTED")
                             : AlertNotificationChannelClient.DeliveryAttempt.failed("WEBSOCKET_PUSH_FAILED");
                 } else if (now.getHour() >= 22 || now.getHour() < 7) {
@@ -141,15 +306,38 @@ public class AlertNotificationDispatcher {
         } catch (Exception ex) {
             attempt = AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION");
         }
-        int count = (row.getAttemptCount() == null ? 0 : row.getAttemptCount()) + 1;
+        return finalizeDelivery(row, attempt, now);
+    }
+
+    private String finalizeDelivery(AlertNotificationDelivery row,
+            AlertNotificationChannelClient.DeliveryAttempt attempt, LocalDateTime now) {
+        return finalizeDelivery(row, attempt, now, true);
+    }
+
+    private String finalizeDelivery(AlertNotificationDelivery row,
+            AlertNotificationChannelClient.DeliveryAttempt attempt, LocalDateTime now, boolean countAttempt) {
+        int count = (row.getAttemptCount() == null ? 0 : row.getAttemptCount()) + (countAttempt ? 1 : 0);
         row.setAttemptCount(count);
-        row.setDeliveryStatus(attempt.status());
-        row.setRoutingReason(attempt.reason());
+        row.setClaimToken(null);
         row.setDeliveredAt(STATUS_DELIVERED.equals(attempt.status()) ? now : null);
-        row.setNextAttemptAt(now.plusSeconds(Math.min(3600, 30L << Math.min(count - 1, 7))));
+        if (STATUS_FAILED.equals(attempt.status()) && count >= maxAttempts) {
+            // C-09：次数用尽进入死信，保留载荷与最后一次失败原因，不再排入重试
+            row.setDeliveryStatus(STATUS_DEAD_LETTER);
+            row.setRoutingReason("MAX_ATTEMPTS_EXHAUSTED:" + attempt.reason());
+            row.setNextAttemptAt(null);
+            if (meterRegistry != null) {
+                String channelTag = row.getChannel() == null || row.getChannel().isBlank() ? "UNKNOWN" : row.getChannel();
+                meterRegistry.counter("notification.delivery.dead_letter", "channel", channelTag).increment();
+            }
+            log.warn("通知投递次数用尽，进入死信: id={}, channel={}, attempts={}", row.getId(), row.getChannel(), count);
+        } else {
+            row.setDeliveryStatus(attempt.status());
+            row.setRoutingReason(attempt.reason());
+            row.setNextAttemptAt(now.plusSeconds(Math.min(3600, 30L << Math.min(count - 1, 7))));
+        }
         row.setUpdatedAt(now);
         if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务写回失败");
-        return attempt.status();
+        return row.getDeliveryStatus();
     }
 
     private ArbitrageAlertEvent toArbitrageAlertEvent(AlertRecord alertRecord) {
@@ -176,7 +364,8 @@ public class AlertNotificationDispatcher {
                 .lowExchange(String.valueOf(lowExchange))
                 .lowPrice(toBigDecimal(alertRecord.getMetadata().get("minPrice")))
                 .spread(toBigDecimal(alertRecord.getMetadata().get("spread")))
-                .spreadPct(toPercentValueAsRatio(alertRecord.getMetadata().get("spreadPct")))
+                // 套利分析写入的是净价差百分数 netSpreadPct（已扣往返成本）；推送的 spreadPct 是比例（FR-38）。
+                .spreadPct(toPercentValueAsRatio(alertRecord.getMetadata().get("netSpreadPct")))
                 .durationMs(toNullableLong(alertRecord.getMetadata().get("durationMs")))
                 .exchangeCount(toNullableInt(alertRecord.getMetadata().get("exchangeCount")))
                 .sourceType("mainline_alert")
@@ -220,19 +409,20 @@ public class AlertNotificationDispatcher {
             return java.math.BigDecimal.valueOf(number.doubleValue());
         }
         if (value == null) {
-            return java.math.BigDecimal.ZERO;
+            return null;
         }
         try {
             return new java.math.BigDecimal(String.valueOf(value));
-        } catch (Exception ex) {
-            return java.math.BigDecimal.ZERO;
+        } catch (NumberFormatException ex) {
+            return null;
         }
     }
 
+    /** 百分数转比例；缺失或无法解析时为 null（价差未知），不以 0 代替。 */
     private java.math.BigDecimal toPercentValueAsRatio(Object value) {
         java.math.BigDecimal percentValue = toBigDecimal(value);
-        if (percentValue.compareTo(java.math.BigDecimal.ZERO) == 0) {
-            return java.math.BigDecimal.ZERO;
+        if (percentValue == null) {
+            return null;
         }
         return percentValue.divide(
                 java.math.BigDecimal.valueOf(100L),

@@ -702,6 +702,17 @@ describe('AuthPage · a visitor', () => {
 })
 
 describe('AuthPage · sign-up', () => {
+  it('asks for letters and digits in a password, as the backend does [C-14→M103]', async () => {
+    const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+
+    await fillSignUp({ username: 'analyst', password: 'onlyletters', confirm: 'onlyletters' })
+
+    expect(within(signUp()).getByText('密码需同时包含字母与数字')).toBeInTheDocument()
+    expect(bodies).toEqual([])
+  })
+
   it('opens on /register and checks every field before sending anything', async () => {
     const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
     await renderRoute({ history: ['/register'] })
@@ -713,7 +724,7 @@ describe('AuthPage · sign-up', () => {
     const form = within(signUp())
     expect(form.getByText('用户名需为 3–20 个字符')).toBeInTheDocument()
     expect(form.getByText('邮箱格式不正确')).toBeInTheDocument()
-    expect(form.getByText('密码需为 5–20 个字符')).toBeInTheDocument()
+    expect(form.getByText('密码需为 8–20 个字符')).toBeInTheDocument()
     expect(form.getByText('两次输入的密码不一致')).toBeInTheDocument()
     expect(form.getByRole('textbox', { name: '用户名' })).toHaveFocus()
     expect(bodies).toEqual([])
@@ -772,11 +783,11 @@ describe('AuthPage · sign-up', () => {
     expect(within(signUp()).getByText('强度：强')).toBeInTheDocument()
     await user.clear(password)
 
-    await fillSignUp({ username: 'ops-zhang', email: 'zhang@example.com', password: 'secret1', confirm: 'secret1' })
+    await fillSignUp({ username: 'ops-zhang', email: 'zhang@example.com', password: 'secret12', confirm: 'secret12' })
 
     await formShown()
     expect(bodies).toEqual([
-      { username: 'ops-zhang', password: 'secret1', displayName: 'ops-zhang', email: 'zhang@example.com' },
+      { username: 'ops-zhang', password: 'secret12', displayName: 'ops-zhang', email: 'zhang@example.com' },
     ])
   })
 
@@ -785,7 +796,7 @@ describe('AuthPage · sign-up', () => {
     await renderRoute({ history: ['/register'] })
     await signUpShown()
 
-    await fillSignUp({ username: 'analyst', password: 'secret1', confirm: 'secret1' })
+    await fillSignUp({ username: 'analyst', password: 'secret12', confirm: 'secret12' })
 
     expect(await within(signUp()).findByRole('alert')).toHaveTextContent('用户名已存在')
     expect(screen.queryByRole('dialog', { name: '登录' })).not.toBeInTheDocument()
@@ -819,7 +830,7 @@ describe('AuthPage · sign-up · lengths, submitting and late results', () => {
     await user.click(form.getByRole('button', { name: '创建账号' }))
 
     expect(form.getByLabelText('密码')).toHaveValue(long)
-    expect(form.getByText('密码需为 5–20 个字符')).toBeInTheDocument()
+    expect(form.getByText('密码需为 8–20 个字符')).toBeInTheDocument()
     await settle()
     expect(bodies).toEqual([])
   })
@@ -834,7 +845,7 @@ describe('AuthPage · sign-up · lengths, submitting and late results', () => {
     await renderRoute({ history: ['/register'] })
     await signUpShown()
 
-    await fillSignUp({ username: 'analyst', password: 'secret1', confirm: 'secret1' })
+    await fillSignUp({ username: 'analyst', password: 'secret12', confirm: 'secret12' })
     const pending = await within(signUp()).findByRole('button', { name: '正在创建…' })
     expect(pending).toBeDisabled()
     await user.click(pending)
@@ -858,7 +869,7 @@ describe('AuthPage · sign-up · lengths, submitting and late results', () => {
     })
     await renderRoute({ history: ['/register'] })
     await signUpShown()
-    await fillSignUp({ username: 'analyst', password: 'secret1', confirm: 'secret1' })
+    await fillSignUp({ username: 'analyst', password: 'secret12', confirm: 'secret12' })
     await within(signUp()).findByRole('button', { name: '正在创建…' })
 
     await user.keyboard('{Escape}')
@@ -884,7 +895,7 @@ describe('AuthPage · sign-up · lengths, submitting and late results', () => {
     })
     const { unmount } = await renderRoute({ history: ['/register'] })
     await signUpShown()
-    await fillSignUp({ username: 'analyst', password: 'secret1', confirm: 'secret1' })
+    await fillSignUp({ username: 'analyst', password: 'secret12', confirm: 'secret12' })
     await within(signUp()).findByRole('button', { name: '正在创建…' })
 
     unmount()

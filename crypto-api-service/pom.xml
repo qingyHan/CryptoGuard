@@ -247,10 +247,24 @@
                 <directory>${project.basedir}/../docker/clickhouse/init</directory>
                 <includes>
                     <include>schema-00-layered.sql</include>
+                    <include>schema-v202611110001-model-outcome-identity.sql</include>
+                    <include>schema-v202611110002-model-decision-lineage.sql</include>
                 </includes>
                 <targetPath>db/clickhouse</targetPath>
             </resource>
         </resources>
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <testResource>
+                <directory>${project.basedir}/../docker/clickhouse/init</directory>
+                <includes>
+                    <include>schema-99-legacy-compatibility.sql</include>
+                </includes>
+                <targetPath>db/clickhouse</targetPath>
+            </testResource>
+        </testResources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -288,6 +302,9 @@
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
                     <mainClass>com.crypto.api.ApiApplication</mainClass>
+                    <additionalProperties>
+                        <revision>${build.revision}</revision>
+                    </additionalProperties>
                 </configuration>
                 <executions>
                     <execution>

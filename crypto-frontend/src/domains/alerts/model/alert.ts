@@ -52,6 +52,7 @@ export const ALERT_TYPES = [
   'RSI_OVERBOUGHT',
   'RSI_OVERSOLD',
   'MOMENTUM_SHIFT',
+  'CEP_RULE_MATCH',
 ] as const
 
 /** The alert types the backend raises (strategy rules, Flink jobs and the arbitrage monitor). */
@@ -75,6 +76,7 @@ const ALERT_TYPE_TEXT: Readonly<Record<string, string>> = {
   SUPPORT_BREAK: '跌破支撑',
   RESISTANCE_BREAK: '突破压力',
   MOMENTUM_SHIFT: '动量变化',
+  CEP_RULE_MATCH: '规则命中',
   WIDE_SPREAD: '价差过宽',
   DEPTH_DROP: '深度骤降',
   BASIS_ANOMALY: '基差异常',

@@ -4,7 +4,7 @@ import {
   DRIFT_TEXT,
   GOVERNANCE_TEXT,
   reasonText,
-  type DriftReading,
+  type DriftReport,
   type GovernanceDecision,
   type Outcomes,
   type SignalTimeline,
@@ -132,13 +132,27 @@ export function OutcomesView({ outcomes }: { outcomes: Outcomes }): React.JSX.El
 
 const DRIFT_TONE = { STABLE: 'ok', WARNING: 'warning', ALERT: 'critical' } as const
 
-/** Feature drift, newest first, by the backend's own states; no threshold is drawn here (it is not sent). */
-export function DriftView({ drift }: { drift: readonly DriftReading[] }): React.JSX.Element {
-  if (drift.length === 0) return <p className="text-sm text-text-3">尚未积累漂移样本。</p>
-  const recent = drift.toReversed().slice(0, 8)
+/** Feature drift, newest first, by the backend's own states and the thresholds it judged them by. */
+export function DriftView({ drift }: { drift: DriftReport }): React.JSX.Element {
+  const { thresholds } = drift
+  const rule =
+    thresholds === undefined
+      ? '后端没有给出判定阈值。'
+      : `判定：漂移分不低于 ${numberText(thresholds.warn, 2)} 为预警，不低于 ${numberText(thresholds.alert, 2)} 为告警${
+          thresholds.windowMinutes === undefined ? '' : `（窗口 ${String(thresholds.windowMinutes)} 分钟）`
+        }。`
+  if (drift.readings.length === 0)
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="text-sm text-text-3">尚未积累漂移样本。</p>
+        <p className="text-xs text-text-3">{rule}</p>
+      </div>
+    )
+  const recent = drift.readings.toReversed().slice(0, 8)
   const latest = recent[0]
   return (
     <div className="flex flex-col gap-2">
+      <p className="text-xs text-text-3">{rule}</p>
       {latest !== undefined && (
         <p className="flex items-center gap-2 text-sm text-text-2">
           最新

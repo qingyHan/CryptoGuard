@@ -4,6 +4,7 @@ import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.entity.TradeEvent;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.metrics.SimpleCounter;
+import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
 import org.apache.flink.streaming.api.operators.KeyedProcessOperator;
 import org.apache.flink.streaming.api.operators.ProcessOperator;
 import org.apache.flink.streaming.api.watermark.Watermark;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,9 +39,24 @@ class DwdEtlJobTest {
     }
 
     @Test
-    void classifyForQuarantineShouldRejectLowDqScore() {
+    void aCollectorScoredTradeThatIsLateButNotStaleStillReachesDwd() {
+        // 审查 R-05（用户决定）：N-15 起采集侧分数随延迟连续下降，0.42 约为延迟 50 秒。此前用例断言它被隔离——
+        // 那时采集侧分数最低 0.7，0.42 只能是人为构造；按新曲线它是迟到但仍有效的成交，应进 K 线，只在融合价里降权。
         TradeEvent event = validTradeEvent()
+                .latencyMs(50_000L)
                 .dqScore(new BigDecimal("0.42"))
+                .build();
+
+        assertNull(DwdEtlJob.classifyForQuarantine(event));
+        assertEquals(new BigDecimal("0.42"), event.getDqScore());
+    }
+
+    @Test
+    void classifyForQuarantineShouldRejectAStaleCollectorScoredTrade() {
+        // 采集侧分数为 0：延迟达到 120 秒（或数据无效），已不能当作实时成交
+        TradeEvent event = validTradeEvent()
+                .latencyMs(130_000L)
+                .dqScore(new BigDecimal("0.0000"))
                 .build();
 
         DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(event);
@@ -47,7 +64,7 @@ class DwdEtlJobTest {
         assertNotNull(rejected);
         assertEquals("LOW_DQ_SCORE", rejected.getReasonCode());
         assertEquals("BTC-USDT", rejected.getStdSymbol());
-        assertTrue(rejected.getReasonDetail().contains("threshold"));
+        assertTrue(rejected.getReasonDetail().contains("stale"));
     }
 
     @Test
@@ -73,7 +90,8 @@ class DwdEtlJobTest {
 
         assertNotNull(rejected);
         assertEquals("LOW_DQ_SCORE", rejected.getReasonCode());
-        assertEquals(new BigDecimal("0.4000"), event.getDqScore());
+        // N-15：补算罚分为采集罚分的两倍（2.5s → 0.3059 × 2），不再是阶梯的 0.60
+        assertEquals(new BigDecimal("0.3941"), event.getDqScore());
     }
 
     @Test
@@ -291,6 +309,83 @@ class DwdEtlJobTest {
     }
 
     @Test
+    void tradeDeduplicatorShouldFollowCanonicalIdentityAcrossSymbolMappingsAndFallbackOrders() throws Exception {
+        TradeEvent first = validTradeEvent().build();
+        TradeEvent remappedReplay = validTradeEvent().symbol("BTC-USDC").build();
+        TradeEvent otherInstrument = validTradeEvent().sourceSymbol("BTC-USDT-SWAP").build();
+        TradeEvent firstOrder = validTradeEvent().tradeId(null).buyerOrderId(1001L).build();
+        TradeEvent otherOrder = validTradeEvent().tradeId(null).buyerOrderId(1002L).build();
+        TradeEvent delayedReplay = validTradeEvent().tradeId(null).buyerOrderId(1001L)
+                .eventTime(1710000000001L).build();
+        List<TradeEvent> inputs = List.of(first, remappedReplay, otherInstrument,
+                firstOrder, otherOrder, delayedReplay);
+        inputs.forEach(TradeEvent::ensureCanonicalMetadata);
+
+        DwdEtlJob.DeduplicationMetrics metrics = new DwdEtlJob.DeduplicationMetrics(
+                new SimpleCounter(), new SimpleCounter(), new SimpleCounter());
+        var operator = new KeyedProcessOperator<>(new DwdEtlJob.TradeDeduplicator(metrics));
+        OperatorSubtaskState snapshot;
+        try (var harness = new KeyedOneInputStreamOperatorTestHarness<>(
+                operator, DwdEtlJob::deduplicationKey, Types.STRING)) {
+            harness.open();
+            for (TradeEvent event : inputs) {
+                harness.processElement(event, event.getEventTime());
+            }
+
+            assertEquals(List.of(first.getEventId(), otherInstrument.getEventId(),
+                            firstOrder.getEventId(), otherOrder.getEventId()),
+                    extractTradeEvents(harness.getOutput()).stream().map(TradeEvent::getEventId).toList());
+            assertEquals(6, metrics.snapshot().inputTotal());
+            assertEquals(4, metrics.snapshot().passedTotal());
+            assertEquals(2, metrics.snapshot().duplicateDroppedTotal());
+            snapshot = harness.snapshot(1L, 1L);
+        }
+
+        var restoredOperator = new KeyedProcessOperator<>(
+                new DwdEtlJob.TradeDeduplicator(java.time.Duration.ofHours(48)));
+        try (var restored = new KeyedOneInputStreamOperatorTestHarness<>(
+                restoredOperator, DwdEtlJob::deduplicationKey, Types.STRING)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            for (TradeEvent event : inputs) {
+                restored.processElement(event, event.getEventTime());
+            }
+            assertTrue(extractTradeEvents(restored.getOutput()).isEmpty());
+        }
+    }
+
+    @Test
+    void legacyDeduplicationSnapshotDoesNotPretendToContainEventIdentityKeys() throws Exception {
+        TradeEvent first = validTradeEvent().build();
+        TradeEvent otherInstrument = validTradeEvent().sourceSymbol("BTC-USDT-SWAP").build();
+        first.ensureCanonicalMetadata();
+        otherInstrument.ensureCanonicalMetadata();
+        OperatorSubtaskState legacySnapshot;
+        var oldOperator = new KeyedProcessOperator<>(
+                new DwdEtlJob.TradeDeduplicator(java.time.Duration.ofHours(48)));
+        try (var old = new KeyedOneInputStreamOperatorTestHarness<>(oldOperator,
+                event -> "OKX|BTC-USDT|id:" + event.getTradeId(), Types.STRING)) {
+            old.open();
+            old.processElement(first, first.getEventTime());
+            legacySnapshot = old.snapshot(1L, 1L);
+        }
+
+        var newOperator = new KeyedProcessOperator<>(
+                new DwdEtlJob.TradeDeduplicator(java.time.Duration.ofHours(48)));
+        try (var restored = new KeyedOneInputStreamOperatorTestHarness<>(
+                newOperator, DwdEtlJob::deduplicationKey, Types.STRING)) {
+            restored.initializeState(legacySnapshot);
+            restored.open();
+            restored.processElement(first, first.getEventTime());
+            restored.processElement(first, first.getEventTime());
+            restored.processElement(otherInstrument, otherInstrument.getEventTime());
+
+            assertEquals(List.of(first.getEventId(), otherInstrument.getEventId()),
+                    extractTradeEvents(restored.getOutput()).stream().map(TradeEvent::getEventId).toList());
+        }
+    }
+
+    @Test
     void syntheticDeduplicationKeyShouldNormalizeExchangeAndDecimals() {
         TradeEvent first = validTradeEvent()
                 .sourceExchange(" okx ")
@@ -308,6 +403,18 @@ class DwdEtlJobTest {
         assertEquals(
                 DwdEtlJob.deduplicationKey(first),
                 DwdEtlJob.deduplicationKey(sameBusinessTrade));
+    }
+
+    @Test
+    void nonNumericSourceTradeIdsKeepDistinctTradesApart() {
+        // C-02：Bybit 成交编号非数字（tradeId 为空、sourceTradeId 有值）。同毫秒同价同量同向的两笔不同成交
+        // 曾落到同一个合成键，第二笔被当作重复丢弃。
+        TradeEvent first = validTradeEvent().sourceExchange("BYBIT").tradeId(null).sourceTradeId("a1b2-0001").build();
+        TradeEvent second = validTradeEvent().sourceExchange("BYBIT").tradeId(null).sourceTradeId("a1b2-0002").build();
+        TradeEvent replayOfFirst = validTradeEvent().sourceExchange("bybit ").tradeId(null).sourceTradeId(" a1b2-0001").build();
+
+        assertNotEquals(DwdEtlJob.deduplicationKey(first), DwdEtlJob.deduplicationKey(second));
+        assertEquals(DwdEtlJob.deduplicationKey(first), DwdEtlJob.deduplicationKey(replayOfFirst));
     }
 
     private List<TradeEvent> extractTradeEvents(ConcurrentLinkedQueue<Object> output) {

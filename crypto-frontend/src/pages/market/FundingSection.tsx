@@ -79,7 +79,10 @@ function Figures({ latest }: { latest: FundingSnapshot }): React.JSX.Element {
   )
 }
 
-function seriesOf(history: readonly FundingSnapshot[]): ChartSeries[] {
+const formatRate = (value: number): string => `${value.toFixed(4)}%`
+
+function seriesOf(history: readonly FundingSnapshot[] | undefined): ChartSeries[] {
+  if (history === undefined || history.length < 2) return []
   const points = (pick: (fact: FundingSnapshot) => number | undefined) =>
     history.flatMap((fact) => {
       if (fact.bucketAt === undefined) return []
@@ -105,6 +108,7 @@ export interface FundingSectionProps {
 export function FundingSection({ symbol, funding, onRetry }: FundingSectionProps): React.JSX.Element {
   const { base } = partsOf(symbol)
   const data = funding.data
+  const series = seriesOf(data?.history)
   return (
     <section aria-labelledby="market-funding" className="flex flex-col gap-5 rounded-panel bg-ink-1 p-6 shadow-panel">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -137,13 +141,13 @@ export function FundingSection({ symbol, funding, onRetry }: FundingSectionProps
       ) : (
         <>
           <Figures latest={data.latest} />
-          {data.history.length >= 2 && (
+          {series.length > 0 && (
             <TimeSeriesChart
               label={`${base} 资金费率与基差率走势`}
               summary={`${base} 最近 ${String(data.history.length)} 个小时的资金费率与期现基差率，单位为百分比`}
-              series={seriesOf(data.history)}
+              series={series}
               height={200}
-              valueFormat={(value) => `${value.toFixed(4)}%`}
+              valueFormat={formatRate}
             />
           )}
           <p className="text-xs text-text-3">

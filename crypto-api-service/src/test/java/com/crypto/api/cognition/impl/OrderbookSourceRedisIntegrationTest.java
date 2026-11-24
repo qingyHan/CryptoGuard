@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 独立 Redis 验证共享 DepthEvent JSON 的读取、缺失、拒绝与恢复，不接触项目旧卷。 */
 @Tag("integration")
+@SuppressWarnings("resource")
 class OrderbookSourceRedisIntegrationTest {
     @Test
     void readsActualRedisSnapshotAndRecoversAfterRejectedData() throws Exception {

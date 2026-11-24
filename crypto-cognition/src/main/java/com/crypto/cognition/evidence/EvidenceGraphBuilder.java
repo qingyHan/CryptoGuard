@@ -6,15 +6,16 @@ import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.evidence.model.*;
 import com.crypto.cognition.evidence.source.*;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
@@ -71,6 +72,7 @@ public class EvidenceGraphBuilder {
             });
         } catch (RejectedExecutionException rejected) {
             graph.getCollectionStatus().put(type.name(), "BUSY");
+            recordSourceDegraded(type, "BUSY");
             log.warn("并发收集器 - {} 当前已满，使用降级值", label);
             return CompletableFuture.completedFuture(fallback);
         }
@@ -85,21 +87,50 @@ public class EvidenceGraphBuilder {
                         && (Boolean.FALSE.equals(map.get("available")) || map.containsKey("error")));
                 boolean empty = value instanceof Collection<?> list && list.isEmpty()
                         || value instanceof Map<?, ?> map && map.isEmpty();
-                graph.getCollectionStatus().put(type.name(), unavailable ? "UNAVAILABLE" : empty ? "EMPTY" : "RETURNED");
+                String status = unavailable ? "UNAVAILABLE" : empty ? "EMPTY" : "RETURNED";
+                graph.getCollectionStatus().put(type.name(), status);
+                if (unavailable) {
+                    recordSourceDegraded(type, status);
+                }
                 return unavailable ? fallback : value;
             }
             Throwable cause = error instanceof CompletionException && error.getCause() != null
                     ? error.getCause() : error;
-            graph.getCollectionStatus().put(type.name(), cause instanceof TimeoutException ? "TIMEOUT" : "UNAVAILABLE");
+            String status = cause instanceof TimeoutException ? "TIMEOUT" : "UNAVAILABLE";
+            graph.getCollectionStatus().put(type.name(), status);
+            recordSourceDegraded(type, status);
             log.warn("并发收集器 - {} 超时或异常: {}", label, cause.getClass().getSimpleName());
             return fallback;
         });
+    }
+
+    private void recordSourceDegraded(NodeType type, String status) {
+        if (outcomeRecorder != null) {
+            outcomeRecorder.recordEvidenceSourceDegraded(type.name(), status);
+        }
     }
 
     @PreDestroy
     public void close() {
         timeoutScheduler.shutdownNow();
         executor.shutdownNow();
+    }
+
+    private final CognitionSidecarOutcomeRecorder outcomeRecorder;
+
+    public EvidenceGraphBuilder(
+            KlineSource klineSource,
+            OrderbookSource orderbookSource,
+            TradeSource tradeSource,
+            OnChainEventSource onChainEventSource,
+            FeatureSource featureSource,
+            CaseLibrarySource caseLibrarySource,
+            ModelPredictionSource modelPredictionSource,
+            SuspectSource suspectSource,
+            ObjectMapper objectMapper) {
+        this(klineSource, orderbookSource, tradeSource, onChainEventSource, featureSource,
+                caseLibrarySource, modelPredictionSource, suspectSource, objectMapper,
+                (CognitionSidecarOutcomeRecorder) null);
     }
 
     @Autowired
@@ -112,7 +143,24 @@ public class EvidenceGraphBuilder {
             CaseLibrarySource caseLibrarySource,
             ModelPredictionSource modelPredictionSource,
             SuspectSource suspectSource,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ObjectProvider<CognitionSidecarOutcomeRecorder> outcomeRecorderProvider) {
+        this(klineSource, orderbookSource, tradeSource, onChainEventSource, featureSource,
+                caseLibrarySource, modelPredictionSource, suspectSource, objectMapper,
+                outcomeRecorderProvider == null ? null : outcomeRecorderProvider.getIfAvailable());
+    }
+
+    public EvidenceGraphBuilder(
+            KlineSource klineSource,
+            OrderbookSource orderbookSource,
+            TradeSource tradeSource,
+            OnChainEventSource onChainEventSource,
+            FeatureSource featureSource,
+            CaseLibrarySource caseLibrarySource,
+            ModelPredictionSource modelPredictionSource,
+            SuspectSource suspectSource,
+            ObjectMapper objectMapper,
+            CognitionSidecarOutcomeRecorder outcomeRecorder) {
         this.klineSource = klineSource;
         this.orderbookSource = orderbookSource;
         this.tradeSource = tradeSource;
@@ -122,6 +170,7 @@ public class EvidenceGraphBuilder {
         this.modelPredictionSource = modelPredictionSource;
         this.suspectSource = suspectSource;
         this.objectMapper = objectMapper;
+        this.outcomeRecorder = outcomeRecorder;
     }
 
     /**

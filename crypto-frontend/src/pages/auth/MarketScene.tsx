@@ -1,7 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { COINS, exchangeOf, exchangeOrder, marketQueries, type FusedQuote } from '@/domains/market'
+import {
+  COINS,
+  exchangeOf,
+  exchangeOrder,
+  isPricedQuote,
+  marketQueries,
+  quoteReferenceLabel,
+  useQuoteExpiry,
+  type FusedQuote,
+} from '@/domains/market'
 import { formatNumber, formatSigned } from '@/shared/lib/format'
 import { useMediaQuery } from '@/shared/lib/media'
 import type { Platform } from '@/shared/lib/platform'
@@ -136,6 +145,7 @@ function Reading({
   change,
   quote,
   failed,
+  unavailable,
   layout,
 }: {
   coin: (typeof COINS)[number]
@@ -143,6 +153,7 @@ function Reading({
   change: number | undefined
   quote: FusedQuote | undefined
   failed: boolean
+  unavailable: boolean
   layout: SceneLayout
 }): React.JSX.Element {
   const [shown, setShown] = useState<Shown | undefined>(undefined)
@@ -168,7 +179,9 @@ function Reading({
         <span className="font-semibold text-text-1">{coin.name}</span> {coin.base} / USDT
       </p>
       {quote === undefined ? (
-        <p className="py-2 text-lg font-semibold text-text-2">{failed ? '行情暂不可用' : '正在读取行情…'}</p>
+        <p className="py-2 text-lg font-semibold text-text-2">
+          {failed ? '行情暂不可用' : unavailable ? '当前暂无合格报价' : '正在读取行情…'}
+        </p>
       ) : (
         <p className="relative text-display font-bold tracking-tight text-text-1 tabular">
           {shown?.direction !== undefined && (
@@ -181,6 +194,7 @@ function Reading({
           <span className="relative">{formatNumber(quote.price, digitsFor(quote.price))}</span>
         </p>
       )}
+      {quote !== undefined && <p className="text-xs text-warning-fg">{quoteReferenceLabel(quote)}</p>}
       {quote !== undefined && (
         <p className={`flex flex-wrap items-baseline gap-x-3 text-sm ${layout.narrow ? 'justify-center' : ''}`}>
           {change !== undefined && (
@@ -213,7 +227,8 @@ function CoinButton({
   selected: boolean
   onPick: () => void
 }): React.JSX.Element {
-  const quote = useQuery(marketQueries.fusedPrice(platform, coin.symbol, false)).data
+  const update = useQuoteExpiry(useQuery(marketQueries.fusedPrice(platform, coin.symbol, false)).data)
+  const quote = isPricedQuote(update) ? update : undefined
   return (
     <button
       type="button"
@@ -226,6 +241,7 @@ function CoinButton({
       {quote !== undefined && (
         <span className="hidden text-xs text-text-2 tabular sm:inline">
           {formatNumber(quote.price, digitsFor(quote.price))}
+          {quoteReferenceLabel(quote) !== undefined && ' · 参考价'}
         </span>
       )}
       {change !== undefined && (
@@ -261,10 +277,12 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
   const coin = COINS[selected] ?? COINS[0]
   // Each rail button reads its own coin's quote; this one shares the cache entry of the selected coin.
   const current = useQuery(marketQueries.fusedPrice(platform, coin.symbol, false))
+  const update = useQuoteExpiry(current.data)
+  const quote = isPricedQuote(update) ? update : undefined
   const tickers = useQuery(marketQueries.tickers(platform, false)).data
   const changeOf = (symbol: string): number | undefined => tickers?.find((each) => each.symbol === symbol)?.change24h
   const candles = useQuery(marketQueries.candles(platform, coin.symbol, CANDLE_WINDOW))
-  const exchanges = useMemo(() => exchangesOf(current.data), [current.data])
+  const exchanges = useMemo(() => exchangesOf(quote), [quote])
   const layout = useMemo(() => sceneLayout(size.width, size.height, exchanges.length), [size, exchanges.length])
 
   useEffect(() => {
@@ -393,8 +411,9 @@ export function MarketScene({ platform, paused }: MarketSceneProps): React.JSX.E
       <Reading
         coin={coin}
         change={changeOf(coin.symbol)}
-        quote={current.data}
-        failed={current.isError && current.data === undefined}
+        quote={quote}
+        failed={quote === undefined && current.isError}
+        unavailable={quote === undefined && update?.availability === 'UNAVAILABLE'}
         layout={layout}
       />
       {/* Sized to its buttons: centred with left 50%, it would otherwise get only half the width. */}

@@ -46,24 +46,24 @@ public class MysqlDataSourceConfig {
      */
     @Bean(name = "mysqlDataSource")
     @Primary // 设置为主数据源
-    public DataSource mysqlDataSource() {
+    public DataSource mysqlDataSource(DruidConfigProperties druid) {
         DruidDataSource dataSource = new DruidDataSource();
         dataSource.setUrl(url);
         dataSource.setUsername(username);
         dataSource.setPassword(password);
         dataSource.setDriverClassName(driverClassName);
 
-        // 连接池配置
-        dataSource.setInitialSize(5);
-        dataSource.setMinIdle(5);
-        dataSource.setMaxActive(20);
-        dataSource.setMaxWait(60000);
-
-        // 验证配置
-        dataSource.setValidationQuery("SELECT 1");
-        dataSource.setTestWhileIdle(true);
-        dataSource.setTestOnBorrow(false);
-        dataSource.setTestOnReturn(false);
+        // 连接池与验证配置取自 spring.datasource.druid.*（C-03：此前写死，yml 不生效）
+        dataSource.setInitialSize(druid.getInitialSize());
+        dataSource.setMinIdle(druid.getMinIdle());
+        dataSource.setMaxActive(druid.getMaxActive());
+        dataSource.setMaxWait(druid.getMaxWait());
+        dataSource.setTimeBetweenEvictionRunsMillis(druid.getTimeBetweenEvictionRunsMillis());
+        dataSource.setMinEvictableIdleTimeMillis(druid.getMinEvictableIdleTimeMillis());
+        dataSource.setValidationQuery(druid.getValidationQuery());
+        dataSource.setTestWhileIdle(druid.isTestWhileIdle());
+        dataSource.setTestOnBorrow(druid.isTestOnBorrow());
+        dataSource.setTestOnReturn(druid.isTestOnReturn());
 
         log.info("MySQL数据源配置完成：{}", url);
         return dataSource;
@@ -106,6 +106,18 @@ public class MysqlDataSourceConfig {
         
         factory.setConfiguration(configuration);
 
+        // C-03：自建工厂不会读取 yml 的 mybatis-plus.global-config，逻辑删除此前不生效（删除策略为物理删除）
+        com.baomidou.mybatisplus.core.config.GlobalConfig.DbConfig dbConfig =
+                new com.baomidou.mybatisplus.core.config.GlobalConfig.DbConfig();
+        dbConfig.setIdType(com.baomidou.mybatisplus.annotation.IdType.AUTO);
+        dbConfig.setLogicDeleteField("isDeleted");
+        dbConfig.setLogicDeleteValue("1");
+        dbConfig.setLogicNotDeleteValue("0");
+        com.baomidou.mybatisplus.core.config.GlobalConfig globalConfig =
+                com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils.defaults();
+        globalConfig.setDbConfig(dbConfig);
+        factory.setGlobalConfig(globalConfig);
+
         log.info("MySQL SqlSessionFactory配置完成（使用MyBatis Plus）");
         return Objects.requireNonNull(factory.getObject(), "SqlSessionFactory creation failed");
     }
@@ -121,7 +133,6 @@ public class MysqlDataSourceConfig {
      */
     @Bean(name = "mysqlTransactionManager")
     @Primary
-    @SuppressWarnings("null")
     public DataSourceTransactionManager mysqlTransactionManager(DataSource mysqlDataSource) {
         return new DataSourceTransactionManager(mysqlDataSource);
     }
@@ -131,7 +142,6 @@ public class MysqlDataSourceConfig {
      */
     @Bean(name = "mysqlJdbcTemplate")
     @Primary
-    @SuppressWarnings("null")
     public JdbcTemplate mysqlJdbcTemplate(@Qualifier("mysqlDataSource") DataSource mysqlDataSource) {
         return new JdbcTemplate(mysqlDataSource);
     }

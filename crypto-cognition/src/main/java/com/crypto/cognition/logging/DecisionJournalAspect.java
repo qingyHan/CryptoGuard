@@ -5,7 +5,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.AfterReturning;
 import org.aspectj.lang.annotation.Aspect;
-import org.aspectj.lang.annotation.Pointcut;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -40,63 +39,29 @@ public class DecisionJournalAspect {
         this.principalProvider = principalProvider;
     }
 
-    /** 兼容独立认知模块测试与非 Web 宿主。 */
-    public DecisionJournalAspect(DecisionJournalService decisionJournalService, ObjectMapper objectMapper) {
-        this(decisionJournalService, objectMapper, null);
-    }
-
-    @Pointcut("@annotation(recordDecision)")
-    public void recordDecisionPointcut(RecordDecision recordDecision) {}
-
-    @AfterReturning(value = "recordDecisionPointcut(recordDecision)", returning = "result")
+    @AfterReturning(value = "@annotation(recordDecision)", returning = "result",
+            argNames = "joinPoint,recordDecision,result")
     public void doAfterReturning(JoinPoint joinPoint, RecordDecision recordDecision, Object result) {
         try {
-            String actionType = recordDecision.actionType();
-            Object[] args = joinPoint.getArgs();
-
-            DecisionPrincipalProvider principal = principalProvider == null
-                    ? null : principalProvider.getIfAvailable();
-            Long userId = principal == null ? DecisionJournalService.SYSTEM_USER_ID : principal.currentUserId();
-            if (userId == null) {
-                userId = DecisionJournalService.SYSTEM_USER_ID;
+            DecisionPrincipalProvider provider = principalProvider.getIfAvailable();
+            DecisionPrincipal principal = provider == null ? null : provider.currentPrincipal();
+            if (principal == null) {
+                log.warn("决策日志缺少认证归属: actionType={}", recordDecision.actionType());
+                return;
             }
-            String actionDetail = "";
-            String featureSnapshot = "";
-
-            // 解析方法入参，提取细节和可能的 userId
             Map<String, Object> details = new HashMap<>();
-            for (Object arg : args) {
-                if (arg == null) {
-                    continue;
-                }
-                String className = arg.getClass().getSimpleName();
-                details.put(className, arg);
-
-                // 尝试反射获取 userId
-                try {
-                    java.lang.reflect.Method getUserIdMethod = arg.getClass().getMethod("getUserId");
-                    Object uid = getUserIdMethod.invoke(arg);
-                    if (uid instanceof Long) {
-                        userId = (Long) uid;
-                    } else if (uid instanceof Integer) {
-                        userId = ((Integer) uid).longValue();
-                    }
-                } catch (NoSuchMethodException ignored) {
-                    // 该参数对象没有 getUserId 方法
+            for (Object arg : joinPoint.getArgs()) {
+                if (arg != null) {
+                    details.put(arg.getClass().getSimpleName(), arg);
                 }
             }
 
-            actionDetail = objectMapper.writeValueAsString(details);
-
-            // 将方法返回结果（即生成的规则、重放结果、成功响应等）作为特征快照序列化
-            if (result != null) {
-                featureSnapshot = objectMapper.writeValueAsString(result);
-            }
-
-            // 异步记录至 MySQL
-            decisionJournalService.recordAsync(userId, actionType, actionDetail, featureSnapshot);
+            String actionDetail = objectMapper.writeValueAsString(details);
+            String featureSnapshot = result == null ? "" : objectMapper.writeValueAsString(result);
+            decisionJournalService.recordAsync(principal, recordDecision.actionType(), actionDetail, featureSnapshot);
         } catch (Exception e) {
-            log.warn("DecisionJournalAspect AOP 拦截记录决策日志失败（不影响主交易流程）: {}", e.getMessage());
+            log.warn("决策日志采集失败: actionType={}, failureType={}",
+                    recordDecision.actionType(), e.getClass().getSimpleName());
         }
     }
 }

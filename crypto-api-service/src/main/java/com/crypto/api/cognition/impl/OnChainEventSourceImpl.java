@@ -11,7 +11,6 @@ import org.springframework.stereotype.Service;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -74,26 +73,21 @@ public class OnChainEventSourceImpl implements OnChainEventSource {
 
         String sql = "SELECT chain, tx_hash, log_index, asset, std_symbol, block_time, ingest_time, " +
                 "from_address, to_address, from_label, to_label, direction, amount, amount_usd, confidence, source " +
-                "FROM dwd_onchain_transfer_norm " +
+                "FROM dwd_onchain_transfer_norm FINAL " +
                 "WHERE std_symbol = ? " +
                 "  AND block_time >= toDateTime(?) " +
                 "  AND block_time <= toDateTime(?) " +
                 "ORDER BY block_time DESC LIMIT 1000";
 
-        try {
-            List<OnChainTransferEvent> events = clickHouseJdbcTemplate.query(
-                    sql,
-                    new OnChainTransferEventRowMapper(),
-                    symbol,
-                    startStr,
-                    endStr
-            );
-            log.info("成功抓取链上转账：交易对={}, 数量={}", symbol, events.size());
-            return events;
-        } catch (Exception e) {
-            log.error("从 ClickHouse 抓取链上转账发生异常：symbol={}, error={}", symbol, e.getMessage(), e);
-            return Collections.emptyList();
-        }
+        List<OnChainTransferEvent> events = clickHouseJdbcTemplate.query(
+                sql,
+                new OnChainTransferEventRowMapper(),
+                symbol,
+                startStr,
+                endStr
+        );
+        log.info("成功抓取链上转账：交易对={}, 数量={}", symbol, events.size());
+        return events;
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {
@@ -107,11 +101,9 @@ public class OnChainEventSourceImpl implements OnChainEventSource {
 
         @Override
         public OnChainTransferEvent mapRow(ResultSet rs, int rowNum) throws SQLException {
-            Timestamp blockTimeTs = rs.getTimestamp("block_time");
-            LocalDateTime blockTime = blockTimeTs != null ? blockTimeTs.toLocalDateTime() : null;
+            LocalDateTime blockTime = com.crypto.api.support.JdbcTimes.utcDateTime(rs, "block_time");
 
-            Timestamp ingestTimeTs = rs.getTimestamp("ingest_time");
-            LocalDateTime ingestTime = ingestTimeTs != null ? ingestTimeTs.toLocalDateTime() : null;
+            LocalDateTime ingestTime = com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ingest_time");
 
             return OnChainTransferEvent.builder()
                     .chain(rs.getString("chain"))

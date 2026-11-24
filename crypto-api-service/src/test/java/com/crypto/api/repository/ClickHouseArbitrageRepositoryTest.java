@@ -200,4 +200,21 @@ class ClickHouseArbitrageRepositoryTest {
         assertFalse(logText.contains("SELECT *"));
         assertTrue(logText.contains("RuntimeException"));
     }
+
+    @Test
+    void exchangeFilterIgnoresCase() {
+        // FR-40：采集端写入小写交易所（okx），按 OKX 筛选曾得到空结果
+        ClickHouseArbitrageRepository repository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
+        repository.queryArbitrageAlerts(null, "OKX", 0d, 24, 10);
+
+        String sql = org.mockito.Mockito.mockingDetails(clickHouseJdbcTemplate).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("queryForList"))
+                .map(invocation -> (String) invocation.getArgument(0))
+                .findFirst()
+                .orElseThrow();
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                sql.contains("(lower(high_exchange) = lower(?) OR lower(low_exchange) = lower(?))"),
+                sql);
+    }
 }

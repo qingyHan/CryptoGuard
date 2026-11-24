@@ -12,6 +12,15 @@ export const retiredEndpointSchema = endpointRefSchema.extend({
 })
 export type RetiredEndpoint = z.infer<typeof retiredEndpointSchema>
 
+/** Declared endpoints the backend's controllers do not have (FR-32): a call to one could only fail. */
+export function missingFromBackend(
+  declared: readonly LocatedEndpoint[],
+  backend: readonly EndpointRef[],
+): LocatedEndpoint[] {
+  const known = new Set(backend.map(endpointKey))
+  return declared.filter((endpoint) => !known.has(endpointKey(endpoint)))
+}
+
 export interface CoverageReport {
   covered: number
   /** Baseline endpoints retired on purpose, with a reason; they count as settled. */

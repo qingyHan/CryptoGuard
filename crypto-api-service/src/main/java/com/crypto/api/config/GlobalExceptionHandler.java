@@ -4,6 +4,7 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.common.exception.DataValidationException;
+import com.crypto.cognition.cep.CepCompilationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -21,7 +22,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import java.util.stream.Collectors;
 
 /**
- * 全局异常处理器（第五轮增强版）
+ * 将异常映射为 HTTP 状态和 API 响应。
  * <p>
  * 覆盖范围：Bean Validation / 业务异常 / 认证鉴权 / HTTP 协议层 / 空指针 / 兜底。
  * 所有异常响应均返回标准 {@link ApiResponse} 格式，内部细节不对外暴露。
@@ -29,6 +30,15 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(CepCompilationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleCepCompilation(CepCompilationException exception) {
+        BizCode code = exception.failure() == CepCompilationException.Failure.INPUT_REJECTED
+                ? BizCode.INVALID_PARAMETER : BizCode.SERVICE_UNAVAILABLE;
+        log.warn("CEP compilation failed: reason={}", exception.failure());
+        return ResponseEntity.status(code.getHttpStatus())
+                .body(ApiResponse.error(code.getCode(), exception.getMessage()));
+    }
 
     /**
      * Bean Validation 校验失败（@Valid 触发）
@@ -53,6 +63,17 @@ public class GlobalExceptionHandler {
                 e.getName(),
                 requiredType != null ? requiredType.getSimpleName() : "?");
         log.warn("参数类型不匹配: {}", msg);
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.badRequest(msg));
+    }
+
+    /**
+     * 日期时间参数无法解析（N-08）：此前未映射，落到 500。各入口能指明参数名的先自行转成 400，这里兜底。
+     */
+    @ExceptionHandler(java.time.format.DateTimeParseException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDateTimeParse(java.time.format.DateTimeParseException e) {
+        String msg = "日期时间格式错误：'" + e.getParsedString() + "'，期望 UTC ISO-8601 或 yyyy-MM-dd HH:mm:ss";
+        log.warn("日期时间参数无法解析");
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.badRequest(msg));
     }
@@ -136,6 +157,17 @@ public class GlobalExceptionHandler {
     /**
      * 业务异常（BizCode 携带 HTTP 状态码）
      */
+    /** 令牌吊销存储不可用（FR-50）：503，前端据此保留会话、显示服务故障并重试。 */
+    @ExceptionHandler(com.crypto.api.security.RevocationStoreUnavailableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleRevocationStoreUnavailable(
+            com.crypto.api.security.RevocationStoreUnavailableException e) {
+        log.warn("令牌吊销存储不可用 type={}", exceptionType(e));
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(org.springframework.http.HttpHeaders.RETRY_AFTER, "5")
+                .body(ApiResponse.error(com.crypto.api.exception.BizCode.AUTH_BACKEND_UNAVAILABLE.getCode(),
+                        "Authentication backend unavailable"));
+    }
+
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException e) {
         int statusCode = e.getHttpStatus() != null ? e.getHttpStatus().value() : 500;
@@ -155,13 +187,13 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 参数非法
+     * 未声明为公开错误的参数异常仅返回通用提示。
      */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiResponse<Void>> handleIllegalArgument(IllegalArgumentException e) {
         log.warn("参数错误: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ApiResponse.badRequest(e.getMessage()));
+                .body(ApiResponse.badRequest("请求参数不合法"));
     }
 
     /**

@@ -3,14 +3,17 @@ package com.crypto.api.service;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.api.port.outbound.MarketDataQueryPort;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
-import com.crypto.common.constants.SystemConstants;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.DateTimeUtil;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -24,51 +27,9 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
- * 策略监控服务 - 用户自定义策略的实时监控引擎
- * 
- * 本服务是系统的重要组件，实现了用户在前端配置的预警策略的实时监控。
- * 与Flink的预警引擎不同，本服务从本地融合行情缓存/ClickHouse 快照读取价格，
- * 根据用户自定义的阈值和时间窗口进行检测，确保用户配置的策略能够被准确执行。
- * 
- * 核心功能：
- * 1. 策略读取：每10秒从MySQL数据库读取所有启用的策略配置
- * 2. 价格获取：从本地融合行情缓存获取实时市场价格，缺失时读取 ClickHouse 最新K线
- * 3. 历史缓存：维护价格历史缓存（保留2小时数据），用于计算涨跌幅
- * 4. 策略检测：根据用户配置的阈值和时间窗口检测价格异常
- * 5. 预警生成：满足条件时生成预警记录并保存到数据库
- * 6. 冷却机制：同一策略对同一币种，5分钟内只触发一次，避免重复预警
- * 
- * 支持的策略类型：
- * - PRICE_SPIKE（价格暴涨）：检测指定时间窗口内价格上涨超过阈值
- * - PRICE_DROP（价格暴跌）：检测指定时间窗口内价格下跌超过阈值
- * - VOLUME_ANOMALY（交易量异常）：基于最近1分钟成交量相对基准均值的倍数检测
- * - WHALE_TRADE（巨鲸交易）：基于最近1分钟成交额阈值检测大额成交代理信号
- * 
- * 工作流程：
- * 定时任务（@Scheduled，每10秒） → 读取启用的策略列表（从MySQL） → 
- * 获取当前市场价格（从本地行情链路） → 更新价格历史缓存 → 遍历每个策略：
- * 获取策略适用的币种列表 → 对每个币种：获取历史价格（根据策略的timeWindow参数） → 
- * 计算涨跌幅 = (当前价格 - 历史价格) / 历史价格 * 100 → 判断是否超过阈值 → 
- * 检查冷却期（避免重复预警） → 生成预警记录 → 保存预警到MySQL → 
- * 更新策略的触发次数和最后触发时间
- * 
- * 配置参数说明：
- * - threshold（阈值）：价格变化百分比，例如0.1表示0.1%，5表示5%
- * - timeWindow（时间窗口）：检测的时间范围（单位：分钟），例如1表示1分钟，60表示1小时
- * - symbols（交易对）：策略适用的币种，"*"表示所有支持的币种
- * 
- * 价格历史缓存机制：
- * - 使用ConcurrentHashMap存储每个币种的价格历史（线程安全）
- * - 每个价格点包含：时间戳（毫秒）、价格（BigDecimal）
- * - 自动清理超过2小时的历史数据，节省内存
- * - 支持根据时间窗口查找历史价格（用于计算涨跌幅）
- * 
- * 与Flink预警引擎的区别：
- * 特性对比：
- * - 数据源：Flink预警引擎使用Kafka交易流，策略监控服务使用融合行情/ClickHouse快照
- * - 配置来源：Flink预警引擎使用硬编码阈值，策略监控服务使用用户自定义配置
- * - 检测频率：Flink预警引擎是实时（毫秒级），策略监控服务是定时（10秒）
- * - 适用场景：Flink预警引擎适用于系统级预警（3%等固定规则），策略监控服务适用于用户个性化预警（0.1%等自定义规则）
+ * 按启用的用户策略检查行情并生成告警。
+ * 当前价格只使用具有有效资格的融合报价，不以历史参考触发实时策略；
+ * 规范 K 线另用于成交量及成交额检测。价格窗口保存在实例内，冷却期保存在 Redis。
  */
 @Slf4j
 @Service
@@ -79,14 +40,14 @@ public class StrategyMonitorService {
     private final AlertService alertService;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
     private final StringRedisTemplate stringRedisTemplate;
-    private final MarketDataService marketDataService;
+    private final MarketDataQueryPort marketDataQueryPort;
     private final SymbolConfigService symbolConfigService;
+    private final MeterRegistry meterRegistry;
     
     // 价格历史缓存（用于计算涨跌幅）—— 使用 ConcurrentLinkedDeque 保证线程安全
     private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
     
     // 冷却期持久化到 Redis，重启不丢失
-    private static final int COOLDOWN_MINUTES = 5;
     private static final long MISSING_PRICE_WARN_INTERVAL_MS = Duration.ofMinutes(1).toMillis();
     private volatile long lastMissingPriceWarnAtMs = 0L;
     
@@ -102,14 +63,39 @@ public class StrategyMonitorService {
             AlertService alertService,
             ScheduledJobCoordinator scheduledJobCoordinator,
             StringRedisTemplate stringRedisTemplate,
-            MarketDataService marketDataService,
+            MarketDataQueryPort marketDataQueryPort,
             SymbolConfigService symbolConfigService) {
+        this(strategyService, alertService, scheduledJobCoordinator, stringRedisTemplate,
+                marketDataQueryPort, symbolConfigService, (MeterRegistry) null);
+    }
+
+    @Autowired
+    public StrategyMonitorService(StrategyService strategyService,
+            AlertService alertService,
+            ScheduledJobCoordinator scheduledJobCoordinator,
+            StringRedisTemplate stringRedisTemplate,
+            MarketDataQueryPort marketDataQueryPort,
+            SymbolConfigService symbolConfigService,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        this(strategyService, alertService, scheduledJobCoordinator, stringRedisTemplate,
+                marketDataQueryPort, symbolConfigService,
+                meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable());
+    }
+
+    StrategyMonitorService(StrategyService strategyService,
+            AlertService alertService,
+            ScheduledJobCoordinator scheduledJobCoordinator,
+            StringRedisTemplate stringRedisTemplate,
+            MarketDataQueryPort marketDataQueryPort,
+            SymbolConfigService symbolConfigService,
+            MeterRegistry meterRegistry) {
         this.strategyService = strategyService;
         this.alertService = alertService;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.stringRedisTemplate = stringRedisTemplate;
-        this.marketDataService = marketDataService;
+        this.marketDataQueryPort = marketDataQueryPort;
         this.symbolConfigService = symbolConfigService;
+        this.meterRegistry = meterRegistry;
         
         log.info("StrategyMonitorService initialized - will check strategies every 10 seconds");
     }
@@ -149,6 +135,7 @@ public class StrategyMonitorService {
             // 2. 获取当前市场数据
             Map<String, BigDecimal> currentPrices = fetchCurrentPrices();
             if (currentPrices.isEmpty()) {
+                recordSkipped("no_current_prices");
                 log.warn("Failed to fetch current prices");
                 return;
             }
@@ -170,6 +157,21 @@ public class StrategyMonitorService {
         }
     }
 
+    /** 已报告过的跳过：策略 id 与当时的类型、参数；参数改动后算新的一次。 */
+    private final java.util.Set<String> reportedSkips = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** 这个策略以当前的类型与参数第一次被跳过时为 true。 */
+    boolean firstSkipOf(StrategyConfig strategy) {
+        return reportedSkips.add(strategy.getId() + ":"
+                + java.util.Objects.hash(strategy.getStrategyType(), strategy.getParameters()));
+    }
+
+    private void recordSkipped(String reason) {
+        if (meterRegistry != null) {
+            meterRegistry.counter("strategy.monitor.skipped", "reason", reason).increment();
+        }
+    }
+
     /**
      * 检测单个策略
      */
@@ -183,9 +185,18 @@ public class StrategyMonitorService {
         }
         strategyType = strategyType.trim().toUpperCase(Locale.ROOT);
 
-        if (params == null) {
+        // FR-10：与校验共用参数规则；缺失或越界的旧配置不再换成默认值执行
+        Optional<StrategyParameterRules.Values> checked = StrategyParameterRules.values(strategyType, params);
+        if (checked.isEmpty()) {
+            recordSkipped("invalid_parameters");
+            // 审查 R-06：同一策略的同一组参数只报一次（此前每 10 秒一条）；列表里已标出「参数不合规，未执行」
+            if (firstSkipOf(strategy)) {
+                log.warn("策略参数不合规则或类型不执行，跳过: strategyId={}, type={}, problems={}",
+                        strategy.getId(), strategyType, StrategyParameterRules.check(strategyType, params));
+            }
             return;
         }
+        StrategyParameterRules.Values values = checked.get();
         
         // 获取策略适用的币种
         List<String> symbols = getStrategySymbols(strategy);
@@ -193,6 +204,7 @@ public class StrategyMonitorService {
         for (String symbol : symbols) {
             BigDecimal currentPrice = currentPrices.get(symbol);
             if (currentPrice == null) {
+                recordSkipped("missing_symbol_price");
                 continue;
             }
             
@@ -200,21 +212,21 @@ public class StrategyMonitorService {
             
             switch (strategyType) {
                 case "PRICE_SPIKE":
-                    alert = checkPriceSpike(strategy, symbol, currentPrice, params);
+                    alert = checkPriceSpike(strategy, symbol, currentPrice, values);
                     break;
                 case "PRICE_DROP":
-                    alert = checkPriceDrop(strategy, symbol, currentPrice, params);
+                    alert = checkPriceDrop(strategy, symbol, currentPrice, values);
                     break;
                 case "VOLUME_ANOMALY":
                 case "VOLUME_ALERT":
-                    alert = checkVolumeAnomaly(strategy, symbol, currentPrice, params);
+                    alert = checkVolumeAnomaly(strategy, symbol, currentPrice, values);
                     break;
                 case "WHALE_TRADE":
                 case "WHALE_ALERT":
-                    alert = checkWhaleTrade(strategy, symbol, currentPrice, params);
+                    alert = checkWhaleTrade(strategy, symbol, currentPrice, values);
                     break;
                 default:
-                    log.debug("Unknown strategy type: {}", strategyType);
+                    throw new IllegalStateException("参数规则放行了引擎不执行的类型: " + strategyType);
             }
             
             if (alert != null) {
@@ -250,9 +262,9 @@ public class StrategyMonitorService {
      * @return 如果触发预警，返回AlertRecord对象；否则返回null
      */
     private AlertRecord checkPriceSpike(StrategyConfig strategy, String symbol, 
-                                        BigDecimal currentPrice, Map<String, Object> params) {
-        double threshold = getDoubleParam(params, "threshold", 5.0);
-        int timeWindow = getIntParam(params, "timeWindow", 60); // 分钟
+                                        BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        double threshold = params.decimal("threshold");
+        int timeWindow = params.whole("timeWindow"); // 分钟
         
         // 检查冷却期
         String cooldownKey = strategy.getId() + "_" + symbol + "_SPIKE";
@@ -266,13 +278,11 @@ public class StrategyMonitorService {
             return null;
         }
         
-        // 计算涨幅
-        BigDecimal change = currentPrice.subtract(oldPrice)
-            .divide(oldPrice, 6, RoundingMode.HALF_UP)
-            .multiply(new BigDecimal("100"));
+        // 计算涨幅；判定与策略预览共用（FR-42）
+        BigDecimal change = StrategyTriggers.changePercent(currentPrice, oldPrice);
         
         // 检查是否超过阈值（正向涨幅）
-        if (change.doubleValue() >= threshold) {
+        if (StrategyTriggers.priceSpikes(change, threshold)) {
             setCooldown(cooldownKey);
             
             return AlertRecord.builder()
@@ -301,9 +311,9 @@ public class StrategyMonitorService {
      * 检测价格暴跌策略
      */
     private AlertRecord checkPriceDrop(StrategyConfig strategy, String symbol, 
-                                       BigDecimal currentPrice, Map<String, Object> params) {
-        double threshold = getDoubleParam(params, "threshold", 3.0);
-        int timeWindow = getIntParam(params, "timeWindow", 30); // 分钟
+                                       BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        double threshold = params.decimal("threshold");
+        int timeWindow = params.whole("timeWindow"); // 分钟
         
         // 检查冷却期
         String cooldownKey = strategy.getId() + "_" + symbol + "_DROP";
@@ -317,13 +327,11 @@ public class StrategyMonitorService {
             return null;
         }
         
-        // 计算跌幅
-        BigDecimal change = currentPrice.subtract(oldPrice)
-            .divide(oldPrice, 6, RoundingMode.HALF_UP)
-            .multiply(new BigDecimal("100"));
+        // 计算跌幅；判定与策略预览共用（FR-42）
+        BigDecimal change = StrategyTriggers.changePercent(currentPrice, oldPrice);
         
         // 检查是否超过阈值（负向跌幅）
-        if (change.doubleValue() <= -threshold) {
+        if (StrategyTriggers.priceDrops(change, threshold)) {
             setCooldown(cooldownKey);
             
             return AlertRecord.builder()
@@ -355,11 +363,10 @@ public class StrategyMonitorService {
      * VOLUME_ANOMALY 只存在于前端而后台不执行。
      */
     private AlertRecord checkVolumeAnomaly(StrategyConfig strategy, String symbol,
-                                           BigDecimal currentPrice, Map<String, Object> params) {
-        double multiplier = getDoubleParam(params, "multiplier",
-                SystemConstants.AlertThresholds.VOLUME_MULTIPLIER_THRESHOLD.doubleValue());
-        int baseWindowHours = Math.max(1, getIntParam(params, "baseWindow", 24));
-        int limit = Math.min(1000, Math.max(3, baseWindowHours * 60 + 1));
+                                           BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        double multiplier = params.decimal("multiplier");
+        int baseWindowHours = params.whole("baseWindow");
+        int limit = StrategyTriggers.volumeBaselineBars(baseWindowHours) + 1;
 
         List<MarketDataDTO.KlineData> klines = fetchRecentMinuteKlines(symbol, limit);
         if (klines.size() < 3) {
@@ -376,13 +383,8 @@ public class StrategyMonitorService {
                 .map(kline -> parsePositiveDecimal(kline.getVolume()))
                 .filter(Objects::nonNull)
                 .toList();
-        BigDecimal averageVolume = average(baselineVolumes);
-        if (averageVolume == null || averageVolume.compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
-        }
-
-        BigDecimal ratio = latestVolume.divide(averageVolume, 6, RoundingMode.HALF_UP);
-        if (ratio.doubleValue() < multiplier) {
+        BigDecimal ratio = StrategyTriggers.volumeRatio(latestVolume, baselineVolumes);
+        if (!StrategyTriggers.volumeAnomalous(ratio, multiplier)) {
             return null;
         }
 
@@ -418,10 +420,8 @@ public class StrategyMonitorService {
      * 代理指标；更细粒度的逐笔巨鲸识别由 Flink/交易流侧继续承担。
      */
     private AlertRecord checkWhaleTrade(StrategyConfig strategy, String symbol,
-                                        BigDecimal currentPrice, Map<String, Object> params) {
-        double configuredAmount = getDoubleParam(params, "minAmount",
-                SystemConstants.AlertThresholds.WHALE_TRADE_THRESHOLD.doubleValue());
-        BigDecimal minAmount = BigDecimal.valueOf(Math.max(1.0d, configuredAmount));
+                                        BigDecimal currentPrice, StrategyParameterRules.Values params) {
+        BigDecimal minAmount = BigDecimal.valueOf(params.decimal("minAmount"));
 
         List<MarketDataDTO.KlineData> klines = fetchRecentMinuteKlines(symbol, 1);
         if (klines.isEmpty()) {
@@ -429,7 +429,7 @@ public class StrategyMonitorService {
         }
 
         BigDecimal quoteAmount = resolveQuoteVolume(klines.get(0), currentPrice);
-        if (quoteAmount == null || quoteAmount.compareTo(minAmount) < 0) {
+        if (!StrategyTriggers.whaleTrade(quoteAmount, minAmount)) {
             return null;
         }
 
@@ -467,49 +467,21 @@ public class StrategyMonitorService {
     Map<String, BigDecimal> fetchCurrentPrices() {
         Map<String, BigDecimal> prices = new HashMap<>();
         List<String> missingSymbols = new ArrayList<>();
-        List<String> supportedSymbols = getSupportedSymbolsForMonitoring();
-        
-        // 优先从 Redis 读取 Collector 写入的融合价格
-        for (String symbol : supportedSymbols) {
-            BigDecimal cachedPrice = readFusedPriceFromRedis(symbol);
-            if (cachedPrice != null) {
-                prices.put(symbol, cachedPrice);
-            }
-        }
-        
-        // Redis 缺失时只使用本地行情服务，它内部会走 Redis 实时缓存和 ClickHouse 最新K线。
-        for (String symbol : supportedSymbols) {
-            if (!prices.containsKey(symbol)) {
-                try {
-                    MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol);
-                    BigDecimal price = priceData == null ? null : priceData.getPrice();
-                    if (price != null && price.compareTo(BigDecimal.ZERO) > 0) {
-                        prices.put(symbol, price);
-                    } else {
-                        missingSymbols.add(symbol);
-                    }
-                } catch (Exception e) {
+        for (String symbol : getSupportedSymbolsForMonitoring()) {
+            try {
+                MarketDataDTO.PriceData quote = marketDataQueryPort.getCurrentQuote(symbol, "fused");
+                if (quote != null && quote.isRealtimeAvailable(java.time.Instant.now())) {
+                    prices.put(symbol, quote.getPrice());
+                } else {
                     missingSymbols.add(symbol);
-                    log.debug("Local market price lookup failed for {}: {}", symbol, e.getMessage());
                 }
+            } catch (Exception failure) {
+                missingSymbols.add(symbol);
+                log.debug("Strategy quote lookup failed: symbol={}, type={}", symbol, failure.getClass().getSimpleName());
             }
         }
-
         warnMissingPricesIfNeeded(missingSymbols);
-        
         return prices;
-    }
-
-    private BigDecimal readFusedPriceFromRedis(String symbol) {
-        try {
-            String cachedPrice = stringRedisTemplate.opsForValue().get(
-                    RedisKeys.buildMarketFusedPriceKey(symbol));
-            BigDecimal price = toBigDecimal(cachedPrice);
-            return price != null && price.compareTo(BigDecimal.ZERO) > 0 ? price : null;
-        } catch (Exception e) {
-            log.debug("Redis fused price read failed for {}: {}", symbol, e.getMessage());
-            return null;
-        }
     }
 
     private void warnMissingPricesIfNeeded(List<String> missingSymbols) {
@@ -522,33 +494,6 @@ public class StrategyMonitorService {
         }
         lastMissingPriceWarnAtMs = now;
         log.warn("Strategy monitor skipped symbols without local market price: {}", missingSymbols);
-    }
-
-    private BigDecimal toBigDecimal(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof BigDecimal decimal) {
-            return decimal;
-        }
-        if (value instanceof Number number) {
-            return BigDecimal.valueOf(number.doubleValue());
-        }
-        if (value instanceof Map<?, ?> map) {
-            Object nestedValue = map.get("value");
-            if (nestedValue != null) {
-                return toBigDecimal(nestedValue);
-            }
-        }
-        String text = value.toString();
-        if (text == null || text.isBlank()) {
-            return null;
-        }
-        try {
-            return new BigDecimal(text.trim());
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     /**
@@ -606,7 +551,7 @@ public class StrategyMonitorService {
 
     private List<MarketDataDTO.KlineData> fetchRecentMinuteKlines(String symbol, int limit) {
         try {
-            MarketDataDTO.KlineResponse response = marketDataService.getKlineData(
+            MarketDataDTO.KlineResponse response = marketDataQueryPort.getKlineData(
                     MarketDataDTO.KlineQueryRequest.builder()
                             .symbol(symbol)
                             .interval("1m")
@@ -635,17 +580,6 @@ public class StrategyMonitorService {
             return null;
         }
         return volume.multiply(currentPrice);
-    }
-
-    private BigDecimal average(List<BigDecimal> values) {
-        if (values == null || values.isEmpty()) {
-            return null;
-        }
-        BigDecimal sum = BigDecimal.ZERO;
-        for (BigDecimal value : values) {
-            sum = sum.add(value);
-        }
-        return sum.divide(BigDecimal.valueOf(values.size()), 8, RoundingMode.HALF_UP);
     }
 
     private BigDecimal parsePositiveDecimal(String value) {
@@ -772,45 +706,9 @@ public class StrategyMonitorService {
         try {
             stringRedisTemplate.opsForValue().set(
                     RedisKeys.buildStrategyCooldownKey(key), "1",
-                    COOLDOWN_MINUTES, java.util.concurrent.TimeUnit.MINUTES);
+                    StrategyTriggers.COOLDOWN.toMinutes(), java.util.concurrent.TimeUnit.MINUTES);
         } catch (Exception e) {
             log.warn("Redis cooldown set failed for {}: {}", key, e.getMessage());
-        }
-    }
-
-    /**
-     * 获取double参数
-     */
-    private double getDoubleParam(Map<String, Object> params, String key, double defaultValue) {
-        Object value = params.get(key);
-        if (value == null) {
-            return defaultValue;
-        }
-        if (value instanceof Number) {
-            return ((Number) value).doubleValue();
-        }
-        try {
-            return Double.parseDouble(value.toString());
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
-    }
-
-    /**
-     * 获取int参数
-     */
-    private int getIntParam(Map<String, Object> params, String key, int defaultValue) {
-        Object value = params.get(key);
-        if (value == null) {
-            return defaultValue;
-        }
-        if (value instanceof Number) {
-            return ((Number) value).intValue();
-        }
-        try {
-            return Integer.parseInt(value.toString());
-        } catch (NumberFormatException e) {
-            return defaultValue;
         }
     }
 

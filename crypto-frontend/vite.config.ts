@@ -80,6 +80,12 @@ export default defineConfig({
               tags: ['$initial'],
               test: /node_modules/,
             },
+            {
+              // Shared boot code ships together instead of paying for several tiny compressed files.
+              name: 'bootstrap',
+              tags: ['$initial'],
+              test: /[/\\]src[/\\]/,
+            },
           ],
         },
       },
@@ -120,6 +126,8 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'browser',
+          // Bind the browser project's API before opening its first page; keep it on loopback.
+          api: { host: '127.0.0.1' },
           include: ['tests/browser/**/*.test.{ts,tsx}'],
           setupFiles: ['./scripts/lib/vitest-guards.ts', './scripts/lib/vitest-matchers-guard.ts'],
           browser: {

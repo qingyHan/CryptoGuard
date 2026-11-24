@@ -63,6 +63,11 @@ class PaperTradingOpenApiContractTest {
                 .andExpect(jsonPath("$.paths['/api/paper-trading/accounts/{accountId}/feed/realtime'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/paper-trading/accounts/{accountId}/performance'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/paper-trading/accounts/{accountId}/trades'].get").exists())
+                // FR-17：账户列表、停止、软删除
+                .andExpect(jsonPath("$.paths['/api/paper-trading/accounts'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/paper-trading/accounts/{accountId}/stop'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/paper-trading/accounts/{accountId}'].delete").exists())
+                .andExpect(jsonPath("$.components.schemas.PaperTradingAccountSummary.properties.status").exists())
                 .andExpect(jsonPath("$.components.schemas.PaperTradingBarRequest.required")
                         .value(hasItems("timestamp", "close")))
                 .andExpect(jsonPath("$.components.schemas.PaperTradingRealtimeFeedRequest").exists())

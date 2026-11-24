@@ -275,16 +275,12 @@ public class SymbolConfigController {
      */
     @PostMapping("/batch-import")
     public ApiResponse<Map<String, Object>> batchImportSymbols(@Valid @RequestBody SymbolBatchImportRequest request) {
-        try {
-            Map<String, Object> result = symbolConfigService.batchImportCollectableSymbols(
-                    request == null ? List.of() : request.getSymbols(),
-                    request == null ? null : request.getQuoteCurrency(),
-                    request == null ? null : request.getIsActive(),
-                    request == null ? null : request.getCollectEnabled());
-            return ApiResponse.success(result);
-        } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        Map<String, Object> result = symbolConfigService.batchImportCollectableSymbols(
+                request == null ? List.of() : request.getSymbols(),
+                request == null ? null : request.getQuoteCurrency(),
+                request == null ? null : request.getIsActive(),
+                request == null ? null : request.getCollectEnabled());
+        return ApiResponse.success(result);
     }
 
     /**
@@ -294,15 +290,11 @@ public class SymbolConfigController {
     public ApiResponse<Map<String, Object>> updateCandidateStatus(
             @PathVariable String symbol,
             @RequestParam boolean enabled) {
-        try {
-            int affected = symbolConfigService.updateCandidateStatus(symbol, enabled);
-            return ApiResponse.success(Map.of(
-                    "symbol", symbol,
-                    "enabled", enabled,
-                    "affectedRows", affected));
-        } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        int affected = symbolConfigService.updateCandidateStatus(symbol, enabled);
+        return ApiResponse.success(Map.of(
+                "symbol", symbol,
+                "enabled", enabled,
+                "affectedRows", affected));
     }
 
     private List<SymbolConfigView> toSymbolConfigViewList(List<SymbolConfig> symbols) {

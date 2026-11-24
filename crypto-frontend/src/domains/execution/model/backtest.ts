@@ -1,11 +1,12 @@
 /**
  * Backtests: the strategies the engine runs, their parameters, a run's settings and the recent runs.
- * The backend replaces a strategy parameter that is out of range with its default without a word, so
- * every range here is the backend's own and is checked before a run is sent; the other settings are
- * checked as the backend checks them (a window of at most 31 days, a fee of at most 10%).
+ * Strategy and money settings are checked against the execution contract before a run is sent;
+ * invalid parameters are refused, not replaced with defaults. The window is at most 31 days,
+ * fees at most 10%, and integer slippage must leave a positive sell price.
  */
 import { normalizeSymbol } from '@/domains/market/model'
 import { isRecord, momentIn, numberIn, textIn } from '@/shared/lib/fields'
+import { MAX_SLIPPAGE_BPS } from './execution-costs'
 
 interface StrategyParameter {
   key: string
@@ -186,7 +187,7 @@ export function backtestProblems(draft: BacktestDraft): Partial<Record<BacktestF
   if (draft.initialCash.trim() === '' || !Number.isFinite(cash) || cash <= 0) problems.initialCash = '初始资金须大于 0'
   const fee = numberProblem(draft.feePct, '手续费率（%）', 0, 10, 4)
   if (fee !== undefined) problems.feePct = fee
-  const slippage = numberProblem(draft.slippageBps, '滑点（bps）', 0, 10_000, 0)
+  const slippage = numberProblem(draft.slippageBps, '滑点（bps）', 0, MAX_SLIPPAGE_BPS, 0)
   if (slippage !== undefined) problems.slippageBps = slippage
   const position = Number(draft.positionPct)
   if (draft.positionPct.trim() === '' || !Number.isFinite(position) || position <= 0 || position > 100) {
@@ -222,7 +223,7 @@ export function backtestProblems(draft: BacktestDraft): Partial<Record<BacktestF
   return problems
 }
 
-/** The body of `POST /backtests/runs` (`BacktestParams`): times in epoch ms, shares as fractions. */
+/** The body of `POST /backtests/jobs` (`BacktestParams`): times in epoch ms, shares as fractions. */
 export function backtestBody(draft: BacktestDraft): Readonly<Record<string, unknown>> {
   const strategy = strategyOf(draft.strategy)
   const typed = draft.parameters[draft.strategy] ?? {}
@@ -246,22 +247,72 @@ const RUN_ID = /^[a-f0-9]{32}$/
 
 const isRunId = (text: string | undefined): text is string => text !== undefined && RUN_ID.test(text)
 
-export interface CreatedRun {
-  runId: string
-  dataVersion: string | undefined
-  engineMode: string | undefined
-  dataSource: string | undefined
+type BacktestJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+
+/** How far a running job has got; the backend reports the step, never a percentage. */
+export type BacktestJobPhase = 'queued' | 'loading-data' | 'running-strategy' | 'persisting' | 'done'
+
+const JOB_STATUSES: Readonly<Record<string, BacktestJobStatus>> = {
+  QUEUED: 'queued',
+  RUNNING: 'running',
+  SUCCEEDED: 'succeeded',
+  FAILED: 'failed',
+  CANCELLED: 'cancelled',
 }
 
-/** The answer to a new run: its id (32 hex digits) and how its data was read. */
-export function createdRunOf(data: unknown): CreatedRun {
-  const runId = isRecord(data) ? textIn(data, 'runId') : undefined
-  if (!isRunId(runId) || !isRecord(data)) throw new TypeError('回测创建响应格式无效')
+const JOB_PHASES: Readonly<Record<string, BacktestJobPhase>> = {
+  QUEUED: 'queued',
+  LOADING_DATA: 'loading-data',
+  RUNNING_STRATEGY: 'running-strategy',
+  PERSISTING: 'persisting',
+  DONE: 'done',
+}
+
+/** A backtest the backend runs on its own: submitted, then read until it ends. */
+export interface BacktestJob {
+  jobId: string
+  status: BacktestJobStatus
+  phase: BacktestJobPhase | undefined
+  /** A cancel was asked for; a running job stops at its next check, or finishes if it was already saving. */
+  cancelRequested: boolean
+  /** The run it made, once it succeeded (32 hex digits). */
+  runId: string | undefined
+  dataSource: string | undefined
+  engineMode: string | undefined
+  dataVersion: string | undefined
+  errorCode: number | undefined
+  /** The backend's reason for a rule it enforced; a generic line for an internal error. */
+  errorMessage: string | undefined
+  submittedAt: number | undefined
+  startedAt: number | undefined
+  finishedAt: number | undefined
+}
+
+export const jobActive = (job: BacktestJob | undefined): boolean =>
+  job?.status === 'queued' || job?.status === 'running'
+
+/** A job as the backend answers it; one without an id or a known status is not one. */
+export function backtestJobOf(data: unknown): BacktestJob {
+  const jobId = isRecord(data) ? textIn(data, 'jobId') : undefined
+  const status = isRecord(data) ? JOB_STATUSES[textIn(data, 'status') ?? ''] : undefined
+  if (!isRecord(data) || !isRunId(jobId) || status === undefined) throw new TypeError('回测任务响应格式无效')
+  const runId = textIn(data, 'runId')
+  if (status === 'succeeded' && !isRunId(runId)) throw new TypeError('回测任务响应格式无效')
+  const code = numberIn(data, 'errorCode')
   return {
-    runId,
-    dataVersion: textIn(data, 'dataVersion'),
-    engineMode: textIn(data, 'engineMode'),
+    jobId,
+    status,
+    phase: JOB_PHASES[textIn(data, 'phase') ?? ''],
+    cancelRequested: data['cancelRequested'] === true,
+    runId: isRunId(runId) ? runId : undefined,
     dataSource: textIn(data, 'dataSource'),
+    engineMode: textIn(data, 'engineMode'),
+    dataVersion: textIn(data, 'dataVersion'),
+    errorCode: code !== undefined && Number.isSafeInteger(code) ? code : undefined,
+    errorMessage: textIn(data, 'errorMessage'),
+    submittedAt: momentIn(data, 'createdAt'),
+    startedAt: momentIn(data, 'startedAt'),
+    finishedAt: momentIn(data, 'finishedAt'),
   }
 }
 

@@ -101,7 +101,8 @@ export function AccountForm({
           </label>
         </div>
         <p className="text-xs text-text-3">
-          模拟盘引擎不计算策略信号，策略只作为账户标签；只有调试模式手动写入的买卖会成交。
+          策略账户的信号由后端按最近 K
+          线计算（与回测同一实现，默认参数）；手动信号账户只有调试模式手动写入的买卖会成交。
         </p>
         <div className="grid grid-cols-2 gap-3">
           <TextField

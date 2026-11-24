@@ -34,6 +34,7 @@ _PRINCIPAL_FIELDS = {
     "principalType",
     "requestId",
     "scope",
+    "tenantId",
     "userId",
 }
 _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$")
@@ -151,6 +152,7 @@ def _verify_principal_context(request: Request, active_secret: str) -> dict | No
     principal_type = payload.get("principalType")
     scope = payload.get("scope")
     user_id = payload.get("userId")
+    tenant_id = payload.get("tenantId")
     issued_at = payload.get("issuedAt")
     expires_at = payload.get("expiresAt")
     if (
@@ -169,13 +171,17 @@ def _verify_principal_context(request: Request, active_secret: str) -> dict | No
         or expires_at <= int(time.time())
     ):
         return None
-    if principal_type == "USER" and (
-        not isinstance(user_id, int) or isinstance(user_id, bool) or user_id <= 0
+    if principal_type == "USER" and not all(
+        _positive_bigint(value) for value in (user_id, tenant_id)
     ):
         return None
-    if principal_type == "SERVICE" and user_id is not None:
+    if principal_type == "SERVICE" and (user_id is not None or tenant_id is not None):
         return None
     return payload
+
+
+def _positive_bigint(value: object) -> bool:
+    return type(value) is int and 0 < value <= 2**63 - 1
 
 
 async def _consume_principal_nonce(request: Request, encoded: str) -> bool:

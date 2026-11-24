@@ -1,5 +1,6 @@
 package com.crypto.api.security;
 
+import com.crypto.api.exception.BusinessException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -25,10 +26,11 @@ public final class CurrentUserContext {
         return null;
     }
 
-    public static Long tenantIdOrDefault() {
+    public static Long requireTenantId() {
         AuthContext context = get();
-        if (context == null || context.getTenantId() == null) {
-            return 1L;
+        if (context == null || context.getUserId() == null || context.getUserId() <= 0
+                || context.getTenantId() == null || context.getTenantId() <= 0) {
+            throw BusinessException.unauthenticated("缺少有效的租户身份");
         }
         return context.getTenantId();
     }
@@ -36,6 +38,14 @@ public final class CurrentUserContext {
     public static Long userIdOrNull() {
         AuthContext context = get();
         return context == null ? null : context.getUserId();
+    }
+
+    /** 管理员权限和共享资源的可见性均限于当前租户。 */
+    public static boolean canAccessTenantResource(Long tenantId, Long ownerId) {
+        AuthContext context = get();
+        return context != null && context.getUserId() != null && tenantId != null
+                && tenantId.equals(context.getTenantId())
+                && (context.hasRole("ADMIN") || ownerId == null || ownerId.equals(context.getUserId()));
     }
 
     /**

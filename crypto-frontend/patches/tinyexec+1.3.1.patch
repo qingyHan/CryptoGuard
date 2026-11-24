@@ -1,0 +1,18 @@
+diff --git a/node_modules/tinyexec/dist/main.mjs b/node_modules/tinyexec/dist/main.mjs
+index 772f5444..1eb19601 100644
+--- a/node_modules/tinyexec/dist/main.mjs
++++ b/node_modules/tinyexec/dist/main.mjs
+@@ -6 +6,2 @@
+-import { PassThrough } from "node:stream";
++import { PassThrough } from "node:stream";
++import { StringDecoder } from "node:string_decoder";
+@@ -219 +220,2 @@
+-	let output = "";
++	let output = "";
++	const decoder = new StringDecoder("utf8");
+@@ -221 +223 @@ async function readStream(stream) {
+-		for await (const chunk of stream) output += chunk.toString();
++		for await (const chunk of stream) output += typeof chunk === "string" ? decoder.end() + chunk : decoder.write(chunk);
+@@ -223 +225 @@ async function readStream(stream) {
+-	return output;
++	return output + decoder.end();

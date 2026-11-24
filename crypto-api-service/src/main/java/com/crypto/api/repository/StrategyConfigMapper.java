@@ -18,7 +18,7 @@ import java.util.Map;
 public interface StrategyConfigMapper extends BaseMapper<StrategyConfig> {
 
     @Select("SELECT strategy_type AS type, COUNT(*) AS count FROM strategy_config "
-            + "WHERE tenant_id = #{tenantId} "
+            + "WHERE tenant_id = #{tenantId} AND is_deleted = 0 "
             + "AND (#{admin} = TRUE OR user_id IS NULL OR user_id = #{userId}) "
             + "GROUP BY strategy_type")
     List<Map<String, Object>> countByType(

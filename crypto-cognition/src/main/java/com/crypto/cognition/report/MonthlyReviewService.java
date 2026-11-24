@@ -1,8 +1,10 @@
 package com.crypto.cognition.report;
 
+import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -15,6 +17,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import com.crypto.common.utils.DateTimeUtil;
 
+import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +30,7 @@ import java.util.UUID;
  * Java 负责事务、控制和数据整合，从 MySQL {@code decision_journals} 检索用户当月的决策快照历史，
  * 从 ClickHouse {@code cog_feedback_log} 统计全局建议接受率（该表不含 user_id，不能冒充个人胜率）；
  * 随后向无状态的 Python Sidecar 发起认知诊断请求；
- * 最终将产出的 Markdown 报告及其指标可用性持久化至 ClickHouse {@code crypto_data.user_monthly_reports} 中。
+ * 最终将报告按租户与用户归档至 ClickHouse {@code crypto_data.tenant_monthly_reports}。
  * Python 或模型不可用时，Java 生成字段兼容且不调用模型的本地模板报告。
  * </p>
  *
@@ -58,37 +62,29 @@ public class MonthlyReviewService {
     /**
      * 生成月度个人认知诊断与复盘报告，并落库 ClickHouse。
      *
-     * @param userId 用户 ID
+     * @param principal 当前用户的认证归属
      * @param year   年份
      * @param month  月份
      * @return 生成的报告 Markdown 内容
      */
-    public String generateMonthlyReport(Long userId, int year, int month) {
-        if (userId == null || userId <= 0) {
-            throw new IllegalArgumentException("userId must be positive");
-        }
+    public String generateMonthlyReport(DecisionPrincipal principal, int year, int month) {
         if (year < 2000 || year > 2200 || month < 1 || month > 12) {
             throw new IllegalArgumentException("year/month is out of range");
         }
-        log.info("开始为用户 {} 生成月度认知报告, 周期: {}-{}", userId, year, month);
-        
-        String yearMonth = String.format("%04d-%02d", year, month);
+        YearMonth period = YearMonth.of(year, month);
+        log.info("开始生成月度认知报告: tenantId={}, userId={}, period={}",
+                principal.tenantId(), principal.userId(), period);
+        String decisionHistoryJson = fetchDecisionHistoryJson(principal, period);
 
         // cog_feedback_log 没有 user_id，这里只能提供全局建议接受率作为背景，不是个人胜率或收益。
         FeedbackMetric feedbackMetric = calculateFeedbackMetric(year, month);
         log.info("周期 {} 的全局建议接受率状态: status={}, samples={}",
-                yearMonth, feedbackMetric.status(), feedbackMetric.sampleCount());
-
-        // 第二步：从 MySQL 拉取用户当月的决策行为快照。
-        String decisionHistoryJson = fetchDecisionHistoryJson(userId, yearMonth);
-
-        // 第三步：请求 Python Sidecar 生成月度诊断报告。
+                period, feedbackMetric.status(), feedbackMetric.sampleCount());
         String reportMarkdown = callPythonReviewEngine(
-                userId, year, month, feedbackMetric, decisionHistoryJson);
+                principal.userId(), year, month, feedbackMetric, decisionHistoryJson);
 
-        // 第四步：生成报告 ID，并归档到 ClickHouse 月报表。
         String reportId = UUID.randomUUID().toString().replace("-", "");
-        saveReportToClickHouse(reportId, userId, yearMonth, reportMarkdown, feedbackMetric);
+        saveReportToClickHouse(reportId, principal, period.toString(), reportMarkdown, feedbackMetric);
 
         return reportMarkdown;
     }
@@ -121,29 +117,30 @@ public class MonthlyReviewService {
     }
 
     /**
-     * 从 MySQL 中检索当月该用户的所有决策轨迹。
+     * 从 MySQL 中检索当前租户内该用户当月的决策轨迹。
      */
-    private String fetchDecisionHistoryJson(Long userId, String yearMonth) {
+    private String fetchDecisionHistoryJson(DecisionPrincipal principal, YearMonth period) {
+        String sql = """
+                SELECT action_type, action_detail, feature_snapshot, created_at
+                FROM decision_journals
+                WHERE tenant_id = ? AND user_id = ? AND created_at >= ? AND created_at < ?
+                ORDER BY created_at ASC
+                """;
+        LocalDateTime from = period.atDay(1).atStartOfDay();
+        LocalDateTime until = period.plusMonths(1).atDay(1).atStartOfDay();
+        List<Map<String, Object>> history = mysqlJdbcTemplate.query(sql, (rs, rowNum) -> {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("actionType", rs.getString("action_type"));
+            map.put("actionDetail", rs.getString("action_detail"));
+            map.put("featureSnapshot", rs.getString("feature_snapshot"));
+            map.put("createdAt", DateTimeUtil.formatUtcInstant(
+                    DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("created_at"))));
+            return map;
+        }, principal.tenantId(), principal.userId(), from, until);
         try {
-            String sql = "SELECT action_type, action_detail, feature_snapshot, created_at " +
-                         "FROM decision_journals " +
-                         "WHERE user_id = ? AND DATE_FORMAT(created_at, '%Y-%m') = ? " +
-                         "ORDER BY created_at ASC";
-            
-            List<Map<String, Object>> history = mysqlJdbcTemplate.query(sql, (rs, rowNum) -> {
-                Map<String, Object> map = new LinkedHashMap<>();
-                map.put("actionType", rs.getString("action_type"));
-                map.put("actionDetail", rs.getString("action_detail"));
-                map.put("featureSnapshot", rs.getString("feature_snapshot"));
-                map.put("createdAt", DateTimeUtil.formatUtcInstant(
-                        DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("created_at"))));
-                return map;
-            }, userId, yearMonth);
-            
             return objectMapper.writeValueAsString(history);
-        } catch (Exception e) {
-            log.error("从 MySQL 查询用户当月决策记录失败: {}", e.getMessage());
-            return "[]";
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("月度决策记录序列化失败", e);
         }
     }
 
@@ -183,12 +180,18 @@ public class MonthlyReviewService {
                 recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
                 return generateLocalFallbackReport(userId, year, month, feedbackMetric);
             }
+            String markdown = responseDto.getReportMarkdown();
+            if (markdown.startsWith("# ⚠️ 月度认知复盘与诊断报告 (生成降级)")) {
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
+                log.info("Python Sidecar 月度复盘返回确定性降级报告");
+                return markdown;
+            }
             outcomeRecorder.record(
                     CognitionSidecarOutcomeRecorder.Capability.MONTHLY_REVIEW,
                     CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
                     CognitionSidecarOutcomeRecorder.Reason.NONE);
             log.info("Python Sidecar 月度认知复盘报告生成成功");
-            return responseDto.getReportMarkdown();
+            return markdown;
         } catch (Exception e) {
             recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
             log.warn("Python Sidecar 月度复盘失败，自动触发本地降级: type={}",
@@ -234,29 +237,19 @@ public class MonthlyReviewService {
      */
     private void saveReportToClickHouse(
             String reportId,
-            Long userId,
+            DecisionPrincipal principal,
             String yearMonth,
             String content,
             FeedbackMetric feedbackMetric) {
-        String sql = "INSERT INTO crypto_data.user_monthly_reports "
-                + "(report_id, user_id, year_month, content, feedback_metric_status, "
+        String sql = "INSERT INTO crypto_data.tenant_monthly_reports "
+                + "(report_id, tenant_id, user_id, year_month, content, feedback_metric_status, "
                 + "feedback_sample_count, recommendation_acceptance_rate) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?)";
-        try {
-            clickHouseJdbcTemplate.update(
-                    sql,
-                    reportId,
-                    userId,
-                    yearMonth,
-                    content,
-                    feedbackMetric.status(),
-                    feedbackMetric.sampleCount(),
-                    feedbackMetric.acceptanceRate());
-            log.info("月度报告成功持久化至 ClickHouse: reportId={}, yearMonth={}", reportId, yearMonth);
-        } catch (Exception e) {
-            log.error("月度报告持久化至 ClickHouse 失败: {}", e.getMessage(), e);
-            throw new RuntimeException("ClickHouse 写入失败: " + e.getMessage(), e);
-        }
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+        clickHouseJdbcTemplate.update(
+                sql, reportId, principal.tenantId(), principal.userId(), yearMonth, content,
+                feedbackMetric.status(), feedbackMetric.sampleCount(), feedbackMetric.acceptanceRate());
+        log.info("月度报告已归档: reportId={}, tenantId={}, userId={}, period={}",
+                reportId, principal.tenantId(), principal.userId(), yearMonth);
     }
 
     // Java 与 Python 之间的月报请求和响应契约。

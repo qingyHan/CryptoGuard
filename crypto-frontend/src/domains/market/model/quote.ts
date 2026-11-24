@@ -24,9 +24,17 @@ interface SourceReading {
   observedAt: number | undefined
 }
 
-export interface FusedQuote {
+export interface QuoteValidity {
+  availability?: 'AVAILABLE' | 'UNAVAILABLE' | 'UNKNOWN' | undefined
+  /** Producer calculation time, used to order snapshots and withdrawals. */
+  generatedAt?: number | undefined
+  /** Absolute deadline derived from the source events; never extended by a read. */
+  validUntil?: number | undefined
+}
+
+export interface QuoteUpdate extends QuoteValidity {
   symbol: string
-  price: number
+  price: number | undefined
   /** When the fused snapshot was made (epoch ms), when known. */
   at: number | undefined
   /**
@@ -39,8 +47,13 @@ export interface FusedQuote {
   sources: SourceReading[]
   /** Sources the engine excluded from this snapshot, by name. */
   excluded: string[]
-  /** Weights, trust and the price's origin; only REST snapshots carry them. */
+  /** Weights, trust and origin from this same REST or pushed snapshot. */
   detail?: SnapshotDetail
+}
+
+/** A priced snapshot, which may be historical or expired. Availability is checked separately. */
+export interface FusedQuote extends QuoteUpdate {
+  price: number
 }
 
 /** The fields of a fused snapshot as both the REST endpoint and the price topic send them. */
@@ -58,6 +71,11 @@ export interface FusedSnapshot {
   connectedSourceCount?: unknown
   selectedSourceCount?: unknown
   sourceWeights?: unknown
+  /** The thresholds the collector fused with (FR-25): `exclusionTrust`, the deviation penalty's. */
+  thresholds?: unknown
+  availability?: unknown
+  generatedAt?: unknown
+  validUntil?: unknown
 }
 
 /**
@@ -67,7 +85,10 @@ export interface FusedSnapshot {
 export function decimalOf(value: unknown): number | undefined {
   if (Array.isArray(value)) return value.length === 2 ? decimalOf(value[1]) : undefined
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
-  if (typeof value === 'string' && /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(value.trim())) return Number(value)
+  if (typeof value === 'string' && /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(value.trim())) {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
   return undefined
 }
 
@@ -75,13 +96,69 @@ function entriesOf(value: unknown): [string, unknown][] {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? Object.entries(value) : []
 }
 
-function instantOf(value: unknown): number | undefined {
+export function quoteInstantOf(value: unknown): number | undefined {
   if (typeof value === 'string') {
     const parsed = Date.parse(value)
-    return Number.isNaN(parsed) ? undefined : parsed
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
   }
   const decimal = decimalOf(value)
-  return decimal !== undefined && decimal > 0 ? decimal : undefined
+  return decimal !== undefined && Number.isSafeInteger(decimal) && decimal > 0 ? decimal : undefined
+}
+
+export function quoteValidityOf(
+  snapshot: Pick<FusedSnapshot, 'availability' | 'generatedAt' | 'validUntil'>,
+): QuoteValidity {
+  return {
+    availability:
+      snapshot.availability === 'AVAILABLE' || snapshot.availability === 'UNAVAILABLE'
+        ? snapshot.availability
+        : 'UNKNOWN',
+    generatedAt:
+      typeof snapshot.generatedAt === 'number' && Number.isSafeInteger(snapshot.generatedAt) && snapshot.generatedAt > 0
+        ? snapshot.generatedAt
+        : undefined,
+    validUntil: quoteInstantOf(snapshot.validUntil),
+  }
+}
+
+export function isQuoteCurrent(quote: QuoteValidity & { at?: number | undefined }, now: number): boolean {
+  return (
+    quote.availability === 'AVAILABLE' &&
+    quote.at !== undefined &&
+    quote.generatedAt !== undefined &&
+    quote.validUntil !== undefined &&
+    quote.validUntil > quote.at &&
+    quote.validUntil > quote.generatedAt &&
+    quote.validUntil > now
+  )
+}
+
+/** The reference label is explicit even for legacy snapshots without validity metadata. */
+export function quoteReferenceLabel(quote: FusedQuote): string | undefined {
+  // Consumers receive the deadline-projected state from useQuoteExpiry, not the raw wire value.
+  if (quote.availability === 'AVAILABLE') return undefined
+  return quote.detail?.origin === 'historical' ? '历史参考价 · 当前报价不可用' : '上次快照 · 当前有效性未确认'
+}
+
+/** A withdrawal is a valid state transition, even though it deliberately carries no price. */
+export function quoteUpdateFrom(snapshot: FusedSnapshot): QuoteUpdate | undefined {
+  const priced = fusedQuoteFrom(snapshot)
+  if (priced !== undefined) return priced
+  const validity = quoteValidityOf(snapshot)
+  if (validity.availability !== 'UNAVAILABLE' || validity.generatedAt === undefined) return undefined
+  return {
+    ...validity,
+    symbol: snapshot.symbol,
+    price: undefined,
+    at: undefined,
+    change5m: undefined,
+    sources: [],
+    excluded: [],
+  }
+}
+
+export function isPricedQuote(quote: QuoteUpdate | undefined): quote is FusedQuote {
+  return quote?.price !== undefined
 }
 
 /** The quote a snapshot describes; undefined when it has no usable fused price. */
@@ -89,7 +166,7 @@ export function fusedQuoteFrom(snapshot: FusedSnapshot): FusedQuote | undefined 
   const price = decimalOf(snapshot.price)
   if (price === undefined || price <= 0) return undefined
   const trusts = new Map(entriesOf(snapshot.sourceTrust).map(([name, value]) => [name, decimalOf(value)]))
-  const observed = new Map(entriesOf(snapshot.sourceEventTimes).map(([name, value]) => [name, instantOf(value)]))
+  const observed = new Map(entriesOf(snapshot.sourceEventTimes).map(([name, value]) => [name, quoteInstantOf(value)]))
   const sources: SourceReading[] = []
   for (const [name, value] of entriesOf(snapshot.sourcePrices)) {
     const sourcePrice = decimalOf(value)
@@ -106,9 +183,10 @@ export function fusedQuoteFrom(snapshot: FusedSnapshot): FusedQuote | undefined 
   }
   const priced = new Set(sources.map((source) => source.name))
   return {
+    ...quoteValidityOf(snapshot),
     symbol: snapshot.symbol,
     price,
-    at: instantOf(snapshot.timestamp),
+    at: quoteInstantOf(snapshot.timestamp),
     change5m: decimalOf(snapshot.changePercent),
     sources: sources.toSorted((a, b) => a.name.localeCompare(b.name)),
     excluded: entriesOf(snapshot.sourceRollingTrust)
@@ -122,8 +200,13 @@ export function fusedQuoteFrom(snapshot: FusedSnapshot): FusedQuote | undefined 
  * Whether `next` should replace `current`: a snapshot never replaces a later one, and one without a
  * time never replaces one with a time (a slow REST answer must not undo a newer push).
  */
-export function isNewer(next: FusedQuote, current: FusedQuote | undefined): boolean {
+export function isNewer(next: QuoteUpdate, current: QuoteUpdate | undefined): boolean {
   if (current === undefined) return true
+  if (current.generatedAt !== undefined || next.generatedAt !== undefined) {
+    return (
+      next.generatedAt !== undefined && (current.generatedAt === undefined || next.generatedAt >= current.generatedAt)
+    )
+  }
   if (current.at === undefined) return true
   return next.at !== undefined && next.at >= current.at
 }

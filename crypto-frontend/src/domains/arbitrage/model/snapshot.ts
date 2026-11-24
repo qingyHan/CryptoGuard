@@ -1,37 +1,47 @@
 /**
  * What `GET /arbitrage/opportunities` says about a window: the opportunities (at most `limit`), the
  * backend's summary over a larger sample, the busiest routes and pairs, and the health of each source.
- * The backend's average and largest spreads mix gross and net spreads (they average `spread_pct` of
- * both sources), so they are kept apart from the net figures the page computes itself; over an empty
- * window they are unknown, whether the backend writes null or 0.
+ * The backend gives the average and largest spread for each basis apart (`gross_*` from the independent
+ * job, `net_*` from the mainline, FR-23); a basis with no sample is null, read as unknown.
  */
 import { countIn, isRecord, momentIn, numberIn, recordAt, recordsIn, textIn, type Fields } from '@/shared/lib/fields'
 
 import { opportunityFrom, type Opportunity, type Route } from './opportunity'
+
+/** The average and largest spread of one basis, in percent; unknown when it had no sample. */
+export interface SpreadStats {
+  avgPct: number | undefined
+  maxPct: number | undefined
+}
 
 interface ArbitrageSummary {
   /** Opportunities in the window (merged across sources); a count, so 0 is a measurement. */
   total: number | undefined
   last24h: number | undefined
   activeSymbols: number | undefined
-  /** Gross and net mixed (see the module note); unknown over an empty window. */
-  mixedAvgPct: number | undefined
-  mixedMaxPct: number | undefined
+  gross: SpreadStats
+  net: SpreadStats
   latestAt: number | undefined
 }
 
 interface RouteActivity {
   route: Route
   count: number | undefined
-  avgPct: number | undefined
-  maxPct: number | undefined
+  gross: SpreadStats
+  net: SpreadStats
 }
 
 interface SymbolActivity {
   symbol: string
   count: number | undefined
-  maxPct: number | undefined
+  gross: SpreadStats
+  net: SpreadStats
 }
+
+const statsIn = (fields: Fields, basis: 'gross' | 'net'): SpreadStats => ({
+  avgPct: numberIn(fields, `${basis}_avg_spread_pct`),
+  maxPct: numberIn(fields, `${basis}_max_spread_pct`),
+})
 
 export interface SourceHealth {
   /** Switched on in the backend's configuration. */
@@ -62,20 +72,18 @@ function routeActivityFrom(fields: Fields): RouteActivity | undefined {
   return {
     route: { low, high },
     count: countIn(fields, 'alert_count'),
-    avgPct: numberIn(fields, 'avg_spread_pct'),
-    maxPct: numberIn(fields, 'max_spread_pct'),
+    gross: statsIn(fields, 'gross'),
+    net: statsIn(fields, 'net'),
   }
 }
 
 function summaryFrom(fields: Fields): ArbitrageSummary {
-  const total = countIn(fields, 'total_alerts')
-  const sampled = total !== undefined && total > 0
   return {
-    total,
+    total: countIn(fields, 'total_alerts'),
     last24h: countIn(fields, 'alerts_last_24h'),
     activeSymbols: countIn(fields, 'active_symbols'),
-    mixedAvgPct: sampled ? numberIn(fields, 'avg_spread_pct') : undefined,
-    mixedMaxPct: sampled ? numberIn(fields, 'max_spread_pct') : undefined,
+    gross: statsIn(fields, 'gross'),
+    net: statsIn(fields, 'net'),
     latestAt: momentIn(fields, 'latest_detected_at'),
   }
 }
@@ -93,7 +101,7 @@ export function snapshotFrom(data: unknown): ArbitrageSnapshot {
       const symbol = textIn(row, 'symbol')
       return symbol === undefined
         ? []
-        : [{ symbol, count: countIn(row, 'alert_count'), maxPct: numberIn(row, 'max_spread_pct') }]
+        : [{ symbol, count: countIn(row, 'alert_count'), gross: statsIn(row, 'gross'), net: statsIn(row, 'net') }]
     }),
     independent: {
       enabled: flagIn(breakdown, 'independentJobEnabled'),

@@ -24,7 +24,6 @@ import java.util.*;
  */
 @Slf4j
 @Service
-@SuppressWarnings("null")
 public class FlinkMonitorService {
 
     private static final ParameterizedTypeReference<Map<String, Object>> FLINK_MAP_RESPONSE_TYPE =

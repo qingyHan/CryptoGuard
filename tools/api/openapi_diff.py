@@ -52,7 +52,9 @@ def collect_operations(
     for path, path_item in paths.items():
         if path in excluded_paths:
             continue
-        if path_prefixes and not any(path.startswith(prefix) for prefix in path_prefixes):
+        if path_prefixes and not any(
+            path.startswith(prefix) for prefix in path_prefixes
+        ):
             continue
         if not isinstance(path_item, dict):
             continue
@@ -63,7 +65,9 @@ def collect_operations(
     return operations
 
 
-def required_parameters(operation: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+def required_parameters(
+    operation: dict[str, Any],
+) -> dict[tuple[str, str], dict[str, Any]]:
     result: dict[tuple[str, str], dict[str, Any]] = {}
     for parameter in operation.get("parameters") or []:
         if not isinstance(parameter, dict) or not parameter.get("required"):
@@ -87,7 +91,9 @@ def response_schema(operation: dict[str, Any]) -> str:
     responses = operation.get("responses") or {}
     if not isinstance(responses, dict):
         return "{}"
-    response = responses.get("200") or responses.get("201") or responses.get("default") or {}
+    response = (
+        responses.get("200") or responses.get("201") or responses.get("default") or {}
+    )
     if not isinstance(response, dict):
         return "{}"
     content = response.get("content") or {}
@@ -99,7 +105,9 @@ def response_schema(operation: dict[str, Any]) -> str:
     return canonical_schema(media.get("schema"))
 
 
-def classify(base: dict[OperationKey, dict[str, Any]], head: dict[OperationKey, dict[str, Any]]) -> dict[str, list[str]]:
+def classify(
+    base: dict[OperationKey, dict[str, Any]], head: dict[OperationKey, dict[str, Any]]
+) -> dict[str, list[str]]:
     report = {
         "breaking": [],
         "risky": [],
@@ -123,15 +131,21 @@ def classify(base: dict[OperationKey, dict[str, Any]], head: dict[OperationKey, 
         new_required = required_parameters(new)
         for parameter_key in sorted(set(new_required) - set(old_required)):
             location, name = parameter_key
-            report["breaking"].append(f"new required parameter on {key.label()}: {location}.{name}")
+            report["breaking"].append(
+                f"new required parameter on {key.label()}: {location}.{name}"
+            )
         for parameter_key in sorted(set(old_required) - set(new_required)):
             location, name = parameter_key
-            report["non_breaking"].append(f"required parameter relaxed on {key.label()}: {location}.{name}")
+            report["non_breaking"].append(
+                f"required parameter relaxed on {key.label()}: {location}.{name}"
+            )
 
         if not request_body_required(old) and request_body_required(new):
             report["breaking"].append(f"request body became required: {key.label()}")
         if request_body_required(old) and not request_body_required(new):
-            report["non_breaking"].append(f"request body no longer required: {key.label()}")
+            report["non_breaking"].append(
+                f"request body no longer required: {key.label()}"
+            )
 
         if response_schema(old) != response_schema(new):
             report["risky"].append(f"response schema changed: {key.label()}")
@@ -154,8 +168,12 @@ def print_report(report: dict[str, list[str]]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Diff two OpenAPI JSON files.")
-    parser.add_argument("--base", required=True, type=Path, help="Baseline OpenAPI JSON")
-    parser.add_argument("--head", required=True, type=Path, help="Candidate OpenAPI JSON")
+    parser.add_argument(
+        "--base", required=True, type=Path, help="Baseline OpenAPI JSON"
+    )
+    parser.add_argument(
+        "--head", required=True, type=Path, help="Candidate OpenAPI JSON"
+    )
     parser.add_argument(
         "--fail-on-risky",
         action="store_true",

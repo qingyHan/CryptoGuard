@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+
 import httpx
 import pytest
 import respx
@@ -85,7 +86,7 @@ async def test_chat_round_trip_uses_java_contract_and_bearer_token():
 @pytest.mark.asyncio
 async def test_cep_diagnostics_sandbox_and_report_routes_match_java_api():
     with respx.mock(base_url=BASE) as router:
-        router.post("/api/cognition/cep/compile").mock(
+        compile_route = router.post("/api/cognition/cep/compile").mock(
             return_value=httpx.Response(200, json=envelope('{"ruleName":"r"}'))
         )
         router.post("/api/cognition/diagnose").mock(
@@ -123,6 +124,10 @@ async def test_cep_diagnostics_sandbox_and_report_routes_match_java_api():
             report = await client.reports.generate_monthly(2026, 7)
 
     assert "ruleName" in rule
+    assert json.loads(compile_route.calls[0].request.content) == {
+        "rule": "5 分钟上涨 3%",
+        "symbol": None,
+    }
     assert diagnosis.cause == "clock_skew"
     assert replay["scenarioType"] == "SYNTHETIC"
     assert report == "# 月报"

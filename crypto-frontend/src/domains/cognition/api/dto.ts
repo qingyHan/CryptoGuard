@@ -3,6 +3,8 @@
  * JSON reply. Every known field must have its type when present; null means absent; a field of the wrong
  * type fails the read rather than being guessed at. Unknown fields are ignored.
  */
+import type { ResponseOrigin } from '@/shared/lib/http'
+
 import type { AgentReply, AgentStep, AnswerView } from '../model/reply'
 import type { ChatSession, Replay, RuleTrial, StoredMessage } from '../model/session'
 import { replayFrom, utcMomentOf } from '../model/views'
@@ -183,13 +185,13 @@ function analogiesOf(value: unknown): WhyAnalogy[] {
 
 /**
  * GET /cognition/why/{alertId}. The summary must be text and the reasons, counter-reasons and analogies
- * lists of their kind, or the report is not one. Measurements the deterministic fallback reports as 0
- * without measuring are left out.
+ * lists of their kind, or the report is not one. Who wrote it, and why a fallback did, is on the
+ * envelope (FR-37; the `execution_path` / `degraded_reason` copies in data are deprecated and not read).
+ * Measurements the deterministic fallback reports as 0 without measuring are left out.
  */
-export function whyReportOf(data: unknown): WhyReport {
+export function whyReportOf(data: unknown, origin: ResponseOrigin): WhyReport {
   if (!isRecord(data) || typeof data['summary'] !== 'string') throw new TypeError('The Why report has no summary.')
-  const path = aliased(data, 'execution_path', 'executionPath')
-  const executionPath = typeof path === 'string' && path !== '' ? path : undefined
+  const executionPath = origin.source
   const measured = executionPath === 'SIDECAR'
   const measure = (snake: string, camel: string): number | undefined => {
     const value = aliased(data, snake, camel)
@@ -214,7 +216,7 @@ export function whyReportOf(data: unknown): WhyReport {
       : {},
     model: named('model', 'model'),
     executionPath,
-    degradedReason: named('degraded_reason', 'degradedReason'),
+    degradedReason: origin.fallbackReason,
     latencyMs: measure('latency_ms', 'latencyMs'),
     tokensIn: measure('tokens_in', 'tokensIn'),
     tokensOut: measure('tokens_out', 'tokensOut'),
@@ -282,19 +284,38 @@ export function ruleTrialOf(data: unknown): RuleTrial {
   const matched = data['matchedTimes']
   if (!Array.isArray(matched) || !matched.every(isString)) throw new TypeError('The rule trial has no list of moments.')
   const limitations = data['limitations']
+  if (
+    limitations !== undefined &&
+    limitations !== null &&
+    (!Array.isArray(limitations) || !limitations.every(isString))
+  ) {
+    throw new TypeError('The rule trial has invalid limitations.')
+  }
+  const unknown = data['unknownReasons']
+  if (unknown !== undefined && unknown !== null && !isRecord(unknown)) {
+    throw new TypeError('The rule trial has invalid unknown observation counts.')
+  }
+  const unknownReasons = Object.entries(unknown ?? {}).map(([reason, count]) => {
+    if (!isCount(count)) throw new TypeError('The rule trial has an invalid unknown observation count.')
+    return { reason, count }
+  })
+  const matchedAt = matched.map((moment) => {
+    const at = utcMomentOf(moment)
+    if (at === undefined) throw new TypeError('The rule trial has an invalid match moment.')
+    return at
+  })
   return {
     status: data['status'],
     engine: text(data, 'engine'),
     sampleBars: present(data, 'sampleBars', isCount, 'a count'),
+    unknownBars: present(data, 'unknownBars', isCount, 'a count'),
+    unknownReasons,
     observedDays: numberOf(data, 'observedDays'),
     totalTriggers: present(data, 'totalTriggers', isCount, 'a count'),
     perDay: numberOf(data, 'triggerFrequencyPerDay'),
-    matchedAt: matched.flatMap((moment) => {
-      const at = utcMomentOf(moment)
-      return at === undefined ? [] : [at]
-    }),
+    matchedAt,
     diagnostics: text(data, 'diagnostics'),
-    limitations: Array.isArray(limitations) ? limitations.filter(isString) : [],
+    limitations: limitations ?? [],
   }
 }
 

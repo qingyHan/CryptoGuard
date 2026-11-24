@@ -68,7 +68,7 @@ public class DqAutonomyMonitorService {
         if (expectedActive != observedActive) {
             reasons.add("activeMismatch expected=" + expectedActive + ",observed=" + observedActive);
         }
-        if (expectedActive) {
+        if (expectedActive && plan != null) {
             String observedAction = stringValue(observedCommand.get("action"), "NONE");
             String observedExchange = stringValue(observedCommand.get("exchange"), "").toUpperCase();
             if (!Objects.equals(expectedAction, observedAction)) {

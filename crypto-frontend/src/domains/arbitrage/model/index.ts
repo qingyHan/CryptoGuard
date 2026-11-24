@@ -25,4 +25,4 @@ export {
   type ArbitrageQuery,
   type ArbitrageSearch,
 } from './query'
-export { frequencyText, type ArbitrageSnapshot, type SourceHealth } from './snapshot'
+export { frequencyText, type ArbitrageSnapshot, type SourceHealth, type SpreadStats } from './snapshot'

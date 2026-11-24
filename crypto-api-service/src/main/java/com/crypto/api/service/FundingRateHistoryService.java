@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BusinessException;
+
 import com.crypto.api.config.FundingRateProperties;
 import com.crypto.api.dto.FundingRateHistoryResponse;
 import com.crypto.api.dto.FundingRateSnapshot;
@@ -122,7 +124,7 @@ public class FundingRateHistoryService {
     private String requireSymbol(String symbol) {
         String normalized = SymbolUtils.normalizeSymbol(symbol);
         if (normalized == null || normalized.isBlank()) {
-            throw new IllegalArgumentException("资金费率交易对不能为空");
+            throw BusinessException.badRequest("资金费率交易对不能为空");
         }
         return normalized;
     }

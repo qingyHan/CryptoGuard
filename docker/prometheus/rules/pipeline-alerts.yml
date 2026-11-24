@@ -38,14 +38,25 @@ groups:
           description: "Expected at least 7 core Flink jobs to be running."
 
       # ──  端到端事件时间滞后告警 ───────────────────────────
+      # 按来源计算：全局 P99 会被其余交易所的低延迟平均掉，单个交易所积压看不到。
       - alert: CollectorEventTimeLagHigh
-        expr: histogram_quantile(0.99, sum by (le) (rate(collector_event_time_lag_ms_bucket[5m]))) > 10000
+        expr: histogram_quantile(0.99, sum by (le, source) (rate(collector_event_time_lag_ms_bucket[5m]))) > 10000
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "Collector egress event-time lag P99 > 10s"
-          description: "采集出口滞后（Kafka 发送时刻 − 交易所事件时间）持续偏高：交易所连接退化或入口队列积压。"
+          summary: "Collector egress event-time lag P99 > 10s ({{ $labels.source }})"
+          description: "该来源的采集出口滞后（Kafka 发送时刻 − 交易所事件时间）持续偏高：交易所连接退化或入口队列积压。滞后 2s 起 DQ 分数线性下降，120s 归零。"
+
+      # DWD 质量门把事件时间落后于水位线的成交记为 late；比例过高说明上游积压或时钟漂移，窗口聚合会漏数。
+      - alert: DwdLateEventRatioHigh
+        expr: sum(rate(flink_taskmanager_job_task_operator_dwd_quality_gate_late_event_total[5m])) / sum(rate(flink_taskmanager_job_task_operator_dwd_quality_gate_input_total[5m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DWD late-event ratio > 20%"
+          description: "DWD 质量门 late 事件占输入超过 20%：先看 CollectorEventTimeLagHigh 定位积压的来源，再看 Flink 背压。"
 
       - alert: FlinkSourceEventTimeLagHigh
         expr: max by (job_name) (flink_taskmanager_job_task_operator_currentEmitEventTimeLag) > 60000
@@ -55,6 +66,26 @@ groups:
         annotations:
           summary: "Flink source emit event-time lag > 60s ({{ $labels.job_name }})"
           description: "KafkaSource currentEmitEventTimeLag 持续偏高：作业积压（看 busyTimeMsPerSecond 定位背压算子）或上游断流。"
+
+      # 侧车写 cog_llm_call_log 失败：调用本身不受影响，但成本与审计看板会缺行。
+      - alert: LlmCallAuditWriteFailing
+        expr: sum(increase(cognition_llm_call_log_write_failures_total[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LLM call audit rows are failing to reach ClickHouse"
+          description: "侧车写 cog_llm_call_log 失败（日志里有 warning，含 correlation_id）：检查 ClickHouse 连接与表结构。"
+
+      # 同一账号 15 分钟内累计登录失败达到告警线（多个来源对同一账号的尝试）。按来源的锁定挡住单一来源；
+      # 这一条不锁账号，只告警，避免有人用它锁死别人。
+      - alert: LoginFailuresConcentratedOnOneAccount
+        expr: sum(increase(auth_login_account_failure_alerts_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many failed logins on one account from multiple sources"
+          description: "同一账号在 15 分钟内累计登录失败达到告警线（API 日志 WARN 带账号键前缀）：确认是否被撞库，必要时重置该账号密码或封禁来源。"
 
       - alert: ApiHttpLatencyP99High
         expr: histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{job="crypto-api"}[5m]))) > 3
@@ -84,3 +115,46 @@ groups:
         annotations:
           summary: "JWT 撤销写入失败（用户以为已登出，token 实际仍有效）"
           description: "撤销记录未能写入 Redis，登出/吊销操作静默失效。请检查 Redis 可用性。"
+
+      - alert: CognitionEvidenceSourceDegraded
+        expr: sum(increase(cognition_evidence_source_degraded_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "认知证据源采集出现降级或超时"
+          description: "Why 归因证据图构建期间有证据源返回 UNAVAILABLE/TIMEOUT/BUSY，请排查 ClickHouse/PostgreSQL/Redis 依赖。"
+
+      - alert: StrategyMonitorSkipped
+        expr: sum(increase(strategy_monitor_skipped_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "策略监控引擎跳过判定"
+          description: "启用策略因无当前有效融合报价或参数不合规而跳过判定，请检查行情缓存或策略参数。"
+
+      - alert: NotificationDeliveryDeadLettered
+        expr: sum(increase(notification_delivery_dead_letter_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "告警通知投递耗尽重试进入死信"
+          description: "外部通知渠道重试达到最大上限进入 DEAD_LETTER，请检查通知网关或接收端。"
+
+      - alert: NotificationDeliveryOwnershipLost
+        expr: sum(increase(notification_delivery_ownership_lost_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "通知认领被接管，旧结果已拒绝写回"
+          description: "检查外送耗时、工作进程暂停和认领有效期；提供方不支持幂等时可能重复送达。"
+
+      - alert: MarketQuoteHistoricalFallbackActive
+        expr: sum(increase(market_quote_fallback_historical_kline_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "行情展示降级为历史 K 线参考价"
+          description: "实时融合报价不可用，API 行情展示已回退至 ClickHouse 历史 K 线。"

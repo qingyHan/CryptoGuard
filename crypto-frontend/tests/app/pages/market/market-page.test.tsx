@@ -295,6 +295,43 @@ describe('market · the list’s states [B-M7-14→M43]', () => {
 })
 
 describe('market · the pair’s quote [B-M7-04] [B-M7-05]', () => {
+  it('withdraws a quote in the header and watchlist, keeps the candle history, then recovers on a newer calculation', async () => {
+    serveMarket()
+    const { realtime } = await renderMarket()
+    await within(quotePanel()).findByText('67,412.50')
+    const historySummary = (await within(chartPanel()).findByRole('figure')).textContent
+    await waitFor(() => {
+      expect(realtime.lastAuthorization()).toBe('Bearer refreshed-token-for-analyst')
+    })
+    act(() => {
+      realtime.connect()
+    })
+    const generation = Date.now()
+    act(() => {
+      realtime.deliver('/topic/price/BTC-USDT', {
+        symbol: 'BTC-USDT',
+        availability: 'UNAVAILABLE',
+        generatedAt: generation,
+      })
+    })
+    expect(await within(quotePanel()).findByText('当前暂无合格报价')).toBeInTheDocument()
+    expect(within(quotePanel()).queryByText('67,412.50')).not.toBeInTheDocument()
+    expect(within(watchlist()).getByRole('button', { name: /BTC/ })).toHaveTextContent('当前报价不可用')
+    expect(screen.getByRole('heading', { name: 'K 线' })).toBeInTheDocument()
+    expect(within(chartPanel()).getByRole('figure').textContent).toBe(historySummary)
+    act(() => {
+      realtime.deliver('/topic/price/BTC-USDT', {
+        symbol: 'BTC-USDT',
+        fusedPrice: 68_100,
+        timestamp: new Date(generation).toISOString(),
+        availability: 'AVAILABLE',
+        generatedAt: generation + 1,
+        validUntil: generation + 60_000,
+      })
+    })
+    expect(await within(quotePanel()).findByText('68,100.00')).toBeInTheDocument()
+    expect(within(watchlist()).getByRole('button', { name: /BTC/ })).toHaveTextContent('68,100.00 USDT')
+  })
   it('calls the price fused only for a fused snapshot, and gives the spread, confidence and quoted sources', async () => {
     serveMarket()
     await renderMarket()
@@ -553,12 +590,24 @@ describe('market · signals and levels on the chart [B-M7-09]', () => {
     expect(within(panel).queryByText(/信号时间框架为/)).not.toBeInTheDocument()
   })
 
-  it('says when the backend answers with signals of another timeframe, instead of mismatching them quietly', async () => {
-    serveMarket()
-    await renderMarket('/market?interval=1h')
+  it('does not ask for signals of a timeframe the backend does not serve, and says so [FR-24→M94]', async () => {
+    const calls = serveMarket()
+    await renderMarket('/market?interval=4h')
     expect(
-      await within(chartPanel()).findByText(/信号时间框架为 1 分钟：后端不提供 1 小时 周期的信号/),
+      await within(chartPanel()).findByText('后端只提供 1 分钟至 1 小时周期的模型信号，4 小时 周期不标注信号。'),
     ).toBeInTheDocument()
+    expect(within(chartPanel()).getByRole('switch', { name: '信号 (0)' })).toBeInTheDocument()
+    expect(calls.signals).toEqual([])
+  })
+
+  it('asks for the signals of each timeframe the backend serves at that timeframe [FR-24→M94]', async () => {
+    const calls = serveMarket()
+    await renderMarket('/market?interval=1h')
+    await within(chartPanel()).findByRole('switch', { name: /信号/ })
+    await waitFor(() => {
+      expect(calls.signals).toEqual(['BTC-USDT 1h'])
+    })
+    expect(within(chartPanel()).queryByText(/不标注信号/)).not.toBeInTheDocument()
   })
 
   it('hides the signals when turned off, keeps what was read, and remembers the choice for the session', async () => {

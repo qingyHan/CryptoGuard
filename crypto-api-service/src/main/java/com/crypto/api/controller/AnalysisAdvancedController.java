@@ -4,6 +4,7 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.Trade;
 import com.crypto.api.exception.BizCode;
+import com.crypto.api.config.ModelProperties;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
@@ -13,7 +14,6 @@ import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelTrainingGovernanceService;
-import com.crypto.api.service.ModelTrainingPersistenceService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
 import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
@@ -51,6 +51,7 @@ public class AnalysisAdvancedController {
     private final DqIncidentMonitorService dqIncidentMonitorService;
     private final ModelOutcomeRecommendationService modelOutcomeRecommendationService;
     private final ModelGateMonitorService modelGateMonitorService;
+    private final ModelProperties modelProperties;
 
     @Autowired(required = false)
     private ModelTrainingGovernanceService modelTrainingGovernanceService;
@@ -63,7 +64,9 @@ public class AnalysisAdvancedController {
             OnChainAnalyticsRepository onChainAnalyticsRepository,
             DqIncidentMonitorService dqIncidentMonitorService,
             ModelOutcomeRecommendationService modelOutcomeRecommendationService,
-            ModelGateMonitorService modelGateMonitorService) {
+            ModelGateMonitorService modelGateMonitorService,
+            ModelProperties modelProperties) {
+        this.modelProperties = modelProperties;
         this.analysisService = analysisService;
         this.backtestRunStore = backtestRunStore;
         this.persistenceService = persistenceService;
@@ -82,7 +85,8 @@ public class AnalysisAdvancedController {
             ModelOutcomeRecommendationService modelOutcomeRecommendationService,
             ModelGateMonitorService modelGateMonitorService) {
         this(analysisService, backtestRunStore, persistenceService, clickHouseRepository, null,
-                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService,
+                new ModelProperties());
     }
 
     @GetMapping("/factors")
@@ -304,6 +308,7 @@ public class AnalysisAdvancedController {
         data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
         data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
         data.put("lifecycleHistory", dqIncidentMonitorService.getRecentIncidentLifecycleAudits(10));
+        withoutOperatorDetailsUnlessOperator(data);
         data.put("timestamp", System.currentTimeMillis());
         return ApiResponse.success(data);
     }
@@ -339,11 +344,11 @@ public class AnalysisAdvancedController {
             @RequestParam(required = false) String model,
             @RequestParam(required = false) String timeframe,
             @RequestParam(defaultValue = "120") int limit) {
+        String effectiveTimeframe = normalizeTimeframe(timeframe);
         Map<String, Object> recommendation = resolveModelRecommendation(symbol, model, 72);
         ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, 72);
         String effectiveModel = resolveEffectiveModel(model, recommendation, gate);
         boolean activeWritePath = model == null || model.isBlank();
-        String effectiveTimeframe = normalizeTimeframe(timeframe);
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", symbol);
         data.put("timeframe", effectiveTimeframe);
@@ -377,6 +382,12 @@ public class AnalysisAdvancedController {
         data.put("gate", gate);
         data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
         data.put("items", analysisService.getModelDrift(symbol, effectiveModel, limit));
+        // FR-04：判定 STABLE / WARNING / ALERT 的阈值，与 RuleBasedSignalScheduler 读同一份配置
+        ModelProperties.DriftThreshold drift = modelProperties.getDrift();
+        data.put("thresholds", Map.of(
+                "warn", drift.getWarnThreshold(),
+                "alert", drift.getAlertThreshold(),
+                "windowMinutes", drift.getWindowMinutes()));
         return ApiResponse.success(data);
     }
 
@@ -403,24 +414,9 @@ public class AnalysisAdvancedController {
         long neutralCount = items.stream()
                 .filter(item -> "NEUTRAL".equalsIgnoreCase(String.valueOf(item.get("outcome"))))
                 .count();
-        double avgReturnBps = items.stream()
-                .map(item -> toDouble(item.get("return_bps")))
-                .filter(value -> value > -999999)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
-        double avgAlignedReturnBps = items.stream()
-                .map(item -> toDouble(item.get("aligned_return_bps")))
-                .filter(value -> value > -999999)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
-        double avgMaxAdverseExcursionBps = items.stream()
-                .map(item -> toDouble(item.get("max_adverse_excursion_bps")))
-                .filter(value -> value > -999999)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
+        Double avgReturnBps = averageOf(items, "return_bps");
+        Double avgAlignedReturnBps = averageOf(items, "aligned_return_bps");
+        Double avgMaxAdverseExcursionBps = averageOf(items, "max_adverse_excursion_bps");
         int sampleCount = items.size();
         long observedOutcomeCount = items.stream()
                 .filter(this::hasObservedOutcome)
@@ -436,17 +432,20 @@ public class AnalysisAdvancedController {
         data.put("recommendation", recommendation);
         data.put("gate", gate);
         data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
-        data.put("horizonMinutes", horizonMinutes == null ? 0 : horizonMinutes);
+        data.put("horizonMinutes", horizonMinutes);
         data.put("hitCount", hitCount);
         data.put("missCount", missCount);
         data.put("neutralCount", neutralCount);
-        data.put("hitRate", items.isEmpty() ? 0.0 : (double) hitCount / items.size() * 100);
+        // 没有样本时命中率与覆盖率未知（null），不能以 0 代替（FR-05）。
+        data.put("hitRate", items.isEmpty() ? null : (double) hitCount / items.size() * 100);
         data.put("avgReturnBps", avgReturnBps);
         data.put("avgAlignedReturnBps", avgAlignedReturnBps);
         data.put("avgMaxAdverseExcursionBps", avgMaxAdverseExcursionBps);
         data.put("sampleCount", sampleCount);
         data.put("observedOutcomeCount", observedOutcomeCount);
-        data.put("outcomeCoverage", sampleCount == 0 ? 0.0 : (double) observedOutcomeCount / sampleCount * 100);
+        data.put("outcomeCoverage", sampleCount == 0 ? null : (double) observedOutcomeCount / sampleCount * 100);
+        // 后验价格来自 canonical K 线代理（行内 price_basis 声明口径），不含合成行情样本，
+        // 合成暴露按数据源定义恒为 0，是事实值而非缺测兜底。
         data.put("syntheticExposure", 0.0d);
         data.put("metricScope", "OBSERVED_OUTCOME");
         data.put("provenance", "CLICKHOUSE_ADS_SIGNAL_OUTCOME_EVAL_1M");
@@ -461,8 +460,10 @@ public class AnalysisAdvancedController {
             @RequestParam(required = false) Integer recentHours,
             @RequestParam(defaultValue = "12") int limit) {
         int safeRecentHours = recentHours == null || recentHours <= 0 ? 72 : recentHours;
-        List<Map<String, Object>> items = safeRows(
-                analysisService.getModelOutcomeScorecards(symbol, model, safeRecentHours, limit));
+        List<Map<String, Object>> items = safeRows(isBlank(model)
+                ? analysisService.getModelOutcomeScorecards(symbol, "", safeRecentHours, limit,
+                        modelOutcomeRecommendationService.currentSignalVersions())
+                : analysisService.getModelOutcomeScorecards(symbol, model, safeRecentHours, limit));
         List<Map<String, Object>> activeItems = safeRows(
                 analysisService.getActiveModelOutcomeScorecards(symbol, safeRecentHours, limit));
         Map<String, Object> best = items.isEmpty() ? Map.of() : items.get(0);
@@ -523,16 +524,9 @@ public class AnalysisAdvancedController {
             return ApiResponse.success(trainingGovernance().startTraining(
                     toTrainingRequest(payload), currentModelRegistryOperator()));
         } catch (ModelTrainingGovernanceService.TrainingLeaseLostException ex) {
-            throw BusinessException.conflict(ex.getMessage());
+            throw BusinessException.conflict("训练任务已失去执行权，请刷新后重试");
         } catch (ModelTrainingGovernanceService.TrainingRenewalInconclusiveException ex) {
-            throw new BusinessException(com.crypto.api.exception.BizCode.SERVICE_UNAVAILABLE, ex.getMessage(), ex);
-        } catch (IllegalStateException ex) {
-            if (ModelTrainingPersistenceService.ACTIVE_RUN_CONFLICT.equals(ex.getMessage())) {
-                throw BusinessException.conflict(ex.getMessage());
-            }
-            throw BusinessException.badRequest(ex.getMessage());
-        } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "暂时无法确认训练任务的执行状态", ex);
         }
     }
 
@@ -545,12 +539,8 @@ public class AnalysisAdvancedController {
     @PostMapping("/model/training/shadow-comparisons")
     public ApiResponse<ModelTrainingGovernanceService.ShadowComparisonSnapshot> executeModelShadowComparison(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(trainingGovernance().executeReadOnlyShadowComparison(
-                    toShadowExecutionRequest(payload), currentModelRegistryOperator()));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(trainingGovernance().executeReadOnlyShadowComparison(
+                toShadowExecutionRequest(payload), currentModelRegistryOperator()));
     }
 
     @GetMapping("/model/training/shadow-comparisons")
@@ -562,48 +552,32 @@ public class AnalysisAdvancedController {
     @PostMapping("/model/registry/register")
     public ApiResponse<ModelVersionRegistry.PhysicalModelRegistryEntry> registerModelArtifact(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(modelGateMonitorService.registerModelArtifact(
-                    toModelRegistryRegistration(payload, currentModelRegistryOperator())));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(modelGateMonitorService.registerModelArtifact(
+                toModelRegistryRegistration(payload, currentModelRegistryOperator())));
     }
 
     @PostMapping("/model/registry/approve")
     public ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> approveModelArtifact(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(modelGateMonitorService.approveModelArtifact(
-                    toModelRegistryTransitionRequest(
-                            payload, currentModelRegistryOperator(), "model artifact approved by operator")));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(modelGateMonitorService.approveModelArtifact(
+                toModelRegistryTransitionRequest(
+                        payload, currentModelRegistryOperator(), "model artifact approved by operator")));
     }
 
     @PostMapping("/model/registry/promote")
     public ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> promoteModelArtifact(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(modelGateMonitorService.promoteModelArtifact(
-                    toModelRegistryTransitionRequest(
-                            payload, currentModelRegistryOperator(), "model artifact promoted by operator")));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(modelGateMonitorService.promoteModelArtifact(
+                toModelRegistryTransitionRequest(
+                        payload, currentModelRegistryOperator(), "model artifact promoted by operator")));
     }
 
     @PostMapping("/model/registry/rollback")
     public ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> rollbackModelArtifact(
             @RequestBody Map<String, Object> payload) {
-        try {
-            return ApiResponse.success(modelGateMonitorService.rollbackModelArtifact(
-                    toModelRegistryTransitionRequest(
-                            payload, currentModelRegistryOperator(), "model artifact rolled back by operator")));
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            throw BusinessException.badRequest(ex.getMessage());
-        }
+        return ApiResponse.success(modelGateMonitorService.rollbackModelArtifact(
+                toModelRegistryTransitionRequest(
+                        payload, currentModelRegistryOperator(), "model artifact rolled back by operator")));
     }
 
     @GetMapping("/timeframe/confluence")
@@ -673,8 +647,23 @@ public class AnalysisAdvancedController {
         data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
         data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
         data.put("lifecycleHistory", dqIncidentMonitorService.getRecentIncidentLifecycleAudits(10));
+        withoutOperatorDetailsUnlessOperator(data);
         data.put("items", items);
         return ApiResponse.success(data);
+    }
+
+    /**
+     * 运维信息（操作人、备注、工单）只给 ADMIN / OPS（FR-28、N-11）。隔离台汇总与质量报告给出同样 6 段运维记录，
+     * 两处都经这里剥离，不再各写一份。
+     */
+    private static void withoutOperatorDetailsUnlessOperator(Map<String, Object> data) {
+        if (com.crypto.api.security.CurrentUserContext.isAdmin() || com.crypto.api.security.CurrentUserContext.isOps()) {
+            return;
+        }
+        for (String section : List.of("remediationHistory", "manualOverride", "manualOverrideHistory",
+                "acknowledgement", "acknowledgementHistory", "lifecycleHistory")) {
+            data.put(section, com.crypto.api.service.DqOperatorDetails.withoutOperatorDetails(data.get(section)));
+        }
     }
 
     private double toDouble(Object value) {
@@ -768,7 +757,8 @@ public class AnalysisAdvancedController {
             return Map.of();
         }
         List<Map<String, Object>> scorecards = safeRows(
-                analysisService.getModelOutcomeScorecards(symbol, "", recentHours, 12));
+                analysisService.getModelOutcomeScorecards(symbol, "", recentHours, 12,
+                        modelOutcomeRecommendationService.currentSignalVersions()));
         return modelOutcomeRecommendationService.recommend(symbol, recentHours, scorecards);
     }
 
@@ -942,19 +932,34 @@ public class AnalysisAdvancedController {
         return value == null ? "" : String.valueOf(value).trim();
     }
 
+    /** 指定字段在样本中的平均值；没有任何可解析的值时返回 null（未知），不以 0 代替。 */
+    private Double averageOf(List<Map<String, Object>> items, String field) {
+        java.util.OptionalDouble average = items.stream()
+                .map(item -> toDouble(item.get(field)))
+                .filter(value -> value > -999999)
+                .mapToDouble(Double::doubleValue)
+                .average();
+        return average.isPresent() ? average.getAsDouble() : null;
+    }
+
     private boolean hasObservedOutcome(Map<String, Object> item) {
         return item != null && !stringValue(item.get("outcome")).isBlank();
     }
+
+    /** 模型信号只按这些周期生成（特征快照的周期，见 ModelProperties.featureTimeframes）；不传为 1m。 */
+    private static final List<String> SIGNAL_TIMEFRAMES = List.of("1m", "5m", "15m", "1h");
 
     private String normalizeTimeframe(String timeframe) {
         if (timeframe == null || timeframe.isBlank()) {
             return "1m";
         }
         String value = timeframe.trim();
-        return switch (value) {
-            case "1m", "5m", "15m", "1h" -> value;
-            default -> "1m";
-        };
+        if (!SIGNAL_TIMEFRAMES.contains(value)) {
+            // FR-24：此前静默改成 1m，调用方拿到的是另一个周期的信号
+            throw BusinessException.badRequest("不支持的 timeframe：" + value + "，模型信号只有 "
+                    + String.join("、", SIGNAL_TIMEFRAMES));
+        }
+        return value;
     }
 
     private boolean isBlank(String value) {

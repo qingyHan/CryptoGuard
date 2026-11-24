@@ -106,11 +106,7 @@ class HttpTransport:
                     delay = None
 
             if attempt + 1 < attempts:
-                await asyncio.sleep(
-                    delay
-                    if delay is not None
-                    else _retry_delay(attempt)
-                )
+                await asyncio.sleep(delay if delay is not None else _retry_delay(attempt))
 
         raise last_error or CognitionAPIError(0, path, "未知传输失败")
 

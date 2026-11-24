@@ -19,22 +19,18 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.transaction.annotation.Transactional;
 
-import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static com.crypto.api.testsupport.MockitoGenericSupport.anyQueryWrapper;
 import static com.crypto.api.testsupport.MockitoGenericSupport.anyUpdateWrapper;
-import static com.crypto.api.testsupport.MockitoGenericSupport.mapCaptor;
 import static com.crypto.api.testsupport.MockitoGenericSupport.updateWrapperCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -66,6 +62,15 @@ class AlertNotificationRoutingServiceTest {
 
     @Mock
     private AlertNotificationChannelClient externalChannelClient;
+
+    @Test
+    void enqueueRejectsAlertWithoutTenantBeforePersistingOrResolvingRecipients() {
+        AlertRecord alert = alert("alert-no-tenant", "BTC-USDT");
+        alert.setTenantId(null);
+
+        assertThrows(IllegalArgumentException.class, () -> service().enqueueAlert(alert));
+        verifyNoInteractions(deliveryMapper, ruleMapper, symbolPreferenceMapper, userMapper);
+    }
 
     @Test
     void routeAlertShouldPushToSubscribedUserAndPersistDelivery() {
@@ -226,6 +231,14 @@ class AlertNotificationRoutingServiceTest {
                         .symbol("BTC-USDT")
                         .deliveryStatus("SKIPPED")
                         .channel("EMAIL")
+                        .build(),
+                // C-09：次数用尽的死信单独计数，不混入失败（失败仍会重试）
+                AlertNotificationDelivery.builder()
+                        .tenantId(1L)
+                        .userId(42L)
+                        .symbol("SOL-USDT")
+                        .deliveryStatus("DEAD_LETTER")
+                        .channel("WEBHOOK")
                         .build()));
         when(symbolPreferenceMapper.selectList(anyQueryWrapper())).thenReturn(List.of(
                 UserSymbolPreference.builder().symbol("BTC-USDT").build()));
@@ -237,8 +250,9 @@ class AlertNotificationRoutingServiceTest {
         Map<?, ?> summary = (Map<?, ?>) overview.get("summary");
         assertEquals(1L, summary.get("recentDelivered"));
         assertEquals(1L, summary.get("recentFailed"));
+        assertEquals(1L, summary.get("recentDeadLettered"));
         assertEquals(2L, summary.get("externalAuditSkipped"));
-        assertEquals(4, ((List<?>) overview.get("deliveries")).size());
+        assertEquals(5, ((List<?>) overview.get("deliveries")).size());
         assertInstanceOf(Map.class, overview.get("quietHours"));
         Map<?, ?> fatigue = (Map<?, ?>) overview.get("fatigue");
         assertEquals(3, fatigue.get("threshold"));
@@ -260,6 +274,10 @@ class AlertNotificationRoutingServiceTest {
         AlertNotificationRoutingService service = service();
         AlertNotificationDispatcher dispatcher = org.mockito.Mockito.mock(AlertNotificationDispatcher.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "dispatcher", dispatcher);
+
+        assertThrows(AccessDeniedException.class, () -> service.retryFailedDeliveries(null, null, 10));
+        verifyNoInteractions(dispatcher);
+
         when(dispatcher.retryFailedDeliveries(1L, 42L, 10)).thenReturn(Map.of("scanned", 1));
         assertEquals(1, service.retryFailedDeliveries(1L, 42L, 10).get("scanned"));
         verifyNoInteractions(externalChannelClient);

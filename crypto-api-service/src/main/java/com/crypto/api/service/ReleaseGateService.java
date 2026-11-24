@@ -53,15 +53,16 @@ public class ReleaseGateService {
                     "lookback_bars", "feature_set_hash")),
             Map.entry("ads_model_signal_1m", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
-                    "model_version", "feature_version", "feature_ts", "training_window")),
-            Map.entry("ads_model_signal_active_1m", List.of(
+                    "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts", "snapshot_digest", "input_json")),
+            Map.entry("ads_model_active_decision", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
                     "gate_status", "gate_action", "recommendation_status",
                     "model_version", "feature_version", "feature_ts", "training_window")),
             Map.entry("ads_signal_outcome_eval_1m", List.of(
                     "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
                     "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
-                    "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome")),
+                    "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome",
+                    "model_version", "feature_version", "decision_id", "decided_at", "evaluation_ts")),
             Map.entry("ads_decision_trace_event", List.of(
                     "event_time", "event_type", "decision_trace_id", "decision_source",
                     "event_role", "alert_id", "symbol", "decision_trigger_ts_ms",
@@ -138,7 +139,7 @@ public class ReleaseGateService {
             "dws_kline_1h",
             "ads_feature_snapshot_1m",
             "ads_model_signal_1m",
-            "ads_model_signal_active_1m",
+            "ads_model_active_decision",
             "ads_signal_outcome_eval_1m",
             "dwd_onchain_transfer_norm",
             "dws_onchain_exchange_flow_1h",

@@ -58,11 +58,15 @@ clean installs inherited the baseline's connection collation while adopted insta
 default. The forward-only migration explicitly sets `utf8mb4_unicode_ci` before recreating the three
 objects, without changing business records or granting global privileges. Object-creating migrations
 must declare their required session charset/collation rather than depend on a previous script's state.
-The current migration head is `20260917`; the older `20260912.2` readiness floor remains a backward-compatible
-minimum and does not prove that all current migrations have run. Release qualification must check Flyway's
+`V20261104__backtest_jobs.sql` adds the `backtest_jobs` table behind the asynchronous backtest endpoints
+(`POST/GET/DELETE /api/backtests/jobs`). It is `CREATE TABLE IF NOT EXISTS`, so re-running it is a no-op.
+
+The current migration head is `20261104`, and it is also the API readiness floor: the API cannot accept
+backtest jobs without `backtest_jobs`, so an older head (including `20260917`) is not ready. The floor
+still does not prove that every later migration has run. Release qualification must check Flyway's
 pending migrations and clean/adopted parity, including view and routine creation collations.
 
-`V20260811__normalize_schema_object_definers.sql` is the first post-cutover migration. It recreates the persistent alert view and cleanup procedures as `CURRENT_USER`, so both clean and adopted schemas are owned by the dedicated DDL principal rather than retaining a legacy root definer. The procedures intentionally remain `SQL SECURITY DEFINER`; a dedicated cleanup caller needs only schema-scoped `EXECUTE`, not direct table `DELETE`. Both procedures reject null, zero, and negative retention periods before deleting data. The API schema-readiness gate requires at least `20260912.2`, verifies the alert receipt/outbox and nullable-price contracts, and also checks the complete fencing, provenance, audit, and non-root common-owner object contract. A baseline-only or pre-normalization schema is not ready.
+`V20260811__normalize_schema_object_definers.sql` is the first post-cutover migration. It recreates the persistent alert view and cleanup procedures as `CURRENT_USER`, so both clean and adopted schemas are owned by the dedicated DDL principal rather than retaining a legacy root definer. The procedures intentionally remain `SQL SECURITY DEFINER`; a dedicated cleanup caller needs only schema-scoped `EXECUTE`, not direct table `DELETE`. Both procedures reject null, zero, and negative retention periods before deleting data. The API schema-readiness gate requires at least `20261104`, verifies the backtest-jobs table, the alert receipt/outbox and nullable-price contracts, and also checks the complete fencing, provenance, audit, and non-root common-owner object contract. A baseline-only or pre-normalization schema is not ready.
 
 Use `20260810.99` only when the schema and required reference data are independently verified to match the immutable cutover baseline exactly. Do not baseline at `20260808`, `20260809`, or `20260810` based only on the presence of selected columns. The Argo Sync job never performs baseline automatically.
 

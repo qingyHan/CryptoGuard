@@ -25,7 +25,10 @@ class ServiceSettings(BaseSettings):
     # 检查点在多 worker 下各自初始化后互相覆盖。完成容量实测后才允许显式扩容。
     workers: int = Field(default=1, ge=1, le=8)
     log_level: str = "info"
-    env: Literal["dev", "test", "prod"] = "dev"
+    env: Literal["dev", "test", "prod"] = Field(
+        default="dev",
+        validation_alias=AliasChoices("COGNITION_ENV", "SERVICE_ENV", "ENV"),
+    )
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -97,6 +100,13 @@ class BudgetSettings(BaseSettings):
     budget_warn_threshold: float = Field(default=0.80, gt=0.0, le=1.0)
     budget_hard_limit: float = Field(default=1.00, gt=0.0, le=1.0)
     budget_slack_webhook_url: str = ""
+    budget_fail_open_on_redis_error: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "COGNITION_BUDGET_FAIL_OPEN_ON_REDIS_ERROR",
+            "BUDGET_FAIL_OPEN_ON_REDIS_ERROR",
+        ),
+    )
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -245,6 +255,15 @@ class WhyEngineSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
 
+class CepSettings(BaseSettings):
+    """自然语言省略项的唯一默认所有者；运行时语义边界由 IR 固定。"""
+
+    default_symbol: str = Field(default="BTC-USDT", pattern=r"^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}$")
+    default_sequence_window_minutes: int = Field(default=10, ge=1, le=1440)
+
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="COGNITION_CEP_", extra="ignore")
+
+
 class Settings:
     """聚合配置入口；通过 lru_cache 保证单例。"""
 
@@ -260,6 +279,7 @@ class Settings:
         ("observability", ObservabilitySettings),
         ("agent", AgentSettings),
         ("why_engine", WhyEngineSettings),
+        ("cep", CepSettings),
     )
 
     WEAK_PROD_VALUE_PATTERNS = (
@@ -290,6 +310,15 @@ class Settings:
     @property
     def is_prod(self) -> bool:
         return self.service.env == "prod"
+
+    @property
+    def budget_fail_closed(self) -> bool:
+        if self.is_prod:
+            return True
+        explicit = getattr(self.budget, "budget_fail_open_on_redis_error", None)
+        if explicit is not None:
+            return not bool(explicit)
+        return False
 
     def _validate_required_settings(self) -> dict[str, str]:
         required_settings = {

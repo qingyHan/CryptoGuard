@@ -2,10 +2,6 @@
 -- 加密货币异常交易实时预警系统 - ClickHouse初始化脚本
 -- ========================================
 
-CREATE DATABASE IF NOT EXISTS crypto_data;
-
-USE crypto_data;
-
 -- ========================================
 -- 实时交易明细表
 -- ========================================
@@ -48,7 +44,6 @@ PARTITION BY toYYYYMM(open_time)
 ORDER BY (symbol, interval, open_time)
 TTL open_time + INTERVAL 90 DAY
 SETTINGS index_granularity = 8192;
-
 -- 创建索引加速查询
 ALTER TABLE kline_data ADD INDEX IF NOT EXISTS idx_close_time close_time TYPE minmax GRANULARITY 3;
 
@@ -88,16 +83,3 @@ PARTITION BY toYYYYMMDD(stat_time)
 ORDER BY (symbol, time_window, stat_time)
 TTL stat_time + INTERVAL 180 DAY
 SETTINGS index_granularity = 8192;
-
--- ========================================
--- 注意：不插入示例数据，所有数据应由Flink实时采集和聚合生成
--- ========================================
-
--- ========================================
--- 2.0 数据分层表 (ODS/DWD/DWS/ADS)
--- ========================================
--- 分层表定义已收口到 `schema-00-layered.sql`，供 Docker 初始化与 API
--- ClickHouseSchemaInitializer 共用，避免继续维护两套 DDL。
-
-SELECT 'ClickHouse database initialized successfully!' as status;
-SELECT 'Tables created, waiting for real-time data from Flink' as info;

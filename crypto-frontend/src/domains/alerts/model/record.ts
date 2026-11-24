@@ -9,6 +9,13 @@ import type { AlertSeverity } from './alert'
 /** OPEN → ACKED (acknowledged, which the backend records as read) → RESOLVED. */
 export type AlertLifecycle = 'open' | 'acked' | 'resolved'
 
+export interface Fact {
+  label: string
+  value: string
+  /** 值得读者关注的事实，例如明显的跨所价差。 */
+  notable?: boolean
+}
+
 /** Records older than this many days are what purging expired alerts deletes (all of them, read or not). */
 export const EXPIRY_DAYS = 30
 

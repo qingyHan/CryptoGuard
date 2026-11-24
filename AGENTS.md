@@ -9,6 +9,10 @@
 3. **前端重建方案**：`docs/frontend-rebuild/`（下文）。
 4. 其他历史文档（`docs/` 其余部分、`document/`）只作检索线索。
 
+## Git 协作
+
+分支命名、提交消息、提交拆分与验收遵循 [Git 提交规范](docs/git-workflow.md)。模块已有门禁继续适用。
+
 ## 前端（React 19 + TypeScript 7 重建）
 
 `crypto-frontend/` 已从 Vue 3 整体**重新设计并重建**为 React 19 + TypeScript 7（B0–B6 完成）。改动前端前必须读完：

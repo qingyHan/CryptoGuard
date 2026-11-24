@@ -39,26 +39,44 @@ public class DqDiagnosisService {
                     request,
                     DqDiagnoseResponse.class);
             if (isValid(response)) {
-                record(
-                        CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
-                        CognitionSidecarOutcomeRecorder.Reason.NONE);
-                log.info("Python Sidecar 数据质量诊断成功: cause={}, confidence={}",
-                        response.getCause(), response.getConfidence());
+                if ("DETERMINISTIC_FALLBACK".equals(response.getExecutionPath())) {
+                    response.setExecutionPath("DETERMINISTIC_FALLBACK");
+                    if (response.getDegradedReason() == null || response.getDegradedReason().isBlank()) {
+                        response.setDegradedReason("sidecar_deterministic_fallback");
+                    }
+                    record(
+                            CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                            CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
+                    log.info("Python Sidecar 数据质量诊断返回确定性规则降级: cause={}, reason={}",
+                            response.getCause(), response.getDegradedReason());
+                } else {
+                    response.setExecutionPath("SIDECAR");
+                    response.setDegradedReason(null);
+                    record(
+                            CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
+                            CognitionSidecarOutcomeRecorder.Reason.NONE);
+                    log.info("Python Sidecar 数据质量诊断成功: cause={}, confidence={}",
+                            response.getCause(), response.getConfidence());
+                }
                 return response;
             }
             record(
                     CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
                     CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
             log.warn("Sidecar 诊断响应不满足受控枚举或置信度约束，使用规则引擎降级");
+            return deterministicFallback(request, "invalid_sidecar_response");
         } catch (Exception e) {
+            boolean enabled = sidecarGateway.isEnabled();
             record(
                     CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
-                    sidecarGateway.isEnabled()
+                    enabled
                             ? CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED
                             : CognitionSidecarOutcomeRecorder.Reason.DISABLED);
             log.warn("Sidecar 数据质量诊断失败，使用规则引擎降级: reason={}", exceptionType(e));
+            return deterministicFallback(
+                    request,
+                    enabled ? "sidecar_call_failed:" + exceptionType(e) : "sidecar_disabled");
         }
-        return deterministicFallback(request);
     }
 
     private void record(
@@ -80,39 +98,33 @@ public class DqDiagnosisService {
                 && !response.getReason().isBlank();
     }
 
-    private static DqDiagnoseResponse deterministicFallback(DqDiagnoseRequest request) {
+    private static DqDiagnoseResponse deterministicFallback(DqDiagnoseRequest request, String degradedReason) {
         DqDiagnoseResponse response = new DqDiagnoseResponse();
-        if (request.getInvalidPayloadCount() > 0
-                && request.getInvalidPayloadCount() >= request.getLowDqScoreCount()
-                && request.getInvalidPayloadCount() >= request.getClockSkewCount()
-                && request.getInvalidPayloadCount() >= request.getLatencySpikeCount()
-                && request.getInvalidPayloadCount() >= request.getSeqGapCount()) {
-            populate(response, "invalid_payload", 0.95f, "quarantine",
-                    "规则自愈退避防线：检测到字段或时间戳不合法的数据。");
-        } else if (request.getLowDqScoreCount() > 0
-                && request.getLowDqScoreCount() >= request.getClockSkewCount()
-                && request.getLowDqScoreCount() >= request.getLatencySpikeCount()
-                && request.getLowDqScoreCount() >= request.getSeqGapCount()) {
-            populate(response, "low_dq_score", 0.85f, "quarantine",
-                    "规则自愈退避防线：检测到质量评分低于准入阈值的数据。");
-        } else if (request.getClockSkewCount() > 0
-                && request.getClockSkewCount() >= request.getLatencySpikeCount()
-                && request.getClockSkewCount() >= request.getSeqGapCount()) {
-            populate(response, "clock_skew", 0.90f, "throttle",
-                    "规则自愈退避防线：检测到大量时钟偏置异常 (clock_skew)。");
-        } else if (request.getLatencySpikeCount() > 0
-                && request.getLatencySpikeCount() >= request.getClockSkewCount()
-                && request.getLatencySpikeCount() >= request.getSeqGapCount()) {
-            populate(response, "latency_spike", 0.85f, "warn",
-                    "规则自愈退避防线：检测到网络延迟异常 (latency_spike)。");
-        } else if (request.getSeqGapCount() > 0
-                && request.getSeqGapCount() >= request.getClockSkewCount()
-                && request.getSeqGapCount() >= request.getLatencySpikeCount()) {
-            populate(response, "seq_gap", 0.80f, "quarantine",
-                    "规则自愈退避防线：检测到序列递增不连续异常 (seq_gap)。");
-        } else {
+        int invalidPayload = Math.max(0, request.getInvalidPayloadCount());
+        int lowDqScore = Math.max(0, request.getLowDqScoreCount());
+        int clockSkew = Math.max(0, request.getClockSkewCount());
+        int latencySpike = Math.max(0, request.getLatencySpikeCount());
+        int seqGap = Math.max(0, request.getSeqGapCount());
+        int maxCount = Math.max(invalidPayload,
+                Math.max(lowDqScore, Math.max(clockSkew, Math.max(latencySpike, seqGap))));
+        if (maxCount <= 0) {
             populate(response, "unknown", 0.50f, "ignore",
-                    "规则自愈退避防线：未识别出明显的数据异常特征模式。");
+                    "规则自愈退避防线：未识别出明显的数据异常特征模式。", degradedReason);
+        } else if (invalidPayload == maxCount) {
+            populate(response, "invalid_payload", 0.95f, "quarantine",
+                    "规则自愈退避防线：检测到字段或时间戳不合法的数据。", degradedReason);
+        } else if (lowDqScore == maxCount) {
+            populate(response, "low_dq_score", 0.85f, "quarantine",
+                    "规则自愈退避防线：检测到质量评分低于准入阈值的数据。", degradedReason);
+        } else if (clockSkew == maxCount) {
+            populate(response, "clock_skew", 0.90f, "throttle",
+                    "规则自愈退避防线：检测到大量时钟偏置异常 (clock_skew)。", degradedReason);
+        } else if (latencySpike == maxCount) {
+            populate(response, "latency_spike", 0.85f, "warn",
+                    "规则自愈退避防线：检测到网络延迟异常 (latency_spike)。", degradedReason);
+        } else {
+            populate(response, "seq_gap", 0.80f, "quarantine",
+                    "规则自愈退避防线：检测到序列递增不连续异常 (seq_gap)。", degradedReason);
         }
         return response;
     }
@@ -122,11 +134,14 @@ public class DqDiagnosisService {
             String cause,
             float confidence,
             String action,
-            String reason) {
+            String reason,
+            String degradedReason) {
         response.setCause(cause);
         response.setConfidence(confidence);
         response.setSuggestedAction(action);
         response.setReason(reason);
+        response.setExecutionPath("DETERMINISTIC_FALLBACK");
+        response.setDegradedReason(degradedReason);
     }
 
     private static String exceptionType(Throwable failure) {

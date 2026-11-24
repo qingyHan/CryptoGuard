@@ -47,7 +47,7 @@ public class OnChainAnalyticsRepository {
                 "argMax(netflow_signal, window_start) AS latest_signal, " +
                 "argMax(top_chain, window_start) AS top_chain, " +
                 "max(window_start) AS latest_window " +
-                "FROM ads_onchain_exchange_flow_1h " +
+                "FROM ads_onchain_exchange_flow_1h FINAL " +
                 "WHERE std_symbol = ? AND window_start >= toDateTime(?) " +
                 "GROUP BY std_symbol";
         try {
@@ -75,7 +75,7 @@ public class OnChainAnalyticsRepository {
         int safeLimit = Math.max(1, Math.min(limit, 200));
         String sql = "SELECT std_symbol, window_start, inflow_usd, outflow_usd, netflow_usd, " +
                 "netflow_signal, whale_count, transfer_count, top_chain, confidence, updated_at " +
-                "FROM ads_onchain_exchange_flow_1h " +
+                "FROM ads_onchain_exchange_flow_1h FINAL " +
                 "WHERE std_symbol = ? AND window_start >= toDateTime(?) " +
                 "ORDER BY window_start DESC LIMIT ?";
         try {
@@ -107,7 +107,7 @@ public class OnChainAnalyticsRepository {
                 "sum(if(notEmpty(from_label), 1, 0) + if(notEmpty(to_label), 1, 0)) AS labeled_address_refs, " +
                 "sum(if(notEmpty(from_label) OR notEmpty(to_label), 1, 0)) AS labeled_transfer_count, " +
                 "avg(confidence) AS avg_confidence " +
-                "FROM dwd_onchain_transfer_norm " +
+                "FROM dwd_onchain_transfer_norm FINAL " +
                 "WHERE std_symbol = ? AND block_time >= toDateTime(?) " +
                 "GROUP BY std_symbol)";
         try {

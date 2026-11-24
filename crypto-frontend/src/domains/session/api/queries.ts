@@ -5,7 +5,7 @@ import type { Platform } from '@/shared/lib/platform'
 import type { Renewal } from '@/shared/lib/session'
 
 import type { Credentials } from '../model/profile'
-import { fetchProfile, login, logout, refresh, toLoginFailure } from './session-api'
+import { fetchProfile, login, logout, logoutEverywhere, refresh, toLoginFailure } from './session-api'
 
 const sessionKeys = {
   all: ['session'] as const,
@@ -96,6 +96,25 @@ const logoutMutation = (platform: Platform) =>
       }),
   })
 
+/**
+ * Signs out on every device. Unlike a plain sign-out, the session here ends only once the backend has
+ * ended them all: when it could not, the other devices are still signed in, and saying so matters more
+ * than leaving this one.
+ */
+const logoutEverywhereMutation = (platform: Platform) =>
+  mutationOptions({
+    mutationKey: [...sessionKeys.all, 'logout-everywhere'],
+    mutationFn: () =>
+      platform.session.exclusive(async () => {
+        await logoutEverywhere(clientOf(platform.transport))
+        platform.session.signOut()
+      }),
+  })
+
 export const sessionQueries = { renewal: renewalQuery, me: meQuery }
 
-export const sessionMutations = { login: loginMutation, logout: logoutMutation }
+export const sessionMutations = {
+  login: loginMutation,
+  logout: logoutMutation,
+  logoutEverywhere: logoutEverywhereMutation,
+}

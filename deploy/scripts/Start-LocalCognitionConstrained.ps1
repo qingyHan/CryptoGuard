@@ -99,7 +99,13 @@ $env:CLICKHOUSE_HOST = "127.0.0.1"
 $env:CLICKHOUSE_PORT = "18123"
 $env:CLICKHOUSE_USER = if ($values.ContainsKey("CLICKHOUSE_USER")) { $values["CLICKHOUSE_USER"] } else { "default" }
 $env:CLICKHOUSE_PASSWORD = if ($values.ContainsKey("CLICKHOUSE_PASSWORD")) { $values["CLICKHOUSE_PASSWORD"] } else { "" }
-$env:CLICKHOUSE_DATABASE = "crypto_data"
+$env:CLICKHOUSE_DATABASE = if ($values["CLICKHOUSE_DB"]) {
+    $values["CLICKHOUSE_DB"]
+} elseif ($env:CLICKHOUSE_DB) {
+    $env:CLICKHOUSE_DB
+} else {
+    "crypto_data"
+}
 $env:JAVA_API_BASE_URL = "http://127.0.0.1:18080"
 $env:JAVA_API_INTERNAL_TOKEN = if ($values.ContainsKey("JAVA_API_INTERNAL_TOKEN")) { $values["JAVA_API_INTERNAL_TOKEN"] } else { "local-java-disabled" }
 $env:COGNITION_PY_INTERNAL_TOKEN = if ($values.ContainsKey("COGNITION_PY_INTERNAL_TOKEN")) { $values["COGNITION_PY_INTERNAL_TOKEN"] } else { "local-cognition-token" }

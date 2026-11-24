@@ -1,6 +1,5 @@
 package com.crypto.collector.service;
 
-import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.entity.TradeDlqEnvelope;
 import com.crypto.common.utils.JsonUtil;
@@ -8,7 +7,6 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import com.crypto.common.constants.KafkaTopics;
@@ -48,7 +46,7 @@ public class TradeEventProcessor {
     private static final int DEFAULT_HOT_KEY_SNAPSHOT_LIMIT = 5;
 
     private final KafkaTemplate<String, String>     kafkaTemplate;
-    private final StringRedisTemplate               redisTemplate;
+    private final SourceMarketStateWriter          sourceMarketStateWriter;
     private final LakehouseArchiveService           lakehouseArchiveService;
     private final LakehouseParquetArchiveService    lakehouseParquetArchiveService;
     /** DQ score / source 归一化的 SSOT；本类不再维护私有实现。 */
@@ -65,25 +63,40 @@ public class TradeEventProcessor {
     private final AtomicLong redisFailureCounter     = new AtomicLong(0);
     /** Kafka 生产失败累计；可由 CollectorMonitorDaemon 暴露到 Prometheus。 */
     private final AtomicLong kafkaSendFailureCount   = new AtomicLong(0);
+    /** 最近一次 Kafka broker 确认写入的时间（ms），0 表示从未成功；就绪探针据此判断采集是否真正落到 Kafka。 */
+    private final AtomicLong lastKafkaAckAtMs        = new AtomicLong(0);
 
     /**
      * 采集出口事件时间滞后：Kafka 发送时刻 − 交易所事件时间。
      * 端到端延迟链的第一段（后续段：Flink KafkaSource 自带 currentEmitEventTimeLag、
      * API http_server_requests 直方图、WS ws_push_event_time_lag_ms）。
-     * 经 setter 可选注入（手工构造的测试无 MeterRegistry 时静默跳过）。
+     * 按 source 打标签（N-15）：单个交易所积压不会被其余来源的低延迟平均掉。source 是归一化后的交易所名，
+     * 取值有限。经 setter 可选注入（手工构造的测试无 MeterRegistry 时不记录）。
+     * 上限取 5 分钟：DQ 罚分到 120s 才归零，直方图须覆盖到那之后。
      */
-    private volatile io.micrometer.core.instrument.DistributionSummary eventTimeLagSummary;
+    private volatile io.micrometer.core.instrument.MeterRegistry lagMeterRegistry;
+    private final Map<String, io.micrometer.core.instrument.DistributionSummary> eventTimeLagBySource =
+            new ConcurrentHashMap<>();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setMeterRegistry(io.micrometer.core.instrument.MeterRegistry meterRegistry) {
-        if (meterRegistry != null) {
-            this.eventTimeLagSummary = io.micrometer.core.instrument.DistributionSummary
-                    .builder("collector.event.time.lag.ms")
-                    .description("Collector egress lag: kafka-send time minus exchange event time (ms)")
-                    .publishPercentileHistogram()
-                    .maximumExpectedValue(60_000.0)
-                    .register(meterRegistry);
+        this.lagMeterRegistry = meterRegistry;
+        eventTimeLagBySource.clear();
+    }
+
+    private io.micrometer.core.instrument.DistributionSummary eventTimeLagSummary(String source) {
+        io.micrometer.core.instrument.MeterRegistry registry = lagMeterRegistry;
+        if (registry == null) {
+            return null;
         }
+        String tag = source == null || source.isBlank() ? "unknown" : source;
+        return eventTimeLagBySource.computeIfAbsent(tag, key -> io.micrometer.core.instrument.DistributionSummary
+                .builder("collector.event.time.lag.ms")
+                .description("Collector egress lag: kafka-send time minus exchange event time (ms)")
+                .tag("source", key)
+                .publishPercentileHistogram()
+                .maximumExpectedValue(300_000.0)
+                .register(registry));
     }
     private final AtomicLong lastKafkaFailureLogTs   = new AtomicLong(0);
     private static final long KAFKA_FAILURE_LOG_INTERVAL_MS = 10_000L;
@@ -93,12 +106,11 @@ public class TradeEventProcessor {
     private final Map<String, IngressHotKeyTracker> ingressHotKeyTrackers = new ConcurrentHashMap<>();
 
     /**
-     * ingest 端 trade-id 级 LRU 去重：每 (source|symbol) 维护最近 N 个 tradeId，
-     * 命中即丢弃。覆盖 WebSocket 断线重连导致交易所重放近 N 秒消息的场景。
-     * 单线程 ingress worker，故无须加同步；Map 大小受 source*symbol 数控制。
+     * 入口按原始产品分别维护有界事件身份缓存，标准交易对重映射不改变缓存归属。
+     * 缓存按条数而非时间淘汰，不承担持久化或跨进程的去重保证。
      */
-    private static final int RECENT_TRADE_ID_PER_SYMBOL = 4096;
-    private final Map<String, java.util.LinkedHashMap<Long, Boolean>> recentTradeIdsByKey = new ConcurrentHashMap<>();
+    private static final int RECENT_EVENT_IDS_PER_INSTRUMENT = 4096;
+    private final Map<String, java.util.LinkedHashMap<String, Boolean>> recentEventIdsByInstrument = new ConcurrentHashMap<>();
     private final AtomicLong ingestDedupHits = new AtomicLong(0);
 
     /** 入队时冻结所有权，不能在出队时借用新 leader 的代次。 */
@@ -163,12 +175,12 @@ public class TradeEventProcessor {
 
     public TradeEventProcessor(
             KafkaTemplate<String, String> kafkaTemplate,
-            StringRedisTemplate redisTemplate,
+            SourceMarketStateWriter sourceMarketStateWriter,
             LakehouseArchiveService lakehouseArchiveService,
             LakehouseParquetArchiveService lakehouseParquetArchiveService,
             TradeEventEnricher tradeEventEnricher) {
         this.kafkaTemplate               = kafkaTemplate;
-        this.redisTemplate               = redisTemplate;
+        this.sourceMarketStateWriter     = sourceMarketStateWriter;
         this.lakehouseArchiveService     = lakehouseArchiveService;
         this.lakehouseParquetArchiveService = lakehouseParquetArchiveService;
         this.tradeEventEnricher          = tradeEventEnricher;
@@ -404,12 +416,12 @@ public class TradeEventProcessor {
             // 富化可能读取映射并阻塞；再次验证，拒绝事件不得污染去重表和来源新鲜度。
             if (!acceptsOwnership(pending)) return;
 
-            // ingest 端 LRU 去重；命中即跳过，避免断线重连导致的重复 tradeId 流入下游
-            if (isDuplicateTradeId(source, symbol, tradeEvent.getTradeId())) {
+            // 入口与归档、DWD 及 K 线共用身份；重连重放不重复发布。
+            if (isDuplicateEvent(tradeEvent)) {
                 ingestDedupHits.incrementAndGet();
                 if (log.isDebugEnabled()) {
-                    log.debug("Drop duplicate trade id source={} symbol={} tradeId={}",
-                            source, symbol, tradeEvent.getTradeId());
+                    log.debug("Drop duplicate trade event source={} sourceSymbol={} eventId={}",
+                            source, tradeEvent.getSourceSymbol(), tradeEvent.resolvedEventId());
                 }
                 return;
             }
@@ -417,7 +429,7 @@ public class TradeEventProcessor {
             if ("binance".equals(source)) onBinanceFresh.accept(sourceSymbol, symbol);
 
             try {
-                updateSourceMarketState(symbol, source, tradeEvent);
+                sourceMarketStateWriter.write(tradeEvent);
                 DqMetricsService metrics = dqMetricsService;
                 if (metrics != null) {
                     metrics.updateDqMetrics(symbol, tradeEvent, 1);
@@ -439,7 +451,7 @@ public class TradeEventProcessor {
                 mb.setHeader("x-leadership-run-id", runId);
             }
             // 出口事件时间滞后（发送发起时刻口径，不含 broker ack 往返）
-            io.micrometer.core.instrument.DistributionSummary lagSummary = eventTimeLagSummary;
+            io.micrometer.core.instrument.DistributionSummary lagSummary = eventTimeLagSummary(source);
             if (lagSummary != null && tradeEvent.getEventTime() != null && tradeEvent.getEventTime() > 0) {
                 long lagMs = System.currentTimeMillis() - tradeEvent.getEventTime();
                 if (lagMs >= 0) {
@@ -454,6 +466,7 @@ public class TradeEventProcessor {
                     } else {
                         long count = messageCount.incrementAndGet();
                         long now   = System.currentTimeMillis();
+                        lastKafkaAckAtMs.set(now);
                         onMessageSentCallback.accept(count, now);
                     }
                 });
@@ -544,6 +557,10 @@ public class TradeEventProcessor {
         return message.length() <= 500 ? message : message.substring(0, 500);
     }
 
+    public long getLastKafkaAckAtMs() {
+        return lastKafkaAckAtMs.get();
+    }
+
     public long getKafkaSendFailureCount() {
         return kafkaSendFailureCount.get();
     }
@@ -570,7 +587,10 @@ public class TradeEventProcessor {
     }
 
     private boolean isIngressPressureMode(BlockingDeque<PendingTrade> queue) {
-        int capacity = queue == null ? Math.max(1, ingressQueueCapacity) : queue.size() + queue.remainingCapacity();
+        if (queue == null) {
+            return false;
+        }
+        int capacity = queue.size() + queue.remainingCapacity();
         if (capacity <= 0) {
             return false;
         }
@@ -616,83 +636,25 @@ public class TradeEventProcessor {
 
     // normalizeSource / computeDqScore 已迁移到 TradeEventEnricher（SSOT）。
 
-    /**
-     * 将实时价格、DQ 分数及来源心跳写入 Redis（2min / 5min TTL）。
-     */
-    private void updateSourceMarketState(String symbol, String source, TradeEvent event) {
-        long now = System.currentTimeMillis();
-
-        Map<String, Object> payload = new ConcurrentHashMap<>();
-        payload.put("symbol",      symbol);
-        payload.put("sourceSymbol",event.getSourceSymbol());
-        payload.put("source",      source);
-        payload.put("price",       event.getPrice());
-        payload.put("dqScore",     event.getDqScore());
-        payload.put("latencyMs",   event.getLatencyMs() == null ? 0L : event.getLatencyMs());
-        payload.put("eventTime",   event.getEventTime());
-        payload.put("ingestTime",  now);
-
-        // 每个 Redis SET 独立 try-catch，避免首个失败让后续 last_seen 缺失，
-        // 触发监控系统误判"数据源静默"。失败的具体 key 写 debug，整体由
-        // logRedisOperationFailure 限频汇总。
-        setRedisQuiet(RedisKeys.buildMarketSourceStateKey(source, symbol), JsonUtil.toJson(payload),
-                2, TimeUnit.MINUTES);
-        if (event.getPrice() != null) {
-            setRedisQuiet(RedisKeys.buildMarketSourcePriceKey(source, symbol), event.getPrice().toPlainString(),
-                    2, TimeUnit.MINUTES);
-        }
-        if (event.getDqScore() != null) {
-            setRedisQuiet(RedisKeys.buildMarketSourceDqKey(source, symbol), event.getDqScore().toPlainString(),
-                    2, TimeUnit.MINUTES);
-        }
-        setRedisQuiet(RedisKeys.buildSourceLastSeenKey(source, symbol), String.valueOf(now),
-                5, TimeUnit.MINUTES);
-        setRedisQuiet(RedisKeys.buildSourceLastSeenKey(source), String.valueOf(now), 5, TimeUnit.MINUTES);
-        if (event.getSourceSymbol() != null && !event.getSourceSymbol().isBlank()) {
-            setRedisQuiet(RedisKeys.buildSourceLastSeenKey(source, event.getSourceSymbol().trim()),
-                    String.valueOf(now), 5, TimeUnit.MINUTES);
-        }
-    }
-
-    /**
-     * LRU dedup：返回 true 表示已经见过，应该丢弃。
-     * tradeId 为 null 时不去重（避免合成 ID 误判）。
-     */
-    private boolean isDuplicateTradeId(String source, String symbol, Long tradeId) {
-        if (tradeId == null) {
-            return false;
-        }
-        String key = source + "|" + symbol;
-        java.util.LinkedHashMap<Long, Boolean> lru = recentTradeIdsByKey.computeIfAbsent(key, k ->
+    /** 同一来源产品的已发布身份命中时，拒绝重复归档与发布。 */
+    private boolean isDuplicateEvent(TradeEvent event) {
+        String sourceSymbol = event.getSourceSymbol();
+        String key = event.getSourceExchange() + "|" + (sourceSymbol == null ? "" : sourceSymbol.trim());
+        java.util.LinkedHashMap<String, Boolean> lru = recentEventIdsByInstrument.computeIfAbsent(key, k ->
                 new java.util.LinkedHashMap<>(64, 0.75f, true) {
                     @Override
-                    protected boolean removeEldestEntry(Map.Entry<Long, Boolean> eldest) {
-                        return size() > RECENT_TRADE_ID_PER_SYMBOL;
+                    protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                        return size() > RECENT_EVENT_IDS_PER_INSTRUMENT;
                     }
                 });
         synchronized (lru) {
-            Boolean prev = lru.put(tradeId, Boolean.TRUE);
+            Boolean prev = lru.put(event.resolvedEventId(), Boolean.TRUE);
             return prev != null;
         }
     }
 
     public long getIngestDedupHits() {
         return ingestDedupHits.get();
-    }
-
-    private void setRedisQuiet(String key, String value, long ttl, TimeUnit unit) {
-        if (value == null) {
-            return;
-        }
-        try {
-            redisTemplate.opsForValue().set(key, value, ttl, unit);
-        } catch (Exception e) {
-            if (log.isDebugEnabled()) {
-                log.debug("Redis SET failed key={} err={}", key, e.getMessage());
-            }
-            // 累计计数；首次或限频窗口到才打 warn
-            redisFailureCounter.incrementAndGet();
-        }
     }
 
     private void logRedisOperationFailure(String stage, String source, String symbol, Exception e) {

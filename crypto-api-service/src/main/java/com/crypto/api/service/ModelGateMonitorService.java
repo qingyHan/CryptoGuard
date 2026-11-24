@@ -121,10 +121,23 @@ public class ModelGateMonitorService {
         }
         Map<String, ModelGateSnapshot> snapshots = latestSnapshots.get();
         ModelGateSnapshot cached = snapshots.get(symbol);
-        if (cached != null && cached.recentHours() == sanitizeRecentHours(recentHours)) {
+        if (cached != null && cached.recentHours() == sanitizeRecentHours(recentHours)
+                && hasCurrentVersion(cached)) {
             return cached;
         }
         return evaluateGate(symbol, sanitizeRecentHours(recentHours), sanitizeScorecardLimit(gateScorecardLimit));
+    }
+
+    private boolean hasCurrentVersion(ModelGateSnapshot snapshot) {
+        Map<String, Object> best = snapshot.best();
+        if (best.isEmpty()) {
+            return true;
+        }
+        return com.crypto.api.dto.ModelOutcomePriceBasis.NEXT_OPEN.name().equals(stringValue(best.get("price_basis")))
+                && modelVersionRegistry.modelVersion(stringValue(best.get("model_name")))
+                .equals(stringValue(best.get("model_version")))
+                && modelVersionRegistry.featureVersion(stringValue(best.get("timeframe")))
+                .equals(stringValue(best.get("feature_version")));
     }
 
     public List<Map<String, Object>> getRecentGateAudits(String symbol, int limit) {
@@ -216,22 +229,20 @@ public class ModelGateMonitorService {
                 symbol,
                 "",
                 sanitizeRecentHours(recentHours),
-                sanitizeScorecardLimit(scorecardLimit));
+                sanitizeScorecardLimit(scorecardLimit), recommendationService.currentSignalVersions());
         Map<String, Object> recommendation = recommendationService.recommend(symbol, recentHours, scorecards);
-        return buildSnapshot(symbol, recentHours, scorecards, recommendation);
+        return buildSnapshot(symbol, recentHours, recommendation);
     }
 
     private ModelGateSnapshot buildSnapshot(String symbol,
             int recentHours,
-            List<Map<String, Object>> scorecards,
             Map<String, Object> recommendation) {
-        List<Map<String, Object>> safeScorecards = scorecards == null ? List.of() : scorecards;
         Map<String, Object> safeRecommendation = recommendation == null ? Map.of() : recommendation;
         String baselineModelName = modelProperties.getBaselineModelName();
         String canaryModelName = modelProperties.getCanaryModelName();
         String recommendationStatus = stringValue(safeRecommendation.get("status"));
         String recommendedModel = stringValue(safeRecommendation.get("recommendedModel"));
-        Map<String, Object> best = safeScorecards.isEmpty() ? Map.of() : safeScorecards.getFirst();
+        Map<String, Object> best = toMap(safeRecommendation.get("best"));
         List<String> reasons = new ArrayList<>(toStringList(safeRecommendation.get("reasons")));
         boolean canaryArtifactReady = hasUsableArtifact(canaryModelName);
 
@@ -310,8 +321,9 @@ public class ModelGateMonitorService {
         }
 
         long sampleCount = toLong(best.get("sample_count"));
-        double hitRate = toDouble(best.get("hit_rate"));
-        double avgAlignedReturnBps = toDouble(best.get("avg_aligned_return_bps"));
+        // 无样本时命中率与平均收益未知，不以 0 代替（FR-05）。
+        Double hitRate = sampleCount > 0 ? toDouble(best.get("hit_rate")) : null;
+        Double avgAlignedReturnBps = sampleCount > 0 ? toDouble(best.get("avg_aligned_return_bps")) : null;
         long updatedAt = System.currentTimeMillis();
 
         return new ModelGateSnapshot(
@@ -407,7 +419,7 @@ public class ModelGateMonitorService {
             case "KEEP_CURRENT" -> {
                 status = "FOLLOW_SCORECARD";
                 action = "FOLLOW_SELECTED_MODEL";
-                selectedModel = gate.selectedModel();
+                selectedModel = gate == null ? champion.modelName() : gate.selectedModel();
                 effectiveChampionModel = selectedModel;
                 challengerEligible = sameText(selectedModel, challenger.modelName());
                 automatedDecisionReady = true;
@@ -600,8 +612,8 @@ public class ModelGateMonitorService {
             String gateAction,
             boolean switchAllowed,
             long sampleCount,
-            double hitRate,
-            double avgAlignedReturnBps,
+            Double hitRate,
+            Double avgAlignedReturnBps,
             List<String> reasons,
             Map<String, Object> best,
             long updatedAt) {
@@ -619,8 +631,8 @@ public class ModelGateMonitorService {
                     "HOLD_BASELINE",
                     false,
                     0L,
-                    0.0d,
-                    0.0d,
+                    null,
+                    null,
                     List.of("no-scorecard-data"),
                     Map.of(),
                     System.currentTimeMillis());

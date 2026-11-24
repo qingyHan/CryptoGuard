@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { analysisQueries, LEVEL_HOURS, type ModelSignals, type PivotLevels } from '@/domains/analysis'
+import { analysisQueries, LEVEL_HOURS, servesSignals, type ModelSignals, type PivotLevels } from '@/domains/analysis'
 import { focusWindowOf, marketQueries, type Candle, type CandleInterval, type FocusWindow } from '@/domains/market'
 import { useView, type View } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
@@ -48,7 +48,11 @@ export function useChartReads(
   })
   const past = useQuery(marketQueries.candleWindow(platform, symbol, interval, window))
   const levelHours = LEVEL_HOURS[interval] ?? 24
-  const signals = useQuery({ ...analysisQueries.signals(platform, symbol, interval), enabled: window === undefined })
+  // Only the timeframes the backend writes signals for are asked for; it refuses the others.
+  const signals = useQuery({
+    ...analysisQueries.signals(platform, symbol, interval),
+    enabled: window === undefined && servesSignals(interval),
+  })
   const levels = useQuery({ ...analysisQueries.levels(platform, symbol, levelHours), enabled: window === undefined })
   const [shown, setShown] = useState(() => ({
     signals: readChartOverlay('signals'),

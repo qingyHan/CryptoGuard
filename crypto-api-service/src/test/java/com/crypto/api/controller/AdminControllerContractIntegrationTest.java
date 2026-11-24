@@ -11,6 +11,8 @@ import com.crypto.api.service.SymbolConfigService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,7 +41,6 @@ import java.util.List;
 
 @WebMvcTest(controllers = { AdminSymbolController.class, AdminStorageController.class })
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
-@SuppressWarnings("null")
 class AdminControllerContractIntegrationTest {
 
     @Autowired
@@ -132,6 +133,33 @@ class AdminControllerContractIntegrationTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(10002))
                 .andExpect(jsonPath("$.message").value("生命周期作业 不存在"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 1L, 2L })
+    void tenantAdminCannotMutateGlobalLifecyclePolicyOrRunGlobalCleanup(Long tenantId) throws Exception {
+        mockMvc.perform(put("/api/admin/lifecycle/policies/7")
+                        .with(authenticatedContext(2002L, tenantId, "ROLE_ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "ttlDays":30,
+                                  "enabled":true
+                                }
+                                """))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/admin/lifecycle/jobs/run")
+                        .with(authenticatedContext(2002L, tenantId, "ROLE_ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "jobType":"RETENTION_CYCLE",
+                                  "force":true,
+                                  "dryRun":true
+                                }
+                                """))
+                .andExpect(status().isForbidden());
     }
 
     private RequestPostProcessor authenticatedContext(Long userId, Long tenantId, String... roles) {

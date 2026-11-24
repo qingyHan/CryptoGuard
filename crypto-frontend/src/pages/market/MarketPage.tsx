@@ -122,6 +122,7 @@ export function MarketPage({
             symbol={current}
             quote={quote}
             quoteFailed={reads.quote.failed}
+            quoteUnavailable={reads.quote.unavailable}
             ticker={ticker}
             comparison={comparison}
           />

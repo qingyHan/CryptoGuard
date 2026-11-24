@@ -1,0 +1,926 @@
+[
+  {
+    "name": "cumulative-five-minutes",
+    "accepted": true,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "simultaneous-price-volume",
+    "accepted": true,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            },
+            {
+              "conditionType": "VOLUME_ANOMALY",
+              "operator": "GREATER_THAN_OR_EQUAL",
+              "value": "2",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "and-then-sequence",
+    "accepted": true,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            },
+            {
+              "conditionType": "VOLUME_ANOMALY",
+              "operator": "GREATER_THAN_OR_EQUAL",
+              "value": "2",
+              "observationWindowMinutes": 5
+            }
+          ]
+        },
+        {
+          "patternName": "next",
+          "conditions": [
+            {
+              "conditionType": "PRICE_ABOVE",
+              "operator": "GREATER_THAN",
+              "value": "100.000000000000000001"
+            }
+          ]
+        }
+      ],
+      "sequenceWindowMinutes": 10
+    }
+  },
+  {
+    "name": "aligned-24-hours",
+    "accepted": true,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1h",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 1440
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "normalized-pair-and-small-decimal",
+    "accepted": true,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "eth_usdc",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "0.000000000000000001",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "old-version",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 1,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "fractional-version",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2.0,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "unknown-root",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ],
+      "ignored": true
+    }
+  },
+  {
+    "name": "unknown-step",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ],
+          "ignored": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "unknown-condition",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5,
+              "ignored": true
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "fractional-window",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5.5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "string-window",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": "5"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "overflow-window",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 4294967297
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "over-24-hours",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 1441
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "zero-window",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 0
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "numeric-threshold",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": 1,
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "nan-threshold",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "NaN",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "infinite-threshold",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "Infinity",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "negative-threshold",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "-1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "excessive-scale",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "0.0000000000000000001",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "excessive-threshold",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1e100000",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "inverted-drop",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "LESS_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "unsupported-interval",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "30s",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "unaligned-window",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "15m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "unused-sequence-window",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ],
+      "sequenceWindowMinutes": 5
+    }
+  },
+  {
+    "name": "unsafe-rule-id",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ],
+      "ruleId": "../rule"
+    }
+  },
+  {
+    "name": "missing-observation-window",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "unused-absolute-price-window",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_ABOVE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "missing-sequence-window",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        },
+        {
+          "patternName": "next",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "duplicate-pattern-name",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        },
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ],
+      "sequenceWindowMinutes": 5
+    }
+  },
+  {
+    "name": "too-many-simultaneous-conditions",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            },
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            },
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "too-many-ordered-steps",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        },
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        },
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ],
+      "sequenceWindowMinutes": 5
+    }
+  },
+  {
+    "name": "unsafe-pattern-name",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "../unsafe",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "unsafe-pair",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "NOT_A_PAIR",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "no-reachable-later-event",
+    "accepted": false,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "过去五分钟累计上涨",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        },
+        {
+          "patternName": "next",
+          "conditions": [
+            {
+              "conditionType": "PRICE_ABOVE",
+              "operator": "GREATER_THAN",
+              "value": "100"
+            }
+          ]
+        }
+      ],
+      "sequenceWindowMinutes": 1
+    }
+  },
+  {
+    "name": "unicode-name-code-points",
+    "accepted": true,
+    "rule": {
+      "schemaVersion": 2,
+      "ruleName": "🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙🪙",
+      "symbol": "BTC-USDT",
+      "interval": "1m",
+      "steps": [
+        {
+          "patternName": "trigger",
+          "conditions": [
+            {
+              "conditionType": "PRICE_SPIKE",
+              "operator": "GREATER_THAN",
+              "value": "1",
+              "observationWindowMinutes": 5
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

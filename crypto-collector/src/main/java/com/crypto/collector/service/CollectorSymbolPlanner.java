@@ -15,6 +15,18 @@ final class CollectorSymbolPlanner {
     private CollectorSymbolPlanner() {
     }
 
+    /**
+     * 一个交易所的采集计划（N-16，采集与融合共用）：显式白名单是采集范围的安全边界；映射表可能含尚未上线的候选
+     * 品种，不能覆盖白名单；只有未配置任何交易对时，才取映射表给出的集合。
+     */
+    static List<String> plannedSymbols(List<String> configured, java.util.function.Supplier<List<String>> mapping) {
+        if (configured != null && !configured.isEmpty()) {
+            return configured;
+        }
+        List<String> mapped = mapping.get();
+        return mapped == null ? List.of() : mapped;
+    }
+
     static List<List<String>> partitionSymbols(List<String> symbols, int batchSize) {
         int size = Math.max(1, batchSize);
         List<String> normalized = new ArrayList<>();

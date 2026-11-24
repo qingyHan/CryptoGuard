@@ -106,7 +106,7 @@ git diff --cached --check
 6. `docs/development/standards.md`：命名、注释、目录和跨语言规则；
 7. `docs/plans/roadmap.md`：当前规划、优先级和状态入口；
 8. `docs/plans/implementation-evidence-ledger.md`：所有条目的实施和证据台账；
-9. `docs/adr/README.md`，再读当前 Accepted ADR；
+9. `docs/frontend-rebuild/08-交接文档.md` 与 `docs/backend-review/08-可靠性整改交接.md`；
 10. 涉及部署时读 `deploy/INDEX.md` 和 `deploy/releases/prod/README.md`；
 11. 读 `.github/workflows/ci.yml`、`pytest.ini` 和根 `tests/` 中对应治理契约；
 12. 最后才读本次任务相关模块的 README、生产源码、测试、配置和 manifest。
@@ -397,8 +397,6 @@ Java → Python 网络调用只能经 `CognitionSidecarGateway` 适配器；Pyth
 
 ### 6.5 Agent SSE
 
-ADR：`docs/adr/0005-agent-authenticated-sse.md`。
-
 协议和失败语义必须从三端当前代码/测试共同读取：
 
 - Java `CognitionController` / `CognitionPyClient` / stream admission；
@@ -478,7 +476,7 @@ Sidecar gateway 负责 budget → primary → secondary → template 降级（�
 
 ### 8.2 统一状态语义
 
-权威矩阵：`docs/design/workbench-state-matrix.md`。
+权威契约：`docs/frontend-rebuild/domains/`。
 
 每个工作台必须区分：
 

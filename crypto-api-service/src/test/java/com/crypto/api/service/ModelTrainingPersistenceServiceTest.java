@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.entity.ModelTrainingRunEntity;
 import com.crypto.api.repository.ModelShadowComparisonMapper;
 import com.crypto.api.repository.ModelTrainingRunMapper;
@@ -67,10 +69,10 @@ class ModelTrainingPersistenceServiceTest {
                 .leaseToken("lease-1")
                 .build();
 
-        IllegalStateException conflict = assertThrows(IllegalStateException.class,
+        BusinessException conflict = assertThrows(BusinessException.class,
                 () -> service.createRunning(run, 120_000, 300_000));
 
-        assertEquals("another controlled training run is already active", conflict.getMessage());
+        assertEquals(BizCode.RESOURCE_CONFLICT.getCode(), conflict.getBizCode());
         verify(mapper).failExpiredRunning();
         verify(mapper).insertLeasedRunning(run, 120_000_000L, 300_000_000L);
     }

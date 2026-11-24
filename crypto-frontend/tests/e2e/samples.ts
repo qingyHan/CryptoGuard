@@ -191,49 +191,110 @@ export async function serveStrategies(target: Pick<Page, 'route'>): Promise<{ wr
 }
 
 /**
- * Answers the backtest page: the captured catalogue, a run answered with the captured id and result,
- * and the captured recent runs; records each run's body.
+ * Answers the backtest page: the captured catalogue, a submitted job that made the run of the captured
+ * result, and the captured recent runs; records each submitted body.
  */
-export async function serveBacktest(target: Pick<Page, 'route'>): Promise<{ runs: unknown[] }> {
+export async function serveBacktest(target: Pick<Page, 'route'>, dataVersion?: string): Promise<{ runs: unknown[] }> {
   const calls = { runs: [] as unknown[] }
   await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
   await target.route('**/api/backtests/strategies', (route) => fulfillWith(route, 'backtests/strategies.ok'))
-  await target.route('**/api/backtests/runs', async (route) => {
+  await target.route('**/api/backtests/jobs', async (route) => {
     calls.runs.push(route.request().postDataJSON())
-    await fulfillWith(route, 'backtests/created')
+    await fulfillWith(route, 'backtests/job.queued')
+  })
+  // The job, done: under the captured job's id, pointing at the run the captured result answers for.
+  await target.route('**/api/backtests/jobs/*', async (route) => {
+    const { body } = sample('backtests/job.succeeded')
+    const data = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
+    await route.fulfill({
+      json: {
+        code: 200,
+        message: 'Success',
+        data:
+          typeof data === 'object' && data !== null
+            ? {
+                ...data,
+                runId: 'ec38359978774842b42aed75f317fb72',
+                ...(dataVersion === undefined ? {} : { dataVersion }),
+              }
+            : data,
+      },
+    })
   })
   await target.route('**/api/backtests/runs/*', (route) => fulfillWith(route, 'backtests/result.ok'))
   await target.route('**/api/analysis/backtest/runs/recent?*', (route) => fulfillWith(route, 'backtests/recent.ok'))
+  await serveRunTags(target, dataVersion)
   return calls
+}
+
+/** The captured run tags, answered for the run asked about: the capture is of another run id. */
+async function serveRunTags(target: Pick<Page, 'route'>, dataVersion?: string): Promise<void> {
+  await target.route('**/api/backtests/runs/*/tags', async (route) => {
+    const runId = new URL(route.request().url()).pathname.split('/').at(-2)
+    const { body } = sample('backtests/run-tags')
+    const data = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
+    const tags = typeof data === 'object' && data !== null && 'tags' in data ? data.tags : undefined
+    await route.fulfill({
+      json: {
+        code: 200,
+        message: 'Success',
+        data:
+          typeof data === 'object' && data !== null
+            ? {
+                ...data,
+                runId,
+                ...(dataVersion === undefined || typeof tags !== 'object' || tags === null
+                  ? {}
+                  : { tags: { ...tags, data_version: dataVersion } }),
+              }
+            : data,
+      },
+    })
+  })
 }
 
 /**
  * Answers the paper trading page: the account made from the captured backtest (for any account id),
  * a live feed that moved it on, and the account the backtest hand-off makes; records the hand-off bodies.
  */
-export async function servePaper(target: Pick<Page, 'route'>): Promise<{ handOffs: (string | null)[] }> {
+export async function servePaper(
+  target: Pick<Page, 'route'>,
+  dataVersion?: string,
+): Promise<{ handOffs: (string | null)[] }> {
   const calls = { handOffs: [] as (string | null)[] }
-  await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
-  // A live feed of the account asked for: the captured answer, under that account's id.
-  await target.route('**/api/paper-trading/accounts/*/feed/realtime', async (route) => {
-    const accountId = new URL(route.request().url()).pathname.split('/').at(-3)
-    const { body } = sample('paper/fed.realtime')
+  async function reply(route: Route, name: 'paper/from-backtest' | 'paper/fed.realtime', accountId?: string) {
+    const { body } = sample(name)
     const data = typeof body === 'object' && body !== null && 'data' in body ? body.data : undefined
     await route.fulfill({
       json: {
         code: 200,
         message: 'Success',
-        data: typeof data === 'object' && data !== null ? { ...data, accountId } : data,
+        data:
+          typeof data === 'object' && data !== null
+            ? {
+                ...data,
+                ...(accountId === undefined ? {} : { accountId }),
+                ...(dataVersion === undefined ? {} : { sourceDataVersion: dataVersion }),
+              }
+            : data,
       },
     })
+  }
+  await target.route('**/api/user/symbols', (route) => fulfillWith(route, 'user/symbols.ok'))
+  // A live feed of the account asked for: the captured answer, under that account's id.
+  await target.route('**/api/paper-trading/accounts/*/feed/realtime', async (route) => {
+    const accountId = new URL(route.request().url()).pathname.split('/').at(-3)
+    await reply(route, 'paper/fed.realtime', accountId)
   })
-  await target.route('**/api/paper-trading/accounts/*', (route) => fulfillWith(route, 'paper/from-backtest'))
+  await target.route('**/api/paper-trading/accounts/*', (route) => reply(route, 'paper/from-backtest'))
+  await target.route('**/api/paper-trading/accounts?*', (route) => fulfillWith(route, 'paper/accounts'))
   await target.route('**/api/backtests/runs/*/paper-trading-account', async (route) => {
     calls.handOffs.push(route.request().postData())
-    await fulfillWith(route, 'paper/from-backtest')
+    await reply(route, 'paper/from-backtest')
   })
   await target.route('**/api/cognition/kpi/event', (route) =>
     route.fulfill({ json: { code: 200, message: 'Success', data: null } }),
   )
+  await serveRunTags(target, dataVersion)
   return calls
 }

@@ -31,6 +31,7 @@ def extract_citations(text: str) -> list[str]:
 
 class CitationLinter:
     """仅校验引用结构和节点存在性，不证明因果、数值或主张语义成立。"""
+
     def verify(self, response: WhyResponse, valid_node_ids: set[str]) -> bool:
         ok = self._verify(response, valid_node_ids)
         if not ok:

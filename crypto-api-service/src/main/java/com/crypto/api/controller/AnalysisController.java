@@ -1,6 +1,7 @@
 package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.AnalysisService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -87,7 +88,7 @@ public class AnalysisController {
             @RequestParam(defaultValue = "30") int window) {
 
         if (window < 1 || window > MAX_ANALYSIS_MINUTES) {
-            throw new IllegalArgumentException("window must be between 1 and " + MAX_ANALYSIS_MINUTES + " minutes");
+            throw BusinessException.badRequest("window must be between 1 and " + MAX_ANALYSIS_MINUTES + " minutes");
         }
         log.info("检测价格异常: symbol={}, window={}", symbol, window);
         Map<String, Object> anomalies = analysisService.detectAnomalies(symbol, window);
@@ -111,7 +112,7 @@ public class AnalysisController {
             @RequestParam(defaultValue = "24") int hours) {
 
         if (hours < 1 || hours > MAX_ANALYSIS_HOURS) {
-            throw new IllegalArgumentException("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
+            throw BusinessException.badRequest("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
         }
         log.info("获取支撑/压力位: symbol={}, hours={}", symbol, hours);
         Map<String, Object> levels = analysisService.getSupportResistanceLevels(symbol, hours);
@@ -173,7 +174,7 @@ public class AnalysisController {
         log.info("获取市场概览分析: symbols={}", symbols);
         if (symbols != null && Arrays.stream(symbols.split(","))
                 .map(String::trim).filter(s -> !s.isBlank()).distinct().count() > MAX_CORRELATION_SYMBOLS) {
-            throw new IllegalArgumentException("symbols must contain at most " + MAX_CORRELATION_SYMBOLS + " values");
+            throw BusinessException.badRequest("symbols must contain at most " + MAX_CORRELATION_SYMBOLS + " values");
         }
         List<Map<String, Object>> overview = analysisService.getMarketOverview(symbols);
         return ApiResponse.success(overview);
@@ -196,7 +197,7 @@ public class AnalysisController {
             @RequestParam(defaultValue = "24") int hours) {
 
         if (hours < 1 || hours > MAX_ANALYSIS_HOURS) {
-            throw new IllegalArgumentException("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
+            throw BusinessException.badRequest("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
         }
         log.info("获取波动率分析: symbol={}, hours={}", symbol, hours);
         Map<String, Object> volatility = analysisService.getVolatilityAnalysis(symbol, hours);
@@ -227,10 +228,10 @@ public class AnalysisController {
             List<String> symbolList = Arrays.stream(symbols.split(","))
                     .map(String::trim).filter(s -> !s.isBlank()).distinct().toList();
             if (symbolList.isEmpty() || symbolList.size() > MAX_CORRELATION_SYMBOLS) {
-                throw new IllegalArgumentException("symbols must contain 1-" + MAX_CORRELATION_SYMBOLS + " values");
+                throw BusinessException.badRequest("symbols must contain 1-" + MAX_CORRELATION_SYMBOLS + " values");
             }
             if (hours < 1 || hours > MAX_ANALYSIS_HOURS) {
-                throw new IllegalArgumentException("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
+                throw BusinessException.badRequest("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
             }
             log.info("获取批量相关性分析: symbols={}, hours={}", symbols, hours);
             Map<String, Object> matrix = analysisService.getCorrelationMatrix(symbolList, hours);
@@ -239,10 +240,10 @@ public class AnalysisController {
 
         // 单个相关性分析
         if (symbol1 == null || symbol2 == null) {
-            throw new IllegalArgumentException("请提供symbol1和symbol2参数，或提供symbols参数进行批量分析");
+            throw BusinessException.badRequest("请提供symbol1和symbol2参数，或提供symbols参数进行批量分析");
         }
         if (hours < 1 || hours > MAX_ANALYSIS_HOURS) {
-            throw new IllegalArgumentException("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
+            throw BusinessException.badRequest("hours must be between 1 and " + MAX_ANALYSIS_HOURS);
         }
 
         log.info("获取相关性分析: symbol1={}, symbol2={}, hours={}", symbol1, symbol2, hours);

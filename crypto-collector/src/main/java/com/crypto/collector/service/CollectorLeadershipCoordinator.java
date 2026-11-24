@@ -43,6 +43,8 @@ public class CollectorLeadershipCoordinator {
     private final AtomicReference<String> observedLeaderInstanceId = new AtomicReference<>("");
     private final AtomicReference<String> observedLeaderRunId = new AtomicReference<>("");
     private final AtomicBoolean shutdownRequested = new AtomicBoolean(false);
+    /** 最近一次续约是否因 Redis 不可达而失败（所有权未知，仍在本地租约有效期内）。 */
+    private final AtomicBoolean renewUnreachable = new AtomicBoolean(false);
 
     private final String leadershipRunId = UUID.randomUUID().toString();
     private volatile String leadershipLockToken = "";
@@ -170,7 +172,13 @@ public class CollectorLeadershipCoordinator {
             return;
         }
         if (leadershipActive.get()) {
-            if (isLeadershipActive() && renewLeadershipLease()) {
+            RenewOutcome outcome = isLeadershipActive() ? renewLeadershipLease() : RenewOutcome.LOST;
+            if (outcome == RenewOutcome.UNREACHABLE && withinRenewSafetyMargin()) {
+                // Redis 不可达只说明所有权未知；本地截止时间以续约请求发出时刻为起点，早于 Redis 端过期，
+                // 在安全余量内继续采集并尽快重试，避免一次抖动就关闭全部交易所连接（N-03）。
+                return;
+            }
+            if (outcome == RenewOutcome.RENEWED) {
                 // 续约成功 → 触发心跳自愈钩子（监听器自检运行时是否健康，必要时幂等重启）
                 LeadershipListener heartbeatListener = this.listener;
                 if (heartbeatListener != null) {
@@ -183,8 +191,8 @@ public class CollectorLeadershipCoordinator {
                 return;
             }
             if (shutdownRequested.get()) return;
-            // 只有 Redis 原子续约成功才能证明当前所有权；任何失败都立即 fencing，
-            // 不能用本地时钟推断远端租约仍然有效。
+            // Redis 明确拒绝续约（锁已不属于本实例），或不可达且已越过安全余量：立即 fencing。
+            renewUnreachable.set(false);
             leadershipActive.set(false);
             leadershipLockToken = "";
             updateLeadershipStatus("STANDBY", "ownership-lost");
@@ -247,10 +255,21 @@ public class CollectorLeadershipCoordinator {
         }
     }
 
-    private boolean renewLeadershipLease() {
+    enum RenewOutcome { RENEWED, LOST, UNREACHABLE }
+
+    /** 本地租约截止前保留的余量：TTL 的 10%，至少 1 秒，抵消两端时钟速率差异与网络往返。 */
+    private long renewSafetyMarginNanos() {
+        return TimeUnit.MILLISECONDS.toNanos(Math.max(1_000L, normalizedLeadershipLockTtlMs() / 10));
+    }
+
+    private boolean withinRenewSafetyMargin() {
+        return monotonicClock.getAsLong() - (leaseDeadlineNanos - renewSafetyMarginNanos()) < 0;
+    }
+
+    private RenewOutcome renewLeadershipLease() {
         String currentToken = leadershipLockToken;
         if (currentToken == null || currentToken.isBlank()) {
-            return false;
+            return RenewOutcome.LOST;
         }
         try {
             long requestStarted = monotonicClock.getAsLong();
@@ -263,7 +282,7 @@ public class CollectorLeadershipCoordinator {
                     currentPayload == null ? now : currentPayload.acquiredAtMs(),
                     now);
             if (!lease.renew(currentToken, renewedToken)) {
-                return false;
+                return RenewOutcome.LOST;
             }
             long deadline = requestStarted + TimeUnit.MILLISECONDS.toNanos(normalizedLeadershipLockTtlMs());
             long responseAt = monotonicClock.getAsLong();
@@ -271,20 +290,23 @@ public class CollectorLeadershipCoordinator {
             if (shutdownRequested.get() || responseAt - previousDeadline >= 0 || responseAt - deadline >= 0) {
                 leadershipActive.set(false);
                 lease.releaseIfOwned(renewedToken);
-                return false;
+                return RenewOutcome.LOST;
             }
             leadershipLockToken = renewedToken;
             leaseDeadlineNanos = deadline;
             leadershipLastRenewAtMs.set(now);
             observeLeadershipToken(renewedToken);
+            renewUnreachable.set(false);
             updateLeadershipStatus("LEADER", "renewed");
             notifyStatusChanged();
-            return true;
+            return RenewOutcome.RENEWED;
         } catch (Exception ex) {
-            if (!shutdownRequested.get()) updateLeadershipStatus("DEGRADED", "renew-failed");
+            renewUnreachable.set(true);
+            if (!shutdownRequested.get()) updateLeadershipStatus("DEGRADED", "renew-unreachable");
             notifyStatusChanged();
-            log.warn("Collector leadership renew failed: {}", ex.getMessage());
-            return false;
+            log.warn("Collector leadership renew failed (Redis unreachable, keeping lease until local deadline): {}",
+                    ex.getMessage());
+            return RenewOutcome.UNREACHABLE;
         }
     }
 
@@ -373,7 +395,10 @@ public class CollectorLeadershipCoordinator {
                 normalizedLeadershipLockTtlMs());
     }
 
-    private long currentLeadershipPollIntervalMs() {
+    long currentLeadershipPollIntervalMs() {
+        if (leadershipActive.get() && renewUnreachable.get()) {
+            return 1_000L;
+        }
         long interval = leadershipActive.get() ? leadershipLockRenewIntervalMs : leadershipAcquireIntervalMs;
         if (leadershipActive.get()) interval = Math.min(interval, normalizedLeadershipLockTtlMs() / 3);
         return Math.max(1_000L, interval);

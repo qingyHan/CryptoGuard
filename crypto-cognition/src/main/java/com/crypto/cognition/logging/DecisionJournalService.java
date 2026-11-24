@@ -23,12 +23,9 @@ import java.util.concurrent.RejectedExecutionException;
 @Service
 public class DecisionJournalService {
 
-    /** 系统任务的保留身份；与任何真实用户隔离。 */
-    public static final long SYSTEM_USER_ID = 0L;
-
     private static final String INSERT_SQL =
-            "INSERT INTO decision_journals (id, user_id, action_type, action_detail, feature_snapshot) " +
-            "VALUES (?, ?, ?, ?, ?)";
+            "INSERT INTO decision_journals (id, tenant_id, user_id, action_type, action_detail, feature_snapshot) " +
+            "VALUES (?, ?, ?, ?, ?, ?)";
 
     private final JdbcTemplate mysqlJdbcTemplate;
     private final Executor asyncExecutor;
@@ -49,14 +46,14 @@ public class DecisionJournalService {
     /**
      * 异步记录用户决策行为日志。
      *
-     * @param userId          用户 ID
+     * @param principal       决策时的认证归属
      * @param actionType      动作类型（CEP_CHANGE / SIGNAL_VERDICT / REPLAY_RUN）
      * @param actionDetail    动作详情描述（JSON 文本或长字符串）
      * @param featureSnapshot 发生该动作时的系统特征快照（JSON 文本）
      */
-    public void recordAsync(Long userId, String actionType, String actionDetail, String featureSnapshot) {
-        if (userId == null) {
-            log.warn("拒绝记录空的 userId 的决策行为日志");
+    public void recordAsync(DecisionPrincipal principal, String actionType, String actionDetail, String featureSnapshot) {
+        if (principal == null) {
+            log.warn("决策日志缺少认证归属: actionType={}", actionType);
             return;
         }
 
@@ -66,14 +63,17 @@ public class DecisionJournalService {
                     String id = UUID.randomUUID().toString().replace("-", "");
                     mysqlJdbcTemplate.update(INSERT_SQL,
                             id,
-                            userId,
+                            principal.tenantId(),
+                            principal.userId(),
                             actionType,
                             actionDetail != null ? actionDetail : "",
                             featureSnapshot != null ? featureSnapshot : "");
 
-                    log.info("决策日志记录成功: id={}, userId={}, actionType={}", id, userId, actionType);
+                    log.info("决策日志记录成功: id={}, tenantId={}, userId={}, actionType={}",
+                            id, principal.tenantId(), principal.userId(), actionType);
                 } catch (Exception e) {
-                    log.error("写入 MySQL 决策日志表失败: {}", e.getMessage(), e);
+                    log.error("决策日志写入失败: tenantId={}, userId={}, actionType={}, failureType={}",
+                            principal.tenantId(), principal.userId(), actionType, e.getClass().getSimpleName());
                 }
             }, asyncExecutor);
         } catch (RejectedExecutionException e) {

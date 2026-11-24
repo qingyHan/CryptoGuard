@@ -105,7 +105,9 @@ describe('the Phosphor weights the build keeps', () => {
     expect(unreadable).toEqual([])
     expect(asked.size).toBeGreaterThan(0)
     expect([...asked].filter((weight) => !KEPT_WEIGHTS.includes(weight))).toEqual([])
-  })
+    // It parses every source file, so its time grows with the application and with the gate's parallel load;
+    // the time is not what it checks.
+  }, 60_000)
 
   it('reads a weight only as literals: a variable or a call is not a weight it can check', () => {
     expect(literalsOf(weightOf(`<A weight={on ? 'fill' : ('regular')} />`))).toEqual(['fill', 'regular'])

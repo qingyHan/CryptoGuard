@@ -16,6 +16,9 @@ import com.crypto.cognition.logging.CognitionKpiResponse;
 import com.crypto.cognition.logging.DecisionQualitySourceKpi;
 import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.logging.FeedbackRequest;
+import com.crypto.cognition.logging.FeedbackEvent;
+import com.crypto.api.exception.BusinessException;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.crypto.common.entity.AlertRecord;
@@ -30,6 +33,7 @@ import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import com.crypto.api.security.AuthContext;
+import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
@@ -178,6 +182,54 @@ class CognitionControllerTest {
     }
 
     @Test
+    void chatForwardsTheStructuredContextAndLeavesItOutWhenThereIsNone() throws Exception {
+        // FR-02：此前只转发 message/symbol，侧车不知道是哪条预警、哪些证据节点
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setSessionId("session-context-1");
+        request.setSymbol("SOL-USDT");
+        request.setMessage("这条预警为什么触发");
+        request.setRequestId("request-context-1");
+        request.setKind("ALERT");
+        request.setAlertId("alert-1792480646268-22514184");
+        request.setEvidenceNodeIds(List.of("kline-SOL-USDT-15", "trades-SOL-15"));
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any()))
+                .thenReturn(objectMapper.readTree("{\"sessionId\":\"session-context-1\",\"answer\":\"ok\"}"));
+
+        controller.runChatSession(request);
+        request.setKind(null);
+        request.setAlertId(null);
+        request.setEvidenceNodeIds(null);
+        controller.runChatSession(request);
+
+        ArgumentCaptor<Object> payloads = ArgumentCaptor.forClass(Object.class);
+        verify(cognitionPyClient, times(2)).post(eq("/api/cognition/agent/chat"), payloads.capture());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> withContext = (Map<String, Object>) payloads.getAllValues().get(0);
+        assertEquals(Map.of("kind", "ALERT", "alertId", "alert-1792480646268-22514184",
+                "evidenceNodeIds", List.of("kline-SOL-USDT-15", "trades-SOL-15")), withContext.get("context"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> plain = (Map<String, Object>) payloads.getAllValues().get(1);
+        assertFalse(plain.containsKey("context"));
+    }
+
+    @Test
+    void chatContextIsValidatedBeforeAnythingIsSent() {
+        jakarta.validation.Validator validator = jakarta.validation.Validation.buildDefaultValidatorFactory().getValidator();
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setSessionId("session-context-2");
+        request.setMessage("q");
+        request.setRequestId("request-context-2");
+        assertTrue(validator.validate(request).isEmpty());
+
+        request.setKind("SOMETHING");
+        request.setAlertId("../etc");
+        request.setEvidenceNodeIds(java.util.stream.IntStream.range(0, 21).mapToObj(i -> "n-" + i).toList());
+        assertEquals(java.util.Set.of("kind", "alertId", "evidenceNodeIds"), validator.validate(request).stream()
+                .map(violation -> violation.getPropertyPath().toString())
+                .collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Test
     void chatShouldAttachSignedPrincipalContextWhenConfigured() throws Exception {
         CognitionController.ChatRequest request = new CognitionController.ChatRequest();
         request.setSessionId("session-signed-1");
@@ -200,7 +252,8 @@ class CognitionControllerTest {
         assertEquals("request-signed-1", context.requestId());
         assertEquals("USER", context.principalType());
         assertEquals(1001L, context.userId());
-        assertEquals("agent.chat", context.scope());
+        assertEquals(1L, context.tenantId());
+        assertEquals("agent.chat", context.scope().wireValue());
         assertTrue(context.expiresAt() > context.issuedAt());
         verify(cognitionPyClient, never()).post(eq("/api/cognition/agent/chat"), any());
     }
@@ -489,8 +542,73 @@ class CognitionControllerTest {
         verifyNoInteractions(whyEngineService);
     }
 
+    private ApiResponse<WhyResponse> whyFor(WhyResponse whyResponse) {
+        AlertRecord record = AlertRecord.builder().id(321L).alertId("alert-321").alertType(AlertType.PRICE_SPIKE)
+                .symbol("BTC-USDT").triggerTime(LocalDateTime.now()).message("m").metadata(new HashMap<>()).build();
+        when(alertService.getAlertById(321L)).thenReturn(record);
+        when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
+        return controller.getWhyAnalysis("321");
+    }
+
     @Test
-    void compileCepRuleShouldExposeJavaFallbackMetadata() {
+    void whyFallbackIsNamedOnTheEnvelope() {
+        // FR-37：此前降级只写在 data 的蛇形字段 execution_path / degraded_reason，信封 source 恒空
+        ApiResponse<WhyResponse> response = whyFor(WhyResponse.builder().summary("模板总结")
+                .executionPath("DETERMINISTIC_FALLBACK").degradedReason("Python sidecar returned invalid response").build());
+
+        assertEquals("DETERMINISTIC_FALLBACK", response.getSource());
+        assertEquals("Python sidecar returned invalid response", response.getFallbackReason());
+        assertEquals("DETERMINISTIC_FALLBACK", response.getData().getExecutionPath(), "data 内的原字段保留一个版本");
+    }
+
+    @Test
+    void whyFromTheSidecarSaysSoWithoutAReason() {
+        ApiResponse<WhyResponse> response = whyFor(WhyResponse.builder().summary("模型总结")
+                .executionPath("SIDECAR").build());
+
+        assertEquals("SIDECAR", response.getSource());
+        assertNull(response.getFallbackReason());
+    }
+
+    @Test
+    void chatTemplateFallbackIsNamedOnTheEnvelope() throws Exception {
+        // FR-37：此前对话降级只在 data.isTemplateFallback（驼峰），与 Why 口径不同
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断");
+        request.setRequestId("request-fr37-1");
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any())).thenReturn(objectMapper.readTree(
+                "{\"answer\":\"模板\",\"isTemplateFallback\":true,\"fallbackReason\":\"llm_not_configured\"}"));
+
+        var body = controller.runChatSession(request).getBody();
+
+        assertNotNull(body);
+        assertEquals("DETERMINISTIC_FALLBACK", body.getSource());
+        assertEquals("llm_not_configured", body.getFallbackReason());
+        assertTrue(body.getData().path("isTemplateFallback").asBoolean(), "data 内的原字段保留一个版本");
+    }
+
+    @Test
+    void chatFromTheModelSaysSidecarAndAnAnswerWithoutTheFlagSaysNothing() throws Exception {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断");
+        request.setRequestId("request-fr37-2");
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any()))
+                .thenReturn(objectMapper.readTree("{\"answer\":\"模型\",\"isTemplateFallback\":false}"))
+                .thenReturn(objectMapper.readTree("{\"answer\":\"旧版 sidecar\"}"));
+
+        var sidecar = controller.runChatSession(request).getBody();
+        assertNotNull(sidecar);
+        assertEquals("SIDECAR", sidecar.getSource());
+        assertNull(sidecar.getFallbackReason());
+
+        // 不知道是否降级时不猜
+        var unknown = controller.runChatSession(request).getBody();
+        assertNotNull(unknown);
+        assertNoFallbackMetadata(unknown);
+    }
+
+    @Test
+    void compileCepRuleShouldReturnValidatedSidecarTextWithoutFallbackMetadata() {
         CognitionController.CepCompileRequest request = new CognitionController.CepCompileRequest();
         request.setSymbol("BTC-USDT");
         request.setRule("5分钟上涨超过3%");
@@ -505,20 +623,59 @@ class CognitionControllerTest {
 
     @Test
     void shouldSubmitFeedbackSuccessfully() {
-        // Given
+        LocalDateTime now = DateTimeUtil.nowUtc();
+        LocalDateTime trigger = now.minusMinutes(5);
+        when(alertService.getAlertById(123L)).thenReturn(AlertRecord.builder()
+                .id(123L).alertId("alert-123").symbol("BTC-USDT").triggerTime(trigger).build());
         FeedbackRequest request = FeedbackRequest.builder()
-                .alertId("alert-123")
-                .symbol("BTC_USDT")
-                .decisionAction("ACCEPT")
+                .alertId("123")
+                .symbol("client-symbol")
+                .alertTime(trigger.minusYears(1))
+                .readTime(trigger.truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
+                .decisionTime(now.plusYears(1))
+                .decisionAction("UNSURE")
                 .userFeedback("Great catch!")
                 .build();
 
-        // When
         ApiResponse<Void> response = controller.submitFeedback(request);
 
-        // Then
         assertEquals(200, response.getCode());
-        verify(feedbackLogger).logFeedbackAsync(request);
+        var feedback = ArgumentCaptor.forClass(FeedbackEvent.class);
+        verify(feedbackLogger).logFeedbackAsync(feedback.capture());
+        FeedbackEvent event = feedback.getValue();
+        assertEquals("alert-123", event.alertId());
+        assertEquals("BTC-USDT", event.symbol());
+        assertEquals(trigger, event.alertTime());
+        assertEquals(request.getReadTime(), event.readTime());
+        assertEquals(FeedbackEvent.DecisionAction.UNSURE, event.decisionAction());
+        assertFalse(event.decisionTime().isBefore(now));
+        assertFalse(event.decisionTime().isAfter(DateTimeUtil.nowUtc()));
+
+        doThrow(new java.util.concurrent.RejectedExecutionException("full"))
+                .when(feedbackLogger).logFeedbackAsync(any(FeedbackEvent.class));
+        assertEquals(503, assertThrows(BusinessException.class, () -> controller.submitFeedback(request))
+                .getHttpStatus().value());
+    }
+
+    @Test
+    void feedbackRequiresAnAccessibleAlertAndValidTimingAndAction() {
+        LocalDateTime now = DateTimeUtil.nowUtc();
+        FeedbackRequest request = FeedbackRequest.builder()
+                .alertId("alert-external").readTime(now.minusMinutes(2)).decisionAction("ACCEPT").build();
+        assertEquals(404, assertThrows(BusinessException.class, () -> controller.submitFeedback(request))
+                .getHttpStatus().value());
+        verify(alertService).getAlertByExternalId("alert-external");
+
+        when(alertService.getAlertByExternalId("alert-external")).thenReturn(AlertRecord.builder()
+                .alertId("alert-external").symbol("BTC-USDT").triggerTime(now.minusMinutes(1)).build());
+        assertEquals(400, assertThrows(BusinessException.class, () -> controller.submitFeedback(request))
+                .getHttpStatus().value());
+
+        request.setReadTime(now);
+        request.setDecisionAction("UNKNOWN");
+        assertEquals(400, assertThrows(BusinessException.class, () -> controller.submitFeedback(request))
+                .getHttpStatus().value());
+        verifyNoInteractions(feedbackLogger);
     }
 
     @Test
@@ -1747,7 +1904,8 @@ class CognitionControllerTest {
         int month = 5;
         String mockReport = "# 2026-05 个人复盘报告\n- 触发预警：5次\n- 胜率：60%";
 
-        when(monthlyReviewService.generateMonthlyReport(userId, year, month)).thenReturn(mockReport);
+        var principal = new DecisionPrincipal(1L, userId);
+        when(monthlyReviewService.generateMonthlyReport(principal, year, month)).thenReturn(mockReport);
 
         // When
         ApiResponse<String> response = controller.generateMonthlyReport(year, month);
@@ -1756,7 +1914,7 @@ class CognitionControllerTest {
         assertEquals(200, response.getCode());
         assertEquals(mockReport, response.getData());
         assertNoFallbackMetadata(response);
-        verify(monthlyReviewService, times(1)).generateMonthlyReport(userId, year, month);
+        verify(monthlyReviewService, times(1)).generateMonthlyReport(principal, year, month);
     }
 
     private static void assertNoFallbackMetadata(ApiResponse<?> response) {

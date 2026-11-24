@@ -11,7 +11,6 @@ import org.springframework.stereotype.Service;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -78,21 +77,16 @@ public class TradeSourceImpl implements TradeSource {
                 "  AND qty >= ? " +
                 "ORDER BY event_time DESC LIMIT 1000";
 
-        try {
-            List<TradeEvent> trades = clickHouseJdbcTemplate.query(
-                    sql,
-                    new TradeEventRowMapper(),
-                    symbol,
-                    startStr,
-                    endStr,
-                    thresholdVolume
-            );
-            log.info("成功抓取成交脉冲：交易对={}, 数量={}", symbol, trades.size());
-            return trades;
-        } catch (Exception e) {
-            log.error("从 ClickHouse 抓取成交脉冲发生异常：symbol={}, error={}", symbol, e.getMessage(), e);
-            return Collections.emptyList();
-        }
+        List<TradeEvent> trades = clickHouseJdbcTemplate.query(
+                sql,
+                new TradeEventRowMapper(),
+                symbol,
+                startStr,
+                endStr,
+                thresholdVolume
+        );
+        log.info("成功抓取成交脉冲：交易对={}, 数量={}", symbol, trades.size());
+        return trades;
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {
@@ -106,8 +100,7 @@ public class TradeSourceImpl implements TradeSource {
 
         @Override
         public TradeEvent mapRow(ResultSet rs, int rowNum) throws SQLException {
-            Timestamp eventTimeTs = rs.getTimestamp("event_time");
-            Long eventTimeMillis = eventTimeTs != null ? eventTimeTs.getTime() : null;
+            Long eventTimeMillis = com.crypto.api.support.JdbcTimes.utcEpochMillis(rs, "event_time");
 
             // 侧边主动买卖解析: side='sell' 代表买方是 Maker (被动成交，主动卖单砸盘)
             String side = rs.getString("side");

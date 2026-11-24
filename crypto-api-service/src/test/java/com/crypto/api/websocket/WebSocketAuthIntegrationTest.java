@@ -9,6 +9,11 @@ import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.security.JwtTokenProvider;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import com.crypto.api.entity.User;
+import com.crypto.api.repository.UserMapper;
+import com.crypto.api.repository.RoleMapper;
+import com.crypto.api.security.JwtAccessAuthentication;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -47,6 +52,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.crypto.api.security.JwtRevocationService;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -75,6 +81,28 @@ class WebSocketAuthIntegrationTest {
 
     @MockitoBean
     private JwtRevocationService jwtRevocationService;
+
+    @MockitoBean
+    private UserMapper users;
+
+    @MockitoBean
+    private RoleMapper roles;
+
+    @Autowired
+    private WebSocketSessionRegistry sessionRegistry;
+
+    @Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @BeforeEach
+    void activeAccount() {
+        setTenant(1L);
+    }
+
+    private void setTenant(long tenantId) {
+        when(users.selectById(1L)).thenReturn(User.builder()
+                .id(1L).username("ws-user").tenantId(tenantId).status(1).build());
+    }
 
     private WebSocketStompClient stompClient;
 
@@ -145,6 +173,17 @@ class WebSocketAuthIntegrationTest {
         Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/topic/market", "/topic/market/BTC-USDT", "/topic/dq", "/topic/notification",
+            "/topic/heartbeat"})
+    void shouldRejectTopicsNothingPublishesTo(String destination) throws Exception {
+        // FR-33：这些主题在白名单里，但 WebSocketPushService 从不向它们发送；订阅者永远收不到数据
+        TestSessionHandler handler = new TestSessionHandler();
+        StompSession session = connect(buildAccessToken(), handler);
+        session.subscribe(destination, handler);
+        Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
     @Test
     void shouldRejectClientInjectionIntoBrokerTopics() throws Exception {
         TestSessionHandler handler = new TestSessionHandler();
@@ -193,6 +232,86 @@ class WebSocketAuthIntegrationTest {
                         || sessionHandler.transportErrorFuture.isDone()
                         || executionException.getCause() != null,
                 "Expected revoked websocket token to be rejected");
+    }
+
+    @Test
+    void shouldRejectSubscribeOnceTheTokenWasRevokedAfterConnect() throws Exception {
+        // N-06：CONNECT 时令牌有效，之后登出（吊销）；此前只在 CONNECT 检查，订阅照样成功
+        TestSessionHandler handler = new TestSessionHandler();
+        StompSession session = connect(buildAccessToken(), handler);
+        when(jwtRevocationService.isRevoked(anyString())).thenReturn(true);
+
+        session.subscribe("/topic/price/BTC-USDT", handler);
+
+        Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void shouldDisconnectSessionsOfARevokedTokenAtOnce() throws Exception {
+        // N-06：登出后服务端推送不经过入站通道，必须主动断开该令牌的会话
+        String token = buildAccessToken();
+        TestSessionHandler handler = new TestSessionHandler();
+        connect(token, handler);
+
+        events.publishEvent(new com.crypto.api.security.TokenRevokedEvent(jwtTokenProvider.getJti(token)));
+
+        Assertions.assertNotNull(handler.transportErrorFuture.get(5, TimeUnit.SECONDS),
+                "the session of a revoked token must be closed by the server");
+    }
+
+    @Test
+    void tenantChangeClosesExistingSessionAndReconnectUsesCurrentTenant() throws Exception {
+        String token = buildAccessToken();
+        TestSessionHandler original = new TestSessionHandler();
+        connect(token, original);
+
+        setTenant(2L);
+        sessionRegistry.sweep();
+        Assertions.assertNotNull(original.transportErrorFuture.get(5, TimeUnit.SECONDS));
+        stompClient.stop();
+
+        TestSessionHandler reconnected = new TestSessionHandler();
+        StompSession session = connect(token, reconnected);
+        session.subscribe("/topic/tenant/1/alerts", reconnected);
+        Assertions.assertNotNull(reconnected.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void notificationQueueUsesCurrentTenantEvenWhenUsernameAndTokenStayTheSame() throws Exception {
+        String token = buildAccessToken();
+        setTenant(2L);
+        StompSession session = connect(token, new TestSessionHandler());
+        CompletableFuture<Void> currentTenantMessage = new CompletableFuture<>();
+        CompletableFuture<Void> previousTenantMessage = new CompletableFuture<>();
+        session.subscribe("/user/queue/notifications", new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return Map.class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+                Object message = ((Map<?, ?>) payload).get("message");
+                if ("current-tenant".equals(message)) {
+                    currentTenantMessage.complete(null);
+                } else if ("previous-tenant".equals(message)) {
+                    previousTenantMessage.complete(null);
+                }
+            }
+        });
+
+        for (int attempt = 0; attempt < 20 && !currentTenantMessage.isDone(); attempt++) {
+            webSocketPushService.pushToUser(1L, 1L, Map.of("message", "previous-tenant"));
+            webSocketPushService.pushToUser(2L, 1L, Map.of("message", "current-tenant"));
+            try {
+                currentTenantMessage.get(100, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException waitingForSubscription) {
+                // 等待 broker 完成订阅，再同时验证两个租户的发送结果。
+            }
+        }
+        Assertions.assertTrue(currentTenantMessage.isDone(), "当前租户的合法通知应送达");
+        Assertions.assertThrows(TimeoutException.class, () -> previousTenantMessage.get(300, TimeUnit.MILLISECONDS));
+        session.disconnect();
     }
 
     private StompSession connect(String token, TestSessionHandler sessionHandler) throws Exception {
@@ -269,6 +388,7 @@ class WebSocketAuthIntegrationTest {
             WebSocketConfig.class,
             WebSocketPushService.class,
             JwtTokenProvider.class,
+            JwtAccessAuthentication.class,
             JwtAuthenticationFilter.class
     })
     static class TestApplication {

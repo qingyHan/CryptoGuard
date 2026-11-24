@@ -1,5 +1,6 @@
 package com.crypto.api.config;
 
+import com.crypto.api.cognition.routing.CognitionPrincipalScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.entity.User;
 import com.crypto.api.repository.UserMapper;
@@ -169,29 +170,27 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             // 新增内部端点必须先声明数据范围，避免 token-only 访问策略悄然扩散。
             return reject(response, "internal_endpoint_not_classified");
         }
-        if (accessScope == AccessScope.USER) {
+        String encoded = request.getHeader("X-Cognition-Principal");
+        boolean principalProvided = encoded != null && !encoded.isBlank();
+        if (accessScope == AccessScope.USER || principalProvided) {
             if (principalSecrets.isEmpty()) {
                 return reject(response, "principal_signing_not_configured");
             }
-            String encoded = request.getHeader("X-Cognition-Principal");
             Map<String, Object> principal = verifyPrincipal(encoded);
             if (principal == null) {
                 // 内部 token 只证明 sidecar 身份，不能替代最终用户授权。
-                return reject(response, "principal_context_required");
-            } else {
-                if (!setSecurityContext(principal)) {
-                    return reject(response, "principal_user_not_found");
-                }
-                request.setAttribute("cognitionPrincipal", principal);
+                return reject(response, accessScope == AccessScope.USER
+                        ? "principal_context_required"
+                        : "principal_context_invalid");
             }
-        } else {
-            Map<String, Object> principal = verifyPrincipal(request.getHeader("X-Cognition-Principal"));
-            if (principal != null) {
-                if (!setSecurityContext(principal)) {
-                    return reject(response, "principal_user_not_found");
-                }
-                request.setAttribute("cognitionPrincipal", principal);
+            // 内部数据与工具回调仅允许对话上下文使用，会话管理 scope 不授予内部数据访问权。
+            if (!CognitionPrincipalScope.CHAT.wireValue().equals(principal.get("scope"))) {
+                return reject(response, "principal_scope_invalid");
             }
+            if (!setSecurityContext(principal)) {
+                return reject(response, "principal_user_not_found");
+            }
+            request.setAttribute("cognitionPrincipal", principal);
         }
         return true;
     }
@@ -234,7 +233,8 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             byte[] payloadBytes = Base64.getUrlDecoder().decode(parts[0]);
             byte[] signature = Base64.getUrlDecoder().decode(parts[1]);
             Map<String, Object> payload = objectMapper.readValue(payloadBytes, Map.class);
-            Set<String> expected = Set.of("expiresAt", "issuedAt", "principalType", "requestId", "scope", "userId");
+            Set<String> expected = Set.of("expiresAt", "issuedAt", "principalType", "requestId", "scope",
+                    "tenantId", "userId");
             if (!new HashSet<>(payload.keySet()).equals(expected)) return null;
             String canonical = Base64.getUrlEncoder().withoutPadding().encodeToString(payloadBytes);
             if (!canonical.equals(parts[0])) return null;
@@ -249,8 +249,7 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
                     || !REQUEST_ID_PATTERN.matcher(requestId).matches()
                     || !(payload.get("scope") instanceof String scope)
                     || !SCOPE_PATTERN.matcher(scope).matches()
-                    || !(payload.get("userId") instanceof Number)
-                    || ((Number) payload.get("userId")).longValue() <= 0
+                    || !isPositiveId(payload.get("userId")) || !isPositiveId(payload.get("tenantId"))
                     || !(payload.get("issuedAt") instanceof Number)
                     || !(payload.get("expiresAt") instanceof Number)) return null;
             long issued = ((Number) payload.get("issuedAt")).longValue();
@@ -263,12 +262,17 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
         }
     }
 
+    private static boolean isPositiveId(Object value) {
+        return (value instanceof Integer || value instanceof Long) && ((Number) value).longValue() > 0;
+    }
+
     private boolean setSecurityContext(Map<String, Object> principal) {
         Long userId = ((Number) principal.get("userId")).longValue();
+        Long tenantId = ((Number) principal.get("tenantId")).longValue();
         UserMapper userMapper = userMapperProvider == null ? null : userMapperProvider.getIfAvailable();
         User user = userMapper == null ? null : userMapper.selectById(userId);
         if (user == null || user.getStatus() == null || user.getStatus() != 1
-                || user.getTenantId() == null) {
+                || !tenantId.equals(user.getTenantId())) {
             return false;
         }
         RoleMapper roleMapper = roleMapperProvider == null ? null : roleMapperProvider.getIfAvailable();
@@ -278,7 +282,7 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
                 .distinct()
                 .toList();
         var context = com.crypto.api.security.AuthContext.builder().userId(userId)
-                .tenantId(user.getTenantId()).username(user.getUsername()).roles(roles).build();
+                .tenantId(tenantId).username(user.getUsername()).roles(roles).build();
         var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
                 context.getUsername(), null, roles.stream()
                         .map(org.springframework.security.core.authority.SimpleGrantedAuthority::new).toList());

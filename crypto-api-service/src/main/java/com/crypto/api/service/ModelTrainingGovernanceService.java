@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.entity.ModelShadowComparisonEntity;
@@ -11,6 +13,7 @@ import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -32,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * 人工触发的受控训练与只读影子审计服务。
  */
+@Slf4j
 @Service
 public class ModelTrainingGovernanceService {
 
@@ -45,7 +49,6 @@ public class ModelTrainingGovernanceService {
 
     private final ModelProperties properties;
     private final ControlledModelTrainingExecutor executor;
-    private final ModelVersionRegistry modelVersionRegistry;
     private final ModelTrainingRunMapper trainingRunMapper;
     private final ModelShadowComparisonMapper shadowComparisonMapper;
     private final FeatureModelRepository featureModelRepository;
@@ -63,7 +66,6 @@ public class ModelTrainingGovernanceService {
             ObjectProvider<ModelTrainingPersistenceService> persistenceService) {
         this.properties = properties;
         this.executor = executor;
-        this.modelVersionRegistry = modelVersionRegistry;
         this.trainingRunMapper = trainingRunMapper == null ? null : trainingRunMapper.getIfAvailable();
         this.shadowComparisonMapper = shadowComparisonMapper == null ? null : shadowComparisonMapper.getIfAvailable();
         this.featureModelRepository = featureModelRepository == null ? null : featureModelRepository.getIfAvailable();
@@ -78,7 +80,6 @@ public class ModelTrainingGovernanceService {
             ModelShadowComparisonMapper shadowComparisonMapper) {
         this.properties = properties;
         this.executor = executor;
-        this.modelVersionRegistry = modelVersionRegistry;
         this.trainingRunMapper = trainingRunMapper;
         this.shadowComparisonMapper = shadowComparisonMapper;
         this.featureModelRepository = null;
@@ -96,7 +97,6 @@ public class ModelTrainingGovernanceService {
             ReadOnlyShadowComparisonExecutor shadowExecutor) {
         this.properties = properties;
         this.executor = executor;
-        this.modelVersionRegistry = modelVersionRegistry;
         this.trainingRunMapper = trainingRunMapper;
         this.shadowComparisonMapper = shadowComparisonMapper;
         this.featureModelRepository = featureModelRepository;
@@ -144,15 +144,16 @@ public class ModelTrainingGovernanceService {
             } catch (TrainingLeaseLostException | TrainingRenewalInconclusiveException ex) {
                 throw ex;
             } catch (TrainingLifecycleTimeoutException ex) {
-                return fail(run, outputDirectory, "TRAINING_TIMEOUT", ex.getMessage());
+                return fail(run, outputDirectory, TrainingFailure.TRAINING_TIMEOUT);
             } catch (RuntimeException ex) {
-                return fail(run, outputDirectory, "TRAINING_EXECUTION_FAILED", boundedReason(ex));
+                log.warn("训练进程执行失败: runId={}, type={}", runId, ex.getClass().getSimpleName());
+                return fail(run, outputDirectory, TrainingFailure.TRAINING_EXECUTION_FAILED);
             }
             if (!execution.successful()) {
-                return fail(run, outputDirectory,
-                        execution.timedOut() ? "TRAINING_TIMEOUT" : "NOT_SCHEDULED",
-                        execution.timedOut() ? "training exceeded its full lifecycle deadline"
-                                : execution.output());
+                log.warn("训练进程未成功结束: runId={}, exitCode={}, timedOut={}",
+                        runId, execution.exitCode(), execution.timedOut());
+                return fail(run, outputDirectory, execution.timedOut() ? TrainingFailure.TRAINING_TIMEOUT
+                        : TrainingFailure.NOT_SCHEDULED);
             }
 
             lease.assertOwned();
@@ -180,16 +181,17 @@ public class ModelTrainingGovernanceService {
             } catch (TrainingLeaseLostException | TrainingRenewalInconclusiveException ex) {
                 throw ex;
             } catch (RuntimeException ex) {
-                return fail(run, outputDirectory, "TRAINING_REGISTRATION_FAILED",
-                        "controlled candidate registration transaction failed");
+                log.warn("候选模型注册失败: runId={}, type={}", runId, ex.getClass().getSimpleName());
+                return fail(run, outputDirectory, TrainingFailure.TRAINING_REGISTRATION_FAILED);
             }
         } catch (TrainingLeaseLostException | TrainingRenewalInconclusiveException ex) {
-            cleanupFailedArtifacts(outputDirectory);
+            cleanupFailedArtifacts(outputDirectory, runId);
             throw ex;
         } catch (TrainingLifecycleTimeoutException ex) {
-            return fail(run, outputDirectory, "TRAINING_TIMEOUT", ex.getMessage());
+            return fail(run, outputDirectory, TrainingFailure.TRAINING_TIMEOUT);
         } catch (RuntimeException ex) {
-            return fail(run, outputDirectory, "TRAINING_ARTIFACT_INVALID", ex.getMessage());
+            log.warn("训练产物校验失败: runId={}, type={}", runId, ex.getClass().getSimpleName());
+            return fail(run, outputDirectory, TrainingFailure.TRAINING_ARTIFACT_INVALID);
         }
     }
 
@@ -201,24 +203,24 @@ public class ModelTrainingGovernanceService {
             String operator, Path repositoryRoot) {
         if (shadowComparisonMapper == null || trainingRunMapper == null || persistenceService == null
                 || featureModelRepository == null || shadowExecutor == null) {
-            throw new IllegalStateException("read-only shadow comparison dependencies are unavailable");
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "read-only shadow comparison dependencies are unavailable");
         }
         SafeShadowExecutionRequest safe = validateShadowExecutionRequest(request, operator);
         ModelTrainingRunEntity run = trainingRunMapper.selectOne(new QueryWrapper<ModelTrainingRunEntity>()
                 .eq("run_id", safe.trainingRunId()).last("LIMIT 1"));
         if (run == null || !"REGISTERED_CANDIDATE".equals(run.getStatus())) {
-            throw new IllegalStateException("shadow comparison requires a validated candidate training run");
+            throw BusinessException.conflict("shadow comparison requires a validated candidate training run");
         }
         if (blank(run.getArtifactUri()) || blank(run.getArtifactSha256())) {
-            throw new IllegalStateException("candidate training run has no validated artifact identity");
+            throw BusinessException.conflict("candidate training run has no validated artifact identity");
         }
         ReadOnlyShadowComparisonExecutor.BaselineIdentity baselineIdentity = shadowExecutor.baselineIdentity();
         if (!baselineIdentity.verified()) {
-            throw new IllegalStateException("packaged shadow baseline identity is not verified");
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "packaged shadow baseline identity is not verified");
         }
         if (!safe.baselineModelName().equals(baselineIdentity.modelName())
                 || !safe.baselineModelVersion().equals(baselineIdentity.modelVersion())) {
-            throw new IllegalArgumentException("requested baseline does not match the packaged shadow evaluator");
+            throw BusinessException.badRequest("requested baseline does not match the packaged shadow evaluator");
         }
         List<Map<String, Object>> snapshots = shadowExecutor.loadFeatureSnapshots(featureModelRepository, safe.symbols(),
                 safe.start(), safe.end(), safe.timeframe(), safe.snapshotLimit());
@@ -278,10 +280,10 @@ public class ModelTrainingGovernanceService {
 
     private void requireAvailable() {
         if (!properties.getTraining().isEnabled()) {
-            throw new IllegalStateException("controlled training is disabled");
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "controlled training is disabled");
         }
         if (trainingRunMapper == null || persistenceService == null) {
-            throw new IllegalStateException("training persistence unavailable");
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "training persistence unavailable");
         }
         long leaseDurationMs = properties.getTraining().getLeaseDurationMs();
         long lifecycleTimeoutMs = properties.getTraining().getTimeoutMs();
@@ -295,27 +297,27 @@ public class ModelTrainingGovernanceService {
 
     private SafeShadowExecutionRequest validateShadowExecutionRequest(ShadowExecutionRequest request, String operator) {
         if (request == null) {
-            throw new IllegalArgumentException("shadow execution request is required");
+            throw BusinessException.badRequest("shadow execution request is required");
         }
         if (!properties.getTraining().isEnabled()) {
-            throw new IllegalStateException("controlled training is disabled");
+            throw new BusinessException(BizCode.SERVICE_UNAVAILABLE, "controlled training is disabled");
         }
-        String trainingRunId = required(request.trainingRunId(), "trainingRunId");
-        String baselineModelName = required(request.baselineModelName(), "baselineModelName");
-        String baselineModelVersion = required(request.baselineModelVersion(), "baselineModelVersion");
-        String timeframe = required(request.timeframe(), "timeframe");
+        String trainingRunId = requiredInput(request.trainingRunId(), "trainingRunId");
+        String baselineModelName = requiredInput(request.baselineModelName(), "baselineModelName");
+        String baselineModelVersion = requiredInput(request.baselineModelVersion(), "baselineModelVersion");
+        String timeframe = requiredInput(request.timeframe(), "timeframe");
         if (!MODEL_TIMEFRAME.equals(timeframe)) {
-            throw new IllegalArgumentException("unsupported shadow timeframe");
+            throw BusinessException.badRequest("unsupported shadow timeframe");
         }
         if (request.start() == null || request.end() == null || !request.start().isBefore(request.end())) {
-            throw new IllegalArgumentException("shadow comparison requires an ordered feature snapshot window");
+            throw BusinessException.badRequest("shadow comparison requires an ordered feature snapshot window");
         }
         if (java.time.Duration.between(request.start(), request.end()).toDays() > 31) {
-            throw new IllegalArgumentException("shadow comparison window exceeds the controlled range");
+            throw BusinessException.badRequest("shadow comparison window exceeds the controlled range");
         }
         int snapshotLimit = request.snapshotLimit();
         if (snapshotLimit < 1 || snapshotLimit > properties.getTraining().getMaxSamples()) {
-            throw new IllegalArgumentException("shadow snapshotLimit is outside the controlled range");
+            throw BusinessException.badRequest("shadow snapshotLimit is outside the controlled range");
         }
         return new SafeShadowExecutionRequest(trainingRunId, baselineModelName, baselineModelVersion,
                 normalizeSymbols(request.symbols()), timeframe, request.start(), request.end(), snapshotLimit,
@@ -324,34 +326,34 @@ public class ModelTrainingGovernanceService {
 
     private SafeRequest validateRequest(TrainingRequest request, String operator) {
         if (request == null) {
-            throw new IllegalArgumentException("training request is required");
+            throw BusinessException.badRequest("training request is required");
         }
-        String timeframe = required(request.timeframe(), "timeframe");
+        String timeframe = requiredInput(request.timeframe(), "timeframe");
         if (!MODEL_TIMEFRAME.equals(timeframe)) {
-            throw new IllegalArgumentException("unsupported training timeframe");
+            throw BusinessException.badRequest("unsupported training timeframe");
         }
         List<String> symbols = normalizeSymbols(request.symbols());
         int lookbackDays = request.lookbackDays();
         if (lookbackDays < properties.getTraining().getMinLookbackDays()
                 || lookbackDays > properties.getTraining().getMaxLookbackDays()) {
-            throw new IllegalArgumentException("lookbackDays is outside the controlled range");
+            throw BusinessException.badRequest("lookbackDays is outside the controlled range");
         }
         int horizonMinutes = request.horizonMinutes();
         if (horizonMinutes != MODEL_HORIZON_MINUTES) {
-            throw new IllegalArgumentException("horizonMinutes must be 30 for the initial signal model");
+            throw BusinessException.badRequest("horizonMinutes must be 30 for the initial signal model");
         }
         int sampleLimit = request.sampleLimit();
         if (sampleLimit < properties.getTraining().getMinSamples()
                 || sampleLimit > properties.getTraining().getMaxSamples()) {
-            throw new IllegalArgumentException("sampleLimit is outside the controlled range");
+            throw BusinessException.badRequest("sampleLimit is outside the controlled range");
         }
-        String modelName = required(request.modelName(), "modelName");
+        String modelName = requiredInput(request.modelName(), "modelName");
         if (!modelName.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) {
-            throw new IllegalArgumentException("modelName contains unsupported characters");
+            throw BusinessException.badRequest("modelName contains unsupported characters");
         }
-        String modelVersion = required(request.modelVersion(), "modelVersion");
+        String modelVersion = requiredInput(request.modelVersion(), "modelVersion");
         if (!modelVersion.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) {
-            throw new IllegalArgumentException("modelVersion contains unsupported characters");
+            throw BusinessException.badRequest("modelVersion contains unsupported characters");
         }
         return new SafeRequest(modelName, modelVersion, timeframe, symbols, lookbackDays, horizonMinutes,
                 sampleLimit, blank(operator) ? "system" : operator.trim());
@@ -412,7 +414,8 @@ public class ModelTrainingGovernanceService {
                     || !"TRAINED".equals(text(manifest.get("status")))) {
                 throw new IllegalStateException("training manifest does not match the controlled request");
             }
-            Path model = Path.of(required(text(artifacts.get("model")), "manifest.artifacts.model")).normalize();
+            Path rawModelPath = Path.of(required(text(artifacts.get("model")), "manifest.artifacts.model"));
+            Path model = (rawModelPath.isAbsolute() ? rawModelPath : outputDirectory.resolve(rawModelPath)).normalize();
             if (!model.startsWith(outputDirectory) || !java.nio.file.Files.isRegularFile(model)) {
                 throw new IllegalStateException("training artifact escapes controlled output directory");
             }
@@ -483,37 +486,47 @@ public class ModelTrainingGovernanceService {
         }
     }
 
-    private TrainingRunSnapshot fail(ModelTrainingRunEntity run, Path outputDirectory,
-            String failureCode, String reason) {
-        String cleanupFailure = cleanupFailedArtifacts(outputDirectory);
-        String terminalReason = cleanupFailure == null
-                ? reason
-                : boundedReason(reason) + "; artifact cleanup failed: " + cleanupFailure;
-        persistenceService.fail(run, failureCode, boundedReason(terminalReason));
+    private TrainingRunSnapshot fail(ModelTrainingRunEntity run, Path outputDirectory, TrainingFailure failure) {
+        cleanupFailedArtifacts(outputDirectory, run.getRunId());
+        persistenceService.fail(run, failure.name(), failure.publicMessage);
         return toSnapshot(run, null);
     }
 
-    private String cleanupFailedArtifacts(Path outputDirectory) {
+    private void cleanupFailedArtifacts(Path outputDirectory, String runId) {
         if (outputDirectory == null || !java.nio.file.Files.exists(outputDirectory)) {
-            return null;
+            return;
         }
         try (var paths = java.nio.file.Files.walk(outputDirectory)) {
             for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
                 java.nio.file.Files.deleteIfExists(path);
             }
-            return null;
         } catch (Exception ex) {
-            return ex.getClass().getSimpleName();
+            log.warn("训练产物清理失败: runId={}, type={}", runId, ex.getClass().getSimpleName());
         }
     }
 
-    private String boundedReason(Throwable failure) {
-        return boundedReason(failure == null ? null : failure.getMessage());
-    }
+    private enum TrainingFailure {
+        TRAINING_TIMEOUT("训练超过执行期限"),
+        TRAINING_LEASE_EXPIRED("训练任务执行权已过期"),
+        TRAINING_EXECUTION_FAILED("训练进程执行失败"),
+        NOT_SCHEDULED("训练进程未成功完成"),
+        TRAINING_REGISTRATION_FAILED("候选模型注册失败"),
+        TRAINING_ARTIFACT_INVALID("训练产物未通过校验");
 
-    private String boundedReason(String reason) {
-        String safe = blank(reason) ? "controlled training failed without a diagnostic" : reason.trim();
-        return safe.length() <= 512 ? safe : safe.substring(0, 512);
+        private final String publicMessage;
+
+        TrainingFailure(String publicMessage) {
+            this.publicMessage = publicMessage;
+        }
+
+        private static String messageFor(String code) {
+            for (TrainingFailure failure : values()) {
+                if (failure.name().equals(code)) {
+                    return failure.publicMessage;
+                }
+            }
+            return "训练未成功完成";
+        }
     }
 
     private Path controlledArtifactRoot(Path repositoryRoot) {
@@ -543,14 +556,14 @@ public class ModelTrainingGovernanceService {
 
     private List<String> normalizeSymbols(List<String> symbols) {
         if (symbols == null || symbols.isEmpty() || symbols.size() > 10) {
-            throw new IllegalArgumentException("symbols must contain between one and ten configured symbols");
+            throw BusinessException.badRequest("symbols must contain between one and ten configured symbols");
         }
         List<String> configured = properties.getSymbols() == null ? List.of() : properties.getSymbols();
         List<String> normalized = new ArrayList<>();
         for (String symbol : symbols) {
-            String value = required(symbol, "symbol").toUpperCase(java.util.Locale.ROOT);
+            String value = requiredInput(symbol, "symbol").toUpperCase(java.util.Locale.ROOT);
             if (!configured.contains(value) || normalized.contains(value)) {
-                throw new IllegalArgumentException("symbol is not eligible for controlled training");
+                throw BusinessException.badRequest("symbol is not eligible for controlled training");
             }
             normalized.add(value);
         }
@@ -602,24 +615,13 @@ public class ModelTrainingGovernanceService {
         leaseCheck.assertUsable();
     }
 
-    private String sha256(Path path) throws Exception {
-        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-        try (var input = java.nio.file.Files.newInputStream(path)) {
-            byte[] bytes = new byte[8192];
-            int read;
-            while ((read = input.read(bytes)) >= 0) {
-                digest.update(bytes, 0, read);
-            }
-        }
-        return java.util.HexFormat.of().formatHex(digest.digest());
-    }
-
     private TrainingRunSnapshot toSnapshot(ModelTrainingRunEntity run,
             ModelVersionRegistry.PhysicalModelRegistryEntry registry) {
         return new TrainingRunSnapshot(run.getRunId(), run.getStatus(), run.getModelName(), run.getModelVersion(),
                 run.getTrainingDataset(), run.getTrainingWindow(), run.getFeatureVersion(), run.getSampleCount(),
                 run.getArtifactUri(), run.getArtifactSha256(), run.getScorecardJson(), run.getFailureCode(),
-                run.getFailureReason(), run.getOperator(), run.getCreatedAt(), run.getCompletedAt(), registry);
+                "FAILED".equals(run.getStatus()) ? TrainingFailure.messageFor(run.getFailureCode()) : null,
+                run.getOperator(), run.getCreatedAt(), run.getCompletedAt(), registry);
     }
 
     private ShadowComparisonSnapshot toShadowSnapshot(ModelShadowComparisonEntity entity) {
@@ -652,6 +654,13 @@ public class ModelTrainingGovernanceService {
     private static boolean synthetic(String value) {
         String normalized = value == null ? "" : value.toLowerCase(java.util.Locale.ROOT);
         return normalized.contains("synthetic") || normalized.contains("bootstrap");
+    }
+
+    private static String requiredInput(String value, String field) {
+        if (blank(value)) {
+            throw BusinessException.badRequest(field + " is required");
+        }
+        return value.trim();
     }
 
     private static String required(String value, String field) {

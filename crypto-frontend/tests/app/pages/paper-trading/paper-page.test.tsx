@@ -1,21 +1,18 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import 'vitest-canvas-mock'
 
 import { sample, type SampleName } from '@test/fixtures/samples'
-import { respondWith } from '@test/msw/samples'
+import { paperRecovery } from '@test/fixtures/paper-recovery'
+import { respondWith, runTagsFor } from '@test/msw/samples'
 import { server } from '@test/msw/server'
 import { renderRoute } from '@test/render-route'
 
 beforeAll(async () => {
   await Promise.all([import('@/app/shell'), import('@/pages/paper-trading'), import('@/shared/ui/dialog/dialog-impl')])
 }, 30_000)
-
-afterEach(() => {
-  localStorage.clear()
-})
 
 const ACCOUNT = 'e404eb26a93440fda2b49766920efd92'
 const FROM_BACKTEST = 'd9f9508c66234b12967fc72d0bf971b9'
@@ -28,6 +25,11 @@ function answer(name: SampleName, change: (data: Json) => Json = (data) => data)
   const { body } = sample(name)
   const data = isJson(body) && isJson(body['data']) ? body['data'] : {}
   return HttpResponse.json({ code: 200, message: 'Success', data: change(data) })
+}
+
+/** The captured account with the new recovery contract; its fills retain their market facts. */
+function recoveredAccount(state: 'GAP' | 'RECOVERING' | 'CURRENT' | 'WAITING', read = false): Response {
+  return HttpResponse.json(paperRecovery(state, ACCOUNT, read))
 }
 
 /** A promise the test resolves when it chooses. */
@@ -44,19 +46,41 @@ type Answer = () => Response | Promise<Response>
 interface Serve {
   /** By account id; an account not listed is not found. */
   accounts?: Readonly<Record<string, Answer>>
+  /** The reader's accounts. */
+  list?: Answer
   realtime?: Answer
   bar?: Answer
   start?: Answer
+  stop?: Answer
+  remove?: Answer
 }
+
+const renamed = (row: unknown, accountId: string): unknown => (isJson(row) ? { ...row, accountId } : row)
+
+/** The captured list with its two rows renamed to the given accounts: the first running, the second stopped. */
+const listOf = (first: string, second: string) => (): Response =>
+  answer('paper/accounts', (data) => {
+    const records: readonly unknown[] = Array.isArray(data['records']) ? data['records'] : []
+    return { ...data, records: [renamed(records[0], first), renamed(records[1], second)] }
+  })
+
+/** An account sample answered for `accountId`. */
+const as =
+  (name: SampleName, accountId: string): Answer =>
+  () =>
+    answer(name, (data) => ({ ...data, accountId }))
 
 /** Serves the page and records every request it makes to paper trading, with the usage events. */
 function servePaper({
   accounts = { [ACCOUNT]: () => answer('paper/fed.realtime') },
+  list = () => answer('paper/accounts'),
   realtime = () => answer('paper/fed.ignored'),
   bar = () => answer('paper/fed.buy'),
   start = () => answer('paper/started'),
+  stop = as('paper/stopped', ACCOUNT),
+  remove = () => respondWith('paper/deleted'),
 }: Serve = {}) {
-  const calls = { requests: [] as string[], bodies: [] as unknown[], events: [] as Json[] }
+  const calls = { requests: [] as string[], bodies: [] as unknown[], events: [] as Json[], lists: 0 }
   const note = async (request: Request): Promise<void> => {
     const url = new URL(request.url)
     calls.requests.push(`${request.method} ${url.pathname}`)
@@ -72,6 +96,19 @@ function servePaper({
       if (isJson(body)) calls.events.push(body)
       return HttpResponse.json({ code: 200, message: 'Success', data: null })
     }),
+    http.get('/api/paper-trading/accounts', () => {
+      calls.lists += 1
+      return list()
+    }),
+    http.post('/api/paper-trading/accounts/:accountId/stop', async ({ request }) => {
+      await note(request)
+      return stop()
+    }),
+    http.delete('/api/paper-trading/accounts/:accountId', async ({ request }) => {
+      await note(request)
+      return remove()
+    }),
+    http.get('/api/backtests/runs/:runId/tags', ({ params }) => runTagsFor(String(params['runId']))),
     http.get('/api/paper-trading/accounts/:accountId', async ({ request, params }) => {
       await note(request)
       const found = accounts[String(params['accountId'])]
@@ -113,7 +150,11 @@ describe('paper trading page · opening', () => {
     const calls = servePaper()
     await renderPaper()
     expect(screen.getByText(/还没有打开账户/)).toBeInTheDocument()
-    expect(screen.getByText(/不会发送真实交易指令。模拟盘引擎不计算策略信号/)).toBeInTheDocument()
+    // FR-18: the backend computes a strategy account's signal, so the page no longer says it does not.
+    expect(
+      screen.getByText(/不会发送真实交易指令。策略账户的信号由后端按账户策略在最近 K 线上计算/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/不计算策略信号/)).not.toBeInTheDocument()
     expect(screen.queryByText(/正在读取账户/)).not.toBeInTheDocument()
     expect(calls.requests).toEqual([])
   })
@@ -123,7 +164,7 @@ describe('paper trading page · opening', () => {
     await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
     const panel = await status()
     expect(panel).toHaveTextContent('Account e404eb26a934')
-    expect(panel).toHaveTextContent('实时模式（后端约每 60 秒推进）')
+    expect(panel).toHaveTextContent('实时模式（后端自动推进）')
     expect(panel).toHaveTextContent('数据新鲜度2 分钟（喂入时）')
     expect(panel).toHaveTextContent('信号来源SYSTEM')
     expect(panel).toHaveTextContent('行情来源REALTIME_KLINE')
@@ -139,7 +180,10 @@ describe('paper trading page · opening', () => {
     expect(source).toHaveTextContent('来源回测 ec3835997877')
     expect(source).toHaveTextContent('数据版本 22bb18953d2149bc')
     expect(source).toHaveTextContent('仅模拟；历史回测不代表未来表现；不会发送真实交易指令。')
-    expect(source).toHaveTextContent('来源回测的手续费率、滑点与仓位比例没有随账户返回。')
+    expect(await within(source).findByRole('region', { name: '运行标签' })).toHaveTextContent('参数哈希')
+    // FR-21：账户的交易参数随账户返回，显示在状态里；这个样本采于 FR-21 之前，没有这些字段
+    expect(source).not.toHaveTextContent('没有随账户返回')
+    expect(await status()).toHaveTextContent('手续费率 · 滑点 · 仓位未提供 · 未提供 · 未提供')
     await user.click(screen.getByRole('button', { name: '新建账户' }))
     const form = await screen.findByRole('dialog', { name: '新建模拟盘账户' })
     expect(within(form).getByRole('combobox', { name: '策略标签' })).toHaveValue('MACD')
@@ -155,7 +199,7 @@ describe('paper trading page · opening', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows no return before the first bar, and the value held while holding', async () => {
+  it('shows the backend’s return on the account’s own cash, and on the equity while holding (FR-19, FR-20)', async () => {
     servePaper({
       accounts: {
         a: () => answer('paper/started', (data) => ({ ...data, accountId: 'a' })),
@@ -163,9 +207,12 @@ describe('paper trading page · opening', () => {
       },
     })
     const { router } = await renderPaper('/paper-trading?accountId=a')
-    await screen.findByText(/尚无 Bar：后端在第一根 Bar 之前按 10,000 为基数计算收益/)
-    expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('总收益率未提供')
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('最终资金$50,000.00')
+    })
+    expect(screen.getByRole('region', { name: '收益' })).not.toHaveTextContent('总收益率未提供')
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('年化收益率未提供')
+    expect(screen.queryByText(/尚无 Bar/)).not.toBeInTheDocument()
 
     await act(async () => {
       await router.navigate({ to: '/paper-trading', search: { accountId: ACCOUNT } })
@@ -175,7 +222,7 @@ describe('paper trading page · opening', () => {
     expect(holding).toHaveTextContent('现金$2,500.00')
     expect(holding).toHaveTextContent('持仓成本（含手续费）$47,500.00')
     expect(holding).toHaveTextContent('浮动盈亏▲ +393.82 USD')
-    expect(screen.getByText(/持仓中：后端的总收益与最终资金只计现金/)).toBeInTheDocument()
+    expect(screen.queryByText(/只计现金/)).not.toBeInTheDocument()
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('总收益率▲ +0.79%')
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('最终资金$50,393.82')
     expect(screen.getByRole('region', { name: '交易质量' })).toHaveTextContent('胜率无平仓回合')
@@ -184,25 +231,150 @@ describe('paper trading page · opening', () => {
     expect(screen.getByRole('region', { name: '收益' })).toHaveTextContent('年化收益率未提供')
   })
 
-  it('remembers each account opened in this browser and switches between them', async () => {
+  it('lists the reader’s accounts from the backend, marks the stopped one, and switches between them (FR-17)', async () => {
     const user = userEvent.setup()
     servePaper({
+      list: listOf(FROM_BACKTEST, ACCOUNT),
       accounts: { [ACCOUNT]: () => answer('paper/fed.realtime'), [FROM_BACKTEST]: () => answer('paper/from-backtest') },
     })
-    const { router } = await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
-    await status()
-    await act(async () => {
-      await router.navigate({ to: '/paper-trading', search: { accountId: FROM_BACKTEST } })
-    })
+    const { router } = await renderPaper(`/paper-trading?accountId=${FROM_BACKTEST}`)
     await screen.findByRole('complementary', { name: '来源回测' })
-    const switcher = screen.getByRole('combobox', { name: '本浏览器打开过的账户' })
+    const switcher = screen.getByRole('combobox', { name: '我的账户' })
     await waitFor(() => {
       expect(within(switcher).getAllByRole('option')).toHaveLength(3)
     })
+    expect(within(switcher).getAllByRole('option')[1]).not.toHaveTextContent(/已停止/)
+    expect(within(switcher).getAllByRole('option')[2]).toHaveTextContent(/已停止/)
     await user.selectOptions(switcher, ACCOUNT)
     await waitFor(() => {
       expect(router.state.location.search).toMatchObject({ accountId: ACCOUNT })
     })
+    expect(screen.queryByText(/本浏览器/)).not.toBeInTheDocument()
+  })
+
+  it('names an account in the address that is not in the list, and says when the list could not be read (FR-17)', async () => {
+    const calls = servePaper({
+      list: () => HttpResponse.json({ code: 500, message: 'boom', success: false }, { status: 500 }),
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await status()
+    expect(await screen.findByText(/账户列表读取失败：服务内部错误/)).toBeInTheDocument()
+    const switcher = screen.getByRole('combobox', { name: '我的账户' })
+    expect(within(switcher).getByRole('option', { name: /不在我的账户中/ })).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => {
+      expect(calls.lists).toBe(2)
+    })
+  })
+
+  it('shows a stopped account read-only: no feed, no debug write, no stop (FR-17)', async () => {
+    const calls = servePaper({ accounts: { [ACCOUNT]: as('paper/stopped', ACCOUNT) } })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    const panel = await status()
+    expect(within(panel).getByText('已停止')).toBeInTheDocument()
+    expect(within(panel).getByText(/账户已停止：只读，不再接受喂数/)).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '拉取最新实时 Bar' })).toBeDisabled()
+    expect(within(panel).queryByRole('button', { name: '写入调试 Bar…' })).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: '停止账户…' })).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '删除账户…' })).toBeEnabled()
+    expect(screen.queryByText(/后端按配置自动推进/)).not.toBeInTheDocument()
+    expect(calls.requests).toEqual([`GET /api/paper-trading/accounts/${ACCOUNT}`])
+  })
+})
+
+describe('paper trading page · strategy signals', () => {
+  it('says a strategy account’s signal is the strategy’s own, on the recent bars (FR-18)', async () => {
+    servePaper({ accounts: { [ACCOUNT]: as('paper/fed.strategy', ACCOUNT) } })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    const panel = await status()
+    expect(panel).toHaveTextContent('策略（按最近 K 线计算）')
+    expect(panel).toHaveTextContent('BTC-USDT · MACD')
+  })
+
+  it('says when a strategy account had too few bars for a signal and held (FR-18)', async () => {
+    servePaper({
+      accounts: {
+        [ACCOUNT]: () =>
+          answer('paper/fed.strategy', (data) => ({
+            ...data,
+            accountId: ACCOUNT,
+            signal: 'HOLD',
+            signalSource: 'STRATEGY_UNAVAILABLE',
+          })),
+      },
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    expect(await status()).toHaveTextContent('策略信号不可用：K 线不足或没有 K 线，本 Bar 观望')
+  })
+})
+
+describe('paper trading page · stopping and deleting', () => {
+  it('stops an account after saying what it means, then shows it read-only and reads the list again (FR-17)', async () => {
+    const user = userEvent.setup()
+    const calls = servePaper()
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '停止账户…' }))
+    const confirm = await screen.findByRole('alertdialog', { name: '停止账户' })
+    expect(confirm).toHaveTextContent('停止后账户只读')
+    await user.click(within(confirm).getByRole('button', { name: '停止账户' }))
+    // Said once where the feed outcome goes, and once in the panel as the account's state.
+    expect(await screen.findAllByText(/^账户已停止：只读/)).toHaveLength(2)
+    const panel = await status()
+    await waitFor(() => {
+      expect(within(panel).getByRole('button', { name: '拉取最新实时 Bar' })).toBeDisabled()
+    })
+    expect(calls.requests).toContain(`POST /api/paper-trading/accounts/${ACCOUNT}/stop`)
+    await waitFor(() => {
+      expect(calls.lists).toBe(2)
+    })
+  })
+
+  it('says why a stop failed and leaves the account as it was', async () => {
+    const user = userEvent.setup()
+    servePaper({ stop: () => respondWith('paper/missing') })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '停止账户…' }))
+    await user.click(
+      within(await screen.findByRole('alertdialog', { name: '停止账户' })).getByRole('button', { name: '停止账户' }),
+    )
+    expect(await screen.findByText(/^停止失败：服务没有这项数据。账户保持原样。/)).toBeInTheDocument()
+    expect(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' })).toBeEnabled()
+  })
+
+  it('deletes an account after saying it cannot be undone, then leaves it and reads the list again (FR-17)', async () => {
+    const user = userEvent.setup()
+    const calls = servePaper()
+    const { router } = await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '删除账户…' }))
+    const confirm = await screen.findByRole('alertdialog', { name: '删除账户' })
+    expect(confirm).toHaveTextContent('删除不能撤销')
+    await user.click(within(confirm).getByRole('button', { name: '删除账户' }))
+    await waitFor(() => {
+      expect(router.state.location.search.accountId).toBeUndefined()
+    })
+    expect(await screen.findByText(/还没有打开账户/)).toBeInTheDocument()
+    expect(calls.requests).toContain(`DELETE /api/paper-trading/accounts/${ACCOUNT}`)
+    await waitFor(() => {
+      expect(calls.lists).toBe(2)
+    })
+  })
+
+  it('reads an account again when a feed is refused because it was stopped elsewhere (FR-17)', async () => {
+    const user = userEvent.setup()
+    let stopped = false
+    const calls = servePaper({
+      accounts: { [ACCOUNT]: () => (stopped ? as('paper/stopped', ACCOUNT)() : answer('paper/fed.realtime')) },
+      realtime: () => {
+        stopped = true
+        return respondWith('paper/fed.stopped')
+      },
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    expect(await screen.findByText(/^拉取实时 Bar失败：/)).toBeInTheDocument()
+    expect(await screen.findByText(/^账户已停止：只读，不再接受喂数/)).toBeInTheDocument()
+    expect(calls.requests.filter((each) => each === `GET /api/paper-trading/accounts/${ACCOUNT}`)).toHaveLength(2)
+    expect(calls.events).toEqual([])
   })
 })
 
@@ -263,6 +435,61 @@ describe('paper trading page · starting', () => {
 })
 
 describe('paper trading page · feeding', () => {
+  it.each([
+    ['GAP', '实时推进已受阻', '缺少下一根已收盘 K 线，未跳过缺口。'],
+    ['RECOVERING', '恢复计算中', '尚未追平'],
+    ['CURRENT', '上次检查已追平', '检查目标'],
+    ['WAITING', '等待已收盘数据', '缺少下一根已收盘 K 线，未跳过缺口。'],
+  ] as const)(
+    'discloses %s recovery and never records historical computation as a live decision',
+    async (state, label, detail) => {
+      const calls = servePaper({ realtime: () => recoveredAccount(state) })
+      await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+      const user = userEvent.setup()
+      await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+      const progress = await screen.findByRole('region', { name: '实时恢复进度' })
+      expect(progress).toHaveTextContent(label)
+      expect(progress).toHaveTextContent('已记录 4 根离线恢复补算，收益包含离线期间的假设成交。')
+      expect(progress).toHaveTextContent('实际计算于')
+      expect(screen.getAllByText(/^离线恢复补算 · 计算于/).length).toBeGreaterThan(0)
+      expect(calls.events).toEqual([])
+      expect(progress).toHaveTextContent(detail)
+      expect(within(await status()).queryByText(/后端已有同一时刻的 Bar/)).not.toBeInTheDocument()
+    },
+  )
+
+  it('reports a new ordinary advance after recovery, while retaining the historical disclosure', async () => {
+    const recovered = paperRecovery('CURRENT', ACCOUNT)
+    const calls = servePaper({
+      realtime: () =>
+        HttpResponse.json({
+          ...recovered,
+          data: {
+            ...recovered.data,
+            feedProgress: { ...recovered.data.feedProgress, processedBars: 1, recoveredBars: 0 },
+          },
+        }),
+    })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await userEvent.setup().click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    const progress = await screen.findByRole('region', { name: '实时恢复进度' })
+    expect(progress).toHaveTextContent('上次检查已追平')
+    expect(progress).toHaveTextContent('已记录 4 根离线恢复补算')
+    await waitFor(() => {
+      expect(calls.events).toHaveLength(1)
+    })
+    expect(calls.events[0]).toMatchObject({ eventType: 'paper_trading_signal', symbol: 'BTC-USDT' })
+  })
+
+  it('shows the persisted recovery on a fresh read, without a feed action', async () => {
+    const calls = servePaper({ accounts: { [ACCOUNT]: () => recoveredAccount('GAP', true) } })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    const progress = await screen.findByRole('region', { name: '实时恢复进度' })
+    expect(progress).toHaveTextContent('实时推进已受阻')
+    expect(progress).toHaveTextContent('已记录 4 根离线恢复补算')
+    expect(calls.requests.every((request) => request.startsWith('GET '))).toBe(true)
+    expect(calls.events).toEqual([])
+  })
   it('pulls the newest live bar with the account’s own interval, says when it moved on, and reports it [D-P7-17] [D-P7-18] [D-P7-03]', async () => {
     const user = userEvent.setup()
     const calls = servePaper({
@@ -273,7 +500,7 @@ describe('paper trading page · feeding', () => {
     await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
     expect(await screen.findByText(/^已推进到 .* 的 Bar。$/)).toBeInTheDocument()
     expect(calls.requests.at(-1)).toBe(`POST /api/paper-trading/accounts/${ACCOUNT}/feed/realtime`)
-    expect(calls.bodies.at(-1)).toEqual({ interval: '5m', signalSource: 'SYSTEM' })
+    expect(calls.bodies.at(-1)).toEqual({ interval: '5m' })
     await waitFor(() => {
       expect(calls.events).toHaveLength(1)
     })
@@ -286,29 +513,37 @@ describe('paper trading page · feeding', () => {
     expect(await status()).toHaveTextContent('行情来源REALTIME_KLINE')
   })
 
-  it('says a bar the backend ignored left the account as it was, and reports nothing', async () => {
+  it('says a bar the backend did not take left the account as it was, and reports nothing (FR-22)', async () => {
     const user = userEvent.setup()
     const calls = servePaper()
     await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
     await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
-    expect(await screen.findByText('没有新 Bar：后端忽略了不晚于最新一根的 Bar，账户没有变化。')).toBeInTheDocument()
+    expect(await screen.findByText('没有新 Bar：后端已有同一时刻的 Bar，账户没有变化。')).toBeInTheDocument()
     expect(calls.events).toEqual([])
-    // The ignored answer leaves out the feed fields: what was known stays, and the account is read again.
-    expect(await status()).toHaveTextContent('实时模式（后端约每 60 秒推进）')
+    // The answer says it was not taken and is the account as it is (FR-41 keeps its feed fields): it is
+    // shown as is, with no read again.
+    expect(await status()).toHaveTextContent('实时模式（后端自动推进）')
     expect(await status()).toHaveTextContent('行情来源REALTIME_KLINE')
-    await waitFor(() => {
-      expect(calls.requests.filter((request) => request.startsWith('GET'))).toHaveLength(2)
-    })
+    expect(await status()).toHaveTextContent('手续费率 · 滑点 · 仓位0.10% · 5 bps · 95.00%')
+    expect(calls.requests.filter((request) => request.startsWith('GET'))).toHaveLength(1)
+  })
+
+  it('says a bar earlier than the account’s newest was not taken (FR-22)', async () => {
+    const user = userEvent.setup()
+    servePaper({ realtime: () => answer('paper/fed.ignored', (data) => ({ ...data, rejectReason: 'STALE' })) })
+    await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
+    await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
+    expect(await screen.findByText('这根 Bar 早于账户的最新一根，后端没有采纳，账户没有变化。')).toBeInTheDocument()
   })
 
   it('does not take an ignored bar for a move when the page knew the account from before its newest bar', async () => {
     const user = userEvent.setup()
-    // The page read the account before any bar; another tab fed it since. The ignored answer carries
-    // that newer bar, without the feed fields.
+    // The page read the account before any bar; another tab fed it since. The answer carries that newer
+    // bar and its feed fields, but says it did not take this one (FR-22): not a move.
     const calls = servePaper({ accounts: { [ACCOUNT]: () => answer('paper/started') } })
     await renderPaper(`/paper-trading?accountId=${ACCOUNT}`)
     await user.click(within(await status()).getByRole('button', { name: '拉取最新实时 Bar' }))
-    expect(await screen.findByText('没有新 Bar：后端忽略了不晚于最新一根的 Bar，账户没有变化。')).toBeInTheDocument()
+    expect(await screen.findByText('没有新 Bar：后端已有同一时刻的 Bar，账户没有变化。')).toBeInTheDocument()
     expect(screen.queryByText(/^已推进到/)).not.toBeInTheDocument()
     expect(calls.events).toEqual([])
   })

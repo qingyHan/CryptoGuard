@@ -29,8 +29,88 @@ jobs:
       - name: Java reactor tests, packages, coverage reports and ratcheted coverage floors
         run: mvn clean install
 
+      - name: Redis 7 quote projection integration gate
+        run: python3 tools/quality/verify_market_quote_redis.py
+
       - name: MySQL versioned migration integration gate
         run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=MysqlMigrationIntegrationTest test
+
+      - name: MySQL backtest commit and cancellation integration gate
+        run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=JdbcBacktestJobStoreIntegrationTest test
+
+      - name: MySQL paper feed recovery and concurrency integration gate
+        run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=PaperTradingFeedIntegrationTest test
+
+      - name: ClickHouse versioned migration integration gate
+        run: |
+          set -euo pipefail
+          docker build -f docker/clickhouse/Dockerfile.migrator -t crypto-clickhouse-migrator:ci .
+          docker network create clickhouse-migration-test
+          cleanup() {
+            docker rm -f migration-clickhouse >/dev/null 2>&1 || true
+            docker network rm clickhouse-migration-test >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run -d --name migration-clickhouse --network clickhouse-migration-test \
+            -e CLICKHOUSE_PASSWORD=migration-test-password clickhouse/clickhouse-server:24.11
+          ch() {
+            docker exec migration-clickhouse clickhouse-client --host migration-clickhouse \
+              --password migration-test-password "$@"
+          }
+          migrate() {
+            docker run --rm --network clickhouse-migration-test \
+              -e CLICKHOUSE_HOST=migration-clickhouse -e CLICKHOUSE_DB=release_schema \
+              -e CLICKHOUSE_PASSWORD=migration-test-password crypto-clickhouse-migrator:ci
+          }
+          for attempt in {1..30}; do
+            if ch --query 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          ch --query 'SELECT 1'
+          # 先建立上一版已登记的历史，验证真正的升级而不只是当前版本重复安装。
+          docker run --rm --network clickhouse-migration-test \
+            -e CLICKHOUSE_HOST=migration-clickhouse -e CLICKHOUSE_DB=release_schema \
+            -e CLICKHOUSE_PASSWORD=migration-test-password --entrypoint /bin/sh \
+            crypto-clickhouse-migrator:ci -c '
+              mkdir /tmp/prior-migrations
+              for schema in /migrations/schema-*.sql; do
+                if [ "${schema##*/}" \< schema-v202611210001-quarantine-retention.sql ]; then
+                  cp "$schema" /tmp/prior-migrations/
+                fi
+              done
+              /bin/sh /usr/local/bin/clickhouse-migrate /tmp/prior-migrations
+            '
+          ch --query "SELECT throwIf(position(create_table_query, 'toIntervalDay(60)') = 0) FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine'"
+          ch --query "INSERT INTO release_schema.ads_dq_event_quarantine (std_symbol, event_time, quarantined_at, reason_code, raw_event_json) VALUES ('AUDIT-USDT', now(), now(), 'UPGRADE_TEST', '{}')"
+          migrate
+          ch --query "SELECT throwIf(position(create_table_query, 'toIntervalDay(90)') = 0) FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine'"
+          [[ $(ch --query 'SELECT count() FROM release_schema.ads_dq_event_quarantine') -eq 1 ]]
+          expected=$(find docker/clickhouse/init -name 'schema-*.sql' | wc -l)
+          [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
+          [[ $(ch --query "SELECT count() FROM system.databases WHERE name = 'crypto_data'") -eq 0 ]]
+          ch --query 'INSERT INTO release_schema.ads_dq_metrics_1m SELECT now(), 0, 0, 0, 1, 0, 0'
+          migrate
+          [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
+          [[ $(ch --query 'SELECT count() FROM release_schema.ads_dq_metrics_1m') -eq 1 ]]
+          ch --multiquery <<'SQL'
+          INSERT INTO release_schema.ads_model_signal_1m
+            (std_symbol, ts, model_name, signal, model_version, feature_version)
+          SELECT 'BTC-USDT', toStartOfMinute(now()-3600), 'contract-model', 'BUY',
+                 arrayJoin(['v1','v2']), 'f1';
+          INSERT INTO release_schema.ads_signal_outcome_eval_1m
+            (std_symbol, signal_ts, model_name, signal, horizon_minutes, evaluated_at,
+             outcome, model_version, feature_version)
+          SELECT 'BTC-USDT', toStartOfMinute(now()-3600), 'contract-model', 'BUY', 30,
+                 now(), 'HIT', arrayJoin(['v1','v2']), 'f1';
+          SQL
+          [[ $(ch --query 'SELECT count() FROM release_schema.ads_signal_outcome_eval_1m FINAL') -eq 2 ]]
+          [[ $(ch --query "SELECT count() FROM release_schema.ads_decision_quality_fact WHERE decision_source = 'MODEL_SIGNAL'") -eq 2 ]]
+
+      - name: ClickHouse repository and replay JDBC integration gate
+        run: >-
+          mvn -pl crypto-api-service -Pintegration-tests
+          '-Dtest=ClickHouseRepositoryIntegrationTest#modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating+revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes,ReplayValidationToolIntegrationTest'
+          test
 
       - name: MySQL migrator image build and hardened Flyway execution
         run: |
@@ -39,6 +119,7 @@ jobs:
           docker build -f docker/mysql/Dockerfile.migrator -t crypto-mysql-migrator:ci .
           docker network create migration-test
           docker run -d --name migration-mysql --network migration-test \
+            -p 127.0.0.1::3306 \
             -e MYSQL_ROOT_PASSWORD=migration-test-password \
             -e MYSQL_DATABASE=crypto_analysis \
             "$MYSQL_IMAGE"
@@ -77,6 +158,11 @@ jobs:
               crypto-mysql-migrator:ci "$command"
           done
 
+          port=$(docker port migration-mysql 3306/tcp | awk -F: '{print $NF}')
+          mvn -B -ntp -pl crypto-api-service -Dtest=AlertDeliveryMysqlIntegrationTest \
+            "-Dtest.alert.mysql.url=jdbc:mysql://127.0.0.1:${port}/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true" \
+            -Dtest.alert.mysql.user=root -Dtest.alert.mysql.password=migration-test-password test
+
       - name: MySQL migrator multi-architecture OCI layout
         run: |
           set -euo pipefail
@@ -114,6 +200,23 @@ jobs:
         run: |
           python3 -m pip install --requirement tools/model/requirements-runtime.lock
           python3 tools/model/verify_signal_model.py --strict --models-dir crypto-api-service/src/main/resources/models
+
+      - name: Training dataset and label contract
+        run: |
+          set -euo pipefail
+          python3 -m pip install pytest
+          python3 -m pytest tools/model/tests/test_train_signal_model.py -q
+          docker run -d --name training-clickhouse -p 127.0.0.1::8123 \
+            -e CLICKHOUSE_PASSWORD=training-contract-password clickhouse/clickhouse-server:24.11
+          trap 'docker rm -f training-clickhouse >/dev/null 2>&1 || true' EXIT
+          endpoint="http://$(docker port training-clickhouse 8123/tcp)"
+          for attempt in {1..30}; do
+            if curl --fail --silent "$endpoint/ping" >/dev/null; then break; fi
+            sleep 2
+          done
+          curl --fail --silent "$endpoint/ping" >/dev/null
+          python3 -m tools.model.tests.check_clickhouse_training_dataset \
+            --url "$endpoint" --user default --password training-contract-password
 
       - name: API image build and packaged trainer smoke
         run: |
@@ -204,8 +307,8 @@ jobs:
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
 
-      - name: ESLint
-        run: npm run lint:check
+      - name: Lint
+        run: npm run lint
 
       - name: Prettier
         run: npm run format:check
@@ -219,11 +322,11 @@ jobs:
       - name: Production build
         run: npm run build
 
+      - name: Contract gates
+        run: npm run verify:contracts
+
       - name: Full frontend Playwright regression
         run: npm run test:e2e
-        env:
-          FRONTEND_RESPONSIVE_AUDIT: 'true'
-          PLAYWRIGHT_WORKERS: '1'
 
       - name: Preserve frontend browser evidence
         if: always()

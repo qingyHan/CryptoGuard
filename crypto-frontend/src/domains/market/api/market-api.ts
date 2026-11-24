@@ -3,7 +3,7 @@ import type { HttpClient } from '@/shared/lib/http'
 import { candlesFrom, type Candle, type CandleInterval, type FocusWindow } from '../model/candle'
 import { detailOf } from '../model/comparison'
 import { fundingHistoryFrom, type FundingHistory } from '../model/funding'
-import { fusedQuoteFrom, type FusedQuote } from '../model/quote'
+import { quoteUpdateFrom, type QuoteUpdate } from '../model/quote'
 import { tickersFrom, type Ticker } from '../model/ticker'
 import { normalizeSymbol } from '../model/symbol'
 import { watchlistFrom, type Watchlist } from '../model/watchlist'
@@ -20,14 +20,15 @@ import { marketEndpoints } from './endpoints'
 import { FUNDING_HOURS } from './refresh-policy'
 
 /** The fused price of `symbol` across all sources (no `sources` filter, so every source is shown). */
-export function fetchFusedQuote(http: HttpClient, symbol: string, signal: AbortSignal): Promise<FusedQuote> {
+export function fetchFusedQuote(http: HttpClient, symbol: string, signal: AbortSignal): Promise<QuoteUpdate> {
   return http.send(marketEndpoints.fusedPrice, {
     query: { symbol, source: 'fused' },
     signal,
     parse: (data) => {
       const snapshot = fusedSnapshotOf(data)
-      const quote = fusedQuoteFrom(snapshot)
-      if (quote === undefined) throw new TypeError('The fused snapshot has no usable price.')
+      const quote = quoteUpdateFrom(snapshot)
+      if (quote === undefined)
+        throw new TypeError('The fused snapshot has neither a usable price nor a versioned withdrawal.')
       return { ...quote, detail: detailOf(snapshot) }
     },
   })

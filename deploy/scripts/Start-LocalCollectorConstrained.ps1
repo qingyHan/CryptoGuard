@@ -67,7 +67,8 @@ Get-Content -LiteralPath (Join-Path $repoRoot ".env") | ForEach-Object {
 $env:KAFKA_BOOTSTRAP_SERVERS = "127.0.0.1:19092"
 $env:REDIS_HOST = "127.0.0.1"
 $env:REDIS_PORT = "17379"
-$env:CLICKHOUSE_JDBC_URL = "jdbc:clickhouse://127.0.0.1:18123/crypto_data"
+$clickHouseDatabase = if ($env:CLICKHOUSE_DB) { $env:CLICKHOUSE_DB } else { "crypto_data" }
+$env:CLICKHOUSE_JDBC_URL = "jdbc:clickhouse://127.0.0.1:18123/$clickHouseDatabase"
 $env:SYMBOL_MAPPING_ENABLED = "false"
 $env:COLLECTOR_DEPTH_ENABLED = "false"
 $env:COLLECTOR_LEADERSHIP_ENABLED = "false"

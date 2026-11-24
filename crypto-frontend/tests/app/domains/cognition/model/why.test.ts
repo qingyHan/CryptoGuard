@@ -25,6 +25,21 @@ function dataOf(name: SampleName): unknown {
   return typeof body === 'object' && body !== null && 'data' in body ? body.data : body
 }
 
+const NO_ORIGIN = { source: undefined, fallbackReason: undefined }
+
+/** Who produced the sample's answer, as the client reads it from the envelope. */
+function originOf(name: SampleName): { source: string | undefined; fallbackReason: string | undefined } {
+  const { body } = sample(name)
+  const text = (key: string): string | undefined => {
+    if (typeof body !== 'object' || body === null || !(key in body)) return undefined
+    const value: unknown = Reflect.get(body, key)
+    return typeof value === 'string' ? value : undefined
+  }
+  return { source: text('source'), fallbackReason: text('fallbackReason') }
+}
+
+const reportOf = (name: SampleName) => whyReportOf(dataOf(name), originOf(name))
+
 const node = (nodeType: string, payload: unknown, extra: Partial<EvidenceNode> = {}): EvidenceNode => ({
   nodeId: `${nodeType.toLowerCase()}-1`,
   nodeType,
@@ -35,7 +50,7 @@ const node = (nodeType: string, payload: unknown, extra: Partial<EvidenceNode> =
   ...extra,
 })
 
-const sidecar = () => whyReportOf(dataOf('cognition/why.sidecar'))
+const sidecar = () => reportOf('cognition/why.sidecar')
 
 describe('the Why report', () => {
   it('reads the backend’s snake_case names and the JSON text of each payload [C-C7-71]', () => {
@@ -63,7 +78,7 @@ describe('the Why report', () => {
   })
 
   it('does not present the fallback’s zero latency and tokens as measured [C-W7-23]', () => {
-    const report = whyReportOf(dataOf('cognition/why.fallback'))
+    const report = reportOf('cognition/why.fallback')
     expect(report).toMatchObject({
       executionPath: 'DETERMINISTIC_FALLBACK',
       model: 'local_template_fallback',
@@ -77,10 +92,13 @@ describe('the Why report', () => {
   })
 
   it('keeps a node whose payload cannot be read, saying so, and refuses a report without its lists right', () => {
-    const report = whyReportOf({
-      summary: 's',
-      nodes: [{ nodeId: 'n', nodeType: 'FEATURE', payload: '{oops' }, { nodeType: 'X' }],
-    })
+    const report = whyReportOf(
+      {
+        summary: 's',
+        nodes: [{ nodeId: 'n', nodeType: 'FEATURE', payload: '{oops' }, { nodeType: 'X' }],
+      },
+      NO_ORIGIN,
+    )
     expect(report.nodes).toEqual([
       {
         nodeId: 'n',
@@ -92,10 +110,17 @@ describe('the Why report', () => {
       },
     ])
     expect(evidenceLineOf(report.nodes[0] ?? node('X', null))).toBe('载荷数据解析错误')
-    expect(() => whyReportOf({ drivers: [] })).toThrow(TypeError)
-    expect(() => whyReportOf({ summary: 's', drivers: 'many' })).toThrow(TypeError)
-    expect(() => whyReportOf({ summary: 's', counterEvidence: [{ note: 'no claim' }] })).toThrow(TypeError)
-    expect(() => whyReportOf({ summary: 's', analogies: [{ case_id: 'c' }] })).toThrow(TypeError)
+    expect(() => whyReportOf({ drivers: [] }, NO_ORIGIN)).toThrow(TypeError)
+    expect(() => whyReportOf({ summary: 's', drivers: 'many' }, NO_ORIGIN)).toThrow(TypeError)
+    expect(() => whyReportOf({ summary: 's', counterEvidence: [{ note: 'no claim' }] }, NO_ORIGIN)).toThrow(TypeError)
+    expect(() => whyReportOf({ summary: 's', analogies: [{ case_id: 'c' }] }, NO_ORIGIN)).toThrow(TypeError)
+  })
+
+  it('takes who wrote the report from the envelope, not from the deprecated copies in data [FR-37→M92]', () => {
+    const report = whyReportOf(dataOf('cognition/why.fallback'), NO_ORIGIN)
+    expect(report).toMatchObject({ executionPath: undefined, degradedReason: undefined })
+    // Unknown path: the zero measurements are neither measured nor unmeasured, just not given.
+    expect(report.latencyMs).toBeUndefined()
   })
 
   it('cites any node id, colons and dots included, and marks one it does not have', () => {

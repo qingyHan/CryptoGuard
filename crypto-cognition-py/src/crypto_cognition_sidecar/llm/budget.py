@@ -150,16 +150,27 @@ return 1
     def _month_key() -> str:
         return BudgetController._MONTHLY_PREFIX + datetime.now(UTC).strftime("%Y-%m")
 
+    def _is_fail_closed(self) -> bool:
+        if bool(getattr(self._settings, "budget_fail_closed", False)):
+            return True
+        if bool(getattr(self._settings, "is_prod", False)):
+            return True
+        budget = getattr(self._settings, "budget", None)
+        explicit = getattr(budget, "budget_fail_open_on_redis_error", None)
+        if explicit is not None:
+            return not bool(explicit)
+        return False
+
     async def current_usage(self) -> tuple[int, int]:
-        """返回 (daily_usage, monthly_usage)；生产环境 Redis 不可用时拒绝继续消费。"""
+        """返回 (daily_usage, monthly_usage)；fail-closed 策略下 Redis 不可用时拒绝继续消费。"""
         try:
             r = await self._client()
             d = int(await r.get(self._day_key()) or 0)
             m = int(await r.get(self._month_key()) or 0)
             return d, m
         except Exception as e:
-            if bool(getattr(self._settings, "is_prod", False)):
-                logger.error("Budget read failed in production; refusing spend: %s", e)
+            if self._is_fail_closed():
+                logger.error("Budget read failed under fail-closed policy; refusing spend: %s", e)
                 raise
             logger.warning("Budget read failed (fail-open): %s", e)
             return 0, 0
@@ -175,11 +186,11 @@ return 1
                 return False
             return True
         except Exception as e:
-            production = bool(getattr(self._settings, "is_prod", False))
+            fail_closed = self._is_fail_closed()
             logger.warning(
-                "Budget check failed (%s): %s", "fail-closed" if production else "fail-open", e
+                "Budget check failed (%s): %s", "fail-closed" if fail_closed else "fail-open", e
             )
-            return not production
+            return not fail_closed
 
     async def reserve(
         self, tokens: int, purpose: LlmPurpose | str = LlmPurpose.GENERIC
@@ -229,11 +240,11 @@ return 1
                 reservation_key=reservation_key,
             )
         except Exception as e:
-            production = bool(getattr(self._settings, "is_prod", False))
-            policy = "fail-closed" if production else "fail-open"
+            fail_closed = self._is_fail_closed()
+            policy = "fail-closed" if fail_closed else "fail-open"
             logger.warning("Atomic budget reservation failed (%s): %s", policy, e)
             return BudgetReservation(
-                allowed=not production,
+                allowed=not fail_closed,
                 tracked=False,
                 tokens=tokens,
                 purpose=purpose,

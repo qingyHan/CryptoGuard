@@ -3,30 +3,39 @@ package com.crypto.api.service.support;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.entity.BacktestRun;
+import com.crypto.api.entity.BacktestRunTag;
 import com.crypto.api.repository.BacktestRunMapper;
 import com.crypto.api.repository.BacktestRunTagMapper;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.service.BuildInfoService;
+import com.crypto.api.service.backtest.BacktestJobStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
 
+import com.crypto.api.dto.EquityPoint;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import org.mockito.quality.Strictness;
@@ -49,23 +58,38 @@ class BacktestRunPersistenceServiceTest {
     private BuildInfoService buildInfoService;
     @Mock
     private BacktestRunSchemaSupport schemaSupport;
-    @InjectMocks
+    @Mock
+    private BacktestJobStore jobStore;
     private BacktestRunPersistenceService service;
 
     /** 使用真实 ObjectMapper，确保序列化路径被执行 */
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
-    void setUp() throws Exception {
-        // 注入真实 ObjectMapper（@InjectMocks 选构造函数 → 需手动覆盖 @Mock 的 field）
-        var field = BacktestRunPersistenceService.class.getDeclaredField("objectMapper");
-        field.setAccessible(true);
-        field.set(service, objectMapper);
+    void setUp() {
+        service = new BacktestRunPersistenceService(backtestRunMapper, backtestRunTagMapper, buildInfoService,
+                objectMapper, schemaSupport, jobStore);
 
         when(buildInfoService.getCodeVersion()).thenReturn("v1.0-test");
         when(buildInfoService.getBuildTime()).thenReturn("2026-02-28");
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
         setupUserContext(42L, 7L, false);
+    }
+
+    @Test
+    @DisplayName("FR-15：标签按键读出；数据库故障上抛")
+    void loadRunTagsReadsEveryTagByKeyAndDoesNotHideAFailure() {
+        when(backtestRunTagMapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(java.util.List.of(
+                com.crypto.api.entity.BacktestRunTag.builder().runId("1234567890abcdef1234567890abcdef").tagKey("code_version").tagValue("v1.0").build(),
+                com.crypto.api.entity.BacktestRunTag.builder().runId("1234567890abcdef1234567890abcdef").tagKey("data_version").tagValue("dv-7").build()));
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                java.util.Map.of("code_version", "v1.0", "data_version", "dv-7"), service.loadRunTags("1234567890abcdef1234567890abcdef"));
+
+        when(backtestRunTagMapper.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"));
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessResourceFailureException.class,
+                () -> service.loadRunTags("1234567890abcdef1234567890abcdef"));
     }
 
     @AfterEach
@@ -74,6 +98,73 @@ class BacktestRunPersistenceServiceTest {
     }
 
     // ─── persistRun ────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("canAccessRun: 数据库故障上抛，不伪装成「找不到运行」（N-18）")
+    void canAccessRun_databaseFailurePropagates() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                BacktestRun.class);
+        when(backtestRunMapper.selectOne(any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("mysql down"));
+
+        assertThatThrownBy(() -> service.canAccessRun("0123456789abcdef0123456789abcdef"))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
+    @DisplayName("listRecentRuns: 数据库故障上抛，不伪装成「没有运行记录」（FR-14）")
+    void listRecentRuns_databaseFailurePropagates() {
+        // Lambda 条件构造需要实体元数据；单测中手动初始化（运行时由 MyBatis-Plus 自动完成）
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                BacktestRun.class);
+        when(backtestRunMapper.selectList(any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("mysql down"));
+
+        assertThatThrownBy(() -> service.listRecentRuns(10))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
+    @DisplayName("persistRun: 结果 JSON 超过 result_json 列容量 → 明确拒绝，不写库（N-01）")
+    void persistRun_resultTooLarge_rejectedBeforeInsert() {
+        List<EquityPoint> curve = new ArrayList<>();
+        for (int i = 0; i < 260_000; i++) {
+            curve.add(EquityPoint.builder()
+                    .timestamp(1_700_000_000_000L + i)
+                    .equity(new BigDecimal("10000.12345678"))
+                    .cash(new BigDecimal("10000.12345678"))
+                    .position(new BigDecimal("0.00000000"))
+                    .build());
+        }
+        BacktestResult huge = minimalResult();
+        huge.setEquityCurve(curve);
+
+        assertThatThrownBy(() -> service.persistRun("run-huge", minimalParams(), huge, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getBizCode())
+                        .isEqualTo(BizCode.BACKTEST_RESULT_TOO_LARGE.getCode()));
+        verify(backtestRunMapper, never()).insert(any(BacktestRun.class));
+    }
+
+    @Test
+    @DisplayName("persistRun: 结果序列化失败 → 抛出异常，不把 toString() 当 JSON 写库")
+    void persistRun_serializationFailure_propagates() throws Exception {
+        ObjectMapper failing = mock(ObjectMapper.class);
+        when(failing.writeValueAsString(any())).thenThrow(
+                new com.fasterxml.jackson.core.JsonGenerationException(
+                        "boom", (com.fasterxml.jackson.core.JsonGenerator) null));
+        service = new BacktestRunPersistenceService(backtestRunMapper, backtestRunTagMapper, buildInfoService,
+                failing, schemaSupport, jobStore);
+
+        assertThatThrownBy(() -> service.persistRun("run-bad-json", minimalParams(), minimalResult(), null))
+                .isInstanceOf(IllegalStateException.class);
+        verify(backtestRunMapper, never()).insert(any(BacktestRun.class));
+    }
+
 
     @Test
     @DisplayName("persistRun: 正常路径 → BacktestRunMapper.insert 被调用一次")
@@ -118,20 +209,28 @@ class BacktestRunPersistenceServiceTest {
     }
 
     @Test
-    @DisplayName("persistRun: 含 dataMeta → 标签写入 ≥ 5 次")
-    void persistRun_withMeta_tagsInserted() {
+    @DisplayName("persistRun: 来源标签与持久化的输入、构建和参数身份完整对应")
+    void persistRun_withMeta_tagsMatchThePersistedManifest() {
         BacktestRunPersistenceService.BacktestDataMeta meta = new BacktestRunPersistenceService.BacktestDataMeta();
-        meta.engineMode = "kline";
-        meta.dataSource = "clickhouse";
+        meta.engineMode = "BAR";
+        meta.dataSource = "KLINE";
         meta.interval = "1m";
         meta.dataCount = 500;
-        meta.dataStart = LocalDateTime.now().minusDays(7);
-        meta.dataEnd = LocalDateTime.now();
+        meta.dataStart = LocalDateTime.of(2023, 11, 15, 0, 0);
+        meta.dataEnd = meta.dataStart.plusMinutes(500);
         meta.dataVersion = "v2";
 
         service.persistRun("run-003", minimalParams(), minimalResult(), meta);
 
-        verify(backtestRunTagMapper, atLeast(5)).insert(any());
+        var captor = ArgumentCaptor.forClass(BacktestRunTag.class);
+        verify(backtestRunTagMapper, times(9)).insert(captor.capture());
+        assertThat(captor.getAllValues()).allSatisfy(tag -> assertThat(tag.getRunId()).isEqualTo("run-003"));
+        Map<String, String> tags = captor.getAllValues().stream()
+                .collect(java.util.stream.Collectors.toMap(BacktestRunTag::getTagKey, BacktestRunTag::getTagValue));
+        assertThat(tags).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "data_version", "v2", "engine_mode", "BAR", "data_source", "KLINE", "data_count", "500",
+                "data_start", meta.dataStart.toString(), "data_end", meta.dataEnd.toString(),
+                "code_version", "v1.0-test", "build_time", "2026-02-28", "params_hash", meta.paramsHash));
     }
 
     @Test
@@ -144,7 +243,7 @@ class BacktestRunPersistenceServiceTest {
 
     @Test
     @DisplayName("persistRun: params.strategyParams 非空 → strategy_params 标签被写入")
-    void persistRun_strategyParams_tagWritten() {
+    void persistRun_strategyParams_tagWritten() throws Exception {
         BacktestParams params = BacktestParams.builder()
                 .symbol("BTC-USDT")
                 .startTime(1_700_000_000_000L)
@@ -156,7 +255,11 @@ class BacktestRunPersistenceServiceTest {
 
         service.persistRun("run-005", params, minimalResult(), null);
 
-        verify(backtestRunTagMapper, atLeastOnce()).insert(any());
+        var captor = ArgumentCaptor.forClass(BacktestRunTag.class);
+        verify(backtestRunTagMapper).insert(captor.capture());
+        assertThat(captor.getValue().getTagKey()).isEqualTo("strategy_params");
+        assertThat(objectMapper.readTree(captor.getValue().getTagValue()))
+                .isEqualTo(objectMapper.valueToTree(params.getStrategyParams()));
     }
 
     @Test
@@ -166,6 +269,35 @@ class BacktestRunPersistenceServiceTest {
 
         org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () ->
                 service.persistRun("run-006", minimalParams(), minimalResult(), null));
+    }
+
+    @Test
+    void persistRun_tagFailurePropagatesInsteadOfAcceptingAnIncompleteManifest() {
+        when(backtestRunTagMapper.insert(any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("tag insert failed"));
+
+        BacktestParams params = minimalParams();
+        params.setFeeRate(new BigDecimal("0.001"));
+        assertThatThrownBy(() -> service.persistRun("run-tags-fail", params, minimalResult(), null))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
+    void persistRun_missingFullResultColumnRejectsBeforeWriting() {
+        when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(false);
+
+        assertThatThrownBy(() -> service.persistRun("run-no-schema", minimalParams(), minimalResult(), null))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("migrations");
+        verifyNoInteractions(backtestRunMapper, backtestRunTagMapper);
+    }
+
+    @Test
+    void persistJobRun_lostCommitClaimDoesNotWriteAnyRunOrTags() {
+        var meta = new BacktestRunPersistenceService.BacktestDataMeta();
+
+        assertThatThrownBy(() -> service.persistJobRun("job-lost", "run-lost", minimalParams(), minimalResult(), meta))
+                .isInstanceOf(java.util.concurrent.CancellationException.class);
+        verifyNoInteractions(backtestRunMapper, backtestRunTagMapper);
     }
 
     @Test
@@ -197,14 +329,6 @@ class BacktestRunPersistenceServiceTest {
     }
 
     // ─── canAccessRun ────────────────────────────────────────────────────────
-
-    @Test
-    @DisplayName("canAccessRun: mapper 抛异常 → 返回 false（静默降级）")
-    void canAccessRun_mapperThrows_returnsFalse() {
-        when(backtestRunMapper.selectOne(any())).thenThrow(new RuntimeException("DB down"));
-
-        assertThat(service.canAccessRun("run-XYZ")).isFalse();
-    }
 
     @Test
     @DisplayName("canAccessRun: mapper 返回 null → 返回 false")
@@ -267,6 +391,55 @@ class BacktestRunPersistenceServiceTest {
         assertThat(actual.getTotalReturn()).isEqualTo(9.9);
         assertThat(actual.getTrades()).isEmpty();
         assertThat(actual.getEquityCurve()).isEmpty();
+    }
+
+    @Test
+    void loadPersistedResult_databaseFailureDoesNotBecomeAMissingRun() {
+        when(backtestRunMapper.selectOne(any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("read failed"));
+
+        assertThatThrownBy(() -> service.loadPersistedResult("run-read-failed"))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{", "null"})
+    void loadPersistedResult_corruptFullResultDoesNotBecomeAnEmptySummary(String json) {
+        when(backtestRunMapper.selectOne(any())).thenReturn(BacktestRun.builder()
+                .runId("run-corrupt").resultJson(json).finalCash(new BigDecimal("10990")).build());
+
+        assertThatThrownBy(() -> service.loadPersistedResult("run-corrupt"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void loadSuccessfulSource_corruptParamsDoNotBecomeAnUnavailableSource() {
+        when(backtestRunMapper.selectOne(any())).thenReturn(BacktestRun.builder()
+                .runId("run-corrupt-source").status("SUCCESS").paramsJson("{").build());
+
+        assertThatThrownBy(() -> service.loadAccessibleSuccessfulSource("run-corrupt-source"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{", "[]", "null", "{\"dataVersion\":1}"})
+    void loadSuccessfulSource_corruptManifestDoesNotBecomeAnUnknownVersion(String snapshot) throws Exception {
+        when(backtestRunMapper.selectOne(any())).thenReturn(BacktestRun.builder()
+                .runId("run-corrupt-version").status("SUCCESS")
+                .paramsJson(objectMapper.writeValueAsString(minimalParams())).dataSnapshot(snapshot).build());
+
+        assertThatThrownBy(() -> service.loadAccessibleSuccessfulSource("run-corrupt-version"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{}", "{\"dataVersion\":null}"})
+    void loadSuccessfulSource_legacyMissingVersionRemainsExplicitlyUnknown(String snapshot) throws Exception {
+        when(backtestRunMapper.selectOne(any())).thenReturn(BacktestRun.builder()
+                .runId("run-legacy-version").status("SUCCESS")
+                .paramsJson(objectMapper.writeValueAsString(minimalParams())).dataSnapshot(snapshot).build());
+
+        assertThat(service.loadAccessibleSuccessfulSource("run-legacy-version").dataVersion()).isEqualTo("UNKNOWN");
     }
 
     @Test

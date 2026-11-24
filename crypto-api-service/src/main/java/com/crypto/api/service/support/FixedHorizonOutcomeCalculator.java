@@ -25,6 +25,18 @@ public class FixedHorizonOutcomeCalculator {
             List<KlineData> horizonKlines,
             double neutralThresholdBps
     ) {
+        return evaluate(signal, signalTs, horizonMinutes, horizonKlines, neutralThresholdBps, false);
+    }
+
+    public Optional<FixedHorizonOutcome> evaluateFromOpen(
+            String signal, LocalDateTime entryTs, int horizonMinutes,
+            List<KlineData> horizonKlines, double neutralThresholdBps) {
+        return evaluate(signal, entryTs, horizonMinutes, horizonKlines, neutralThresholdBps, true);
+    }
+
+    private Optional<FixedHorizonOutcome> evaluate(
+            String signal, LocalDateTime signalTs, int horizonMinutes,
+            List<KlineData> horizonKlines, double neutralThresholdBps, boolean fromOpen) {
         if (signalTs == null || horizonMinutes <= 0 || horizonKlines == null || horizonKlines.isEmpty()) {
             return Optional.empty();
         }
@@ -32,27 +44,38 @@ public class FixedHorizonOutcomeCalculator {
         LocalDateTime exitTs = signalTs.plusMinutes(horizonMinutes);
         KlineData entry = klineAt(horizonKlines, signalTs);
         KlineData exit = klineAt(horizonKlines, exitTs);
-        if (entry == null || exit == null || !isUsablePrice(entry.getClose()) || !isUsablePrice(exit.getClose())) {
+        if (entry == null || exit == null) {
+            return Optional.empty();
+        }
+        BigDecimal entryPrice = fromOpen ? entry.getOpen() : entry.getClose();
+        BigDecimal exitPrice = fromOpen ? exit.getOpen() : exit.getClose();
+        if (!isUsablePrice(entryPrice) || !isUsablePrice(exitPrice)) {
             return Optional.empty();
         }
 
         List<KlineData> path = horizonKlines.stream()
                 .filter(kline -> kline.getOpenTime() != null)
                 .filter(kline -> !kline.getOpenTime().isBefore(signalTs) && !kline.getOpenTime().isAfter(exitTs))
+                .filter(kline -> !fromOpen || kline.getOpenTime().isBefore(exitTs))
                 .sorted(Comparator.comparing(KlineData::getOpenTime))
                 .toList();
         if (path.isEmpty()) {
             return Optional.empty();
         }
+        if (fromOpen && (path.size() != horizonMinutes
+                || java.util.stream.IntStream.range(0, horizonMinutes)
+                .anyMatch(index -> !path.get(index).getOpenTime().equals(signalTs.plusMinutes(index))))) {
+            return Optional.empty();
+        }
 
-        BigDecimal returnBps = computeReturnBps(entry.getClose(), exit.getClose());
+        BigDecimal returnBps = computeReturnBps(entryPrice, exitPrice);
         BigDecimal alignedReturnBps = computeAlignedReturnBps(signal, returnBps);
-        BigDecimal maxAdverseExcursionBps = computeMaxAdverseExcursionBps(signal, entry.getClose(), path);
+        BigDecimal maxAdverseExcursionBps = computeMaxAdverseExcursionBps(signal, entryPrice, path);
         String outcome = determineOutcome(signal, returnBps, neutralThresholdBps);
 
         return Optional.of(new FixedHorizonOutcome(
-                entry.getClose(),
-                exit.getClose(),
+                entryPrice,
+                exitPrice,
                 returnBps,
                 alignedReturnBps,
                 maxAdverseExcursionBps,

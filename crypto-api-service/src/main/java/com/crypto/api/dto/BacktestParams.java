@@ -1,8 +1,11 @@
 package com.crypto.api.dto;
 
+import com.crypto.api.serialization.ExactIntegerDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import lombok.AllArgsConstructor;
@@ -27,6 +30,10 @@ public class BacktestParams implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
+    public static final int BASIS_POINTS_PER_UNIT = 10_000;
+    /** 卖出有效价必须为正；整数 bps 不能达到或超过 100%。 */
+    public static final int MAX_SLIPPAGE_BPS = BASIS_POINTS_PER_UNIT - 1;
+
     /**
      * 交易对符号
      */
@@ -48,12 +55,14 @@ public class BacktestParams implements Serializable {
     /**
      * 初始资金
      */
+    @jakarta.validation.constraints.NotNull(message = "初始资金不能为空")
     @DecimalMin(value = "0", inclusive = false, message = "初始资金必须大于0")
     private BigDecimal initialCash;
 
     /**
      * 策略类型: MACD, RSI, 等
      */
+    @jakarta.validation.constraints.NotBlank(message = "策略类型不能为空")
     private String strategyType;
 
     /**
@@ -87,6 +96,8 @@ public class BacktestParams implements Serializable {
      * 滑点 (bps, 1bp = 0.01%)
      */
     @Min(value = 0, message = "滑点不能为负数")
+    @Max(value = MAX_SLIPPAGE_BPS, message = "滑点必须小于10000 bps")
+    @JsonDeserialize(using = ExactIntegerDeserializer.class)
     private Integer slippageBps;
 
     /**

@@ -48,8 +48,8 @@ public final class DlqReplayJob {
         int maxRecords = boundedInt(options.get("max.records"), DEFAULT_MAX_RECORDS, 1, MAX_RECORDS_LIMIT);
         String dlqTopic = options.getOrDefault("dlq.topic", KafkaTopics.CRYPTO_TRADES_DLQ);
         String targetTopic = options.getOrDefault("target.topic", KafkaTopics.CRYPTO_TRADES);
-        if (!KafkaTopics.CRYPTO_TRADES.equals(targetTopic)) {
-            throw new IllegalArgumentException("target.topic must be " + KafkaTopics.CRYPTO_TRADES);
+        if (targetTopic.isBlank() || targetTopic.equals(dlqTopic)) {
+            throw new IllegalArgumentException("target.topic must be nonblank and different from dlq.topic");
         }
 
         Properties consumerProperties = new Properties();

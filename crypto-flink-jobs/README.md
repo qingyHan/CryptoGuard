@@ -24,6 +24,8 @@
 `KlineAggregationJob` 不再重复计算或输出套利告警。启用与否由
 `FLINK_INCLUDE_ARBITRAGE_JOB` 单一开关控制。
 
+成交事件身份及 DWD keyed state 的升级边界见 [成交事件身份与消费边界](../docs/development/trade-event-identity.md)。
+
 ## 特征快照责任边界
 
 `ads_feature_snapshot_1m` 只有一个实时主写入方和两个修复路径：

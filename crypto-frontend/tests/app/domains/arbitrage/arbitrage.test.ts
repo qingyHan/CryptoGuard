@@ -100,25 +100,42 @@ describe('arbitrage · reading a window', () => {
       live: false,
     })
     expect(snapshot.items[2]?.sources.map((source) => source.type)).toEqual(['independent_job', 'mainline_alert'])
-    expect(snapshot.routes[0]).toEqual({ route: { low: 'bybit', high: 'okx' }, count: 1, avgPct: 0.6, maxPct: 0.6 })
-    expect(snapshot.symbols[0]).toEqual({ symbol: 'ETH-USDT', count: 1, maxPct: 0.6 })
+    // Each basis apart: the mainline route is net only, the independent job's gross only.
+    expect(snapshot.routes[0]).toEqual({
+      route: { low: 'okx', high: 'binance' },
+      count: 1,
+      gross: { avgPct: undefined, maxPct: undefined },
+      net: { avgPct: 0.42, maxPct: 0.42 },
+    })
+    expect(snapshot.routes[1]).toEqual({
+      route: { low: 'bybit', high: 'okx' },
+      count: 1,
+      gross: { avgPct: 0.6, maxPct: 0.6 },
+      net: { avgPct: undefined, maxPct: undefined },
+    })
+    expect(snapshot.symbols[1]).toEqual({
+      symbol: 'ETH-USDT',
+      count: 1,
+      gross: { avgPct: 0.6, maxPct: 0.6 },
+      net: { avgPct: undefined, maxPct: undefined },
+    })
     expect(snapshot.independent).toEqual({ enabled: true, count: 3, recent: true })
     expect(snapshot.summary).toEqual({
       total: 4,
       last24h: 4,
       activeSymbols: 4,
-      mixedAvgPct: 0.38,
-      mixedMaxPct: 0.6,
+      gross: { avgPct: 0.36666666666666664, maxPct: 0.6 },
+      net: { avgPct: 0.42, maxPct: 0.42 },
       latestAt: Date.parse('2026-10-23T09:58:00Z'),
     })
   })
 
-  it('reads the averages of an empty window as unknown, whether the backend writes 0 or null', () => {
+  it('reads the spreads of an empty window as unknown, whether the backend leaves them out or writes null [FR-23→M93]', () => {
     const empty = snapshotFrom(dataOf('arbitrage/opportunities.empty'))
     expect(empty.summary).toMatchObject({
       total: 0,
-      mixedAvgPct: undefined,
-      mixedMaxPct: undefined,
+      gross: { avgPct: undefined, maxPct: undefined },
+      net: { avgPct: undefined, maxPct: undefined },
       latestAt: undefined,
     })
     expect(empty.independent).toEqual({ enabled: false, count: 0, recent: false })
@@ -126,9 +143,13 @@ describe('arbitrage · reading a window', () => {
       items: [],
       topRoutes: [],
       topSymbols: [],
-      summary: { total_alerts: 0, avg_spread_pct: null, max_spread_pct: null, latest_detected_at: null },
+      summary: { total_alerts: 0, net_avg_spread_pct: null, net_max_spread_pct: null, latest_detected_at: null },
     })
-    expect(written.summary).toMatchObject({ total: 0, mixedAvgPct: undefined, mixedMaxPct: undefined })
+    expect(written.summary).toMatchObject({
+      total: 0,
+      gross: { avgPct: undefined, maxPct: undefined },
+      net: { avgPct: undefined, maxPct: undefined },
+    })
     expect(written.independent).toEqual({ enabled: undefined, count: undefined, recent: undefined })
   })
 
@@ -144,9 +165,21 @@ describe('arbitrage · reading a window', () => {
     expect(snapshot.items).toHaveLength(1)
     expect(snapshot.items[0]).toMatchObject({ symbol: 'BTC-USDT', route: { low: 'OKX', high: 'Binance' } })
     expect(snapshot.routes).toEqual([
-      { route: { low: 'OKX', high: 'Binance' }, count: undefined, avgPct: undefined, maxPct: undefined },
+      {
+        route: { low: 'OKX', high: 'Binance' },
+        count: undefined,
+        gross: { avgPct: undefined, maxPct: undefined },
+        net: { avgPct: undefined, maxPct: undefined },
+      },
     ])
-    expect(snapshot.symbols).toEqual([{ symbol: 'ETH-USDT', count: undefined, maxPct: undefined }])
+    expect(snapshot.symbols).toEqual([
+      {
+        symbol: 'ETH-USDT',
+        count: undefined,
+        gross: { avgPct: undefined, maxPct: undefined },
+        net: { avgPct: undefined, maxPct: undefined },
+      },
+    ])
   })
 
   it('reads a confidence outside 0–1 and a route without both ends as unknown', () => {
@@ -260,19 +293,19 @@ describe('arbitrage · pushed opportunities', () => {
     expect(other === undefined ? undefined : netOf(other)).toBeCloseTo(0.6)
   })
 
-  it('reads a main-pipeline push as carrying no spread: the backend sends 0 there [E-A7-08→M68]', () => {
-    // The backend reads a field the pipeline never writes and sends 0 (the pipeline alerts only above 0).
+  it('reads a main-pipeline push’s net spread, and one without a spread as carrying none [E-A7-08→M68]', () => {
+    // FR-38: the backend pushes the net spread the pipeline writes; an alert without one has no spreadPct.
+    const fixed = opportunityFromPush(push({ sourceType: 'mainline_alert', spreadPct: 0.0042 }))
+    expect(fixed).toMatchObject({ sourceType: 'mainline_alert', basis: 'NET', spreadMissing: false, live: true })
+    expect(fixed === undefined ? undefined : netOf(fixed)).toBeCloseTo(0.42)
     const mainline = opportunityFromPush(
-      push({ sourceType: 'mainline_alert', sourceLabel: '主链实时套利预警', spreadPct: 0 }),
+      push({ sourceType: 'mainline_alert', sourceLabel: '主链实时套利预警', spreadPct: undefined }),
     )
     expect(mainline).toMatchObject({ sourceType: 'mainline_alert', basis: 'NET', spreadMissing: true, live: true })
     expect(mainline?.spreadPct).toBeUndefined()
     expect(mainline === undefined ? undefined : netOf(mainline)).toBeUndefined()
-    // Should the backend send the net spread one day, it is read as such.
-    const fixed = opportunityFromPush(push({ sourceType: 'mainline_alert', spreadPct: 0.0042 }))
-    expect(fixed?.spreadMissing).toBe(false)
-    expect(fixed === undefined ? undefined : netOf(fixed)).toBeCloseTo(0.42)
-    // A 0 from the independent job is a real 0.
+    // A pushed 0 is a real 0 now, whichever the source.
+    expect(opportunityFromPush(push({ sourceType: 'mainline_alert', spreadPct: 0 }))?.spreadMissing).toBe(false)
     expect(opportunityFromPush(push({ spreadPct: 0 }))?.spreadMissing).toBe(false)
   })
 
@@ -290,7 +323,7 @@ describe('arbitrage · pushed opportunities', () => {
         highExchange: 'binance',
         detectedAt: Date.parse('2026-10-23T09:50:00Z'),
         sourceType: 'mainline_alert',
-        spreadPct: 0,
+        spreadPct: undefined,
       }),
     )
     if (pushed === undefined) throw new TypeError('push')

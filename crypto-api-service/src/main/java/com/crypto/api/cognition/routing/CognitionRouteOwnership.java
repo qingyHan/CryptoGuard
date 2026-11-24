@@ -104,10 +104,9 @@ public final class CognitionRouteOwnership {
                 "/api/cognition/why/{alertId}",
                 "/api/cognition/why/analyze",
                 "legacy Java WhyEngine template fallback remains available when Python is unavailable");
-        javaFallback(policies,
+        pythonPrimary(policies,
                 "/api/cognition/cep/compile",
-                "/api/cognition/cep/compile",
-                "deterministic Java CEP parser fallback remains available when Python is unavailable");
+                "/api/cognition/cep/compile");
         javaFallback(policies,
                 "/api/cognition/report/monthly",
                 "/api/cognition/review/monthly",

@@ -59,12 +59,8 @@ export const PUBLIC_TOPICS = [
   '/topic/alerts',
   '/topic/alert-brief',
   '/topic/price',
-  '/topic/market',
   '/topic/arbitrage',
-  '/topic/dq',
   '/topic/dq-quarantine',
-  '/topic/notification',
-  '/topic/heartbeat',
   '/topic/system',
 ] as const
 

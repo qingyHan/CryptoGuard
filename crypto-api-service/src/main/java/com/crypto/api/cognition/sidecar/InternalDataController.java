@@ -1,6 +1,7 @@
 package com.crypto.api.cognition.sidecar;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.repository.ClickHouseRepository;
@@ -169,6 +170,10 @@ public class InternalDataController {
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end,
             @RequestParam(defaultValue = "50") int limit) {
+        var principal = CurrentUserContext.get();
+        if (principal == null || principal.getUserId() == null || principal.getTenantId() == null) {
+            return missingAlertPrincipal();
+        }
         try {
             LambdaQueryWrapper<AlertRecordPO> q = new LambdaQueryWrapper<>();
             if (symbol != null && !symbol.isBlank()) q.eq(AlertRecordPO::getSymbol, symbol);
@@ -177,11 +182,10 @@ public class InternalDataController {
             q.orderByDesc(AlertRecordPO::getTriggerTime);
             q.last("LIMIT " + Math.max(1, Math.min(limit, 500)));
             // Sidecar 只允许读取当前主体可见的告警；内部 token 本身不代表最终用户授权。
-            Long tenantId = com.crypto.api.security.CurrentUserContext.tenantIdOrDefault();
-            q.eq(AlertRecordPO::getTenantId, tenantId);
-            if (!com.crypto.api.security.CurrentUserContext.isAdmin()) {
-                Long userId = com.crypto.api.security.CurrentUserContext.userIdOrNull();
-                q.and(scope -> scope.isNull(AlertRecordPO::getUserId).or().eq(AlertRecordPO::getUserId, userId));
+            q.eq(AlertRecordPO::getTenantId, principal.getTenantId());
+            if (!principal.hasRole("ADMIN")) {
+                q.and(scope -> scope.isNull(AlertRecordPO::getUserId)
+                        .or().eq(AlertRecordPO::getUserId, principal.getUserId()));
             }
             List<AlertRecordPO> rows = alertRecordMapper.selectList(q);
             return Map.of("alerts", rows.stream().map(AlertRecordPO::toDTO).toList(), "count", rows.size(),
@@ -199,15 +203,21 @@ public class InternalDataController {
 
     @GetMapping("/alert/{alertId}")
     public Object getAlertById(@PathVariable String alertId) {
+        var principal = CurrentUserContext.get();
+        if (principal == null || principal.getUserId() == null || principal.getTenantId() == null) {
+            return missingAlertPrincipal();
+        }
         try {
-            AlertRecord alert = null;
+            AlertRecord alert;
             try {
                 Long id = Long.parseLong(alertId);
                 alert = alertService.getAlertById(id);
             } catch (NumberFormatException nfe) {
                 alert = alertService.getAlertByExternalId(alertId);
             }
-            if (alert == null) return ResponseEntity.status(404).body(Map.of("error", "alert_not_found"));
+            if (alert == null || !principal.getTenantId().equals(alert.getTenantId())) {
+                return ResponseEntity.status(404).body(Map.of("error", "alert_not_found"));
+            }
             return alert;
         } catch (Exception e) {
             log.warn("internal/alert failed: reason={}", failureReason(e));
@@ -215,6 +225,10 @@ public class InternalDataController {
                     "error", "internal_data_unavailable",
                     "errorType", failureReason(e)));
         }
+    }
+
+    private static ResponseEntity<Map<String, String>> missingAlertPrincipal() {
+        return ResponseEntity.status(401).body(Map.of("error", "principal_context_required"));
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -272,7 +286,7 @@ public class InternalDataController {
             String sql = "SELECT std_symbol AS symbol, tx_hash, from_address AS from_addr, " +
                     "to_address AS to_addr, amount_usd AS value_usd, block_time AS event_time, " +
                     "asset, direction, confidence, source " +
-                    "FROM dwd_onchain_transfer_norm " +
+                    "FROM dwd_onchain_transfer_norm FINAL " +
                     "WHERE std_symbol = ? AND block_time BETWEEN ? AND ? " +
                     "ORDER BY amount_usd DESC LIMIT 100";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, lo, hi);
@@ -331,8 +345,9 @@ public class InternalDataController {
         String sql = "SELECT count() AS sample_count, " +
                 "countIf(outcome = 'HIT') AS hit_count, " +
                 "avg(aligned_return_bps) AS avg_aligned_return_bps " +
-                "FROM ads_signal_outcome_eval_1m " +
-                "WHERE std_symbol = ? AND timeframe = '1m' AND horizon_minutes = ? AND signal = ?";
+                "FROM ads_signal_outcome_eval_1m FINAL " +
+                "WHERE std_symbol = ? AND timeframe = '1m' AND horizon_minutes = ? AND signal = ? " +
+                "AND model_version != '' AND feature_version != ''";
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
                     sql, new Object[]{symbol, horizon, normalizedSignal});
@@ -377,8 +392,8 @@ public class InternalDataController {
                     "macd_ratio, realized_volatility_20, trend AS regime, vol AS volume, " +
                     "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, " +
                     "closed_at, available_at, feature_spec_digest " +
-                    "FROM ads_feature_snapshot_1m WHERE std_symbol = ? AND ts <= ? " +
-                    "ORDER BY ts DESC LIMIT 1";
+                    "FROM ads_feature_snapshot_1m FINAL WHERE std_symbol = ? AND ts <= ? " +
+                    "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
             // ADS 特征由 Flink/调度任务计算后落库，不是交易所直接观测值。

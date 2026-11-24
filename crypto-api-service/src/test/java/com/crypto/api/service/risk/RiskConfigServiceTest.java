@@ -23,9 +23,21 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class RiskConfigServiceTest {
+
+    @Test
+    void incompleteIdentityCannotReadDefaultTenantOrCreateTenantPolicy() {
+        RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
+        RiskConfigService service = new RiskConfigService(mapper, List.of());
+
+        assertThrows(AccessDeniedException.class, () -> service.listConfigs(null, 42L));
+        assertThrows(AccessDeniedException.class, () -> service.saveConfig(1L, null, Map.of()));
+        assertThrows(AccessDeniedException.class, () -> service.deleteConfig(1L, null, 7L, true));
+        verifyNoInteractions(mapper);
+    }
 
     @Test
     void resolveShouldPreferRequestRiskAndExternalAccountSnapshot() {

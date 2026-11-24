@@ -472,7 +472,7 @@ public class AnalysisService {
             Double riskPct) {
         if (riskConfigService != null) {
             return riskConfigService.resolve(
-                    CurrentUserContext.tenantIdOrDefault(),
+                    CurrentUserContext.requireTenantId(),
                     CurrentUserContext.userIdOrNull(),
                     symbol,
                     accountEquity,
@@ -861,6 +861,12 @@ public class AnalysisService {
     public List<Map<String, Object>> getModelOutcomeScorecards(String symbol, String model, Integer recentHours, int limit) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
         return featureModelRepository.querySignalOutcomeScorecards(dbSymbol, model, recentHours, limit);
+    }
+
+    public List<Map<String, Object>> getModelOutcomeScorecards(String symbol, String model, Integer recentHours,
+            int limit, List<FeatureModelRepository.SignalVersion> versions) {
+        return featureModelRepository.querySignalOutcomeScorecards(
+                SymbolUtils.normalizeSymbol(symbol), model, recentHours, limit, versions);
     }
 
     /**

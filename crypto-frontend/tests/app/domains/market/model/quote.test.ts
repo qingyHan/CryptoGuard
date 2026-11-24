@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { decimalOf, fusedQuoteFrom, isNewer, type FusedQuote } from '@/domains/market/model'
+import { isQuoteCurrent, quoteReferenceLabel, quoteUpdateFrom } from '@/domains/market/model/quote'
 
 const snapshot = {
   symbol: 'BTC-USDT',
@@ -25,6 +26,7 @@ describe('decimalOf', () => {
     expect(decimalOf(Number.NaN)).toBeUndefined()
     expect(decimalOf(Number.POSITIVE_INFINITY)).toBeUndefined()
     expect(decimalOf('12abc')).toBeUndefined()
+    expect(decimalOf('1e999')).toBeUndefined()
     expect(decimalOf('')).toBeUndefined()
     expect(decimalOf([1, 2, 3])).toBeUndefined()
     expect(decimalOf(null)).toBeUndefined()
@@ -59,6 +61,9 @@ describe('fusedQuoteFrom', () => {
         },
       ],
       excluded: ['bitget', 'kraken'],
+      availability: 'UNKNOWN',
+      generatedAt: undefined,
+      validUntil: undefined,
     })
   })
 
@@ -110,5 +115,89 @@ describe('isNewer', () => {
     expect(isNewer(at(1), at(1))).toBe(true)
     expect(isNewer(at(1), at(2))).toBe(false)
     expect(isNewer(at(undefined), at(1))).toBe(false)
+  })
+
+  it('orders by calculation time even when a withdrawal has no priced event time', () => {
+    const withdrawn = quoteUpdateFrom({ symbol: 'BTC-USDT', price: null, availability: 'UNAVAILABLE', generatedAt: 20 })
+    if (withdrawn === undefined) throw new Error('withdrawal expected')
+    expect(isNewer(withdrawn, { ...at(100), generatedAt: 10 })).toBe(true)
+    expect(isNewer({ ...at(200), generatedAt: 10 }, withdrawn)).toBe(false)
+    expect(isNewer(at(200), withdrawn)).toBe(false)
+    expect(isNewer({ ...at(200), generatedAt: 30 }, withdrawn)).toBe(true)
+  })
+})
+
+describe('quote availability', () => {
+  it('accepts versioned withdrawals, rejecting malformed control frames', () => {
+    expect(
+      quoteUpdateFrom({ symbol: 'BTC-USDT', price: null, availability: 'UNAVAILABLE', generatedAt: 20 }),
+    ).toMatchObject({ price: undefined, availability: 'UNAVAILABLE', generatedAt: 20 })
+    for (const generatedAt of [undefined, 0, -1, true, '20', 0.5, Number.POSITIVE_INFINITY]) {
+      expect(
+        quoteUpdateFrom({ symbol: 'BTC-USDT', price: null, availability: 'UNAVAILABLE', generatedAt }),
+      ).toBeUndefined()
+    }
+    expect(
+      quoteUpdateFrom({ symbol: 'BTC-USDT', price: null, availability: 'AVAILABLE', generatedAt: 20 }),
+    ).toBeUndefined()
+  })
+
+  it('requires a verified deadline and stops being current exactly at it', () => {
+    const quote = fusedQuoteFrom({
+      ...snapshot,
+      timestamp: 10,
+      availability: 'AVAILABLE',
+      generatedAt: 10,
+      validUntil: 30,
+    })
+    if (quote === undefined) throw new Error('quote expected')
+    expect(isQuoteCurrent(quote, 29)).toBe(true)
+    expect(isQuoteCurrent(quote, 30)).toBe(false)
+    expect(isQuoteCurrent({ ...quote, at: undefined }, 29)).toBe(false)
+    expect(isQuoteCurrent({ ...quote, generatedAt: undefined }, 29)).toBe(false)
+    expect(isQuoteCurrent({ ...quote, validUntil: undefined }, 29)).toBe(false)
+    expect(isQuoteCurrent({ ...quote, availability: 'UNKNOWN' }, 29)).toBe(false)
+    expect(quoteReferenceLabel(quote)).toBeUndefined()
+    expect(quoteReferenceLabel({ ...quote, availability: 'UNAVAILABLE' })).toContain('上次快照')
+    expect(
+      quoteReferenceLabel({
+        ...quote,
+        availability: 'UNAVAILABLE',
+        detail: {
+          origin: 'historical',
+          confidence: undefined,
+          pricedSources: undefined,
+          selectedSources: undefined,
+          weights: new Map(),
+          trust: new Map(),
+          rollingTrust: new Map(),
+          exclusionTrust: undefined,
+        },
+      }),
+    ).toContain('历史参考价')
+  })
+
+  it('uses the same version and deadline boundaries as the trading quote port', () => {
+    const cases = [
+      { name: 'complete', generatedAt: 10, timestamp: 10, validUntil: 30, current: true },
+      { name: 'missing generation', generatedAt: undefined, timestamp: 10, validUntil: 30, current: false },
+      { name: 'zero generation', generatedAt: 0, timestamp: 10, validUntil: 30, current: false },
+      { name: 'negative generation', generatedAt: -1, timestamp: 10, validUntil: 30, current: false },
+      { name: 'fractional generation', generatedAt: 10.5, timestamp: 10, validUntil: 30, current: false },
+      { name: 'string generation', generatedAt: '10', timestamp: 10, validUntil: 30, current: false },
+      { name: 'deadline equals observation', generatedAt: 10, timestamp: 30, validUntil: 30, current: false },
+      { name: 'deadline before observation', generatedAt: 10, timestamp: 31, validUntil: 30, current: false },
+      { name: 'deadline equals generation', generatedAt: 30, timestamp: 10, validUntil: 30, current: false },
+      { name: 'deadline before generation', generatedAt: 31, timestamp: 10, validUntil: 30, current: false },
+      { name: 'deadline reached', generatedAt: 10, timestamp: 10, validUntil: 29, current: false },
+      { name: 'forward event within deadline', generatedAt: 29, timestamp: 30, validUntil: 40, current: true },
+    ]
+    for (const candidate of cases) {
+      const quote = fusedQuoteFrom({ ...snapshot, ...candidate, availability: 'AVAILABLE' })
+      expect({ name: candidate.name, current: quote !== undefined && isQuoteCurrent(quote, 29) }).toEqual({
+        name: candidate.name,
+        current: candidate.current,
+      })
+    }
   })
 })

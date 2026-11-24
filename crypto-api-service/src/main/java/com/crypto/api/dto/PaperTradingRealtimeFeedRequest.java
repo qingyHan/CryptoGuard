@@ -17,6 +17,4 @@ public class PaperTradingRealtimeFeedRequest implements Serializable {
 
     private String interval;
     private String signal;
-    private String signalSource;
-    private String signalLabel;
 }

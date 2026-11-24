@@ -5,12 +5,13 @@
  */
 import type { AlertSeverity } from './alert'
 
-export type DeliveryStatus = 'delivered' | 'pending' | 'failed' | 'skipped' | 'read' | 'unknown'
+export type DeliveryStatus = 'delivered' | 'pending' | 'failed' | 'dead-letter' | 'skipped' | 'read' | 'unknown'
 
 export const DELIVERY_TEXT: Readonly<Record<DeliveryStatus, string>> = {
   delivered: '已投递',
   pending: '等待发送',
   failed: '失败',
+  'dead-letter': '已放弃（重试次数用尽）',
   skipped: '跳过',
   read: '已读',
   unknown: '状态未知',
@@ -65,6 +66,8 @@ export interface NotificationSummary {
   total: number
   /** Failed deliveries a retry would pick up. */
   retryBacklog: number
+  /** Deliveries given up after the last allowed attempt; unknown when the backend does not say. */
+  deadLettered: number | undefined
 }
 
 export interface NotificationOverview {
@@ -129,6 +132,7 @@ export function routingHealthText(state: RoutingState, summary: NotificationSumm
   if (state === 'degraded') return '历史快照'
   if (summary === undefined) return '暂不可用'
   if (summary.failed > 0) return '有失败投递'
+  if (summary.deadLettered !== undefined && summary.deadLettered > 0) return '有放弃的投递'
   if (summary.pending > 0) return '等待发送'
   if (summary.delivered > 0) return '投递正常'
   return '暂无投递'

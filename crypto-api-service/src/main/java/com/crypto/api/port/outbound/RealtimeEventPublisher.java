@@ -26,7 +26,7 @@ public interface RealtimeEventPublisher {
 
     void pushDqIncident(Object incidentPayload);
 
-    boolean pushToUser(String username, Object message);
+    boolean pushToUser(long tenantId, long userId, Object message);
 
     void broadcastSystemMessage(Object message);
 }

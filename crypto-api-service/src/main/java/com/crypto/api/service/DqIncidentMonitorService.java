@@ -173,19 +173,28 @@ public class DqIncidentMonitorService {
 
     DqManualOverrideCommandResult applyManualOverrideWithResult(DqManualOverrideCommand command) {
         long now = System.currentTimeMillis();
-        long holdMs = sanitizeManualOverrideHoldMs(command == null ? 0L : command.holdMs());
-        String operator = command == null ? "manual-operator" : defaultIfBlank(command.operator(), "manual-operator");
-        String note = command == null ? "manual-remediation-override" : defaultIfBlank(command.note(), "manual-remediation-override");
-        String ticketId = command == null ? "" : stringValue(command.ticketId());
-        String exchange = normalizeExchange(command == null ? "" : command.exchange());
-        List<String> suppressedSymbols = command == null
-                ? List.of()
-                : toStringList(command.suppressedSymbols()).stream()
-                        .filter(symbol -> !symbol.isBlank())
-                        .distinct()
-                        .toList();
-        boolean pauseExchange = command != null && command.pauseExchange();
-        boolean forceLoadShedding = pauseExchange || (command != null && command.forceLoadShedding());
+        if (command == null) {
+            throw new IllegalArgumentException("manual override command is required");
+        }
+        long holdMs = sanitizeManualOverrideHoldMs(command.holdMs());
+        // 审计字段不回落为占位值（FR-29/FR-46）：操作人、原因、工单缺失即拒绝。
+        String operator = requireText(command.operator(), "operator");
+        String note = requireText(command.note(), "note");
+        String ticketId = requireText(command.ticketId(), "ticketId");
+        String exchange = normalizeExchange(command.exchange());
+        List<String> suppressedSymbols = toStringList(command.suppressedSymbols()).stream()
+                .filter(symbol -> !symbol.isBlank())
+                .distinct()
+                .toList();
+        boolean pauseExchange = command.pauseExchange();
+        boolean forceLoadShedding = pauseExchange || command.forceLoadShedding();
+        if (pauseExchange && exchange.isBlank()) {
+            throw new IllegalArgumentException("exchange is required to pause an exchange");
+        }
+        if (!pauseExchange && !forceLoadShedding && suppressedSymbols.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "manual override must pause an exchange, shed load or suppress at least one symbol");
+        }
         String action = pauseExchange
                 ? "PAUSE_EXCHANGE_AND_REDUCE_LOAD"
                 : (forceLoadShedding ? "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS" : "SUPPRESS_SYMBOLS");
@@ -222,9 +231,12 @@ public class DqIncidentMonitorService {
 
     DqManualOverrideCommandResult releaseManualOverrideWithResult(DqManualReleaseCommand command) {
         long now = System.currentTimeMillis();
-        String operator = command == null ? "manual-operator" : defaultIfBlank(command.operator(), "manual-operator");
-        String note = command == null ? "manual-remediation-released" : defaultIfBlank(command.note(), "manual-remediation-released");
-        String ticketId = command == null ? "" : stringValue(command.ticketId());
+        if (command == null) {
+            throw new IllegalArgumentException("manual release command is required");
+        }
+        String operator = requireText(command.operator(), "operator");
+        String note = requireText(command.note(), "note");
+        String ticketId = stringValue(command.ticketId());
         DqManualOverrideSnapshot current = getCurrentManualOverride();
         DqManualOverrideSnapshot released = new DqManualOverrideSnapshot(
                 false,
@@ -257,10 +269,13 @@ public class DqIncidentMonitorService {
 
     DqIncidentAcknowledgementCommandResult acknowledgeIncidentWithResult(DqIncidentAckCommand command) {
         long now = System.currentTimeMillis();
-        long holdMs = sanitizeAcknowledgementHoldMs(command == null ? 0L : command.holdMs());
-        String operator = command == null ? "dq-operator" : defaultIfBlank(command.operator(), "dq-operator");
-        String note = command == null ? "incident-acknowledged" : defaultIfBlank(command.note(), "incident-acknowledged");
-        String ticketId = command == null ? "" : stringValue(command.ticketId());
+        if (command == null) {
+            throw new IllegalArgumentException("acknowledgement command is required");
+        }
+        long holdMs = sanitizeAcknowledgementHoldMs(command.holdMs());
+        String operator = requireText(command.operator(), "operator");
+        String note = requireText(command.note(), "note");
+        String ticketId = stringValue(command.ticketId());
         DqIncidentSnapshot snapshot = runtimeState.currentSnapshot();
         if (snapshot == null || "STARTING".equalsIgnoreCase(snapshot.status())) {
             snapshot = evaluateCurrentIncident();
@@ -647,6 +662,13 @@ public class DqIncidentMonitorService {
         return DqIncidentAcknowledgement.inactive("not-acknowledged");
     }
 
+    private static String requireText(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " is required");
+        }
+        return value.trim();
+    }
+
     private String normalizeExchange(String exchange) {
         if (exchange == null || exchange.isBlank()) {
             return "";
@@ -857,10 +879,6 @@ public class DqIncidentMonitorService {
             return result;
         }
         return List.of();
-    }
-
-    private String defaultIfBlank(String value, String fallback) {
-        return value == null || value.isBlank() ? fallback : value.trim();
     }
 
     private long sanitizeManualOverrideHoldMs(long holdMs) {

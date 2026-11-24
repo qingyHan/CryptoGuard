@@ -600,6 +600,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("activeBybitSymbols", activeBybitSymbols);
         status.put("dqRemediation", currentDqRemediation.toMap());
         status.put("messagesProcessed", tradeEventProcessor.getMessageCount().get());
+        status.put("lastKafkaAckAt", tradeEventProcessor.getLastKafkaAckAtMs());
+        status.put("kafkaSendFailures", tradeEventProcessor.getKafkaSendFailureCount());
         status.put("ingressQueueDepth", tradeEventProcessor.getIngressQueueDepth());
         status.put("ingressQueueCapacity", tradeEventProcessor.getIngressQueueCapacity());
         status.put("ingressPressureRatio", tradeEventProcessor.getIngressPressureRatio());
@@ -736,15 +738,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private List<String> resolveSymbols(String exchange, List<String> fallback) {
-        // 显式配置是采集范围的安全边界。映射表可能包含尚未在交易所上线的
-        // 候选品种，不能覆盖 OKX_SYMBOLS/BINANCE_SYMBOLS 等白名单；只有未
-        // 配置任何交易对时，才回退到映射表提供的默认集合。
-        if (fallback != null && !fallback.isEmpty()) {
-            return fallback;
-        }
-        List<String> mapped = symbolMappingClient.getSourceSymbols(exchange);
-        return (mapped != null && !mapped.isEmpty()) ? mapped
-                : (fallback == null ? List.of() : fallback);
+        return CollectorSymbolPlanner.plannedSymbols(fallback, () -> symbolMappingClient.getSourceSymbols(exchange));
     }
 
     private synchronized void connectToOkxGroup(List<String> symbols) throws URISyntaxException {
@@ -922,32 +916,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             return "";
         }
         return com.crypto.common.utils.SymbolUtils.normalizeSymbol(symbol.trim());
-    }
-
-    private void closeOkxGroupMappings(List<String> groupSymbols) {
-        closeSharedMappings(clientMap, groupSymbols);
-    }
-
-    private void closeBinanceGroupMappings(List<String> groupSymbols) {
-        closeSharedMappings(binanceClientMap, groupSymbols);
-    }
-
-    private <T extends org.java_websocket.client.WebSocketClient> void closeSharedMappings(Map<String, T> mapping, List<String> groupSymbols) {
-        Set<T> clientsToClose = new LinkedHashSet<>();
-        for (String symbol : groupSymbols) {
-            T existing = mapping.remove(symbol);
-            if (existing != null) {
-                clientsToClose.add(existing);
-            }
-        }
-        clientsToClose.forEach(client -> {
-            try {
-                client.close();
-            } catch (Exception failure) {
-                log.debug("Best-effort shared client close failed: type={}",
-                        failure.getClass().getSimpleName());
-            }
-        });
     }
 
     private <T extends org.java_websocket.client.WebSocketClient> boolean isSharedClientHealthy(
@@ -1236,10 +1204,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     private Object loadDqRemediationPayload() {
         return stringRedisTemplate == null ? null : stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
-    }
-
-    private String stringValue(Object value) {
-        return value == null ? "" : String.valueOf(value).trim();
     }
 
     private Map<String, Object> toMap(Object value) {

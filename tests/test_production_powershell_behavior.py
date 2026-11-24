@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -49,7 +48,7 @@ ROTATION_ENV = {
     "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION": "bmV3X3ByaW5jaXBhbF9yb3RhdGlvbl90b2tlbl8yMDI2XzA0X2FiYw",
 }
 
-FAKE_KUBECTL = r'''
+FAKE_KUBECTL = r"""
 from __future__ import annotations
 
 import base64
@@ -186,7 +185,7 @@ if args[:2] == ["rollout", "status"]:
 
 print("unsupported fake kubectl invocation: " + " ".join(args), file=sys.stderr)
 raise SystemExit(2)
-'''
+"""
 
 
 def _state(*, with_workloads: bool = True) -> dict:
@@ -217,7 +216,12 @@ def _decoded(secret: dict) -> dict[str, str]:
     }
 
 
-def _run(tmp_path: Path, state: dict, *arguments: str, extra_env: dict[str, str] | None = None):
+def _run(
+    tmp_path: Path,
+    state: dict,
+    *arguments: str,
+    extra_env: dict[str, str] | None = None,
+):
     state_path = tmp_path / "state.json"
     log_path = tmp_path / "kubectl.log"
     state_path.write_text(json.dumps(state), encoding="utf-8")
@@ -359,12 +363,17 @@ def test_secret_materializer_uses_three_phase_token_rotation(tmp_path: Path):
     activated_values = _decoded(state["secrets"]["crypto-secrets"])
     assert activated_values["JWT_SECRET"] == ROTATION_ENV["JWT_SECRET_ROTATION"]
     assert activated_values["JWT_SECRET_ROTATION"] == REQUIRED_ENV["JWT_SECRET"]
-    activated_annotations = state["secrets"]["crypto-secrets"]["metadata"]["annotations"]
+    activated_annotations = state["secrets"]["crypto-secrets"]["metadata"][
+        "annotations"
+    ]
     assert activated_annotations["crypto.guard/token-rotation-phase"] == "activated"
-    assert int(
-        activated_annotations["crypto.guard/token-rotation-activated-at-epoch-ms"]
-    ) > 0
-    assert "crypto.guard/token-rotation-finalized-at-epoch-ms" not in activated_annotations
+    assert (
+        int(activated_annotations["crypto.guard/token-rotation-activated-at-epoch-ms"])
+        > 0
+    )
+    assert (
+        "crypto.guard/token-rotation-finalized-at-epoch-ms" not in activated_annotations
+    )
     state["clusterTime"] = "2026-08-08T00:00:01Z"
 
     finalized, state, _ = _run(
@@ -399,10 +408,14 @@ def test_secret_materializer_rejects_ordinary_active_token_mutation(tmp_path: Pa
 
     assert rejected.returncode != 0
     assert "cannot change during ordinary Secret reconciliation" in rejected.stderr
-    assert state["secrets"]["crypto-secrets"]["metadata"]["resourceVersion"] == original_version
-    assert _decoded(state["secrets"]["crypto-secrets"])["JWT_SECRET"] == REQUIRED_ENV[
-        "JWT_SECRET"
-    ]
+    assert (
+        state["secrets"]["crypto-secrets"]["metadata"]["resourceVersion"]
+        == original_version
+    )
+    assert (
+        _decoded(state["secrets"]["crypto-secrets"])["JWT_SECRET"]
+        == REQUIRED_ENV["JWT_SECRET"]
+    )
 
 
 def test_secret_materializer_normalizes_blank_overlap_keys_as_absent(tmp_path: Path):
@@ -438,7 +451,9 @@ def test_secret_materializer_fails_closed_on_resource_version_conflict(tmp_path:
     assert len(state["rollouts"]) == rollout_count_before_conflict
 
 
-def test_secret_materializer_rejects_admission_mutated_rotation_annotations(tmp_path: Path):
+def test_secret_materializer_rejects_admission_mutated_rotation_annotations(
+    tmp_path: Path,
+):
     created, state, _ = _run(tmp_path, _state(), "-Apply", "-RestartWorkloads")
     assert created.returncode == 0, created.stderr
     rollout_count = len(state["rollouts"])
@@ -493,7 +508,9 @@ def test_token_rotation_ignores_unrelated_enabled_alert_configuration(tmp_path: 
     )
 
 
-def test_secret_materializer_preflights_both_secret_owners_before_writing(tmp_path: Path):
+def test_secret_materializer_preflights_both_secret_owners_before_writing(
+    tmp_path: Path,
+):
     created, state, _ = _run(tmp_path, _state(), "-Apply", "-RestartWorkloads")
     assert created.returncode == 0, created.stderr
     app_version = state["secrets"]["crypto-secrets"]["metadata"]["resourceVersion"]
@@ -508,14 +525,18 @@ def test_secret_materializer_preflights_both_secret_owners_before_writing(tmp_pa
 
     assert rejected.returncode != 0
     assert "not owned by crypto-secret-materializer" in rejected.stderr
-    assert state["secrets"]["crypto-secrets"]["metadata"]["resourceVersion"] == app_version
+    assert (
+        state["secrets"]["crypto-secrets"]["metadata"]["resourceVersion"] == app_version
+    )
     assert (
         state["secrets"]["crypto-migration-secrets"]["metadata"]["resourceVersion"]
         == migration_version
     )
 
 
-def test_secret_materializer_rotation_phases_resume_after_rollout_failure(tmp_path: Path):
+def test_secret_materializer_rotation_phases_resume_after_rollout_failure(
+    tmp_path: Path,
+):
     created, state, _ = _run(tmp_path, _state(), "-Apply", "-RestartWorkloads")
     assert created.returncode == 0, created.stderr
 
@@ -529,9 +550,12 @@ def test_secret_materializer_rotation_phases_resume_after_rollout_failure(tmp_pa
         extra_env=ROTATION_ENV,
     )
     assert prepared.returncode != 0
-    assert state["secrets"]["crypto-secrets"]["metadata"]["annotations"][
-        "crypto.guard/token-rotation-phase"
-    ] == "prepared"
+    assert (
+        state["secrets"]["crypto-secrets"]["metadata"]["annotations"][
+            "crypto.guard/token-rotation-phase"
+        ]
+        == "prepared"
+    )
     state["failRolloutStatus"] = False
     prepared_retry, state, _ = _run(
         tmp_path,
@@ -574,7 +598,10 @@ def test_secret_materializer_rotation_phases_resume_after_rollout_failure(tmp_pa
     failed_activation_annotations = state["secrets"]["crypto-secrets"]["metadata"][
         "annotations"
     ]
-    assert failed_activation_annotations["crypto.guard/token-rotation-phase"] == "activated"
+    assert (
+        failed_activation_annotations["crypto.guard/token-rotation-phase"]
+        == "activated"
+    )
     assert (
         "crypto.guard/token-rotation-activated-at-epoch-ms"
         not in failed_activation_annotations
@@ -590,7 +617,9 @@ def test_secret_materializer_rotation_phases_resume_after_rollout_failure(tmp_pa
     )
     assert activated_retry.returncode == 0, activated_retry.stderr
     retry_annotations = state["secrets"]["crypto-secrets"]["metadata"]["annotations"]
-    assert int(retry_annotations["crypto.guard/token-rotation-activated-at-epoch-ms"]) > 0
+    assert (
+        int(retry_annotations["crypto.guard/token-rotation-activated-at-epoch-ms"]) > 0
+    )
     state["clusterTime"] = "2026-08-08T00:00:01Z"
 
     finalize_env = {
@@ -607,9 +636,12 @@ def test_secret_materializer_rotation_phases_resume_after_rollout_failure(tmp_pa
         extra_env=finalize_env,
     )
     assert finalized.returncode != 0
-    assert state["secrets"]["crypto-secrets"]["metadata"]["annotations"][
-        "crypto.guard/token-rotation-phase"
-    ] == "finalized"
+    assert (
+        state["secrets"]["crypto-secrets"]["metadata"]["annotations"][
+            "crypto.guard/token-rotation-phase"
+        ]
+        == "finalized"
+    )
     state["failRolloutStatus"] = False
     finalized_retry, state, _ = _run(
         tmp_path,
@@ -682,13 +714,17 @@ def test_secret_materializer_rejects_premature_token_finalization(tmp_path: Path
     assert set(ROTATION_ENV) <= set(_decoded(state["secrets"]["crypto-secrets"]))
 
 
-def test_secret_materializer_rejects_target_config_value_and_rollout_failures(tmp_path: Path):
+def test_secret_materializer_rejects_target_config_value_and_rollout_failures(
+    tmp_path: Path,
+):
     target_failed, target_state, _ = _run(
         tmp_path,
         _state(),
         "-Apply",
         "-RestartWorkloads",
-        extra_env={"CRYPTO_EXPECTED_CLUSTER_SERVER": "https://wrong.cluster.invalid:6443"},
+        extra_env={
+            "CRYPTO_EXPECTED_CLUSTER_SERVER": "https://wrong.cluster.invalid:6443"
+        },
     )
     assert target_failed.returncode != 0
     assert target_state["secrets"] == {}
@@ -712,9 +748,7 @@ def test_secret_materializer_rejects_target_config_value_and_rollout_failures(tm
 
     rollout_state = _state()
     rollout_state["failRolloutStatus"] = True
-    rollout_failed, _, _ = _run(
-        tmp_path, rollout_state, "-Apply", "-RestartWorkloads"
-    )
+    rollout_failed, _, _ = _run(tmp_path, rollout_state, "-Apply", "-RestartWorkloads")
     assert rollout_failed.returncode != 0
     assert "did not complete its Secret refresh rollout" in rollout_failed.stderr
 
@@ -772,8 +806,9 @@ def test_secret_materializer_limits_takeover_to_paused_argo_resources(tmp_path: 
     )
     assert mutation_rejected.returncode != 0
     assert "ownership takeover" in mutation_rejected.stderr
-    assert _decoded(mutation_state["secrets"]["crypto-secrets"])["JWT_SECRET"] == (
-        REQUIRED_ENV["JWT_SECRET"]
+    assert (
+        _decoded(mutation_state["secrets"]["crypto-secrets"])["JWT_SECRET"]
+        == (REQUIRED_ENV["JWT_SECRET"])
     )
 
     foreign_state = _state()
@@ -799,7 +834,9 @@ def test_secret_materializer_limits_takeover_to_paused_argo_resources(tmp_path: 
     assert "not tracked by the exact Argo identity" in rejected.stderr
 
 
-def test_secret_materializer_does_not_restart_when_clear_target_is_missing(tmp_path: Path):
+def test_secret_materializer_does_not_restart_when_clear_target_is_missing(
+    tmp_path: Path,
+):
     clear_env = {key: "" for key in REQUIRED_ENV}
     clear_env["ALERT_WEBHOOK_ENABLED"] = "false"
     cleared, state, _ = _run(
@@ -830,7 +867,9 @@ def test_secret_materializer_rejects_malformed_https_urls(tmp_path: Path):
     assert state["rollouts"] == []
 
 
-def test_secret_materializer_dry_run_reconcile_retain_clear_and_read_failure(tmp_path: Path):
+def test_secret_materializer_dry_run_reconcile_retain_clear_and_read_failure(
+    tmp_path: Path,
+):
     dry_run, dry_state, dry_log = _run(tmp_path, _state())
     assert dry_run.returncode == 0, dry_run.stderr
     assert dry_state["secrets"] == {}
@@ -860,7 +899,9 @@ def test_secret_materializer_dry_run_reconcile_retain_clear_and_read_failure(tmp
         "MYSQL_MIGRATION_PASSWORD",
     }
     assert all(value not in applied.stdout for value in REQUIRED_ENV.values())
-    assert {entry["resource"] for entry in state["rollouts"] if entry["action"] == "status"} == {
+    assert {
+        entry["resource"] for entry in state["rollouts"] if entry["action"] == "status"
+    } == {
         "deployment/crypto-api",
         "deployment/crypto-cognition-py",
         "deployment/crypto-collector",
@@ -879,7 +920,10 @@ def test_secret_materializer_dry_run_reconcile_retain_clear_and_read_failure(tmp
         },
     )
     assert with_optional.returncode == 0, with_optional.stderr
-    assert _decoded(state["secrets"]["crypto-secrets"])["ALERT_WEBHOOK_SECRET"] == "webhook-secret-2026"
+    assert (
+        _decoded(state["secrets"]["crypto-secrets"])["ALERT_WEBHOOK_SECRET"]
+        == "webhook-secret-2026"
+    )
 
     retained, state, _ = _run(
         tmp_path,
@@ -893,7 +937,10 @@ def test_secret_materializer_dry_run_reconcile_retain_clear_and_read_failure(tmp
         },
     )
     assert retained.returncode == 0, retained.stderr
-    assert _decoded(state["secrets"]["crypto-secrets"])["ALERT_WEBHOOK_SECRET"] == "webhook-secret-2026"
+    assert (
+        _decoded(state["secrets"]["crypto-secrets"])["ALERT_WEBHOOK_SECRET"]
+        == "webhook-secret-2026"
+    )
 
     clear_env = {key: "" for key in REQUIRED_ENV}
     clear_env["ALERT_WEBHOOK_ENABLED"] = "false"

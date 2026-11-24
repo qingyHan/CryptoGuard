@@ -9,6 +9,9 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.exception.DataValidationException;
+import com.crypto.cognition.cep.CepCompilationException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -47,6 +50,19 @@ class GlobalExceptionHandlerTest {
         handler = new GlobalExceptionHandler();
     }
 
+    @ParameterizedTest
+    @EnumSource(CepCompilationException.Failure.class)
+    void cepFailuresKeepStableStatusAndDoNotExposeUpstreamCause(CepCompilationException.Failure failure) {
+        var exception = new CepCompilationException(failure, new RuntimeException("synthetic-private-upstream"));
+        var response = handler.handleCepCompilation(exception);
+        boolean invalidInput = failure == CepCompilationException.Failure.INPUT_REJECTED;
+        assertEquals(invalidInput ? 400 : 503, response.getStatusCode().value());
+        var body = Objects.requireNonNull(response.getBody());
+        assertEquals(invalidInput ? BizCode.INVALID_PARAMETER.getCode() : BizCode.SERVICE_UNAVAILABLE.getCode(), body.getCode());
+        assertEquals(exception.getMessage(), body.getMessage());
+        assertFalse(body.getMessage().contains("synthetic-private-upstream"));
+    }
+
     // ─── Bean Validation ─────────────────────────────────────────────────────
 
     @Test
@@ -66,6 +82,18 @@ class GlobalExceptionHandlerTest {
         assertEquals(400, body.getCode());
         assertTrue(body.getMessage().contains("name: 不能为空"));
         assertTrue(body.getMessage().contains("email: 格式不正确"));
+    }
+
+    @Test
+    @DisplayName("N-08 日期时间解析失败 → 400（此前未映射，落到 500），提示无法解析的值")
+    void handleDateTimeParse_returnsBadRequest() {
+        ResponseEntity<ApiResponse<Void>> response = handler.handleDateTimeParse(
+                new java.time.format.DateTimeParseException("Text 'bad' could not be parsed", "bad", 0));
+
+        assertEquals(400, response.getStatusCode().value());
+        var body = Objects.requireNonNull(response.getBody());
+        assertEquals(400, body.getCode());
+        assertTrue(body.getMessage().contains("bad"));
     }
 
     @Test
@@ -133,7 +161,6 @@ class GlobalExceptionHandlerTest {
 
     @Test
     @DisplayName("不支持的 Content-Type → 415")
-    @SuppressWarnings("null")
     void handleMediaTypeNotSupported_returns415() {
         HttpMediaTypeNotSupportedException ex =
                 new HttpMediaTypeNotSupportedException(MediaType.TEXT_PLAIN, List.of(MediaType.APPLICATION_JSON));
@@ -258,18 +285,19 @@ class GlobalExceptionHandlerTest {
                 handler.handleIllegalArgument(new IllegalArgumentException("参数不合法"));
 
         assertEquals(400, response.getStatusCode().value());
-        assertEquals("参数不合法", Objects.requireNonNull(response.getBody()).getMessage());
+        assertEquals(400, Objects.requireNonNull(response.getBody()).getCode());
+        assertEquals("请求参数不合法", response.getBody().getMessage());
     }
 
     @Test
-    void handleIllegalArgumentShouldNotLogSensitiveMessageButKeepResponseMessage() {
+    void handleIllegalArgumentDoesNotExposeSensitiveMessageInLogsOrResponse() {
         String message = "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'";
         AtomicReference<ResponseEntity<ApiResponse<Void>>> responseRef = new AtomicReference<>();
 
         String logText = captureGlobalExceptionHandlerLogs(() ->
                 responseRef.set(handler.handleIllegalArgument(new IllegalArgumentException(message))));
 
-        assertEquals(message, Objects.requireNonNull(responseRef.get().getBody()).getMessage());
+        assertEquals("请求参数不合法", Objects.requireNonNull(responseRef.get().getBody()).getMessage());
         assertNoSensitivePayloadLogged(logText);
         assertTrue(logText.contains("IllegalArgumentException"));
     }

@@ -5,6 +5,7 @@ import com.crypto.api.dto.MarketDataDTO;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.MarketDataService;
+import com.crypto.common.market.QuoteAvailability;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,9 +30,6 @@ public class MarketRealtimeController {
 
     private final MarketDataService marketDataService;
 
-    /** 逐源 dqScore 缺失时的兜底值，与 collector {@code FusionPriceEngine.DQ_FALLBACK_SCORE} 对齐。 */
-    private static final BigDecimal DQ_FALLBACK_SCORE = new BigDecimal("0.70");
-
     public MarketRealtimeController(MarketDataService marketDataService) {
         this.marketDataService = marketDataService;
     }
@@ -47,15 +45,21 @@ public class MarketRealtimeController {
         if ("fused".equals(normalizedSource)) {
             // 价格、来源明细与时间必须来自同一次缓存快照，不能拼接两次读取。
             Map<String, Object> fusedDetail = marketDataService.getFusedTicker(symbol);
-            if (fusedDetail.isEmpty() || toBigDecimal(fusedDetail.get("fusedPrice")) == null) {
+            BigDecimal quotedPrice = toBigDecimal(fusedDetail.get("fusedPrice"));
+            boolean withdrawn = QuoteAvailability.fromWire(fusedDetail.get("availability")) == QuoteAvailability.UNAVAILABLE
+                    && fusedDetail.get("generatedAt") instanceof Number;
+            if (fusedDetail.isEmpty() || (quotedPrice == null || quotedPrice.signum() <= 0) && !withdrawn) {
                 throw new BusinessException(BizCode.SYMBOL_NOT_FOUND, "price not found for symbol: " + symbol);
             }
+            data.put("availability", fusedDetail.getOrDefault("availability", QuoteAvailability.UNAVAILABLE));
+            data.put("validUntil", fusedDetail.get("validUntil"));
+            data.put("generatedAt", fusedDetail.get("generatedAt"));
             data.put("price", fusedDetail.get("fusedPrice"));
             data.put("quoteOrigin", fusedDetail.getOrDefault("quoteOrigin", MarketDataDTO.QuoteOrigin.UNKNOWN));
             data.put("changePercent", fusedDetail.get("changePercent"));
             data.put("timestamp", toUtcTimestampString(fusedDetail.get("timestamp")));
             Set<String> selectedSources = parseSources(sources);
-            Map<String, Object> sourcePrices = filterSourceMap(fusedDetail.get("sourcePrices"), selectedSources);
+            Map<String, Object> sourcePrices = filterSourcePrices(fusedDetail.get("sourcePrices"), selectedSources);
             Map<String, Object> sourceWeights = filterSourceMap(fusedDetail.get("sourceWeights"), selectedSources);
             Map<String, Object> sourceDq = filterSourceMap(fusedDetail.get("sourceDq"), selectedSources);
             data.put("symbol", normalizeResponseSymbol(String.valueOf(fusedDetail.get("stdSymbol")), symbol));
@@ -71,6 +75,10 @@ public class MarketRealtimeController {
                     ? recomputeConfidence(selectedSources, sourcePrices, sourceDq)
                     : fusedDetail.get("confidence"));
             enrichSourceSelection(data, selectedSources, sourcePrices);
+            // FR-25：本次融合使用的剔除与偏离阈值；旧快照与 K 线降级没有时不给
+            if (fusedDetail.get("thresholds") != null) {
+                data.put("thresholds", fusedDetail.get("thresholds"));
+            }
         } else {
             MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol, normalizedSource);
             if (priceData == null) {
@@ -79,6 +87,9 @@ public class MarketRealtimeController {
             data.put("symbol", normalizeResponseSymbol(priceData.getSymbol(), symbol));
             data.put("price", priceData.getPrice());
             data.put("quoteOrigin", priceData.getQuoteOrigin());
+            data.put("availability", priceData.getAvailability());
+            data.put("validUntil", priceData.getValidUntil());
+            data.put("generatedAt", priceData.getGeneratedAt());
             data.put("changePercent", priceData.getChangePercent());
             data.put("timestamp", toUtcTimestampString(priceData.getUpdateTime()));
         }
@@ -98,7 +109,11 @@ public class MarketRealtimeController {
             @RequestParam(defaultValue = "1m") String interval,
             @RequestParam(defaultValue = "fused") String source,
             @RequestParam(defaultValue = "100") Integer limit) {
-        String normalizedSource = normalizeSource(source);
+        // K 线只有融合口径（N-14）：此前 source 被忽略、okx 等还原样回显，读者以为拿到的是单所 K 线
+        if (!"fused".equalsIgnoreCase(source.trim())) {
+            throw BusinessException.badRequest("kline source must be fused: only fused klines are stored");
+        }
+        String normalizedSource = "fused";
         MarketDataDTO.KlineQueryRequest request = MarketDataDTO.KlineQueryRequest.builder()
                 .symbol(symbol)
                 .interval(interval)
@@ -124,32 +139,20 @@ public class MarketRealtimeController {
                     "market data not found for symbol: " + symbol);
         }
         Set<String> selectedSources = parseSources(sources);
-        BigDecimal high = BigDecimal.ZERO;
-        BigDecimal low = BigDecimal.ZERO;
-        Object sourcePricesObj = fused.get("sourcePrices");
-        Map<String, Object> selectedPrices = filterSourceMap(sourcePricesObj, selectedSources);
-        if (sourcePricesObj instanceof Map<?, ?> sourcePrices && !sourcePrices.isEmpty()) {
-            for (Object value : selectedPrices.values()) {
-                BigDecimal price = toBigDecimal(value);
-                if (price == null) {
-                    continue;
-                }
-                if (high.compareTo(BigDecimal.ZERO) == 0 || price.compareTo(high) > 0) {
-                    high = price;
-                }
-                if (low.compareTo(BigDecimal.ZERO) == 0 || price.compareTo(low) < 0) {
-                    low = price;
-                }
-            }
-        }
-        BigDecimal spread = high.subtract(low);
-        BigDecimal spreadPct = BigDecimal.ZERO;
-        if (low.compareTo(BigDecimal.ZERO) > 0) {
-            spreadPct = spread.divide(low, 8, java.math.RoundingMode.HALF_UP)
-                    .multiply(new BigDecimal("100"));
-        }
+        Map<String, Object> selectedPrices = filterSourcePrices(fused.get("sourcePrices"), selectedSources);
+        List<BigDecimal> prices = selectedPrices.values().stream().map(this::toBigDecimal).toList();
+        BigDecimal high = prices.stream().max(BigDecimal::compareTo).orElse(null);
+        BigDecimal low = prices.stream().min(BigDecimal::compareTo).orElse(null);
+        // 至少两个有正报价的来源才能比较；两个相同报价的真实零价差仍须保留。
+        BigDecimal spread = prices.size() >= 2 ? high.subtract(low) : null;
+        BigDecimal spreadPct = spread == null ? null
+                : spread.divide(low, 8, java.math.RoundingMode.HALF_UP).multiply(new BigDecimal("100"));
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", normalizeResponseSymbol(String.valueOf(fused.get("stdSymbol")), symbol));
+        data.put("availability", fused.getOrDefault("availability", QuoteAvailability.UNAVAILABLE));
+        data.put("validUntil", fused.get("validUntil"));
+        data.put("generatedAt", fused.get("generatedAt"));
+        data.put("quoteOrigin", fused.getOrDefault("quoteOrigin", MarketDataDTO.QuoteOrigin.UNKNOWN));
         data.put("highSourcePrice", high);
         data.put("lowSourcePrice", low);
         data.put("spread", spread);
@@ -195,31 +198,32 @@ public class MarketRealtimeController {
         return filtered;
     }
 
-    /**
-     * 按所选源重算置信度：{@code confidence = avgDq(已连通的所选源) × coverage}，
-     * 其中 {@code coverage = 已连通所选源数 / 所选源数}。口径与 collector 的
-     * {@code FusionPriceEngine}（{@code avgDq × coverage}）一致，从而保证：
-     * <ul>
-     *   <li>选中全部源且全部连通时，重算值等于全局置信度；</li>
-     *   <li>选中较少源或部分源失联时，置信度随之下降，真实反映数据质量。</li>
-     * </ul>
-     * 逐源 dqScore 缺失（如 collector 尚未升级）时按 {@link #DQ_FALLBACK_SCORE} 兜底，避免误判为 0。
-     */
+    private Map<String, Object> filterSourcePrices(Object raw, Set<String> selectedSources) {
+        Map<String, Object> prices = filterSourceMap(raw, selectedSources);
+        prices.entrySet().removeIf(entry -> {
+            BigDecimal price = toBigDecimal(entry.getValue());
+            return price == null || price.signum() <= 0;
+        });
+        return prices;
+    }
+
+    /** 所选来源有报价且质量均已知时计算 avgDq × 报价覆盖率；心跳连通性由独立接口描述。 */
     private BigDecimal recomputeConfidence(Set<String> selectedSources, Map<String, Object> sourcePrices,
             Map<String, Object> sourceDq) {
         if (selectedSources.isEmpty()) {
-            return BigDecimal.ZERO;
+            return null;
         }
         List<String> connected = selectedSources.stream()
                 .filter(source -> toBigDecimal(sourcePrices.get(source)) != null)
                 .toList();
         if (connected.isEmpty()) {
-            return BigDecimal.ZERO;
+            return null;
         }
         BigDecimal dqSum = BigDecimal.ZERO;
         for (String source : connected) {
             BigDecimal dq = toBigDecimal(sourceDq.get(source));
-            dqSum = dqSum.add(dq == null ? DQ_FALLBACK_SCORE : dq);
+            if (dq == null || dq.signum() < 0 || dq.compareTo(BigDecimal.ONE) > 0) return null;
+            dqSum = dqSum.add(dq);
         }
         BigDecimal avgDq = dqSum.divide(new BigDecimal(connected.size()), 8, java.math.RoundingMode.HALF_UP);
         BigDecimal coverage = new BigDecimal(connected.size())

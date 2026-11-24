@@ -6,6 +6,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.ClickHouseContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -14,9 +15,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.zaxxer.hikari.HikariDataSource;
 
 import java.math.BigDecimal;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +41,7 @@ class ClickHouseRepositoryIntegrationTest {
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Container
-        static final ClickHouseContainer CLICKHOUSE = new ClickHouseContainer("clickhouse/clickhouse-server:23.8");
+    static final ClickHouseContainer CLICKHOUSE = new ClickHouseContainer("clickhouse/clickhouse-server:24.11");
 
     private ClickHouseRepository repository;
     private JdbcTemplate jdbcTemplate;
@@ -71,13 +72,18 @@ class ClickHouseRepositoryIntegrationTest {
                 low Decimal(18, 8),
                 close Decimal(18, 8),
                 volume Decimal(18, 8),
-                quote_volume Decimal(20, 8),
+                quote_volume Decimal(30, 8),
                 trades UInt32,
                 insert_time DateTime DEFAULT now()
-            ) ENGINE = MergeTree()
+            ) ENGINE = ReplacingMergeTree(insert_time)
+            PARTITION BY toYYYYMM(open_time)
             ORDER BY (symbol, `interval`, open_time)
             """);
 
+        for (String table : List.of("ads_feature_snapshot_1m", "ads_model_signal_1m", "ads_model_signal_active_1m",
+                "ads_signal_outcome_eval_1m", "ads_onchain_exchange_flow_1h")) {
+            jdbcTemplate.execute("TRUNCATE TABLE IF EXISTS " + table);
+        }
         // Clear data
         jdbcTemplate.execute("TRUNCATE TABLE IF EXISTS kline_data");
     }
@@ -290,11 +296,46 @@ class ClickHouseRepositoryIntegrationTest {
     }
 
     @Test
+    void compatibilityReadsUseOneWinningBarPerOpenTime() {
+        String early = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(12).format(DATE_TIME_FORMATTER);
+        String late = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(6).format(DATE_TIME_FORMATTER);
+        jdbcTemplate.execute("""
+                INSERT INTO kline_data
+                (symbol, interval, open_time, close_time, open, high, low, close, volume, quote_volume, insert_time)
+                SETTINGS optimize_on_insert = 0
+                SELECT 'BTC-USDT', '1m', bar_time, bar_time + INTERVAL 1 MINUTE,
+                       open, high, low, close, volume, volume * close, bar_time + revision
+                FROM values('bar_time DateTime, open UInt16, high UInt16, low UInt16, close UInt16,
+                             volume UInt16, revision UInt16',
+                            ('%s', 99, 199, 90, 101, 100, 60),
+                            ('%s', 100, 104, 99, 103, 10, 120),
+                            ('%s', 103, 200, 80, 105, 200, 60),
+                            ('%s', 104, 109, 103, 107, 20, 120))
+                """.formatted(early, early, late, late));
+
+        assertEquals(4L, jdbcTemplate.queryForObject("SELECT count() FROM kline_data", Long.class));
+        var bars = repository.queryKlineData("BTC-USDT", "1m", null, null, 2);
+        assertEquals(List.of(107, 103), bars.stream().map(bar -> bar.getClose().intValue()).toList());
+        assertEquals(107, repository.queryLatestKline("BTC-USDT", "1m").getClose().intValue());
+        assertEquals(107, repository.queryLatestKlinesBatch(List.of("BTC-USDT"), "1m")
+                .get("BTC-USDT").getClose().intValue());
+        assertEquals(103, repository.queryKlineByTimeOffset("BTC-USDT", "1m", 10).getClose().intValue());
+        assertEquals(100, repository.getOpenPriceBefore("BTC-USDT", 20).intValue());
+        assertEquals(100, repository.getOpenPriceBeforeBatch(List.of("BTC-USDT"), 20)
+                .get("BTC-USDT").intValue());
+        for (var statistics : List.of(repository.query24hStatistics("BTC-USDT"),
+                repository.query24hStatisticsBatch(List.of("BTC-USDT")).get("BTC-USDT"))) {
+            assertEquals(2, ((Number) statistics.get("kline_count")).intValue());
+            assertEquals(30, ((Number) statistics.get("volume_24h")).intValue());
+            assertEquals(109, ((Number) statistics.get("high_24h")).intValue());
+            assertEquals(99, ((Number) statistics.get("low_24h")).intValue());
+        }
+    }
+
+    @Test
     void canonicalBatchUsesLatestVersionWithoutLegacyFallback() throws Exception {
         // 使用实际建表合同，严格模式保证 canonical 查询失败不会被旧表兜底掩盖。
-        String schema = Files.readString(Path.of("..", "docker", "clickhouse", "init", "schema-00-layered.sql"));
-        int start = schema.indexOf("CREATE TABLE IF NOT EXISTS dws_kline_1m (");
-        jdbcTemplate.execute(schema.substring(start, schema.indexOf(';', start) + 1));
+        createProductionTable("dws_kline_1m");
         jdbcTemplate.execute("TRUNCATE TABLE dws_kline_1m");
         jdbcTemplate.execute("""
             INSERT INTO dws_kline_1m
@@ -317,5 +358,225 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals(btc.getCloseTime(), btc.getInsertTime());
         assertEquals(2, strict.queryCanonicalKlineData("BTC-USDT", "1m", null, null, 10).size());
         assertEquals(0, strict.queryLatestCanonicalKline("BTC-USDT", "1m").getClose().compareTo(btc.getClose()));
+    }
+
+    @Test
+    void modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating() throws Exception {
+        for (String table : List.of("ads_feature_snapshot_1m", "ads_signal_outcome_eval_1m",
+                "ads_model_signal_active_1m", "ads_onchain_exchange_flow_1h")) {
+            createProductionTable(table);
+        }
+        LocalDateTime ts = LocalDateTime.now(ZoneOffset.UTC).withNano(0).minusMinutes(10);
+        String time = ts.format(DATE_TIME_FORMATTER);
+        jdbcTemplate.execute("""
+                INSERT INTO ads_feature_snapshot_1m
+                (std_symbol, ts, rsi, macd_ratio, updated_at) SETTINGS optimize_on_insert = 0 VALUES
+                ('BTC-USDT', '%s', 10, 0.1, '%s'),
+                ('BTC-USDT', '%s', 90, NULL, '%s')
+                """.formatted(time, time, time, ts.plusSeconds(1).format(DATE_TIME_FORMATTER)));
+        jdbcTemplate.execute("""
+                INSERT INTO ads_signal_outcome_eval_1m
+                (std_symbol, signal_ts, model_name, signal, horizon_minutes, evaluated_at,
+                 aligned_return_bps, outcome, model_version, feature_version)
+                SETTINGS optimize_on_insert = 0
+                VALUES ('BTC-USDT', '%s', 'rule', 'BUY', 5, '%s', 10, 'HIT', 'v1', 'technical-1m'),
+                       ('BTC-USDT', '%s', 'rule', 'SELL', 5, '%s', -20, 'MISS', 'v1', 'technical-1m')
+                """.formatted(time, time, time, ts.plusSeconds(1).format(DATE_TIME_FORMATTER)));
+        jdbcTemplate.execute("""
+                INSERT INTO ads_model_signal_active_1m (std_symbol, ts, model_name, model_version, feature_version)
+                VALUES ('BTC-USDT', '%s', 'rule', 'v1', 'technical-1m')
+                """.formatted(time));
+        jdbcTemplate.execute("""
+                INSERT INTO ads_onchain_exchange_flow_1h (std_symbol, window_start, netflow_usd, updated_at)
+                SETTINGS optimize_on_insert = 0
+                VALUES ('BTC-USDT', '%s', 100, '%s'),
+                       ('BTC-USDT', '%s', 150, '%s')
+                """.formatted(time, time, time, ts.plusSeconds(1).format(DATE_TIME_FORMATTER)));
+
+        for (String table : List.of("ads_feature_snapshot_1m", "ads_signal_outcome_eval_1m",
+                "ads_onchain_exchange_flow_1h")) {
+            assertEquals(2L, jdbcTemplate.queryForObject("SELECT count() FROM " + table, Long.class), table);
+        }
+        FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
+        var latestRows = models.queryLatestFeatureSnapshots(List.of("BTC-USDT"));
+        assertEquals(1, latestRows.size());
+        var latest = latestRows.getFirst();
+        assertEquals(90, ((Number) latest.get("rsi")).intValue());
+        assertNull(latest.get("macd_ratio"));
+        var snapshots = models.queryFeatureSnapshots(List.of("BTC-USDT"), ts, ts.plusMinutes(1));
+        assertEquals(1, snapshots.size());
+        assertEquals(90, ((Number) snapshots.getFirst().get("rsi")).intValue());
+        var outcomes = models.querySignalOutcomeEvaluations("BTC-USDT", "rule", 5, 10);
+        assertEquals(1, outcomes.size());
+        assertEquals("MISS", outcomes.getFirst().get("outcome"));
+        var activeOutcomes = models.queryActiveSignalOutcomeEvaluations("BTC-USDT", 5, 10);
+        assertEquals(1, activeOutcomes.size());
+        assertEquals("MISS", activeOutcomes.getFirst().get("outcome"));
+        for (var scorecards : List.of(models.querySignalOutcomeScorecards("BTC-USDT", "rule", 1, 10),
+                models.queryActiveSignalOutcomeScorecards("BTC-USDT", 1, 10))) {
+            assertEquals(1, scorecards.size());
+            var scorecard = scorecards.getFirst();
+            assertEquals(1, ((Number) scorecard.get("sample_count")).intValue());
+            assertEquals(0, ((Number) scorecard.get("hit_count")).intValue());
+            assertEquals(-20, ((Number) scorecard.get("avg_aligned_return_bps")).intValue());
+        }
+        OnChainAnalyticsRepository onChain = new OnChainAnalyticsRepository(jdbcTemplate);
+        var summary = onChain.queryExchangeFlowSummary("BTC-USDT", 1);
+        assertEquals(1, ((Number) summary.get("window_count")).intValue());
+        assertEquals(150, ((Number) summary.get("netflow_usd")).intValue());
+
+        var secondVersion = new com.crypto.api.dto.ModelSignalOutcomeRecord(
+                "BTC-USDT", "1m", ts, "rule", "BUY", BigDecimal.ONE, 5, ts.plusSeconds(2),
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN,
+                BigDecimal.ZERO, "HIT", "v2", "technical-1m");
+        models.insertSignalOutcomeEvaluations(List.of(secondVersion));
+        assertEquals(2, models.querySignalOutcomeEvaluations("BTC-USDT", "rule", 5, 10).size());
+        assertEquals(2, models.querySignalOutcomeScorecards("BTC-USDT", "rule", 1, 10).size());
+        assertTrue(models.existsSignalOutcome("BTC-USDT", "1m", "rule", ts, 5, "v2", "technical-1m"));
+        assertFalse(models.existsSignalOutcome("BTC-USDT", "1m", "rule", ts, 5, "v3", "technical-1m"));
+        var active = models.queryActiveSignalOutcomeEvaluations("BTC-USDT", 5, 10);
+        assertEquals(1, active.size());
+        assertEquals("v1", active.getFirst().get("model_version"));
+        assertEquals("MISS", active.getFirst().get("outcome"));
+        var selected = models.querySignalOutcomeScorecards("BTC-USDT", "rule", 1, 1,
+                List.of(new FeatureModelRepository.SignalVersion("rule", "1m", "v1", "technical-1m")));
+        assertTrue(selected.isEmpty(), "Historical close-based outcomes do not enter current promotion samples");
+
+        createProductionTable("ads_model_signal_1m");
+        jdbcTemplate.execute("""
+                INSERT INTO ads_model_signal_1m
+                (std_symbol, ts, model_name, signal, score, model_version, feature_version)
+                SELECT std_symbol, signal_ts, model_name, signal, score, model_version, feature_version
+                FROM ads_signal_outcome_eval_1m FINAL
+                """);
+        assertTrue(models.querySignalsForOutcomeEvaluation(
+                List.of("BTC-USDT"), ts.minusHours(1), ts, 1, List.of(5)).isEmpty());
+        assertEquals(java.util.Set.of("v1", "v2"), models.queryModelSignals("BTC-USDT", "rule", 10).stream()
+                .map(row -> row.get("model_version")).collect(java.util.stream.Collectors.toSet()));
+        LocalDateTime pendingTs = ts.minusMinutes(30);
+        jdbcTemplate.update("""
+                INSERT INTO ads_model_signal_1m
+                (std_symbol, ts, model_name, signal, model_version, feature_version)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, "PENDING-USDT", pendingTs.format(DATE_TIME_FORMATTER), "rule", "BUY", "v3", "technical-1m");
+        var pending = models.querySignalsForOutcomeEvaluation(
+                List.of("BTC-USDT", "PENDING-USDT"), ts.minusHours(1), ts, 1, List.of(5));
+        assertEquals(1, pending.size());
+        assertEquals("PENDING-USDT", pending.getFirst().get("std_symbol"));
+        models.insertSignalOutcomeEvaluations(List.of(new com.crypto.api.dto.ModelSignalOutcomeRecord(
+                "PENDING-USDT", "1m", pendingTs, "rule", "BUY", BigDecimal.ONE, 5, ts,
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                "NEUTRAL", "v3", "technical-1m")));
+        pending = models.querySignalsForOutcomeEvaluation(
+                List.of("PENDING-USDT"), ts.minusHours(1), ts, 1, List.of(5, 30));
+        assertEquals(1, pending.size());
+        assertEquals("v3", pending.getFirst().get("model_version"));
+    }
+
+    @Test
+    void revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes() throws Exception {
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new ClassPathResource("db/clickhouse/schema-00-layered.sql"))
+                .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
+        createProductionTable("ads_signal_outcome_eval_1m");
+        createProductionTable("ads_model_signal_1m");
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"))
+                .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
+        FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
+        String symbol = "LINEAGE-USDT";
+        LocalDateTime decidedAt = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(20).withSecond(30).withNano(100_000_000);
+        LocalDateTime featureTs = decidedAt.minusHours(1).withSecond(0).withNano(0);
+        LocalDateTime signalTs = decidedAt.withNano(0);
+        for (int revision = 1; revision <= 2; revision++) {
+            String id = "revision-" + revision;
+            var signal = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs,
+                    "rule", revision == 1 ? "BUY" : "SELL", new BigDecimal(revision == 1 ? "0.8" : "0.2"),
+                    "v1", "f1", featureTs, "rules");
+            var candidate = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs,
+                    "candidate", "HOLD", new BigDecimal("0.5"), "c1", "f1", featureTs, "training-window");
+            var decision = new com.crypto.api.dto.ModelDecisionRecord(id, "context-" + revision, "{}",
+                    decidedAt.plusNanos((revision - 1) * 100_000_000L), "digest-" + revision,
+                    "{\"rsi14\":" + (revision * 20) + "}", List.of(signal, candidate), "rule", "LOCKED", "KEEP", "BASELINE");
+            models.insertModelDecision(decision);
+            models.insertSignalOutcomeEvaluations(List.of(new com.crypto.api.dto.ModelSignalOutcomeRecord(
+                    symbol, "1m", signalTs, "rule", signal.signal(), signal.score(), 5, signalTs.plusMinutes(10),
+                    BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "HIT",
+                    "v1", "f1", id, decision.decidedAt(), decision.evaluationTs())));
+        }
+        assertEquals(0L, jdbcTemplate.queryForObject("SELECT count() FROM ads_model_signal_active_1m WHERE std_symbol = ?", Long.class, symbol));
+        var raw = models.queryModelSignals(symbol, null, 10);
+        assertEquals(4, raw.size());
+        assertEquals(2, raw.stream().map(row -> row.get("decision_id")).distinct().count());
+        var active = models.queryActiveModelSignals(symbol, 10);
+        assertEquals(2, active.size());
+        assertEquals("revision-2", active.getFirst().get("decision_id"));
+        assertEquals("context-2", models.queryLatestDecisionContext(symbol, "1m"));
+        assertEquals(List.of("{\"rsi14\":20}", "{\"rsi14\":40}"), jdbcTemplate.queryForList(
+                "SELECT input_json FROM ads_model_signal_1m FINAL WHERE std_symbol = ? AND active_path = 1 ORDER BY decision_id", String.class, symbol));
+        var outcomes = models.queryActiveSignalOutcomeEvaluations(symbol, 5, 10);
+        assertEquals(2, outcomes.size());
+        assertEquals(2, models.querySignalOutcomeEvaluations(symbol, "rule", 5, 10).size());
+        assertEquals(2, ((Number) models.queryActiveSignalOutcomeScorecards(symbol, 1, 10).getFirst().get("sample_count")).intValue());
+        var currentScores = models.querySignalOutcomeScorecards(symbol, "rule", 1, 1,
+                List.of(new FeatureModelRepository.SignalVersion("rule", "1m", "v1", "f1")));
+        assertEquals(1, currentScores.size());
+        assertEquals("NEXT_OPEN", currentScores.getFirst().get("price_basis"));
+        assertEquals(2, ((Number) currentScores.getFirst().get("sample_count")).intValue());
+        assertTrue(models.existsSignalOutcome(symbol, "1m", "rule", signalTs, 5, "v1", "f1", "revision-1"));
+        assertFalse(models.existsSignalOutcome(symbol, "1m", "rule", signalTs, 5, "v1", "f1", "missing"));
+        var pending = models.querySignalsForOutcomeEvaluation(List.of(symbol), decidedAt.minusHours(1), decidedAt.plusHours(1), 10, List.of(5));
+        assertEquals(2, pending.size());
+        assertTrue(pending.stream().allMatch(row -> "candidate".equals(row.get("model_name"))));
+        assertEquals(2L, jdbcTemplate.queryForObject(
+                "SELECT uniqExact(decision_trace_id) FROM ads_decision_trace_event WHERE symbol = ? AND signal_source = 'rule'", Long.class, symbol));
+        assertEquals(2L, jdbcTemplate.queryForObject(
+                "SELECT count() FROM ads_decision_quality_fact WHERE symbol = ? AND decision_source = 'MODEL_SIGNAL' AND signal_source = 'rule'", Long.class, symbol));
+        var evidence = new com.crypto.api.cognition.impl.ModelPredictionSourceImpl(jdbcTemplate).predictionAt(
+                com.crypto.cognition.evidence.model.MarketEvent.builder().symbol(symbol)
+                        .triggerTime(decidedAt.plusNanos(50_000_000)).build());
+        assertEquals("BUY", evidence.get("signal"), "A later correction must not appear in an earlier event's evidence");
+
+        var selected = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs, "rule", "BUY",
+                BigDecimal.ONE, "v1", "f1", featureTs, "rules");
+        var invalid = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs, "candidate", "HOLD",
+                new BigDecimal("100000000000000000000"), "c1", "f1", featureTs, "training-window");
+        var rejected = new com.crypto.api.dto.ModelDecisionRecord("rejected", "bad-context", "{}", decidedAt,
+                "digest", "{}", List.of(selected, invalid), "rule", "LOCKED", "KEEP", "BASELINE");
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> models.insertModelDecision(rejected));
+        assertEquals(0L, jdbcTemplate.queryForObject(
+                "SELECT count() FROM ads_model_signal_1m WHERE decision_id = 'rejected'", Long.class));
+        assertEquals("context-2", models.queryLatestDecisionContext(symbol, "1m"));
+    }
+
+    private void createProductionTable(String table) throws Exception {
+        String schema = new ClassPathResource("db/clickhouse/schema-00-layered.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        int start = schema.indexOf("CREATE TABLE IF NOT EXISTS " + table + " (");
+        assertTrue(start >= 0, table);
+        jdbcTemplate.execute(schema.substring(start, schema.indexOf(';', start) + 1));
+        boolean decisionColumnsExist = jdbcTemplate.queryForObject(
+                "SELECT count() FROM system.columns WHERE database = currentDatabase() AND table = ? AND name = 'decision_id'",
+                Long.class, table) > 0;
+        if ("ads_signal_outcome_eval_1m".equals(table) && !decisionColumnsExist) {
+            String migration = new ClassPathResource("db/clickhouse/schema-v202611110001-model-outcome-identity.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            int alter = migration.indexOf("ALTER TABLE");
+            jdbcTemplate.execute(migration.substring(alter, migration.indexOf(';', alter) + 1));
+        }
+        if (List.of("ads_model_signal_1m", "ads_signal_outcome_eval_1m").contains(table) && !decisionColumnsExist) {
+            String migration = new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            int alter = migration.indexOf("ALTER TABLE " + table + "\n");
+            jdbcTemplate.execute(migration.substring(alter, migration.indexOf(';', alter) + 1));
+        }
+        if ("ads_model_signal_active_1m".equals(table)) {
+            createProductionTable("ads_model_signal_1m");
+            String migration = new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            int view = migration.indexOf("CREATE OR REPLACE VIEW ads_model_active_decision");
+            jdbcTemplate.execute(migration.substring(view, migration.indexOf(';', view) + 1));
+        }
+
     }
 }

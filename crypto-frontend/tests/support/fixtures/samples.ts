@@ -18,7 +18,7 @@ const AUTH_CONTROLLER =
   'crypto-api-service AuthController + AuthTokenResponse/AuthUserProfile + ApiResponse (source, not a capture)'
 const EXCEPTION_HANDLER = 'crypto-api-service GlobalExceptionHandler.handleAuthentication (source, not a capture)'
 const MARKET_PRICE =
-  'crypto-api-service MarketRealtimeController.getPrice (source=fused) + collector FusionPriceEngine snapshot (source, not a capture)'
+  'crypto-api-service MarketRealtimeController.getPrice (source=fused) + collector FusionPriceEngine snapshot (source, not a capture); thresholds as a 2026-11-05 local-stack read of /market/price gives them after FR-25'
 const ALERT_CONTROLLER = 'crypto-api-service AlertController.getUnreadCount + ApiResponse (source, not a capture)'
 
 /** A rolling-trust snapshot as the collector writes it (FusionPriceEngine.RollingTrust). */
@@ -37,6 +37,7 @@ const rolling = (score: number) => ({
  */
 const btcSnapshot = {
   source: 'fused',
+  thresholds: { exclusionTrust: 0.2, deviationPenaltyPerSigma: 0.25, deviationMaxPenalty: 0.8, deviationSigma: 3.0 },
   symbol: 'BTC-USDT',
   price: 67412.5,
   quoteOrigin: 'FUSED_SNAPSHOT',
@@ -236,8 +237,14 @@ const SERVER_ERROR = 'crypto-api-service GlobalExceptionHandler.handleException 
 /** Every response carries one; `ApiResponse.traceId` is never set and absent from the JSON. */
 const traced = (traceId: string): Readonly<Record<string, string>> => ({ 'X-Trace-Id': traceId })
 
+const FR17_CAPTURE =
+  'capture: crypto-api-service PaperTradingController on the local compose stack, 2026-11-03, after FR-17 (two accounts of 20,000 USDT: one fed once, one stopped and then fed (409); the list read two a page; the stopped one deleted)'
+const FR18_CAPTURE =
+  'capture: crypto-api-service PaperTradingController on the local compose stack, 2026-11-03, after FR-18 (a MACD account of 20,000 USDT fed the newest live 1m bar while the request asked for SELL; a second account asked for BUY and got the same SELL: the signal is the strategy’s own, on the recent bars)'
+const JOB_CAPTURE =
+  'capture: crypto-api-service BacktestJobController on the local compose stack, 2026-11-04, after FR-13 (MACD on BTC-USDT 1m: a 48-hour job read until it succeeded; a 20-minute job that had too few bars; a 1h job with no data; a reversed range; a third job over the limit of two; two 31-day jobs cancelled, one while running the strategy, one already saving its result; a cancel of a finished job)'
 const PAPER_CAPTURE =
-  'capture: crypto-api-service PaperTradingController on the local compose stack, 2026-10-23 (one account of 50,000 USDT: start, two live feeds, a manual BUY, the next bar, a stale bar)'
+  'capture: crypto-api-service PaperTradingController on the local compose stack, 2026-10-23 (one account of 50,000 USDT: start, two live feeds, a manual BUY, the next bar, a stale bar); metrics re-captured 2026-11-03 after FR-19/FR-20 with the same requests: the fills and the equity are as before, the return and final capital now rest on the account’s own cash and its equity, and under a day nothing is annualized (null, omitted); accepted, rejectReason and the settings (fee 0.1%, slippage 5 bps, 95% position) re-captured 2026-11-04 after FR-21/22/41 with the same settings: an accepted bar answers accepted, a bar at the same moment answers DUPLICATE and keeps the last accepted bar’s feed fields'
 
 const BACKTEST_CAPTURE =
   'capture: crypto-api-service BacktestController / BacktestRunController / AnalysisAdvancedController on the local compose stack, 2026-10-23 (MACD on BTC-USDT 1m, 2026-10-20 to 10-22)'
@@ -247,12 +254,24 @@ const BACKTEST_RESULT_CAPTURE =
 const STRATEGY_CAPTURE =
   'capture: crypto-api-service StrategyController on the local compose stack, 2026-10-23 (a throwaway user; the four seeded strategies)'
 
+const STRATEGY_CHECK_CAPTURE =
+  'capture: crypto-api-service StrategyController on the local compose stack, 2026-11-04 after FR-09/10/39 (the test user; DOGE-USDT is outside the collected pool; the PRICE_ALERT row for the toggle was put in the table for the capture and removed after it, since such a strategy can no longer be saved)'
+
+const R06_CAPTURE =
+  'capture: crypto-api-service StrategyController on the local compose stack, 2026-11-09 after the review fix R-06 (the test user; strategy 2 was given threshold 80 in the table for the capture, as a row saved before FR-10 could have, and restored after it — its updatedAt comes from that direct table write)'
+
+const B6_CAPTURE =
+  'capture: crypto-api-service on the local compose stack, 2026-11-05, the test user, after the batch-6 backend fixes (FR-03 batch resolve of two of its alerts and an id that does not exist, FR-15 run tags, FR-04 drift thresholds, FR-24 a 4h signal read, FR-26 logout-all from a second login)'
+
+const PREVIEW_CAPTURE =
+  'capture: POST /strategies/preview on the local compose stack, 2026-11-08, a throwaway user, BTC-USDT over 6 hours, about 20 minutes after the collector restarted (so only 17 bars and complete: false)'
+
 const ARBITRAGE_CAPTURE =
-  'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-23 (no opportunity in 168 hours; the running image writes 0 for the empty averages and no latest_detected_at)'
+  'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-23 (no opportunity in 168 hours; no latest_detected_at); the spread figures as a 2026-11-04 recapture after FR-23 answers an empty window: none at all'
 const ARBITRAGE_LIVE_CAPTURE =
-  'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-25, a throwaway user; the independent job submitted by hand at a 0.02% threshold so real exchange prices produce opportunities (the running image predates spread_basis and confidence)'
+  'capture: crypto-api-service ArbitrageController.opportunities on the local compose stack, 2026-10-25, a throwaway user; the independent job submitted by hand at a 0.02% threshold so real exchange prices produce opportunities (the running image predates spread_basis and confidence); the leaders’ and summary’s spreads renamed to gross_* after FR-23, since every item is the independent job’s (gross), and the pairs’ gross averages added from the items'
 const ARBITRAGE_SOURCE =
-  'crypto-api-service ArbitrageController (normalizeSourceItems, mergeItems, buildSummary) + ClickHouseArbitrageRepository.queryArbitrageAlerts + AlertServiceImpl.toArbitrageWorkbenchItem (source, not a capture: the local stack had no opportunity, 09 M63)'
+  'crypto-api-service ArbitrageController (normalizeSourceItems, mergeItems, buildSummary) + ClickHouseArbitrageRepository.queryArbitrageAlerts + AlertServiceImpl.toArbitrageWorkbenchItem (source, not a capture: the local stack had no opportunity, 09 M63); summary and leaders per basis as buildSummary/putSpreadStats give them after FR-23, leaders reordered by count, net then gross peak'
 
 const analyst = {
   userId: 7,
@@ -271,9 +290,9 @@ const WORKSPACE_CAPTURE =
 const BRIEF_SOURCE =
   'captured record 2026-10-21 with metadata.brief and metadata.explanation in the shapes of crypto-cognition-py BriefResponse and AlertBriefService (source, not a capture: no brief was generated locally)'
 const WHY_CAPTURE =
-  'capture: crypto-api-service CognitionController.getWhyAnalysis on the local compose stack, 2026-10-21, sidecar down (deterministic fallback; K-line payload trimmed to 3 rows)'
+  'capture: crypto-api-service CognitionController.getWhyAnalysis on the local compose stack, 2026-10-21, sidecar down (deterministic fallback; K-line payload trimmed to 3 rows); the envelope’s source and fallbackReason added as a 2026-11-04 capture after FR-37 gives them (same sidecar-down fallback, same reason)'
 const WHY_SOURCE =
-  'crypto-cognition WhyResponse / EvidenceNode shapes with payloads as the sidecar tools write them, for alert 15 (source, not a capture: the local sidecar had no language model)'
+  'crypto-cognition WhyResponse / EvidenceNode shapes with payloads as the sidecar tools write them, for alert 15 (source, not a capture: the local sidecar had no language model); the envelope’s source: SIDECAR as CognitionController fills it after FR-37'
 const RULE_SOURCE = 'crypto-api-service AlertNotificationRoutingService.saveNotificationRule (source, not a capture)'
 
 /** Seven required Flink jobs, as the overview lists them; `running` of them are running. */
@@ -376,7 +395,9 @@ const LINEAGE_CAPTURE =
 const LATENCY_CAPTURE =
   'crypto-api-service MonitorController.latency (capture 2026-11-02 on the local compose stack, as a signed-in user)'
 const LATENCY_SOURCE =
-  'crypto-api-service MonitorController.latency (source, not a capture: the unmeasured state cannot be produced on demand; the backend sends 0 for an unmeasured fused latency and null before the instance has seen an alert)'
+  'crypto-api-service MonitorController.latency (source, not a capture: the unmeasured state cannot be produced on demand; since FR-49 the unmeasured fused latency is null, which the JSON omits, and the alert figure is null before the instance has seen an alert)'
+const DQ_UNMEASURED_SOURCE =
+  'crypto-api-service MonitorController.dq (source, not a capture: no scores in Redis; since FR-48 the average, rates and coverage are null, which the JSON omits, and measured is false)'
 
 const SAMPLES = {
   'auth/login.ok': {
@@ -431,6 +452,19 @@ const SAMPLES = {
     status: 200,
     headers: traced('trace-logout-ok'),
     body: { code: 200, message: 'logout success', timestamp: '2026-10-18T02:10:00Z' },
+  },
+  'auth/logout-all.ok': {
+    source: B6_CAPTURE,
+    status: 200,
+    headers: traced('trace-logout-all-ok'),
+    body: { code: 200, message: 'logout-all success', timestamp: '2026-11-05T05:43:15.466694852Z', success: true },
+  },
+  'auth/logout-all.unavailable': {
+    source:
+      'capture: POST /auth/logout-all on the local compose stack, 2026-11-05, with Redis stopped (the revocation store is unreachable, so the filter answers before the controller; FR-50)',
+    status: 503,
+    headers: { ...traced('trace-logout-all-unavailable'), 'Retry-After': '5' },
+    body: { code: 20003, message: 'Authentication backend unavailable', success: false },
   },
   'auth/logout.failed': {
     source: SERVER_ERROR,
@@ -684,6 +718,63 @@ const SAMPLES = {
     headers: traced('trace-price-missing'),
     body: { code: 30001, message: 'price not found for symbol: SOL-USDT', timestamp: '2026-10-18T02:05:00Z' },
   },
+  'backtests/run-tags': {
+    source: B6_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-run-tags'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        runId: '9af8206cc406493c96afbfd4d1db578b',
+        tags: {
+          build_time: '2026-11-04T05:34:17.734Z',
+          code_version: '1.0.0',
+          data_count: '1501',
+          data_end: '2026-11-04T05:35:59',
+          data_source: 'KLINE',
+          data_start: '2026-10-20T06:53',
+          data_version: 'a5fc346ba7011d83',
+          engine_mode: 'BAR',
+          fee_rate: '0.001',
+          params_hash: '6010feae196e78a1',
+          position_size: '0.95',
+          slippage_bps: '5',
+        },
+      },
+      timestamp: '2026-11-05T05:43:14.022528577Z',
+      success: true,
+    },
+  },
+  'alerts/batch-resolved': {
+    source: B6_CAPTURE,
+    status: 200,
+    headers: traced('trace-alerts-batch-resolved'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        total: 3,
+        success: 2,
+        results: [
+          {
+            id: 1,
+            outcome: 'RESOLVED',
+          },
+          {
+            id: 2,
+            outcome: 'RESOLVED',
+          },
+          {
+            id: 999999999,
+            outcome: 'NOT_FOUND',
+          },
+        ],
+      },
+      timestamp: '2026-11-05T05:43:13.627091488Z',
+      success: true,
+    },
+  },
   'alerts/unread-count.ok': {
     source: ALERT_CONTROLLER,
     status: 200,
@@ -754,8 +845,6 @@ const SAMPLES = {
       code: 200,
       message: 'Success',
       data: {
-        sourceToFusedP95Ms: 0,
-        sourceToAlertP95Ms: null,
         sourceToAlertSampleCount: 0,
         sourceToAlertScope: 'api_instance_last_512_alerts',
         timestamp: 1793260800000,
@@ -866,6 +955,18 @@ const SAMPLES = {
       message: 'Success',
       data: { coverage: 1, avgScore: 0.975, outlierRate: 0, missingRate: 0, timestamp: 1_760_753_100_000 },
       timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'monitor/dq.unmeasured': {
+    source: DQ_UNMEASURED_SOURCE,
+    status: 200,
+    headers: traced('trace-dq-unmeasured'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: { measured: false, timestamp: 1_793_700_000_000 },
+      timestamp: '2026-11-03T08:00:00Z',
+      success: true,
     },
   },
   'monitor/dq-trend.ok': {
@@ -1339,6 +1440,8 @@ const SAMPLES = {
     body: {
       code: 200,
       message: 'Success',
+      source: 'DETERMINISTIC_FALLBACK',
+      fallbackReason: 'Python sidecar failure: CognitionPyException',
       data: {
         summary:
           '[本地规则摘要] 本次收到以下待核验节点，不据此判断市场原因、相关性或信号冲突：触发事件记录（派生数据）[trigger-alert-1792480646268-22514184]、模型推理预测（派生数据）[prediction-SOL-USDT-alert-1792480646268-22514184]、K线窗口（来源标记为观测）[kline-SOL-USDT-alert-1792480646268-22514184]、量化技术特征（派生数据）[feature-SOL-USDT-alert-1792480646268-22514184]。',
@@ -1416,6 +1519,7 @@ const SAMPLES = {
     body: {
       code: 200,
       message: 'Success',
+      source: 'SIDECAR',
       data: {
         summary:
           'SOL 5 分钟上涨 3.42% 主要由现货买盘推动[kline-SOL-USDT-15]，链上同期有大额流出[onchain:SOL:15]；盘口数据为合成[orderbook-SOL-15]，不作依据。历史上相似形态多为短暂冲高[case-2026-09-01-SOL]。另引用了一个不在图中的节点[ghost-node]。',
@@ -1602,8 +1706,6 @@ const SAMPLES = {
           raw_event_count: 0,
           alerts_last_24h: 0,
           active_symbols: 0,
-          avg_spread_pct: 0,
-          max_spread_pct: 0,
           recent_hours: 24,
         },
         topRoutes: [],
@@ -1643,8 +1745,8 @@ const SAMPLES = {
           raw_event_count: 5,
           alerts_last_24h: 5,
           active_symbols: 2,
-          avg_spread_pct: 0.024921199999999998,
-          max_spread_pct: 0.029786,
+          gross_avg_spread_pct: 0.024921199999999998,
+          gross_max_spread_pct: 0.029786,
           latest_detected_at: '2026-10-25T14:32:28',
           recent_hours: 24,
         },
@@ -1652,24 +1754,24 @@ const SAMPLES = {
           {
             route: 'bybit -> okx',
             alert_count: 3,
-            avg_spread_pct: 0.024829,
-            max_spread_pct: 0.029777,
+            gross_avg_spread_pct: 0.024829,
+            gross_max_spread_pct: 0.029777,
             low_exchange: 'bybit',
             high_exchange: 'okx',
           },
           {
             route: 'bybit -> binance',
             alert_count: 1,
-            avg_spread_pct: 0.029786,
-            max_spread_pct: 0.029786,
+            gross_avg_spread_pct: 0.029786,
+            gross_max_spread_pct: 0.029786,
             low_exchange: 'bybit',
             high_exchange: 'binance',
           },
           {
             route: 'okx -> binance',
             alert_count: 1,
-            avg_spread_pct: 0.020333,
-            max_spread_pct: 0.020333,
+            gross_avg_spread_pct: 0.020333,
+            gross_max_spread_pct: 0.020333,
             low_exchange: 'okx',
             high_exchange: 'binance',
           },
@@ -1679,12 +1781,14 @@ const SAMPLES = {
           {
             symbol: 'BNB-USDT',
             alert_count: 3,
-            max_spread_pct: 0.023037,
+            gross_avg_spread_pct: 0.021681,
+            gross_max_spread_pct: 0.023037,
           },
           {
             symbol: 'SOL-USDT',
             alert_count: 2,
-            max_spread_pct: 0.029786,
+            gross_avg_spread_pct: 0.0297815,
+            gross_max_spread_pct: 0.029786,
           },
         ],
         minSpreadPct: 0,
@@ -1836,47 +1940,49 @@ const SAMPLES = {
           raw_event_count: 5,
           alerts_last_24h: 4,
           active_symbols: 4,
-          avg_spread_pct: 0.38,
-          max_spread_pct: 0.6,
+          gross_avg_spread_pct: 0.36666666666666664,
+          gross_max_spread_pct: 0.6,
+          net_avg_spread_pct: 0.42,
+          net_max_spread_pct: 0.42,
           latest_detected_at: '2026-10-23T09:58:00',
           recent_hours: 24,
         },
         topSymbols: [
-          { symbol: 'ETH-USDT', alert_count: 1, max_spread_pct: 0.6 },
-          { symbol: 'BTC-USDT', alert_count: 1, max_spread_pct: 0.42 },
-          { symbol: 'SOL-USDT', alert_count: 1, max_spread_pct: 0.3 },
-          { symbol: 'BNB-USDT', alert_count: 1, max_spread_pct: 0.2 },
+          { symbol: 'BTC-USDT', alert_count: 1, net_avg_spread_pct: 0.42, net_max_spread_pct: 0.42 },
+          { symbol: 'ETH-USDT', alert_count: 1, gross_avg_spread_pct: 0.6, gross_max_spread_pct: 0.6 },
+          { symbol: 'SOL-USDT', alert_count: 1, gross_avg_spread_pct: 0.3, gross_max_spread_pct: 0.3 },
+          { symbol: 'BNB-USDT', alert_count: 1, gross_avg_spread_pct: 0.2, gross_max_spread_pct: 0.2 },
         ],
         topRoutes: [
           {
-            route: 'bybit -> okx',
-            alert_count: 1,
-            avg_spread_pct: 0.6,
-            max_spread_pct: 0.6,
-            low_exchange: 'bybit',
-            high_exchange: 'okx',
-          },
-          {
             route: 'okx -> binance',
             alert_count: 1,
-            avg_spread_pct: 0.42,
-            max_spread_pct: 0.42,
+            net_avg_spread_pct: 0.42,
+            net_max_spread_pct: 0.42,
             low_exchange: 'okx',
             high_exchange: 'binance',
           },
           {
+            route: 'bybit -> okx',
+            alert_count: 1,
+            gross_avg_spread_pct: 0.6,
+            gross_max_spread_pct: 0.6,
+            low_exchange: 'bybit',
+            high_exchange: 'okx',
+          },
+          {
             route: 'binance -> bybit',
             alert_count: 1,
-            avg_spread_pct: 0.3,
-            max_spread_pct: 0.3,
+            gross_avg_spread_pct: 0.3,
+            gross_max_spread_pct: 0.3,
             low_exchange: 'binance',
             high_exchange: 'bybit',
           },
           {
             route: 'okx -> bybit',
             alert_count: 1,
-            avg_spread_pct: 0.2,
-            max_spread_pct: 0.2,
+            gross_avg_spread_pct: 0.2,
+            gross_max_spread_pct: 0.2,
             low_exchange: 'okx',
             high_exchange: 'bybit',
           },
@@ -2059,25 +2165,98 @@ const SAMPLES = {
     },
   },
   'strategies/validate.ok': {
-    source: STRATEGY_CAPTURE,
+    source: STRATEGY_CHECK_CAPTURE,
     status: 200,
     headers: traced('trace-strategy-validate'),
     body: {
       code: 200,
       message: 'Strategy configuration is valid',
-      data: { valid: true },
-      timestamp: '2026-10-23T10:19:36.818892046Z',
+      data: {
+        valid: true,
+        errors: [],
+      },
+      timestamp: '2026-11-04T12:46:53.820409670Z',
       success: true,
     },
   },
   'strategies/validate.refused': {
-    source: STRATEGY_CAPTURE,
-    status: 400,
+    source: STRATEGY_CHECK_CAPTURE,
+    status: 200,
     headers: traced('trace-strategy-validate-refused'),
     body: {
-      code: 10001,
+      code: 200,
       message: 'Strategy configuration is invalid',
-      timestamp: '2026-10-23T10:19:36.971269455Z',
+      data: {
+        valid: false,
+        errors: [
+          {
+            field: 'parameters.threshold',
+            code: 'OUT_OF_RANGE',
+            message: 'threshold 须在 0.1 到 50 之间，收到：60',
+          },
+          {
+            field: 'symbols',
+            code: 'NOT_COLLECTABLE',
+            message: '交易对不在可采集范围内：DOGE-USDT',
+          },
+        ],
+      },
+      timestamp: '2026-11-04T12:46:53.854009282Z',
+      success: true,
+    },
+  },
+  'strategies/validate.unsupported': {
+    source: STRATEGY_CHECK_CAPTURE,
+    status: 200,
+    headers: traced('trace-strategy-validate-unsupported'),
+    body: {
+      code: 200,
+      message: 'Strategy configuration is invalid',
+      data: {
+        valid: false,
+        errors: [
+          {
+            field: 'strategyType',
+            code: 'UNSUPPORTED_TYPE',
+            message: '策略类型 VOLATILITY_ALERT 引擎不执行，不能保存；已有的这类策略可以停用或删除',
+          },
+        ],
+      },
+      timestamp: '2026-11-04T12:46:53.881859023Z',
+      success: true,
+    },
+  },
+  'strategies/preview.whale': {
+    source: PREVIEW_CAPTURE,
+    status: 200,
+    headers: traced('trace-strategy-preview-whale'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        symbol: 'BTC-USDT',
+        strategyType: 'WHALE_TRADE',
+        hours: 6,
+        from: '2026-11-07T23:20:00Z',
+        to: '2026-11-08T05:20:00Z',
+        bars: 17,
+        hits: 3,
+        hitTimes: ['2026-11-08T05:04:00Z', '2026-11-08T05:12:00Z', '2026-11-08T05:18:00Z'],
+        complete: false,
+        basis: '1m 收盘价回放，冷却 5 分钟',
+      },
+      timestamp: '2026-11-08T05:20:10.477539522Z',
+      success: true,
+    },
+  },
+  'strategies/preview.refused': {
+    source: PREVIEW_CAPTURE,
+    status: 400,
+    headers: traced('trace-strategy-preview-refused'),
+    body: {
+      code: 10001,
+      message: 'Invalid strategy preview: parameters.threshold threshold 须在 0.1 到 50 之间，收到：500',
+      timestamp: '2026-11-08T05:20:10.506688263Z',
       success: false,
     },
   },
@@ -2146,6 +2325,124 @@ const SAMPLES = {
       success: true,
     },
   },
+  'strategies/toggle.unrun': {
+    source: STRATEGY_CHECK_CAPTURE,
+    status: 409,
+    headers: traced('trace-strategy-toggle-unrun'),
+    body: {
+      code: 10003,
+      message: '策略类型 PRICE_ALERT 引擎不执行，不能启用',
+      timestamp: '2026-11-04T12:46:55.136357955Z',
+      success: false,
+    },
+  },
+  'strategies/list.non-compliant': {
+    source: R06_CAPTURE,
+    status: 200,
+    headers: traced('trace-strategies-non-compliant'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: [
+        {
+          id: 3,
+          strategyName: 'BNB 交易量异常检测',
+          strategyType: 'VOLUME_ANOMALY',
+          symbols: 'BNB-USDT',
+          enabled: true,
+          parameters: {
+            baseWindow: 24,
+            multiplier: 3,
+          },
+          triggerCount: 4,
+          lastTriggerTime: '2026-11-05T07:19:26Z',
+          description: '当BNB交易量超过24小时均值3倍时触发',
+          tenantId: 1,
+          visibility: 'PRIVATE',
+          version: 1,
+          createdAt: '2026-10-16T15:08:56Z',
+          updatedAt: '2026-11-05T07:19:26Z',
+          parameterProblems: [],
+        },
+        {
+          id: 1,
+          strategyName: 'BTC 价格暴涨监控',
+          strategyType: 'PRICE_SPIKE',
+          symbols: 'BTC-USDT',
+          enabled: true,
+          parameters: {
+            threshold: 5,
+            timeWindow: 60,
+          },
+          triggerCount: 0,
+          description: '当BTC价格1小时内涨幅超过5%时触发',
+          tenantId: 1,
+          visibility: 'PRIVATE',
+          version: 1,
+          createdAt: '2026-10-16T15:08:56Z',
+          updatedAt: '2026-10-16T15:08:56Z',
+          parameterProblems: [],
+        },
+        {
+          id: 2,
+          strategyName: 'ETH 价格暴跌预警',
+          strategyType: 'PRICE_DROP',
+          symbols: 'ETH-USDT',
+          enabled: true,
+          parameters: {
+            threshold: 80,
+            timeWindow: 30,
+          },
+          triggerCount: 0,
+          description: '当ETH价格30分钟内跌幅超过3%时触发',
+          tenantId: 1,
+          visibility: 'PRIVATE',
+          version: 1,
+          createdAt: '2026-10-16T15:08:56Z',
+          updatedAt: '2026-11-09T13:32:20Z',
+          parameterProblems: [
+            {
+              field: 'parameters.threshold',
+              code: 'OUT_OF_RANGE',
+              message: 'threshold 须在 0.1 到 50 之间，收到：80',
+            },
+          ],
+        },
+        {
+          id: 4,
+          strategyName: 'SOL 巨鲸交易监控',
+          strategyType: 'WHALE_TRADE',
+          symbols: 'SOL-USDT',
+          enabled: true,
+          parameters: {
+            minAmount: 100000,
+          },
+          triggerCount: 2,
+          lastTriggerTime: '2026-10-20T08:29:26Z',
+          description: '当SOL单笔交易金额超过10万USDT时触发',
+          tenantId: 1,
+          visibility: 'PRIVATE',
+          version: 1,
+          createdAt: '2026-10-16T15:08:56Z',
+          updatedAt: '2026-10-20T08:29:26Z',
+          parameterProblems: [],
+        },
+      ],
+      timestamp: '2026-11-09T05:32:20.893715960Z',
+      success: true,
+    },
+  },
+  'strategies/toggle.non-compliant': {
+    source: R06_CAPTURE,
+    status: 409,
+    headers: traced('trace-strategy-toggle-non-compliant'),
+    body: {
+      code: 10003,
+      message: '参数不合规，不能启用：threshold 须在 0.1 到 50 之间，收到：80',
+      timestamp: '2026-11-09T05:32:21.033427306Z',
+      success: false,
+    },
+  },
   'strategies/deleted': {
     source: STRATEGY_CAPTURE,
     status: 200,
@@ -2177,34 +2474,6 @@ const SAMPLES = {
         { name: 'KDJ Strategy', id: 'kdj', description: '基于KDJ指标的交易策略' },
       ],
       timestamp: '2026-10-23T10:19:37.457505382Z',
-      success: true,
-    },
-  },
-  'backtests/created': {
-    source: BACKTEST_CAPTURE,
-    status: 200,
-    headers: traced('trace-backtest-created'),
-    body: {
-      code: 200,
-      message: 'Success',
-      data: {
-        profitFactor: 0.2590404602760932,
-        calmarRatio: -15.966117614376858,
-        totalFees: 386.2554026418598,
-        dataVersion: '22bb18953d2149bc',
-        finalCapital: 9545.213962979104,
-        maxDrawdown: 6.263177,
-        totalTrades: 21,
-        sortinoRatio: -66.45628532882976,
-        totalSlippage: 193.1759988286847,
-        engineMode: 'BAR',
-        totalReturn: -4.54786,
-        runId: 'ec38359978774842b42aed75f317fb72',
-        sharpeRatio: -31.30882653585615,
-        dataSource: 'KLINE',
-        status: 'COMPLETED',
-      },
-      timestamp: '2026-10-23T10:19:37.639331135Z',
       success: true,
     },
   },
@@ -2397,17 +2666,6 @@ const SAMPLES = {
     headers: traced('trace-backtest-recent-empty'),
     body: { code: 200, message: 'Success', data: [], timestamp: '2026-10-23T10:19:37.481359824Z', success: true },
   },
-  'backtests/refused.insufficient': {
-    source: BACKTEST_CAPTURE,
-    status: 400,
-    headers: traced('trace-backtest-insufficient'),
-    body: {
-      code: 400,
-      message: 'Insufficient data for MACD Cross Strategy backtest (need >= 34 bars, got 1)',
-      timestamp: '2026-10-23T10:19:01.520871389Z',
-      success: false,
-    },
-  },
   'paper/started': {
     source: PAPER_CAPTURE,
     status: 200,
@@ -2424,8 +2682,7 @@ const SAMPLES = {
         initialCash: 50000,
         result: {
           strategyName: 'Paper Trading - MANUAL',
-          totalReturn: 400,
-          annualizedReturn: 400,
+          totalReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2438,10 +2695,12 @@ const SAMPLES = {
           equityCurve: [],
           finalCapital: 50000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },
+        feeRate: 0.001,
+        slippageBps: 5,
+        positionSize: 0.95,
         updatedAt: 1792750845961,
         interval: '1m',
       },
@@ -2466,7 +2725,6 @@ const SAMPLES = {
         result: {
           strategyName: 'Paper Trading - MANUAL',
           totalReturn: 0,
-          annualizedReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2479,10 +2737,13 @@ const SAMPLES = {
           equityCurve: [{ timestamp: 1792750740000, equity: 50000, cash: 50000, position: 0 }],
           finalCapital: 50000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },
+        accepted: true,
+        feeRate: 0.001,
+        slippageBps: 5,
+        positionSize: 0.95,
         updatedAt: 1792750846170,
         feedMode: 'REALTIME',
         interval: '1m',
@@ -2513,7 +2774,6 @@ const SAMPLES = {
         result: {
           strategyName: 'Paper Trading - MANUAL',
           totalReturn: 0,
-          annualizedReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2526,13 +2786,22 @@ const SAMPLES = {
           equityCurve: [{ timestamp: 1792750740000, equity: 50000, cash: 50000, position: 0 }],
           finalCapital: 50000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },
+        accepted: false,
+        rejectReason: 'DUPLICATE',
+        feeRate: 0.001,
+        slippageBps: 5,
+        positionSize: 0.95,
         updatedAt: 1792750846429,
+        feedMode: 'REALTIME',
         interval: '1m',
         lastBarTimestamp: 1792750740000,
+        signal: 'HOLD',
+        signalSource: 'SYSTEM',
+        dataSource: 'REALTIME_KLINE',
+        dataFreshnessMs: 106170,
       },
       timestamp: '2026-10-23T10:20:46.442462708Z',
       success: true,
@@ -2555,7 +2824,6 @@ const SAMPLES = {
         result: {
           strategyName: 'Paper Trading - MANUAL',
           totalReturn: 0,
-          annualizedReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2571,10 +2839,13 @@ const SAMPLES = {
           ],
           finalCapital: 50000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },
+        accepted: true,
+        feeRate: 0.001,
+        slippageBps: 5,
+        positionSize: 0.95,
         updatedAt: 1792750846595,
         feedMode: 'MANUAL_DEBUG',
         interval: '1m',
@@ -2604,10 +2875,9 @@ const SAMPLES = {
         initialCash: 50000,
         result: {
           strategyName: 'Paper Trading - MANUAL',
-          totalReturn: -95,
-          annualizedReturn: -100,
+          totalReturn: 0.787643,
           maxDrawdown: 0,
-          sharpeRatio: 615.564821138393,
+          sharpeRatio: 1025.2719055411571,
           totalTrades: 0,
           winningTrades: 0,
           losingTrades: 0,
@@ -2622,12 +2892,15 @@ const SAMPLES = {
             { timestamp: 1792750846452, equity: 50000, cash: 50000, position: 0 },
             { timestamp: 1792750906452, equity: 50393.82159554, cash: 2500, position: 47893.82159554 },
           ],
-          finalCapital: 2500,
+          finalCapital: 50393.82159554,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 47.45254745254745,
           totalSlippage: 23.726273726273725,
         },
+        accepted: true,
+        feeRate: 0.001,
+        slippageBps: 5,
+        positionSize: 0.95,
         updatedAt: 1792750846698,
         feedMode: 'MANUAL_DEBUG',
         interval: '1m',
@@ -2658,7 +2931,6 @@ const SAMPLES = {
         result: {
           strategyName: 'Paper Trading - MACD',
           totalReturn: 0,
-          annualizedReturn: 0,
           maxDrawdown: 0,
           sharpeRatio: 0,
           totalTrades: 0,
@@ -2671,7 +2943,6 @@ const SAMPLES = {
           equityCurve: [],
           finalCapital: 10000,
           sortinoRatio: 0,
-          calmarRatio: 0,
           totalFees: 0,
           totalSlippage: 0,
         },
@@ -2684,6 +2955,371 @@ const SAMPLES = {
       },
       timestamp: '2026-10-23T10:20:45.637485370Z',
       success: true,
+    },
+  },
+  'paper/accounts': {
+    source: FR17_CAPTURE,
+    status: 200,
+    headers: traced('trace-paper-accounts'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        current: 1,
+        size: 2,
+        total: 7,
+        pages: 4,
+        records: [
+          {
+            accountId: '0ab770e290384c80b5a9c62bc10d2c8a',
+            symbol: 'BTC-USDT',
+            strategyType: 'MANUAL',
+            status: 'RUNNING',
+            feedMode: 'REALTIME',
+            interval: '1m',
+            initialCash: 20000.0,
+            finalCapital: 20000.0,
+            totalReturn: 0.0,
+            totalTrades: 0,
+            lastBarTimestamp: 1793715900000,
+            createdAt: 1793716051000,
+            updatedAt: 1793716051000,
+          },
+          {
+            accountId: '80614b696a0e47a5a1a88ec905c456a8',
+            symbol: 'ETH-USDT',
+            strategyType: 'MANUAL',
+            status: 'STOPPED',
+            interval: '1m',
+            initialCash: 20000.0,
+            finalCapital: 20000.0,
+            totalReturn: 0.0,
+            totalTrades: 0,
+            createdAt: 1793716050000,
+            updatedAt: 1793716051000,
+          },
+        ],
+        hasPrevious: false,
+        hasNext: true,
+      },
+      timestamp: '2026-11-03T14:27:31.810077902Z',
+      success: true,
+    },
+  },
+  'paper/stopped': {
+    source: FR17_CAPTURE,
+    status: 200,
+    headers: traced('trace-paper-stopped'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        accountId: '80614b696a0e47a5a1a88ec905c456a8',
+        symbol: 'ETH-USDT',
+        strategyType: 'MANUAL',
+        status: 'STOPPED',
+        advisoryOnly: true,
+        initialCash: 20000.0,
+        result: {
+          strategyName: 'Paper Trading - MANUAL',
+          totalReturn: 0.0,
+          maxDrawdown: 0.0,
+          sharpeRatio: 0.0,
+          totalTrades: 0,
+          winningTrades: 0,
+          losingTrades: 0,
+          winRate: 0.0,
+          avgProfit: 0.0,
+          avgLoss: 0.0,
+          trades: [],
+          equityCurve: [],
+          finalCapital: 20000.0,
+          sortinoRatio: 0.0,
+          totalFees: 0.0,
+          totalSlippage: 0.0,
+        },
+        feeRate: 0.001,
+        slippageBps: 5,
+        positionSize: 0.95,
+        updatedAt: 1793716051056,
+        interval: '1m',
+      },
+      timestamp: '2026-11-03T14:27:31.078589120Z',
+      success: true,
+    },
+  },
+  'paper/fed.stopped': {
+    source: FR17_CAPTURE,
+    status: 409,
+    headers: traced('trace-paper-fed-stopped'),
+    body: {
+      code: 40006,
+      message: 'paper trading account is stopped',
+      timestamp: '2026-11-03T14:27:31.324154261Z',
+      success: false,
+    },
+  },
+  'paper/deleted': {
+    source: FR17_CAPTURE,
+    status: 200,
+    headers: traced('trace-paper-deleted'),
+    body: {
+      code: 200,
+      message: 'Success',
+      timestamp: '2026-11-03T14:27:32.262644657Z',
+      success: true,
+    },
+  },
+  'paper/fed.strategy': {
+    source: FR18_CAPTURE,
+    status: 200,
+    headers: traced('trace-paper-fed-strategy'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        accountId: 'cab07cd018ca429cbe35887fa5933009',
+        symbol: 'BTC-USDT',
+        strategyType: 'MACD',
+        status: 'RUNNING',
+        advisoryOnly: true,
+        initialCash: 20000,
+        result: {
+          strategyName: 'Paper Trading - MACD',
+          totalReturn: 0.0,
+          maxDrawdown: 0.0,
+          sharpeRatio: 0.0,
+          totalTrades: 0,
+          winningTrades: 0,
+          losingTrades: 0,
+          winRate: 0.0,
+          avgProfit: 0.0,
+          avgLoss: 0.0,
+          trades: [],
+          equityCurve: [
+            {
+              timestamp: 1793718060000,
+              equity: 20000.0,
+              cash: 20000,
+              position: 0.0,
+            },
+          ],
+          finalCapital: 20000.0,
+          sortinoRatio: 0.0,
+          totalFees: 0.0,
+          totalSlippage: 0.0,
+        },
+        feeRate: 0.001,
+        slippageBps: 5,
+        positionSize: 0.95,
+        accepted: true,
+        updatedAt: 1793718168059,
+        feedMode: 'REALTIME',
+        interval: '1m',
+        lastBarTimestamp: 1793718060000,
+        signal: 'SELL',
+        signalSource: 'STRATEGY',
+        dataSource: 'REALTIME_KLINE',
+        dataFreshnessMs: 108054,
+      },
+      timestamp: '2026-11-03T15:02:48.116472098Z',
+      success: true,
+    },
+  },
+  'backtests/job.queued': {
+    source: JOB_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-job-queued'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        jobId: '59346a952a6f4b3fb90b6388128249dc',
+        status: 'QUEUED',
+        phase: 'QUEUED',
+        cancelRequested: false,
+        createdAt: 1793770579669,
+      },
+      timestamp: '2026-11-04T05:36:19.677466674Z',
+      success: true,
+    },
+  },
+  'backtests/job.running': {
+    source: JOB_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-job-running'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        jobId: '59346a952a6f4b3fb90b6388128249dc',
+        status: 'RUNNING',
+        phase: 'LOADING_DATA',
+        cancelRequested: false,
+        createdAt: 1793770579669,
+        startedAt: 1793770579677,
+      },
+      timestamp: '2026-11-04T05:36:19.695064676Z',
+      success: true,
+    },
+  },
+  'backtests/job.succeeded': {
+    source: JOB_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-job-succeeded'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        jobId: '59346a952a6f4b3fb90b6388128249dc',
+        status: 'SUCCEEDED',
+        phase: 'DONE',
+        cancelRequested: false,
+        runId: '61ee666d188a413199c1088d1930eb57',
+        dataSource: 'KLINE',
+        engineMode: 'BAR',
+        dataVersion: '13b0fd8ddcd47975',
+        createdAt: 1793770579669,
+        startedAt: 1793770579677,
+        finishedAt: 1793770579770,
+      },
+      timestamp: '2026-11-04T05:36:19.963280404Z',
+      success: true,
+    },
+  },
+  'backtests/job.failed.few-bars': {
+    source: JOB_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-job-failed-few-bars'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        jobId: '7440428f11ff41a69349c24a7edd0089',
+        status: 'FAILED',
+        phase: 'DONE',
+        cancelRequested: false,
+        errorCode: 40001,
+        errorMessage: 'Insufficient data for MACD Cross Strategy backtest (need >= 34 bars, got 20)',
+        createdAt: 1793770580298,
+        startedAt: 1793770580307,
+        finishedAt: 1793770580371,
+      },
+      timestamp: '2026-11-04T05:36:20.600303871Z',
+      success: true,
+    },
+  },
+  'backtests/job.failed.no-data': {
+    source: JOB_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-job-failed-no-data'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        jobId: 'd5777e29838c4571b191bfcac1e58f38',
+        status: 'FAILED',
+        phase: 'DONE',
+        cancelRequested: false,
+        errorCode: 40001,
+        errorMessage: 'No historical data found for the specified period',
+        createdAt: 1793770579982,
+        startedAt: 1793770579988,
+        finishedAt: 1793770580016,
+      },
+      timestamp: '2026-11-04T05:36:20.280581859Z',
+      success: true,
+    },
+  },
+  'backtests/job.refused.range': {
+    source: JOB_CAPTURE,
+    status: 400,
+    headers: traced('trace-backtests-job-refused-range'),
+    body: {
+      code: 40001,
+      message: 'invalid time range: start must be < end',
+      timestamp: '2026-11-04T05:36:20.616276453Z',
+      success: false,
+    },
+  },
+  'backtests/job.refused.limit': {
+    source: JOB_CAPTURE,
+    status: 429,
+    headers: traced('trace-backtests-job-refused-limit'),
+    body: {
+      code: 40008,
+      message: 'at most 2 backtest jobs may be queued or running',
+      timestamp: '2026-11-04T05:36:20.782512958Z',
+      success: false,
+    },
+  },
+  'backtests/job.cancel': {
+    source: JOB_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-job-cancel'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        jobId: '3ccd806b38f0418486617f88dc001f6c',
+        status: 'RUNNING',
+        phase: 'RUNNING_STRATEGY',
+        cancelRequested: true,
+        createdAt: 1793770580715,
+        startedAt: 1793770580725,
+      },
+      timestamp: '2026-11-04T05:36:20.842325267Z',
+      success: true,
+    },
+  },
+  'backtests/job.cancelled': {
+    source: JOB_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-job-cancelled'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        jobId: '3ccd806b38f0418486617f88dc001f6c',
+        status: 'CANCELLED',
+        phase: 'DONE',
+        cancelRequested: true,
+        createdAt: 1793770580715,
+        startedAt: 1793770580725,
+        finishedAt: 1793770580841,
+      },
+      timestamp: '2026-11-04T05:36:20.862004097Z',
+      success: true,
+    },
+  },
+  'backtests/job.cancel.late': {
+    source: JOB_CAPTURE,
+    status: 200,
+    headers: traced('trace-backtests-job-cancel-late'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        jobId: 'c747556989984cd69cce910f42a500e9',
+        status: 'RUNNING',
+        phase: 'PERSISTING',
+        cancelRequested: true,
+        createdAt: 1793770580747,
+        startedAt: 1793770580755,
+      },
+      timestamp: '2026-11-04T05:36:20.892460436Z',
+      success: true,
+    },
+  },
+  'backtests/job.finished': {
+    source: JOB_CAPTURE,
+    status: 409,
+    headers: traced('trace-backtests-job-finished'),
+    body: {
+      code: 40010,
+      message: 'backtest job has already finished',
+      timestamp: '2026-11-04T05:36:20.656954843Z',
+      success: false,
     },
   },
   'paper/missing': {

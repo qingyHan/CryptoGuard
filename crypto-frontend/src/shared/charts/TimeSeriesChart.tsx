@@ -2,6 +2,9 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import type { ChartModel, ChartSeries } from './chart-model'
 
+/** How many candles a price chart shows at first: each still a few pixels wide at a page's chart width. */
+export const READABLE_CANDLES = 90
+
 export interface TimeSeriesChartProps {
   /** The chart's accessible name. */
   label: string
@@ -19,6 +22,8 @@ export interface TimeSeriesChartProps {
   range?: { min: number; max: number }
   /** Whether the reader can drag and zoom the time axis. */
   interactive?: boolean
+  /** New candles show only the latest this many; the earlier ones are a drag away. */
+  visibleBars?: number
 }
 
 /**
@@ -37,13 +42,14 @@ export function TimeSeriesChart({
   valueFormat,
   range,
   interactive = false,
+  visibleBars,
   fill = false,
 }: TimeSeriesChartProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null)
   const [model, setModel] = useState<ChartModel | undefined>(undefined)
   const [engineFailed, setEngineFailed] = useState(false)
   // The chart is created once per surface; later options and data are applied by the effects below.
-  const currentOptions = useEffectEvent(() => ({ valueFormat, range, interactive }))
+  const currentOptions = useEffectEvent(() => ({ valueFormat, range, interactive, visibleBars }))
 
   useEffect(() => {
     const container = containerRef.current
@@ -80,8 +86,8 @@ export function TimeSeriesChart({
   }, [surface])
 
   useEffect(() => {
-    model?.setOptions({ valueFormat, range, interactive })
-  }, [model, valueFormat, range, interactive])
+    model?.setOptions({ valueFormat, range, interactive, visibleBars })
+  }, [model, valueFormat, range, interactive, visibleBars])
 
   useEffect(() => {
     model?.setSeries(series)

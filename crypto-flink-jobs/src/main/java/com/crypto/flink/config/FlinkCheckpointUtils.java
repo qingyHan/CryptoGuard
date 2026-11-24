@@ -3,8 +3,8 @@ package com.crypto.flink.config;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.StateBackendOptions;
+import org.apache.flink.core.execution.CheckpointingMode;
 import org.apache.flink.util.ParameterTool;
-import org.apache.flink.streaming.api.CheckpointingMode;
 import org.apache.flink.streaming.api.environment.CheckpointConfig;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.slf4j.Logger;
@@ -58,9 +58,10 @@ public final class FlinkCheckpointUtils {
         }
 
         // 启用 Checkpoint 并指定 EXACTLY_ONCE 语义
-        env.enableCheckpointing(intervalMs, CheckpointingMode.EXACTLY_ONCE);
+        env.enableCheckpointing(intervalMs);
 
         CheckpointConfig config = env.getCheckpointConfig();
+        config.setCheckpointingConsistencyMode(CheckpointingMode.EXACTLY_ONCE);
         config.setCheckpointTimeout(timeoutMs);
         config.setMinPauseBetweenCheckpoints(minPauseMs);
         config.setMaxConcurrentCheckpoints(maxConcurrent);

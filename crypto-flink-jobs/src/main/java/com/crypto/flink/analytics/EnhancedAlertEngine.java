@@ -357,7 +357,6 @@ public class EnhancedAlertEngine implements Serializable {
             volatilitySamples++;
         }
 
-        @SuppressWarnings("unused")
         public double getAvgVolatility() {
             return avgVolatility;
         }

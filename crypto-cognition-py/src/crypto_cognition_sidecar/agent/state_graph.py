@@ -13,7 +13,12 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypedDict
 
-from crypto_cognition_sidecar.agent.contracts import AgentResponse, ChatMessage, ChatStep
+from crypto_cognition_sidecar.agent.contracts import (
+    AgentResponse,
+    ChatContext,
+    ChatMessage,
+    ChatStep,
+)
 from crypto_cognition_sidecar.llm import (
     FallbackStrategy,
     LlmPurpose,
@@ -60,6 +65,8 @@ class AgentGraphState(TypedDict, total=False):
     symbol: str
     query: str
     mode: str
+    # FR-02：本轮问题的结构化上下文（JSON 形态，检查点可序列化）
+    context: dict[str, Any] | None
     chat_history: list[dict[str, Any]]
     correlation_id: str
     # 持久化 wall-clock 时间；perf_counter 不能跨进程恢复。
@@ -141,7 +148,7 @@ def build_agent_graph(
         messages = [{"role": "system", "content": orchestrator.SYSTEM_PROMPT}]
         messages.extend(
             orchestrator._bounded_context_messages(
-                state.get("chat_history"), state["symbol"], state["query"]
+                state.get("chat_history"), state["symbol"], state["query"], state.get("context")
             )
         )
         registered_tools = orchestrator._tool_schemas_for_query(state["query"])
@@ -550,6 +557,7 @@ async def run_agent_graph(
     mode: str,
     emit: Callable[[str, dict[str, Any]], Awaitable[None]],
     checkpointer: Any = None,
+    context: ChatContext | None = None,
 ) -> AgentResponse:
     graph = build_agent_graph(orchestrator, emit, checkpointer)
     state: AgentGraphState = {
@@ -558,6 +566,7 @@ async def run_agent_graph(
         "symbol": symbol,
         "query": query,
         "mode": mode,
+        "context": None if context is None else context.model_dump(mode="json", by_alias=True),
         "chat_history": [
             message.model_dump(mode="json", by_alias=True)
             if isinstance(message, ChatMessage)

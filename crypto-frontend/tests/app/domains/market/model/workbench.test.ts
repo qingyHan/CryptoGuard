@@ -81,6 +81,9 @@ describe('the market list [B-M7-14→M43]', () => {
       volume24h: 5036.718,
       quoteVolume24h: 410676441.69,
       at: Date.parse('2026-10-18T02:05:00Z'),
+      availability: 'UNKNOWN',
+      generatedAt: undefined,
+      validUntil: undefined,
     })
     expect(tickers[3]).toMatchObject({ change24h: undefined, high24h: undefined, volume24h: undefined })
   })
@@ -186,6 +189,18 @@ describe('the source comparison [B-M7-04] [B-M7-05]', () => {
     expect(rows[0]?.share).toBeCloseTo(0.62)
     expect(rows[1]).toMatchObject({ price: undefined, excludedBecause: '综合信任 0.15，不高于 0.2，未参与融合' })
     expect(rows[2]?.rollingTrust).toMatchObject({ status: 'current', score: 0.62 })
+  })
+
+  it('names the exclusion threshold only as the snapshot gives it [FR-25→M96]', () => {
+    const raw = snapshot({ thresholds: { exclusionTrust: 0.3 } })
+    expect(comparisonOf(quoteOf(raw), detailOf(raw)).rows[1]).toMatchObject({
+      excludedBecause: '综合信任 0.15，不高于 0.3，未参与融合',
+    })
+    const silent = snapshot({ thresholds: undefined })
+    expect(comparisonOf(quoteOf(silent), detailOf(silent)).rows[1]).toMatchObject({
+      state: 'excluded',
+      excludedBecause: '这次快照没有它的报价',
+    })
   })
 
   it('takes the spread from the same quotes the rows show', () => {

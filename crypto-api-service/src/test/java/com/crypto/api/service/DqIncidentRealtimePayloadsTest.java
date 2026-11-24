@@ -7,11 +7,12 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class DqIncidentRealtimePayloadsTest {
 
     @Test
-    void realtimePayloadShouldPreserveIncidentAndOperatorEvidenceContext() {
+    void realtimePayloadShouldPreserveIncidentContextWithoutOperatorDetails() {
         long now = 1_700_000_000_000L;
         DqIncidentMonitorService.DqIncidentSnapshot snapshot = incidentSnapshot(now);
         Map<String, Object> remediation = Map.of(
@@ -58,11 +59,17 @@ class DqIncidentRealtimePayloadsTest {
         assertEquals(false, payload.get("operatorActionRequired"));
         assertEquals(remediation, payload.get("remediation"));
         assertEquals("PAUSE_EXCHANGE_AND_REDUCE_LOAD", nested(payload, "manualOverride").get("action"));
-        assertEquals("ops-amy", nested(payload, "manualOverride").get("operator"));
-        assertEquals("INC-42", nested(payload, "manualOverride").get("ticketId"));
+        assertEquals(true, nested(payload, "manualOverride").get("active"));
         assertEquals(true, nested(payload, "acknowledgement").get("active"));
-        assertEquals("ops-ben", nested(payload, "acknowledgement").get("operator"));
-        assertEquals("acknowledged by ops", nested(payload, "acknowledgement").get("note"));
+        assertEquals("ALERT", nested(payload, "acknowledgement").get("incidentStatus"));
+        // 运维信息（操作人、工单、备注）只经 ADMIN / OPS 的接口读取，不进全局推送
+        for (String section : List.of("manualOverride", "acknowledgement")) {
+            for (String field : List.of("operator", "note", "ticketId")) {
+                assertFalse(nested(payload, section).containsKey(field), section + "." + field);
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertFalse(payload.toString().contains("ops-amy"));
+        org.junit.jupiter.api.Assertions.assertFalse(payload.toString().contains("INC-42"));
     }
 
     @SuppressWarnings("unchecked")

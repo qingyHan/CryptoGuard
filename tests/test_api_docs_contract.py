@@ -35,15 +35,18 @@ def test_api_md_covers_openapi_baseline_paths():
             if path not in api_doc:
                 missing.append(f"{filename}: {path}")
 
-    assert not missing, "API.md is missing OpenAPI baseline paths:\n" + "\n".join(missing)
+    assert not missing, "API.md is missing OpenAPI baseline paths:\n" + "\n".join(
+        missing
+    )
 
 
 def test_release_gate_dq_incident_fields_are_documented_in_monitor_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
-    baseline = json.loads((BASELINE_DIR / "openapi-monitor-baseline.json").read_text(encoding="utf-8"))
+    baseline = json.loads(
+        (BASELINE_DIR / "openapi-monitor-baseline.json").read_text(encoding="utf-8")
+    )
     dq_quarantine_properties = (
-        baseline
-        .get("components", {})
+        baseline.get("components", {})
         .get("schemas", {})
         .get("DqQuarantineCheck", {})
         .get("properties", {})
@@ -58,10 +61,11 @@ def test_release_gate_dq_incident_fields_are_documented_in_monitor_baseline():
 
 def test_paper_trading_kpi_semantic_modes_are_documented_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
-    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    baseline = json.loads(
+        (BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8")
+    )
     cognition_kpi_properties = (
-        baseline
-        .get("components", {})
+        baseline.get("components", {})
         .get("schemas", {})
         .get("CognitionKpiResponse", {})
         .get("properties", {})
@@ -151,10 +155,11 @@ def test_websocket_topic_table_is_not_broken_by_alert_brief_notes():
 
 def test_alert_brief_provenance_warning_kpi_fields_are_documented_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
-    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    baseline = json.loads(
+        (BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8")
+    )
     cognition_kpi_properties = (
-        baseline
-        .get("components", {})
+        baseline.get("components", {})
         .get("schemas", {})
         .get("CognitionKpiResponse", {})
         .get("properties", {})
@@ -188,10 +193,11 @@ def test_fixed_horizon_trace_outcome_fields_are_documented():
 
 def test_paper_trading_fixed_horizon_kpi_fields_are_documented_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
-    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    baseline = json.loads(
+        (BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8")
+    )
     cognition_kpi_properties = (
-        baseline
-        .get("components", {})
+        baseline.get("components", {})
         .get("schemas", {})
         .get("CognitionKpiResponse", {})
         .get("properties", {})
@@ -226,7 +232,9 @@ def test_paper_trading_fixed_horizon_kpi_fields_are_documented_in_cognition_base
         assert field in api_doc
         assert field in cognition_kpi_properties
         assert cognition_kpi_properties[field].get("type") == expected_type
-    assert cognition_kpi_properties["paperTradingFixedHorizonReadinessStatus"].get("enum") == [
+    assert cognition_kpi_properties["paperTradingFixedHorizonReadinessStatus"].get(
+        "enum"
+    ) == [
         "READY",
         "NO_SAMPLE",
         "UNAVAILABLE",
@@ -235,10 +243,11 @@ def test_paper_trading_fixed_horizon_kpi_fields_are_documented_in_cognition_base
 
 def test_decision_quality_fact_kpi_fields_are_documented_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
-    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    baseline = json.loads(
+        (BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8")
+    )
     cognition_kpi_properties = (
-        baseline
-        .get("components", {})
+        baseline.get("components", {})
         .get("schemas", {})
         .get("CognitionKpiResponse", {})
         .get("properties", {})
@@ -314,8 +323,17 @@ def test_decision_quality_fact_kpi_fields_are_documented_in_cognition_baseline()
     assert "alert brief 事件会作为 `ALERT_WHY` 来源的 `SUGGESTION`" in api_doc
     assert "不代表 outcome 已经闭合" in api_doc
     assert "paper_trading_fixed_horizon_outcome" in api_doc
-    assert "ads_paper_trading_fixed_horizon_outcome_1m` 的 fixed-horizon outcome 会汇入 `ads_decision_quality_fact`" in api_doc
-    decision_source_values = ["AGENT_CHAT", "PAPER_TRADING", "ALERT_WHY", "MODEL_SIGNAL", "UNKNOWN"]
+    assert (
+        "ads_paper_trading_fixed_horizon_outcome_1m` 的 fixed-horizon outcome 会汇入 `ads_decision_quality_fact`"
+        in api_doc
+    )
+    decision_source_values = [
+        "AGENT_CHAT",
+        "PAPER_TRADING",
+        "ALERT_WHY",
+        "MODEL_SIGNAL",
+        "UNKNOWN",
+    ]
     for decision_source in decision_source_values:
         assert decision_source in api_doc
     cognition_kpi_parameters = {
@@ -382,30 +400,44 @@ def test_decision_quality_fact_kpi_fields_are_documented_in_cognition_baseline()
         for parameter in baseline["paths"]["/api/cognition/kpi"]["get"]["parameters"]
         if parameter["name"] == "decisionQualityWindowAnchor"
     )
-    assert window_anchor_schema["enum"] == ["DECISION_TRIGGER_TS_MS", "OUTCOME_EVALUATED_AT_MS"]
+    assert window_anchor_schema["enum"] == [
+        "DECISION_TRIGGER_TS_MS",
+        "OUTCOME_EVALUATED_AT_MS",
+    ]
     assert cognition_kpi_properties["paperTradingScopeFeedMode"]["enum"] == [
         "ALL",
         *paper_trading_feed_mode_values,
     ]
-    scope_window_anchor_schema = cognition_kpi_properties["decisionQualityScopeWindowAnchor"]
-    assert scope_window_anchor_schema["enum"] == ["DECISION_TRIGGER_TS_MS", "OUTCOME_EVALUATED_AT_MS"]
-    readiness_status_values = ["READY", "INSUFFICIENT_SAMPLE", "NO_OUTCOME", "HIGH_SYNTHETIC"]
-    assert cognition_kpi_properties["decisionQualityReadinessStatus"]["enum"] == readiness_status_values
+    scope_window_anchor_schema = cognition_kpi_properties[
+        "decisionQualityScopeWindowAnchor"
+    ]
+    assert scope_window_anchor_schema["enum"] == [
+        "DECISION_TRIGGER_TS_MS",
+        "OUTCOME_EVALUATED_AT_MS",
+    ]
+    readiness_status_values = [
+        "READY",
+        "INSUFFICIENT_SAMPLE",
+        "NO_OUTCOME",
+        "HIGH_SYNTHETIC",
+    ]
+    assert (
+        cognition_kpi_properties["decisionQualityReadinessStatus"]["enum"]
+        == readiness_status_values
+    )
     for field, expected_type in expected_fields.items():
         assert field in api_doc
         assert field in cognition_kpi_properties
         assert cognition_kpi_properties[field].get("type") == expected_type
 
     breakdown_schema_ref = (
-        cognition_kpi_properties
-        .get("decisionQualitySourceBreakdown", {})
+        cognition_kpi_properties.get("decisionQualitySourceBreakdown", {})
         .get("items", {})
         .get("$ref", "")
     )
     breakdown_schema_name = breakdown_schema_ref.rsplit("/", 1)[-1]
     breakdown_properties = (
-        baseline
-        .get("components", {})
+        baseline.get("components", {})
         .get("schemas", {})
         .get(breakdown_schema_name, {})
         .get("properties", {})
@@ -505,7 +537,9 @@ def test_model_signal_outcome_is_documented_in_decision_quality_fact_scope():
 
 def test_agent_chat_request_id_is_required_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
-    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    baseline = json.loads(
+        (BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8")
+    )
     chat_request = baseline["components"]["schemas"]["ChatRequest"]
 
     assert "requestId" in chat_request.get("required", [])
@@ -514,10 +548,11 @@ def test_agent_chat_request_id_is_required_in_cognition_baseline():
 
 def test_paper_trading_traceability_fields_are_documented_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
-    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    baseline = json.loads(
+        (BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8")
+    )
     cognition_kpi_properties = (
-        baseline
-        .get("components", {})
+        baseline.get("components", {})
         .get("schemas", {})
         .get("CognitionKpiResponse", {})
         .get("properties", {})
@@ -539,10 +574,16 @@ def test_paper_trading_traceability_fields_are_documented_in_cognition_baseline(
 
 def test_decision_quality_dimension_filters_are_documented_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
-    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    baseline = json.loads(
+        (BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8")
+    )
     operation = baseline["paths"]["/api/cognition/kpi"]["get"]
-    parameter_names = {parameter["name"] for parameter in operation.get("parameters", [])}
-    response_properties = baseline["components"]["schemas"]["CognitionKpiResponse"]["properties"]
+    parameter_names = {
+        parameter["name"] for parameter in operation.get("parameters", [])
+    }
+    response_properties = baseline["components"]["schemas"]["CognitionKpiResponse"][
+        "properties"
+    ]
     request_parameters = {
         "decisionQualitySignalSource",
         "decisionQualityStrategyType",
@@ -565,10 +606,11 @@ def test_decision_quality_dimension_filters_are_documented_in_cognition_baseline
 
 def test_agent_chat_traceability_fields_are_documented_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
-    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    baseline = json.loads(
+        (BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8")
+    )
     cognition_kpi_properties = (
-        baseline
-        .get("components", {})
+        baseline.get("components", {})
         .get("schemas", {})
         .get("CognitionKpiResponse", {})
         .get("properties", {})
@@ -629,7 +671,9 @@ def test_frontend_sources_and_tests_do_not_use_versioned_api_paths():
             if VERSIONED_API_PATTERN.search(content):
                 offenders.append(str(path.relative_to(ROOT)))
 
-    assert not offenders, "Frontend files must use unversioned /api paths:\n" + "\n".join(offenders)
+    assert not offenders, (
+        "Frontend files must use unversioned /api paths:\n" + "\n".join(offenders)
+    )
 
 
 def test_deployment_scripts_do_not_call_retired_versioned_api_paths():
@@ -639,4 +683,6 @@ def test_deployment_scripts_do_not_call_retired_versioned_api_paths():
         if path.is_file() and "/api/v" in path.read_text(encoding="utf-8-sig"):
             offenders.append(path.name)
 
-    assert not offenders, "Deployment scripts must use unversioned /api paths:\n" + "\n".join(offenders)
+    assert not offenders, (
+        "Deployment scripts must use unversioned /api paths:\n" + "\n".join(offenders)
+    )

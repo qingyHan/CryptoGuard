@@ -6,7 +6,7 @@ import { fulfillWith, serveBacktest, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
 
-async function serveBacktestPage(page: Page) {
+async function serveBacktestPage(page: Page, dataVersion?: string) {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
@@ -14,7 +14,7 @@ async function serveBacktestPage(page: Page) {
   })
   await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
   await serveWorkspaceShell(page)
-  const calls = await serveBacktest(page)
+  const calls = await serveBacktest(page, dataVersion)
   return { ...calls, errors }
 }
 
@@ -56,12 +56,19 @@ test.describe('backtest', () => {
     })
   }
 
-  test('fits a phone without scrolling sideways', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
-    await serveBacktestPage(page)
-    await page.goto('/backtest?run=ec38359978774842b42aed75f317fb72')
-    await expect(page.getByRole('heading', { name: '回测结果统计' })).toBeVisible()
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
-    expect((await axe(page)).violations).toEqual([])
-  })
+  for (const theme of ['dark', 'light'] as const) {
+    test(`fits a phone without scrolling sideways in the ${theme} theme`, async ({ page }) => {
+      const version = `bars-v1-sha256:${'a'.repeat(64)}`
+      await page.setViewportSize({ width: 390, height: 844 })
+      await serveBacktestPage(page, version)
+      await page.goto('/backtest')
+      await page.getByRole('button', { name: '开始回测' }).click()
+      await expect(page.getByRole('heading', { name: '回测结果统计' })).toBeVisible()
+      await expect(page.getByRole('region', { name: '运行标签' }).getByText(version, { exact: true })).toBeVisible()
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await page.screenshot({ path: test.info().outputPath(`input-version-${theme}.png`), fullPage: true })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+      expect((await axe(page)).violations).toEqual([])
+    })
+  }
 })

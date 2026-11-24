@@ -5,7 +5,7 @@ import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
 import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useState, type ReactNode } from 'react'
 
-import { analysisQueries, MAX_CORRELATION_SYMBOLS } from '@/domains/analysis'
+import { analysisQueries, MAX_CORRELATION_SYMBOLS, SIGNAL_TIMEFRAMES } from '@/domains/analysis'
 import { CopilotLaunchButton } from '@/domains/cognition'
 import { COINS, marketQueries } from '@/domains/market'
 import { monitorQueries, type HealthTone } from '@/domains/monitor'
@@ -28,10 +28,8 @@ const AttributionSection = lazy(() =>
   import('./AttributionSection').then((module) => ({ default: module.AttributionSection })),
 )
 
-type AnalysisTimeframe = '1m' | '5m' | '15m' | '1h'
-
 /** The timeframes the backend's model and confluence serve; the first is the default. */
-const ANALYSIS_TIMEFRAMES: readonly AnalysisTimeframe[] = ['1m', '5m', '15m', '1h']
+const ANALYSIS_TIMEFRAMES = SIGNAL_TIMEFRAMES
 
 /** What the address says, as text; the page reads and checks it. */
 export interface AnalysisAddress {

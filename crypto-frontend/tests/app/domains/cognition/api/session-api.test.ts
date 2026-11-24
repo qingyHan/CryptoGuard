@@ -14,6 +14,7 @@ import { ApiError } from '@/shared/lib/errors'
 import { createHttpClient } from '@/shared/lib/http'
 import { createSession } from '@/shared/lib/session'
 import { server } from '@test/msw/server'
+import { COMPILED_CEP_RULE } from '@test/fixtures/cep'
 
 function clientOf() {
   const session = createSession({
@@ -178,9 +179,11 @@ const TRIAL = {
   triggerFrequencyPerDay: 2,
   matchedTimes: ['2026-10-21 03:00:00', '2026-10-21 05:30:00'],
   diagnostics: '样本充足',
-  status: 'OK',
-  engine: 'clickhouse-approximation',
+  status: 'ADVISORY_PASS',
+  engine: 'DETERMINISTIC_IR_V2_APPROXIMATION',
   sampleBars: 1440,
+  unknownBars: 0,
+  unknownReasons: {},
   observedDays: 1,
   limitations: ['近似评估，不等价于 Flink 生产执行'],
 }
@@ -191,7 +194,7 @@ describe('the local commands’ requests', () => {
     server.use(
       http.post('/api/cognition/cep/compile', async ({ request }) => {
         bodies.push(await request.json())
-        return ok('{"name":"rise"}')
+        return ok(COMPILED_CEP_RULE)
       }),
       http.post('/api/cognition/cep/dryrun', async ({ request }) => {
         bodies.push(await request.json())
@@ -201,11 +204,13 @@ describe('the local commands’ requests', () => {
     const client = clientOf()
     const compiled = await compileRule(client, 'BTC-USDT', ' 放量上涨 ', signal())
     const trial = await tryRule(client, compiled, signal())
-    expect(bodies).toEqual([{ symbol: 'BTC-USDT', rule: '放量上涨' }, { compiledRuleJson: '{"name":"rise"}' }])
+    expect(bodies).toEqual([{ symbol: 'BTC-USDT', rule: '放量上涨' }, { compiledRuleJson: COMPILED_CEP_RULE }])
     expect(trial).toEqual({
-      status: 'OK',
-      engine: 'clickhouse-approximation',
+      status: 'ADVISORY_PASS',
+      engine: 'DETERMINISTIC_IR_V2_APPROXIMATION',
       sampleBars: 1440,
+      unknownBars: 0,
+      unknownReasons: [],
       observedDays: 1,
       totalTriggers: 2,
       perDay: 2,
@@ -253,6 +258,41 @@ describe('the local commands’ requests', () => {
     server.use(http.post('/api/cognition/cep/dryrun', () => ok({ ...TRIAL, matchedTimes: [1, 2] })))
     expect((await errorOf(tryRule(client, '{}', signal()))) instanceof ApiError).toBe(true)
     server.use(http.post('/api/cognition/cep/dryrun', () => ok({ ...TRIAL, status: undefined })))
+    expect((await errorOf(tryRule(client, '{}', signal()))) instanceof ApiError).toBe(true)
+    server.use(http.post('/api/cognition/cep/dryrun', () => ok({ ...TRIAL, matchedTimes: ['not-a-time'] })))
+    expect((await errorOf(tryRule(client, '{}', signal()))) instanceof ApiError).toBe(true)
+    server.use(http.post('/api/cognition/cep/dryrun', () => ok({ ...TRIAL, unknownReasons: { GAP: -1 } })))
+    expect((await errorOf(tryRule(client, '{}', signal()))) instanceof ApiError).toBe(true)
+    server.use(http.post('/api/cognition/cep/dryrun', () => ok({ ...TRIAL, unknownReasons: [] })))
+    expect((await errorOf(tryRule(client, '{}', signal()))) instanceof ApiError).toBe(true)
+    server.use(http.post('/api/cognition/cep/dryrun', () => ok({ ...TRIAL, limitations: ['valid', 1] })))
+    expect((await errorOf(tryRule(client, '{}', signal()))) instanceof ApiError).toBe(true)
+  })
+
+  it.each([{}, { unknownReasons: null, limitations: null }])(
+    'keeps absent replay metadata unknown: %j',
+    async (metadata) => {
+      const client = clientOf()
+      server.use(
+        http.post('/api/cognition/cep/dryrun', () =>
+          ok({ status: 'INSUFFICIENT_DATA', matchedTimes: [], ...metadata }),
+        ),
+      )
+      expect(await tryRule(client, '{}', signal())).toMatchObject({
+        sampleBars: undefined,
+        unknownBars: undefined,
+        totalTriggers: undefined,
+        perDay: undefined,
+        unknownReasons: [],
+        matchedAt: [],
+        limitations: [],
+      })
+    },
+  )
+
+  it('refuses a non-array limitation rather than inventing an empty list', async () => {
+    const client = clientOf()
+    server.use(http.post('/api/cognition/cep/dryrun', () => ok({ ...TRIAL, limitations: 1 })))
     expect((await errorOf(tryRule(client, '{}', signal()))) instanceof ApiError).toBe(true)
   })
 

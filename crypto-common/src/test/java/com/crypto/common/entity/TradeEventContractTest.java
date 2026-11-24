@@ -69,6 +69,26 @@ class TradeEventContractTest {
     }
 
     @Test
+    void identityNormalizationPreservesCollectorIdsAndAlreadyPublishedIds() {
+        TradeEvent canonical = event(42L, "101.25", "0.5");
+        TradeEvent alternateCase = event(42L, "101.25", "0.5");
+        alternateCase.setSourceExchange(" BINANCE ");
+
+        assertEquals("74e0552b-c137-3981-8bc0-ece4d7b57638", canonical.resolvedEventId());
+        assertEquals(canonical.resolvedEventId(), alternateCase.resolvedEventId());
+
+        alternateCase.setEventId("published-historical-id");
+        assertEquals("published-historical-id", alternateCase.resolvedEventId());
+        assertEquals("published-historical-id", alternateCase.getEventId());
+
+        canonical.setTradeId(null);
+        alternateCase.setTradeId(null);
+        alternateCase.setEventId(null);
+        alternateCase.setSymbol(" btc-usdt ");
+        assertEquals(canonical.resolvedEventId(), alternateCase.resolvedEventId());
+    }
+
+    @Test
     void validityContractShouldRejectBlankSymbolNegativeLatencyAndOutOfRangeScore() {
         TradeEvent blankSymbol = event(42L, "101.25", "0.5");
         blankSymbol.setSymbol("   ");

@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.security.AuthContext;
 import com.crypto.api.service.impl.AlertServiceImpl;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertLifecycleStatus;
@@ -13,6 +14,7 @@ import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -20,6 +22,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
@@ -32,6 +36,7 @@ import java.util.TimeZone;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static com.crypto.api.testsupport.MockitoGenericSupport.lambdaUpdateWrapperCaptor;
@@ -59,6 +64,17 @@ class AlertServiceImplTest {
 
     @InjectMocks
     private AlertServiceImpl alertService;
+
+    @AfterEach
+    void clearPrincipal() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void authenticateAlertUser(String role) {
+        var authentication = new UsernamePasswordAuthenticationToken("alert-user", null, List.of());
+        authentication.setDetails(AuthContext.builder().userId(7L).tenantId(1L).roles(List.of(role)).build());
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
 
     @BeforeEach
     void setUpTableInfo() {
@@ -321,6 +337,7 @@ class AlertServiceImplTest {
 
     @Test
     void resolveAlertShouldCloseLifecycleAndMarkRead() {
+        authenticateAlertUser("ROLE_USER");
         AlertRecordPO active = AlertRecordPO.fromDTO(buildAlert("alert-resolve"));
         active.setId(9L);
         active.setTenantId(1L);
@@ -347,8 +364,10 @@ class AlertServiceImplTest {
 
     @Test
     void updateAlertExplanationShouldUseJsonTypeHandlerForMetadata() {
+        authenticateAlertUser("ROLE_USER");
         AlertRecordPO active = AlertRecordPO.fromDTO(buildAlert("alert-explain"));
         active.setId(10L);
+        active.setTenantId(1L);
         active.setMetadata(Map.of("score", 95));
         when(alertRecordMapper.selectById(10L)).thenReturn(active);
         when(alertRecordMapper.update(any(), any())).thenReturn(1);
@@ -363,7 +382,27 @@ class AlertServiceImplTest {
     }
 
     @Test
+    void administratorCannotReadOrChangeAnotherTenantsAlert() {
+        authenticateAlertUser("ROLE_ADMIN");
+        AlertRecordPO foreign = AlertRecordPO.fromDTO(buildAlert("foreign-alert"));
+        foreign.setTenantId(2L);
+        when(alertRecordMapper.selectById(9L)).thenReturn(foreign);
+        when(alertRecordMapper.selectByAlertId("foreign-alert")).thenReturn(foreign);
+
+        assertNull(alertService.getAlertById(9L));
+        assertNull(alertService.getAlertByExternalId("foreign-alert"));
+        assertFalse(alertService.resolveAlert(9L));
+        alertService.updateAlertExplanation(9L, "explanation");
+        verify(alertRecordMapper, org.mockito.Mockito.never()).update(any(), any());
+
+        foreign.setTenantId(1L);
+        foreign.setUserId(8L);
+        assertNotNull(alertService.getAlertById(9L));
+    }
+
+    @Test
     void getArbitrageWorkbenchItemsShouldMapMainlineAlertMetadata() {
+        authenticateAlertUser("ROLE_USER");
         AlertRecordPO alertPO = AlertRecordPO.fromDTO(AlertRecord.builder()
                 .alertId("alert-arb-1")
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY)
@@ -392,6 +431,7 @@ class AlertServiceImplTest {
 
     @Test
     void getAlertStatisticsShouldDefaultToUtcWindow() {
+        authenticateAlertUser("ROLE_USER");
         TimeZone original = TimeZone.getDefault();
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         try {
@@ -432,6 +472,7 @@ class AlertServiceImplTest {
      */
     @Test
     void arbitrageWorkbenchItemExposesCostBreakdown() {
+        authenticateAlertUser("ROLE_USER");
         AlertRecord arb = AlertRecord.builder()
                 .alertId("arb-1")
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY)
@@ -474,6 +515,7 @@ class AlertServiceImplTest {
 
     @Test
     void arbitrageZeroMustNotBeReplacedByLegacyValueOrLoseZeroFees() {
+        authenticateAlertUser("ROLE_USER");
         AlertRecord arb = AlertRecord.builder()
                 .alertId("arb-zero").alertType(AlertType.ARBITRAGE_OPPORTUNITY)
                 .symbol("BTC-USDT").changePercent(BigDecimal.ONE)

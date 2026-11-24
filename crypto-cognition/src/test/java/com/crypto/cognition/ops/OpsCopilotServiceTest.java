@@ -40,7 +40,9 @@ public class OpsCopilotServiceTest {
     @BeforeEach
     public void setUp() {
         when(runtimeEvidenceProvider.snapshot(any())).thenReturn(new OpsRuntimeEvidenceProvider.RuntimeEvidence(
-                "OBSERVED_DEPLOYMENT_RUNTIME",
+                "java-runtime-mxbean",
+                "OBSERVED",
+                1_785_340_060_000L,
                 "crypto-api-service",
                 "1.0.0",
                 "2026-07-30T00:00:00Z",
@@ -91,7 +93,8 @@ public class OpsCopilotServiceTest {
                 requestCaptor.capture(),
                 eq(OpsCopilotService.DiagnosisResult.class));
         String requestText = requestCaptor.getValue().toString();
-        assertTrue(requestText.contains("OBSERVED_DEPLOYMENT_RUNTIME"));
+        assertTrue(requestText.contains("java-runtime-mxbean"));
+        assertTrue(requestText.contains("OBSERVED"));
         assertTrue(requestText.contains("1.0.0"));
         assertFalse(requestText.contains("Git Diff"));
 

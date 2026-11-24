@@ -72,6 +72,10 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
         if (trade == null || !trade.isValid()) {
             return accumulator;
         }
+        // 旧事件也按公共契约补齐身份，不能因缺少已发布 ID 而重复计入成交量。
+        if (!accumulator.countedEventIds.add(trade.resolvedEventId())) {
+            return accumulator;
+        }
 
         // ============ 初始化：窗口内的第一条数据 ============
         if (accumulator.symbol == null) {
@@ -244,6 +248,9 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
         merged.quoteVolume = (a.quoteVolume != null ? a.quoteVolume : BigDecimal.ZERO)
                 .add(b.quoteVolume != null ? b.quoteVolume : BigDecimal.ZERO);
         merged.trades = a.trades + b.trades;
+        // 仅会话窗口会合并累加器；本作业使用滚动窗口，两侧 eventId 不相交。
+        merged.countedEventIds = new java.util.HashSet<>(a.countedEventIds);
+        merged.countedEventIds.addAll(b.countedEventIds);
 
         return merged;
     }

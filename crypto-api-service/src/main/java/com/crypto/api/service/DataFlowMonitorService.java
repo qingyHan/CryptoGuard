@@ -43,6 +43,7 @@ public class DataFlowMonitorService {
     private static final long KAFKA_MESSAGE_STALE_THRESHOLD_MS = 30_000L;
 
     private final StringRedisTemplate redisTemplate;
+    private final KafkaConsumerLagService kafkaConsumerLagService;
     private final StorageStatsRepository storageStatsRepository;
     private final FlinkMonitorService flinkMonitorService;
     private final KafkaTopicMonitorService kafkaTopicMonitorService;
@@ -52,7 +53,9 @@ public class DataFlowMonitorService {
             StorageStatsRepository storageStatsRepository,
             FlinkMonitorService flinkMonitorService,
             KafkaTopicMonitorService kafkaTopicMonitorService,
-            SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService) {
+            SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService,
+            KafkaConsumerLagService kafkaConsumerLagService) {
+        this.kafkaConsumerLagService = kafkaConsumerLagService;
         this.redisTemplate = redisTemplate;
         this.storageStatsRepository = storageStatsRepository;
         this.flinkMonitorService = flinkMonitorService;
@@ -79,7 +82,8 @@ public class DataFlowMonitorService {
             Object messagesReceived = redisTemplate.opsForValue().get(RedisKeys.KAFKA_MESSAGES_RECEIVED);
             Object messagesPerSecond = redisTemplate.opsForValue().get(RedisKeys.KAFKA_MESSAGES_PER_SECOND);
             Object lastMessageTime = redisTemplate.opsForValue().get(RedisKeys.KAFKA_LAST_MESSAGE_TIME);
-            Object consumerLag = redisTemplate.opsForValue().get(RedisKeys.KAFKA_CONSUMER_LAG);
+            // 积压按 broker 位移计算（N-12）；此前读取的 Redis 键没有写入方，恒为 0。
+            KafkaConsumerLagService.LagSnapshot lagSnapshot = kafkaConsumerLagService.current();
 
             // 转换数据类型（处理Redis返回的Object类型）
             long received = messagesReceived != null
@@ -90,16 +94,12 @@ public class DataFlowMonitorService {
                     ? (messagesPerSecond instanceof Number ? ((Number) messagesPerSecond).doubleValue()
                             : Double.parseDouble(messagesPerSecond.toString()))
                     : 0.0;
-            long lag = consumerLag != null
-                    ? (consumerLag instanceof Number ? ((Number) consumerLag).longValue()
-                            : Long.parseLong(consumerLag.toString()))
-                    : 0L;
             long lastMessageTs = MonitoringUtils.toLong(lastMessageTime);
             long observedAt = System.currentTimeMillis();
             // 缺失或未来时间不能用读取时间代替，否则旧计数会被误判为新消息。
             boolean validMessageTime = received > 0 && lastMessageTs > 0L && lastMessageTs <= observedAt;
             Long lastMessageAgeMs = validMessageTime ? observedAt - lastMessageTs : null;
-            boolean stale = received > 0 && validMessageTime
+            boolean stale = received > 0 && lastMessageAgeMs != null
                     && lastMessageAgeMs > KAFKA_MESSAGE_STALE_THRESHOLD_MS;
             KafkaTopicMonitorService.TopicHealthSnapshot topicHealth = kafkaTopicMonitorService.evaluate();
 
@@ -108,8 +108,10 @@ public class DataFlowMonitorService {
             stats.put("lastMessageTime", validMessageTime ? lastMessageTs : null);
             stats.put("lastMessageAgeMs", lastMessageAgeMs);
             stats.put("messageTimeStatus", validMessageTime ? "OBSERVED" : "UNKNOWN");
-            stats.put("consumerLag", lag);
-            stats.put("lag", lag); // 别名
+            stats.put("consumerLag", lagSnapshot.totalLag());
+            stats.put("lag", lagSnapshot.totalLag()); // 别名
+            stats.put("consumerLagStatus", lagSnapshot.status());
+            stats.put("consumerLagByGroup", lagSnapshot.byGroup());
             stats.put("topicStats", topicHealth.topics());
             stats.put("requiredTopics", topicHealth.requiredTopics());
             stats.put("currentTradeSourceTopic", topicHealth.currentTradeSourceTopic());
@@ -169,9 +171,6 @@ public class DataFlowMonitorService {
         try {
             // 从Redis获取ClickHouse统计
             Object recordsWritten = redisTemplate.opsForValue().get(RedisKeys.CLICKHOUSE_RECORDS_WRITTEN);
-            Object writesPerSecond = redisTemplate.opsForValue().get("monitor:clickhouse:writes_per_second");
-            Object lastWriteTime = redisTemplate.opsForValue().get("monitor:clickhouse:last_write_time");
-            Object tableSize = redisTemplate.opsForValue().get("monitor:clickhouse:table_size");
 
             List<String> tables = StorageStatsRepository.monitoringTables();
 
@@ -199,22 +198,18 @@ public class DataFlowMonitorService {
             java.time.LocalDateTime lastWriteCandidate = MonitoringUtils.maxDateTime(lastWriteTs, lastKline, lastTrade, lastQuarantine);
 
             long written = totalRows > 0 ? totalRows : MonitoringUtils.toLong(recordsWritten);
-            if (wps <= 0) {
-                wps = MonitoringUtils.toDouble(writesPerSecond);
-            }
-
-            long lastWrite = lastWriteCandidate != null ? MonitoringUtils.toEpochMillis(lastWriteCandidate)
-                    : (lastWriteTime != null ? MonitoringUtils.toLong(lastWriteTime) : 0L);
+            Long lastWrite = lastWriteCandidate != null ? MonitoringUtils.toEpochMillis(lastWriteCandidate) : null;
             long now = System.currentTimeMillis();
-            boolean healthy = lastWrite > 0 && (now - lastWrite) < 120000;
 
             stats.put("recordsWritten", written);
             stats.put("writesPerSecond", wps);
-            stats.put("lastWriteTime", lastWrite > 0 ? lastWrite : now);
-            stats.put("tableSize", totalBytes > 0 ? MonitoringUtils.formatBytes(totalBytes) : (tableSize != null ? tableSize : "N/A"));
-            stats.put("tableSizeBytes", totalBytes);
+            // 没有任何写入时间时为未知（null + UNKNOWN），不能以当前时间兜底（FR-06/FR-43）；
+            // 写入已超过 120 秒为 DEGRADED（写入停止），而不是 STARTING。
+            stats.put("lastWriteTime", lastWrite);
+            stats.put("tableSize", tableStats.isEmpty() ? null : MonitoringUtils.formatBytes(totalBytes));
+            stats.put("tableSizeBytes", tableStats.isEmpty() ? null : totalBytes);
             stats.put("tableStats", tableStats);
-            stats.put("status", healthy ? "RUNNING" : "STARTING");
+            stats.put("status", lastWrite == null ? "UNKNOWN" : (now - lastWrite < 120000 ? "RUNNING" : "DEGRADED"));
             stats.put("tables", tables);
 
         } catch (Exception e) {
@@ -241,25 +236,22 @@ public class DataFlowMonitorService {
         Map<String, Object> stats = new HashMap<>();
 
         try {
-            // 从Redis获取缓存统计
-            Object cacheHits = redisTemplate.opsForValue().get("monitor:redis:cache_hits");
-            Object cacheMisses = redisTemplate.opsForValue().get("monitor:redis:cache_misses");
-            Object keysCount = redisTemplate.opsForValue().get("monitor:redis:keys_count");
-            Object memoryUsed = redisTemplate.opsForValue().get("monitor:redis:memory_used");
+            // 直接读取 Redis INFO 与 DBSIZE（N-12）；此前读取的 monitor:redis:* 键没有任何写入方。
+            java.util.Properties info = redisTemplate.execute(
+                    (RedisCallback<java.util.Properties>) connection -> connection.serverCommands().info());
             Long dbSize = redisTemplate.execute((RedisCallback<Long>) connection -> connection.serverCommands().dbSize());
 
-            long hits = MonitoringUtils.toLong(cacheHits);
-            long misses = MonitoringUtils.toLong(cacheMisses);
-            long count = keysCount != null ? MonitoringUtils.toLong(keysCount) : (dbSize == null ? 0L : dbSize);
+            Long hits = info == null ? null : MonitoringUtils.toNullableLong(info.getProperty("keyspace_hits"));
+            Long misses = info == null ? null : MonitoringUtils.toNullableLong(info.getProperty("keyspace_misses"));
 
             stats.put("cacheHits", hits);
             stats.put("cacheMisses", misses);
-            stats.put("keysCount", count);
-            stats.put("memoryUsed", memoryUsed != null ? memoryUsed : "N/A");
+            stats.put("keysCount", dbSize);
+            stats.put("memoryUsed", info == null ? null : info.getProperty("used_memory_human"));
             stats.put("status", "RUNNING");
-
-            double hitRate = (hits + misses) > 0 ? (double) hits / (hits + misses) * 100 : 0.0;
-            stats.put("hitRate", String.format("%.2f%%", hitRate));
+            stats.put("hitRate", hits == null || misses == null || hits + misses == 0
+                    ? null
+                    : String.format("%.2f%%", (double) hits / (hits + misses) * 100));
 
         } catch (Exception e) {
             log.error("获取Redis统计信息失败：{}", e.getMessage(), e);
@@ -323,6 +315,7 @@ public class DataFlowMonitorService {
                     && ("RUNNING".equals(schedulerStatus) || "LOCAL".equals(schedulerStatus))) {
                 overview.put("status", "HEALTHY");
             } else if ("DEGRADED".equals(kafkaStatus)
+                    || "DEGRADED".equals(clickhouseStatus)
                     || "DEGRADED".equals(flinkStatus)
                     || "DISCONNECTED".equals(flinkStatus)
                     || "STOPPED".equals(flinkStatus)

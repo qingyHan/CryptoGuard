@@ -38,8 +38,7 @@ test.describe('arbitrage', () => {
         highPrice: 0.5521,
         lowExchange: 'okx',
         lowPrice: 0.5487,
-        // What the backend sends for a main-pipeline push: no spread.
-        spreadPct: 0,
+        // A main-pipeline push without a spread: since FR-38 the backend leaves it out rather than sending 0.
         sourceType: 'mainline_alert',
         sourceLabel: '主链实时套利预警',
       },

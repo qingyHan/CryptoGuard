@@ -186,6 +186,12 @@
       "path": "/strategies/statistics",
       "reason": "按类型与启用的计数由列表得出（M65）；后端列表上限 100 条，超过时计数偏小，已登记后端需求 FR-47。",
       "decision": "M79"
+    },
+    {
+      "method": "POST",
+      "path": "/backtests/runs",
+      "reason": "同步运行在一次请求里等到跑完，大区间会被代理切断；页面改用回测任务（POST /backtests/jobs），后端保留同步接口。",
+      "decision": "M87"
     }
   ]
 }

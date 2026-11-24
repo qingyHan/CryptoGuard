@@ -452,8 +452,7 @@ Flyway 13.2 的 validate 不检查已应用 B baseline 本体的变更；冻结 
 
 当前为本地 Docker 开发项目，尚无生产环境。核心市场 K 线按 symbol 汇总不同交易所成交，
 与 Collector 的加权中位数融合报价不同；成交量是已接入来源的汇总，不能作为单交易所可执行容量。
-来源未知的历史回灌不自动获得“可信复合来源”标签。告警来源、运营工作区、用户私有 Topic、
-统一 Kafka 解码与升级限制见 [ADR-0006](../adr/0006-market-alert-and-stream-boundaries.md)。
+来源未知的历史回灌不自动获得“可信复合来源”标签。
 Java 实时通道仅推送，业务命令走 REST；Redis 只订阅价格，告警先经过 Kafka 摄取与 MySQL 生命周期。
 
 - 融合权重为静态权重 × 当前 DQ × 滚动 DQ × 跨源偏离信任；`FusionPriceEngine` 使用加权中位数。
@@ -464,3 +463,7 @@ Java 实时通道仅推送，业务命令走 REST；Redis 只订阅价格，告�
 - `query_orderbook_snapshot` 通过 Java `/api/internal/orderbook` 只读取最新真实 top-N 盘口，不生成随机合成替代品。DepthEvent 新增 eventTimeSource=EXCHANGE/RECEIVED，旧消息 UNKNOWN 不作时间推断；窗口 eventTime 保持兼容时钟，只有 EXCHANGE 才可作为真实 observedAt 或采集出口交易所滞后指标。Java 共享来源和 Flink 聚合复用完整双边/全档位/有序/不交叉检查；Java 还验证 symbol、exchange、未来时间、事件锚点与新鲜度。不可用盘口提供 available=false/qualityStatus/missingReason，不进入 Why 节点或 Agent 共享资格；Redis 故障由内部接口返回脱敏 503。Python 保留 receivedAt/retrievedAt/observedAt/availableAt 等元信息，不将检索时间补成历史可见时间。此源未保存历史可见性，availableAt=null，全局 AS_OF/RETROSPECTIVE 仍未实现；真实 depth producer 默认关闭与连续运行另行验收。
 - promptfoo provider 已与运行时统一为 OpenAI-compatible `LLM_PRIMARY_*` 配置，并有静态守卫；真实凭据下的 第三层 Golden Set 尚未重跑，因此当前只能证明配置一致，不能声称线上模型质量已重新验证。
 - k8s HPA base 层 min=max=1（单节点模拟基线）；CI 运行完整无后端 Playwright 回归，真实服务联调仍单独验收。
+
+## 维护任务的当前执行边界
+
+全局存储策略、演练与清理仅允许 OPS，ADMIN 只读，不按默认租户 ID 升权。通知与生命周期任务用持久认领身份隔离迟到结果；中断清理按用户选择自动重跑，允许重复执行。前向迁移、停旧执行者的发布顺序、配置及恢复语义见[维护任务契约](../development/maintenance-ownership-and-recovery.md)。

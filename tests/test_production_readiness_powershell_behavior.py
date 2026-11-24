@@ -330,7 +330,9 @@ def _run(
         check=False,
     )
     reports = sorted(output.glob("k8s-production-readiness-*.json"))
-    report = json.loads(reports[-1].read_text(encoding="utf-8-sig")) if reports else None
+    report = (
+        json.loads(reports[-1].read_text(encoding="utf-8-sig")) if reports else None
+    )
     return result, report, output
 
 
@@ -355,7 +357,9 @@ def test_readiness_rejects_remote_tag_commit_mismatch(tmp_path: Path):
 
     assert result.returncode != 0
     assert report["success"] is False
-    assert any("must equal the commit selected" in failure for failure in report["failures"])
+    assert any(
+        "must equal the commit selected" in failure for failure in report["failures"]
+    )
     assert not list(output.glob("argocd-application-*.yaml"))
 
 
@@ -364,13 +368,16 @@ def test_readiness_rejects_committed_bundle_that_differs_from_verified_render(
 ):
     result, report, output = _run(
         tmp_path,
-        committed_bundle=_materialized_render().replace("crypto-api", "crypto-api-stale", 1),
+        committed_bundle=_materialized_render().replace(
+            "crypto-api", "crypto-api-stale", 1
+        ),
     )
 
     assert result.returncode != 0
     assert report["success"] is False
     assert any(
-        "bundle differs from the verified render" in failure for failure in report["failures"]
+        "bundle differs from the verified render" in failure
+        for failure in report["failures"]
     )
     assert not list(output.glob("argocd-application-*.yaml"))
 
@@ -380,7 +387,9 @@ def test_readiness_rejects_non_release_ref_before_git_handoff(tmp_path: Path):
 
     assert result.returncode != 0
     assert report["success"] is False
-    assert any("explicit refs/tags/crypto-prod" in failure for failure in report["failures"])
+    assert any(
+        "explicit refs/tags/crypto-prod" in failure for failure in report["failures"]
+    )
     assert not (tmp_path / "git.log").exists()
     assert not list(output.glob("argocd-application-*.yaml"))
 
@@ -396,7 +405,9 @@ def test_readiness_rejects_non_release_ref_before_git_handoff(tmp_path: Path):
         "10.0.0.0/15",
     ],
 )
-def test_readiness_rejects_invalid_or_unbounded_mysql_egress_cidr(tmp_path: Path, cidr: str):
+def test_readiness_rejects_invalid_or_unbounded_mysql_egress_cidr(
+    tmp_path: Path, cidr: str
+):
     result, report, output = _run(tmp_path, mysql_egress_cidr=cidr)
 
     assert result.returncode != 0
@@ -433,7 +444,9 @@ def test_readiness_rejects_invalid_mysql_hostname_or_port(tmp_path: Path):
 
 
 def test_readiness_rejects_plaintext_kafka_port(tmp_path: Path):
-    result, report, output = _run(tmp_path, kafka_bootstrap_servers="kafka.prod.invalid:9092")
+    result, report, output = _run(
+        tmp_path, kafka_bootstrap_servers="kafka.prod.invalid:9092"
+    )
 
     assert result.returncode != 0
     assert report["success"] is False
@@ -546,7 +559,9 @@ def _run_materialize(tmp_path: Path, *, fail_apply_number: str = ""):
         check=False,
     )
     reports = sorted(output.glob("k8s-production-readiness-*.json"))
-    report = json.loads(reports[-1].read_text(encoding="utf-8-sig")) if reports else None
+    report = (
+        json.loads(reports[-1].read_text(encoding="utf-8-sig")) if reports else None
+    )
     return result, report, bundle
 
 

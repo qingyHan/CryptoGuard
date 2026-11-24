@@ -2,7 +2,7 @@
 
 制定日期：2026-08-28；最近研究复核：2026-09-12；实施状态更新：2026-09-16。代码基线：当前工作区。状态：**研究与实施设计，不是发布验收报告。**
 
-本文维护 AI 专项的证据、合同设计与取舍；唯一执行优先级见 [roadmap](../plans/roadmap.md)，已执行验证见 [实施证据台账](../plans/implementation-evidence-ledger.md)。不再保留“LangGraph 或其他框架”“ONNX 保留或移除”等并列候选。原选型依据见 [结论复核与选型验证](../reviews/ai-architecture-verification-2026-08-28.md)；历史结论不覆盖下面的新复核。
+本文维护 AI 专项的证据、合同设计与取舍；唯一执行优先级见 [roadmap](../plans/roadmap.md)，已执行验证见 [实施证据台账](../plans/implementation-evidence-ledger.md)。不再保留“LangGraph 或其他框架”“ONNX 保留或移除”等并列候选；历史结论不覆盖下面的新复核。
 
 阅读约定：本文中的“当前/已观察”仅指源码或隔离探针已经证明的事实；“目标/必须”是待实施的
 设计与验收要求；“待验证”明确依赖真实 PostgreSQL、LLM、数据或部署环境，不能当作已经完成。
@@ -82,8 +82,6 @@ SSE（Server-Sent Events，服务器发送事件）用于阶段和结果传输�
 跨层核对入口：
 [证据图构建](../../crypto-cognition/src/main/java/com/crypto/cognition/evidence/EvidenceGraphBuilder.java)、
 [模型事实源](../../crypto-api-service/src/main/java/com/crypto/api/cognition/impl/ModelPredictionSourceImpl.java)、
-[模型证据卡](../../crypto-frontend/src/features/copilot/components/EvidenceCard.vue)、
-[WhyDrawer](../../crypto-frontend/src/features/copilot/components/WhyDrawer.vue)、
 [案例向量](../../crypto-cognition/src/main/java/com/crypto/cognition/caselib/FeatureVectorizer.java)、
 [距离与表征](../../crypto-cognition/src/main/java/com/crypto/cognition/caselib/PgvectorClient.java)、
 [引用 linter](../../crypto-cognition-py/src/crypto_cognition_sidecar/why_engine/linter.py)。

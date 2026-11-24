@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 
 import { alertQueries } from '@/domains/alerts'
-import { useFusedQuote, type FusedQuote } from '@/domains/market'
+import { quoteReferenceLabel, useFusedQuote, type FusedQuote } from '@/domains/market'
 import { useNow } from '@/shared/lib/clock'
 import { formatAge, formatNumber } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
@@ -56,7 +56,10 @@ function QuoteSummary({ label, quote }: { label: string; quote: FusedQuote }): R
   return (
     <>
       <span className="text-2xs tracking-wide text-text-3">{label}</span>
-      <span className="text-sm font-semibold text-text-1 tabular">{formatNumber(quote.price)}</span>
+      <span className="inline-flex flex-col items-start justify-center">
+        <span className="text-sm font-semibold text-text-1 tabular">{formatNumber(quote.price)}</span>
+        {quoteReferenceLabel(quote) !== undefined && <span className="text-xs text-warning-fg">参考价</span>}
+      </span>
       {/* How the sources stand joins the price where the bar has room for it. */}
       <span className="hidden w-[84px] min-[1700px]:block">
         <ToleranceBand
@@ -86,12 +89,12 @@ function WatchedQuote({
   label: string
   live: boolean
 }): React.JSX.Element {
-  const { quote, failed } = useFusedQuote(platform, symbol, live)
+  const { quote, failed, unavailable } = useFusedQuote(platform, symbol, live)
   if (quote === undefined) {
     return (
       <>
         <span className="text-2xs tracking-wide text-text-3">{label}</span>
-        <span className="text-xs text-text-3">{failed ? '价格不可用' : '读取中…'}</span>
+        <span className="text-xs text-text-3">{failed ? '价格不可用' : unavailable ? '暂无合格报价' : '读取中…'}</span>
       </>
     )
   }

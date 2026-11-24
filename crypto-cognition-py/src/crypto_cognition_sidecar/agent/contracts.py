@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -21,6 +21,11 @@ class _BaseSchema(BaseModel):
 
 def _utc_now_naive() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
+
+
+class AgentPrincipalScope(StrEnum):
+    CHAT = "agent.chat"
+    SESSIONS = "agent.sessions"
 
 
 class ChatRole(StrEnum):
@@ -59,6 +64,33 @@ class ChatStep(_BaseSchema):
     observation: Any | None = None
     is_final: bool = False
     latency_ms: int = 0
+
+
+_CONTEXT_ID = r"^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+
+
+class ChatContext(_BaseSchema):
+    """FR-02：本轮问题所针对的对象（从哪类页面发起、哪条预警、哪些证据节点），作为上下文交给调查。"""
+
+    kind: (
+        Literal["GENERAL", "ALERT", "MARKET", "ARBITRAGE", "DATA_QUALITY", "OPERATIONS", "ANALYSIS"]
+        | None
+    ) = None
+    alert_id: str | None = Field(default=None, max_length=64, pattern=_CONTEXT_ID)
+    evidence_node_ids: list[Annotated[str, Field(max_length=128, pattern=_CONTEXT_ID)]] = Field(
+        default_factory=list, max_length=20
+    )
+
+    def describe(self) -> str:
+        """给模型看的一段上下文：只列给了的项。"""
+        parts = []
+        if self.kind is not None:
+            parts.append(f"context: {self.kind}")
+        if self.alert_id is not None:
+            parts.append(f"alert: {self.alert_id}")
+        if self.evidence_node_ids:
+            parts.append("evidence: " + ", ".join(self.evidence_node_ids))
+        return "; ".join(parts)
 
 
 class AgentResponse(_BaseSchema):

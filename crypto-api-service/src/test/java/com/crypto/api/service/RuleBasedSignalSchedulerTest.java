@@ -1,9 +1,8 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
-import com.crypto.api.dto.ActiveModelSignalRecord;
+import com.crypto.api.dto.ModelDecisionRecord;
 import com.crypto.api.dto.ModelDriftRecord;
-import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.utils.DateTimeUtil;
@@ -66,13 +65,9 @@ class RuleBasedSignalSchedulerTest {
     @Test
     void inferenceWritesDeterministicBaselineAndActiveSignal() {
         ModelProperties properties = buildProperties();
-        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
+        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0).minusMinutes(2);
         when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
                 .thenReturn(List.of(completeSnapshot(latestTs, "UP")));
-        when(featureModelRepository.existsModelSignal("BTC-USDT", "1m", "rule-baseline", latestTs))
-                .thenReturn(false);
-        when(featureModelRepository.queryLatestActiveModelSignal("BTC-USDT", "1m", latestTs))
-                .thenReturn(Map.of());
         when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24))
                 .thenReturn(new ModelGateMonitorService.ModelGateSnapshot(
                         "BTC-USDT", 72, "rule-baseline", "linear-candidate", "KEEP_BASELINE",
@@ -82,22 +77,22 @@ class RuleBasedSignalSchedulerTest {
 
         newScheduler(properties).runInference();
 
-        ArgumentCaptor<List<ModelSignalRecord>> signals = listCaptor();
-        verify(featureModelRepository).insertModelSignals(signals.capture());
-        Assertions.assertEquals(1, signals.getValue().size());
-        Assertions.assertEquals("rule-baseline", signals.getValue().getFirst().modelName());
-        Assertions.assertEquals("technical-1m", signals.getValue().getFirst().featureVersion());
-
-        ArgumentCaptor<List<ActiveModelSignalRecord>> active = listCaptor();
-        verify(featureModelRepository).insertActiveModelSignals(active.capture());
-        Assertions.assertEquals("rule-baseline", active.getValue().getFirst().modelName());
-        Assertions.assertEquals("BASELINE_LOCKED", active.getValue().getFirst().gateStatus());
+        ArgumentCaptor<ModelDecisionRecord> decisions = ArgumentCaptor.forClass(ModelDecisionRecord.class);
+        verify(featureModelRepository).insertModelDecision(decisions.capture());
+        ModelDecisionRecord decision = decisions.getValue();
+        Assertions.assertEquals(1, decision.signals().size());
+        Assertions.assertEquals("rule-baseline", decision.selectedModel());
+        Assertions.assertEquals("technical-1m", decision.signals().getFirst().featureVersion());
+        Assertions.assertEquals("BASELINE_LOCKED", decision.gateStatus());
+        Assertions.assertEquals(latestTs, decision.signals().getFirst().featureTs());
+        Assertions.assertEquals(decision.decidedAt().withNano(0), decision.signals().getFirst().ts());
+        Assertions.assertTrue(decision.evaluationTs().isAfter(decision.decidedAt()));
     }
 
     @Test
     void inferenceSkipsSnapshotsWithoutTheFrozenFeatureContract() {
         ModelProperties properties = buildProperties();
-        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
+        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0).minusMinutes(2);
         when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
                 .thenReturn(List.of(Map.ofEntries(
                         entry("std_symbol", "BTC-USDT"), entry("timeframe", "1m"),
@@ -106,19 +101,16 @@ class RuleBasedSignalSchedulerTest {
 
         newScheduler(properties).runInference();
 
-        verify(featureModelRepository, never()).insertModelSignals(any());
-        verify(featureModelRepository, never()).insertActiveModelSignals(any());
+        verify(featureModelRepository, never()).insertModelDecision(any());
     }
 
     @Test
     void selectedCanaryUsesApprovedArtifactThroughPythonClient() {
         ModelProperties properties = buildProperties();
         properties.setCanaryArtifactSha256("a".repeat(64));
-        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
+        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0).minusMinutes(2);
         when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
                 .thenReturn(List.of(completeSnapshot(latestTs, "UP")));
-        when(featureModelRepository.existsModelSignal(any(), any(), any(), any())).thenReturn(false);
-        when(featureModelRepository.queryLatestActiveModelSignal(any(), any(), any())).thenReturn(Map.of());
         when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24))
                 .thenReturn(new ModelGateMonitorService.ModelGateSnapshot(
                         "BTC-USDT", 24, "rule-baseline", "linear-candidate", "PROMOTE_CANARY",
@@ -132,17 +124,84 @@ class RuleBasedSignalSchedulerTest {
 
         newScheduler(properties, client).runInference();
 
-        ArgumentCaptor<List<ModelSignalRecord>> signals = listCaptor();
-        verify(featureModelRepository).insertModelSignals(signals.capture());
-        Assertions.assertEquals(2, signals.getValue().size());
-        Assertions.assertTrue(signals.getValue().stream()
+        ArgumentCaptor<ModelDecisionRecord> decisions = ArgumentCaptor.forClass(ModelDecisionRecord.class);
+        verify(featureModelRepository).insertModelDecision(decisions.capture());
+        ModelDecisionRecord decision = decisions.getValue();
+        Assertions.assertEquals(2, decision.signals().size());
+        Assertions.assertTrue(decision.signals().stream()
                 .anyMatch(record -> "linear-candidate".equals(record.modelName())
                         && "BUY".equals(record.signal())
                         && new BigDecimal("0.700000").equals(record.score())));
-        ArgumentCaptor<List<ActiveModelSignalRecord>> active = listCaptor();
-        verify(featureModelRepository).insertActiveModelSignals(active.capture());
-        Assertions.assertEquals("linear-candidate", active.getValue().getFirst().modelName());
-        Assertions.assertEquals("BUY", active.getValue().getFirst().signal());
+        Assertions.assertEquals("linear-candidate", decision.selectedModel());
+    }
+
+    @Test
+    void revisedInputCreatesANewDecisionAndUnchangedRedeliveryDoesNot() throws Exception {
+        ModelProperties properties = buildProperties();
+        LocalDateTime featureTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0).minusMinutes(10);
+        Map<String, Object> original = completeSnapshot(featureTs, "UP");
+        Map<String, Object> revised = new LinkedHashMap<>(original);
+        revised.put("trend", "DOWN");
+        revised.put("rsi", 20.0d);
+        revised.put("feature_set_hash", "b".repeat(64));
+        Map<String, Object> redelivered = new LinkedHashMap<>(revised);
+        redelivered.put("available_at", featureTs.plusSeconds(5));
+        when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
+                .thenAnswer(new org.mockito.stubbing.Answer<List<Map<String, Object>>>() {
+                    private final java.util.Iterator<Map<String, Object>> snapshots = List.of(original, revised, redelivered, original).iterator();
+                    @Override
+                    public List<Map<String, Object>> answer(org.mockito.invocation.InvocationOnMock call) {
+                        return List.of(snapshots.next());
+                    }
+                });
+        baselineGate();
+        List<ModelDecisionRecord> written = new ArrayList<>();
+        when(featureModelRepository.queryLatestDecisionContext("BTC-USDT", "1m"))
+                .thenAnswer(call -> written.isEmpty() ? "" : written.getLast().contextHash());
+        org.mockito.Mockito.doAnswer(call -> { written.add(call.getArgument(0)); return null; })
+                .when(featureModelRepository).insertModelDecision(any());
+        RuleBasedSignalScheduler scheduler = newScheduler(properties);
+        LocalDateTime before = DateTimeUtil.nowUtc().withNano(0);
+        scheduler.runInference();
+        scheduler.runInference();
+        scheduler.runInference();
+        scheduler.runInference();
+
+        Assertions.assertEquals(3, written.size());
+        Assertions.assertNotEquals(written.get(0).decisionId(), written.get(1).decisionId());
+        Assertions.assertNotEquals(written.get(0).decisionId(), written.get(2).decisionId());
+        Assertions.assertEquals(written.get(0).contextHash(), written.get(2).contextHash());
+        Assertions.assertEquals(written.get(0).signals().getFirst().score(), written.get(2).signals().getFirst().score());
+        Assertions.assertNotEquals(written.get(0).signals().getFirst().score(), written.get(1).signals().getFirst().score());
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        Assertions.assertEquals(58.4d, json.readTree(written.get(0).inputJson()).path("rsi14").asDouble());
+        Assertions.assertEquals(20.0d, json.readTree(written.get(1).inputJson()).path("rsi14").asDouble());
+        for (ModelDecisionRecord decision : written) {
+            Assertions.assertEquals(properties.getSignal().getBuyThreshold(), json.readTree(decision.contextJson()).path("buyThreshold").asDouble());
+            Assertions.assertEquals(featureTs, decision.signals().getFirst().featureTs());
+            Assertions.assertFalse(decision.decidedAt().isBefore(before));
+            Assertions.assertTrue(decision.evaluationTs().isAfter(decision.decidedAt()));
+        }
+    }
+
+    @Test
+    void decisionHistoryReadFailureDoesNotEmitAReplacement() {
+        ModelProperties properties = buildProperties();
+        when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
+                .thenReturn(List.of(completeSnapshot(DateTimeUtil.nowUtc().minusMinutes(10).withNano(0), "UP")));
+        baselineGate();
+        when(featureModelRepository.queryLatestDecisionContext("BTC-USDT", "1m"))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("unavailable"));
+        Assertions.assertThrows(org.springframework.dao.DataAccessResourceFailureException.class, () -> newScheduler(properties).runInference());
+        verify(featureModelRepository, never()).insertModelDecision(any());
+    }
+
+    private void baselineGate() {
+        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24))
+                .thenReturn(new ModelGateMonitorService.ModelGateSnapshot(
+                        "BTC-USDT", 72, "rule-baseline", "linear-candidate", "KEEP_BASELINE",
+                        "rule-baseline", "rule-baseline", "BASELINE_LOCKED", "KEEP_BASELINE", true,
+                        20L, 55.0d, 2.0d, List.of("candidate_unavailable"), Map.of(), Instant.now().toEpochMilli()));
     }
 
     private RuleBasedSignalScheduler newScheduler(ModelProperties properties) {

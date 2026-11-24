@@ -11,7 +11,7 @@ import {
   returnOf,
   type BacktestDraft,
 } from '@/domains/execution'
-import { backtestBody, catalogueFrom, createdRunOf, recentRunsFrom } from '@/domains/execution/model/backtest'
+import { backtestBody, backtestJobOf, catalogueFrom, recentRunsFrom } from '@/domains/execution/model/backtest'
 import { resultFrom } from '@/domains/execution/model/result'
 import { sample, type SampleName } from '@test/fixtures/samples'
 
@@ -47,6 +47,14 @@ describe('backtests · the catalogue', () => {
 })
 
 describe('backtests · the draft', () => {
+  it.each(['-1', '10000', '20000', '2147483647'])('rejects slippage %s before run submission', (slippageBps) => {
+    expect(backtestProblems({ ...newBacktestDraft(NOW), slippageBps })).toHaveProperty('slippageBps')
+  })
+
+  it.each(['0', '9999'])('accepts positive execution price boundaries at %s bps', (slippageBps) => {
+    expect(backtestProblems({ ...newBacktestDraft(NOW), slippageBps })).toEqual({})
+  })
+
   it('starts on MACD over the last day of 1-minute bars with the baseline money settings', () => {
     const draft = newBacktestDraft(NOW)
     expect(draft).toMatchObject({
@@ -120,15 +128,40 @@ describe('backtests · the draft', () => {
 })
 
 describe('backtests · answers', () => {
-  it('reads the new run’s id and how its data was read, and refuses an answer without an id [D-B7-26]', () => {
-    expect(createdRunOf(dataOf('backtests/created'))).toEqual({
-      runId: 'ec38359978774842b42aed75f317fb72',
-      dataVersion: '22bb18953d2149bc',
-      engineMode: 'BAR',
+  it('reads a job: where it has got to, the run it made and how its data was read; refuses one without an id [D-B7-26→M87]', () => {
+    const queued = backtestJobOf(dataOf('backtests/job.queued'))
+    expect(queued).toMatchObject({ status: 'queued', phase: 'queued', cancelRequested: false, runId: undefined })
+    expect(queued.submittedAt).toBeGreaterThan(0)
+    expect(queued.startedAt).toBeUndefined()
+    const done = backtestJobOf(dataOf('backtests/job.succeeded'))
+    expect(done).toMatchObject({
+      status: 'succeeded',
+      phase: 'done',
       dataSource: 'KLINE',
+      engineMode: 'BAR',
+      dataVersion: '13b0fd8ddcd47975',
+      errorCode: undefined,
     })
-    for (const data of [{}, { runId: 'run-1' }, { runId: 'EC38359978774842B42AED75F317FB72' }, null]) {
-      expect(() => createdRunOf(data)).toThrow('回测创建响应格式无效')
+    expect(done.runId).toMatch(/^[a-f0-9]{32}$/)
+    expect(backtestJobOf(dataOf('backtests/job.failed.few-bars'))).toMatchObject({
+      status: 'failed',
+      errorCode: 40_001,
+      runId: undefined,
+    })
+    expect(backtestJobOf(dataOf('backtests/job.cancel'))).toMatchObject({
+      status: 'running',
+      phase: 'running-strategy',
+      cancelRequested: true,
+    })
+    for (const data of [
+      {},
+      { jobId: 'job-1', status: 'QUEUED' },
+      { jobId: '0a1b2c3d4e5f60718293a4b5c6d7e8f9', status: 'PAUSED' },
+      // A job that says it succeeded must name its run.
+      { jobId: '0a1b2c3d4e5f60718293a4b5c6d7e8f9', status: 'SUCCEEDED' },
+      null,
+    ]) {
+      expect(() => backtestJobOf(data)).toThrow('回测任务响应格式无效')
     }
   })
 

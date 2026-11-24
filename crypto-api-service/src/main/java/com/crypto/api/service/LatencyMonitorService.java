@@ -74,7 +74,7 @@ public class LatencyMonitorService {
         measureTableFreshness("dws_depth_liquidity_1m", "window_end");
         measureTableFreshness("dws_funding_rate_1h", "bucket_time");
         measureTableFreshness("ads_feature_snapshot_1m", "ts");
-        measureTableFreshness("ads_model_signal_active_1m", "ts");
+        measureTableFreshness("ads_model_active_decision", "decided_at");
     }
 
     private void measureTableFreshness(String table, String timeColumn) {

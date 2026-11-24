@@ -11,8 +11,9 @@ import {
   type PaperDraft,
   type PaperSnapshot,
 } from '@/domains/execution'
-import { refusalText } from '@/shared/lib/errors'
+import { ApiError, refusalText } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
+import { feedFeedback } from './feed-feedback'
 
 const TIME = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -31,7 +32,7 @@ interface FeedOutcome {
 
 export interface Paper {
   read: UseQueryResult<PaperSnapshot>
-  /** A start or a feed is under way; the others wait for it. */
+  /** A start, a feed, a stop or a delete is under way; the others wait for it. */
   busy: boolean
   /** What the last feed did, for the account it was made for. */
   outcome: FeedOutcome | undefined
@@ -39,19 +40,24 @@ export interface Paper {
   startFailure: string | undefined
   feedRealtime: () => void
   feedDebug: (bar: { open: number; close: number; signal: BarSignal }) => void
+  /** Makes the account read-only; says so, or why not. */
+  stop: () => void
+  /** Deletes the account; true once the backend confirmed it. */
+  remove: () => Promise<boolean>
 }
 
 /**
  * One paper account and what can be done to it. Writes never overlap. A feed's answer is applied only
  * to the account it was made for and only while the page is open; it says whether the account moved
- * on (the backend ignores a bar no newer than the last without saying so), and the usage event is sent
- * only when it did.
+ * on (the backend says whether it took the bar, and why not), and the usage event is sent only when it did.
  */
 export function usePaper(platform: Platform, accountId: string | undefined): Paper {
   const client = useQueryClient()
   const read = useQuery({ ...executionQueries.paper(platform, accountId ?? ''), enabled: accountId !== undefined })
   const startMutation = useMutation(executionMutations.startPaper(platform))
   const feedMutation = useMutation(executionMutations.feed(platform))
+  const stopMutation = useMutation(executionMutations.stopPaper(platform))
+  const deleteMutation = useMutation(executionMutations.deletePaper(platform))
   const kpi = useMutation(cognitionMutations.kpiEvent(platform))
   const [outcome, setOutcome] = useState<FeedOutcome | undefined>(undefined)
   // Ends the page's requests when it is left: a resource to release, made in the effect so StrictMode's
@@ -70,7 +76,10 @@ export function usePaper(platform: Platform, accountId: string | undefined): Pap
     shown.current = accountId
   }, [accountId])
 
-  const busy = startMutation.isPending || feedMutation.isPending
+  const busy = startMutation.isPending || feedMutation.isPending || stopMutation.isPending || deleteMutation.isPending
+  const listChanged = (): void => {
+    void client.invalidateQueries({ queryKey: executionQueries.paperAccountsKey() })
+  }
 
   const feed = async (
     kind: 'realtime' | 'debug',
@@ -90,23 +99,30 @@ export function usePaper(platform: Platform, accountId: string | undefined): Pap
           : { kind: 'debug', accountId, interval, bar, at, signal },
       )
       if (signal.aborted || shown.current !== accountId) return
-      if (!advanced(before, after)) {
-        // The answer to an ignored bar leaves out the feed fields (mode, signal, sources): it is not
-        // written over what was known; the account is read again instead.
-        void client.invalidateQueries({ queryKey: executionQueries.paperKey(accountId) })
+      client.setQueryData(executionQueries.paperKey(accountId), after)
+      const progress = kind === 'realtime' ? after.feedProgress : undefined
+      if (progress !== undefined) {
+        const feedback = feedFeedback(progress)
+        setOutcome({ accountId, tone: feedback.tone, text: feedback.text })
+        if (!advanced(after) || progress.status !== 'current' || progress.recovered !== 0) return
+      }
+      if (!advanced(after)) {
         setOutcome({
           accountId,
           tone: 'neutral',
-          text: '没有新 Bar：后端忽略了不晚于最新一根的 Bar，账户没有变化。',
+          text:
+            after.rejectReason === 'stale'
+              ? '这根 Bar 早于账户的最新一根，后端没有采纳，账户没有变化。'
+              : '没有新 Bar：后端已有同一时刻的 Bar，账户没有变化。',
         })
         return
       }
-      client.setQueryData(executionQueries.paperKey(accountId), after)
-      setOutcome({
-        accountId,
-        tone: 'brand',
-        text: `已推进到 ${after.lastBarAt === undefined ? '—' : TIME.format(after.lastBarAt)} 的 Bar。`,
-      })
+      if (progress === undefined)
+        setOutcome({
+          accountId,
+          tone: 'brand',
+          text: `已推进到 ${after.lastBarAt === undefined ? '—' : TIME.format(after.lastBarAt)} 的 Bar。`,
+        })
       const event = paperSignalEvent(
         after,
         kind === 'realtime' || bar === undefined
@@ -131,6 +147,10 @@ export function usePaper(platform: Platform, accountId: string | undefined): Pap
       kpi.mutate({ eventType: 'paper_trading_signal', alertId: undefined, clientTs: Date.now(), ...event })
     } catch (error) {
       if (signal.aborted || shown.current !== accountId) return
+      // 409: the account was stopped elsewhere; read it again so the page shows it read-only.
+      if (error instanceof ApiError && error.status === 409) {
+        void client.invalidateQueries({ queryKey: executionQueries.paperKey(accountId) })
+      }
       setOutcome({
         accountId,
         tone: 'warning',
@@ -144,9 +164,39 @@ export function usePaper(platform: Platform, accountId: string | undefined): Pap
     try {
       const snapshot = await startMutation.mutateAsync(draft)
       client.setQueryData(executionQueries.paperKey(snapshot.accountId), snapshot)
+      listChanged()
       return snapshot
     } catch {
       return undefined
+    }
+  }
+
+  const stop = async (): Promise<void> => {
+    if (busy || accountId === undefined) return
+    await client.cancelQueries({ queryKey: executionQueries.paperKey(accountId) })
+    try {
+      const after = await stopMutation.mutateAsync(accountId)
+      listChanged()
+      if (open.current?.signal.aborted === true || shown.current !== accountId) return
+      client.setQueryData(executionQueries.paperKey(accountId), after)
+      setOutcome({ accountId, tone: 'neutral', text: '账户已停止：只读，不再接受喂数，后端也不再自动推进。' })
+    } catch (error) {
+      if (open.current?.signal.aborted === true || shown.current !== accountId) return
+      setOutcome({ accountId, tone: 'warning', text: `停止失败：${refusalText(error)}。账户保持原样。` })
+    }
+  }
+
+  const remove = async (): Promise<boolean> => {
+    if (busy || accountId === undefined) return false
+    try {
+      await deleteMutation.mutateAsync(accountId)
+      client.removeQueries({ queryKey: executionQueries.paperKey(accountId) })
+      listChanged()
+      return true
+    } catch (error) {
+      if (open.current?.signal.aborted === true || shown.current !== accountId) return false
+      setOutcome({ accountId, tone: 'warning', text: `删除失败：${refusalText(error)}。账户保持原样。` })
+      return false
     }
   }
 
@@ -162,5 +212,9 @@ export function usePaper(platform: Platform, accountId: string | undefined): Pap
     feedDebug: (bar) => {
       void feed('debug', bar)
     },
+    stop: () => {
+      void stop()
+    },
+    remove,
   }
 }

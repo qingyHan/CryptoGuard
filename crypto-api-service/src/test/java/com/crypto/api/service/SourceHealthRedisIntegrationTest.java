@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 仅使用一次性 Redis 容器，验证生产读取服务，不覆盖正在运行的采集键。 */
 @Tag("integration")
+@SuppressWarnings("resource")
 class SourceHealthRedisIntegrationTest {
     @Test
     void rejectsInvalidTimesAndRecoversUsingActualRedis() throws Exception {

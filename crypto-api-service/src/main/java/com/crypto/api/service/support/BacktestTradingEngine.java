@@ -17,7 +17,7 @@ import java.util.List;
 
 /**
  * 回测交易执行引擎 — 统一处理买入/卖出/持仓结算/资金曲线记录，
- * 消除 BacktestService 中各回测方法的重复交易逻辑。
+ * 供注册策略与模拟盘共用同一套成交和资金口径。
  *
  * <p>用法：构造 → 每根 bar 调用 {@link #onBar} → {@link #closePosition} → {@link #getResult}</p>
  *
@@ -65,9 +65,10 @@ public class BacktestTradingEngine {
                 ? new BigDecimal("0.001")
                 : params.getFeeRate();
 
+        validateSlippage(params.getSlippageBps());
         int slippageBps = params.getSlippageBps() == null ? 5 : params.getSlippageBps();
         this.slippageRate = BigDecimal.valueOf(slippageBps)
-                .divide(new BigDecimal("10000"), 8, RoundingMode.HALF_UP);
+                .divide(BigDecimal.valueOf(BacktestParams.BASIS_POINTS_PER_UNIT), 8, RoundingMode.HALF_UP);
 
         BigDecimal ps = params.getPositionSize() == null ? new BigDecimal("0.95") : params.getPositionSize();
         if (ps.compareTo(BigDecimal.ZERO) <= 0 || ps.compareTo(BigDecimal.ONE) > 0) {
@@ -83,7 +84,7 @@ public class BacktestTradingEngine {
      * <li>按本 bar <b>收盘价</b>记录资金曲线（反映成交后持仓）；</li>
      * <li>对本 bar 信号做边沿检测（信号方向切换才登记），登记待下一根 bar 成交。</li>
      * </ol>
-     * HOLD 会重置边沿（与历史 BacktestService 路径语义一致：HOLD 之后再次出现同向信号视为新边沿）。
+     * HOLD 会重置边沿，之后再次出现同向信号视为新边沿。
      */
     public void onBar(long timestamp, BigDecimal openPrice, BigDecimal closePrice,
                       String signal, String signalLabel) {
@@ -144,6 +145,19 @@ public class BacktestTradingEngine {
         return result;
     }
 
+    public BigDecimal getInitialCash() {
+        return initialCash;
+    }
+
+    /**
+     * 期末权益：资金曲线末点（现金 + 持仓按该 bar 收盘价估值）；尚无 bar 时即当前现金。
+     * 模拟盘持仓期间据此计算收益，回测强制平仓后与现金相等。
+     */
+    public BigDecimal getMarkedEquity() {
+        List<EquityPoint> curve = result.getEquityCurve();
+        return curve.isEmpty() ? cash : curve.get(curve.size() - 1).getEquity();
+    }
+
     public BigDecimal getCash() {
         return cash;
     }
@@ -164,9 +178,21 @@ public class BacktestTradingEngine {
      * Restore an engine from a persisted state while keeping the same execution code path.
      */
     public static BacktestTradingEngine restore(String strategyName, BacktestParams params, State state) {
-        BacktestTradingEngine engine = new BacktestTradingEngine(strategyName, params);
+        BacktestTradingEngine engine;
+        try {
+            engine = new BacktestTradingEngine(strategyName, params);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalStateException("Persisted trading execution parameters are invalid", invalid);
+        }
         engine.restoreState(state);
         return engine;
+    }
+
+    /** HTTP 以外的任务与恢复入口也必须满足正成交价的滑点边界。 */
+    public static void validateSlippage(Integer bps) {
+        if (bps != null && (bps < 0 || bps > BacktestParams.MAX_SLIPPAGE_BPS)) {
+            throw new IllegalArgumentException("slippageBps must be between 0 and " + BacktestParams.MAX_SLIPPAGE_BPS);
+        }
     }
 
     public State snapshotState() {
@@ -252,7 +278,7 @@ public class BacktestTradingEngine {
         cash = cash.subtract(buyAmount).subtract(fee);
         positionCost = positionCost.add(buyAmount).add(fee);
         totalFees = totalFees.add(fee);
-        totalSlippage = totalSlippage.add(buyAmount.multiply(slippageRate));
+        totalSlippage = totalSlippage.add(effectivePrice.subtract(currentPrice).multiply(quantity));
 
         Trade trade = new Trade();
         trade.setTimestamp(timestamp);

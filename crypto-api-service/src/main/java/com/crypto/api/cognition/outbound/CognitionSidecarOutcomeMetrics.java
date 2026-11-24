@@ -38,4 +38,17 @@ public class CognitionSidecarOutcomeMetrics implements CognitionSidecarOutcomeRe
                     capability.tagValue(), exception.getClass().getSimpleName());
         }
     }
+
+    @Override
+    public void recordEvidenceSourceDegraded(String source, String status) {
+        try {
+            meterRegistry.counter(
+                    "cognition.evidence.source.degraded",
+                    "source", source == null ? "UNKNOWN" : source,
+                    "status", status == null ? "UNAVAILABLE" : status).increment();
+        } catch (RuntimeException exception) {
+            log.warn("证据源降级指标记录失败: source={}, failureType={}",
+                    source, exception.getClass().getSimpleName());
+        }
+    }
 }

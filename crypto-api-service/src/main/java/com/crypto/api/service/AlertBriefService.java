@@ -15,7 +15,6 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -203,7 +202,13 @@ public class AlertBriefService {
                 .set(AlertRecordPO::getUpdatedAt, DateTimeUtil.nowUtc());
         int updated = alertRecordMapper.update(null, updateWrapper);
         if (updated > 0) {
-            webSocketPushService.pushAlertBrief(existing.getTenantId(), existing.getUserId(), brief);
+            try {
+                webSocketPushService.pushAlertBrief(existing.getTenantId(), existing.getUserId(), brief);
+            } catch (RuntimeException pushFailed) {
+                // 简报已入库，告警详情照样能读到；推送失败只是没有实时到达（推送服务已计数），不算生成失败
+                log.warn("Alert brief stored but its realtime push failed: alertId={}, reason={}",
+                        existing.getAlertId(), FailureDiagnostics.exceptionType(pushFailed));
+            }
             recordBriefKpiEvent(existing, brief);
         }
     }

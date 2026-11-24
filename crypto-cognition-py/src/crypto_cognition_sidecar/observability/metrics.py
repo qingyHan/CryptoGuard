@@ -2,7 +2,33 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from prometheus_client import Counter
+
+
+class CepCompilationPath(StrEnum):
+    DETERMINISTIC = "deterministic"
+    MODEL = "model"
+    FAILED = "failed"
+
+
+class CepCompilationReason(StrEnum):
+    NONE = "none"
+    INPUT_INVALID = "input_invalid"
+    MODEL_UNAVAILABLE = "model_unavailable"
+    INVALID_MODEL_RULE = "invalid_model_rule"
+    CALL_FAILED = "call_failed"
+
+
+CEP_COMPILATIONS = Counter(
+    "cognition_cep_compilations", "Final CEP compilation path and outcome.", ("path", "reason")
+)
+
+
+def record_cep_compilation(path: CepCompilationPath, reason: CepCompilationReason) -> None:
+    CEP_COMPILATIONS.labels(path=path.value, reason=reason.value).inc()
+
 
 AGENT_TOOL_INVOCATIONS = Counter(
     "agent_tool_invocations",
@@ -13,6 +39,13 @@ AGENT_TOOL_INVOCATIONS = Counter(
 AGENT_CITATION_LINT_REJECTIONS = Counter(
     "agent_citation_lint_rejections",
     "CitationLinter failed validations.",
+)
+
+# kind 只取 call / failure 两个值（成功调用记录、失败尝试记录）。
+LLM_CALL_LOG_WRITE_FAILURES = Counter(
+    "cognition_llm_call_log_write_failures",
+    "Failed writes of the LLM call audit row to ClickHouse cog_llm_call_log.",
+    ("kind",),
 )
 
 
@@ -31,3 +64,7 @@ def record_agent_tool_invocation(
 
 def record_agent_citation_lint_rejection() -> None:
     AGENT_CITATION_LINT_REJECTIONS.inc()
+
+
+def record_llm_call_log_write_failure(kind: str) -> None:
+    LLM_CALL_LOG_WRITE_FAILURES.labels(kind=kind).inc()

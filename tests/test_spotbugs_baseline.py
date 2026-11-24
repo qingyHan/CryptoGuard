@@ -26,7 +26,9 @@ def test_spotbugs_ratchet_accepts_decreases(tmp_path: Path) -> None:
     assert MODULE.compare(tmp_path, {"module-a": {"EI_EXPOSE_REP": 2}}) == []
 
 
-def test_spotbugs_ratchet_rejects_new_type_increase_and_priority_one(tmp_path: Path) -> None:
+def test_spotbugs_ratchet_rejects_new_type_increase_and_priority_one(
+    tmp_path: Path,
+) -> None:
     _write_report(
         tmp_path,
         "module-a",
@@ -41,4 +43,7 @@ def test_spotbugs_ratchet_rejects_new_type_increase_and_priority_one(tmp_path: P
 
     assert any("priority-1" in failure for failure in failures)
     assert any("EI_EXPOSE_REP increased" in failure for failure in failures)
-    assert any("NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE increased" in failure for failure in failures)
+    assert any(
+        "NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE increased" in failure
+        for failure in failures
+    )

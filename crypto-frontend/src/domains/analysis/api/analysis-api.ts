@@ -12,11 +12,11 @@ import {
 } from '../model/context'
 import { pivotLevelsFrom, type PivotLevels } from '../model/levels'
 import {
-  driftFrom,
+  driftReportFrom,
   governanceDecisionFrom,
   outcomesFrom,
   signalTimelineFrom,
-  type DriftReading,
+  type DriftReport,
   type GovernanceDecision,
   type Outcomes,
   type SignalTimeline,
@@ -132,11 +132,11 @@ export function fetchExchangeFlow(http: HttpClient, symbol: string, signal: Abor
   })
 }
 
-export function fetchDrift(http: HttpClient, symbol: string, signal: AbortSignal): Promise<readonly DriftReading[]> {
+export function fetchDrift(http: HttpClient, symbol: string, signal: AbortSignal): Promise<DriftReport> {
   return http.send(analysisEndpoints.drift, {
     query: asQuery({ symbol, limit: DRIFT_LIMIT }),
     signal,
-    parse: driftFrom,
+    parse: driftReportFrom,
   })
 }
 

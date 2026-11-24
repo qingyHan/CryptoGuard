@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Map;
 
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -26,7 +26,7 @@ class AlertNotificationRetrySchedulerTest {
 
         scheduler.retryFailedDeliveries();
 
-        verify(routingService, never()).retryFailedDeliveries(isNull(), isNull(), org.mockito.ArgumentMatchers.anyInt());
+        verify(routingService, never()).retryFailedDeliveriesSystem(anyInt());
         verify(coordinator, never()).run(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
     }
 
@@ -36,7 +36,7 @@ class AlertNotificationRetrySchedulerTest {
         properties.setRetryEnabled(true);
         properties.setRetryBatchLimit(7);
         AlertNotificationRoutingService routingService = mock(AlertNotificationRoutingService.class);
-        when(routingService.retryFailedDeliveries(null, null, 7)).thenReturn(Map.of("scanned", 0));
+        when(routingService.retryFailedDeliveriesSystem(7)).thenReturn(Map.of("scanned", 0));
         ScheduledJobCoordinator coordinator = mock(ScheduledJobCoordinator.class);
         doAnswer(invocation -> {
             invocation.<Runnable>getArgument(1).run();
@@ -49,7 +49,7 @@ class AlertNotificationRetrySchedulerTest {
 
         scheduler.retryFailedDeliveries();
 
-        verify(routingService).retryFailedDeliveries(null, null, 7);
+        verify(routingService).retryFailedDeliveriesSystem(7);
         verify(coordinator).run(
                 org.mockito.ArgumentMatchers.eq(AlertNotificationRetryScheduler.JOB_NAME),
                 org.mockito.ArgumentMatchers.any());

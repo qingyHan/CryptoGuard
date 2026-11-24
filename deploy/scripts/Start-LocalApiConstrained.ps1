@@ -99,10 +99,8 @@ $env:MYSQL_PORT = "23307"
 $env:MYSQL_USER = "crypto_app"
 $env:MYSQL_PASSWORD = $env:MYSQL_APP_PASSWORD
 $env:CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER = "$($env:MYSQL_MIGRATION_USER)@%"
-$env:CLICKHOUSE_HOST = "127.0.0.1"
-$env:CLICKHOUSE_PORT = "18123"
-$env:CLICKHOUSE_HTTP_URL = "http://127.0.0.1:18123"
-$env:CLICKHOUSE_JDBC_URL = "jdbc:clickhouse://127.0.0.1:18123/crypto_data?serverTimezone=UTC"
+$clickHouseDatabase = if ($env:CLICKHOUSE_DB) { $env:CLICKHOUSE_DB } else { "crypto_data" }
+$env:CLICKHOUSE_JDBC_URL = "jdbc:clickhouse://127.0.0.1:18123/${clickHouseDatabase}?serverTimezone=UTC"
 $env:REDIS_HOST = "127.0.0.1"
 $env:REDIS_PORT = "17379"
 $env:KAFKA_BOOTSTRAP_SERVERS = "127.0.0.1:19092"
@@ -138,6 +136,7 @@ $arguments = @(
     "-Xms256m",
     "-Xmx640m",
     "-XX:+UseG1GC",
+    "-Dserver.address=127.0.0.1",
     "-Dserver.port=$Port",
     "-jar",
     $jar.FullName

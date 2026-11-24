@@ -185,7 +185,8 @@ class ClickHouseDqRepository {
             params.add(normalizedSymbol);
         }
         if (exchange != null && !exchange.isBlank()) {
-            sql.append("AND exchange = ? ");
+            // FR-45：隔离事件的交易所为小写，筛选大小写不敏感
+            sql.append("AND lower(exchange) = lower(?) ");
             params.add(exchange.trim());
         }
         if (reasonCode != null && !reasonCode.isBlank()) {
