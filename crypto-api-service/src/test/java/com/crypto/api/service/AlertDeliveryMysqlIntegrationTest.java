@@ -30,22 +30,25 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import com.alibaba.druid.pool.DruidDataSource;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.junit.jupiter.params.provider.CsvSource;
+
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.List;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import static org.mockito.AdditionalAnswers.delegatesTo;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import com.alibaba.druid.pool.DruidDataSource;
-import org.springframework.dao.DataAccessResourceFailureException;
+
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -107,8 +110,8 @@ class AlertDeliveryMysqlIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void expiredHttpClaimCannotOverwriteItsSuccessor(boolean successorSucceeds) throws Exception {
+    @CsvSource({"true, ALERT", "false, ALERT", "true, ALERT_DIGEST", "false, ALERT_DIGEST"})
+    void expiredHttpClaimCannotOverwriteItsSuccessor(boolean successorSucceeds, String type) throws Exception {
         var database = deliveryDatabase();
         var deliveries = database.deliveries();
         var manager = database.manager();
@@ -117,6 +120,8 @@ class AlertDeliveryMysqlIntegrationTest {
         var recipients = new AlertNotificationRecipientAccess(users);
         var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
         var row = retryableDelivery(now.get());
+        row.setNotificationType(type);
+        if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type)) row.setDeliveryStatus("PENDING");
         deliveries.insert(row);
         var slow = mock(AlertNotificationChannelClient.class);
         var fast = mock(AlertNotificationChannelClient.class);
@@ -138,15 +143,16 @@ class AlertDeliveryMysqlIntegrationTest {
         var first = new AlertNotificationDispatcher(deliveries, realtime, slow, recipients, manager, now::get, 8);
         var second = new AlertNotificationDispatcher(deliveries, realtime, fast, recipients, manager, now::get, 8);
         try (var pool = Executors.newFixedThreadPool(1)) {
-            var running = pool.submit(() -> first.retryFailedDeliveries(1L, 42L, 1));
+            var running = pool.submit(() -> dispatch(first, row));
             assertTrue(entered.await(10, TimeUnit.SECONDS));
             var claimed = deliveries.selectById(row.getId());
             assertNotNull(claimed.getClaimToken());
             assertEquals(1, claimed.getAttemptCount());
+            assertNull(dispatch(second, row), "未过期的认领不能被第二个执行者重复发送");
             now.set(now.get().plusSeconds(31));
-            second.retryFailedDeliveries(1L, 42L, 1);
+            dispatch(second, row);
             release.countDown();
-            assertEquals(1, running.get(10, TimeUnit.SECONDS).get("skipped"));
+            assertNull(running.get(10, TimeUnit.SECONDS));
         } finally {
             release.countDown();
         }
@@ -155,13 +161,14 @@ class AlertDeliveryMysqlIntegrationTest {
         assertEquals(successorSucceeds ? "NEW_ACCEPTED" : "NEW_FAILED", result.getRoutingReason());
         assertEquals(2, result.getAttemptCount());
         assertNull(result.getClaimToken());
-        verify(slow).sendPayload(any(), any(), eq(row.getIdempotencyKey()));
-        verify(fast).sendPayload(any(), any(), eq(row.getIdempotencyKey()));
+        verify(slow).sendPayload(any(), any(), eq(outboundKey(row)));
+        verify(fast).sendPayload(any(), any(), eq(outboundKey(row)));
         deliveries.deleteById(row.getId());
     }
 
-    @Test
-    void acceptedHttpDeliveryCanBeReclaimedAfterWritebackFailureAndRestart() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"ALERT, 1", "ALERT, 2", "ALERT_DIGEST, 1", "ALERT_DIGEST, 2"})
+    void acceptedHttpDeliveryCanBeReclaimedAfterWritebackFailureAndRestart(String type, int maxAttempts) throws Exception {
         var database = deliveryDatabase();
         var deliveries = database.deliveries();
         var faulty = mock(AlertNotificationDeliveryMapper.class, delegatesTo(deliveries));
@@ -172,44 +179,53 @@ class AlertDeliveryMysqlIntegrationTest {
         }).when(faulty).updateById(any(AlertNotificationDelivery.class));
         var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
         var row = retryableDelivery(now.get());
+        row.setNotificationType(type);
+        if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type)) row.setDeliveryStatus("PENDING");
         deliveries.insert(row);
         var client = mock(AlertNotificationChannelClient.class);
         when(client.sendPayload(any(), any(), any())).thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("ACCEPTED"));
         var recipients = recipientAccess();
         var first = new AlertNotificationDispatcher(faulty, mock(RealtimeEventPublisher.class), client, recipients,
-                database.manager(), now::get, 8);
-        assertEquals(1, first.retryFailedDeliveries(1L, 42L, 1).get("failed"));
+                database.manager(), now::get, maxAttempts);
+        if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type)) {
+            assertThrows(DataAccessResourceFailureException.class, () -> first.dispatchDigest(row.getId()));
+        } else {
+            assertEquals(1, first.retryFailedDeliveries(1L, 42L, 1).get("failed"));
+        }
         var claimed = deliveries.selectById(row.getId());
-        assertEquals("FAILED", claimed.getDeliveryStatus());
+        assertEquals(AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type) ? "PENDING" : "FAILED", claimed.getDeliveryStatus());
         assertNotNull(claimed.getClaimToken());
         assertEquals(1, claimed.getAttemptCount());
         now.set(now.get().plusSeconds(31));
         var restarted = new AlertNotificationDispatcher(deliveries, mock(RealtimeEventPublisher.class), client, recipients,
-                database.manager(), now::get, 8);
-        assertEquals(1, restarted.retryFailedDeliveries(1L, 42L, 1).get("delivered"));
-        assertEquals(2, deliveries.selectById(row.getId()).getAttemptCount());
+                database.manager(), now::get, maxAttempts);
+        assertEquals(maxAttempts == 1 ? "DEAD_LETTER" : "DELIVERED", dispatch(restarted, row));
+        assertEquals(maxAttempts, deliveries.selectById(row.getId()).getAttemptCount());
         assertNull(deliveries.selectById(row.getId()).getClaimToken());
-        verify(client, times(2)).sendPayload(any(), any(), eq(row.getIdempotencyKey()));
+        assertNull(dispatch(restarted, row), "终态任务不应再次进入外送");
+        verify(client, times(maxAttempts)).sendPayload(any(), any(), eq(outboundKey(row)));
         deliveries.deleteById(row.getId());
     }
 
-    @Test
-    void lostWorkersConsumeAttemptBudgetAndCannotSendAfterItIsExhausted() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"ALERT", "ALERT_DIGEST"})
+    void lostWorkersConsumeAttemptBudgetAndCannotSendAfterItIsExhausted(String type) throws Exception {
         var database = deliveryDatabase();
         var deliveries = database.deliveries();
         var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
         var row = retryableDelivery(now.get());
+        row.setNotificationType(type);
         deliveries.insert(row);
         var client = mock(AlertNotificationChannelClient.class);
         when(client.sendPayload(any(), any(), any())).thenThrow(new AssertionError("synthetic worker loss after claim"));
         var dispatcher = new AlertNotificationDispatcher(deliveries, mock(RealtimeEventPublisher.class), client, recipientAccess(),
                 database.manager(), now::get, 2);
         for (int attempt = 1; attempt <= 2; attempt++) {
-            assertThrows(AssertionError.class, () -> dispatcher.retryFailedDeliveries(1L, 42L, 1));
+            assertThrows(AssertionError.class, () -> dispatch(dispatcher, row));
             assertEquals(attempt, deliveries.selectById(row.getId()).getAttemptCount());
             now.set(now.get().plusSeconds(31));
         }
-        assertEquals(1, dispatcher.retryFailedDeliveries(1L, 42L, 1).get("deadLettered"));
+        assertEquals("DEAD_LETTER", dispatch(dispatcher, row));
         var exhausted = deliveries.selectById(row.getId());
         assertEquals("DEAD_LETTER", exhausted.getDeliveryStatus());
         assertEquals(2, exhausted.getAttemptCount());
@@ -217,6 +233,21 @@ class AlertDeliveryMysqlIntegrationTest {
         assertNull(exhausted.getNextAttemptAt());
         verify(client, times(2)).sendPayload(any(), any(), any());
         deliveries.deleteById(row.getId());
+    }
+
+    private String dispatch(AlertNotificationDispatcher dispatcher, AlertNotificationDelivery row) {
+        if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(row.getNotificationType())) {
+            return dispatcher.dispatchDigest(row.getId());
+        }
+        var result = dispatcher.retryFailedDeliveries(1L, 42L, 1);
+        if (Integer.valueOf(1).equals(result.get("delivered"))) return "DELIVERED";
+        if (Integer.valueOf(1).equals(result.get("deadLettered"))) return "DEAD_LETTER";
+        return null;
+    }
+
+    private String outboundKey(AlertNotificationDelivery row) {
+        return row.getIdempotencyKey() + (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(row.getNotificationType())
+                ? ":t1:u42" : "");
     }
 
     @Test

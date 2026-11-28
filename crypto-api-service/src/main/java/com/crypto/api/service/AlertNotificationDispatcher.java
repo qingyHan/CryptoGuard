@@ -36,7 +36,7 @@ import static com.crypto.api.service.AlertNotificationRoutingService.*;
  */
 @Slf4j
 @Service
-public class AlertNotificationDispatcher {
+public final class AlertNotificationDispatcher {
     private final AlertNotificationDeliveryMapper mapper;
     private final RealtimeEventPublisher webSocketPushService;
     private final AlertNotificationChannelClient channelClient;
@@ -155,9 +155,20 @@ public class AlertNotificationDispatcher {
     }
 
     private String dispatchCandidate(Long tenantId, Long userId, String status, Long candidateId) {
+        return dispatchCandidate(eligible(tenantId, userId, status).eq("id", candidateId));
+    }
+
+    String dispatchDigest(Long candidateId) {
+        return dispatchCandidate(new QueryWrapper<AlertNotificationDelivery>()
+                .eq("id", candidateId)
+                .eq("notification_type", AlertNotificationDelivery.TYPE_ALERT_DIGEST)
+                .in("delivery_status", STATUS_PENDING, STATUS_FAILED)
+                .and(q -> q.isNull("next_attempt_at").or().le("next_attempt_at", clock.get())));
+    }
+
+    private String dispatchCandidate(QueryWrapper<AlertNotificationDelivery> eligibility) {
         ClaimedDelivery claimed = transaction.execute(tx -> {
-            AlertNotificationDelivery row = mapper.selectOne(eligible(tenantId, userId, status)
-                    .eq("id", candidateId).last("LIMIT 1 FOR UPDATE SKIP LOCKED"));
+            AlertNotificationDelivery row = mapper.selectOne(eligibility.last("LIMIT 1 FOR UPDATE SKIP LOCKED"));
             if (row == null) {
                 return null;
             }
@@ -178,15 +189,15 @@ public class AlertNotificationDispatcher {
             attempt = channelClient.sendPayload(
                     row.getChannel(),
                     claimed.payload(),
-                    row.getIdempotencyKey() == null ? "delivery:" + row.getId() : row.getIdempotencyKey());
-        } catch (Exception ex) {
+                    outboundIdempotencyKey(row));
+        } catch (RuntimeException ex) {
             attempt = AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION");
         }
         final AlertNotificationChannelClient.DeliveryAttempt finalAttempt = attempt;
         return transaction.execute(tx -> {
             AlertNotificationDelivery owned = mapper.selectOne(new QueryWrapper<AlertNotificationDelivery>()
                     .eq("id", row.getId()).eq("claim_token", row.getClaimToken())
-                    .eq("delivery_status", status)
+                    .eq("delivery_status", row.getDeliveryStatus())
                     .last("LIMIT 1 FOR UPDATE"));
             if (owned == null) {
                 if (meterRegistry != null) {
@@ -220,7 +231,9 @@ public class AlertNotificationDispatcher {
             return ClaimedDelivery.completed(
                     finalizeDelivery(row, AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION"), now));
         }
-        if (now.getHour() >= 22 || now.getHour() < 7) {
+        // 日摘要由自己的 UTC cron 决定发送时间，普通告警继续遵守静默期。
+        if (!AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(row.getNotificationType())
+                && (now.getHour() >= 22 || now.getHour() < 7)) {
             row.setNextAttemptAt((now.getHour() >= 22 ? now.toLocalDate().plusDays(1) : now.toLocalDate())
                     .atTime(7, 0));
             row.setDeliveryStatus(STATUS_PENDING);
@@ -241,6 +254,15 @@ public class AlertNotificationDispatcher {
         row.setUpdatedAt(now);
         if (mapper.updateById(row) != 1) throw new IllegalStateException("通知任务认领写回失败");
         return ClaimedDelivery.external(row, payload);
+    }
+
+    private String outboundIdempotencyKey(AlertNotificationDelivery row) {
+        String base = row.getIdempotencyKey() == null ? "delivery:" + row.getId() : row.getIdempotencyKey();
+        if (!AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(row.getNotificationType())) {
+            return base;
+        }
+        String suffix = ":t" + row.getTenantId() + ":u" + row.getUserId();
+        return base.endsWith(suffix) ? base : base + suffix;
     }
 
     private QueryWrapper<AlertNotificationDelivery> eligible(Long tenantId, Long userId, String status) {
@@ -303,7 +325,7 @@ public class AlertNotificationDispatcher {
                             row.getIdempotencyKey() == null ? "delivery:" + row.getId() : row.getIdempotencyKey());
                 }
             }
-        } catch (Exception ex) {
+        } catch (RuntimeException ex) {
             attempt = AlertNotificationChannelClient.DeliveryAttempt.failed("DELIVERY_EXCEPTION");
         }
         return finalizeDelivery(row, attempt, now);

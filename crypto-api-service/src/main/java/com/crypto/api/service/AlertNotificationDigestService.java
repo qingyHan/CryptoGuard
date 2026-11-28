@@ -26,20 +26,17 @@ import java.util.stream.Collectors;
  * 将上一 UTC 自然日的非严重告警聚合成用户级邮件摘要。
  *
  * <p>摘要只消费已成功进入站内通知的审计记录，并要求存在显式启用的邮件规则。每个用户和窗口使用稳定
- * 幂等键；载荷在外送前持久化，使进程崩溃或提供方失败后仍能按原内容重试。</p>
+ * 幂等键；持久化后由统一分发器认领、记账和外送，摘要不自行更新投递终态。</p>
  */
 @Slf4j
 @Service
 public class AlertNotificationDigestService {
 
-    static final String STATUS_PENDING = "PENDING";
-    private static final String RECIPIENT_SCOPE_CHANGED = "DIGEST_" + AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED;
-
     private final NotificationProperties properties;
     private final AlertNotificationDeliveryMapper deliveryMapper;
     private final AlertNotificationRuleMapper ruleMapper;
     private final AlertNotificationChannelClient channelClient;
-    private final AlertNotificationRecipientAccess recipients;
+    private final AlertNotificationDispatcher dispatcher;
     private final Supplier<LocalDateTime> utcClock;
 
     @Autowired
@@ -48,8 +45,8 @@ public class AlertNotificationDigestService {
             AlertNotificationDeliveryMapper deliveryMapper,
             AlertNotificationRuleMapper ruleMapper,
             AlertNotificationChannelClient channelClient,
-            AlertNotificationRecipientAccess recipients) {
-        this(properties, deliveryMapper, ruleMapper, channelClient, recipients, DateTimeUtil::nowUtc);
+            AlertNotificationDispatcher dispatcher) {
+        this(properties, deliveryMapper, ruleMapper, channelClient, dispatcher, DateTimeUtil::nowUtc);
     }
 
     AlertNotificationDigestService(
@@ -57,13 +54,13 @@ public class AlertNotificationDigestService {
             AlertNotificationDeliveryMapper deliveryMapper,
             AlertNotificationRuleMapper ruleMapper,
             AlertNotificationChannelClient channelClient,
-            AlertNotificationRecipientAccess recipients,
+            AlertNotificationDispatcher dispatcher,
             Supplier<LocalDateTime> utcClock) {
         this.properties = properties;
         this.deliveryMapper = deliveryMapper;
         this.ruleMapper = ruleMapper;
         this.channelClient = channelClient;
-        this.recipients = recipients;
+        this.dispatcher = dispatcher;
         this.utcClock = utcClock == null ? DateTimeUtil::nowUtc : utcClock;
     }
 
@@ -93,11 +90,12 @@ public class AlertNotificationDigestService {
         int skipped = 0;
         for (Map.Entry<AlertNotificationDigestComposer.DigestRecipient,
                 List<AlertNotificationDelivery>> entry : grouped.entrySet()) {
-            AlertNotificationChannelClient.DeliveryAttempt attempt = deliverGroup(
+            String outcome = deliverGroup(
                     entry.getKey(), entry.getValue(), windowStart, windowEnd, candidateBatch.truncated());
-            if (AlertNotificationRoutingService.STATUS_DELIVERED.equals(attempt.status())) {
+            if (AlertNotificationRoutingService.STATUS_DELIVERED.equals(outcome)) {
                 delivered++;
-            } else if (AlertNotificationRoutingService.STATUS_FAILED.equals(attempt.status())) {
+            } else if (AlertNotificationRoutingService.STATUS_FAILED.equals(outcome)
+                    || AlertNotificationDispatcher.STATUS_DEAD_LETTER.equals(outcome)) {
                 failed++;
             } else {
                 skipped++;
@@ -112,13 +110,14 @@ public class AlertNotificationDigestService {
         int retryLimit = clamp(properties.getDigest().getRetryLimit(), 1, 200);
         QueryWrapper<AlertNotificationDelivery> wrapper = new QueryWrapper<>();
         wrapper.eq("notification_type", AlertNotificationDelivery.TYPE_ALERT_DIGEST)
-                .in("delivery_status", STATUS_PENDING, AlertNotificationRoutingService.STATUS_FAILED)
+                .in("delivery_status", AlertNotificationRoutingService.STATUS_PENDING, AlertNotificationRoutingService.STATUS_FAILED)
+                .and(q -> q.isNull("next_attempt_at").or().le("next_attempt_at", nowUtc()))
                 .lt("window_start", currentWindowStart)
                 .orderByAsc("updated_at", "id")
                 .last("LIMIT " + retryLimit);
         List<AlertNotificationDelivery> deliveries = safeList(deliveryMapper.selectList(wrapper));
         for (AlertNotificationDelivery delivery : deliveries) {
-            deliverPersisted(delivery);
+            dispatcher.dispatchDigest(delivery.getId());
         }
         return deliveries.size();
     }
@@ -154,7 +153,7 @@ public class AlertNotificationDigestService {
         return safeList(ruleMapper.selectList(wrapper));
     }
 
-    private AlertNotificationChannelClient.DeliveryAttempt deliverGroup(
+    private String deliverGroup(
             AlertNotificationDigestComposer.DigestRecipient key,
             List<AlertNotificationDelivery> deliveries,
             LocalDateTime windowStart,
@@ -163,7 +162,7 @@ public class AlertNotificationDigestService {
         String idempotencyKey = "alert-digest:" + windowStart.toLocalDate();
         AlertNotificationDelivery existing = findDigest(key, idempotencyKey);
         if (existing != null) {
-            return deliverPersisted(existing);
+            return dispatcher.dispatchDigest(existing.getId());
         }
 
         Map<String, Object> payload = AlertNotificationDigestComposer.buildPayload(
@@ -184,7 +183,7 @@ public class AlertNotificationDigestService {
                 .symbol("MULTI")
                 .severity(AlertNotificationDigestComposer.highestSeverity(deliveries).name())
                 .channel(AlertNotificationRoutingService.CHANNEL_EMAIL)
-                .deliveryStatus(STATUS_PENDING)
+                .deliveryStatus(AlertNotificationRoutingService.STATUS_PENDING)
                 .routingReason("DIGEST_PENDING")
                 .notificationType(AlertNotificationDelivery.TYPE_ALERT_DIGEST)
                 .payloadJson(JsonUtil.toJson(payload))
@@ -195,75 +194,17 @@ public class AlertNotificationDigestService {
                 .updatedAt(now)
                 .build();
         try {
-            deliveryMapper.insert(digest);
+            if (deliveryMapper.insert(digest) != 1 || digest.getId() == null) {
+                throw new IllegalStateException("摘要任务持久化失败");
+            }
         } catch (DuplicateKeyException ex) {
             AlertNotificationDelivery concurrent = findDigest(key, idempotencyKey);
             if (concurrent == null) {
-                return AlertNotificationChannelClient.DeliveryAttempt.failed("DIGEST_CLAIM_CONFLICT");
+                throw ex;
             }
-            return deliverPersisted(concurrent);
+            return dispatcher.dispatchDigest(concurrent.getId());
         }
-        return deliverPersisted(digest);
-    }
-
-    private AlertNotificationChannelClient.DeliveryAttempt deliverPersisted(
-            AlertNotificationDelivery digest) {
-        if (AlertNotificationRoutingService.STATUS_DELIVERED.equals(digest.getDeliveryStatus())
-                || AlertNotificationDispatcher.STATUS_DEAD_LETTER.equals(digest.getDeliveryStatus())) {
-            return AlertNotificationChannelClient.DeliveryAttempt.skipped("DIGEST_ALREADY_DELIVERED");
-        }
-        if (RECIPIENT_SCOPE_CHANGED.equals(digest.getRoutingReason())) {
-            return AlertNotificationChannelClient.DeliveryAttempt.skipped(
-                    AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
-        }
-        LocalDateTime now = nowUtc();
-        if (!recipients.allows(digest)) {
-            AlertNotificationChannelClient.DeliveryAttempt skipped =
-                    AlertNotificationChannelClient.DeliveryAttempt.skipped(
-                            AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED);
-            digest.setDeliveryStatus(skipped.status());
-            digest.setRoutingReason("DIGEST_" + skipped.reason());
-            digest.setDeliveredAt(null);
-            digest.setUpdatedAt(now);
-            deliveryMapper.updateById(digest);
-            return skipped;
-        }
-        AlertNotificationChannelClient.DeliveryAttempt attempt = sendDigest(digest);
-        int count = (digest.getAttemptCount() == null ? 0 : digest.getAttemptCount()) + 1;
-        digest.setAttemptCount(count);
-        int maxAttempts = Math.max(1, properties.getMaxAttempts());
-        if (AlertNotificationRoutingService.STATUS_FAILED.equals(attempt.status()) && count >= maxAttempts) {
-            digest.setDeliveryStatus(AlertNotificationDispatcher.STATUS_DEAD_LETTER);
-            digest.setRoutingReason("DIGEST_MAX_ATTEMPTS_EXHAUSTED:" + attempt.reason());
-            digest.setDeliveredAt(null);
-        } else {
-            digest.setDeliveryStatus(attempt.status());
-            digest.setRoutingReason("DIGEST_" + attempt.reason());
-            digest.setDeliveredAt(AlertNotificationRoutingService.STATUS_DELIVERED.equals(attempt.status()) ? now : null);
-        }
-        digest.setUpdatedAt(now);
-        deliveryMapper.updateById(digest);
-        return attempt;
-    }
-
-    private AlertNotificationChannelClient.DeliveryAttempt sendDigest(AlertNotificationDelivery digest) {
-        Map<String, Object> payload = JsonUtil.fromJsonToMap(digest.getPayloadJson());
-        if (payload.isEmpty()) {
-            return AlertNotificationChannelClient.DeliveryAttempt.failed("DIGEST_PAYLOAD_INVALID");
-        }
-        return channelClient.sendPayload(AlertNotificationRoutingService.CHANNEL_EMAIL, payload,
-                outboundIdempotencyKey(digest));
-    }
-
-    static String outboundIdempotencyKey(AlertNotificationDelivery digest) {
-        String baseKey = digest.getIdempotencyKey() == null || digest.getIdempotencyKey().isBlank()
-                ? "alert-digest:unknown"
-                : digest.getIdempotencyKey().trim();
-        if (digest.getTenantId() == null || digest.getUserId() == null) {
-            return baseKey;
-        }
-        String suffix = ":t" + digest.getTenantId() + ":u" + digest.getUserId();
-        return baseKey.endsWith(suffix) ? baseKey : baseKey + suffix;
+        return dispatcher.dispatchDigest(digest.getId());
     }
 
     private AlertNotificationDelivery findDigest(
