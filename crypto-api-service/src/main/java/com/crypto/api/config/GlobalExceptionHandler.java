@@ -18,6 +18,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.stream.Collectors;
 
@@ -30,6 +32,16 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(CognitionDiagnosisException.class)
+    public ResponseEntity<ApiResponse<Void>> handleCognitionDiagnosis(
+            CognitionDiagnosisException exception) {
+        BizCode code = exception.failure() == CognitionDiagnosisException.Failure.INPUT_REJECTED
+                ? BizCode.INVALID_PARAMETER : BizCode.SERVICE_UNAVAILABLE;
+        log.warn("认知诊断失败: reason={}", exception.failure());
+        return ResponseEntity.status(code.getHttpStatus())
+                .body(ApiResponse.error(code.getCode(), exception.getMessage()));
+    }
 
     @ExceptionHandler(CepCompilationException.class)
     public ResponseEntity<ApiResponse<Void>> handleCepCompilation(CepCompilationException exception) {

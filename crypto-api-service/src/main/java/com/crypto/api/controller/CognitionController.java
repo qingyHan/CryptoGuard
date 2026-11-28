@@ -49,6 +49,9 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.*;
+import com.crypto.cognition.ops.OpsCopilotService;
+import com.crypto.cognition.ops.FlinkScalingAdvisor;
+import com.crypto.cognition.report.MonthlyReviewService;
 
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -59,11 +62,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-
-
-import com.crypto.cognition.ops.OpsCopilotService;
-import com.crypto.cognition.ops.FlinkScalingAdvisor;
-import com.crypto.cognition.report.MonthlyReviewService;
 
 /**
  * 认知层因果推断与主动协作控制器
@@ -422,10 +420,11 @@ public class CognitionController {
         ResponseEntity<ApiResponse<JsonNode>> response = forwardToPyPreservingConflict(
                 () -> postToPy(pythonPath("/api/cognition/chat"), payload, principal),
                 "对话");
-        if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null
-                && response.getBody().getData() != null) {
-            recordServerAgentResponse(request, response.getBody().getData());
-            markChatSource(response.getBody());
+        ApiResponse<JsonNode> body = response.getBody();
+        JsonNode data = body == null ? null : body.getData();
+        if (response.getStatusCode().is2xxSuccessful() && data != null) {
+            recordServerAgentResponse(request, data);
+            markChatSource(body);
         }
         return response;
     }
@@ -832,6 +831,7 @@ public class CognitionController {
 
     @Data
     public static class OpsDiagnoseRequest {
+        @NotBlank
         @Size(max = 64)
         private String serviceName;
         @Size(max = 8_000)

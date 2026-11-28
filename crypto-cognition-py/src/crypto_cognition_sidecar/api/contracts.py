@@ -219,9 +219,9 @@ class OpsDiagnoseRequest(BaseSchema):
     service_name: str = Field(min_length=1, max_length=120)
     error_message: str = Field(default="", max_length=2000)
     stack_trace: str = Field(default="", max_length=12000)
-    cpu_usage: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
-    physical_memory_usage: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
-    jvm_heap_usage: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
+    cpu_usage: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    physical_memory_usage: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    jvm_heap_usage: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
     runtime_evidence: dict[str, Any] = Field(default_factory=dict, max_length=100)
 
     @field_validator("runtime_evidence")

@@ -98,6 +98,8 @@ async def test_cep_diagnostics_sandbox_and_report_routes_match_java_api():
                         "confidence": 0.9,
                         "suggestedAction": "throttle",
                         "reason": "时钟偏移占主导。",
+                        "executionPath": "DETERMINISTIC_FALLBACK",
+                        "degradedReason": "LlmUnavailableError",
                     }
                 ),
             )
@@ -129,6 +131,8 @@ async def test_cep_diagnostics_sandbox_and_report_routes_match_java_api():
         "symbol": None,
     }
     assert diagnosis.cause == "clock_skew"
+    assert diagnosis.execution_path == "DETERMINISTIC_FALLBACK"
+    assert diagnosis.degraded_reason == "LlmUnavailableError"
     assert replay["scenarioType"] == "SYNTHETIC"
     assert report == "# 月报"
 
@@ -192,3 +196,41 @@ async def test_invalid_business_code_is_translated_to_sdk_error():
                 await client.chat.list_sessions()
 
     assert exc_info.value.status == 502
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operations", [False, True])
+async def test_diagnosis_unavailability_is_not_an_empty_success(operations):
+    path = "/api/cognition/ops/diagnose" if operations else "/api/cognition/diagnose"
+    with respx.mock(base_url=BASE) as router:
+        route = router.post(path).mock(
+            return_value=httpx.Response(503, json=envelope(None, code=503, message="诊断暂不可用"))
+        )
+        async with CognitionClient(base_url=BASE) as client:
+            with pytest.raises(CognitionAPIError) as failure:
+                if operations:
+                    await client.diagnostics.diagnose_operations("kafka", "")
+                else:
+                    await client.diagnostics.diagnose_data_quality(symbol="BTC-USDT")
+        assert failure.value.status == 503
+        assert route.call_count == 1
+
+
+def test_operations_diagnosis_keeps_execution_provenance():
+    from crypto_cognition_sdk.contracts import OperationsDiagnosis
+
+    response = OperationsDiagnosis.model_validate(
+        {
+            "cause": "insufficient_runtime_evidence",
+            "confidence": 0,
+            "suggestedAction": "COLLECT_EVIDENCE",
+            "remediationSteps": ["补充目标证据"],
+            "executionPath": "DETERMINISTIC_FALLBACK",
+            "degradedReason": "LlmUnavailableError",
+        }
+    )
+    assert response.execution_path == "DETERMINISTIC_FALLBACK"
+    assert response.degraded_reason == "LlmUnavailableError"
+    assert response.confidence == 0
+    legacy = OperationsDiagnosis(cause="unknown", confidence=0, suggested_action="COLLECT_EVIDENCE")
+    assert legacy.execution_path is None

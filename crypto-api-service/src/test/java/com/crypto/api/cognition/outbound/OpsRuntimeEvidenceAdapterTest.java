@@ -23,16 +23,26 @@ class OpsRuntimeEvidenceAdapterTest {
         when(buildIdentity.getBuildTime()).thenReturn("2026-07-30T00:00:00Z");
         System.setProperty("instance.id", "api-test-1");
 
-        var evidence = new OpsRuntimeEvidenceAdapter(buildIdentity).snapshot("crypto-api-service");
+        var evidence = new OpsRuntimeEvidenceAdapter(buildIdentity, "configured-observer").snapshot();
 
         assertEquals("java-runtime-mxbean", evidence.source());
         assertEquals("OBSERVED", evidence.provenance());
         assertTrue(evidence.observedAt() > 0);
-        assertEquals("crypto-api-service", evidence.serviceName());
+        assertEquals("configured-observer", evidence.serviceName());
         assertEquals("1.2.3", evidence.codeVersion());
         assertEquals("2026-07-30T00:00:00Z", evidence.buildTime());
         assertEquals("api-test-1", evidence.instanceId());
         assertTrue(evidence.processStartTime() > 0);
         assertTrue(evidence.uptimeMs() >= 0);
+    }
+
+    @Test
+    void unavailableOrInvalidSamplesAreNullAndRealZeroRemainsZero() {
+        org.junit.jupiter.api.Assertions.assertNull(OpsRuntimeEvidenceAdapter.percentage(-1));
+        org.junit.jupiter.api.Assertions.assertNull(OpsRuntimeEvidenceAdapter.percentage(Double.NaN));
+        org.junit.jupiter.api.Assertions.assertNull(OpsRuntimeEvidenceAdapter.percentage(Double.POSITIVE_INFINITY));
+        org.junit.jupiter.api.Assertions.assertNull(OpsRuntimeEvidenceAdapter.percentage(101));
+        assertEquals(0.0, OpsRuntimeEvidenceAdapter.percentage(0));
+        assertEquals(100.0, OpsRuntimeEvidenceAdapter.percentage(100));
     }
 }

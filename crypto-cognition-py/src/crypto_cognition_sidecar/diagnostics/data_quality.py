@@ -70,7 +70,7 @@ class DataQualityDiagnoser:
 def _deterministic_diagnosis(
     request: DqDiagnoseRequest, degraded_reason: str = "llm_unavailable"
 ) -> DqDiagnoseResponse:
-    """按主导异常计数与统一动作映射给出确定性诊断，与 Java DqDiagnosisService 保持等价。"""
+    """Python 独占主导异常计数与动作映射；调用方不再重复执行诊断规则。"""
     checks = (
         (
             "invalid_payload",

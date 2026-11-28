@@ -70,6 +70,22 @@ public class EvidenceGraph {
         this.createdAt = DateTimeUtil.nowUtc();
     }
 
+    public List<EvidenceNode> getNodes() {
+        return List.copyOf(nodes);
+    }
+
+    public List<EvidenceEdge> getEdges() {
+        return List.copyOf(edges);
+    }
+
+    public Map<String, String> getCollectionStatus() {
+        return Map.copyOf(collectionStatus);
+    }
+
+    public void recordCollectionStatus(NodeType type, String status) {
+        collectionStatus.put(type.name(), status);
+    }
+
     /**
      * 向图中添加一个节点。
      * <p>

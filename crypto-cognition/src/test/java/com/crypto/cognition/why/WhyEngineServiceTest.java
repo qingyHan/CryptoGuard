@@ -62,7 +62,7 @@ class WhyEngineServiceTest {
                 .payloadJson("{}")
                 .build();
         graph = new EvidenceGraph("g-1", "evt-1", "MARKET_EVENT", "BTC-USDT");
-        graph.getCollectionStatus().put("CASE_HISTORY", "UNAVAILABLE");
+        graph.recordCollectionStatus(com.crypto.cognition.evidence.model.NodeType.CASE_HISTORY, "UNAVAILABLE");
         graph.addNode(EvidenceNode.builder()
                 .nodeId("trigger-evt-1")
                 .nodeType(NodeType.MARKET_EVENT)

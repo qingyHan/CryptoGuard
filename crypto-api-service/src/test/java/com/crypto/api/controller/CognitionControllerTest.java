@@ -3,6 +3,7 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.CognitionKpiQueryService;
@@ -1762,9 +1763,9 @@ class CognitionControllerTest {
     void shouldDiagnoseDqAnomaliesWithLlm() {
         // Given
         DqDiagnoseRequest request = new DqDiagnoseRequest();
-        request.setSymbol("BTC_USDT");
+        request.setSymbol("BTC-USDT");
         request.setSource("binance");
-        request.setEventTime(1234567890L);
+        request.setEventTime(1_710_000_000_000L);
         request.setTotalCount(100);
         request.setClockSkewCount(10);
         request.setAvgDqScore(0.85);
@@ -1774,6 +1775,7 @@ class CognitionControllerTest {
         sidecarResponse.setConfidence(0.95f);
         sidecarResponse.setSuggestedAction("throttle");
         sidecarResponse.setReason("Sidecar clock skew diagnosis");
+        sidecarResponse.setExecutionPath("SIDECAR");
         when(cognitionSidecarGateway.post(
                 eq("/api/cognition/dq/diagnose"),
                 any(DqDiagnoseRequest.class),
@@ -1792,19 +1794,19 @@ class CognitionControllerTest {
     }
 
     @Test
-    void shouldDiagnoseDqAnomaliesWithFallback() {
+    void sidecarUnavailableDoesNotProduceASuccessfulJavaDiagnosis() {
         // Given
         DqDiagnoseRequest request = new DqDiagnoseRequest();
-        request.setSymbol("BTC_USDT");
+        request.setSymbol("BTC-USDT");
         request.setSource("binance");
-        request.setEventTime(1234567890L);
+        request.setEventTime(1_710_000_000_000L);
         request.setTotalCount(100);
         request.setClockSkewCount(10);
         request.setLatencySpikeCount(2);
         request.setSeqGapCount(0);
         request.setAvgDqScore(0.85);
 
-        // 模拟 Sidecar 故障，验证确定性降级路径。
+        // 侧车故障应诚实失败，日志不包含上游消息。
         when(cognitionSidecarGateway.post(
                 eq("/api/cognition/dq/diagnose"),
                 any(DqDiagnoseRequest.class),
@@ -1812,18 +1814,11 @@ class CognitionControllerTest {
                 "authorization token='must-not-log' payload='{secret}'"));
 
         // When
-        @SuppressWarnings("unchecked")
-        ApiResponse<DqDiagnoseResponse>[] responseHolder = new ApiResponse[1];
-        String logs = captureControllerLogs(() -> responseHolder[0] = controller.diagnoseDqAnomalies(request));
-        ApiResponse<DqDiagnoseResponse> response = responseHolder[0];
+        String logs = captureControllerLogs(() -> {
+            var failure = assertThrows(CognitionDiagnosisException.class, () -> controller.diagnoseDqAnomalies(request));
+            assertEquals(CognitionDiagnosisException.Failure.UNAVAILABLE, failure.failure());
+        });
 
-        // Then
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals("clock_skew", response.getData().getCause());
-        assertEquals(0.90f, response.getData().getConfidence(), 0.001);
-        assertEquals("throttle", response.getData().getSuggestedAction());
-        assertTrue(response.getData().getReason().contains("检测到大量时钟偏置异常"));
         assertFalse(logs.contains("must-not-log"));
         assertFalse(logs.contains("payload='{secret}'"));
         assertTrue(logs.contains("RuntimeException"));
@@ -1851,12 +1846,11 @@ class CognitionControllerTest {
         // Then
         assertEquals(200, response.getCode());
         assertNotNull(response.getData());
-        assertEquals("NullPointerException in diagnoseOps", response.getData().getCause());
-        assertEquals(0.98f, response.getData().getConfidence());
-        assertEquals("CHECK_CODE", response.getData().getSuggestedAction());
-        assertEquals(2, response.getData().getRemediationSteps().size());
-        // ops/diagnose 是 JAVA_ONLY：OpsCopilotService 从不请求 Python sidecar，
-        // 因此不得贴 java-fallback 标记，否则会把"从未发生的降级"写进审计字段。
+        assertEquals("NullPointerException in diagnoseOps", response.getData().cause());
+        assertEquals(0.98f, response.getData().confidence());
+        assertEquals("CHECK_CODE", response.getData().suggestedAction());
+        assertEquals(2, response.getData().remediationSteps().size());
+        // 控制器不捏造 Java 降级；执行路径由已验证的诊断结果和服务指标披露。
         assertNoFallbackMetadata(response);
     }
 

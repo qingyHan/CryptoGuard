@@ -438,4 +438,18 @@ class EvidenceGraphBuilderTest {
             assertFalse(edgeOpt.isPresent(), String.format("节点不存在时，不应该存在从 %s 指向 %s 的边", src, dst));
         }
     }
+
+    @Test
+    void graphCollectionMembershipCanOnlyChangeThroughItsOwner() {
+        var graph = new EvidenceGraph("graph", "trigger", "alert", "BTC-USDT");
+        graph.recordCollectionStatus(NodeType.CASE_HISTORY, "EMPTY");
+        var snapshot = graph.getCollectionStatus();
+        graph.recordCollectionStatus(NodeType.CASE_HISTORY, "UNAVAILABLE");
+        assertEquals("EMPTY", snapshot.get("CASE_HISTORY"));
+        assertEquals("UNAVAILABLE", graph.getCollectionStatus().get("CASE_HISTORY"));
+        assertThrows(UnsupportedOperationException.class, () -> graph.getNodes().clear());
+        assertThrows(UnsupportedOperationException.class, () -> graph.getEdges().clear());
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.clear());
+    }
+
 }

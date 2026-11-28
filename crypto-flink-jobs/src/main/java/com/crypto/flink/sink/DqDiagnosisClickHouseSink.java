@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.List;
+import java.sql.Types;
 
 /**
  * 数据质量异常诊断结果 ClickHouse Sink。
@@ -47,8 +48,8 @@ public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
         @Override
         protected String getInsertSql() {
             return "INSERT INTO ads_dq_diagnosis " +
-                    "(event_time, symbol, source, cause, confidence, suggested_action, evidence_refs, auto_executed, created_at) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    "(event_time, symbol, source, cause, confidence, suggested_action, evidence_refs, auto_executed, created_at, execution_path, degraded_reason) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         }
 
         @Override
@@ -56,9 +57,10 @@ public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
             ps.setTimestamp(1, toTimestamp(com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(row.getEventTime())));
             ps.setString(2, safe(row.getSymbol()));
             ps.setString(3, safe(row.getSource()));
-            ps.setString(4, safe(row.getCause()));
-            ps.setFloat(5, row.getConfidence());
-            ps.setString(6, safe(row.getSuggestedAction()));
+            ps.setString(4, row.getCause());
+            if (row.getConfidence() == null) ps.setNull(5, Types.FLOAT);
+            else ps.setFloat(5, row.getConfidence());
+            ps.setString(6, row.getSuggestedAction());
 
             // 处理 Array(String) 绑定
             List<String> refs = row.getEvidenceRefs();
@@ -68,6 +70,9 @@ public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
 
             ps.setBoolean(8, row.isAutoExecuted());
             ps.setTimestamp(9, toTimestamp(com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(row.getCreatedAt())));
+            if (row.getExecutionPath() == null) throw new SQLException("诊断记录缺少执行路径");
+            ps.setString(10, row.getExecutionPath().name());
+            ps.setString(11, safe(row.getDegradedReason()));
         }
 
         @Override

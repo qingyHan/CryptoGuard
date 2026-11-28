@@ -10,6 +10,7 @@ import com.crypto.api.exception.BusinessException;
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.exception.DataValidationException;
 import com.crypto.cognition.cep.CepCompilationException;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +49,18 @@ class GlobalExceptionHandlerTest {
     @BeforeEach
     void setUp() {
         handler = new GlobalExceptionHandler();
+    }
+
+    @ParameterizedTest
+    @EnumSource(CognitionDiagnosisException.Failure.class)
+    void diagnosisFailurePreservesPublicStatusWithoutLeakingUpstreamDetails(CognitionDiagnosisException.Failure failure) {
+        var exception = new CognitionDiagnosisException(failure, new RuntimeException("synthetic-private-upstream"));
+        var response = handler.handleCognitionDiagnosis(exception);
+        boolean inputRejected = failure == CognitionDiagnosisException.Failure.INPUT_REJECTED;
+        assertEquals(inputRejected ? 400 : 503, response.getStatusCode().value());
+        var body = Objects.requireNonNull(response.getBody());
+        assertEquals(inputRejected ? BizCode.INVALID_PARAMETER.getCode() : BizCode.SERVICE_UNAVAILABLE.getCode(), body.getCode());
+        assertFalse(body.getMessage().contains("synthetic-private-upstream"));
     }
 
     @ParameterizedTest

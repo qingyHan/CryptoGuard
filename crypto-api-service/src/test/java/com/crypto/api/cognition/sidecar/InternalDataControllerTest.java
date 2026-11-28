@@ -12,6 +12,12 @@ import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.DqDiagnosisService;
+import com.crypto.api.dto.cognition.DqDiagnoseResponse;
+import com.crypto.api.config.GlobalExceptionHandler;
+import com.crypto.api.exception.BizCode;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.http.MediaType;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
@@ -49,9 +55,42 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 @ExtendWith(MockitoExtension.class)
 class InternalDataControllerTest {
+
+    @Test
+    void internalDiagnosisUsesRawDtoAndServiceFailureDoesNotBecomeSuccessfulData() throws Exception {
+        var diagnosis = new DqDiagnoseResponse();
+        diagnosis.setCause("clock_skew");
+        diagnosis.setConfidence(0.91f);
+        diagnosis.setSuggestedAction("throttle");
+        diagnosis.setReason("observed clock skew");
+        diagnosis.setExecutionPath("SIDECAR");
+        when(dqDiagnosisService.diagnose(any())).thenReturn(diagnosis);
+        var mvc = MockMvcBuilders.standaloneSetup(newController())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        String request = """
+                {"symbol":"BTC-USDT","source":"OKX","eventTime":1710000000000,
+                 "totalCount":1,"clockSkewCount":1,"avgDqScore":0.9}
+                """;
+        mvc.perform(post("/api/internal/dq/diagnose")
+                .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cause").value("clock_skew"))
+                .andExpect(jsonPath("$.confidence").value(0.91))
+                .andExpect(jsonPath("$.data").doesNotExist());
+        when(dqDiagnosisService.diagnose(any())).thenThrow(new CognitionDiagnosisException(
+                CognitionDiagnosisException.Failure.UNAVAILABLE));
+        mvc.perform(post("/api/internal/dq/diagnose")
+                .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code")
+                        .value(BizCode.SERVICE_UNAVAILABLE.getCode()));
+    }
 
     @AfterEach
     void clearPrincipal() {

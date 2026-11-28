@@ -129,6 +129,8 @@ class DataQualityDiagnosis(ApiModel):
     confidence: float = Field(ge=0.0, le=1.0)
     suggested_action: Literal["quarantine", "throttle", "warn", "ignore"]
     reason: str
+    execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"] | None = None
+    degraded_reason: str | None = None
 
 
 class OperationsDiagnosis(ApiModel):
@@ -136,3 +138,5 @@ class OperationsDiagnosis(ApiModel):
     confidence: float = Field(ge=0.0, le=1.0)
     suggested_action: str
     remediation_steps: list[str] = Field(default_factory=list)
+    execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"] | None = None
+    degraded_reason: str | None = None

@@ -32,11 +32,24 @@ public class DqDiagnosisRecord implements Serializable {
     /** 数据源标识，如 binance */
     private String source;
 
-    /** 智能因果诊断得出的根本原因分类：clock_skew, format_drift, seq_gap, cross_disagree, latency_spike, unknown */
+    /** Python 诊断的受控原因分类；调用失败时为空 */
     private String cause;
 
-    /** 大模型或规则诊断置信度，取值在 0.0 至 1.0 之间 */
-    private float confidence;
+    /** 有效诊断的置信度在 0.0 至 1.0 之间；调用失败时为空 */
+    private Float confidence;
+
+    /** 业务诊断仅由 Python 生成；FAILED 表示调用失败，不能充作 unknown 诊断。 */
+    private ExecutionPath executionPath;
+
+    private String degradedReason;
+
+    public enum ExecutionPath {
+        SIDECAR, DETERMINISTIC_FALLBACK, FAILED
+    }
+
+    public enum FailureReason {
+        TRANSPORT_FAILURE, HTTP_ERROR, INVALID_RESPONSE, TIMEOUT
+    }
 
     /** 推荐的自愈联动处置处方：quarantine, throttle, warn, ignore */
     private String suggestedAction;

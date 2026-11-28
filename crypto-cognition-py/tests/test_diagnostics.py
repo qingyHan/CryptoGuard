@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -74,7 +77,7 @@ async def test_data_quality_diagnosis_falls_back_for_uncontrolled_model_action(m
 
 
 @pytest.mark.asyncio
-async def test_data_quality_deterministic_fallback_matches_java_dominant_count_and_actions(
+async def test_data_quality_deterministic_fallback_uses_dominant_count_and_actions(
     monkeypatch,
 ):
     from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
@@ -212,9 +215,11 @@ async def test_operations_diagnosis_uses_runtime_evidence(monkeypatch):
         physicalMemoryUsage=80.0,
         jvmHeapUsage=95.0,
         runtimeEvidence={
+            "schemaVersion": "ops-runtime-evidence-v2",
             "source": "test-runtime",
             "provenance": "OBSERVED",
             "observedAt": 1_700_000_000_000,
+            "serviceName": "crypto-api-service",
         },
     )
 
@@ -223,3 +228,93 @@ async def test_operations_diagnosis_uses_runtime_evidence(monkeypatch):
     assert response.suggested_action == "CAPTURE_HEAP_DUMP"
     assert "test-runtime" in captured["user_message"]
     assert "Git" not in captured["user_message"]
+
+
+_CASES = json.loads(
+    (Path(__file__).parent / "fixtures" / "diagnostic_cases.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("case", _CASES, ids=lambda case: case["id"])
+@pytest.mark.asyncio
+async def test_single_owner_rules_fix_diagnostic_behaviour(case, monkeypatch):
+    from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
+
+    async def unavailable(**_kwargs):
+        raise LlmUnavailableError("synthetic provider outage")
+
+    module = "data_quality" if case["kind"] == "dq" else "operations"
+    monkeypatch.setattr(f"crypto_cognition_sidecar.diagnostics.{module}.complete_llm", unavailable)
+    if case["kind"] == "dq":
+        result = await DataQualityDiagnoser().diagnose(
+            DqDiagnoseRequest.model_validate(case["input"])
+        )
+    else:
+        result = await OperationsDiagnoser().diagnose(
+            OpsDiagnoseRequest.model_validate(case["input"])
+        )
+    actual = result.model_dump(by_alias=True)
+    for field, expected in case["expected"].items():
+        if isinstance(expected, float):
+            assert actual[field] == pytest.approx(expected)
+        else:
+            assert actual[field] == expected
+    assert result.execution_path == "DETERMINISTIC_FALLBACK"
+    assert result.degraded_reason == "LlmUnavailableError"
+
+
+@pytest.mark.parametrize(
+    "target,observed", [("kafka", "crypto-api-service"), ("crypto-api-service", "kafka")]
+)
+@pytest.mark.asyncio
+async def test_foreign_runtime_metrics_cannot_drive_target_diagnosis(target, observed, monkeypatch):
+    async def forbidden(**_kwargs):
+        pytest.fail("Unrelated runtime evidence must not be sent to the LLM")
+
+    monkeypatch.setattr("crypto_cognition_sidecar.diagnostics.operations.complete_llm", forbidden)
+    result = await OperationsDiagnoser().diagnose(
+        OpsDiagnoseRequest(
+            serviceName=target,
+            cpuUsage=100,
+            physicalMemoryUsage=100,
+            jvmHeapUsage=100,
+            runtimeEvidence={
+                "schemaVersion": "ops-runtime-evidence-v2",
+                "source": "test-runtime",
+                "provenance": "OBSERVED",
+                "observedAt": 1710000000000,
+                "serviceName": observed,
+            },
+        )
+    )
+    assert result.suggested_action == "COLLECT_EVIDENCE"
+    assert result.confidence == 0.0
+    assert result.degraded_reason == "unverified_runtime_evidence"
+
+
+@pytest.mark.asyncio
+async def test_unobserved_metrics_remain_unknown_with_valid_runtime_identity(monkeypatch):
+    captured = {}
+
+    async def unavailable(**kwargs):
+        from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
+
+        captured.update(kwargs)
+        raise LlmUnavailableError("synthetic provider outage")
+
+    monkeypatch.setattr("crypto_cognition_sidecar.diagnostics.operations.complete_llm", unavailable)
+    request = OpsDiagnoseRequest(
+        serviceName="crypto-api-service",
+        runtimeEvidence={
+            "schemaVersion": "ops-runtime-evidence-v2",
+            "source": "test-runtime",
+            "provenance": "OBSERVED",
+            "observedAt": 1710000000000,
+            "serviceName": "crypto-api-service",
+        },
+    )
+    assert request.cpu_usage is None and request.jvm_heap_usage is None
+    result = await OperationsDiagnoser().diagnose(request)
+    assert "CPU=None" in captured["user_message"]
+    assert result.suggested_action == "COLLECT_EVIDENCE"
+    assert result.confidence == 0.0

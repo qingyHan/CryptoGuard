@@ -61,6 +61,8 @@ public class ClickHouseSchemaInitializer {
                     "symbol", "detected_at", "high_exchange", "high_price", "low_exchange", "low_price",
                     "spread", "spread_pct", "duration_ms", "exchange_count")),
             Map.entry("dwd_trade_norm", List.of("ingest_time", "event_id", "trade_id")),
+            Map.entry("ads_dq_diagnosis", List.of("cause", "confidence", "suggested_action", "execution_path", "degraded_reason")),
+            Map.entry("cog_ops_diagnosis_records", List.of("cpu_usage", "memory_usage", "jvm_heap_usage", "runtime_evidence")),
             Map.entry("ads_signal_outcome_eval_1m", List.of(
                     "max_adverse_excursion_bps", "model_version", "feature_version", "decision_id", "decided_at", "evaluation_ts")));
 
@@ -70,6 +72,7 @@ public class ClickHouseSchemaInitializer {
     @Autowired
     public ClickHouseSchemaInitializer(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate jdbc) {
         this(jdbc, new ClassPathResource(SHARED_SCHEMA_RESOURCE_PATH),
+                new ClassPathResource("db/clickhouse/schema-02-ops-diagnosis.sql"),
                 new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"));
     }
 
@@ -88,11 +91,26 @@ public class ClickHouseSchemaInitializer {
             sortingKeys.put(rs.getString("name"), rs.getString("sorting_key"));
         });
         Map<String, Set<String>> columns = new HashMap<>();
-        jdbc.query("SELECT table, name FROM system.columns WHERE database = currentDatabase()", rs -> {
+        Map<String, Map<String, String>> columnTypes = new HashMap<>();
+        jdbc.query("SELECT table, name, type FROM system.columns WHERE database = currentDatabase()", rs -> {
             columns.computeIfAbsent(rs.getString("table"), ignored -> new HashSet<>()).add(rs.getString("name"));
+            columnTypes.computeIfAbsent(rs.getString("table"), ignored -> new HashMap<>())
+                    .put(rs.getString("name"), rs.getString("type"));
         });
-
         List<String> problems = new ArrayList<>();
+        if (expectedObjects.containsKey("cog_ops_diagnosis_records")) {
+            checkTypes("cog_ops_diagnosis_records", Map.of("cpu_usage", "Nullable(Float32)",
+                    "memory_usage", "Nullable(Float32)", "jvm_heap_usage", "Nullable(Float32)"), columnTypes, problems);
+        }
+        if (expectedObjects.containsKey("ads_dq_diagnosis")) {
+            checkTypes("ads_dq_diagnosis", Map.of("confidence", "Nullable(Float32)",
+                    "suggested_action", "Nullable(String)"), columnTypes, problems);
+            String causeType = columnTypes.getOrDefault("ads_dq_diagnosis", Map.of()).get("cause");
+            if (causeType == null || !causeType.startsWith("Nullable(Enum8(")) {
+                problems.add("ads_dq_diagnosis.cause requires Nullable(Enum8)");
+            }
+        }
+
         expectedObjects.forEach((name, isView) -> {
             String engine = engines.get(name);
             if (engine == null) {
@@ -137,6 +155,15 @@ public class ClickHouseSchemaInitializer {
         if (!missing.isEmpty()) {
             problems.add(name + " missing columns " + missing);
         }
+    }
+
+    private static void checkTypes(String table, Map<String, String> required,
+            Map<String, Map<String, String>> existing, List<String> problems) {
+        required.forEach((column, type) -> {
+            if (!type.equals(existing.getOrDefault(table, Map.of()).get(column))) {
+                problems.add(table + "." + column + " requires " + type);
+            }
+        });
     }
 
     Map<String, Boolean> expectedObjects() {

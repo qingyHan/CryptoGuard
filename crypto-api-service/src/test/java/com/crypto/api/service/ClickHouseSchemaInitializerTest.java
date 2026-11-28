@@ -1,6 +1,8 @@
 package com.crypto.api.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -32,6 +34,41 @@ class ClickHouseSchemaInitializerTest {
 
     @Mock
     private JdbcTemplate jdbc;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void diagnosisUnknownValuesRequireTheForwardNullableSchema(boolean migrated) {
+        var initializer = initializer("""
+                CREATE TABLE IF NOT EXISTS ads_dq_diagnosis (cause String) ENGINE = ReplacingMergeTree;
+                CREATE TABLE IF NOT EXISTS cog_ops_diagnosis_records (cpu_usage Float32) ENGINE = ReplacingMergeTree;
+                """);
+        tables(Map.of("ads_dq_diagnosis", "ReplacingMergeTree", "cog_ops_diagnosis_records", "ReplacingMergeTree"));
+        String metricType = migrated ? "Nullable(Float32)" : "Float32";
+        Map<String, Map<String, String>> metadata = Map.of(
+                "cog_ops_diagnosis_records", Map.of("cpu_usage", metricType, "memory_usage", metricType,
+                        "jvm_heap_usage", metricType, "runtime_evidence", "String"),
+                "ads_dq_diagnosis", Map.of("cause", migrated ? "Nullable(Enum8('unknown' = 99))" : "Enum8('unknown' = 99)",
+                        "confidence", metricType, "suggested_action", migrated ? "Nullable(String)" : "String",
+                        "execution_path", "LowCardinality(String)", "degraded_reason", "String"));
+        doAnswer(call -> {
+            RowCallbackHandler handler = call.getArgument(1);
+            for (var table : metadata.entrySet()) {
+                for (var column : table.getValue().entrySet()) {
+                    ResultSet row = mock(ResultSet.class);
+                    when(row.getString("table")).thenReturn(table.getKey());
+                    when(row.getString("name")).thenReturn(column.getKey());
+                    when(row.getString("type")).thenReturn(column.getValue());
+                    handler.processRow(row);
+                }
+            }
+            return null;
+        }).when(jdbc).query(contains("FROM system.columns"), any(RowCallbackHandler.class));
+        if (migrated) initializer.validateSchema();
+        else assertTrue(assertThrows(IllegalStateException.class, initializer::validateSchema).getMessage().contains("Nullable(Float32)"));
+        verify(jdbc).query(contains("FROM system.tables"), any(RowCallbackHandler.class));
+        verify(jdbc).query(contains("FROM system.columns"), any(RowCallbackHandler.class));
+        verifyNoMoreInteractions(jdbc);
+    }
 
     @Test
     void acceptsCurrentSchemaUsingOnlyMetadataQueries() {

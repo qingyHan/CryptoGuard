@@ -495,8 +495,8 @@ public class InternalDataController {
                             + "FROM cog_case_library WHERE case_id = ? "
                             + "AND status IN ('PENDING', 'COMPLETED') LIMIT 1",
                     eventId);
-            String pgVec = representation == null ? null : String.valueOf(representation.get("vector"));
-            String digest = representation == null ? null : String.valueOf(representation.get("representation_digest"));
+            String pgVec = String.valueOf(representation.get("vector"));
+            String digest = String.valueOf(representation.get("representation_digest"));
             if (pgVec == null || pgVec.isBlank() || "null".equalsIgnoreCase(pgVec)
                     || !com.crypto.cognition.caselib.PgvectorClient.REPRESENTATION_DIGEST.equalsIgnoreCase(digest)) {
                 return Map.of(

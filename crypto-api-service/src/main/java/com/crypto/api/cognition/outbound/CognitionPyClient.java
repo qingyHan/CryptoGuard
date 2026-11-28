@@ -554,7 +554,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
                 if (detail.isTextual() && detail.textValue().matches("[a-z0-9_]{1,64}")) {
                     reason = detail.textValue();
                 }
-            } catch (Exception ignored) {
+            } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
                 // 任意上游文本不得穿透公共网关边界。
             }
         }

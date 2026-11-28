@@ -1,10 +1,13 @@
 package com.crypto.cognition.port.outbound;
 
-/** 提供运维诊断所需的部署与进程身份事实。 */
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+/** 提供被观察进程的身份和指标；调用方不能指定其服务归属。 */
 @FunctionalInterface
 public interface OpsRuntimeEvidenceProvider {
+    String SCHEMA_VERSION = "ops-runtime-evidence-v2";
 
-    RuntimeEvidence snapshot(String serviceName);
+    RuntimeEvidence snapshot();
 
     record RuntimeEvidence(
             String source,
@@ -17,29 +20,13 @@ public interface OpsRuntimeEvidenceProvider {
             String javaVersion,
             String runtimeName,
             long processStartTime,
-            long uptimeMs) {
-        public RuntimeEvidence(
-                String provenance,
-                String serviceName,
-                String codeVersion,
-                String buildTime,
-                String instanceId,
-                String javaVersion,
-                String runtimeName,
-                long processStartTime,
-                long uptimeMs) {
-            this(
-                    "java-runtime-mxbean",
-                    provenance,
-                    System.currentTimeMillis(),
-                    serviceName,
-                    codeVersion,
-                    buildTime,
-                    instanceId,
-                    javaVersion,
-                    runtimeName,
-                    processStartTime,
-                    uptimeMs);
+            long uptimeMs,
+            Double cpuUsage,
+            Double physicalMemoryUsage,
+            Double jvmHeapUsage) {
+        @JsonProperty("schemaVersion")
+        public String schemaVersion() {
+            return SCHEMA_VERSION;
         }
     }
 }
