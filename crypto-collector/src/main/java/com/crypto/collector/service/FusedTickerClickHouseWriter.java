@@ -15,5 +15,10 @@ public interface FusedTickerClickHouseWriter {
             Map<String, BigDecimal> sourceWeights,
             BigDecimal confidence,
             Instant timestamp
-    ) {}
+    ) {
+        public FusedTickerSnapshot {
+            sourcePrices = sourcePrices == null ? null : Map.copyOf(sourcePrices);
+            sourceWeights = sourceWeights == null ? null : Map.copyOf(sourceWeights);
+        }
+    }
 }

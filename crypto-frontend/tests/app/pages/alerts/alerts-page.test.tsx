@@ -649,7 +649,7 @@ describe('alerts workspace · notification routing', () => {
     const overview = await screen.findByRole('region', { name: /投递概况/ })
     expect(overview).toHaveAttribute('aria-busy', 'true')
     expect(within(overview).queryByText('最近投递成功')).not.toBeInTheDocument()
-    expect(limit).toBe('20')
+    await waitFor(() => expect(limit).toBe('20'))
     gate.release()
     expect(await within(overview).findByText('最近投递成功')).toBeInTheDocument()
     expect(overview).toHaveTextContent('暂无投递')

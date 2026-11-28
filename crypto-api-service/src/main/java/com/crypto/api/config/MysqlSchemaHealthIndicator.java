@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * MySQL 迁移版本与关键 fencing 结构的 readiness 门禁。
  */
 @Component("mysqlSchema")
-public class MysqlSchemaHealthIndicator implements HealthIndicator {
+public final class MysqlSchemaHealthIndicator implements HealthIndicator {
 
     /** API 需要的最低迁移版本：20261104 新增 backtest_jobs（FR-13）。 */
     static final long MINIMUM_COMPATIBLE_VERSION = 20261104L;

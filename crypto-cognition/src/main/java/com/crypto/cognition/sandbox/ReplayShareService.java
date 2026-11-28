@@ -79,7 +79,7 @@ public class ReplayShareService {
             throw new IllegalArgumentException("事件时间不能为空");
         }
         log.info("启动反事实回跑脱敏分享: symbol={}, titleLength={}", canonicalSymbol,
-                title == null ? 0 : title.length());
+                title.length());
 
         // 每条分享使用独立随机贡献者标识，不使用可枚举用户 ID 与仓库内固定盐生成稳定指纹。
         String anonymousContributorId = UUID.randomUUID().toString().replace("-", "");

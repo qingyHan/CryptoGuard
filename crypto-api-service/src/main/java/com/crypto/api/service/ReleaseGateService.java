@@ -913,7 +913,12 @@ public class ReleaseGateService {
             ModelVersionRegistry.RegistryReadiness modelRegistry,
             SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerCoordinator,
             List<String> failures
-    ) {}
+    ) {
+        public ReleaseGateSnapshot {
+            schemaTables = schemaTables == null ? null : Map.copyOf(schemaTables);
+            failures = failures == null ? null : List.copyOf(failures);
+        }
+    }
 
     public record SchemaTableCheck(
             boolean ready,
@@ -921,7 +926,14 @@ public class ReleaseGateService {
             List<String> actualColumns,
             List<String> missingColumns,
             List<String> legacyColumns
-    ) {}
+    ) {
+        public SchemaTableCheck {
+            expectedColumns = expectedColumns == null ? null : List.copyOf(expectedColumns);
+            actualColumns = actualColumns == null ? null : List.copyOf(actualColumns);
+            missingColumns = missingColumns == null ? null : List.copyOf(missingColumns);
+            legacyColumns = legacyColumns == null ? null : List.copyOf(legacyColumns);
+        }
+    }
 
     public record BacktestPersistenceCheck(
             boolean ready,
@@ -940,7 +952,14 @@ public class ReleaseGateService {
             List<String> runningRequiredJobs,
             List<String> missingRequiredJobs,
             List<String> reasons
-    ) {}
+    ) {
+        public FlinkCheckpointCheck {
+            requiredJobs = requiredJobs == null ? null : List.copyOf(requiredJobs);
+            runningRequiredJobs = runningRequiredJobs == null ? null : List.copyOf(runningRequiredJobs);
+            missingRequiredJobs = missingRequiredJobs == null ? null : List.copyOf(missingRequiredJobs);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record WebSocketTransportCheck(
             boolean ready,
@@ -948,7 +967,11 @@ public class ReleaseGateService {
             int httpStatus,
             boolean sockJsAdvertised,
             List<String> reasons
-    ) {}
+    ) {
+        public WebSocketTransportCheck {
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record CollectorIngressCheck(
             boolean ready,
@@ -967,7 +990,11 @@ public class ReleaseGateService {
             long droppedEvents,
             CollectorLoadProfileCheck loadProfile,
             List<String> reasons
-    ) {}
+    ) {
+        public CollectorIngressCheck {
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record CollectorLoadProfileCheck(
             String outcome,
@@ -987,7 +1014,13 @@ public class ReleaseGateService {
             Map<String, FreshnessTableCheck> tables,
             List<String> staleTables,
             List<String> reasons
-    ) {}
+    ) {
+        public FreshnessCheck {
+            tables = tables == null ? null : Map.copyOf(tables);
+            staleTables = staleTables == null ? null : List.copyOf(staleTables);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record DqQuarantineCheck(
             boolean ready,
@@ -1000,7 +1033,11 @@ public class ReleaseGateService {
             String incidentStatus,
             String incidentReason,
             List<String> reasons
-    ) {}
+    ) {
+        public DqQuarantineCheck {
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record PipelineOutputCheck(
             boolean ready,
@@ -1015,7 +1052,11 @@ public class ReleaseGateService {
             java.time.Instant latestKlineCloseAt,
             long aggregationLagSeconds,
             List<String> reasons
-    ) {}
+    ) {
+        public PipelineOutputCheck {
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record KafkaTopicContractCheck(
             boolean ready,
@@ -1024,7 +1065,14 @@ public class ReleaseGateService {
             List<String> incompleteTopics,
             List<String> reservedTopics,
             List<String> reasons
-    ) {}
+    ) {
+        public KafkaTopicContractCheck {
+            topics = topics == null ? null : List.copyOf(topics);
+            incompleteTopics = incompleteTopics == null ? null : List.copyOf(incompleteTopics);
+            reservedTopics = reservedTopics == null ? null : List.copyOf(reservedTopics);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record TopicContractItem(
             String topic,
@@ -1036,7 +1084,13 @@ public class ReleaseGateService {
             String lifecycle,
             boolean ready,
             List<String> reasons
-    ) {}
+    ) {
+        public TopicContractItem {
+            producers = producers == null ? null : List.copyOf(producers);
+            consumers = consumers == null ? null : List.copyOf(consumers);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record StorageIdempotenceCheck(
             boolean ready,
@@ -1044,7 +1098,13 @@ public class ReleaseGateService {
             Map<String, StorageEngineCheck> tables,
             List<String> nonIdempotentTables,
             List<String> reasons
-    ) {}
+    ) {
+        public StorageIdempotenceCheck {
+            tables = tables == null ? null : Map.copyOf(tables);
+            nonIdempotentTables = nonIdempotentTables == null ? null : List.copyOf(nonIdempotentTables);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record StorageEngineCheck(
             String table,

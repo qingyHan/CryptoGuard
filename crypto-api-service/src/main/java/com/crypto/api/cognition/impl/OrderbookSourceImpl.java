@@ -26,7 +26,7 @@ import java.util.Map;
  * 只证明快照在本次读取和事件锚点附近有效；Redis 不保存历史可见时间，不能证明 AS_OF。
  */
 @Service
-public class OrderbookSourceImpl implements OrderbookSource {
+public final class OrderbookSourceImpl implements OrderbookSource {
     private static final String EXCHANGE = "binance";
     private static final BigDecimal ONE_PCT = new BigDecimal("0.01");
     private final StringRedisTemplate redis;

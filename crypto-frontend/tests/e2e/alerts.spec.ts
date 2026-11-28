@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test'
 import { CEP_MATCH_ALERT } from '../support/fixtures/cep'
 
 import { test } from './fixtures'
+import { gotoWithTheme, setStoredTheme } from './theme'
 import { fulfillWith, serveAlerts, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -45,6 +46,7 @@ test.describe('alerts', () => {
     })
     await page.route('**/api/alerts/15', (route) => route.fulfill({ json: { code: 200, data: CEP_MATCH_ALERT } }))
     await page.goto('/alerts?alert=15')
+    await expect(page.getByRole('heading', { name: '预警管理', level: 1 })).toBeVisible()
     const detail = page.getByRole('region', { name: '类型明细' })
     await expect(detail).toContainText('累计涨幅')
     await expect(detail).toContainText('(200 ÷ 100)%；阈值 > 1%；观察 5 分钟')
@@ -54,7 +56,7 @@ test.describe('alerts', () => {
     await expect.poll(() => calls.lists.at(-1)).toContain('alertType=CEP_RULE_MATCH')
     async function capture(width: number, theme: 'dark' | 'light'): Promise<void> {
       await page.setViewportSize({ width, height: 900 })
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await setStoredTheme(page, theme)
       await detail.scrollIntoViewIfNeeded()
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
       expect(await detail.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
@@ -73,6 +75,7 @@ test.describe('alerts', () => {
   test('keeps its conditions in the address, so a reload shows the same list', async ({ page }) => {
     const calls = await serve(page)
     await page.goto('/alerts')
+    await expect(page.getByRole('heading', { name: '预警管理', level: 1 })).toBeVisible()
     const table = page.getByRole('table', { name: '预警列表' })
     await expect(table.getByRole('row')).toHaveCount(4)
 
@@ -103,8 +106,7 @@ test.describe('alerts', () => {
       page,
     }) => {
       const calls = await serve(page)
-      await page.goto('/alerts?alert=15&view=why')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/alerts?alert=15&view=why', theme)
 
       const report = page.getByRole('article', { name: '预警 alert-1792491908099-27847aba 的追因报告' })
       await expect(report.getByRole('region', { name: '结论' })).toContainText('主要由现货买盘推动')
@@ -121,8 +123,7 @@ test.describe('alerts', () => {
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA with the list, the detail and the routing tab in the ${theme} theme`, async ({ page }) => {
       await serve(page)
-      await page.goto('/alerts?alert=15')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/alerts?alert=15', theme)
       await expect(page.getByRole('region', { name: '自动简报' })).toBeVisible()
       expect((await axe(page)).violations).toEqual([])
 

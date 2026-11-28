@@ -136,6 +136,7 @@ public class HistoryBackfillJob {
      */
     static class BackfillProcessFunction
             extends org.apache.flink.streaming.api.functions.KeyedProcessFunction<String, Row, String> {
+        private static final long serialVersionUID = 1L;
 
         private final String clickhouseUrl;
         private final String clickhouseUser;

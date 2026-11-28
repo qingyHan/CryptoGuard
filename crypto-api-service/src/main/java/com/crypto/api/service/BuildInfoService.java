@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
  * 用于提供代码版本与构建时间等信息，便于回测可复现审计。
  */
 @Service
-public class BuildInfoService implements BuildIdentityProvider {
+public final class BuildInfoService implements BuildIdentityProvider {
 
     private final BuildProperties buildProperties;
 

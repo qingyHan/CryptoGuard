@@ -90,11 +90,11 @@ public final class DlqReplayJob {
                     String replayId = UUID.randomUUID().toString();
                     ProducerRecord<String, String> output = new ProducerRecord<>(
                             targetTopic, envelope.getOriginalKey(), envelope.getPayload());
-                    output.headers().add(new RecordHeader("x-replay-id", replayId.getBytes()));
+                    output.headers().add(new RecordHeader("x-replay-id", replayId.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                     output.headers().add(new RecordHeader("x-original-dlq-offset",
-                            (record.topic() + ":" + record.partition() + ":" + record.offset()).getBytes()));
+                            (record.topic() + ":" + record.partition() + ":" + record.offset()).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                     if (envelope.getEventId() != null) {
-                        output.headers().add(new RecordHeader("x-event-id", envelope.getEventId().getBytes()));
+                        output.headers().add(new RecordHeader("x-event-id", envelope.getEventId().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                     }
                     producer.send(output).get(30, TimeUnit.SECONDS);
                     offsets.put(new TopicPartition(record.topic(), record.partition()),

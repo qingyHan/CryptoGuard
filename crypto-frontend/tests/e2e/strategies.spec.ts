@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveStrategies, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -43,8 +44,7 @@ test.describe('strategies', () => {
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA with the list and with the editor open in the ${theme} theme`, async ({ page }) => {
       await serveStrategiesPage(page)
-      await page.goto('/strategies')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/strategies', theme)
       await expect(page.getByRole('table', { name: '策略列表' }).getByRole('row')).toHaveCount(5)
       expect((await axe(page)).violations).toEqual([])
 

@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page, type Route } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -80,8 +81,7 @@ test.describe('pair configuration', () => {
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA with both views and a dialog in the ${theme} theme`, async ({ page }) => {
       await serveSymbolsPage(page)
-      await page.goto('/symbol-management')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/symbol-management', theme)
       await expect(page.getByRole('table', { name: '已入池交易对' }).getByRole('row')).toHaveCount(5)
       expect((await axe(page)).violations).toEqual([])
       await page.getByRole('button', { name: /映射中心候选/ }).click()

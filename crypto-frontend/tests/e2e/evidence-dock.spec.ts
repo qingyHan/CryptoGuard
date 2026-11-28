@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test'
 
 import { capturedStream } from '../support/fixtures/chat-stream.ts'
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveDashboard, serveWorkspaceShell } from './samples'
 
 const QUESTION = '请结合项目运行态、数据新鲜度、质量门禁和当前行情，给出只读风险研判。'
@@ -62,8 +63,7 @@ test.describe('evidence dock', () => {
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA with an answer in the dock in the ${theme} theme`, async ({ page }) => {
       await serveDashboardWithCopilot(page)
-      await page.goto('/dashboard')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/dashboard', theme)
       await page.getByRole('button', { name: '研判', exact: true }).click()
       const dock = page.getByRole('complementary', { name: '证据坞' })
       await dock.getByRole('button', { name: '发送' }).click()

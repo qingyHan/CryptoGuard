@@ -1,5 +1,7 @@
 package com.crypto.flink.sink;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.flink.config.ClickHouseJdbcUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -75,10 +77,14 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         this(clickhouseUrl, password, DEFAULT_BATCH_SIZE);
     }
 
+    @SuppressFBWarnings(value = "CT_CONSTRUCTOR_THROW",
+            justification = "可信 sink 扩展点不能封闭继承；校验在获取 JDBC 资源前完成，本类没有终结器")
     protected AbstractClickHouseSinkWriter(String clickhouseUrl, String password, int batchSize) {
         this(clickhouseUrl, password, batchSize, null, 0L);
     }
 
+    @SuppressFBWarnings(value = "CT_CONSTRUCTOR_THROW",
+            justification = "可信 sink 扩展点不能封闭继承；校验在获取 JDBC 资源前完成，本类没有终结器")
     protected AbstractClickHouseSinkWriter(String clickhouseUrl, String password, int batchSize,
             ProcessingTimeService processingTimeService, long flushIntervalMs) {
         if (batchSize <= 0) {

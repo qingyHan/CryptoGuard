@@ -195,7 +195,16 @@ public class KafkaTopicMonitorService {
             List<String> staleRequiredTopics,
             List<String> inactiveRequiredTopics,
             List<String> reasons
-    ) {}
+    ) {
+        public TopicHealthSnapshot {
+            requiredTopics = requiredTopics == null ? null : Set.copyOf(requiredTopics);
+            topics = topics == null ? null : Map.copyOf(topics);
+            missingRequiredTopics = missingRequiredTopics == null ? null : List.copyOf(missingRequiredTopics);
+            staleRequiredTopics = staleRequiredTopics == null ? null : List.copyOf(staleRequiredTopics);
+            inactiveRequiredTopics = inactiveRequiredTopics == null ? null : List.copyOf(inactiveRequiredTopics);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record TopicSnapshot(
             String topic,

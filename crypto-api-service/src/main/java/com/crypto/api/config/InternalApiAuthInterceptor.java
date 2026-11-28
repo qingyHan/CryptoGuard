@@ -51,7 +51,7 @@ import static com.crypto.api.security.ProductionTokenPolicy.validateProductionTo
  */
 @Slf4j
 @Component
-public class InternalApiAuthInterceptor implements HandlerInterceptor {
+public final class InternalApiAuthInterceptor implements HandlerInterceptor {
 
     private static final java.util.regex.Pattern REQUEST_ID_PATTERN =
             java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$");
@@ -257,7 +257,7 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             if (expires <= issued || expires - issued > 120 || issued > Instant.now().getEpochSecond() + 30
                     || expires <= Instant.now().getEpochSecond()) return null;
             return payload;
-        } catch (Exception ignored) {
+        } catch (java.security.GeneralSecurityException | java.io.IOException | RuntimeException ignored) {
             return null;
         }
     }

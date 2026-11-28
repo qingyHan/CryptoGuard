@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test'
 
 import { analysisCapture, envelopeOf } from '../support/fixtures/analysis.ts'
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -62,10 +63,9 @@ test.describe('model governance', () => {
     test(`OPS can open an approval, and the page meets WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 900 })
       const { errors } = await serveModels(page, 'ops')
-      await page.goto('/models?hours=168')
+      await gotoWithTheme(page, '/models?hours=168', theme)
       const registry = page.getByRole('region', { name: '模型 Registry' })
       await expect(registry.getByRole('button', { name: '审批' })).toBeVisible()
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
       expect((await axe(page)).violations).toEqual([])
 
       await registry.getByRole('button', { name: '审批' }).click()

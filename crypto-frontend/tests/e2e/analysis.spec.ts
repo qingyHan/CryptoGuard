@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test'
 
 import { analysisCapture, envelopeOf } from '../support/fixtures/analysis.ts'
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -61,9 +62,8 @@ test.describe('deep analysis', () => {
     test(`meets WCAG 2.1 AA with every section open in the ${theme} theme [D-A7-31→M60]`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 900 })
       const { errors } = await serveAnalysis(page)
-      await page.goto('/analysis?run=run-1')
+      await gotoWithTheme(page, '/analysis?run=run-1', theme)
       await expect(page.getByRole('region', { name: '预交易门禁' })).toBeVisible()
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
       await page.getByText('市场上下文').click()
       await expect(page.getByRole('region', { name: '链上交易所流向' })).toBeVisible()
       await expect(page.getByRole('region', { name: '信号后验' })).toContainText('多个窗口')

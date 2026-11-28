@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page, type Route } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -112,8 +113,7 @@ test.describe('data lineage', () => {
 
   test('draws nodes and arrowed links on the raised surface in the dark theme [E-L7-36→M77]', async ({ page }) => {
     await serveLineagePage(page)
-    await page.goto('/data-lineage')
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
+    await gotoWithTheme(page, '/data-lineage', 'dark')
     const drawing = page.getByRole('figure', { name: '数据血缘拓扑图' })
     await expect(drawing.locator('foreignObject')).toHaveCount(38)
     expect(await drawing.locator('path[marker-end]').count()).toBe(47)
@@ -137,8 +137,7 @@ test.describe('data lineage', () => {
       page,
     }) => {
       await serveLineagePage(page)
-      await page.goto('/data-lineage')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/data-lineage', theme)
       await page
         .getByRole('figure', { name: '数据血缘拓扑图' })
         .getByRole('button', { name: /^DwdEtlJob/ })

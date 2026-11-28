@@ -1,5 +1,7 @@
 package com.crypto.cognition.report;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+
 import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
@@ -46,6 +48,8 @@ public class MonthlyReviewService {
     private final ObjectMapper objectMapper;
 
     @Autowired
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP2",
+            justification = "注入的 JDBC、序列化及认知服务按设计共享，由容器持有生命周期")
     public MonthlyReviewService(
             JdbcTemplate mysqlJdbcTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,

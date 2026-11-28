@@ -502,6 +502,7 @@ public class DwdEtlJob {
      * TTL 默认 48 小时，可通过 {@code --dedup.ttl.hours} 调整（最长 30 天）。
      */
     static class TradeDeduplicator extends KeyedProcessFunction<String, TradeEvent, TradeEvent> {
+        private static final long serialVersionUID = 1L;
         private transient ValueState<Boolean> seenState;
         private transient DeduplicationMetrics metrics;
         private final Duration stateTtl;
@@ -555,6 +556,7 @@ public class DwdEtlJob {
     }
 
     static class TradeQualityGate extends ProcessFunction<TradeEvent, TradeEvent> {
+        private static final long serialVersionUID = 1L;
         private final OutputTag<DqRejectedTradeEvent> quarantineTag;
         private transient DqQualityGateMetrics metrics;
 

@@ -22,7 +22,7 @@ import java.util.Set;
  *
  */
 @Slf4j
-public class DwsKlineClickHouseSink implements Sink<KlineData> {
+public final class DwsKlineClickHouseSink implements Sink<KlineData> {
 
     private static final long serialVersionUID = 1L;
     private static final int BATCH_SIZE = 100;

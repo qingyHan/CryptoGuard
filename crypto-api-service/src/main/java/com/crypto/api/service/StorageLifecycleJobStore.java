@@ -21,7 +21,7 @@ import java.util.function.Supplier;
 
 /** 清理执行的持久认领边界；短事务内不调用其他存储或文件系统。 */
 @Component
-public class StorageLifecycleJobStore {
+public final class StorageLifecycleJobStore {
     public record Claim(LifecycleJobRun run, String token) {}
 
     static final class OwnershipLostException extends IllegalStateException {

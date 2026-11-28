@@ -1049,4 +1049,22 @@ class ReleaseGateServiceTest {
                 List.of("primaryEvidence=unavailable,error=clickhouse unavailable"),
                 now);
     }
+
+    @Test
+    void readinessSnapshotsDoNotShareMutableCollectionContainers() {
+        var columns = new java.util.ArrayList<>(List.of("event_id"));
+        var check = new ReleaseGateService.SchemaTableCheck(true, columns, columns, List.of(), List.of());
+        columns.clear();
+        assertEquals(List.of("event_id"), check.expectedColumns());
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> check.actualColumns().clear());
+        var topics = new LinkedHashMap<String, KafkaTopicMonitorService.TopicSnapshot>();
+        var snapshot = new KafkaTopicMonitorService.TopicHealthSnapshot("PASS", true, "trades", Set.of(),
+                topics, List.of(), List.of(), List.of(), List.of());
+        topics.put("late", null);
+        assertTrue(snapshot.topics().isEmpty());
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> snapshot.reasons().add("mutated"));
+    }
+
 }

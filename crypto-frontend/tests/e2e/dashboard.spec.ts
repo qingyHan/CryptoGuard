@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveDashboard, serveWorkspaceShell } from './samples'
 
 test.describe('dashboard [B-D7-18]', () => {
@@ -24,8 +25,8 @@ test.describe('dashboard [B-D7-18]', () => {
       await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
       await serveWorkspaceShell(page)
       await serveDashboard(page, { '**/api/monitor/dq/trend?*': 'monitor/unavailable' })
-      await page.goto('/dashboard')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/dashboard', theme)
+      await expect(page.getByRole('heading', { name: '运行总览', level: 1 })).toBeVisible()
 
       await expect(page.getByText(/质量趋势。其余数据照常显示/)).toBeVisible()
       await expect(page.getByRole('region', { name: '数据质量' }).getByText('质量分趋势暂不可用')).toBeVisible()

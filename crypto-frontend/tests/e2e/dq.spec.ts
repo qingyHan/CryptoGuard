@@ -3,6 +3,7 @@ import { expect, type Page, type Route } from '@playwright/test'
 
 import { publish, serveBroker } from './broker'
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveWorkspaceShell } from './samples'
 import type { SampleName } from '../support/fixtures/samples'
 
@@ -120,8 +121,7 @@ test.describe('quality quarantine', () => {
       page,
     }) => {
       await serveDqPage(page, { role: 'ops' })
-      await page.goto('/dq-quarantine')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/dq-quarantine', theme)
       await page.getByRole('button', { name: '查看 BTC-USDT 的隔离详情' }).click()
       await expect(page.getByRole('region', { name: '隔离详情' })).toBeVisible()
       expect((await axe(page)).violations).toEqual([])

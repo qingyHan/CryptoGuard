@@ -1,5 +1,7 @@
 package com.crypto.collector.service;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.common.constants.RedisKeys;
@@ -75,6 +77,8 @@ public class SourceHealthService {
      * Allow the owning service to share its tracked-symbols set so that
      * {@link #updateGlobalSourceHealth(long)} can report the total count.
      */
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP2",
+            justification = "DataCollectorService 唯一持有并更新并发集合，此处必须实时观察其变化，不能复制快照")
     public void setTrackedSymbols(Set<String> trackedSymbols) {
         this.trackedSymbols = trackedSymbols;
     }

@@ -39,7 +39,7 @@ public class SystemConsoleController {
         String reason = "CHECK_FAILED";
         try {
             Map<String, Object> stats = flink.getJobStats();
-            Object value = stats == null ? null : stats.get("status");
+            Object value = stats.get("status");
             if (value instanceof String state && Set.of("RUNNING", "STARTING", "FAILED", "STOPPED",
                     "DEGRADED", "DISCONNECTED", "ERROR").contains(state)) {
                 status = state;

@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveAlerts, serveDashboard, serveMarketBackdrop, serveWorkspaceShell } from './samples'
 
 const REASONS = {
@@ -144,8 +145,7 @@ test.describe('login', () => {
     test.describe(`${theme} theme`, () => {
       test('meets WCAG 2.1 AA [A-S7-34]', async ({ page }) => {
         await serveMarketBackdrop(page)
-        await page.goto('/login?reason=expired&redirect=%2Falerts')
-        await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+        await gotoWithTheme(page, '/login?reason=expired&redirect=%2Falerts', theme)
         await expect(page.getByRole('status')).toBeVisible()
 
         const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -154,8 +154,7 @@ test.describe('login', () => {
 
       test('meets WCAG 2.1 AA while showing errors [A-S7-34]', async ({ page }) => {
         await serveAuth(page, 'auth/login.rejected')
-        await page.goto('/login?redirect=%2Falerts')
-        await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+        await gotoWithTheme(page, '/login?redirect=%2Falerts', theme)
         await signIn(page).getByRole('button', { name: '登录', exact: true }).click()
         await expect(page.getByText('请输入用户名')).toBeVisible()
         await signIn(page).getByLabel('用户名', { exact: true }).fill('analyst')
@@ -266,8 +265,7 @@ test.describe('sign-up', () => {
     }) => {
       await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.rejected'))
       await serveMarketBackdrop(page)
-      await page.goto('/login')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/login', theme)
       const market = page.getByRole('region', { name: '实时行情' })
       await expect(market.getByRole('region', { name: '融合价' }).getByText('67,412.50')).toBeVisible()
       await expect(market.getByRole('list', { name: '交易所' }).getByRole('listitem')).toHaveCount(3)

@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveBacktest, servePaper, serveWorkspaceShell } from './samples'
 import { paperRecovery } from '../support/fixtures/paper-recovery'
 
@@ -29,12 +30,11 @@ test.describe('paper trading', () => {
       await page.route('**/api/paper-trading/accounts/*', (route) =>
         route.fulfill({ json: paperRecovery('GAP', ACCOUNT, true) }),
       )
-      await page.goto(`/paper-trading?accountId=${ACCOUNT}`)
+      await gotoWithTheme(page, `/paper-trading?accountId=${ACCOUNT}`, theme)
       const progress = page.getByRole('region', { name: '实时恢复进度' })
       await expect(progress).toContainText('实时推进已受阻')
       await expect(progress).toContainText('收益包含离线期间的假设成交')
       await expect(page.getByText(/^离线恢复补算 · 计算于/).first()).toBeVisible()
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
       expect((await axe(page)).violations).toEqual([])
       await page.screenshot({ path: test.info().outputPath(`recovered-gap-${theme}.png`), fullPage: true })
@@ -61,8 +61,7 @@ test.describe('paper trading', () => {
       page,
     }) => {
       await servePaperPage(page)
-      await page.goto(`/paper-trading?accountId=${ACCOUNT}`)
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, `/paper-trading?accountId=${ACCOUNT}`, theme)
       await expect(page.getByRole('heading', { name: '模拟盘', level: 1 })).toBeVisible()
       await expect(page.getByRole('region', { name: '实时喂数状态' })).toBeVisible()
       expect((await axe(page)).violations).toEqual([])
@@ -77,11 +76,10 @@ test.describe('paper trading', () => {
       const version = `bars-v1-sha256:${'a'.repeat(64)}`
       await page.setViewportSize({ width: 390, height: 844 })
       await servePaperPage(page, version)
-      await page.goto(`/paper-trading?accountId=${ACCOUNT}`)
+      await gotoWithTheme(page, `/paper-trading?accountId=${ACCOUNT}`, theme)
       await expect(page.getByRole('region', { name: '实时喂数状态' })).toBeVisible()
       await expect(page.getByRole('complementary', { name: '来源回测' })).toContainText(version)
       await expect(page.getByRole('region', { name: '运行标签' }).getByText(version, { exact: true })).toBeVisible()
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
       await page.screenshot({ path: test.info().outputPath(`input-version-${theme}.png`), fullPage: true })
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
       expect((await axe(page)).violations).toEqual([])

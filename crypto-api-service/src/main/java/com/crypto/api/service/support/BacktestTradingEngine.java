@@ -28,7 +28,7 @@ import java.util.List;
  *
  */
 @Slf4j
-public class BacktestTradingEngine {
+public final class BacktestTradingEngine {
 
     private BacktestResult result;
     private final BigDecimal initialCash;

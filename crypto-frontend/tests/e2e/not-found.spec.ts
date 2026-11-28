@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 
 const THEMES = {
   // text-1 and ink-2 of each theme (design/palette.json).
@@ -44,11 +45,11 @@ test.describe('unknown address', () => {
     await expect(page.getByRole('main')).toHaveCSS('row-gap', '24px')
   })
 
-  for (const [theme, colours] of Object.entries(THEMES)) {
+  for (const theme of ['dark', 'light'] as const) {
+    const colours = THEMES[theme]
     test.describe(`${theme} theme`, () => {
       test.beforeEach(async ({ page }) => {
-        await page.goto('/no-such-page')
-        await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+        await gotoWithTheme(page, '/no-such-page', theme)
       })
 
       test('applies the design tokens', async ({ page }) => {

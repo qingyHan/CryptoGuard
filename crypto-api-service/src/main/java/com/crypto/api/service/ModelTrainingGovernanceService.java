@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Slf4j
 @Service
-public class ModelTrainingGovernanceService {
+public final class ModelTrainingGovernanceService {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final String MODEL_TIMEFRAME = "1m";
@@ -467,7 +467,7 @@ public class ModelTrainingGovernanceService {
             JsonNode featureNames = root.path("featureNames");
             if (!featureNames.isArray() || !Arrays.equals(
                     OBJECT_MAPPER.convertValue(featureNames, String[].class),
-                    SignalFeaturePreprocessor.FEATURE_NAMES)) {
+                    SignalFeaturePreprocessor.FEATURE_NAMES.toArray(String[]::new))) {
                 throw new IllegalStateException("training artifact feature order mismatch");
             }
             JsonNode weights = root.path("linearWeights");

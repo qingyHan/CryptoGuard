@@ -1,10 +1,11 @@
 package com.crypto.api.service;
 
-import java.util.Locale;
-import java.util.Set;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * 线性信号推断共用的在线特征预处理契约。
@@ -18,12 +19,12 @@ public final class SignalFeaturePreprocessor {
     public static final String FEATURE_SPEC_DIGEST = sha256(
             "rsi14|macdRatio=(ema12-ema26)/close|realizedVolatility20=log-return-stddev-ddof0|"
                     + "trendBias|window=120|closed=closeTime|timezone=UTC");
-    public static final String[] FEATURE_NAMES = {
+    public static final List<String> FEATURE_NAMES = List.of(
             "normalizedRsi",
             "normalizedMacdRatio",
             "normalizedRealizedVolatility",
             "trendBias"
-    };
+    );
 
     private static final Set<String> BULLISH_TRENDS = Set.of("BULLISH", "UP", "LONG", "BUY", "上涨", "多头");
     private static final Set<String> BEARISH_TRENDS = Set.of("BEARISH", "DOWN", "SHORT", "SELL", "下跌", "空头");

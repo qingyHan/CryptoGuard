@@ -1,4 +1,3 @@
-import 'vitest-canvas-mock'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
@@ -285,10 +284,10 @@ describe('AuthPage · sign-in · failures (behaviour 16)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('尝试次数过多，请稍后再试')
   })
 
-  it('reports an unavailable service together with its trace id', async () => {
+  it.each([503, 20_003])('reports an unavailable service together with its trace id for code %s', async (code) => {
     serveLogin(() =>
       HttpResponse.json(
-        { code: 503, message: 'Service Unavailable' },
+        { code, message: 'Authentication backend unavailable' },
         { status: 503, headers: { 'X-Trace-Id': 'trace-login-503' } },
       ),
     )

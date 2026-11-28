@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveMarket, serveWorkspaceShell } from './samples'
 
 test.describe('market', () => {
@@ -81,8 +82,7 @@ test.describe('market', () => {
       await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
       await serveWorkspaceShell(page)
       await serveMarket(page)
-      await page.goto('/market')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/market', theme)
 
       await expect(page.getByRole('table', { name: 'BTC 各来源对比' })).toBeVisible()
       await expect(page.getByRole('figure', { name: /K 线/ })).toBeVisible()

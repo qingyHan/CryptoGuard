@@ -167,7 +167,7 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(401, "认证失败，请重新登录"));
     }
 
-    /** 认证后端不可用：503，前端据此保留会话、显示服务故障并重试。 */
+    /** 认证基础设施不可用，与凭据拒绝区分；会话状态与重试由调用方决定。 */
     @ExceptionHandler({com.crypto.api.security.RevocationStoreUnavailableException.class, AuthenticationServiceException.class})
     public ResponseEntity<ApiResponse<Void>> handleAuthBackendUnavailable(
             RuntimeException e) {

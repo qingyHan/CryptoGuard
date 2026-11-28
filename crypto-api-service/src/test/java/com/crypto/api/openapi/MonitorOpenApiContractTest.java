@@ -102,6 +102,12 @@ class MonitorOpenApiContractTest {
             assertFalse(paths.has(spec.legacyPath()), "legacy path must be retired: " + spec.legacyPath());
         }
 
+        for (String path : List.of("/api/monitor/dq/incident/ack", "/api/monitor/dq/remediation/manual",
+                "/api/monitor/dq/remediation/manual/release")) {
+            assertTrue(paths.path(path).path("post").path("requestBody").path("required").asBoolean(),
+                    "审计原因必填的写操作必须声明请求体必填: " + path);
+        }
+
         Path output = Path.of("target", "openapi-monitor-head.json");
         Files.createDirectories(output.getParent());
         Files.writeString(output, content, StandardCharsets.UTF_8);

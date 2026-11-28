@@ -1,4 +1,3 @@
-import 'vitest-canvas-mock'
 import { act, screen, within } from '@testing-library/react'
 import { http } from 'msw'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'

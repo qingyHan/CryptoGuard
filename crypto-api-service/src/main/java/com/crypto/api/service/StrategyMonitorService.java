@@ -33,7 +33,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  */
 @Slf4j
 @Service
-public class StrategyMonitorService {
+public final class StrategyMonitorService {
 
     private static final String JOB_NAME = "strategy-monitor";
     private final StrategyService strategyService;

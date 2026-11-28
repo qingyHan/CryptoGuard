@@ -246,6 +246,7 @@ public final class CepRuleRuntimeJob {
 
     static final class ObservationEnricher
             extends KeyedProcessFunction<String, KlineData, CepKlineEvent> {
+        private static final long serialVersionUID = 1L;
 
         private final CepRuleDefinition rule;
         private final List<CepRuleDefinition.Condition> conditions;

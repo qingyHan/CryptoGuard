@@ -535,4 +535,19 @@ class FusionPriceEngineTest {
                 "BTC-USDT".equals(snapshot.stdSymbol())
                         && new BigDecimal("100").compareTo(snapshot.fusedPrice()) == 0));
     }
+
+    @Test
+    void archivedQuoteSnapshotDoesNotChangeAfterItsProducerMutatesMaps() {
+        var prices = new java.util.HashMap<>(Map.of("binance", BigDecimal.ONE));
+        var weights = new java.util.HashMap<>(Map.of("binance", BigDecimal.ONE));
+        var snapshot = new FusedTickerClickHouseWriter.FusedTickerSnapshot("BTC-USDT", BigDecimal.ONE,
+                prices, weights, BigDecimal.ONE, java.time.Instant.EPOCH);
+        prices.clear();
+        weights.clear();
+        assertEquals(BigDecimal.ONE, snapshot.sourcePrices().get("binance"));
+        assertEquals(BigDecimal.ONE, snapshot.sourceWeights().get("binance"));
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> snapshot.sourceWeights().clear());
+    }
+
 }
