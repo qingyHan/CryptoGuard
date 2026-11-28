@@ -24,6 +24,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
+import com.crypto.api.exception.BizCode;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -38,12 +40,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -372,4 +376,18 @@ class LegacyControllerContractIntegrationTest {
                 .andExpect(jsonPath("$.data[0].id").value("macd"))
                 .andExpect(jsonPath("$.data[1].id").value("rsi"));
     }
+    @Test
+    void loginBackendFailureDoesNotBecomeBadCredentialsOrConsumeTheFailureBudget() throws Exception {
+        when(authService.login(any())).thenThrow(new InternalAuthenticationServiceException("synthetic-private-database-details"));
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"backend-test\",\"password\":\"synthetic-pass\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(BizCode.AUTH_BACKEND_UNAVAILABLE.getCode()))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+                .andExpect(content().string(not(containsString("synthetic-private-database-details"))));
+        verify(loginAttemptLimiter, never()).recordFailure(any(), any());
+        verify(loginAttemptLimiter, never()).reset(any(), any());
+    }
+
 }

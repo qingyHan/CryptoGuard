@@ -1,5 +1,7 @@
 package com.crypto.api.controller;
 
+import org.springframework.security.authentication.AuthenticationServiceException;
+
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.auth.AuthTokenResponse;
 import com.crypto.api.dto.auth.AuthUserProfile;
@@ -63,7 +65,10 @@ public class AuthController {
         try {
             tokenResponse = authService.login(request);
         } catch (org.springframework.security.core.AuthenticationException rejected) {
-            loginAttemptLimiter.recordFailure(request.getUsername(), clientIp);
+            // 认证基础设施故障不能消耗账号的错密预算。
+            if (!(rejected instanceof AuthenticationServiceException)) {
+                loginAttemptLimiter.recordFailure(request.getUsername(), clientIp);
+            }
             throw rejected;
         }
         loginAttemptLimiter.reset(request.getUsername(), clientIp);

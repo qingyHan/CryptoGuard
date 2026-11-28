@@ -35,6 +35,11 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -58,6 +63,7 @@ public class AuthService {
     private final JwtTokenProvider jwtTokenProvider;
     private final PasswordEncoder passwordEncoder;
     private final JwtRevocationService jwtRevocationService;
+    private final TransactionTemplate tokenTransaction;
 
     @Autowired
     public AuthService(AuthenticationManager authenticationManager,
@@ -68,7 +74,8 @@ public class AuthService {
             RefreshTokenMapper refreshTokenMapper,
             JwtTokenProvider jwtTokenProvider,
             PasswordEncoder passwordEncoder,
-            JwtRevocationService jwtRevocationService) {
+            JwtRevocationService jwtRevocationService,
+            PlatformTransactionManager transactionManager) {
         this.authenticationManager = authenticationManager;
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
@@ -78,19 +85,8 @@ public class AuthService {
         this.jwtTokenProvider = jwtTokenProvider;
         this.passwordEncoder = passwordEncoder;
         this.jwtRevocationService = jwtRevocationService;
-    }
-
-    /** 保留纯单元测试/嵌入式调用的构造入口；生产环境使用带吊销服务的构造器。 */
-    public AuthService(AuthenticationManager authenticationManager,
-            UserMapper userMapper,
-            RoleMapper roleMapper,
-            UserRoleMapper userRoleMapper,
-            TenantMapper tenantMapper,
-            RefreshTokenMapper refreshTokenMapper,
-            JwtTokenProvider jwtTokenProvider,
-            PasswordEncoder passwordEncoder) {
-        this(authenticationManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
-                refreshTokenMapper, jwtTokenProvider, passwordEncoder, null);
+        this.tokenTransaction = new TransactionTemplate(transactionManager);
+        this.tokenTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -147,8 +143,8 @@ public class AuthService {
         return toProfile(user, List.of("ROLE_USER"));
     }
 
-    @Transactional
     public AuthTokenResponse login(LoginRequest request) {
+        requireNoTransaction();
         if (request == null || request.getUsername() == null || request.getPassword() == null) {
             throw new BadCredentialsException("Username or password is empty");
         }
@@ -158,9 +154,6 @@ public class AuthService {
                     new UsernamePasswordAuthenticationToken(request.getUsername(), request.getPassword()));
         } catch (DisabledException ex) {
             throw new BadCredentialsException("User is disabled");
-        } catch (Exception ex) {
-            // 认证失败不得回退到明文比较；历史明文记录必须通过离线迁移流程处理。
-            throw new BadCredentialsException("Invalid username or password");
         }
 
         User user = findActiveUserByUsername(request.getUsername());
@@ -175,7 +168,8 @@ public class AuthService {
         String accessToken = jwtTokenProvider.createAccessToken(profile);
         String refreshToken = jwtTokenProvider.createRefreshToken(profile);
 
-        persistRefreshToken(user.getId(), refreshToken, jwtTokenProvider.getExpiration(refreshToken));
+        RefreshToken persisted = refreshToken(user.getId(), refreshToken, jwtTokenProvider.getExpiration(refreshToken));
+        tokenTransaction.executeWithoutResult(tx -> persistRefreshToken(persisted));
 
         return AuthTokenResponse.builder()
                 .accessToken(accessToken)
@@ -186,8 +180,8 @@ public class AuthService {
                 .build();
     }
 
-    @Transactional
     public AuthTokenResponse refresh(String refreshToken) {
+        requireNoTransaction();
         if (refreshToken == null || refreshToken.isBlank()) {
             throw new BadCredentialsException("Refresh token is required");
         }
@@ -205,6 +199,9 @@ public class AuthService {
         }
 
         Long userId = jwtTokenProvider.getUserId(refreshToken);
+        if (userId == null || !userId.equals(dbToken.getUserId())) {
+            throw new BadCredentialsException("Refresh token owner mismatch");
+        }
         User user = userMapper.selectById(userId);
         if (user == null || user.getStatus() == null || user.getStatus() != 1) {
             throw new BadCredentialsException("User not available");
@@ -212,28 +209,29 @@ public class AuthService {
         // 先确认撤销存储可用再轮换：否则旧 refresh 令牌被作废，新令牌却无法使用，用户被迫重新登录
         requireRevocationStore();
 
-        // 刷新令牌是一次性凭据。使用 token hash + revoked 条件原子更新，
-        // 使并发 refresh 只有一个请求能够成功，避免同一旧令牌签发多个会话。
-        LocalDateTime rotationTime = DateTimeUtil.nowUtc();
-        UpdateWrapper<RefreshToken> rotation = new UpdateWrapper<>();
-        rotation.eq("id", dbToken.getId())
-                .eq("token", refreshTokenHash)
-                .eq("revoked", 0)
-                .gt("expires_at", rotationTime)
-                .set("revoked", 1)
-                .set("updated_at", rotationTime);
-        if (refreshTokenMapper.update(null, rotation) != 1) {
-            throw new BadCredentialsException("Refresh token already rotated");
-        }
-
         List<String> roles = loadRoles(user.getId());
         AuthUserProfile profile = toProfile(user, roles);
         String newAccessToken = jwtTokenProvider.createAccessToken(profile);
         String newRefreshToken = jwtTokenProvider.createRefreshToken(profile);
 
-        // 刷新令牌轮换：旧令牌同时在持久化存储和 JWT 黑名单中吊销。
-        revokeJwt(refreshToken);
-        persistRefreshToken(user.getId(), newRefreshToken, jwtTokenProvider.getExpiration(newRefreshToken));
+        RefreshToken replacement = refreshToken(user.getId(), newRefreshToken,
+                jwtTokenProvider.getExpiration(newRefreshToken));
+        // 刷新凭据只由 MySQL 校验；访问认证拒绝 refresh 类型，不需要跨存储重复吊销。
+        tokenTransaction.executeWithoutResult(tx -> {
+            LocalDateTime rotationTime = DateTimeUtil.nowUtc();
+            UpdateWrapper<RefreshToken> rotation = new UpdateWrapper<>();
+            rotation.eq("id", dbToken.getId())
+                    .eq("user_id", userId)
+                    .eq("token", refreshTokenHash)
+                    .eq("revoked", 0)
+                    .gt("expires_at", rotationTime)
+                    .set("revoked", 1)
+                    .set("updated_at", rotationTime);
+            if (refreshTokenMapper.update(null, rotation) != 1) {
+                throw new BadCredentialsException("Refresh token already rotated");
+            }
+            persistRefreshToken(replacement);
+        });
 
         return AuthTokenResponse.builder()
                 .accessToken(newAccessToken)
@@ -260,6 +258,7 @@ public class AuthService {
      * 撤销存储不可用时，refresh 令牌在库中已作废，再以 503 如实告知 access 令牌的吊销没有记下。</p>
      */
     public void logout(String refreshToken, String accessToken) {
+        requireNoTransaction();
         boolean hasRefreshToken = refreshToken != null && !refreshToken.isBlank();
         if (hasRefreshToken) {
             String refreshTokenHash = hashRefreshToken(refreshToken);
@@ -300,9 +299,7 @@ public class AuthService {
      * 已建立的 WebSocket 会话断开。MySQL 更新与 Redis 水位写入解耦，水位写不进时 refresh 令牌照常作废，再以 503 如实告知。
      */
     public void logoutAll(Long userId) {
-        if (jwtRevocationService == null) {
-            throw new IllegalStateException("token revocation service is not configured");
-        }
+        requireNoTransaction();
         LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
         wrapper.eq(RefreshToken::getUserId, userId)
                 .eq(RefreshToken::getRevoked, 0)
@@ -324,13 +321,19 @@ public class AuthService {
     }
 
     private void requireRevocationStore() {
-        if (jwtRevocationService != null) {
-            jwtRevocationService.requireAvailable();
+        jwtRevocationService.requireAvailable();
+    }
+
+    private static void requireNoTransaction() {
+        // 无事务的 @Transactional 传播仍可能启用同步并绑定查询连接，故由入口显式拒绝。
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                || TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalTransactionStateException("Authentication must run outside database transactions");
         }
     }
 
     private void revokeJwt(String token) {
-        if (jwtRevocationService == null || token == null || token.isBlank()) {
+        if (token == null || token.isBlank()) {
             return;
         }
         try {
@@ -412,9 +415,9 @@ public class AuthService {
                 .build();
     }
 
-    private void persistRefreshToken(Long userId, String token, LocalDateTime expiresAt) {
+    private RefreshToken refreshToken(Long userId, String token, LocalDateTime expiresAt) {
         String tokenHash = hashRefreshToken(token);
-        RefreshToken entity = RefreshToken.builder()
+        return RefreshToken.builder()
                 .userId(userId)
                 .token(tokenHash)
                 .expiresAt(expiresAt)
@@ -422,7 +425,12 @@ public class AuthService {
                 .createdAt(DateTimeUtil.nowUtc())
                 .updatedAt(DateTimeUtil.nowUtc())
                 .build();
-        refreshTokenMapper.insert(entity);
+    }
+
+    private void persistRefreshToken(RefreshToken entity) {
+        if (refreshTokenMapper.insert(entity) != 1) {
+            throw new IllegalStateException("Refresh token persistence failed");
+        }
     }
 
     private RefreshToken selectActiveRefreshToken(String tokenOrHash) {

@@ -25,6 +25,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
+import com.crypto.api.security.RevocationStoreUnavailableException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
@@ -438,4 +440,19 @@ class GlobalExceptionHandlerTest {
         assertFalse(logText.contains("payload"));
         assertFalse(logText.contains("SELECT *"));
     }
+    @Test
+    void authenticationBackendFailuresAreUnavailableAndDoNotLeakPrivateDetails() {
+        for (RuntimeException failure : List.of(
+                new InternalAuthenticationServiceException("synthetic-private-upstream"),
+                new RevocationStoreUnavailableException("synthetic-private-upstream", null))) {
+            var response = new AtomicReference<ResponseEntity<ApiResponse<Void>>>();
+            String logs = captureGlobalExceptionHandlerLogs(() -> response.set(handler.handleAuthBackendUnavailable(failure)));
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.get().getStatusCode());
+            assertEquals(BizCode.AUTH_BACKEND_UNAVAILABLE.getCode(), Objects.requireNonNull(response.get().getBody()).getCode());
+            assertNotNull(response.get().getHeaders().getFirst(org.springframework.http.HttpHeaders.RETRY_AFTER));
+            assertFalse(response.get().getBody().getMessage().contains("synthetic-private-upstream"));
+            assertFalse(logs.contains("synthetic-private-upstream"));
+        }
+    }
+
 }

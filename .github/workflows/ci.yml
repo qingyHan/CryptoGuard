@@ -159,7 +159,7 @@ jobs:
           done
 
           port=$(docker port migration-mysql 3306/tcp | awk -F: '{print $NF}')
-          mvn -B -ntp -pl crypto-api-service -Dtest=AlertDeliveryMysqlIntegrationTest \
+            mvn -B -ntp -pl crypto-api-service -Dtest=AlertDeliveryMysqlIntegrationTest,AuthTransactionMysqlIntegrationTest \
             "-Dtest.alert.mysql.url=jdbc:mysql://127.0.0.1:${port}/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true" \
             -Dtest.alert.mysql.user=root -Dtest.alert.mysql.password=migration-test-password test
 

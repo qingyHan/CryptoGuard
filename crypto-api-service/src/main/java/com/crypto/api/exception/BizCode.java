@@ -24,7 +24,7 @@ public enum BizCode {
     // Auth
     UNAUTHENTICATED     (20001, HttpStatus.UNAUTHORIZED),
     ACCESS_DENIED       (20002, HttpStatus.FORBIDDEN),
-    /** 令牌吊销存储不可用：无法确认令牌有效，按 fail-closed 拒绝，但不是「未登录」 */
+    /** 认证后端（账户或吊销存储）不可用：按失败关闭处理，不能误报凭据错误或未登录 */
     AUTH_BACKEND_UNAVAILABLE (20003, HttpStatus.SERVICE_UNAVAILABLE),
     /** 同一账号登录失败次数过多（C-14），窗口过后再试 */
     LOGIN_TOO_MANY_ATTEMPTS (20004, HttpStatus.TOO_MANY_REQUESTS),

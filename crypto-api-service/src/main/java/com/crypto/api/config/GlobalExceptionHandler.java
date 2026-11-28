@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -166,20 +167,20 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(401, "认证失败，请重新登录"));
     }
 
-    /**
-     * 业务异常（BizCode 携带 HTTP 状态码）
-     */
-    /** 令牌吊销存储不可用（FR-50）：503，前端据此保留会话、显示服务故障并重试。 */
-    @ExceptionHandler(com.crypto.api.security.RevocationStoreUnavailableException.class)
-    public ResponseEntity<ApiResponse<Void>> handleRevocationStoreUnavailable(
-            com.crypto.api.security.RevocationStoreUnavailableException e) {
-        log.warn("令牌吊销存储不可用 type={}", exceptionType(e));
+    /** 认证后端不可用：503，前端据此保留会话、显示服务故障并重试。 */
+    @ExceptionHandler({com.crypto.api.security.RevocationStoreUnavailableException.class, AuthenticationServiceException.class})
+    public ResponseEntity<ApiResponse<Void>> handleAuthBackendUnavailable(
+            RuntimeException e) {
+        log.warn("认证后端不可用 type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header(org.springframework.http.HttpHeaders.RETRY_AFTER, "5")
                 .body(ApiResponse.error(com.crypto.api.exception.BizCode.AUTH_BACKEND_UNAVAILABLE.getCode(),
                         "Authentication backend unavailable"));
     }
 
+    /**
+     * 业务异常（BizCode 携带 HTTP 状态码）
+     */
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException e) {
         int statusCode = e.getHttpStatus() != null ? e.getHttpStatus().value() : 500;
