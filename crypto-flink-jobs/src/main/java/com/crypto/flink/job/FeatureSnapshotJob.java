@@ -3,6 +3,7 @@ package com.crypto.flink.job;
 import com.crypto.common.analytics.TechnicalFeatureSnapshotCalculator;
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
@@ -177,7 +178,7 @@ public class FeatureSnapshotJob {
         }
         String trend = TechnicalFeatureSnapshotCalculator.detectTrend(
                 closes, TREND_EMA_PERIOD, TREND_UPPER_RATIO, TREND_LOWER_RATIO);
-        BigDecimal volume = safeScale(latest.getVolume(), 8);
+        BigDecimal volume = latest.getVolume().setScale(8, RoundingMode.HALF_UP);
         String featureVersion = resolveFeatureVersion(baseFeatureVersion, timeframe);
         int actualLookbackBars = window.size();
         LocalDateTime closedAt = normalizedCloseTime(latest, timeframe);
@@ -186,7 +187,7 @@ public class FeatureSnapshotJob {
         }
         LocalDateTime availableAt = LocalDateTime.now(java.time.ZoneOffset.UTC);
         if (availableAt.isBefore(closedAt)) {
-            availableAt = closedAt;
+            return null;
         }
         String featureSetHash = featureSetHash(
                 stdSymbol, timeframe, ts, featureVersion, actualLookbackBars, rsi, macd, volume,
@@ -326,12 +327,7 @@ public class FeatureSnapshotJob {
         if (ts == null) {
             return System.currentTimeMillis();
         }
-        return com.crypto.common.utils.DateTimeUtil.utcDateTimeToInstant(ts).toEpochMilli();
-    }
-
-    private static BigDecimal safeScale(BigDecimal value, int scale) {
-        BigDecimal safe = value == null || value.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : value;
-        return safe.setScale(scale, RoundingMode.HALF_UP);
+        return DateTimeUtil.utcDateTimeToInstant(ts).toEpochMilli();
     }
 
     private static String featureSetHash(String stdSymbol,
@@ -411,7 +407,7 @@ public class FeatureSnapshotJob {
             String symbol = SymbolUtils.normalizeSymbol(kline.getSymbol());
             String timeframe = normalizeTimeframe(kline.getInterval());
             if (!replaces(windowState.get(key), kline)) {
-                // C-06：同一根 K 线的旧版迟到，不覆盖已收到的修正版，也不重新计算
+                // 同一根 K 线的旧版迟到，不覆盖已收到的修正版，也不重新计算
                 return;
             }
             windowState.put(key, KlinePoint.from(kline, symbol, timeframe, openTime));
@@ -453,7 +449,7 @@ public class FeatureSnapshotJob {
     }
 
     /**
-     * 同一根 K 线的候选是否取代已有值（C-06），与 CepRuleRuntimeJob 同一口径：按 insertTime 取新；
+     * 同一根 K 线的候选是否取代已有值，与 CepRuleRuntimeJob 同一口径：按 insertTime 取新；
      * 两个都没有版本时保持首次到达；没有版本的迟到值不覆盖已有版本的修正。
      */
     static boolean replaces(KlinePoint existing, KlineData candidate) {
@@ -541,7 +537,7 @@ public class FeatureSnapshotJob {
         private BigDecimal low;
         private BigDecimal quoteVolume;
         private Integer trades;
-        /** 该版本 K 线的写入时间（C-06 版本比较）；旧数据没有为 null。 */
+        /** 该版本 K 线的写入时间；旧数据没有为 null。 */
         private LocalDateTime insertTime;
 
         public KlinePoint() {

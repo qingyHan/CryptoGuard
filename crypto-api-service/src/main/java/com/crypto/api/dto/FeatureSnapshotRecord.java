@@ -25,30 +25,14 @@ public record FeatureSnapshotRecord(
         LocalDateTime availableAt,
         String featureSpecDigest) {
 
-    public FeatureSnapshotRecord(
-            String stdSymbol,
-            LocalDateTime ts,
-            BigDecimal rsi,
-            BigDecimal macd,
-            BigDecimal vol,
-            String trend) {
-        this(stdSymbol, "1m", ts, rsi, macd, vol, trend, "technical-1m", null, ts, 0, "",
-                null, null, null, null, "");
-    }
-
-    public FeatureSnapshotRecord(
-            String stdSymbol,
-            LocalDateTime ts,
-            BigDecimal rsi,
-            BigDecimal macd,
-            BigDecimal vol,
-            String trend,
-            String featureVersion,
-            LocalDateTime sourceWindowStart,
-            LocalDateTime sourceWindowEnd,
-            int lookbackBars,
-            String featureSetHash) {
-        this(stdSymbol, "1m", ts, rsi, macd, vol, trend, featureVersion, sourceWindowStart, sourceWindowEnd,
-                lookbackBars, featureSetHash, null, null, null, null, "");
+    public FeatureSnapshotRecord {
+        if (stdSymbol == null || stdSymbol.isBlank() || timeframe == null || timeframe.isBlank() || ts == null
+                || rsi == null || rsi.signum() < 0 || rsi.compareTo(BigDecimal.valueOf(100)) > 0
+                || macd == null || vol == null || vol.signum() < 0
+                || trend == null || trend.isBlank() || featureVersion == null || featureVersion.isBlank()
+                || sourceWindowStart == null || sourceWindowEnd == null || lookbackBars <= 0
+                || featureSetHash == null || featureSetHash.isBlank() || closedAt == null || availableAt == null) {
+            throw new IllegalArgumentException("Feature snapshot requires complete measured values and provenance");
+        }
     }
 }

@@ -58,6 +58,7 @@ public class RuleBasedSignalScheduler {
     private final ModelGateMonitorService modelGateMonitorService;
     private final ModelVersionRegistry modelVersionRegistry;
     private final ModelPredictionClient modelPredictionClient;
+    private final LiveFeaturePolicy liveFeaturePolicy;
 
     @Value("${crypto.model.gate.lookbackHours:72}")
     private int gateLookbackHours;
@@ -71,13 +72,15 @@ public class RuleBasedSignalScheduler {
             ScheduledJobCoordinator scheduledJobCoordinator,
             ModelGateMonitorService modelGateMonitorService,
             ModelPredictionClient modelPredictionClient,
-            ModelVersionRegistry modelVersionRegistry) {
+            ModelVersionRegistry modelVersionRegistry,
+            LiveFeaturePolicy liveFeaturePolicy) {
         this.featureModelRepository = featureModelRepository;
         this.properties = properties;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.modelGateMonitorService = modelGateMonitorService;
         this.modelPredictionClient = modelPredictionClient;
         this.modelVersionRegistry = modelVersionRegistry;
+        this.liveFeaturePolicy = liveFeaturePolicy;
     }
 
     @Scheduled(fixedRateString = "${crypto.model.inferenceIntervalMs:60000}")
@@ -112,6 +115,12 @@ public class RuleBasedSignalScheduler {
                         snapshot.symbol(), snapshot.ts());
                 continue;
             }
+            LocalDateTime now = liveFeaturePolicy.nowUtc();
+            if (!liveFeaturePolicy.isCurrent(snapshot.timeframe(), snapshot.ts(), snapshot.closedAt(), snapshot.availableAt(), now)) {
+                log.warn("Feature snapshot is outside the live observation window: symbol={}, ts={}",
+                        snapshot.symbol(), snapshot.ts());
+                continue;
+            }
 
             ModelGateMonitorService.ModelGateSnapshot gateSnapshot =
                     modelGateMonitorService.getCurrentOrEvaluateGate(snapshot.symbol(), Math.max(24, gateLookbackHours));
@@ -125,11 +134,6 @@ public class RuleBasedSignalScheduler {
             if (context.hash().equals(featureModelRepository.queryLatestDecisionContext(snapshot.symbol(), snapshot.timeframe()))) {
                 continue;
             }
-            if (snapshot.availableAt().isAfter(DateTimeUtil.nowUtc())) {
-                log.warn("Feature snapshot is not yet available: symbol={}, ts={}", snapshot.symbol(), snapshot.ts());
-                continue;
-            }
-
             BigDecimal baselineScore = toScore(computeBaselineScore(snapshot));
             BigDecimal canaryScore = null;
             boolean canarySelected = canaryModel != null && canaryModel.equalsIgnoreCase(selectedModel);
@@ -139,7 +143,12 @@ public class RuleBasedSignalScheduler {
                     log.warn("Candidate model unavailable: symbol={}, ts={}", snapshot.symbol(), snapshot.ts());
                 }
             }
-            LocalDateTime decidedAt = DateTimeUtil.nowUtc().truncatedTo(ChronoUnit.MILLIS);
+            LocalDateTime decidedAt = liveFeaturePolicy.nowUtc();
+            if (!liveFeaturePolicy.isCurrent(snapshot.timeframe(), snapshot.ts(), snapshot.closedAt(), snapshot.availableAt(), decidedAt)) {
+                log.warn("Feature snapshot expired during inference: symbol={}, ts={}", snapshot.symbol(), snapshot.ts());
+                continue;
+            }
+            decidedAt = decidedAt.truncatedTo(ChronoUnit.MILLIS);
             LocalDateTime signalTs = decidedAt.truncatedTo(ChronoUnit.SECONDS);
             ModelSignalRecord baselineRecord = signalRecord(snapshot, baselineModel, baselineScore, signalTs, baselineIdentity);
             ModelSignalRecord canaryRecord = canaryScore == null ? null : signalRecord(snapshot, canaryModel, canaryScore, signalTs, canaryIdentity);
@@ -417,9 +426,9 @@ public class RuleBasedSignalScheduler {
             LocalDateTime availableAt = asTime(row.get("available_at"));
             int lookbackBars = asInt(row.get("lookback_bars"));
             String snapshotDigest = asString(row.get("feature_set_hash"));
-            return new FeatureSnapshot(symbol, timeframe == null || timeframe.isBlank() ? "1m" : timeframe, ts, rsi, macd, vol,
+            return new FeatureSnapshot(symbol, timeframe, ts, rsi, macd, vol,
                     macdRatio, realizedVolatility20, featureSpecDigest, trend,
-                    featureVersion == null || featureVersion.isBlank() ? "technical-1m" : featureVersion,
+                    featureVersion,
                     sourceWindowStart, sourceWindowEnd, closedAt, availableAt, lookbackBars, snapshotDigest);
         }
 
@@ -430,10 +439,12 @@ public class RuleBasedSignalScheduler {
         boolean hasModelFeatures() {
             return Double.isFinite(rsi)
                     && rsi >= 0.0d && rsi <= 100.0d
+                    && Double.isFinite(macd) && Double.isFinite(vol) && vol >= 0.0d
                     && macdRatio != null && Double.isFinite(macdRatio)
                     && realizedVolatility20 != null && Double.isFinite(realizedVolatility20)
                     && realizedVolatility20 >= 0.0d
                     && recognizedTrend(trend)
+                    && featureVersion != null && !featureVersion.isBlank()
                     && SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST.equals(featureSpecDigest)
                     && "1m".equals(timeframe)
                     && sourceWindowStart != null
@@ -445,6 +456,8 @@ public class RuleBasedSignalScheduler {
                     && !snapshotDigest.isBlank()
                     && snapshotDigest.matches("[0-9a-fA-F]{64}")
                     && sourceWindowEnd.equals(closedAt)
+                    && !sourceWindowStart.isAfter(ts)
+                    && !ts.isAfter(closedAt)
                     && !availableAt.isBefore(closedAt);
         }
 

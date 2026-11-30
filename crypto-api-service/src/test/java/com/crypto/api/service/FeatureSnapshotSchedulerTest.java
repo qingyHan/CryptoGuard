@@ -8,6 +8,9 @@ import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.KlineData;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -70,7 +73,7 @@ class FeatureSnapshotSchedulerTest {
     }
 
     @Test
-    void buildFeatureSnapshotsShouldNormalizeSymbolAndClampNegativeVolume() {
+    void buildFeatureSnapshotsShouldNormalizeSymbolAndPreserveMeasuredZeroVolume() {
         ModelProperties properties = new ModelProperties();
         properties.setEnabled(true);
         properties.setFeatureSnapshotEnabled(true);
@@ -86,7 +89,7 @@ class FeatureSnapshotSchedulerTest {
 
         LocalDateTime latestTime = LocalDateTime.of(2026, 4, 16, 20, 0);
         when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
-                .thenReturn(buildKlines(latestTime, new BigDecimal("-5"), 1));
+                .thenReturn(buildKlines(latestTime, BigDecimal.ZERO, 1));
         when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", "1m", latestTime)).thenReturn(false);
 
         scheduler.buildFeatureSnapshots();
@@ -106,6 +109,23 @@ class FeatureSnapshotSchedulerTest {
         assertNotNull(record.realizedVolatility20());
         assertEquals("1m", record.timeframe());
         assertEquals(64, record.featureSetHash().length());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "-5")
+    void incompleteOrInvalidVolumeDoesNotBecomeAZeroMeasurement(String volume) {
+        ModelProperties properties = new ModelProperties();
+        properties.setSymbols(List.of("BTC-USDT"));
+        properties.setFeatureTimeframes(List.of("1m"));
+        LocalDateTime ts = LocalDateTime.of(2026, 4, 16, 20, 0);
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
+                .thenReturn(buildKlines(ts, volume == null ? null : new BigDecimal(volume), 1));
+
+        new FeatureSnapshotScheduler(clickHouseRepository, featureModelRepository, properties, immediateCoordinator)
+                .buildFeatureSnapshots();
+
+        verify(featureModelRepository, never()).insertFeatureSnapshots(any());
     }
 
     @Test

@@ -1,6 +1,11 @@
 package com.crypto.api.repository;
 
 import com.crypto.common.entity.KlineData;
+import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.FeatureSnapshotRecord;
+import com.crypto.api.service.AnalysisService;
+import com.crypto.api.service.AlertService;
+import com.crypto.api.service.LiveFeaturePolicy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -23,12 +28,14 @@ import com.zaxxer.hikari.HikariDataSource;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.time.Clock;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 /**
  * ClickHouseRepository 集成测试
@@ -629,6 +636,41 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals(0L, jdbcTemplate.queryForObject(
                 "SELECT count() FROM ads_model_signal_1m WHERE decision_id = 'rejected'", Long.class));
         assertEquals("context-2", models.queryLatestDecisionContext(symbol, "1m"));
+    }
+
+    @Test
+    void writtenFeatureMeasurementsKeepNullsAndHistoricalReadsWhileLiveConfluenceRejectsOldInputs() throws Exception {
+        createProductionTable("ads_feature_snapshot_1m");
+        LocalDateTime now = com.crypto.common.utils.DateTimeUtil.nowUtc().withSecond(0).withNano(0);
+        FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
+        models.insertFeatureSnapshots(List.of(
+                featureMeasurement("BTC-USDT", "1m", now.minusMinutes(1), 1),
+                featureMeasurement("BTC-USDT", "5m", now.minusMinutes(5), 5),
+                featureMeasurement("ETH-USDT", "1m", now.minusDays(1), 1)));
+
+        var measured = models.queryLatestFeatureSnapshots(List.of("BTC-USDT"));
+        assertEquals(2, measured.size());
+        for (Map<String, Object> row : measured) {
+            assertEquals(0, ((BigDecimal) row.get("vol")).signum());
+            assertNull(row.get("macd_ratio"));
+            assertNull(row.get("realized_volatility_20"));
+        }
+        assertEquals(1, models.queryLatestFeatureSnapshots(List.of("ETH-USDT")).size());
+        AnalysisService analysis = new AnalysisService(repository, models, mock(AlertService.class), null,
+                new LiveFeaturePolicy(new ModelProperties(), Clock.fixed(now.toInstant(ZoneOffset.UTC), ZoneOffset.UTC)));
+        assertEquals(2, analysis.getMultiTimeframeConfluence("BTC-USDT").get("availableCount"));
+        Map<String, Object> old = analysis.getMultiTimeframeConfluence("ETH-USDT");
+        assertEquals(0, old.get("availableCount"));
+        assertEquals("INSUFFICIENT_DATA", old.get("status"));
+        assertNull(old.get("confidence"));
+        assertNull(old.get("latestTs"));
+    }
+
+    private FeatureSnapshotRecord featureMeasurement(String symbol, String timeframe, LocalDateTime ts, int minutes) {
+        LocalDateTime close = ts.plusMinutes(minutes).minusSeconds(1);
+        return new FeatureSnapshotRecord(symbol, timeframe, ts, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                "FLAT", "technical-" + timeframe, ts.minusMinutes(119L * minutes), close, 120, "a".repeat(64),
+                null, null, close, close.plusSeconds(1), "");
     }
 
     private void createProductionTable(String table) throws Exception {

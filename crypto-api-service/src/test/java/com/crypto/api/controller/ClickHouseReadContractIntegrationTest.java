@@ -9,6 +9,7 @@ import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.risk.RiskConfigService;
 import com.crypto.api.service.AnalysisService;
+import com.crypto.api.service.LiveFeaturePolicy;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.DqAutonomyMonitorService;
@@ -114,7 +115,7 @@ class ClickHouseReadContractIntegrationTest {
                 mock(LatencyMonitorService.class), mock(ReleaseGateService.class), incident,
                 mock(DqAutonomyMonitorService.class), mock(SourceHealthEvidenceService.class));
         AnalysisService service = new AnalysisService(repository, new FeatureModelRepository(jdbc),
-                mock(AlertService.class), mock(RiskConfigService.class));
+                mock(AlertService.class), mock(RiskConfigService.class), new LiveFeaturePolicy(new ModelProperties()));
         AnalysisAdvancedController analysis = new AnalysisAdvancedController(
                 service, mock(BacktestRunStore.class),
                 mock(BacktestRunPersistenceService.class), repository, new OnChainAnalyticsRepository(jdbc), incident,

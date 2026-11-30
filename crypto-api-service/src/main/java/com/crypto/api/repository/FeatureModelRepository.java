@@ -157,11 +157,11 @@ public class FeatureModelRepository {
             public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
                 FeatureSnapshotRecord record = records.get(i);
                 ps.setString(1, record.stdSymbol());
-                ps.setString(2, record.timeframe() == null ? "1m" : record.timeframe());
+                ps.setString(2, record.timeframe());
                 ps.setObject(3, record.ts());
-                ps.setBigDecimal(4, record.rsi() == null ? BigDecimal.ZERO : record.rsi());
-                ps.setBigDecimal(5, record.macd() == null ? BigDecimal.ZERO : record.macd());
-                ps.setBigDecimal(6, record.vol() == null ? BigDecimal.ZERO : record.vol());
+                ps.setBigDecimal(4, record.rsi());
+                ps.setBigDecimal(5, record.macd());
+                ps.setBigDecimal(6, record.vol());
                 if (record.macdRatio() == null) {
                     ps.setNull(7, java.sql.Types.DECIMAL);
                 } else {
@@ -172,12 +172,12 @@ public class FeatureModelRepository {
                 } else {
                     ps.setBigDecimal(8, record.realizedVolatility20());
                 }
-                ps.setString(9, record.trend() == null ? "FLAT" : record.trend());
-                ps.setString(10, record.featureVersion() == null ? "technical-1m" : record.featureVersion());
+                ps.setString(9, record.trend());
+                ps.setString(10, record.featureVersion());
                 ps.setObject(11, record.sourceWindowStart());
-                ps.setObject(12, record.sourceWindowEnd() == null ? record.ts() : record.sourceWindowEnd());
-                ps.setInt(13, Math.max(0, record.lookbackBars()));
-                ps.setString(14, record.featureSetHash() == null ? "" : record.featureSetHash());
+                ps.setObject(12, record.sourceWindowEnd());
+                ps.setInt(13, record.lookbackBars());
+                ps.setString(14, record.featureSetHash());
                 ps.setObject(15, record.closedAt());
                 ps.setObject(16, record.availableAt());
                 ps.setString(17, record.featureSpecDigest() == null ? "" : record.featureSpecDigest());

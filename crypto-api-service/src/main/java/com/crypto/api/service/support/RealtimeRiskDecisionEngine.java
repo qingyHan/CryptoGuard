@@ -1,6 +1,7 @@
 package com.crypto.api.service.support;
 
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.MonitoringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -38,8 +39,13 @@ public final class RealtimeRiskDecisionEngine {
 
         BigDecimal equity = sanitizeEquity(accountEquity);
         double riskPct = sanitizeRiskPct(requestedRiskPct);
-        double confidence = toDouble(value(confluence, "confidence"), 0.0d);
-        String status = stringValue(value(confluence, "status"), "INSUFFICIENT_DATA");
+        Double measuredConfidence = MonitoringUtils.toNullableDouble(value(confluence, "confidence"));
+        if (measuredConfidence != null && (measuredConfidence < 0.0d || measuredConfidence > 100.0d)) {
+            measuredConfidence = null;
+        }
+        double confidence = measuredConfidence == null ? 0.0d : measuredConfidence;
+        String status = measuredConfidence == null ? "INSUFFICIENT_DATA"
+                : stringValue(value(confluence, "status"), "INSUFFICIENT_DATA");
         String signal = stringValue(value(confluence, "signal"), "HOLD");
         String dominantDirection = stringValue(value(confluence, "dominantDirection"), "NEUTRAL");
         List<String> riskFlags = stringList(value(confluence, "riskFlags"));
@@ -58,7 +64,7 @@ public final class RealtimeRiskDecisionEngine {
         if (!isTradableStatus(status)) {
             reasons.add("CONFLUENCE_NOT_ACTIONABLE=" + status);
         }
-        if (confidence < MIN_CONFIDENCE) {
+        if (measuredConfidence != null && confidence < MIN_CONFIDENCE) {
             reasons.add("CONFIDENCE_BELOW_MIN=" + roundDouble(confidence));
         }
         if (hasBlockingRiskFlag(riskFlags)) {
@@ -90,8 +96,8 @@ public final class RealtimeRiskDecisionEngine {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("confluenceStatus", status);
         source.put("confluenceSignal", signal);
-        source.put("dominantDirection", dominantDirection);
-        source.put("confidence", roundDouble(confidence));
+        source.put("dominantDirection", measuredConfidence == null ? null : dominantDirection);
+        source.put("confidence", measuredConfidence == null ? null : roundDouble(confidence));
         source.put("availableCount", valueOrDefault(confluence, "availableCount", 0));
         source.put("expectedCount", valueOrDefault(confluence, "expectedCount", 4));
         source.put("riskFlags", riskFlags);
@@ -136,7 +142,7 @@ public final class RealtimeRiskDecisionEngine {
         result.put("action", action);
         result.put("side", side);
         result.put("signal", signal);
-        result.put("confidence", roundDouble(confidence));
+        result.put("confidence", measuredConfidence == null ? null : roundDouble(confidence));
         result.put("reasons", reasons);
         result.put("source", source);
         result.put("riskProfile", profile);

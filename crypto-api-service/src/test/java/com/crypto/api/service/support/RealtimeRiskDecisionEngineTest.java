@@ -9,8 +9,21 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class RealtimeRiskDecisionEngineTest {
+
+    @Test
+    void aClaimedBuySignalWithoutMeasuredConfidenceCannotBeExecuted() {
+        Map<String, Object> confluence = confluence("STRONG_CONFLUENCE", "BUY", 82.0d, 0.0d, List.of());
+        confluence.remove("confidence");
+        Map<String, Object> result = RealtimeRiskDecisionEngine.decide(
+                "BTC-USDT", new BigDecimal("100"), confluence, new BigDecimal("10000"), 1.0d);
+        assertEquals("NO_TRADE", result.get("action"));
+        assertNull(result.get("confidence"));
+        assertNull(((Map<?, ?>) result.get("source")).get("confidence"));
+        assertTrue(((List<?>) result.get("reasons")).contains("CONFLUENCE_NOT_ACTIONABLE=INSUFFICIENT_DATA"));
+    }
 
     @Test
     void decideShouldExposePortfolioRiskAndPreTradeGate() {

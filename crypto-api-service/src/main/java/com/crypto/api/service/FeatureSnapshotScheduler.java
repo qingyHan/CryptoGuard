@@ -169,9 +169,9 @@ public class FeatureSnapshotScheduler {
             return null;
         }
 
-        BigDecimal volume = latest.getVolume() == null ? BigDecimal.ZERO : latest.getVolume();
-        if (volume.compareTo(BigDecimal.ZERO) < 0) {
-            volume = BigDecimal.ZERO;
+        BigDecimal volume = latest.getVolume();
+        if (volume == null || volume.signum() < 0) {
+            return null;
         }
 
         LocalDateTime sourceWindowStart = ordered.get(0).getOpenTime() == null
@@ -206,7 +206,7 @@ public class FeatureSnapshotScheduler {
     }
 
     private boolean isContinuousClosedWindow(List<KlineData> ordered, String timeframe) {
-        Duration expectedStep = timeframeDuration(timeframe);
+        Duration expectedStep = LiveFeaturePolicy.timeframeDuration(timeframe);
         if (expectedStep == null || ordered.size() < MODEL_WINDOW_BARS) {
             return false;
         }
@@ -224,16 +224,6 @@ public class FeatureSnapshotScheduler {
             previous = current;
         }
         return true;
-    }
-
-    private Duration timeframeDuration(String timeframe) {
-        return switch (timeframe) {
-            case "1m" -> Duration.ofMinutes(1);
-            case "5m" -> Duration.ofMinutes(5);
-            case "15m" -> Duration.ofMinutes(15);
-            case "1h" -> Duration.ofHours(1);
-            default -> null;
-        };
     }
 
     private BigDecimal calculateRealizedVolatility20(List<BigDecimal> closes) {

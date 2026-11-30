@@ -20,6 +20,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FeatureSnapshotJobTest {
 
     @Test
+    void aFutureCloseCannotBePublishedByInventingAFutureAvailabilityTime() {
+        List<KlineData> klines = risingKlines(120);
+        klines.getLast().setCloseTime(com.crypto.common.utils.DateTimeUtil.nowUtc().plusHours(1));
+        assertNull(FeatureSnapshotJob.toFeatureSnapshot(klines, 120, "technical-1m"));
+    }
+
+    @Test
+    void missingAndNegativeVolumeAreNotReplacedByMeasuredZero() {
+        List<KlineData> klines = risingKlines(120);
+        KlineData latest = klines.getLast();
+        latest.setVolume(null);
+        assertNull(FeatureSnapshotJob.toFeatureSnapshot(klines, 120, "technical-1m"));
+        latest.setVolume(BigDecimal.ONE.negate());
+        assertNull(FeatureSnapshotJob.toFeatureSnapshot(klines, 120, "technical-1m"));
+        latest.setVolume(BigDecimal.ZERO);
+        FeatureSnapshot snapshot = FeatureSnapshotJob.toFeatureSnapshot(klines, 120, "technical-1m");
+        assertNotNull(snapshot);
+        assertEquals(0, snapshot.getVol().signum());
+    }
+
+    @Test
     void sinkSqlShouldTargetFullAdsContract() {
         assertEquals(
                 "INSERT INTO ads_feature_snapshot_1m "

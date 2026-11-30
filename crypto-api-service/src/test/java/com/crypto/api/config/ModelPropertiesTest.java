@@ -37,4 +37,17 @@ class ModelPropertiesTest {
         context.withPropertyValues("crypto.model.gate.refresh-interval-ms=0")
                 .run(application -> assertThat(application).hasFailed());
     }
+
+    @Test
+    void bindsAndValidatesTheLiveFeatureProcessingDelay() {
+        context.withPropertyValues("crypto.model.feature-processing-delay-ms=30000")
+                .run(application -> {
+                    assertThat(application).hasNotFailed();
+                    assertThat(application.getBean(ModelProperties.class).getFeatureProcessingDelayMs()).isEqualTo(30000L);
+                });
+        context.withPropertyValues("crypto.model.feature-processing-delay-ms=0")
+                .run(application -> assertThat(application).hasNotFailed());
+        context.withPropertyValues("crypto.model.feature-processing-delay-ms=-1")
+                .run(application -> assertThat(application).hasFailed());
+    }
 }

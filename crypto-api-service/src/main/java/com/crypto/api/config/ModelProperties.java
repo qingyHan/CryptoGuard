@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.validation.annotation.Validated;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 
 import java.util.List;
 
@@ -42,6 +43,10 @@ public class ModelProperties {
      * 特征计算回看 K 线数量
      */
     private int featureLookbackBars = 120;
+
+    /** 实时特征的最大年龄为 K 线周期加处理延迟，单位为毫秒。 */
+    @PositiveOrZero
+    private long featureProcessingDelayMs = 120_000L;
 
     /**
      * 漂移监控任务间隔（毫秒）

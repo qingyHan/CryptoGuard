@@ -9,6 +9,7 @@ import com.crypto.api.service.support.RealtimeRiskDecisionEngine;
 import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.utils.SymbolUtils;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.analytics.TechnicalIndicators.BollingerBandsResult;
 import com.crypto.common.analytics.TechnicalIndicators.KDJResult;
 import com.crypto.common.analytics.TechnicalIndicators.MACDResult;
@@ -46,22 +47,19 @@ public class AnalysisService {
     private final FeatureModelRepository featureModelRepository;
     private final AlertService alertService;
     private final RiskConfigService riskConfigService;
+    private final LiveFeaturePolicy liveFeaturePolicy;
 
     @Autowired
     public AnalysisService(ClickHouseRepository clickHouseRepository,
             FeatureModelRepository featureModelRepository,
             AlertService alertService,
-            RiskConfigService riskConfigService) {
+            RiskConfigService riskConfigService,
+            LiveFeaturePolicy liveFeaturePolicy) {
         this.clickHouseRepository = clickHouseRepository;
         this.featureModelRepository = featureModelRepository;
         this.alertService = alertService;
         this.riskConfigService = riskConfigService;
-    }
-
-    AnalysisService(ClickHouseRepository clickHouseRepository,
-            FeatureModelRepository featureModelRepository,
-            AlertService alertService) {
-        this(clickHouseRepository, featureModelRepository, alertService, null);
+        this.liveFeaturePolicy = liveFeaturePolicy;
     }
 
     /**
@@ -345,10 +343,12 @@ public class AnalysisService {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
         List<String> expectedTimeframes = List.of("1m", "5m", "15m", "1h");
         List<Map<String, Object>> rows = featureModelRepository.queryLatestFeatureSnapshots(List.of(dbSymbol));
+        LocalDateTime now = liveFeaturePolicy.nowUtc();
         Map<String, FeatureFrame> framesByTimeframe = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
             FeatureFrame frame = FeatureFrame.from(row);
-            if (frame != null && expectedTimeframes.contains(frame.timeframe())) {
+            if (frame != null && expectedTimeframes.contains(frame.timeframe())
+                    && liveFeaturePolicy.isCurrent(frame.timeframe(), frame.latestTs(), frame.closedAt(), frame.availableAt(), now)) {
                 framesByTimeframe.put(frame.timeframe(), frame);
             }
         }
@@ -362,7 +362,7 @@ public class AnalysisService {
         double bearishWeight = 0.0d;
         double availableWeight = 0.0d;
         int availableCount = 0;
-        Object latestTs = null;
+        LocalDateTime latestTs = null;
 
         for (String timeframe : expectedTimeframes) {
             FeatureFrame frame = framesByTimeframe.get(timeframe);
@@ -374,7 +374,7 @@ public class AnalysisService {
             double weight = timeframeWeight(timeframe);
             double strength = signalStrength(frame);
             availableWeight += weight;
-            latestTs = latestTs == null ? frame.latestTs() : latestTs;
+            latestTs = MonitoringUtils.maxDateTime(latestTs, frame.latestTs());
 
             if ("BULLISH".equals(frame.direction())) {
                 bullishWeight += weight * strength / 100.0d;
@@ -415,9 +415,9 @@ public class AnalysisService {
         result.put("symbol", dbSymbol);
         result.put("status", status);
         result.put("signal", signal);
-        result.put("dominantDirection", dominantDirection);
-        result.put("confidence", roundDouble(confidence));
-        result.put("alignmentScore", roundDouble(alignmentScore));
+        result.put("dominantDirection", availableCount == 0 ? null : dominantDirection);
+        result.put("confidence", availableCount == 0 ? null : roundDouble(confidence));
+        result.put("alignmentScore", availableCount == 0 ? null : roundDouble(alignmentScore));
         result.put("bullishWeight", roundDouble(bullishWeight));
         result.put("bearishWeight", roundDouble(bearishWeight));
         result.put("availableCount", availableCount);
@@ -428,7 +428,7 @@ public class AnalysisService {
         result.put("drivers", drivers);
         result.put("timeframes", framePayload);
         result.put("latestTs", latestTs);
-        result.put("generatedAt", DateTimeUtil.nowUtc());
+        result.put("generatedAt", now);
         return result;
     }
 
@@ -1233,7 +1233,9 @@ public class AnalysisService {
             double vol,
             String trend,
             String featureVersion,
-            Object latestTs,
+            LocalDateTime latestTs,
+            LocalDateTime closedAt,
+            LocalDateTime availableAt,
             String direction
     ) {
         static FeatureFrame from(Map<String, Object> row) {
@@ -1241,15 +1243,16 @@ public class AnalysisService {
                 return null;
             }
             String timeframe = stringValue(row.get("timeframe"));
-            if (timeframe.isBlank()) {
-                timeframe = "1m";
-            }
-            double rsi = doubleValue(row.get("rsi"));
-            double macd = doubleValue(row.get("macd"));
-            double vol = doubleValue(row.get("vol"));
+            Double rsi = MonitoringUtils.toNullableDouble(row.get("rsi"));
+            Double macd = MonitoringUtils.toNullableDouble(row.get("macd"));
+            Double vol = MonitoringUtils.toNullableDouble(row.get("vol"));
             String trend = stringValue(row.get("trend"));
             String featureVersion = stringValue(row.get("feature_version"));
-            Object latestTs = row.get("latest_ts");
+            LocalDateTime latestTs = MonitoringUtils.toLocalDateTime(row.get("latest_ts"));
+            if (timeframe.isBlank() || rsi == null || rsi < 0.0d || rsi > 100.0d
+                    || macd == null || vol == null || vol < 0.0d || trend.isBlank()) {
+                return null;
+            }
             return new FeatureFrame(
                     timeframe,
                     rsi,
@@ -1258,6 +1261,8 @@ public class AnalysisService {
                     trend,
                     featureVersion,
                     latestTs,
+                    MonitoringUtils.toLocalDateTime(row.get("closed_at")),
+                    MonitoringUtils.toLocalDateTime(row.get("available_at")),
                     directionOf(trend, rsi, macd));
         }
 
@@ -1302,20 +1307,6 @@ public class AnalysisService {
 
         private static String stringValue(Object value) {
             return value == null ? "" : String.valueOf(value).trim();
-        }
-
-        private static double doubleValue(Object value) {
-            if (value instanceof Number number) {
-                return number.doubleValue();
-            }
-            if (value == null) {
-                return 0.0d;
-            }
-            try {
-                return Double.parseDouble(String.valueOf(value));
-            } catch (Exception ex) {
-                return 0.0d;
-            }
         }
     }
 }

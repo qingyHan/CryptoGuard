@@ -227,6 +227,7 @@ crypto:
     featureSnapshotEnabled: ${MODEL_FEATURE_SNAPSHOT_ENABLED:true}
     featureSnapshotIntervalMs: ${MODEL_FEATURE_SNAPSHOT_INTERVAL_MS:60000}
     featureLookbackBars: ${MODEL_FEATURE_LOOKBACK_BARS:120}
+    featureProcessingDelayMs: ${MODEL_FEATURE_PROCESSING_DELAY_MS:120000}
     inferenceIntervalMs: ${MODEL_INFERENCE_INTERVAL_MS:60000}
     driftIntervalMs: ${MODEL_DRIFT_INTERVAL_MS:3600000}
     canaryRatio: ${MODEL_CANARY_RATIO:0.0}

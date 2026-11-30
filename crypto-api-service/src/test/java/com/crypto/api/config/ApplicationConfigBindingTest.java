@@ -65,6 +65,7 @@ class ApplicationConfigBindingTest {
                         "ALERT_WEBHOOK_ENABLED=true",
                         "STORAGE_AUTO_CRON=0 30 3 * * *",
                         "MODEL_BUY_THRESHOLD=0.7",
+                        "MODEL_FEATURE_PROCESSING_DELAY_MS=45000",
                         "SCHEDULED_JOB_COORDINATOR_MODE=local",
                         "COGNITION_ORDERBOOK_FRESHNESS_MS=4321")
                 .run(context -> {
@@ -77,6 +78,8 @@ class ApplicationConfigBindingTest {
                             .get().getAutoCron()).isEqualTo("0 30 3 * * *");
                     assertThat(binder.bind("crypto.model", ModelProperties.class)
                             .get().getSignal().getBuyThreshold()).isEqualTo(0.7);
+                    assertThat(binder.bind("crypto.model", ModelProperties.class)
+                            .get().getFeatureProcessingDelayMs()).isEqualTo(45000L);
                     assertThat(context.getEnvironment().getProperty("crypto.security.trusted-proxies"))
                             .isEqualTo("10.1.0.0/16");
                     assertThat(context.getEnvironment().getProperty("crypto.scheduler.coordinator.mode"))

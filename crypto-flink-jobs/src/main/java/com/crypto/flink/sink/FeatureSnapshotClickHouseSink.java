@@ -1,7 +1,6 @@
 package com.crypto.flink.sink;
 
 import com.crypto.flink.model.FeatureSnapshot;
-import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.api.connector.sink2.WriterInitContext;
@@ -14,7 +13,6 @@ import java.sql.SQLException;
 /**
  * 实时 ADS 特征快照 ClickHouse Sink。
  */
-@Slf4j
 public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
 
     private static final long serialVersionUID = 1L;
@@ -41,7 +39,7 @@ public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
                 context.getProcessingTimeService());
     }
 
-    private static class FeatureSnapshotSinkWriter extends AbstractClickHouseSinkWriter<FeatureSnapshot> {
+    static class FeatureSnapshotSinkWriter extends AbstractClickHouseSinkWriter<FeatureSnapshot> {
 
         FeatureSnapshotSinkWriter(String clickhouseUrl, String password,
                 org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService) {
@@ -60,30 +58,44 @@ public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
 
         @Override
         protected void bindRow(PreparedStatement ps, FeatureSnapshot row) throws SQLException {
+            if (row.getStdSymbol() == null || row.getStdSymbol().isBlank()
+                    || row.getTimeframe() == null || row.getTimeframe().isBlank() || row.getTs() == null
+                    || row.getRsi() == null || row.getRsi().signum() < 0
+                    || row.getRsi().compareTo(BigDecimal.valueOf(100)) > 0
+                    || row.getMacd() == null || row.getVol() == null || row.getVol().signum() < 0
+                    || row.getTrend() == null || row.getTrend().isBlank()
+                    || row.getFeatureVersion() == null || row.getFeatureVersion().isBlank()
+                    || row.getSourceWindowStart() == null || row.getSourceWindowEnd() == null
+                    || row.getLookbackBars() <= 0 || row.getFeatureSetHash() == null || row.getFeatureSetHash().isBlank()
+                    || row.getClosedAt() == null || row.getAvailableAt() == null) {
+                throw new SQLException("Feature snapshot requires complete measured values and provenance");
+            }
             ps.setString(1, row.getStdSymbol());
-            ps.setString(2, row.getTimeframe() == null ? "1m" : row.getTimeframe());
+            ps.setString(2, row.getTimeframe());
             ps.setTimestamp(3, toTimestamp(row.getTs()));
-            ps.setBigDecimal(4, safeDecimal(row.getRsi()));
-            ps.setBigDecimal(5, safeDecimal(row.getMacd()));
-            ps.setBigDecimal(6, safeDecimal(row.getVol()));
-            ps.setBigDecimal(7, safeDecimal(row.getMacdRatio()));
-            ps.setBigDecimal(8, safeDecimal(row.getRealizedVolatility20()));
-            ps.setString(9, row.getTrend() == null ? "FLAT" : row.getTrend());
-            ps.setString(10, row.getFeatureVersion() == null ? "technical-1m" : row.getFeatureVersion());
+            ps.setBigDecimal(4, row.getRsi());
+            ps.setBigDecimal(5, row.getMacd());
+            ps.setBigDecimal(6, row.getVol());
+            if (row.getMacdRatio() == null) {
+                ps.setNull(7, java.sql.Types.DECIMAL);
+            } else {
+                ps.setBigDecimal(7, row.getMacdRatio());
+            }
+            if (row.getRealizedVolatility20() == null) {
+                ps.setNull(8, java.sql.Types.DECIMAL);
+            } else {
+                ps.setBigDecimal(8, row.getRealizedVolatility20());
+            }
+            ps.setString(9, row.getTrend());
+            ps.setString(10, row.getFeatureVersion());
             ps.setTimestamp(11, toTimestamp(row.getSourceWindowStart()));
-            ps.setTimestamp(12, toTimestamp(row.getSourceWindowEnd() == null ? row.getTs() : row.getSourceWindowEnd()));
-            ps.setInt(13, Math.max(0, row.getLookbackBars()));
-            ps.setString(14, row.getFeatureSetHash() == null ? "" : row.getFeatureSetHash());
+            ps.setTimestamp(12, toTimestamp(row.getSourceWindowEnd()));
+            ps.setInt(13, row.getLookbackBars());
+            ps.setString(14, row.getFeatureSetHash());
             ps.setTimestamp(15, toTimestamp(row.getClosedAt()));
             ps.setTimestamp(16, toTimestamp(row.getAvailableAt()));
             ps.setString(17, row.getFeatureSpecDigest() == null ? "" : row.getFeatureSpecDigest());
         }
 
-        private static BigDecimal safeDecimal(BigDecimal value) {
-            if (value == null) {
-                return BigDecimal.ZERO;
-            }
-            return new BigDecimal(value.toPlainString());
-        }
     }
 }
