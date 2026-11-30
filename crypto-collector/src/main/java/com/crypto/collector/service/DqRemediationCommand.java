@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 
 /**
  * Redis command contract consumed by the collector for DQ incident remediation.
@@ -23,9 +24,16 @@ record DqRemediationCommand(
         String incidentStatus,
         String incidentLifecycleStatus,
         long expireAt,
-        long updatedAt) {
+        long updatedAt,
+        ReadStatus readStatus) {
+
+    enum ReadStatus { UNOBSERVED, CURRENT, UNAVAILABLE, DISABLED }
 
     static DqRemediationCommand inactive(String reason) {
+        return inactive(reason, ReadStatus.UNOBSERVED);
+    }
+
+    static DqRemediationCommand inactive(String reason, ReadStatus readStatus) {
         return new DqRemediationCommand(
                 false,
                 "NONE",
@@ -38,20 +46,28 @@ record DqRemediationCommand(
                 "PASS",
                 "CLOSED",
                 0L,
-                System.currentTimeMillis());
+                System.currentTimeMillis(),
+                readStatus);
     }
 
     static DqRemediationCommand fromPayload(Map<String, Object> payload, long nowMs) {
         if (payload == null || payload.isEmpty()) {
-            return inactive("missing-plan");
+            return inactive("missing-plan", ReadStatus.CURRENT);
         }
-        long expireAt = MonitoringUtils.toLong(payload.get("expireAt"));
-        boolean active = toBoolean(payload.get("active")) && (expireAt <= 0L || expireAt > nowMs);
+        if (!(payload.get("active") instanceof Boolean requestedActive)) {
+            throw new IllegalArgumentException("DQ remediation requires a boolean active flag");
+        }
+        Long deadline = MonitoringUtils.toNullableLong(payload.get("expireAt"));
+        if (requestedActive && (deadline == null || deadline <= 0L)) {
+            throw new IllegalArgumentException("Active DQ remediation requires an absolute expiry");
+        }
+        long expireAt = deadline == null ? 0L : deadline;
+        boolean active = requestedActive && expireAt > nowMs;
         return new DqRemediationCommand(
                 active,
                 stringValue(payload.get("action")),
                 stringValue(payload.get("scope")),
-                stringValue(payload.get("exchange")).toUpperCase(),
+                stringValue(payload.get("exchange")).toUpperCase(Locale.ROOT),
                 normalizeStdSymbols(toStringList(payload.get("suppressedSymbols"))),
                 toBoolean(payload.get("forceLoadShedding")) && active,
                 toBoolean(payload.get("pauseExchange")) && active,
@@ -59,7 +75,14 @@ record DqRemediationCommand(
                 stringValue(payload.get("incidentStatus")),
                 stringValue(payload.get("incidentLifecycleStatus")),
                 expireAt,
-                MonitoringUtils.toLong(payload.get("updatedAt")));
+                MonitoringUtils.toLong(payload.get("updatedAt")),
+                ReadStatus.CURRENT);
+    }
+
+    DqRemediationCommand afterReadFailure(long nowMs) {
+        if (!active || expireAt <= nowMs) return inactive("read-error", ReadStatus.UNAVAILABLE);
+        return new DqRemediationCommand(true, action, scope, exchange, suppressedSymbols, forceLoadShedding,
+                pauseExchange, reason, incidentStatus, incidentLifecycleStatus, expireAt, updatedAt, ReadStatus.UNAVAILABLE);
     }
 
     Map<String, Object> toMap() {
@@ -77,6 +100,7 @@ record DqRemediationCommand(
         payload.put("incidentLifecycleStatus", incidentLifecycleStatus);
         payload.put("expireAt", expireAt);
         payload.put("updatedAt", updatedAt);
+        payload.put("readStatus", readStatus.name());
         return payload;
     }
 

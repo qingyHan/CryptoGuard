@@ -1,6 +1,8 @@
 package com.crypto.api.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Instant;
 import java.util.List;
@@ -29,6 +31,15 @@ class DqIncidentLifecycleTransitionsTest {
         assertEquals(
                 "phase=MITIGATING,status=ALERT,source degraded,remediation=REDUCE_LOAD_AND_SUPPRESS_SYMBOLS,ack-pending",
                 state.reason());
+    }
+
+    @Test
+    void anEffectivePreventivePlanIsMitigatingEvenBeforeTheIncidentBurstThreshold() {
+        var state = DqIncidentLifecycleTransitions.transition(null, incidentSnapshot("PASS", "", 0L),
+                remediationPlan("SUPPRESS_SYMBOLS"), DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"),
+                DqIncidentMonitorService.DqIncidentAcknowledgement.inactive("not-acknowledged"), 10_000L);
+        assertEquals("MITIGATING", state.status());
+        assertTrue(state.operatorActionRequired());
     }
 
     @Test
@@ -83,6 +94,21 @@ class DqIncidentLifecycleTransitionsTest {
         assertEquals("RECOVERING", recovering.status());
         assertEquals("CLOSED", closed.status());
         assertFalse(closed.operatorActionRequired());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"OPEN", "MITIGATING", "RECOVERING", "CLOSED"})
+    void waitingForCoverageObservationsDoesNotAdvanceAnExistingIncidentToRecovery(String previousStatus) {
+        long now = 1_700_000_000_000L;
+        var state = DqIncidentLifecycleTransitions.transition(
+                incidentSnapshot("ALERT", previousStatus, now - 60_000L),
+                incidentSnapshot("STARTING", "", 0L), inactiveRemediationPlan(now),
+                DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"),
+                DqIncidentMonitorService.DqIncidentAcknowledgement.inactive("not-acknowledged"), now);
+
+        String expected = "MITIGATING".equals(previousStatus) ? "OPEN" : previousStatus;
+        assertEquals(expected, state.status());
+        assertEquals(expected.equals(previousStatus) ? now - 60_000L : now, state.updatedAt());
     }
 
     private DqIncidentMonitorService.DqIncidentSnapshot incidentSnapshot(String status,
@@ -140,7 +166,8 @@ class DqIncidentLifecycleTransitionsTest {
                 300_000L,
                 now,
                 now + 300_000L,
-                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)));
+                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
     }
 
     private DqIncidentMonitorService.DqRemediationPlan inactiveRemediationPlan(long now) {
@@ -160,6 +187,7 @@ class DqIncidentLifecycleTransitionsTest {
                 300_000L,
                 now,
                 now + 300_000L,
-                List.of());
+                List.of(),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
     }
 }

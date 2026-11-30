@@ -3,6 +3,9 @@ package com.crypto.api.config;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
+import org.springframework.validation.annotation.Validated;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 
 import java.util.List;
 
@@ -12,6 +15,7 @@ import java.util.List;
 @Data
 @Component
 @ConfigurationProperties(prefix = "crypto.model")
+@Validated
 public class ModelProperties {
 
     /**
@@ -135,6 +139,21 @@ public class ModelProperties {
     private SignalThreshold signal = new SignalThreshold();
     private DriftThreshold drift = new DriftThreshold();
     private OutcomeThreshold outcome = new OutcomeThreshold();
+    @Valid
+    private Gate gate = new Gate();
+
+    @Data
+    public static class Gate {
+        private boolean refreshEnabled = true;
+        @Positive
+        private long refreshIntervalMs = 300000;
+        @Positive
+        private int lookbackHours = 72;
+        @Positive
+        private int scorecardLimit = 12;
+        @Positive
+        private int auditLimit = 50;
+    }
 
     @Data
     public static class Training {

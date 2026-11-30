@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import com.crypto.common.constants.RedisKeys;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -29,6 +30,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class DataFlowMonitorServiceTest {
@@ -72,19 +76,39 @@ class DataFlowMonitorServiceTest {
         assertThat(result).containsEntry("lastWriteTime", null);
         assertThat(result.get("status")).isEqualTo("UNKNOWN");
         assertThat(result).containsEntry("tableSize", null);
+        assertThat(result).containsEntry("recordsWritten", 0L);
+        verifyNoInteractions(valueOperations);
     }
 
     @Test
-    void clickHouseWithStaleWriteIsDegraded() {
+    void clickHouseWithStaleWriteRemainsDegradedAfterPartMerge() {
         when(storageStatsRepository.queryTableStorageStats(any())).thenReturn(List.of(
                 Map.of("table", "dwd_trade_norm", "bytes_on_disk", 2048L, "rows", 10L,
-                        "last_write_time", LocalDateTime.now(java.time.ZoneOffset.UTC).minusMinutes(10))));
+                        "last_write_time", LocalDateTime.now(java.time.ZoneOffset.UTC))));
+        when(storageStatsRepository.queryMaxTime("kline_data", "insert_time"))
+                .thenReturn(LocalDateTime.now(java.time.ZoneOffset.UTC).minusMinutes(10));
 
         Map<String, Object> result = service.getClickHouseStats();
 
         assertThat(result.get("status")).isEqualTo("DEGRADED");
         assertThat(result.get("lastWriteTime")).isInstanceOf(Long.class);
         assertThat(result.get("tableSize")).isEqualTo("2.00 KB");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ERROR,ERROR", "UNKNOWN,STARTING", "DEGRADED,DEGRADED", "RUNNING,HEALTHY"})
+    void overviewIncludesRedisInTheCombinedHealth(String redisStatus, String expected) {
+        DataFlowMonitorService observed = spy(service);
+        doReturn(Map.of("status", "RUNNING")).when(observed).getKafkaStats();
+        doReturn(Map.of("status", "RUNNING")).when(observed).getFlinkJobStats();
+        doReturn(Map.of("status", "RUNNING")).when(observed).getClickHouseStats();
+        doReturn(Map.of("status", redisStatus)).when(observed).getRedisStats();
+        SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot scheduler =
+                mock(SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot.class);
+        when(scheduler.status()).thenReturn("RUNNING");
+        doReturn(scheduler).when(observed).getSchedulerStats();
+
+        assertThat(observed.getDataFlowOverview()).containsEntry("status", expected);
     }
 
     @Test

@@ -54,7 +54,8 @@ public class SourceHealthService {
     private long sourceHealthStaleMs;
 
     private final Map<String, SymbolSourceHealth> symbolHealthCache = new ConcurrentHashMap<>();
-    private final Map<String, Set<String>> expectedStdSymbolsBySource = new ConcurrentHashMap<>();
+    /** 一次发布完整订阅基线；空 Map 表示尚未建立，含空集合表示明确的空订阅计划。 */
+    private volatile Map<String, Set<String>> expectedStdSymbolsBySource = Map.of();
 
     /** Reference to the tracked-symbols set owned by DataCollectorService. */
     private volatile Set<String> trackedSymbols = ConcurrentHashMap.newKeySet();
@@ -85,9 +86,11 @@ public class SourceHealthService {
 
     public void updateSourceCoverageMetrics(String symbol, List<SourceQuote> quotes) {
         try {
-            Set<String> expectedSourceSet = expectedSourceSetForSymbol(symbol);
+            Map<String, Set<String>> sourcePlan = expectedStdSymbolsBySource;
+            Set<String> expectedSourceSet = expectedSourceSetForSymbol(symbol, sourcePlan);
             int expectedSources = expectedSourceSet.size();
             if (expectedSources <= 0) {
+                if (!sourcePlan.isEmpty()) return;
                 expectedSourceSet = deriveFallbackExpectedSourceSet(quotes);
                 expectedSources = expectedSourceSet.size();
             }
@@ -126,15 +129,16 @@ public class SourceHealthService {
                     5, TimeUnit.MINUTES);
 
             symbolHealthCache.put(symbol,
-                    new SymbolSourceHealth(expectedSources, availableCount, new LinkedHashSet<>(availableSources), now));
+                    new SymbolSourceHealth(expectedSources, availableCount, availableSources, now, sourcePlan));
             updateGlobalSourceHealth(now);
         } catch (Exception e) {
             log.warn("Failed to update source coverage metrics: symbol={}, err={}", symbol, e.getMessage());
         }
     }
 
-    public void updateGlobalSourceHealth(long now) {
+    public synchronized void updateGlobalSourceHealth(long now) {
         try {
+            Map<String, Set<String>> sourcePlan = expectedStdSymbolsBySource;
             symbolHealthCache.entrySet().removeIf(entry -> now - entry.getValue().updatedAt() > sourceHealthStaleMs);
 
             Map<String, Integer> sourceActiveSymbols = new LinkedHashMap<>();
@@ -149,11 +153,7 @@ public class SourceHealthService {
             int totalExpectedSources = 0;
             BigDecimal coverageSum = BigDecimal.ZERO;
 
-            for (Map.Entry<String, SymbolSourceHealth> entry : symbolHealthCache.entrySet()) {
-                SymbolSourceHealth health = entry.getValue();
-                if (health.expectedSources() <= 0) {
-                    continue;
-                }
+            for (SymbolSourceHealth health : currentObservations(now, sourcePlan)) {
                 totalSymbols++;
                 maxExpectedSources = Math.max(maxExpectedSources, health.expectedSources());
                 totalExpectedSources += health.expectedSources();
@@ -171,29 +171,34 @@ public class SourceHealthService {
                 }
             }
 
-            BigDecimal globalCoverage = totalSymbols > 0
-                    ? coverageSum.divide(new BigDecimal(totalSymbols), 4, RoundingMode.HALF_UP)
-                    : BigDecimal.ZERO;
+            BigDecimal globalCoverage = meanCoverage(coverageSum, totalSymbols);
 
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("trackedSymbols", trackedSymbols.size());
             payload.put("activeSymbols", totalSymbols);
-            payload.put("expectedSources", maxExpectedSources > 0 ? maxExpectedSources : fallbackExpectedSourceCount());
+            payload.put("expectedSources", totalSymbols > 0 ? maxExpectedSources : null);
             payload.put("avgExpectedSources", totalSymbols > 0
                     ? new BigDecimal(totalExpectedSources).divide(new BigDecimal(totalSymbols), 2, RoundingMode.HALF_UP)
-                    : BigDecimal.ZERO);
+                    : null);
             payload.put("healthySymbols", healthySymbols);
             payload.put("degradedSymbols", degradedSymbols);
             payload.put("globalCoverage", globalCoverage);
             payload.put("minHealthyCoverage", minHealthyCoverage);
             payload.put("coverageMode", "dynamicExpectedSources");
+            payload.put("expectedSourceList", sourcePlan.isEmpty() ? null : sourcePlan.entrySet().stream()
+                    .filter(entry -> isSourceEnabled(entry.getKey()) && !entry.getValue().isEmpty())
+                    .map(Map.Entry::getKey).sorted().toList());
             payload.put("sourceActiveSymbols", sourceActiveSymbols);
             payload.put("updatedAt", now);
 
             redisTemplate.opsForValue().set(RedisKeys.SOURCE_HEALTH_GLOBAL, toJson(payload),
                     5, TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set(RedisKeys.SOURCE_COVERAGE_GLOBAL, globalCoverage.toPlainString(),
-                    5, TimeUnit.MINUTES);
+            if (globalCoverage == null) {
+                redisTemplate.delete(RedisKeys.SOURCE_COVERAGE_GLOBAL);
+            } else {
+                redisTemplate.opsForValue().set(RedisKeys.SOURCE_COVERAGE_GLOBAL, globalCoverage.toPlainString(),
+                        5, TimeUnit.MINUTES);
+            }
             redisTemplate.opsForValue().set(RedisKeys.SOURCE_DEGRADED_SYMBOLS, String.valueOf(degradedSymbols),
                     5, TimeUnit.MINUTES);
         } catch (Exception e) {
@@ -217,26 +222,30 @@ public class SourceHealthService {
         return coverage.add(COVERAGE_EPSILON).compareTo(minHealthyCoverage) >= 0;
     }
 
-    public void refreshExpectedSourceCoverageBaseline(List<String> okxSymbols, List<String> binanceSymbols,
+    // 计划切换与全局发布串行，避免旧计划的全局写回覆盖新身份。
+    public synchronized void refreshExpectedSourceCoverageBaseline(List<String> okxSymbols, List<String> binanceSymbols,
             List<String> bybitSymbols) {
-        expectedStdSymbolsBySource.put("okx", buildExpectedStdSymbolSet("okx", okxSymbols));
+        Map<String, Set<String>> nextPlan = new LinkedHashMap<>();
+        nextPlan.put("okx", Set.copyOf(buildExpectedStdSymbolSet("okx", okxSymbols)));
         if (binanceProperties.isEnabled()) {
-            expectedStdSymbolsBySource.put("binance", buildExpectedStdSymbolSet("binance", binanceSymbols));
-        } else {
-            expectedStdSymbolsBySource.remove("binance");
+            nextPlan.put("binance", Set.copyOf(buildExpectedStdSymbolSet("binance", binanceSymbols)));
         }
         if (bybitProperties.isEnabled()) {
-            expectedStdSymbolsBySource.put("bybit", buildExpectedStdSymbolSet("bybit", bybitSymbols));
-        } else {
-            expectedStdSymbolsBySource.remove("bybit");
+            nextPlan.put("bybit", Set.copyOf(buildExpectedStdSymbolSet("bybit", bybitSymbols)));
         }
+        expectedStdSymbolsBySource = Map.copyOf(nextPlan);
+        updateGlobalSourceHealth(System.currentTimeMillis());
     }
 
     public Set<String> expectedSourceSetForSymbol(String stdSymbol) {
+        return expectedSourceSetForSymbol(stdSymbol, expectedStdSymbolsBySource);
+    }
+
+    private Set<String> expectedSourceSetForSymbol(String stdSymbol, Map<String, Set<String>> sourcePlan) {
         String normalized = BinanceEndpointManager.normalizeToStdSymbol(stdSymbol);
         Set<String> expectedSources = new LinkedHashSet<>();
         if (normalized != null && !normalized.isBlank()) {
-            for (Map.Entry<String, Set<String>> entry : expectedStdSymbolsBySource.entrySet()) {
+            for (Map.Entry<String, Set<String>> entry : sourcePlan.entrySet()) {
                 Set<String> symbols = entry.getValue();
                 String source = entry.getKey();
                 if ("binance".equals(source) && binanceEndpointManager.isSourceSuppressedForSymbol(normalized)) {
@@ -247,7 +256,7 @@ public class SourceHealthService {
                 }
             }
         }
-        if (!expectedSources.isEmpty()) {
+        if (!expectedSources.isEmpty() || !sourcePlan.isEmpty()) {
             return expectedSources;
         }
 
@@ -268,11 +277,6 @@ public class SourceHealthService {
 
     public int expectedSourcesForSymbol(String stdSymbol) {
         return Math.max(1, expectedSourceSetForSymbol(stdSymbol).size());
-    }
-
-    public int fallbackExpectedSourceCount() {
-        int activeCount = activeSourcesByHeartbeat().size();
-        return Math.max(1, activeCount);
     }
 
     /**
@@ -319,20 +323,33 @@ public class SourceHealthService {
         }
     }
 
-    /**
-     * Returns cached health information for a given symbol, or {@code null}
-     * if no data is available yet.
-     */
-    public SymbolSourceHealth getSymbolHealth(String symbol) {
-        return symbolHealthCache.get(symbol);
+    /** 全局缺失率与发布快照共用计划、年龄和平均值口径；无观测时未知。 */
+    public Double currentMissingRate() {
+        List<SymbolSourceHealth> observations = currentObservations(System.currentTimeMillis(), expectedStdSymbolsBySource);
+        BigDecimal sum = observations.stream()
+                .map(health -> coverageRatio(health.availableSources(), health.expectedSources()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal coverage = meanCoverage(sum, observations.size());
+        return coverage == null ? null : BigDecimal.ONE.subtract(coverage).doubleValue();
+    }
+
+    private List<SymbolSourceHealth> currentObservations(long now, Map<String, Set<String>> sourcePlan) {
+        return symbolHealthCache.values().stream()
+                .filter(health -> health.expectedSources() > 0 && health.sourcePlan().equals(sourcePlan)
+                        && now >= health.updatedAt() && now - health.updatedAt() <= sourceHealthStaleMs)
+                .toList();
+    }
+
+    private BigDecimal meanCoverage(BigDecimal sum, int observations) {
+        return observations == 0 ? null : sum.divide(BigDecimal.valueOf(observations), 4, RoundingMode.HALF_UP);
     }
 
     /**
-     * Clears internal caches (called during service shutdown).
+     * Clears this process's cached health observations and subscription baseline.
      */
-    public void clearCaches() {
+    public synchronized void clearCaches() {
         symbolHealthCache.clear();
-        expectedStdSymbolsBySource.clear();
+        expectedStdSymbolsBySource = Map.of();
     }
 
     // ─── private helpers ─────────────────────────────────────────────
@@ -419,7 +436,11 @@ public class SourceHealthService {
             BigDecimal trustFactor) {
     }
 
-    public record SymbolSourceHealth(int expectedSources, int availableSources, Set<String> availableSourceSet,
-            long updatedAt) {
+    private record SymbolSourceHealth(int expectedSources, int availableSources, Set<String> availableSourceSet,
+            long updatedAt, Map<String, Set<String>> sourcePlan) {
+        public SymbolSourceHealth {
+            availableSourceSet = Set.copyOf(availableSourceSet);
+            sourcePlan = Map.copyOf(sourcePlan);
+        }
     }
 }

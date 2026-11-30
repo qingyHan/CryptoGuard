@@ -59,6 +59,8 @@ export interface ClickHouseStage {
   health: StageHealth
   writesPerSecond: number | undefined
   recordsWritten: number | undefined
+  /** Tables observed for the recent insert rate and last insert time; empty means undeclared. */
+  writeObservationTables: readonly string[]
   lastWriteAt: number | undefined
 }
 

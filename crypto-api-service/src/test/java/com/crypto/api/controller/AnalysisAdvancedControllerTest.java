@@ -35,6 +35,46 @@ import static org.mockito.Mockito.when;
 class AnalysisAdvancedControllerTest {
 
     @Test
+    void qualityReportIncludesMeasuredZeroAndLeavesMissingAveragesUnknown() {
+        ClickHouseRepository repository = mock(ClickHouseRepository.class);
+        when(repository.queryDqMetrics(120)).thenReturn(List.of(
+                Map.of("avg_score", 0, "missing_rate", 0, "coverage", 0),
+                Map.of("avg_score", "1", "outlier_rate", Double.NaN),
+                Map.of("avg_score", "invalid", "missing_rate", Double.POSITIVE_INFINITY)));
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                mock(AnalysisService.class), mock(BacktestRunStore.class),
+                mock(BacktestRunPersistenceService.class), repository,
+                mock(DqIncidentMonitorService.class), mock(ModelOutcomeRecommendationService.class),
+                mock(ModelGateMonitorService.class));
+
+        Map<String, Object> report = controller.qualityReport(120).getData();
+
+        assertEquals(0.5d, report.get("avgDqScore"));
+        assertEquals(0.0d, report.get("avgMissingRate"));
+        assertEquals(0.0d, report.get("avgCoverage"));
+        assertNull(report.get("avgOutlierRate"));
+        assertNull(report.get("avgSourceCoverage"));
+    }
+
+    @Test
+    void emptyQualityAndDriftReportsDoNotInventMeasuredZero() {
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                mock(AnalysisService.class), mock(BacktestRunStore.class),
+                mock(BacktestRunPersistenceService.class), mock(ClickHouseRepository.class),
+                mock(DqIncidentMonitorService.class), mock(ModelOutcomeRecommendationService.class),
+                mock(ModelGateMonitorService.class));
+
+        Map<String, Object> report = controller.qualityReport(120).getData();
+
+        for (String field : List.of("avgDqScore", "avgMissingRate", "avgCoverage", "avgOutlierRate", "avgSourceCoverage")) {
+            assertNull(report.get(field), field);
+        }
+        assertEquals(List.of(), report.get("dqTrend"));
+        assertEquals(List.of(), report.get("sourceTrend"));
+        assertNull(controller.drift("BTC-USDT", null, 48).getData().get("avgDriftScore"));
+    }
+
+    @Test
     void inconclusiveTrainingLeaseShouldRemainServiceUnavailable() throws Exception {
         ModelTrainingGovernanceService governance = mock(ModelTrainingGovernanceService.class);
         when(governance.startTraining(any(), any())).thenThrow(
@@ -164,7 +204,8 @@ class AnalysisAdvancedControllerTest {
         when(dqIncidentMonitorService.getCurrentRemediationPlan()).thenReturn(new DqIncidentMonitorService.DqRemediationPlan(
                 true, "SUPPRESS_SYMBOLS", "SYMBOL", "WATCH", "OKX", List.of("BTC-USDT"), false, false,
                 "dqIncident=WATCH,exchange=OKX", "quarantineWarning=7/5", 7L, "LOW_DQ_SCORE",
-                300_000L, 1_713_600_000_000L, 1_713_600_300_000L, List.of()));
+                300_000L, 1_713_600_000_000L, 1_713_600_300_000L, List.of(),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC));
 
         when(clickHouseRepository.queryDqMetrics(120)).thenReturn(List.of(
                 Map.of(
@@ -559,7 +600,8 @@ class AnalysisAdvancedControllerTest {
         when(dqIncidentMonitorService.getCurrentRemediationPlan()).thenReturn(new DqIncidentMonitorService.DqRemediationPlan(
                 true, "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", "SYMBOL", "ALERT", "OKX", List.of("BTC-USDT"), true, false,
                 "dqIncident=ALERT,exchange=OKX", "quarantineBurst=9/8", 9L, "LOW_DQ_SCORE",
-                300_000L, 1_713_600_100_000L, 1_713_600_400_000L, List.of()));
+                300_000L, 1_713_600_100_000L, 1_713_600_400_000L, List.of(),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC));
 
         when(analysisService.getDqQuarantineEvents("BTC-USDT", "OKX", "LOW_DQ_SCORE", 120)).thenReturn(List.of(
                 Map.of("std_symbol", "BTC-USDT", "reason_code", "LOW_DQ_SCORE", "exchange", "OKX")));

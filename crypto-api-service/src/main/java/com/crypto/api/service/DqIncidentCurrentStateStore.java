@@ -2,13 +2,19 @@ package com.crypto.api.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.connection.RedisStringCommands;
+import org.springframework.data.redis.core.types.Expiration;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.nio.charset.StandardCharsets;
 
 final class DqIncidentCurrentStateStore {
 
@@ -32,8 +38,24 @@ final class DqIncidentCurrentStateStore {
         redisTemplate.opsForValue().set(INCIDENT_KEY, toJson(snapshot), 10, TimeUnit.MINUTES);
     }
 
-    void persistRemediation(Map<String, Object> remediation, long ttlMs) {
-        redisTemplate.opsForValue().set(REMEDIATION_KEY, toJson(remediation), ttlMs, TimeUnit.MILLISECONDS);
+    void persistRemediation(Map<String, Object> remediation, long expireAt) {
+        if (expireAt <= 0L) throw new IllegalArgumentException("Remediation requires an absolute expiry");
+        byte[] key = REMEDIATION_KEY.getBytes(StandardCharsets.UTF_8);
+        byte[] payload = toJson(remediation).getBytes(StandardCharsets.UTF_8);
+        Boolean written = redisTemplate.execute((RedisCallback<Boolean>) connection -> connection.stringCommands().set(
+                key, payload, Expiration.unixTimestamp(expireAt, TimeUnit.MILLISECONDS), RedisStringCommands.SetOption.UPSERT));
+        if (!Boolean.TRUE.equals(written)) throw new DataAccessResourceFailureException("DQ remediation write was not confirmed");
+    }
+
+    DqIncidentMonitorService.DqRemediationPlan readRemediation() {
+        Map<String, Object> payload = toMap(redisTemplate.opsForValue().get(REMEDIATION_KEY));
+        if (payload.isEmpty()) return null;
+        try {
+            return OBJECT_MAPPER.readerFor(DqIncidentMonitorService.DqRemediationPlan.class)
+                    .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(toJson(payload));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Invalid DQ remediation state", ex);
+        }
     }
 
     void persistGapReport(Map<String, Object> gapReport) {

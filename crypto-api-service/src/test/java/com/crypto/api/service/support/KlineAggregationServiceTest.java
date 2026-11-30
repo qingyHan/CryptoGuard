@@ -124,7 +124,7 @@ class KlineAggregationServiceTest {
     }
 
     @Test
-    void aggregate_preservesTheWholeWindowThroughTheRealRepositoryLegacyFallback() {
+    void aggregate_preservesTheWholeWindowThroughTheRealCanonicalRepository() {
         var origin = LocalDateTime.of(2026, 1, 1, 0, 0);
         int minutes = 500 * service.getMinutesPerBar("4h");
         var jdbc = mock(JdbcTemplate.class);
@@ -132,20 +132,32 @@ class KlineAggregationServiceTest {
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
-            if (!sql.contains("FROM kline_data FINAL")) {
-                throw new DataAccessResourceFailureException("synthetic canonical outage");
-            }
+            assertThat(sql).contains("FROM dws_kline_1m").doesNotContain("FROM kline_data");
             Object[] bindings = (Object[]) invocation.getRawArguments()[2];
-            return minutePage(origin, minutes, LocalDateTime.parse((String) bindings[2], sqlTime),
-                    LocalDateTime.parse((String) bindings[3], sqlTime), (Integer) bindings[4]);
+            return minutePage(origin, minutes, LocalDateTime.parse((String) bindings[1], sqlTime),
+                    LocalDateTime.parse((String) bindings[2], sqlTime), (Integer) bindings[3]);
         });
 
-        var actual = new KlineAggregationService(new ClickHouseRepository(jdbc, false));
+        var actual = new KlineAggregationService(new ClickHouseRepository(jdbc));
         var result = actual.aggregate("BTC-USDT", "4h", origin, origin.plusMinutes(minutes).minusSeconds(1), 500);
 
         assertThat(result.size()).isEqualTo(500);
         assertThat(result.getLast().getOpenTime()).isEqualTo(origin);
         assertThat(result.getLast().getVolume()).isEqualByComparingTo("240");
+    }
+
+    @Test
+    void aggregateDoesNotReadAnotherFactSourceAfterCanonicalFailure() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(), any(Object[].class)))
+                .thenThrow(new DataAccessResourceFailureException("synthetic canonical outage"));
+        KlineAggregationService actual = new KlineAggregationService(new ClickHouseRepository(jdbc));
+
+        assertThatThrownBy(() -> actual.aggregate("BTC-USDT", "4h", null, null, 500))
+                .isInstanceOf(ClickHouseQueryException.class);
+        org.mockito.Mockito.verify(jdbc, org.mockito.Mockito.times(1)).query(
+                org.mockito.ArgumentMatchers.contains("FROM dws_kline_1m"),
+                org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(), any(Object[].class));
     }
 
     @Test

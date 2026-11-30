@@ -1,8 +1,9 @@
-# 监控与DQ持久化配置（由 application.yml 迁移拆分）
-# 当前配置项以 camelCase + kebab-case 混用，逐项 ENV 注入；扩展超过 100 项时
-# 应改用 kebab-case + 配套 @ConfigurationProperties 分组，避免阅读成本爆炸。
+# 监控与 DQ 配置；由 application.yml 导入，各进程通过显式环境变量映射读取。
 crypto:
   monitor:
+    source-health:
+      stale-ms: ${SOURCE_HEALTH_STALE_MS:180000}
+      minor-degraded-ratio: ${SOURCE_HEALTH_MINOR_DEGRADED_RATIO:0.05}
     dqPersistIntervalMs: ${DQ_PERSIST_INTERVAL_MS:60000}
     sourcePersistIntervalMs: ${SOURCE_PERSIST_INTERVAL_MS:60000}
     dqIncidentIntervalMs: ${DQ_INCIDENT_INTERVAL_MS:60000}

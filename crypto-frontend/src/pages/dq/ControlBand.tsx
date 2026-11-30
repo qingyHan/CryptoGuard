@@ -32,6 +32,7 @@ function verdictWords(verdict: Verdict): { title: string; tone: ControlTone } {
   const words: Readonly<Record<Exclude<Verdict['kind'], 'override'>, { title: string; tone: ControlTone }>> = {
     collector: { title: '需要处置：采集器未执行处置计划', tone: 'critical' },
     acknowledge: { title: '需要确认事件', tone: 'warning' },
+    'evidence-pending': { title: '证据待核对，已有处置保留至到期', tone: 'warning' },
     remediation: { title: '自动处置生效中，无需人工操作', tone: 'calm' },
     none: { title: '无需操作', tone: 'calm' },
     unknown: { title: '事件状态未知', tone: 'calm' },
@@ -135,6 +136,9 @@ export function ControlBand({ control, autonomy, autonomyFailed, now }: ControlB
         </h2>
         <p className="text-sm text-text-2">
           事件{stateText(control.incident.status)} · {reasonText(control.incident.statusReason, '等待评估')}
+          {verdict.kind === 'evidence-pending' &&
+            control.remediation.expireAt !== undefined &&
+            ` · 处置至 ${clockText(control.remediation.expireAt)}`}
           {until !== undefined && minutesLeft(until, now) !== undefined && ` · 接管至 ${clockText(until)}`}
         </p>
       </div>

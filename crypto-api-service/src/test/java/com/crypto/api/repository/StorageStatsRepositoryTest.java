@@ -1,6 +1,11 @@
 package com.crypto.api.repository;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import com.crypto.api.exception.ClickHouseQueryException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -11,13 +16,70 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 
 class StorageStatsRepositoryTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"countRowsLastSeconds", "queryMaxTime", "existsRowAtTimestamp",
+            "queryTableColumns", "queryTableEngine", "queryTableStorageStats"})
+    void storageFailureIsNeverAnEmptyOrZeroResult(String operation) {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class, invocation -> {
+            if (invocation.getMethod().getName().startsWith("query")) {
+                throw new DataAccessResourceFailureException("private-query-payload");
+            }
+            return org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+        });
+        StorageStatsRepository repository = new StorageStatsRepository(jdbc);
+
+        ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class, () -> {
+            switch (operation) {
+                case "countRowsLastSeconds" -> repository.countRowsLastSeconds("kline_data", "insert_time", 60);
+                case "queryMaxTime" -> repository.queryMaxTime("kline_data", "insert_time");
+                case "existsRowAtTimestamp" -> repository.existsRowAtTimestamp("kline_data", "insert_time", LocalDateTime.now());
+                case "queryTableColumns" -> repository.queryTableColumns("kline_data");
+                case "queryTableEngine" -> repository.queryTableEngine("kline_data");
+                case "queryTableStorageStats" -> repository.queryTableStorageStats(List.of("kline_data"));
+                default -> throw new AssertionError("Unrecognized test operation");
+            }
+        });
+
+        assertEquals(operation, failure.getSqlKey());
+        assertEquals(ClickHouseQueryException.FailureKind.UNAVAILABLE, failure.failureKind());
+        assertFalse(failure.getMessage().contains("private-query-payload"));
+    }
+
+    @Test
+    void missingTableEngineIsAbsenceRatherThanAStorageFailure() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq("kline_data")))
+                .thenThrow(new EmptyResultDataAccessException(1));
+
+        assertEquals("", new StorageStatsRepository(jdbc).queryTableEngine("kline_data"));
+    }
+
+    @Test
+    void partialPerTableRecoveryMustNotBecomeACompleteStorageTotal() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(anyString(), org.mockito.ArgumentMatchers.any(Object[].class)))
+                .thenThrow(new DataAccessResourceFailureException("bulk unavailable"));
+        doReturn(List.of(java.util.Map.of("table", "kline_data", "rows", 4L, "bytes_on_disk", 256L)))
+                .when(jdbc).queryForList(anyString(), eq("kline_data"));
+        doThrow(new DataAccessResourceFailureException("table unavailable"))
+                .when(jdbc).queryForList(anyString(), eq("trade_details"));
+
+        assertThrows(ClickHouseQueryException.class,
+                () -> new StorageStatsRepository(jdbc).queryTableStorageStats(List.of("kline_data", "trade_details")));
+    }
 
     @Test
     void queryMaxTimeShouldUseCanonicalAdsTimeColumn() {

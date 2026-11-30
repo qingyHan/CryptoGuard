@@ -140,10 +140,11 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
             if (fallbackLocalOnError) {
                 recordFallback(jobName, ex);
                 log.warn("Redis scheduled-job coordinator unavailable, fallback to local mode for {}: {}",
-                        jobName, ex.getMessage());
+                        jobName, ex.getClass().getSimpleName());
                 return localScheduledJobCoordinator.run(jobName, action);
             }
-            log.error("Redis scheduled-job coordinator unavailable and fallback disabled: {}", jobName, ex);
+            log.error("Redis scheduled-job coordinator unavailable and fallback disabled: jobName={} errorType={}",
+                    jobName, ex.getClass().getSimpleName());
             throw ex;
         }
 
@@ -171,7 +172,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
             action.run();
             return true;
         } catch (RuntimeException | Error ex) {
-            log.error("Distributed scheduled job failed: {}", jobName, ex);
+            log.error("Distributed scheduled job failed: jobName={} errorType={}", jobName, ex.getClass().getSimpleName());
             throw ex;
         } finally {
             stopLockRenewal(renewalHandle);
@@ -363,7 +364,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
             return false;
         } catch (Exception ex) {
             log.warn("Execution guard unavailable, continue with distributed lock only: jobName={} error={}",
-                    jobName, ex.getMessage());
+                    jobName, ex.getClass().getSimpleName());
             return true;
         }
     }
@@ -415,9 +416,9 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
                 active.set(false);
                 log.error("Distributed scheduled-job lock ownership lost: jobName={} key={}", jobName, lockKey);
             } catch (Exception ex) {
-                execution.recordRenewFailure(ex.getMessage());
+                execution.recordRenewFailure(FailureReason.LOCK_RENEWAL_FAILED.name());
                 log.warn("Failed to renew distributed scheduled-job lock: jobName={} key={} error={}",
-                        jobName, lockKey, ex.getMessage());
+                        jobName, lockKey, ex.getClass().getSimpleName());
             }
         }, renewIntervalMs, renewIntervalMs, TimeUnit.MILLISECONDS);
         return new RenewalHandle(executor, future, active);
@@ -435,7 +436,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
     private void recordFallback(String jobName, Exception ex) {
         lastFallbackAtMs.set(System.currentTimeMillis());
         fallbackCount.incrementAndGet();
-        lastFallbackReason.set(ex == null ? "" : String.valueOf(ex.getMessage()));
+        lastFallbackReason.set(ex == null ? "" : FailureReason.REDIS_UNAVAILABLE.name());
         lastFallbackJobName.set(jobName == null ? "" : jobName);
     }
 
@@ -451,7 +452,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
             recordRedisAccessSuccess();
         } catch (Exception ex) {
             log.warn("Failed to release distributed scheduled-job lock: jobName={} key={} error={}",
-                    jobName, lockKey, ex.getMessage());
+                    jobName, lockKey, ex.getClass().getSimpleName());
         }
     }
 

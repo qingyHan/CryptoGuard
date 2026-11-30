@@ -5,6 +5,8 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 data:
+  SOURCE_HEALTH_STALE_MS: "180000"
+  SOURCE_HEALTH_MINOR_DEGRADED_RATIO: "0.05"
   MYSQL_HOST: mysql
   MYSQL_PORT: "3306"
   MYSQL_DATABASE: crypto_analysis

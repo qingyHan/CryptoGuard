@@ -464,14 +464,15 @@ public class RuntimeLineageService {
         LatencyMonitorService.LatencySnapshot freshness = context.latencySnapshots().get(definition.runtimeRef());
         if (freshness != null) {
             String status = mapFreshnessStatus(freshness.status());
+            long lagSeconds = freshness.lagSeconds() == null ? -1L : freshness.lagSeconds();
             return new NodeRuntime(
                     status,
                     isHealthyStatus(status),
-                    "lagSeconds=" + freshness.lagSeconds(),
+                    freshness.lagSeconds() == null ? "freshness=" + freshness.status() : "lagSeconds=" + lagSeconds,
                     freshness.lastDataTime() == null ? 0L : freshness.lastDataTime().toEpochMilli(),
-                    freshness.lagSeconds() >= 0 ? freshness.lagSeconds() * 1000L : -1L,
+                    lagSeconds >= 0 ? lagSeconds * 1000L : -1L,
                     0.0d,
-                    freshness.lagSeconds(),
+                    lagSeconds,
                     "latency-monitor"
             );
         }

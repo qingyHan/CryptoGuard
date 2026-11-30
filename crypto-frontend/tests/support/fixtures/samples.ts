@@ -336,6 +336,7 @@ function pipelineOverview(running: number) {
       status: 'RUNNING',
       writesPerSecond: 52,
       recordsWritten: 390_677,
+      writeObservationTables: ['kline_data', 'trade_details', 'ads_dq_event_quarantine'],
       lastWriteTime: 1_760_753_098_000,
       tableSize: '10.51 MB',
     },

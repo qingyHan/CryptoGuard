@@ -1,6 +1,51 @@
 groups:
   - name: crypto-pipeline
     rules:
+      - alert: CollectorRemediationReadFailed
+        expr: sum(increase(collector_remediation_read_failures_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Collector control reads failed"
+          description: "A control read failed in the last five minutes. Last confirmed measures expire at their original deadline; failed reads never renew them. Check Redis and control payload validity."
+
+      - alert: CryptoSourceConnectivityEvidenceUnavailable
+        expr: sum by (source, quality) (increase(crypto_source_health_connectivity_reads_total{expected="true",quality=~"MISSING_HEARTBEAT|FUTURE_HEARTBEAT|STALE_HEARTBEAT|READ_FAILED"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Source connectivity evidence is unavailable or late ({{ $labels.source }}, {{ $labels.quality }})"
+          description: "A source expected by the subscription plan has unreliable connectivity evidence. Check its heartbeat and Redis/API clocks. Missing or future heartbeats remain unknown; an observed old heartbeat establishes a timeout. This counts reads, not unique outages."
+
+      - alert: CryptoSourceHealthSnapshotUnavailable
+        expr: sum by (quality) (increase(crypto_source_health_snapshot_reads_total{quality!="CURRENT"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Unreliable source-health evidence was observed ({{ $labels.quality }})"
+          description: "Global snapshot reads were unavailable in the last five minutes. Check current source evidence for recovery; this counts reads, not unique market events."
+
+      - alert: PipelineFreshnessReadFailed
+        expr: sum by (table) (increase(pipeline_freshness_read_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Table freshness read failed ({{ $labels.table }})"
+          description: "A freshness measurement failed in the last five minutes. The API reports UNKNOWN instead of retaining an earlier healthy measurement."
+
+      - alert: CryptoScheduledExecutionFailed
+        expr: sum by (executor) (increase(crypto_scheduled_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduled execution failed ({{ $labels.executor }})"
+          description: "A scheduled action failed. Check its structured jobName/errorType logs and persisted outcome before retrying."
+
       - alert: CryptoApiPrometheusTargetDown
         expr: up{job="crypto-api"} == 0
         for: 2m

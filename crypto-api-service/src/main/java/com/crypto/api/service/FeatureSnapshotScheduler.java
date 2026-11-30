@@ -82,6 +82,7 @@ public class FeatureSnapshotScheduler {
         int lookbackBars = Math.max(MODEL_WINDOW_BARS, modelProperties.getFeatureLookbackBars());
         List<String> timeframes = resolveFeatureTimeframes();
         List<FeatureSnapshotRecord> records = new ArrayList<>();
+        Exception firstFailure = null;
 
         for (String symbol : symbols) {
             for (String timeframe : timeframes) {
@@ -91,8 +92,11 @@ public class FeatureSnapshotScheduler {
                         records.add(record);
                     }
                 } catch (Exception ex) {
-                    log.warn("Build feature snapshot failed: symbol={}, timeframe={}, err={}",
-                            symbol, timeframe, ex.getMessage());
+                    if (firstFailure == null) {
+                        firstFailure = ex;
+                    }
+                    log.warn("Build feature snapshot failed: symbol={}, timeframe={}, type={}",
+                            symbol, timeframe, ex.getClass().getSimpleName());
                 }
             }
         }
@@ -100,6 +104,9 @@ public class FeatureSnapshotScheduler {
         if (!records.isEmpty()) {
             featureModelRepository.insertFeatureSnapshots(records);
             log.debug("Feature snapshot scheduler wrote {} records", records.size());
+        }
+        if (firstFailure != null) {
+            throw new IllegalStateException("Feature snapshot batch incomplete", firstFailure);
         }
     }
 

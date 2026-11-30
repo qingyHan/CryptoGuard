@@ -43,7 +43,7 @@ public class LocalScheduledJobCoordinator implements ScheduledJobCoordinator {
             action.run();
             return true;
         } catch (RuntimeException | Error ex) {
-            log.error("Scheduled job failed: {}", jobName, ex);
+            log.error("Scheduled job failed: jobName={} errorType={}", jobName, ex.getClass().getSimpleName());
             throw ex;
         } finally {
             long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);

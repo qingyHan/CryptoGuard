@@ -5,7 +5,6 @@ import java.util.Map;
 record DqStateSubmissionRequest(
         Map<String, Object> snapshotPayload,
         Map<String, Object> remediationPayload,
-        long remediationTtlMs,
         Map<String, Object> gapReportPayload,
         DqIncidentMonitorService.DqRemediationPlan previousPlan,
         DqIncidentMonitorService.DqRemediationPlan remediationPlan,

@@ -189,9 +189,6 @@ crypto:
   alert:
     # 无用户/策略归属的市场告警进入此运营工作区；不用于补全私有告警权限。
     system-tenant-id: ${SYSTEM_ALERT_TENANT_ID:1}
-  kline:
-    # 生产迁移完成后设为 true；canonical 查询异常时 fail-closed，不再静默改变数据口径。
-    canonical-strict-mode: ${KLINE_CANONICAL_STRICT_MODE:false}
   arbitrage:
     mainline-alert-enabled: ${MAINLINE_ARBITRAGE_ALERT_ENABLED:true}
     merge-time-tolerance-seconds: ${ARBITRAGE_MERGE_TIME_TOLERANCE_SECONDS:60}

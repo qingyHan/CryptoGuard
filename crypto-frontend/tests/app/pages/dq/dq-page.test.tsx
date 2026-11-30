@@ -136,6 +136,31 @@ const pushedRow = (fields: Json = {}): Json => ({
 })
 
 describe('dq page · reading', () => {
+  it.each(['UNKNOWN', 'STARTING'])(
+    'shows the original deadline while %s evidence needs verification',
+    async (status) => {
+      const expireAt = Date.now() + 120_000
+      serveDq({
+        workbench: [
+          () =>
+            ok(
+              dataOf('dq/quarantine.captured', (data) => ({
+                ...data,
+                incident: { status, operatorActionRequired: false },
+                remediation: { active: true, action: 'SUPPRESS_SYMBOLS', expireAt },
+                manualOverride: { active: false },
+                acknowledgement: { active: true },
+              })),
+            ),
+        ],
+      })
+      await renderDq()
+      expect(await screen.findByRole('heading', { name: '证据待核对，已有处置保留至到期' })).toBeInTheDocument()
+      expect(screen.getByText(/处置至/)).toBeInTheDocument()
+      expect(screen.queryByText('自动处置生效中，无需人工操作')).not.toBeInTheDocument()
+    },
+  )
+
   it('leads with whether someone has to act, then the six parts of the control plane [E-Q7-01→M73] [E-Q7-04→M73]', async () => {
     const served = serveDq()
     await renderDq()

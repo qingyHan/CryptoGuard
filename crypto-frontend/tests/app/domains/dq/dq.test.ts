@@ -334,6 +334,18 @@ describe('dq · words', () => {
 describe('dq · whether someone has to act', () => {
   const now = Date.parse('2026-10-27T08:20:00Z')
 
+  it.each(['UNKNOWN', 'STARTING'])('keeps %s evidence pending even after acknowledgement', (status) => {
+    const pending = withPatch(control(), {
+      incident: { status, operatorActionRequired: false },
+      acknowledgement: { active: true },
+      remediation: { active: true, expireAt: now + 60_000 },
+    })
+    expect(verdictOf(pending, autonomy(), now)).toEqual({ kind: 'evidence-pending' })
+    expect(verdictOf(withPatch(pending, { remediation: { active: false } }), autonomy(), now)).toEqual({
+      kind: 'unknown',
+    })
+  })
+
   it('asks for an acknowledgement while the incident waits for one, and stops asking once acknowledged', () => {
     expect(verdictOf(control(), autonomy(), now)).toEqual({ kind: 'acknowledge' })
     const acknowledged = withPatch(control(), { acknowledgement: { active: true } })

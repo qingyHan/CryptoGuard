@@ -1,5 +1,6 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -72,150 +74,163 @@ class FeatureModelRepositoryTest {
     }
 
     @Test
-    void queryLatestFeatureSnapshotsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryLatestFeatureSnapshotsShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> snapshots = captureRepositoryLogs(() ->
-                repository.queryLatestFeatureSnapshots(List.of("BTC-USDT"), "1m"));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.queryLatestFeatureSnapshots(List.of("BTC-USDT"), "1m")));
 
-        assertEquals(List.of(), snapshots);
+        assertEquals("queryLatestFeatureSnapshots", failure.getSqlKey());
     }
 
     @Test
-    void queryFeatureSnapshotsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryFeatureSnapshotsShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> snapshots = captureRepositoryLogs(() ->
-                repository.queryFeatureSnapshots(List.of("BTC-USDT"), sampleTs(), sampleTs().plusMinutes(5), "1m"));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.queryFeatureSnapshots(List.of("BTC-USDT"), sampleTs(), sampleTs().plusMinutes(5), "1m")));
 
-        assertEquals(List.of(), snapshots);
+        assertEquals("queryFeatureSnapshots", failure.getSqlKey());
     }
 
     @Test
-    void existsFeatureSnapshotShouldNotLogFailurePayloadWhenReturningFalse() {
+    void existsFeatureSnapshotShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
                 .thenThrow(sensitiveFailure());
 
-        Boolean exists = captureRepositoryLogs(() ->
-                repository.existsFeatureSnapshot("BTC-USDT", "1m", sampleTs()));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.existsFeatureSnapshot("BTC-USDT", "1m", sampleTs())));
 
-        assertFalse(exists);
+        assertEquals("existsFeatureSnapshot", failure.getSqlKey());
     }
 
     @Test
-    void existsModelDriftShouldNotLogFailurePayloadWhenReturningFalse() {
+    void existsModelDriftShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
                 .thenThrow(sensitiveFailure());
 
-        Boolean exists = captureRepositoryLogs(() ->
-                repository.existsModelDrift("BTC-USDT", "model-v1", sampleTs()));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.existsModelDrift("BTC-USDT", "model-v1", sampleTs())));
 
-        assertFalse(exists);
+        assertEquals("existsModelDrift", failure.getSqlKey());
     }
 
     @Test
-    void querySignalsForOutcomeEvaluationShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void querySignalsForOutcomeEvaluationShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> signals = captureRepositoryLogs(() ->
-                repository.querySignalsForOutcomeEvaluation(
-                        List.of("BTC-USDT"), sampleTs(), sampleTs().plusMinutes(5), 99));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.querySignalsForOutcomeEvaluation(
+                        List.of("BTC-USDT"), sampleTs(), sampleTs().plusMinutes(5), 99)));
 
-        assertEquals(List.of(), signals);
+        assertEquals("querySignalsForOutcomeEvaluation", failure.getSqlKey());
     }
 
     @Test
-    void existsSignalOutcomeShouldNotLogFailurePayloadWhenReturningFalse() {
+    void existsSignalOutcomeShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
                 .thenThrow(sensitiveFailure());
 
-        Boolean exists = captureRepositoryLogs(() ->
-                repository.existsSignalOutcome("BTC-USDT", "1m", "model-v1", sampleTs(), 15));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.existsSignalOutcome("BTC-USDT", "1m", "model-v1", sampleTs(), 15)));
 
-        assertFalse(exists);
+        assertEquals("existsSignalOutcome", failure.getSqlKey());
     }
 
     @Test
-    void queryModelSignalsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryModelSignalsShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> signals = captureRepositoryLogs(() ->
-                repository.queryModelSignals("BTC-USDT", "model-v1", "1m", 99));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.queryModelSignals("BTC-USDT", "model-v1", "1m", 99)));
 
-        assertEquals(List.of(), signals);
+        assertEquals("queryModelSignals", failure.getSqlKey());
     }
 
     @Test
-    void queryActiveModelSignalsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryActiveModelSignalsShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> signals = captureRepositoryLogs(() ->
-                repository.queryActiveModelSignals("BTC-USDT", "1m", 99));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.queryActiveModelSignals("BTC-USDT", "1m", 99)));
 
-        assertEquals(List.of(), signals);
+        assertEquals("queryActiveModelSignals", failure.getSqlKey());
     }
 
     @Test
-    void queryModelDriftsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryModelDriftsShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> drifts = captureRepositoryLogs(() ->
-                repository.queryModelDrifts("BTC-USDT", "model-v1", 99));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.queryModelDrifts("BTC-USDT", "model-v1", 99)));
 
-        assertEquals(List.of(), drifts);
+        assertEquals("queryModelDrifts", failure.getSqlKey());
     }
 
     @Test
-    void querySignalOutcomeEvaluationsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void querySignalOutcomeEvaluationsShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> outcomes = captureRepositoryLogs(() ->
-                repository.querySignalOutcomeEvaluations("BTC-USDT", "model-v1", 15, 99));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.querySignalOutcomeEvaluations("BTC-USDT", "model-v1", 15, 99)));
 
-        assertEquals(List.of(), outcomes);
+        assertEquals("querySignalOutcomeEvaluations", failure.getSqlKey());
     }
 
     @Test
-    void queryActiveSignalOutcomeEvaluationsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryActiveSignalOutcomeEvaluationsShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> outcomes = captureRepositoryLogs(() ->
-                repository.queryActiveSignalOutcomeEvaluations("BTC-USDT", 15, 99));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.queryActiveSignalOutcomeEvaluations("BTC-USDT", 15, 99)));
 
-        assertEquals(List.of(), outcomes);
+        assertEquals("queryActiveSignalOutcomeEvaluations", failure.getSqlKey());
     }
 
     @Test
-    void querySignalOutcomeScorecardsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void querySignalOutcomeScorecardsShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> scorecards = captureRepositoryLogs(() ->
-                repository.querySignalOutcomeScorecards("BTC-USDT", "model-v1", 72, 99));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.querySignalOutcomeScorecards("BTC-USDT", "model-v1", 72, 99)));
 
-        assertEquals(List.of(), scorecards);
+        assertEquals("querySignalOutcomeScorecards", failure.getSqlKey());
     }
 
     @Test
-    void queryActiveSignalOutcomeScorecardsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void queryActiveSignalOutcomeScorecardsShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> scorecards = captureRepositoryLogs(() ->
-                repository.queryActiveSignalOutcomeScorecards("BTC-USDT", 72, 99));
+        ClickHouseQueryException failure = captureRepositoryLogs(() ->
+                assertThrows(ClickHouseQueryException.class, () ->
+                        repository.queryActiveSignalOutcomeScorecards("BTC-USDT", 72, 99)));
 
-        assertEquals(List.of(), scorecards);
+        assertEquals("queryActiveSignalOutcomeScorecards", failure.getSqlKey());
     }
 
     private static LocalDateTime sampleTs() {

@@ -9,6 +9,7 @@ import type { AlertBacklog } from '@/domains/alerts'
 import { exchangeOf } from '@/domains/market'
 import {
   INCIDENT_STATE_TEXT,
+  connectionStateOf,
   serviceReadings,
   summarize,
   type HealthTone,
@@ -82,7 +83,10 @@ function sourcesCriterion(readings: Readings, sources: SourcesHealth | undefined
   const coverage = readings.find((reading) => reading.id === 'coverage')
   const online = sources?.connections.filter((connection) => connection.connected === true).length
   const figure =
-    sources === undefined || sources.connections.length === 0 || sources.status === 'unknown'
+    sources === undefined ||
+    sources.connections.length === 0 ||
+    sources.status === 'unknown' ||
+    sources.connections.some((connection) => connectionStateOf(connection, sources) === 'unknown')
       ? UNKNOWN_FIGURE
       : `${String(online ?? 0)} / ${String(sources.connections.length)} 个交易所在线`
   if (coverage === undefined) return { ...base, tone: 'unknown', state: '状态未知', figure }

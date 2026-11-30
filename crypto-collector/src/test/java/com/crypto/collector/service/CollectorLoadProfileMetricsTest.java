@@ -7,6 +7,15 @@ import org.junit.jupiter.api.Test;
 class CollectorLoadProfileMetricsTest {
 
     @Test
+    void remediationReadFailuresAreRegisteredBeforeTheFirstFailureAndCountEachFailure() {
+        var registry = new SimpleMeterRegistry();
+        var metrics = new CollectorLoadProfileMetrics(registry);
+        Assertions.assertEquals(0.0d, registry.get("collector.remediation.read.failures").counter().count());
+        metrics.recordRemediationReadFailure();
+        Assertions.assertEquals(1.0d, registry.get("collector.remediation.read.failures").counter().count());
+    }
+
+    @Test
     void recordShouldExposeApplyOutcomeAndFailureStageCounters() {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         CollectorLoadProfileMetrics metrics = new CollectorLoadProfileMetrics(registry);

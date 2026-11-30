@@ -14,12 +14,17 @@ public class CollectorLoadProfileMetrics {
 
     private static final String APPLY_COUNTER = "collector.load_profile.apply";
     private static final String FAILURE_COUNTER = "collector.load_profile.failure";
+    private static final String REMEDIATION_READ_FAILURE_COUNTER = "collector.remediation.read.failures";
     private final MeterRegistry meterRegistry;
+    private final Counter remediationReadFailures;
     private final AtomicReference<RuntimeSnapshot> runtimeSnapshot =
             new AtomicReference<>(RuntimeSnapshot.initial());
 
     public CollectorLoadProfileMetrics(MeterRegistry meterRegistry) {
         this.meterRegistry = meterRegistry;
+        this.remediationReadFailures = meterRegistry == null ? null : Counter.builder(REMEDIATION_READ_FAILURE_COUNTER)
+                .description("Collector control reads that could not be confirmed")
+                .register(meterRegistry);
     }
 
     static CollectorLoadProfileMetrics noop() {
@@ -42,6 +47,10 @@ public class CollectorLoadProfileMetrics {
 
     RuntimeSnapshot snapshot() {
         return runtimeSnapshot.get();
+    }
+
+    void recordRemediationReadFailure() {
+        if (remediationReadFailures != null) remediationReadFailures.increment();
     }
 
     private void recordApplyOutcome(String outcome) {

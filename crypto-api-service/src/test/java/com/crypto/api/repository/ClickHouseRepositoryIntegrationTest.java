@@ -8,7 +8,13 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.testcontainers.containers.ClickHouseContainer;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -41,7 +47,20 @@ class ClickHouseRepositoryIntegrationTest {
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Container
-    static final ClickHouseContainer CLICKHOUSE = new ClickHouseContainer("clickhouse/clickhouse-server:24.11");
+    static final GenericContainer<?> CLICKHOUSE = new GenericContainer<>(DockerImageName.parse("clickhouse/clickhouse-server:24.11"))
+            .withExposedPorts(8123)
+            .withEnv("CLICKHOUSE_DB", "read_contract")
+            .withEnv("CLICKHOUSE_USER", "default")
+            .withEnv("CLICKHOUSE_PASSWORD", "synthetic-verification-only")
+            .withLabel("cryptoguard.purpose", "disposable-read-contract-verification")
+            .withCopyFileToContainer(MountableFile.forClasspathResource("clickhouse/verification-limits.xml"),
+                    "/etc/clickhouse-server/config.d/verification-limits.xml")
+            .withCopyFileToContainer(MountableFile.forClasspathResource("clickhouse/verification-profile.xml"),
+                    "/etc/clickhouse-server/users.d/verification-profile.xml")
+            .withCreateContainerCmdModifier(command -> command.getHostConfig()
+                    .withMemory(512L * 1024 * 1024).withNanoCPUs(1_500_000_000L)
+                    .withPortBindings(new PortBinding(Ports.Binding.bindIpAndPort("127.0.0.1", 0), new ExposedPort(8123))))
+            .waitingFor(Wait.forHttp("/ping").forStatusCode(200));
 
     private ClickHouseRepository repository;
     private JdbcTemplate jdbcTemplate;
@@ -51,10 +70,11 @@ class ClickHouseRepositoryIntegrationTest {
     void setUp() {
         HikariDataSource ds = new HikariDataSource();
         dataSource = ds;
-        ds.setJdbcUrl(CLICKHOUSE.getJdbcUrl());
+        ds.setJdbcUrl("jdbc:clickhouse://" + CLICKHOUSE.getHost() + ":" + CLICKHOUSE.getMappedPort(8123)
+                + "/read_contract?serverTimezone=UTC");
         ds.setDriverClassName("com.clickhouse.jdbc.ClickHouseDriver");
-        ds.setUsername(CLICKHOUSE.getUsername());
-        ds.setPassword(CLICKHOUSE.getPassword());
+        ds.setUsername("default");
+        ds.setPassword("synthetic-verification-only");
         ds.setMaximumPoolSize(2);
 
         jdbcTemplate = new JdbcTemplate(ds);
@@ -334,7 +354,7 @@ class ClickHouseRepositoryIntegrationTest {
 
     @Test
     void canonicalBatchUsesLatestVersionWithoutLegacyFallback() throws Exception {
-        // 使用实际建表合同，严格模式保证 canonical 查询失败不会被旧表兜底掩盖。
+        // 使用实际建表合同；canonical 查询不得从旧表替补另一份事实。
         createProductionTable("dws_kline_1m");
         jdbcTemplate.execute("TRUNCATE TABLE dws_kline_1m");
         jdbcTemplate.execute("""
@@ -346,8 +366,8 @@ class ClickHouseRepositoryIntegrationTest {
             ('BTC-USDT', now()-120, now()-60, 99, 101, 98, 100, 30, 3000, 30, 9),
             ('ETH-USDT', now()-60, now(), 50, 60, 40, 55, 40, 2200, 40, 1)
             """);
-        ClickHouseKlineRepository strict = new ClickHouseKlineRepository(jdbcTemplate, true);
-        Map<String, KlineData> rows = strict.queryLatestCanonicalKlinesBatch(
+        ClickHouseKlineRepository canonical = new ClickHouseKlineRepository(jdbcTemplate);
+        Map<String, KlineData> rows = canonical.queryLatestCanonicalKlinesBatch(
                 List.of("ETHUSDT", "BTCUSDT", "UNKNOWN-USDT"), "1m");
         assertEquals(List.of("ETH-USDT", "BTC-USDT"), List.copyOf(rows.keySet()));
         KlineData btc = rows.get("BTC-USDT");
@@ -356,8 +376,70 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals(20, btc.getTrades());
         assertEquals("1m", btc.getInterval());
         assertEquals(btc.getCloseTime(), btc.getInsertTime());
-        assertEquals(2, strict.queryCanonicalKlineData("BTC-USDT", "1m", null, null, 10).size());
-        assertEquals(0, strict.queryLatestCanonicalKline("BTC-USDT", "1m").getClose().compareTo(btc.getClose()));
+        assertEquals(2, canonical.queryCanonicalKlineData("BTC-USDT", "1m", null, null, 10).size());
+        assertEquals(0, canonical.queryLatestCanonicalKline("BTC-USDT", "1m").getClose().compareTo(btc.getClose()));
+    }
+
+    @Test
+    void sourceTrendUsesTheWinningMinuteBeforeApplyingTheLimit() throws Exception {
+        createProductionTable("ads_source_health_1m");
+        jdbcTemplate.execute("TRUNCATE TABLE ads_source_health_1m");
+        jdbcTemplate.execute("SYSTEM STOP MERGES ads_source_health_1m");
+        try {
+            String time = LocalDateTime.now(ZoneOffset.UTC).withNano(0).minusMinutes(1).format(DATE_TIME_FORMATTER);
+            jdbcTemplate.execute("""
+                    INSERT INTO ads_source_health_1m (ts, global_coverage, status)
+                    SETTINGS optimize_on_insert = 0 VALUES
+                    ('%s', 1.0, 'HEALTHY'), ('%s', 0.5, 'DEGRADED')
+                    """.formatted(time, time));
+            assertEquals(2L, jdbcTemplate.queryForObject("SELECT count() FROM ads_source_health_1m", Long.class));
+
+            List<Map<String, Object>> rows = repository.querySourceHealthMetrics(10);
+
+            assertEquals(1, rows.size());
+            assertEquals(0.5d, ((Number) rows.getFirst().get("global_coverage")).doubleValue());
+            assertEquals("DEGRADED", rows.getFirst().get("status"));
+        } finally {
+            jdbcTemplate.execute("SYSTEM START MERGES ads_source_health_1m");
+        }
+    }
+
+    @Test
+    void suspectThresholdAndAggregatesUseTheWinningRevision() throws Exception {
+        createProductionTable("ads_dq_suspect_events");
+        jdbcTemplate.execute("TRUNCATE TABLE ads_dq_suspect_events");
+        jdbcTemplate.execute("SYSTEM STOP MERGES ads_dq_suspect_events");
+        try {
+            LocalDateTime time = LocalDateTime.now(ZoneOffset.UTC).withNano(0).minusMinutes(5);
+            String stamp = time.format(DATE_TIME_FORMATTER);
+            jdbcTemplate.execute("""
+                    INSERT INTO ads_dq_suspect_events (event_id, timestamp, symbol, suspect_source, deviation_sigma, created_at)
+                    SETTINGS optimize_on_insert = 0 VALUES
+                    ('revised', '%s', 'BTC-USDT', 'binance', 10, '%s'),
+                    ('revised', '%s', 'BTC-USDT', 'binance', 1, '%s'),
+                    ('current', '%s', 'BTC-USDT', 'binance', 4, '%s')
+                    """.formatted(stamp, stamp, stamp, time.plusSeconds(1).format(DATE_TIME_FORMATTER), stamp, stamp));
+            assertEquals(3L, jdbcTemplate.queryForObject("SELECT count() FROM ads_dq_suspect_events", Long.class));
+            assertEquals(1, jdbcTemplate.queryForObject(
+                    "SELECT value FROM system.settings WHERE name = 'optimize_move_to_prewhere_if_final'", Integer.class));
+
+            List<Map<String, Object>> events = repository.querySuspectEvents("BTC-USDT", "binance", 3, 24, 10);
+            Map<String, Object> summary = repository.querySuspectSummary("BTC-USDT", "binance", 3, 24);
+            List<Map<String, Object>> sources = repository.querySuspectSourceSummary("BTC-USDT", 3, 24, 10);
+
+            assertEquals(List.of("current"), events.stream().map(row -> row.get("event_id")).toList());
+            assertEquals(1L, ((Number) summary.get("total_events")).longValue());
+            assertEquals(4.0d, ((Number) summary.get("avg_deviation_sigma")).doubleValue());
+            assertEquals(1, sources.size());
+            assertEquals(1L, ((Number) sources.getFirst().get("event_count")).longValue());
+            assertEquals(4.0d, ((Number) sources.getFirst().get("avg_deviation_sigma")).doubleValue());
+            Map<String, Object> empty = repository.querySuspectSummary("BTC-USDT", "binance", 20, 24);
+            assertEquals(0L, ((Number) empty.get("total_events")).longValue());
+            assertNull(empty.get("latest_event_at"));
+            assertNull(empty.get("avg_deviation_sigma"));
+        } finally {
+            jdbcTemplate.execute("SYSTEM START MERGES ads_dq_suspect_events");
+        }
     }
 
     @Test

@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * DQ 隔离事件态监控服务。
@@ -106,9 +107,7 @@ public class DqIncidentMonitorService {
         this.supplementalAuditSubmitter = new DqIncidentSupplementalAuditSubmitter(auditHistoryStore);
         this.runtimeState = new DqIncidentRuntimeState(
                 defaultSnapshot(),
-                defaultRemediationPlan(),
-                defaultManualOverride(),
-                defaultAcknowledgement());
+                defaultManualOverride());
     }
 
     @Scheduled(fixedRateString = "${crypto.monitor.dqIncidentIntervalMs:60000}")
@@ -121,30 +120,20 @@ public class DqIncidentMonitorService {
     }
 
     public DqRemediationPlan getCurrentRemediationPlan() {
-        return runtimeState.currentRemediationPlan();
+        // 控制键是执行事实源：部分写入和回执丢失后也须读取实际已生效的计划。
+        DqRemediationPlan plan = currentStateStore.readRemediation();
+        if (plan == null) return defaultRemediationPlan();
+        return plan.active() && plan.expireAt() <= System.currentTimeMillis()
+                ? inactiveRemediationPlan(System.currentTimeMillis(), Math.max(60_000L, dqRemediationHoldMs), "expired", runtimeState.currentSnapshot().status())
+                : plan;
     }
 
     public DqManualOverrideSnapshot getCurrentManualOverride() {
-        DqManualOverrideSnapshot snapshot = runtimeState.currentManualOverride();
-        if (snapshot != null && (!snapshot.active() || snapshot.expireAt() <= 0L || snapshot.expireAt() > System.currentTimeMillis())) {
-            return snapshot;
-        }
-        DqManualOverrideSnapshot loaded = loadManualOverride();
-        runtimeState.publishManualOverride(loaded);
-        return loaded;
+        return loadManualOverrideState().snapshot();
     }
 
     public DqIncidentAcknowledgement getCurrentAcknowledgement() {
-        DqIncidentAcknowledgement acknowledgement = runtimeState.currentAcknowledgement();
-        if (acknowledgement != null
-                && (!acknowledgement.active()
-                || acknowledgement.expireAt() <= 0L
-                || acknowledgement.expireAt() > System.currentTimeMillis())) {
-            return acknowledgement;
-        }
-        DqIncidentAcknowledgement loaded = loadAcknowledgement();
-        runtimeState.publishAcknowledgement(loaded);
-        return loaded;
+        return loadAcknowledgement();
     }
 
     public List<Map<String, Object>> getRecentRemediationAudits(int limit) {
@@ -171,13 +160,13 @@ public class DqIncidentMonitorService {
         return applyManualOverrideWithResult(command).snapshot();
     }
 
-    DqManualOverrideCommandResult applyManualOverrideWithResult(DqManualOverrideCommand command) {
+    synchronized DqManualOverrideCommandResult applyManualOverrideWithResult(DqManualOverrideCommand command) {
         long now = System.currentTimeMillis();
         if (command == null) {
             throw new IllegalArgumentException("manual override command is required");
         }
         long holdMs = sanitizeManualOverrideHoldMs(command.holdMs());
-        // 审计字段不回落为占位值（FR-29/FR-46）：操作人、原因、工单缺失即拒绝。
+        // 审计字段不回落为占位值：操作人、原因、工单缺失即拒绝。
         String operator = requireText(command.operator(), "operator");
         String note = requireText(command.note(), "note");
         String ticketId = requireText(command.ticketId(), "ticketId");
@@ -215,7 +204,7 @@ public class DqIncidentMonitorService {
                 now + holdMs);
         persistManualOverride(override);
         boolean auditPersisted = persistManualOverrideAudit("MANUAL_APPLIED", override);
-        runtimeState.publishManualOverride(override);
+        runtimeState.observeManualOverrideForAudit(override);
         DqCurrentStateResult currentStateResult = applyCurrentState("MANUAL_OVERRIDE_APPLIED");
         return new DqManualOverrideCommandResult(
                 override,
@@ -229,7 +218,7 @@ public class DqIncidentMonitorService {
         return releaseManualOverrideWithResult(command).snapshot();
     }
 
-    DqManualOverrideCommandResult releaseManualOverrideWithResult(DqManualReleaseCommand command) {
+    synchronized DqManualOverrideCommandResult releaseManualOverrideWithResult(DqManualReleaseCommand command) {
         long now = System.currentTimeMillis();
         if (command == null) {
             throw new IllegalArgumentException("manual release command is required");
@@ -253,7 +242,7 @@ public class DqIncidentMonitorService {
                 now + Math.max(60_000L, Math.min(dqRemediationHoldMs, 300_000L)));
         persistManualOverride(released);
         boolean auditPersisted = persistManualOverrideAudit("MANUAL_RELEASED", released);
-        runtimeState.publishManualOverride(released);
+        runtimeState.observeManualOverrideForAudit(released);
         DqCurrentStateResult currentStateResult = applyCurrentState("MANUAL_OVERRIDE_RELEASED");
         return new DqManualOverrideCommandResult(
                 released,
@@ -267,7 +256,7 @@ public class DqIncidentMonitorService {
         return acknowledgeIncidentWithResult(command).acknowledgement();
     }
 
-    DqIncidentAcknowledgementCommandResult acknowledgeIncidentWithResult(DqIncidentAckCommand command) {
+    synchronized DqIncidentAcknowledgementCommandResult acknowledgeIncidentWithResult(DqIncidentAckCommand command) {
         long now = System.currentTimeMillis();
         if (command == null) {
             throw new IllegalArgumentException("acknowledgement command is required");
@@ -291,7 +280,6 @@ public class DqIncidentMonitorService {
                 now + holdMs);
         persistAcknowledgement(acknowledgement);
         boolean auditPersisted = persistAcknowledgementAudit("ACKNOWLEDGED", acknowledgement);
-        runtimeState.publishAcknowledgement(acknowledgement);
         DqCurrentStateResult currentStateResult = applyCurrentState("INCIDENT_ACKNOWLEDGED");
         return new DqIncidentAcknowledgementCommandResult(
                 acknowledgement,
@@ -314,48 +302,60 @@ public class DqIncidentMonitorService {
             quarantineSummary = clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(safeWindowMinutes);
             topReasons = clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(safeWindowMinutes, 3);
             topExchanges = clickHouseRepository.queryDqQuarantineExchangeSummary(safeWindowMinutes, 3);
-            sourceHealth = sourceHealthEvidenceService.getSourceHealth(null);
-            if (Boolean.FALSE.equals(sourceHealth.get("available"))) {
-                throw new IllegalStateException("Source health snapshot is unavailable");
-            }
         } catch (RuntimeException ex) {
             log.warn("Failed to evaluate DQ incident primary evidence: windowMinutes={}, reason={}",
                     safeWindowMinutes, FailureDiagnostics.exceptionType(ex));
             return primaryEvidenceUnavailableSnapshot(safeWindowMinutes, safeWarningCount, safeAlertCount, ex);
+        }
+        try {
+            sourceHealth = sourceHealthEvidenceService.getSourceHealth(null);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to read DQ source evidence: reason={}", FailureDiagnostics.exceptionType(ex));
+            sourceHealth = Map.of("available", false);
         }
 
         long recentQuarantinedEvents = MonitoringUtils.toLong(quarantineSummary.get("recent_quarantined"));
         long affectedSymbols = MonitoringUtils.toLong(quarantineSummary.get("affected_symbols"));
         long affectedSources = MonitoringUtils.toLong(quarantineSummary.get("affected_sources"));
         LocalDateTime latestQuarantinedAt = MonitoringUtils.toLocalDateTime(quarantineSummary.get("latest_quarantined_at"));
-        double avgRejectedDqScore = boundedDouble(quarantineSummary.get("avg_rejected_dq_score"));
-        double minRejectedDqScore = boundedDouble(quarantineSummary.get("min_rejected_dq_score"));
+        Double avgRejectedDqScore = recentQuarantinedEvents > 0 ? nullableScore(quarantineSummary.get("avg_rejected_dq_score")) : null;
+        Double minRejectedDqScore = recentQuarantinedEvents > 0 ? nullableScore(quarantineSummary.get("min_rejected_dq_score")) : null;
 
-        double globalCoverage = boundedDouble(sourceHealth.get("globalCoverage"));
-        double minHealthyCoverage = boundedDouble(sourceHealth.get("minHealthyCoverage"));
+        Double globalCoverage = MonitoringUtils.toNullableDouble(sourceHealth.get("globalCoverage"));
+        Double minHealthyCoverage = MonitoringUtils.toNullableDouble(sourceHealth.get("minHealthyCoverage"));
+        boolean sourceMeasured = !Boolean.FALSE.equals(sourceHealth.get("available"))
+                && globalCoverage != null && globalCoverage >= 0 && globalCoverage <= 1
+                && minHealthyCoverage != null && minHealthyCoverage >= 0 && minHealthyCoverage <= 1;
+        boolean sourceStarting = !sourceMeasured && !Boolean.FALSE.equals(sourceHealth.get("available"))
+                && "STARTING".equals(sourceHealth.get("status"));
         int degradedSymbols = toInt(sourceHealth.get("degradedSymbols"));
         int activeSymbols = toInt(sourceHealth.get("activeSymbols"));
         int healthySymbols = toInt(sourceHealth.get("healthySymbols"));
-        String sourceHealthStatus = deriveSourceHealthStatus(sourceHealth, activeSymbols, degradedSymbols, globalCoverage, minHealthyCoverage);
+        String sourceHealthStatus = sourceMeasured
+                ? deriveSourceHealthStatus(sourceHealth, activeSymbols, degradedSymbols, globalCoverage, minHealthyCoverage)
+                : sourceStarting ? "STARTING" : "UNKNOWN";
 
         Map<String, Object> topReason = topReasons.isEmpty() ? Map.of() : topReasons.getFirst();
         String topReasonCode = stringValue(topReason.get("reason_code"));
+        if (topReasonCode.isBlank() && !sourceMeasured && !sourceStarting) topReasonCode = "EVIDENCE_UNAVAILABLE";
         long topReasonRejectedCount = MonitoringUtils.toLong(topReason.get("rejected_count"));
 
         Map<String, Object> topExchange = topExchanges.isEmpty() ? Map.of() : topExchanges.getFirst();
         String topExchangeName = stringValue(topExchange.get("exchange"));
         long topExchangeRejectedCount = MonitoringUtils.toLong(topExchange.get("rejected_count"));
 
-        boolean sourceDegraded = activeSymbols > 0
+        boolean sourceDegraded = sourceMeasured && activeSymbols > 0
                 && (degradedSymbols > 0
                 || globalCoverage + 1e-6d < Math.max(minHealthyCoverage, dqIncidentSourceCoverageWarning));
+        boolean lowDqScore = DqIncidentAutoRemediationPlans.hasLowDqScore(
+                recentQuarantinedEvents, minRejectedDqScore, dqRemediationScoreSuppressionThreshold);
 
-        String severity = "INFO";
-        String status = "PASS";
+        String severity = sourceMeasured || sourceStarting ? "INFO" : "MEDIUM";
+        String status = sourceMeasured ? "PASS" : sourceStarting ? "STARTING" : "UNKNOWN";
         if (recentQuarantinedEvents >= safeAlertCount || (sourceDegraded && recentQuarantinedEvents >= safeWarningCount)) {
             status = "ALERT";
             severity = "HIGH";
-        } else if (recentQuarantinedEvents >= safeWarningCount || sourceDegraded) {
+        } else if (recentQuarantinedEvents >= safeWarningCount || sourceDegraded || lowDqScore) {
             status = "WATCH";
             severity = "MEDIUM";
         }
@@ -366,8 +366,14 @@ public class DqIncidentMonitorService {
         } else if (recentQuarantinedEvents >= safeWarningCount) {
             reasons.add("quarantineWarning=" + recentQuarantinedEvents + "/" + safeWarningCount);
         }
+        if (lowDqScore) {
+            reasons.add("lowDqScore=" + minRejectedDqScore);
+        }
         if (sourceDegraded) {
             reasons.add("sourceHealth=" + sourceHealthStatus + ",coverage=" + globalCoverage + ",degradedSymbols=" + degradedSymbols);
+        }
+        if (!sourceMeasured) {
+            reasons.add(sourceStarting ? "sourceEvidence=awaiting-observations" : "sourceEvidence=unavailable");
         }
         if (!topReasonCode.isBlank()) {
             reasons.add("topReason=" + topReasonCode + ":" + topReasonRejectedCount);
@@ -381,7 +387,7 @@ public class DqIncidentMonitorService {
 
         return new DqIncidentSnapshot(
                 status,
-                !"PASS".equals(status),
+                "WATCH".equals(status) || "ALERT".equals(status),
                 severity,
                 reasons.getFirst(),
                 safeWindowMinutes,
@@ -394,8 +400,8 @@ public class DqIncidentMonitorService {
                 avgRejectedDqScore,
                 minRejectedDqScore,
                 sourceHealthStatus,
-                globalCoverage,
-                minHealthyCoverage,
+                sourceMeasured ? globalCoverage : null,
+                sourceMeasured ? minHealthyCoverage : null,
                 healthySymbols,
                 degradedSymbols,
                 activeSymbols,
@@ -409,7 +415,8 @@ public class DqIncidentMonitorService {
                 System.currentTimeMillis());
     }
 
-    DqRefreshResult refreshInternal() {
+    // 定时刷新与人工命令共享一次状态迁移，禁止旧评估覆盖已完成的人工控制。
+    synchronized DqRefreshResult refreshInternal() {
         DqRefreshResult result = evaluateRefreshResult();
         return applyRefreshResult(result);
     }
@@ -418,13 +425,16 @@ public class DqIncidentMonitorService {
         DqIncidentSnapshot previousSnapshot = runtimeState.currentSnapshot();
         DqIncidentSnapshot rawSnapshot = evaluateCurrentIncident();
         DqRemediationPlan previousPlan = getCurrentRemediationPlan();
-        DqManualOverrideSnapshot previousManualOverride = runtimeState.currentManualOverride();
-        DqManualOverrideSnapshot manualOverride = loadManualOverride();
+        DqManualOverrideSnapshot previousManualOverride = runtimeState.previousManualOverrideForAudit();
+        ManualOverrideRead manualRead = loadManualOverrideState();
+        DqManualOverrideSnapshot manualOverride = manualRead.snapshot();
         DqIncidentAcknowledgement acknowledgement = loadAcknowledgement();
         DqRemediationPlan remediationPlan = DqIncidentRemediationPlans.resolveEffectivePlan(
                 rawSnapshot,
                 buildRemediationPlan(rawSnapshot),
+                previousPlan,
                 manualOverride,
+                dqRemediationEnabled,
                 System.currentTimeMillis());
         DqIncidentSnapshot snapshot = applyLifecycleState(
                 previousSnapshot,
@@ -442,6 +452,7 @@ public class DqIncidentMonitorService {
                 remediationPlan,
                 previousManualOverride,
                 manualOverride,
+                manualRead.recordPresent(),
                 acknowledgement,
                 false,
                 false,
@@ -467,14 +478,12 @@ public class DqIncidentMonitorService {
         DqAuditResult manualOverrideExpiryAuditResult = new DqAuditResult(false, false);
         DqAuditResult lifecycleAuditResult = new DqAuditResult(false, false);
         if (submissionResult.currentStatePersisted()) {
-            runtimeState.publishCommittedState(
-                    result.snapshot(),
-                    result.remediationPlan(),
-                    result.manualOverride(),
-                    result.acknowledgement());
+            runtimeState.publishSnapshot(result.snapshot());
             manualOverrideExpiryAuditResult = persistManualOverrideExpiryAuditIfNeeded(
                     result.previousManualOverride(),
-                    result.manualOverride());
+                    result.manualOverride(),
+                    result.manualOverrideRecordPresent());
+            runtimeState.observeManualOverrideForAudit(result.manualOverride());
             lifecycleAuditResult = persistIncidentLifecycleAuditIfNeeded(
                     result.previousSnapshot(),
                     result.snapshot(),
@@ -489,19 +498,18 @@ public class DqIncidentMonitorService {
                 manualOverrideExpiryAuditResult);
     }
 
-    DqCurrentStateResult applyCurrentState(String triggerType) {
+    synchronized DqCurrentStateResult applyCurrentState(String triggerType) {
         DqIncidentSnapshot previousSnapshot = runtimeState.currentSnapshot();
-        DqIncidentSnapshot snapshot = previousSnapshot;
-        if (snapshot == null || "STARTING".equalsIgnoreCase(snapshot.status())) {
-            snapshot = evaluateCurrentIncident();
-        }
+        DqIncidentSnapshot snapshot = evaluateCurrentIncident();
         DqManualOverrideSnapshot manualOverride = getCurrentManualOverride();
         DqIncidentAcknowledgement acknowledgement = getCurrentAcknowledgement();
         DqRemediationPlan previousPlan = getCurrentRemediationPlan();
         DqRemediationPlan effectivePlan = DqIncidentRemediationPlans.resolveEffectivePlan(
                 snapshot,
                 buildRemediationPlan(snapshot),
+                previousPlan,
                 manualOverride,
+                dqRemediationEnabled,
                 System.currentTimeMillis());
         snapshot = applyLifecycleState(previousSnapshot, snapshot, effectivePlan, manualOverride, acknowledgement);
         DqStateSubmissionResult submissionResult = submitCurrentState(
@@ -515,11 +523,7 @@ public class DqIncidentMonitorService {
                 snapshot.escalated());
         DqAuditResult lifecycleAuditResult = new DqAuditResult(false, false);
         if (submissionResult.currentStatePersisted()) {
-            runtimeState.publishCommittedState(
-                    snapshot,
-                    effectivePlan,
-                    manualOverride,
-                    acknowledgement);
+            runtimeState.publishSnapshot(snapshot);
             lifecycleAuditResult = persistIncidentLifecycleAuditIfNeeded(previousSnapshot, snapshot, triggerType);
         }
         return new DqCurrentStateResult(
@@ -594,12 +598,12 @@ public class DqIncidentMonitorService {
         return "HEALTHY";
     }
 
-    private DqRemediationPlan inactiveRemediationPlan(long now, long holdMs, String reason) {
+    private DqRemediationPlan inactiveRemediationPlan(long now, long holdMs, String reason, String incidentStatus) {
         return new DqRemediationPlan(
                 false,
                 "NONE",
                 "NONE",
-                "PASS",
+                incidentStatus,
                 "",
                 List.of(),
                 false,
@@ -611,7 +615,8 @@ public class DqIncidentMonitorService {
                 Math.max(60_000L, holdMs),
                 now,
                 now + Math.max(60_000L, Math.min(holdMs, 300_000L)),
-                List.of());
+                List.of(),
+                RemediationOrigin.AUTOMATIC);
     }
 
     private DqIncidentSnapshot primaryEvidenceUnavailableSnapshot(
@@ -632,11 +637,11 @@ public class DqIncidentMonitorService {
                 0L,
                 0L,
                 null,
-                0.0d,
-                0.0d,
+                null,
+                null,
                 "UNKNOWN",
-                0.0d,
-                0.0d,
+                null,
+                null,
                 0,
                 0,
                 0,
@@ -651,7 +656,7 @@ public class DqIncidentMonitorService {
     }
 
     private DqRemediationPlan defaultRemediationPlan() {
-        return inactiveRemediationPlan(System.currentTimeMillis(), Math.max(60_000L, dqRemediationHoldMs), "not-evaluated-yet");
+        return inactiveRemediationPlan(System.currentTimeMillis(), Math.max(60_000L, dqRemediationHoldMs), "not-evaluated-yet", "STARTING");
     }
 
     private DqManualOverrideSnapshot defaultManualOverride() {
@@ -692,7 +697,6 @@ public class DqIncidentMonitorService {
         return stateSubmitter.submit(new DqStateSubmissionRequest(
                 snapshot.toMap(),
                 remediationPayload,
-                remediationPlan.ttlMs(),
                 buildGapReport(snapshot, remediationPlan),
                 previousPlan,
                 remediationPlan,
@@ -761,16 +765,16 @@ public class DqIncidentMonitorService {
         return DqIncidentGapReportPayloads.gapReport(snapshot, remediationPlan, System.currentTimeMillis());
     }
 
-    private DqManualOverrideSnapshot loadManualOverride() {
+    private ManualOverrideRead loadManualOverrideState() {
         try {
             Map<String, Object> payload = currentStateStore.readManualOverride();
             if (payload.isEmpty()) {
-                return defaultManualOverride();
+                return new ManualOverrideRead(defaultManualOverride(), false);
             }
             long now = System.currentTimeMillis();
             long expireAt = MonitoringUtils.toLong(payload.get("expireAt"));
             boolean active = toBoolean(payload.get("active")) && (expireAt <= 0L || expireAt > now);
-            return new DqManualOverrideSnapshot(
+            DqManualOverrideSnapshot snapshot = new DqManualOverrideSnapshot(
                     active,
                     stringValue(payload.get("action")),
                     stringValue(payload.get("scope")),
@@ -783,10 +787,11 @@ public class DqIncidentMonitorService {
                     stringValue(payload.get("ticketId")),
                     MonitoringUtils.toLong(payload.get("updatedAt")),
                     expireAt);
+            return new ManualOverrideRead(snapshot, true);
         } catch (Exception ex) {
             log.warn("Failed to load manual remediation override: reason={}",
                     FailureDiagnostics.exceptionType(ex));
-            return DqManualOverrideSnapshot.inactive("read-error");
+            throw ex;
         }
     }
 
@@ -806,12 +811,13 @@ public class DqIncidentMonitorService {
     }
 
     private DqAuditResult persistManualOverrideExpiryAuditIfNeeded(DqManualOverrideSnapshot previousSnapshot,
-            DqManualOverrideSnapshot currentSnapshot) {
+            DqManualOverrideSnapshot currentSnapshot, boolean recordPresent) {
         return supplementalAuditSubmitter.submitManualOverrideExpiryAuditIfNeeded(
                 MANUAL_OVERRIDE_AUDIT_REDIS_KEY,
                 dqManualOverrideAuditLimit,
                 previousSnapshot,
-                currentSnapshot);
+                currentSnapshot,
+                recordPresent);
     }
 
     private DqIncidentAcknowledgement loadAcknowledgement() {
@@ -835,7 +841,7 @@ public class DqIncidentMonitorService {
         } catch (Exception ex) {
             log.warn("Failed to load incident acknowledgement: reason={}",
                     FailureDiagnostics.exceptionType(ex));
-            return DqIncidentAcknowledgement.inactive("read-error");
+            throw ex;
         }
     }
 
@@ -906,12 +912,9 @@ public class DqIncidentMonitorService {
         }
     }
 
-    private double boundedDouble(Object value) {
-        double numeric = MonitoringUtils.toDouble(value);
-        if (Double.isNaN(numeric) || Double.isInfinite(numeric) || numeric < 0) {
-            return 0.0d;
-        }
-        return numeric;
+    private Double nullableScore(Object value) {
+        Double numeric = MonitoringUtils.toNullableDouble(value);
+        return numeric == null || numeric < 0 || numeric > 1 ? null : numeric;
     }
 
     private DqIncidentSnapshot defaultSnapshot() {
@@ -927,11 +930,11 @@ public class DqIncidentMonitorService {
                 0L,
                 0L,
                 null,
-                0.0d,
-                0.0d,
+                null,
+                null,
                 "STARTING",
-                0.0d,
-                0.0d,
+                null,
+                null,
                 0,
                 0,
                 0,
@@ -958,11 +961,11 @@ public class DqIncidentMonitorService {
             long affectedSources,
             @JsonFormat(shape = JsonFormat.Shape.STRING)
             Instant latestQuarantinedAt,
-            double avgRejectedDqScore,
-            double minRejectedDqScore,
+            Double avgRejectedDqScore,
+            Double minRejectedDqScore,
             String sourceHealthStatus,
-            double sourceGlobalCoverage,
-            double minHealthyCoverage,
+            Double sourceGlobalCoverage,
+            Double minHealthyCoverage,
             int healthySymbols,
             int degradedSymbols,
             int activeSymbols,
@@ -991,11 +994,11 @@ public class DqIncidentMonitorService {
                 long affectedSymbols,
                 long affectedSources,
                 Instant latestQuarantinedAt,
-                double avgRejectedDqScore,
-                double minRejectedDqScore,
+                Double avgRejectedDqScore,
+                Double minRejectedDqScore,
                 String sourceHealthStatus,
-                double sourceGlobalCoverage,
-                double minHealthyCoverage,
+                Double sourceGlobalCoverage,
+                Double minHealthyCoverage,
                 int healthySymbols,
                 int degradedSymbols,
                 int activeSymbols,
@@ -1135,6 +1138,8 @@ public class DqIncidentMonitorService {
         }
     }
 
+    private record ManualOverrideRead(DqManualOverrideSnapshot snapshot, boolean recordPresent) {}
+
     record DqRefreshResult(
             DqIncidentSnapshot rawSnapshot,
             DqIncidentSnapshot snapshot,
@@ -1143,6 +1148,7 @@ public class DqIncidentMonitorService {
             DqRemediationPlan remediationPlan,
             DqManualOverrideSnapshot previousManualOverride,
             DqManualOverrideSnapshot manualOverride,
+            boolean manualOverrideRecordPresent,
             DqIncidentAcknowledgement acknowledgement,
             boolean currentStatePersisted,
             boolean remediationAuditRequired,
@@ -1165,6 +1171,7 @@ public class DqIncidentMonitorService {
                     remediationPlan,
                     previousManualOverride,
                     manualOverride,
+                    manualOverrideRecordPresent,
                     acknowledgement,
                     submissionResult.currentStatePersisted(),
                     submissionResult.remediationAuditRequired(),
@@ -1211,6 +1218,8 @@ public class DqIncidentMonitorService {
             DqCurrentStateResult currentStateResult) {
     }
 
+    public enum RemediationOrigin { AUTOMATIC, MANUAL }
+
     public record DqRemediationPlan(
             boolean active,
             String action,
@@ -1227,7 +1236,12 @@ public class DqIncidentMonitorService {
             long ttlMs,
             long updatedAt,
             long expireAt,
-            List<Map<String, Object>> impactedSymbols) {
+            List<Map<String, Object>> impactedSymbols,
+            RemediationOrigin origin) {
+
+        public DqRemediationPlan {
+            Objects.requireNonNull(origin, "Remediation origin is required");
+        }
 
         public Map<String, Object> toMap() {
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -1248,6 +1262,7 @@ public class DqIncidentMonitorService {
             payload.put("updatedAt", updatedAt);
             payload.put("expireAt", expireAt);
             payload.put("impactedSymbols", impactedSymbols);
+            payload.put("origin", origin.name());
             return payload;
         }
     }

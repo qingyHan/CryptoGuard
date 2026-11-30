@@ -38,14 +38,12 @@ final class DqIncidentGapReportPayloads {
             long configuredCooldownMs) {
         Map<String, Object> payload = new LinkedHashMap<>();
         double threshold = Math.max(0.01d, configuredScoreThreshold);
-        boolean scoreTriggered = snapshot != null
-                && snapshot.minRejectedDqScore() > 0d
-                && snapshot.minRejectedDqScore() <= threshold;
+        boolean scoreTriggered = DqIncidentAutoRemediationPlans.hasLowDqScore(snapshot, threshold);
         payload.put("enabled", enabled);
         payload.put("active", remediationPlan != null && remediationPlan.active());
         payload.put("scoreTriggered", scoreTriggered);
         payload.put("scoreThreshold", threshold);
-        payload.put("minRejectedDqScore", snapshot == null ? 0d : snapshot.minRejectedDqScore());
+        payload.put("minRejectedDqScore", snapshot == null ? null : snapshot.minRejectedDqScore());
         payload.put("cooldownMs", Math.max(60_000L, configuredCooldownMs));
         payload.put("expireAt", remediationPlan == null ? 0L : remediationPlan.expireAt());
         return payload;

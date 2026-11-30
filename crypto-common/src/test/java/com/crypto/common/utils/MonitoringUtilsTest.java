@@ -197,6 +197,10 @@ class MonitoringUtilsTest {
         assertNull(MonitoringUtils.toNullableLong("abc"));
         assertEquals(0L, MonitoringUtils.toNullableLong("0"));
         assertEquals(42L, MonitoringUtils.toNullableLong(42));
+        assertNull(MonitoringUtils.toNullableLong(1.5d));
+        assertNull(MonitoringUtils.toNullableLong(Double.NaN));
+        assertNull(MonitoringUtils.toNullableLong(Double.POSITIVE_INFINITY));
+        assertNull(MonitoringUtils.toNullableLong(new java.math.BigInteger("9223372036854775808")));
         assertNull(MonitoringUtils.toNullableDouble(null));
         assertNull(MonitoringUtils.toNullableDouble("NaN"));
         assertNull(MonitoringUtils.toNullableDouble("x"));

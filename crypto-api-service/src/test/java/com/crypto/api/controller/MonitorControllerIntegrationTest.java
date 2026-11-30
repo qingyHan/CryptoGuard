@@ -2,6 +2,7 @@ package com.crypto.api.controller;
 
 import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.config.SecurityConfig;
+import com.crypto.api.config.SourceHealthProperties;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -50,7 +52,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = MonitorController.class)
-@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, SourceHealthEvidenceService.class })
+@EnableConfigurationProperties(SourceHealthProperties.class)
+@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, SourceHealthEvidenceService.class, io.micrometer.core.instrument.simple.SimpleMeterRegistry.class })
 class MonitorControllerIntegrationTest {
 
     @Autowired
@@ -127,9 +130,10 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.selectedSources[0]").value("okx"))
                 .andExpect(jsonPath("$.data.selectedSources[1]").value("binance"))
                 .andExpect(jsonPath("$.data.connectedSources[0]").value("okx"))
-                .andExpect(jsonPath("$.data.connectedSourceCount").value(1))
-                .andExpect(jsonPath("$.data.selectedSourceCoverage").value(0.5))
-                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").value(false));
+                .andExpect(jsonPath("$.data.connectedSourceCount").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.selectedSourceCoverage").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.connectivityAvailable").value(false))
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").doesNotHaveJsonPath());
     }
 
     @Test
@@ -138,14 +142,16 @@ class MonitorControllerIntegrationTest {
         when(stringValueOperations.get("monitor:source:health:global")).thenReturn("""
                 {
                   "activeSymbols": 4,
+                  "trackedSymbols": 4,
+                  "healthySymbols": 4,
                   "updatedAt": %d,
                   "degradedSymbols": 0,
                   "globalCoverage": 1.0,
                   "minHealthyCoverage": 0.666,
-                  "sourceActiveSymbols": {"okx": 4, "binance": 0}
+                  "sourceActiveSymbols": {"okx": 4, "binance": 0, "bybit": 0}
                 }
                 """.formatted(System.currentTimeMillis()));
-        // okx 心跳新鲜 → 不 stale；binance 无心跳记录 → stale。
+        // 无心跳记录表示未知，不能据此断言心跳超时。
         when(stringValueOperations.get("monitor:source:last_seen:okx")).thenReturn(String.valueOf(System.currentTimeMillis()));
         when(stringValueOperations.get("monitor:source:last_seen:binance")).thenReturn(null);
 
@@ -154,9 +160,10 @@ class MonitorControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.okx.connected").value(true))
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.okx.stale").value(false))
-                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").value(false))
-                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.stale").value(true))
-                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.lastSeenAgeMs").value(-1));
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.stale").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.qualityStatus").value("MISSING_HEARTBEAT"))
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.lastSeenAgeMs").doesNotHaveJsonPath());
     }
 
     @Test
@@ -184,7 +191,10 @@ class MonitorControllerIntegrationTest {
         HashOperations<String, Object, Object> hash = mock(HashOperations.class);
         when(stringRedisTemplate.opsForHash()).thenReturn(hash);
         when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of("a", "0.8", "b", "0.6"));
-        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.DQ_MISSING_RATE)).thenReturn("0.1");
+        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.SOURCE_HEALTH_GLOBAL)).thenReturn("""
+                {"trackedSymbols":10,"activeSymbols":10,"healthySymbols":9,"degradedSymbols":1,
+                 "globalCoverage":0.9,"minHealthyCoverage":0.666,"sourceActiveSymbols":{"okx":9,"binance":9,"bybit":9},"updatedAt":%d}
+                """.formatted(System.currentTimeMillis()));
         when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.DQ_OUTLIER_RATE)).thenReturn("0");
 
         mockMvc.perform(get("/api/monitor/dq"))
@@ -510,7 +520,8 @@ class MonitorControllerIntegrationTest {
                 300_000L,
                 1_776_420_000_000L,
                 1_776_420_300_000L,
-                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L))));
+                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L)),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC));
 
         mockMvc.perform(get("/api/monitor/dq/remediation"))
                 .andExpect(status().isOk())

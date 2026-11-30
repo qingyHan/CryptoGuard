@@ -13,12 +13,26 @@ final class DqIncidentRemediationPlans {
     static DqIncidentMonitorService.DqRemediationPlan resolveEffectivePlan(
             DqIncidentMonitorService.DqIncidentSnapshot snapshot,
             DqIncidentMonitorService.DqRemediationPlan autoPlan,
+            DqIncidentMonitorService.DqRemediationPlan previousPlan,
             DqIncidentMonitorService.DqManualOverrideSnapshot manualOverride,
+            boolean remediationEnabled,
             long now) {
-        if (manualOverride == null || !manualOverride.active()) {
+        if (manualOverride == null || !manualOverride.active() || manualOverride.expireAt() <= now) {
+            boolean evidencePending = snapshot != null
+                    && ("UNKNOWN".equals(snapshot.status()) || "STARTING".equals(snapshot.status()));
+            if (remediationEnabled && !autoPlan.active() && evidencePending && previousPlan != null
+                    && previousPlan.active() && previousPlan.origin() == DqIncidentMonitorService.RemediationOrigin.AUTOMATIC
+                    && previousPlan.expireAt() > now) {
+                return new DqIncidentMonitorService.DqRemediationPlan(
+                        true, previousPlan.action(), previousPlan.scope(), snapshot.status(), previousPlan.exchange(),
+                        previousPlan.suppressedSymbols(), previousPlan.forceLoadShedding(), previousPlan.pauseExchange(),
+                        previousPlan.reason(), snapshot.statusReason(), previousPlan.recentQuarantinedEvents(),
+                        previousPlan.topReasonCode(), previousPlan.expireAt() - now, previousPlan.updatedAt(),
+                        previousPlan.expireAt(), previousPlan.impactedSymbols(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+            }
             return autoPlan;
         }
-        long ttlMs = Math.max(60_000L, manualOverride.expireAt() - now);
+        long ttlMs = manualOverride.expireAt() - now;
         List<Map<String, Object>> impactedSymbols = manualOverride.suppressedSymbols().stream()
                 .map(symbol -> {
                     Map<String, Object> payload = new LinkedHashMap<>();
@@ -43,7 +57,8 @@ final class DqIncidentRemediationPlans {
                 ttlMs,
                 now,
                 manualOverride.expireAt(),
-                impactedSymbols);
+                impactedSymbols,
+                DqIncidentMonitorService.RemediationOrigin.MANUAL);
     }
 
     private static String buildManualOverrideReason(DqIncidentMonitorService.DqManualOverrideSnapshot manualOverride) {

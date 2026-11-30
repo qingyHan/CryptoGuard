@@ -178,6 +178,34 @@ export interface PipelineSectionProps {
   backlog: AlertBacklog | undefined
 }
 
+function WriteObservationScope({ tables }: { tables: readonly string[] }): React.JSX.Element {
+  return (
+    <details className="relative">
+      <summary
+        aria-label="ClickHouse 写入观测范围"
+        title="ClickHouse 写入观测范围"
+        className="w-fit list-none rounded-cell px-0.5 text-text-2 hover:bg-ink-2 [&::-webkit-details-marker]:hidden"
+      >
+        范围
+      </summary>
+      <div className="absolute top-full right-0 z-10 mt-1 w-max max-w-72 rounded-control bg-ink-1 px-3 py-2 whitespace-normal text-text-2 shadow-overlay">
+        {tables.length === 0 ? (
+          <p>服务未提供写入观测范围，不能据此确认全库吞吐。</p>
+        ) : (
+          <>
+            <p>速率与最近写入仅观测下列表，不是全库写入吞吐。</p>
+            <ul>
+              {tables.map((table) => (
+                <li key={table}>{table}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </details>
+  )
+}
+
 /**
  * The data pipeline as it runs: the exchanges feed Kafka, Flink derives from it, ClickHouse stores the
  * results and alerts come out the end. Every station gives the same kind of figure, a rate per second
@@ -310,7 +338,10 @@ export function PipelineSection({
         clickhouse === undefined
           ? []
           : [
-              { figures: [clickhouse.health === 'failed' ? '速率未知' : rate(clickhouse.writesPerSecond, '行/秒')] },
+              {
+                figures: [clickhouse.health === 'failed' ? '速率未知' : rate(clickhouse.writesPerSecond, '行/秒')],
+                extra: <WriteObservationScope tables={clickhouse.writeObservationTables} />,
+              },
               { figures: [ago(clickhouse.lastWriteAt, '最近写入')] },
             ],
       // Alerts come from rules over the stored data; there is no rate to show between the two.

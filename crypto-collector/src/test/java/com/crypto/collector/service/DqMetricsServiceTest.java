@@ -7,7 +7,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
+import java.math.BigDecimal;
+
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -43,11 +48,11 @@ class DqMetricsServiceTest {
     @Test
     void updateShouldStopBeforePublishingMisleadingRatesWhenRedisIncrementHasNoResult() {
         when(valueOperations.get("market:price:fused:BTC-USDT")).thenReturn("65000.00");
-        when(fusionPriceEngine.toBigDecimal("65000.00")).thenReturn(new java.math.BigDecimal("65000.00"));
+        when(fusionPriceEngine.toBigDecimal("65000.00")).thenReturn(new BigDecimal("65000.00"));
         when(valueOperations.increment("monitor:dq:total", 1L)).thenReturn(null);
 
         service.updateDqMetrics("BTC-USDT",
-                TradeEvent.builder().price(new java.math.BigDecimal("65010.00")).build(), 2);
+                TradeEvent.builder().price(new BigDecimal("65010.00")).build());
 
         assertEquals(1.0, meterRegistry.counter("collector.dq.events").count());
         verify(valueOperations, never()).set(anyString(), any());
@@ -56,29 +61,39 @@ class DqMetricsServiceTest {
     @Test
     void updateShouldPublishRatesWhenQualifiedBenchmarkExistsAndNotDiluteDenominatorWithoutBenchmark() {
         when(valueOperations.get("market:price:fused:BTC-USDT")).thenReturn("65000.00");
-        when(fusionPriceEngine.toBigDecimal("65000.00")).thenReturn(new java.math.BigDecimal("65000.00"));
+        when(fusionPriceEngine.toBigDecimal("65000.00")).thenReturn(new BigDecimal("65000.00"));
         when(valueOperations.increment("monitor:dq:total", 1L)).thenReturn(10L);
         when(valueOperations.get("monitor:dq:outliers")).thenReturn("2");
-        when(sourceHealthService.getSymbolHealth("BTC-USDT")).thenReturn(null);
-        when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(3);
 
         service.updateDqMetrics("BTC-USDT",
-                TradeEvent.builder().price(new java.math.BigDecimal("65010.00")).build(), 2);
+                TradeEvent.builder().price(new BigDecimal("65010.00")).build());
 
         verify(valueOperations).set("monitor:dq:outlier_rate", "0.200000");
-        verify(valueOperations).set("monitor:dq:missing_rate", "0.333333");
+        verify(valueOperations, never()).set(eq("monitor:dq:missing_rate"), anyString());
 
         when(valueOperations.get("market:price:fused:ETH-USDT")).thenReturn(null);
         when(fusionPriceEngine.toBigDecimal(null)).thenReturn(null);
-        when(sourceHealthService.getSymbolHealth("ETH-USDT")).thenReturn(null);
-        when(sourceHealthService.expectedSourcesForSymbol("ETH-USDT")).thenReturn(3);
 
         service.updateDqMetrics("ETH-USDT",
-                TradeEvent.builder().price(new java.math.BigDecimal("3200.00")).build(), 2);
+                TradeEvent.builder().price(new BigDecimal("3200.00")).build());
 
         assertEquals(1.0, meterRegistry.counter("collector.dq.unverifiable").count());
-        verify(valueOperations, org.mockito.Mockito.times(1)).increment("monitor:dq:total", 1L);
-        verify(valueOperations, org.mockito.Mockito.times(1)).set("monitor:dq:outlier_rate", "0.200000");
+        verify(valueOperations, times(1)).increment("monitor:dq:total", 1L);
+        verify(valueOperations, times(1)).set("monitor:dq:outlier_rate", "0.200000");
+    }
+
+    @Test
+    void missingSourceMetricsReadQualifiedGlobalCoverageAndKeepUnknownSeparateFromZero() {
+        when(sourceHealthService.currentMissingRate()).thenReturn(null);
+        assertTrue(Double.isNaN(meterRegistry.get("collector.dq.missing_rate").gauge().value()));
+        assertEquals(0.0d, meterRegistry.get("collector.dq.coverage.available").gauge().value());
+
+        when(sourceHealthService.currentMissingRate()).thenReturn(0.0d);
+        assertEquals(0.0d, meterRegistry.get("collector.dq.missing_rate").gauge().value());
+        assertEquals(1.0d, meterRegistry.get("collector.dq.coverage.available").gauge().value());
+
+        when(sourceHealthService.currentMissingRate()).thenReturn(1.0d);
+        assertEquals(1.0d, meterRegistry.get("collector.dq.missing_rate").gauge().value());
     }
 
 }

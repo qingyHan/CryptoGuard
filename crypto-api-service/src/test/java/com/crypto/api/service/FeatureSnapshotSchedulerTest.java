@@ -19,6 +19,8 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static com.crypto.api.testsupport.MockitoGenericSupport.listCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -40,6 +42,32 @@ class FeatureSnapshotSchedulerTest {
         action.run();
         return true;
     };
+
+    @Test
+    void partialBatchFailurePreservesIndependentProgressAndReportsFailureToCoordinator() {
+        ModelProperties properties = new ModelProperties();
+        properties.setEnabled(true);
+        properties.setFeatureSnapshotEnabled(true);
+        properties.setSymbols(List.of("BTC-USDT", "ETH-USDT"));
+        properties.setFeatureTimeframes(List.of("1m"));
+        LocalDateTime ts = LocalDateTime.of(2026, 4, 16, 20, 0);
+        RuntimeException cause = new com.crypto.api.exception.ClickHouseQueryException(
+                "canonical.kline.range", new org.springframework.dao.DataAccessResourceFailureException("unavailable"));
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
+                .thenThrow(cause);
+        when(clickHouseRepository.queryCanonicalKlineData(eq("ETH-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
+                .thenReturn(buildKlines(ts, new BigDecimal("100"), 1));
+        when(featureModelRepository.existsFeatureSnapshot("ETH-USDT", "1m", ts)).thenReturn(false);
+        FeatureSnapshotScheduler scheduler = new FeatureSnapshotScheduler(
+                clickHouseRepository, featureModelRepository, properties, immediateCoordinator);
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class, scheduler::buildFeatureSnapshots);
+
+        assertSame(cause, failure.getCause());
+        ArgumentCaptor<List<FeatureSnapshotRecord>> captor = listCaptor();
+        verify(featureModelRepository).insertFeatureSnapshots(captor.capture());
+        assertEquals(List.of("ETH-USDT"), captor.getValue().stream().map(FeatureSnapshotRecord::stdSymbol).toList());
+    }
 
     @Test
     void buildFeatureSnapshotsShouldNormalizeSymbolAndClampNegativeVolume() {

@@ -195,7 +195,7 @@ describe('deep analysis', () => {
     const report = analysisCapture('report')
     server.use(
       http.get('/api/analysis/report/:symbol', () =>
-        ok({ ...report, indicators: { ...report.indicators, kdj: { k: 50, d: 50, j: 50 } } }),
+        ok({ ...report, indicators: { ...report.indicators, kdj: null } }),
       ),
     )
     await renderAnalysis()

@@ -57,15 +57,24 @@ describe('the comprehensive report', () => {
     })
   })
 
-  it('reads the backend’s placeholders for too few candles as missing, not as values', () => {
+  it('reads explicitly missing indicators for too few candles as unknown', () => {
     const report = reportFrom({
       indicators: {
-        macd: { dif: 0, dea: 0, macd: 0 },
-        kdj: { k: 50, d: 50, j: 50 },
-        bollinger: { upper: 0, middle: 0, lower: 0 },
+        macd: null,
+        kdj: null,
+        bollinger: null,
       },
     })
     expect(report).toMatchObject({ macd: undefined, kdj: undefined, bollinger: undefined, rsi: undefined })
+  })
+
+  it('preserves fully measured zero MACD and neutral KDJ instead of guessing missing data from their values', () => {
+    const report = reportFrom({
+      indicators: { macd: { dif: 0, dea: 0, macd: 0 }, kdj: { k: 50, d: 50, j: 50 }, rsi: 50 },
+    })
+    expect(report.macd).toEqual({ dif: 0, dea: 0, histogram: 0 })
+    expect(report.kdj).toEqual({ k: 50, d: 50, j: 50 })
+    expect(report.rsi).toBe(50)
   })
 
   it('keeps zero where zero was measured, and leaves out what is missing', () => {

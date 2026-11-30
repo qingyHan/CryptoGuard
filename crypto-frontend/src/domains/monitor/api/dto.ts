@@ -98,10 +98,15 @@ function flinkOf(value: unknown): FlinkStage | undefined {
  */
 function clickHouseOf(value: unknown): ClickHouseStage | undefined {
   if (!isRecord(value)) return undefined
+  const scope = value['writeObservationTables']
   return {
     health: stageHealthOf(stringAt(value, 'status')),
     writesPerSecond: numberAt(value, 'writesPerSecond'),
     recordsWritten: countAt(value, 'recordsWritten'),
+    writeObservationTables:
+      Array.isArray(scope) && scope.every((item): item is string => typeof item === 'string' && item.trim() !== '')
+        ? scope
+        : [],
     lastWriteAt: instantAt(value, 'lastWriteTime'),
   }
 }

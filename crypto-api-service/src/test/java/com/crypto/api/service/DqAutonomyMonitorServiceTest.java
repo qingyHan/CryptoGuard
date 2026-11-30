@@ -162,6 +162,7 @@ class DqAutonomyMonitorServiceTest {
                 300_000L,
                 1_776_420_000_000L,
                 1_776_420_300_000L,
-                List.of());
+                List.of(),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
     }
 }

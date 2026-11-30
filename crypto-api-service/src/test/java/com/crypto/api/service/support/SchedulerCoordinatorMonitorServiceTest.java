@@ -67,9 +67,9 @@ class SchedulerCoordinatorMonitorServiceTest {
     void evaluateShouldReportUnrecoveredRecentLocalFallbackAsDegraded() {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(eq("scheduler:lock:strategy-monitor"), anyString(), eq(Duration.ofMillis(900_000L))))
-                .thenThrow(new IllegalStateException("redis down"));
+                .thenThrow(new IllegalStateException("redis down private-failure-payload"));
         when(valueOperations.get("scheduler:lock:strategy-monitor"))
-                .thenThrow(new IllegalStateException("redis still down"));
+                .thenThrow(new IllegalStateException("redis still down private-failure-payload"));
 
         LocalScheduledJobCoordinator localCoordinator = new LocalScheduledJobCoordinator();
         RedisScheduledJobCoordinator redisCoordinator = new RedisScheduledJobCoordinator(redisTemplate, localCoordinator);
@@ -92,6 +92,9 @@ class SchedulerCoordinatorMonitorServiceTest {
         Assertions.assertEquals("LOCAL_FALLBACK", snapshot.effectiveMode());
         Assertions.assertEquals("strategy-monitor", snapshot.lastFallbackJobName());
         Assertions.assertTrue(snapshot.reasons().stream().anyMatch(reason -> reason.contains("recentLocalFallback")));
+        Assertions.assertFalse(snapshot.toString().contains("private-failure-payload"));
+        Assertions.assertFalse(snapshot.toString().contains("IllegalStateException"));
+        Assertions.assertTrue(snapshot.toString().contains(ScheduledJobCoordinator.FailureReason.REDIS_UNAVAILABLE.name()));
     }
 
     @Test

@@ -569,7 +569,7 @@ public class ReleaseGateService {
             if (snapshot == null) {
                 staleTables.add(table);
                 reasons.add("missingSnapshot=" + table);
-                tableChecks.put(table, new FreshnessTableCheck(false, "MISSING", -1L));
+                tableChecks.put(table, new FreshnessTableCheck(false, "MISSING", null));
                 continue;
             }
 
@@ -1115,6 +1115,6 @@ public class ReleaseGateService {
     public record FreshnessTableCheck(
             boolean ready,
             String status,
-            long lagSeconds
+            Long lagSeconds
     ) {}
 }

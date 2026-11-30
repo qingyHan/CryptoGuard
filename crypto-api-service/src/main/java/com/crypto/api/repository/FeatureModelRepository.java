@@ -1,5 +1,7 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
+import org.springframework.dao.DataRetrievalFailureException;
 import com.crypto.api.dto.ModelDecisionRecord;
 import com.crypto.api.dto.FeatureSnapshotRecord;
 import com.crypto.api.dto.ModelDriftRecord;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 特征快照与模型信号/漂移 Repository
@@ -82,7 +85,7 @@ public class FeatureModelRepository {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
             log.warn("查询特征快照失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryLatestFeatureSnapshots", e);
         }
     }
 
@@ -133,7 +136,7 @@ public class FeatureModelRepository {
             return clickHouseJdbcTemplate.queryForList(sql, params.toArray());
         } catch (Exception e) {
             log.warn("查询特征快照区间失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryFeatureSnapshots", e);
         }
     }
 
@@ -211,11 +214,11 @@ public class FeatureModelRepository {
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(
                     sql, Long.class, safeSymbol, safeTimeframe, toClickHouseDateTime(ts));
-            return count != null && count > 0;
+            return requireCount(count) > 0L;
         } catch (Exception e) {
             log.debug("查询特征快照是否存在失败: symbol={}, ts={}, reason={}",
                     safeSymbol, ts, failureReason(e));
-            return false;
+            throw new ClickHouseQueryException("existsFeatureSnapshot", e);
         }
     }
 
@@ -297,11 +300,11 @@ public class FeatureModelRepository {
                 "AND ts = ?";
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, safeSymbol, modelName, ts);
-            return count != null && count > 0;
+            return requireCount(count) > 0L;
         } catch (Exception e) {
             log.debug("查询模型漂移是否存在失败: symbol={}, model={}, ts={}, reason={}",
                     safeSymbol, modelName, ts, failureReason(e));
-            return false;
+            throw new ClickHouseQueryException("existsModelDrift", e);
         }
     }
 
@@ -335,7 +338,7 @@ public class FeatureModelRepository {
         List<Integer> requiredHorizons = horizons == null ? List.of() : horizons.stream()
                 .filter(Objects::nonNull).filter(value -> value > 0).distinct().sorted().toList();
         if (!requiredHorizons.isEmpty()) {
-            String horizonList = requiredHorizons.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+            String horizonList = requiredHorizons.stream().map(String::valueOf).collect(Collectors.joining(","));
             sql.append("AND arrayExists(h -> evaluation_ts + toIntervalMinute(h) <= now() AND ")
                     .append("(std_symbol, timeframe, ts, model_name, model_version, feature_version, decision_id, h) NOT IN ")
                     .append("(SELECT std_symbol, timeframe, signal_ts, model_name, model_version, feature_version, decision_id, horizon_minutes ")
@@ -352,7 +355,7 @@ public class FeatureModelRepository {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
             log.warn("查询待评估模型信号失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySignalsForOutcomeEvaluation", e);
         }
     }
 
@@ -395,11 +398,11 @@ public class FeatureModelRepository {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class,
                     safeSymbol, safeTimeframe, modelName, toClickHouseDateTime(signalTs), horizonMinutes,
                     modelVersion, featureVersion, decisionId);
-            return count != null && count > 0;
+            return requireCount(count) > 0L;
         } catch (Exception e) {
             log.debug("查询信号后验评估是否存在失败: symbol={}, model={}, ts={}, horizon={}, reason={}",
                     safeSymbol, modelName, signalTs, horizonMinutes, failureReason(e));
-            return false;
+            throw new ClickHouseQueryException("existsSignalOutcome", e);
         }
     }
 
@@ -480,7 +483,7 @@ public class FeatureModelRepository {
             return signalResult;
         } catch (Exception e) {
             log.warn("查询模型信号失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryModelSignals", e);
         }
     }
 
@@ -511,7 +514,7 @@ public class FeatureModelRepository {
             return signalResult;
         } catch (Exception e) {
             log.warn("查询 active 模型信号失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryActiveModelSignals", e);
         }
     }
 
@@ -539,7 +542,7 @@ public class FeatureModelRepository {
             return driftResult;
         } catch (Exception e) {
             log.warn("查询模型漂移失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryModelDrifts", e);
         }
     }
 
@@ -574,7 +577,7 @@ public class FeatureModelRepository {
             return outcomeResult;
         } catch (Exception e) {
             log.warn("查询信号后验评估失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySignalOutcomeEvaluations", e);
         }
     }
 
@@ -616,7 +619,7 @@ public class FeatureModelRepository {
             return outcomeResult;
         } catch (Exception e) {
             log.warn("查询 active-path 信号后验评估失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryActiveSignalOutcomeEvaluations", e);
         }
     }
 
@@ -679,7 +682,7 @@ public class FeatureModelRepository {
             return scorecards;
         } catch (Exception e) {
             log.warn("查询信号后验评分卡失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySignalOutcomeScorecards", e);
         }
     }
 
@@ -729,8 +732,15 @@ public class FeatureModelRepository {
             return scorecards;
         } catch (Exception e) {
             log.warn("查询 active-path 信号后验评分卡失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryActiveSignalOutcomeScorecards", e);
         }
+    }
+
+    private static long requireCount(Long count) {
+        if (count == null || count < 0L) {
+            throw new DataRetrievalFailureException("Invalid ClickHouse count result");
+        }
+        return count;
     }
 
     private static String failureReason(Exception e) {

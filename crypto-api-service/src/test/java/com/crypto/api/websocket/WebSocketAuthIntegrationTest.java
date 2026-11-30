@@ -189,7 +189,12 @@ class WebSocketAuthIntegrationTest {
         TestSessionHandler handler = new TestSessionHandler();
         StompSession session = connect(buildAccessToken(), handler);
         session.send("/topic/tenant/2/alerts", Map.of("message", "forged"));
-        Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+        try {
+            Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+        } catch (TimeoutException timeout) {
+            Assertions.fail("Rejected SEND did not produce a STOMP ERROR; connected=" + session.isConnected()
+                    + ", transportFailureObserved=" + handler.transportErrorFuture.isDone(), timeout);
+        }
     }
 
     @Test

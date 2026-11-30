@@ -45,6 +45,7 @@ describe('pipeline overview', () => {
       health: 'ok',
       writesPerSecond: 52,
       recordsWritten: 390_677,
+      writeObservationTables: ['kline_data', 'trade_details', 'ads_dq_event_quarantine'],
       lastWriteAt: 1_760_753_098_000,
     })
   })
@@ -56,6 +57,14 @@ describe('pipeline overview', () => {
       'Dq Diagnostic & Self-Healing Job',
       'Cross Source Validator — Multi-Exchange Price Verification',
     ])
+  })
+
+  it('keeps a missing or malformed ClickHouse write scope unknown instead of inventing monitored tables', () => {
+    expect(pipelineOverviewOf(overviewWith('RUNNING', null)).clickhouse?.writeObservationTables).toEqual([])
+    expect(
+      pipelineOverviewOf({ clickhouse: { status: 'RUNNING', writeObservationTables: ['kline_data', null] } }).clickhouse
+        ?.writeObservationTables,
+    ).toEqual([])
   })
 
   it('reads the write time the backend sends, and none when it sends none (FR-06)', () => {
@@ -330,6 +339,23 @@ describe('service readings, the one health mapping the dashboard and the status 
     })
   })
 
+  it.each(['failed', 'degraded', 'unknown'] as const)(
+    'preserves an aggregate %s reading beyond healthy visible infrastructure stages',
+    (health) => {
+      const overview = pipelineOverviewOf(dataOf('monitor/overview.ok'))
+      const readings = serviceReadings({ ...overview, health }, undefined, upper)
+      expect(readings.find((reading) => reading.id === 'overview')).toMatchObject({
+        state: health === 'failed' ? '故障' : health === 'degraded' ? '降级' : '状态未知',
+        reason: '请核对后端基础设施与任务协调状态',
+      })
+    },
+  )
+
+  it('does not duplicate an aggregate problem already expressed by a visible stage', () => {
+    const overview = pipelineOverviewOf(dataOf('monitor/overview.flink-short'))
+    expect(serviceReadings(overview, undefined, upper).some((reading) => reading.id === 'overview')).toBe(false)
+  })
+
   it('tells an exchange whose heartbeat is late from one that is down, and calls the collector broken when none is up', () => {
     const sources = sourcesHealthOf(dataOf('monitor/sources.healthy'))
     const [binance, bybit, okx] = sources.connections
@@ -372,7 +398,11 @@ describe('service readings, the one health mapping the dashboard and the status 
     const [binance, ...rest] = sources.connections
     if (binance === undefined) throw new Error('an exchange expected')
     const silent: SourcesHealth = { ...sources, connections: [{ ...binance, connected: undefined }, ...rest] }
-    expect(serviceReadings(undefined, silent, upper)[0]).toMatchObject({ tone: 'unknown', reason: 'BINANCE 状态未知' })
+    expect(serviceReadings(undefined, silent, upper)[0]).toMatchObject({
+      tone: 'unknown',
+      state: '在线数量未知',
+      reason: 'BINANCE 状态未知',
+    })
   })
 
   it('shows no rate or backlog for a stage that reports failure, whose zeros the backend did not measure', () => {

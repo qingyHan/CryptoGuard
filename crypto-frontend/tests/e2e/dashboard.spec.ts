@@ -17,6 +17,13 @@ test.describe('dashboard [B-D7-18]', () => {
     const bitcoin = page.getByRole('article', { name: 'BTC 融合行情' })
     await expect(bitcoin.getByText('67,412.50')).toBeVisible()
     await expect(page.getByRole('region', { name: '数据管道' }).getByText('作业 7 / 7')).toBeVisible()
+    const scope = page.getByTitle('ClickHouse 写入观测范围')
+    await scope.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByText('速率与最近写入仅观测下列表，不是全库写入吞吐。')).toBeVisible()
+    await expect(page.getByText('ads_dq_event_quarantine', { exact: true })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(page.getByText('ads_dq_event_quarantine', { exact: true })).toBeHidden()
     await expect(page.getByRole('figure', { name: 'BTC 价格走势' })).toBeVisible()
   })
 

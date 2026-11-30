@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.api.testsupport.RedisStringCommandStub;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.ListOperations;
@@ -32,7 +33,7 @@ class DqIncidentStateSubmitterTest {
 
     @Test
     void submitShouldSuppressAuditAndBroadcastWhenCurrentStateFails() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        StringRedisTemplate redisTemplate = RedisStringCommandStub.create().template();
         ValueOperations<String, String> valueOperations = valueOperations();
         ListOperations<String, String> listOperations = listOperations();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
@@ -60,7 +61,7 @@ class DqIncidentStateSubmitterTest {
 
     @Test
     void submitShouldKeepBroadcastingWhenOnlyRemediationAuditFails() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        StringRedisTemplate redisTemplate = RedisStringCommandStub.create().template();
         ValueOperations<String, String> valueOperations = valueOperations();
         ListOperations<String, String> listOperations = listOperations();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
@@ -75,7 +76,6 @@ class DqIncidentStateSubmitterTest {
         DqStateSubmissionResult result = submitter.submit(new DqStateSubmissionRequest(
                 Map.of("status", "ALERT"),
                 Map.of("active", true, "action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"),
-                120_000L,
                 Map.of("status", "ALERT"),
                 inactivePlan(),
                 activePlan(),
@@ -97,7 +97,7 @@ class DqIncidentStateSubmitterTest {
 
     @Test
     void submitShouldNotLogSensitiveCurrentStateFailurePayload() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        StringRedisTemplate redisTemplate = RedisStringCommandStub.create().template();
         ValueOperations<String, String> valueOperations = valueOperations();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -120,7 +120,7 @@ class DqIncidentStateSubmitterTest {
 
     @Test
     void submitShouldNotLogSensitiveRealtimePublishFailurePayload() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        StringRedisTemplate redisTemplate = RedisStringCommandStub.create().template();
         when(redisTemplate.opsForValue()).thenReturn(valueOperations());
         when(redisTemplate.opsForList()).thenReturn(listOperations());
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
@@ -176,7 +176,6 @@ class DqIncidentStateSubmitterTest {
         return new DqStateSubmissionRequest(
                 Map.of("status", "ALERT"),
                 Map.of("active", true, "action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"),
-                120_000L,
                 Map.of("status", "ALERT"),
                 previousPlan,
                 remediationPlan,
@@ -205,7 +204,8 @@ class DqIncidentStateSubmitterTest {
                 120_000L,
                 1_000L,
                 121_000L,
-                List.of());
+                List.of(),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
     }
 
     private static DqIncidentMonitorService.DqRemediationPlan activePlan() {
@@ -225,7 +225,8 @@ class DqIncidentStateSubmitterTest {
                 120_000L,
                 2_000L,
                 122_000L,
-                List.of());
+                List.of(),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
     }
 
     private static ValueOperations<String, String> valueOperations() {

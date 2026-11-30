@@ -12,6 +12,7 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
+import com.fasterxml.jackson.core.type.TypeReference;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +34,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import com.crypto.common.utils.SymbolUtils;
 
 /**
  * 数据采集服务（重构后的精简编排器）
@@ -55,6 +57,7 @@ import java.util.function.Function;
 public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDelegate {
 
     private static final String DQ_REMEDIATION_KEY = "control:collector:dq:remediation:current";
+    private static final TypeReference<Map<String, Object>> DQ_REMEDIATION_PAYLOAD_TYPE = new TypeReference<>() {};
     private static final String COLLECTOR_LEADERSHIP_LOCK_KEY = "control:collector:leadership:lock";
 
     // ── Injected specialist services ──────────────────────────────────────────
@@ -79,7 +82,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
      */
     private DepthCollectorService depthCollectorService;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setDepthCollectorService(DepthCollectorService depthCollectorService) {
         this.depthCollectorService = depthCollectorService;
     }
@@ -915,7 +918,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         if (symbol == null || symbol.isBlank()) {
             return "";
         }
-        return com.crypto.common.utils.SymbolUtils.normalizeSymbol(symbol.trim());
+        return SymbolUtils.normalizeSymbol(symbol.trim());
     }
 
     private <T extends org.java_websocket.client.WebSocketClient> boolean isSharedClientHealthy(
@@ -1187,39 +1190,27 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     private DqRemediationCommand loadDqRemediationPlan() {
         if (!externalRemediationEnabled) {
-            return DqRemediationCommand.inactive("disabled");
+            return DqRemediationCommand.inactive("disabled", DqRemediationCommand.ReadStatus.DISABLED);
         }
         try {
-            Map<String, Object> payload = toMap(loadDqRemediationPayload());
-            if (payload.isEmpty()) {
-                return DqRemediationCommand.inactive("missing-plan");
+            String json = loadDqRemediationPayload();
+            if (json == null) {
+                return DqRemediationCommand.inactive("missing-plan", DqRemediationCommand.ReadStatus.CURRENT);
             }
+            Map<String, Object> payload = JsonUtil.fromJsonOrThrow(json, DQ_REMEDIATION_PAYLOAD_TYPE);
+            if (payload == null || payload.isEmpty()) throw new IllegalArgumentException("DQ remediation payload is empty");
             long now = System.currentTimeMillis();
             return DqRemediationCommand.fromPayload(payload, now);
         } catch (Exception ex) {
-            log.warn("Failed to load DQ remediation plan: {}", ex.getMessage());
-            return DqRemediationCommand.inactive("read-error");
+            loadProfileMetrics.recordRemediationReadFailure();
+            log.warn("Failed to load DQ remediation plan: errorType={}", ex.getClass().getSimpleName());
+            return currentDqRemediation.afterReadFailure(System.currentTimeMillis());
         }
     }
 
-    private Object loadDqRemediationPayload() {
-        return stringRedisTemplate == null ? null : stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
-    }
-
-    private Map<String, Object> toMap(Object value) {
-        if (value instanceof String rawJson && !rawJson.isBlank()) {
-            return JsonUtil.fromJsonToMap(rawJson);
-        }
-        if (value instanceof Map<?, ?> map) {
-            Map<String, Object> result = new ConcurrentHashMap<>();
-            map.forEach((key, item) -> {
-                if (key != null) {
-                    result.put(String.valueOf(key), item);
-                }
-            });
-            return result;
-        }
-        return Map.of();
+    private String loadDqRemediationPayload() {
+        if (stringRedisTemplate == null) throw new IllegalStateException("DQ control store is unavailable");
+        return stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
     }
 
     interface SubscriptionSwitcher {

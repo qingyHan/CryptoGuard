@@ -159,7 +159,7 @@ function macdOf(fields: Fields): Macd | undefined {
   const dea = numberIn(fields, 'dea', 'DEA')
   const histogram = numberIn(fields, 'histogram', 'macd', 'MACD')
   if (dif === undefined || dea === undefined || histogram === undefined) return undefined
-  return dif === 0 && dea === 0 && histogram === 0 ? undefined : { dif, dea, histogram }
+  return { dif, dea, histogram }
 }
 
 function bollingerOf(fields: Fields): Bollinger | undefined {
@@ -175,7 +175,7 @@ function kdjOf(fields: Fields): Kdj | undefined {
   const d = numberIn(fields, 'd', 'D')
   const j = numberIn(fields, 'j', 'J')
   if (k === undefined || d === undefined || j === undefined) return undefined
-  return k === 50 && d === 50 && j === 50 ? undefined : { k, d, j }
+  return { k, d, j }
 }
 
 function driverOf(fields: Fields): Driver[] {

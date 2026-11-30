@@ -67,7 +67,7 @@ public class SchedulerCoordinatorMonitorService {
                         0L,
                         "",
                         false,
-                        "monitor-error=" + ex.getMessage()
+                        ScheduledJobCoordinator.FailureReason.MONITOR_READ_FAILED.name()
                 );
             }
             jobs.add(job);
@@ -325,7 +325,7 @@ public class SchedulerCoordinatorMonitorService {
         return job != null
                 && "ERROR".equals(job.status())
                 && job.reason() != null
-                && job.reason().startsWith("monitor-error=");
+                && ScheduledJobCoordinator.FailureReason.MONITOR_READ_FAILED.name().equals(job.reason());
     }
 
     private List<String> parseObservedJobs(String config) {

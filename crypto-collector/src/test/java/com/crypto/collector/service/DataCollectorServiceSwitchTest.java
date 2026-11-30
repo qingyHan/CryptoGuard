@@ -7,6 +7,9 @@ import com.crypto.common.utils.JsonUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -34,6 +37,55 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class DataCollectorServiceSwitchTest {
+
+    @Test
+    void aControlReadFailureAtTheOriginalDeadlineRestoresTheConfiguredProfile() {
+        ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
+        long now = System.currentTimeMillis();
+        var expired = DqRemediationCommand.fromPayload(Map.of("active", true, "expireAt", now - 1L,
+                "action", "SUPPRESS_SYMBOLS", "exchange", "BINANCE", "suppressedSymbols", List.of("BTC-USDT")), now - 10_000L);
+        ReflectionTestUtils.setField(service, "currentDqRemediation", expired);
+        ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("ethusdt"));
+        when(stringValueOperations.get("control:collector:dq:remediation:current"))
+                .thenThrow(new IllegalStateException("synthetic unavailable control"));
+        service.reconcileLoadShedding();
+        Assertions.assertEquals(List.of("btcusdt", "ethusdt"), service.getActiveBinanceSymbols());
+        var current = (DqRemediationCommand) ReflectionTestUtils.getField(service, "currentDqRemediation");
+        Assertions.assertNotNull(current);
+        Assertions.assertFalse(current.active());
+        Assertions.assertEquals(DqRemediationCommand.ReadStatus.UNAVAILABLE, current.readStatus());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failedOrMalformedControlReadKeepsConfirmedSuppressionUntilItsOriginalDeadline(boolean unavailable) {
+        ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
+        var registry = new SimpleMeterRegistry();
+        service.setLoadProfileMetrics(new CollectorLoadProfileMetrics(registry));
+        long deadline = System.currentTimeMillis() + 120_000L;
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(JsonUtil.toJson(Map.of(
+                "active", true, "action", "SUPPRESS_SYMBOLS", "exchange", "BINANCE", "scope", "SYMBOL",
+                "suppressedSymbols", List.of("BTC-USDT"), "expireAt", deadline, "updatedAt", System.currentTimeMillis())));
+        service.reconcileLoadShedding();
+        Assertions.assertEquals(List.of("ethusdt"), service.getActiveBinanceSymbols());
+        if (unavailable) when(stringValueOperations.get("control:collector:dq:remediation:current"))
+                .thenThrow(new IllegalStateException("synthetic unavailable control"));
+        else when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn("{broken");
+        service.reconcileLoadShedding();
+        service.reconcileLoadShedding();
+        var retained = (DqRemediationCommand) ReflectionTestUtils.getField(service, "currentDqRemediation");
+        Assertions.assertNotNull(retained);
+        Assertions.assertTrue(retained.active());
+        Assertions.assertEquals(deadline, retained.expireAt());
+        Assertions.assertEquals(DqRemediationCommand.ReadStatus.UNAVAILABLE, retained.readStatus());
+        Assertions.assertEquals(List.of("ethusdt"), service.getActiveBinanceSymbols());
+        Assertions.assertEquals(2.0d, registry.counter("collector.remediation.read.failures").count());
+        Assertions.assertFalse(retained.afterReadFailure(deadline).active());
+        if (unavailable) org.mockito.Mockito.doReturn(null).when(stringValueOperations).get("control:collector:dq:remediation:current");
+        else when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(null);
+        service.reconcileLoadShedding();
+        Assertions.assertEquals(List.of("btcusdt", "ethusdt"), service.getActiveBinanceSymbols());
+    }
 
     @Mock
     private BinanceEndpointManager binanceEndpointManager;

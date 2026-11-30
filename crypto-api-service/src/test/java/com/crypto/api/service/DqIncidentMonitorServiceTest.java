@@ -6,9 +6,13 @@ import ch.qos.logback.core.read.ListAppender;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.api.testsupport.RedisStringCommandStub;
+import org.springframework.data.redis.core.RedisCallback;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -22,6 +26,7 @@ import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -37,6 +42,40 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class DqIncidentMonitorServiceTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"control:collector:dq:remediation:manual", "monitor:dq:incident:ack:current"})
+    void failedOwnershipRestoreRemainsAFailureAndCanBeRetried(String key) {
+        StringRedisTemplate redis = stringRedisTemplate();
+        var values = valueOperations();
+        when(redis.opsForValue()).thenReturn(values);
+        when(values.get(key)).thenThrow(new IllegalStateException("synthetic unavailable state"))
+                .thenReturn("{\"active\":false}");
+        var service = new DqIncidentMonitorService(mock(ClickHouseRepository.class), redis,
+                mock(SourceHealthEvidenceService.class), mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+        java.util.function.BooleanSupplier active = key.endsWith("manual")
+                ? () -> service.getCurrentManualOverride().active()
+                : () -> service.getCurrentAcknowledgement().active();
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, active::getAsBoolean);
+        assertFalse(active.getAsBoolean());
+    }
+
+    @Test
+    void independentlyMeasuredZeroScoreIsAWatchSignalEvenWhileSourceCoverageWarmsUp() {
+        ClickHouseRepository repository = mock(ClickHouseRepository.class);
+        when(repository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 1L, "affected_symbols", 1L, "affected_sources", 1L,
+                "min_rejected_dq_score", 0.0d, "avg_rejected_dq_score", 0.0d));
+        SourceHealthEvidenceService sources = mock(SourceHealthEvidenceService.class);
+        when(sources.getSourceHealth(null)).thenReturn(Map.of("available", true, "status", "STARTING"));
+        var service = new DqIncidentMonitorService(repository, stringRedisTemplate(), sources,
+                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+        var snapshot = service.evaluateCurrentIncident();
+        assertEquals("WATCH", snapshot.status());
+        assertEquals(0.0d, snapshot.minRejectedDqScore());
+        assertTrue(snapshot.reasons().contains("lowDqScore=0.0"));
+        assertNull(snapshot.sourceGlobalCoverage());
+    }
+
     @Test
     void commandsWithoutOperatorOrNoteAreRejectedInsteadOfFilledWithPlaceholders() {
         // FR-29/FR-46：服务端曾把空操作人、空原因回落为 manual-operator、manual-remediation-override
@@ -68,6 +107,46 @@ class DqIncidentMonitorServiceTest {
         var snapshot = service.evaluateCurrentIncident();
         assertEquals("UNKNOWN", snapshot.status());
         assertEquals("EVIDENCE_UNAVAILABLE", snapshot.topReasonCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0L, 20L})
+    void warmingSourceCoverageCannotDeclareStableOrHideKnownQuarantineBurst(long quarantined) {
+        ClickHouseRepository repository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sources = mock(SourceHealthEvidenceService.class);
+        when(repository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", quarantined, "affected_symbols", 0L, "affected_sources", 0L));
+        when(sources.getSourceHealth(null)).thenReturn(Map.of(
+                "available", true, "status", "STARTING", "activeSymbols", 0,
+                "degradedSymbols", 0, "healthySymbols", 0, "minHealthyCoverage", 0.666d));
+        DqIncidentMonitorService service = new DqIncidentMonitorService(repository, stringRedisTemplate(), sources,
+                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+
+        var snapshot = service.evaluateCurrentIncident();
+
+        assertEquals(quarantined == 0 ? "STARTING" : "ALERT", snapshot.status());
+        assertEquals(quarantined > 0, snapshot.escalated());
+        assertNull(snapshot.sourceGlobalCoverage());
+        assertEquals(quarantined, snapshot.recentQuarantinedEvents());
+        assertFalse(snapshot.reasons().contains("stable"));
+    }
+
+    @Test
+    void failedSourceReadDoesNotDiscardAnIndependentlyKnownQuarantineAlert() {
+        ClickHouseRepository repository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sources = mock(SourceHealthEvidenceService.class);
+        when(repository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 20L, "affected_symbols", 1L, "affected_sources", 1L));
+        when(sources.getSourceHealth(null)).thenThrow(new IllegalStateException(SENSITIVE_FAILURE));
+        DqIncidentMonitorService service = new DqIncidentMonitorService(repository, stringRedisTemplate(), sources,
+                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+
+        var snapshot = service.evaluateCurrentIncident();
+
+        assertEquals("ALERT", snapshot.status());
+        assertEquals(20L, snapshot.recentQuarantinedEvents());
+        assertNull(snapshot.sourceGlobalCoverage());
+        assertTrue(snapshot.reasons().contains("sourceEvidence=unavailable"));
     }
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
@@ -824,7 +903,8 @@ class DqIncidentMonitorServiceTest {
         assertEquals("EXCHANGE", remediationPlan.scope());
         assertEquals(List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"), remediationPlan.suppressedSymbols());
         verify(stringValueOperations).set(eq("monitor:dq:incident:current"), org.mockito.ArgumentMatchers.isA(String.class), eq(10L), eq(java.util.concurrent.TimeUnit.MINUTES));
-        verify(stringValueOperations).set(eq("control:collector:dq:remediation:current"), org.mockito.ArgumentMatchers.isA(String.class), eq(300000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
+        verify(stringRedisTemplate).execute(org.mockito.ArgumentMatchers.<RedisCallback<Boolean>>any());
+        assertEquals(300_000L, remediationPlan.expireAt() - remediationPlan.updatedAt());
         verify(stringListOperations).leftPush(eq("monitor:dq:remediation:audit"), org.mockito.ArgumentMatchers.anyString());
         verify(stringListOperations).leftPush(eq("monitor:dq:incident:lifecycle:audit"), org.mockito.ArgumentMatchers.anyString());
         verify(stringListOperations).trim("monitor:dq:remediation:audit", 0, 49);
@@ -924,7 +1004,9 @@ class DqIncidentMonitorServiceTest {
         DqIncidentMonitorService.DqRemediationPlan plan = service.getCurrentRemediationPlan();
         Map<String, Object> gapReport = service.getCurrentGapReport();
 
-        assertEquals("PASS", snapshot.status());
+        assertEquals("WATCH", snapshot.status());
+        assertTrue(snapshot.escalated());
+        assertEquals("MITIGATING", snapshot.lifecycleStatus());
         assertTrue(plan.active());
         assertEquals("SUPPRESS_SYMBOLS", plan.action());
         assertEquals(List.of("BTC-USDT"), plan.suppressedSymbols());
@@ -1571,8 +1653,7 @@ class DqIncidentMonitorServiceTest {
 
         service.refreshInternal();
         long now = System.currentTimeMillis();
-        publishRuntimeAcknowledgement(
-                service,
+        when(stringValueOperations.get("monitor:dq:incident:ack:current")).thenReturn(OBJECT_MAPPER.valueToTree(
                 new DqIncidentMonitorService.DqIncidentAcknowledgement(
                 true,
                 "ops-bob",
@@ -1581,7 +1662,7 @@ class DqIncidentMonitorServiceTest {
                 "ALERT",
                 service.getCurrentSnapshot().statusReason(),
                 now,
-                now + 600_000L));
+                now + 600_000L)).toString());
         clearInvocations(stringListOperations, webSocketPushService);
         doThrow(new IllegalStateException("redis unavailable"))
                 .when(stringListOperations)
@@ -1594,14 +1675,6 @@ class DqIncidentMonitorServiceTest {
         assertFalse(result.lifecycleAuditPersisted());
         assertFalse(result.snapshot().operatorActionRequired());
         verify(stringListOperations).leftPush(eq("monitor:dq:incident:lifecycle:audit"), anyString());
-    }
-
-    private static void publishRuntimeAcknowledgement(
-            DqIncidentMonitorService service,
-            DqIncidentMonitorService.DqIncidentAcknowledgement acknowledgement) {
-        Object field = ReflectionTestUtils.getField(service, "runtimeState");
-        assertTrue(field instanceof DqIncidentRuntimeState);
-        ((DqIncidentRuntimeState) field).publishAcknowledgement(acknowledgement);
     }
 
     private static String captureLogs(Runnable action) {
@@ -1634,13 +1707,11 @@ class DqIncidentMonitorServiceTest {
     }
 
     private static StringRedisTemplate stringRedisTemplate() {
-        return mock(StringRedisTemplate.class);
+        return RedisStringCommandStub.create().template();
     }
 
     private static ValueOperations<String, String> valueOperations() {
-        @SuppressWarnings("unchecked")
-        ValueOperations<String, String> operations = mock(ValueOperations.class);
-        return operations;
+        return RedisStringCommandStub.valueOperations();
     }
 
     private static ListOperations<String, String> listOperations() {

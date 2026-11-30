@@ -1,50 +1,41 @@
 package com.crypto.api.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.repository.StorageStatsRepository;
-import com.crypto.common.utils.MonitoringUtils;
-import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
-import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.Map;
 
-/**
- * 定时落库源级健康指标（ClickHouse）
- */
+/** 只归档经统一证据边界确认有效的源健康快照。 */
 @Slf4j
 @Service
-public class SourceHealthMetricsScheduler {
-
+public final class SourceHealthMetricsScheduler {
     private static final String JOB_NAME = "source-health-metrics-persist";
-
-    private final StringRedisTemplate redisTemplate;
+    private final SourceHealthEvidenceService sourceHealthEvidenceService;
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final StorageStatsRepository storageStatsRepository;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
+    private final long sourcePersistIntervalMs;
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    @Value("${crypto.monitor.sourcePersistIntervalMs:60000}")
-    private long sourcePersistIntervalMs = 60_000L;
-
-    public SourceHealthMetricsScheduler(StringRedisTemplate redisTemplate,
+    public SourceHealthMetricsScheduler(SourceHealthEvidenceService sourceHealthEvidenceService,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
-            StorageStatsRepository storageStatsRepository,
-            ScheduledJobCoordinator scheduledJobCoordinator) {
-        this.redisTemplate = redisTemplate;
+            StorageStatsRepository storageStatsRepository, ScheduledJobCoordinator scheduledJobCoordinator,
+            @Value("${crypto.monitor.sourcePersistIntervalMs:60000}") long sourcePersistIntervalMs) {
+        if (sourcePersistIntervalMs < 1000) {
+            throw new IllegalArgumentException("Source snapshot interval must be at least one second");
+        }
+        this.sourceHealthEvidenceService = sourceHealthEvidenceService;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.storageStatsRepository = storageStatsRepository;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
+        this.sourcePersistIntervalMs = sourcePersistIntervalMs;
     }
 
     @Scheduled(fixedRateString = "${crypto.monitor.sourcePersistIntervalMs:60000}")
@@ -53,89 +44,23 @@ public class SourceHealthMetricsScheduler {
     }
 
     private void persistSnapshotInternal() {
-        try {
-            LocalDateTime bucketTs = floorToInterval(DateTimeUtil.nowUtc(), sourcePersistIntervalMs);
-            if (storageStatsRepository.existsRowAtTimestamp("ads_source_health_1m", "ts", bucketTs)) {
-                log.debug("Skip source health metrics persistence because current bucket already exists: {}", bucketTs);
-                return;
-            }
-            Map<String, Object> payload = toMap(redisTemplate.opsForValue().get(RedisKeys.SOURCE_HEALTH_GLOBAL));
-            if (payload.isEmpty()) {
-                return;
-            }
-
-            Map<String, Object> sourceActive = toMap(payload.get("sourceActiveSymbols"));
-            double globalCoverage = MonitoringUtils.toDouble(payload.get("globalCoverage"));
-            int healthySymbols = toInt(payload.get("healthySymbols"));
-            int degradedSymbols = toInt(payload.get("degradedSymbols"));
-            int activeSymbols = toInt(payload.get("activeSymbols"));
-            int trackedSymbols = toInt(payload.get("trackedSymbols"));
-            int okxActive = toInt(sourceActive.get("okx"));
-            int binanceActive = toInt(sourceActive.get("binance"));
-            int bybitActive = toInt(sourceActive.get("bybit"));
-            String status = degradedSymbols > 0 ? "DEGRADED" : "HEALTHY";
-
-            String sql = "INSERT INTO ads_source_health_1m " +
-                    "(ts, global_coverage, healthy_symbols, degraded_symbols, active_symbols, tracked_symbols, " +
-                    "source_okx_active, source_binance_active, source_bybit_active, status) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-            clickHouseJdbcTemplate.update(sql,
-                    bucketTs,
-                    globalCoverage,
-                    healthySymbols,
-                    degradedSymbols,
-                    activeSymbols,
-                    trackedSymbols,
-                    okxActive,
-                    binanceActive,
-                    bybitActive,
-                    status);
-        } catch (Exception ex) {
-            log.warn("Persist source health metrics failed: {}", ex.getMessage());
+        SourceHealthEvidenceService.Snapshot snapshot = sourceHealthEvidenceService.currentSnapshot();
+        if (!snapshot.available()) {
+            log.debug("Skip source health persistence: snapshot unavailable");
+            return;
         }
-    }
-
-    private int toInt(Object value) {
-        if (value == null) {
-            return 0;
-        }
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        try {
-            return Integer.parseInt(value.toString());
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    private Map<String, Object> toMap(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            Map<String, Object> result = new java.util.LinkedHashMap<>();
-            map.forEach((key, item) -> {
-                if (key != null) {
-                    result.put(String.valueOf(key), item);
-                }
-            });
-            return result;
-        }
-        if (value instanceof String str && !str.isBlank()) {
-            try {
-                Map<String, Object> parsed = MAPPER.readValue(str,
-                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-                return parsed == null ? Map.of() : parsed;
-            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                return Map.of();
-            }
-        }
-        return Map.of();
-    }
-
-    private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {
-        long safeIntervalMs = Math.max(1_000L, intervalMs);
-        long epochMillis = time.atZone(DateTimeUtil.UTC_ZONE).toInstant().toEpochMilli();
-        long bucketMillis = (epochMillis / safeIntervalMs) * safeIntervalMs;
-        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), DateTimeUtil.UTC_ZONE)
-                .withNano(0);
+        SourceHealthEvidenceService.Measurements measurements = snapshot.measurements().orElseThrow();
+        if (measurements.globalCoverage() == null) return;
+        long bucketMillis = snapshot.observedAt().orElseThrow() / sourcePersistIntervalMs * sourcePersistIntervalMs;
+        LocalDateTime bucket = LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), DateTimeUtil.UTC_ZONE).withNano(0);
+        if (storageStatsRepository.existsRowAtTimestamp("ads_source_health_1m", "ts", bucket)) return;
+        String sql = "INSERT INTO ads_source_health_1m " +
+                "(ts, global_coverage, healthy_symbols, degraded_symbols, active_symbols, tracked_symbols, " +
+                "source_okx_active, source_binance_active, source_bybit_active, status) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        clickHouseJdbcTemplate.update(sql, bucket, measurements.globalCoverage(),
+                measurements.healthySymbols(), measurements.degradedSymbols(), measurements.activeSymbols(),
+                measurements.trackedSymbols(), measurements.okxActive(), measurements.binanceActive(),
+                measurements.bybitActive(), snapshot.status().name());
     }
 }

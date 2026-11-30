@@ -1,5 +1,14 @@
 package com.crypto.api.config;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -22,6 +31,37 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DisplayName("定时任务调度器（C-05）")
 class SchedulingConfigTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"taskScheduler", "notificationScheduler"})
+    void failedExecutionIsCountedWithoutLoggingItsPayload(String beanName) {
+        Logger logger = (Logger) LoggerFactory.getLogger(SchedulingConfig.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            new ApplicationContextRunner()
+                    .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
+                    .withUserConfiguration(SchedulingConfig.class)
+                    .run(context -> {
+                        ThreadPoolTaskScheduler scheduler = context.getBean(beanName, ThreadPoolTaskScheduler.class);
+                        scheduler.schedule(() -> {
+                            throw new IllegalStateException("SELECT private token=must-not-log");
+                        }, Instant.now()).get(5, TimeUnit.SECONDS);
+                        String executor = beanName.equals("taskScheduler") ? "default" : "notification";
+                        assertThat(context.getBean(MeterRegistry.class).get("crypto.scheduled.failures")
+                                .tag("executor", executor).counter().count()).isEqualTo(1);
+                    });
+            assertThat(appender.list).isNotEmpty().allSatisfy(event -> {
+                assertThat(event.getFormattedMessage()).contains("IllegalStateException", "source=com.crypto.")
+                        .doesNotContain("must-not-log", "SELECT");
+                assertThat(event.getThrowableProxy()).isNull();
+            });
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
 
     static final Set<String> THREADS = ConcurrentHashMap.newKeySet();
     static final Set<String> NOTIFICATION_THREADS = ConcurrentHashMap.newKeySet();
@@ -67,6 +107,7 @@ class SchedulingConfigTest {
         ran = new CountDownLatch(3);
         notificationRan = new CountDownLatch(2);
         new ApplicationContextRunner()
+                .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
                 .withUserConfiguration(BrokerLikeContext.class, SchedulingConfig.class)
                 .run(context -> {
                     assertThat(ran.await(5, TimeUnit.SECONDS)).isTrue();

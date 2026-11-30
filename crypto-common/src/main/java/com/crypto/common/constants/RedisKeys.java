@@ -98,8 +98,6 @@ public final class RedisKeys {
     public static final String DQ_OUTLIERS = "monitor:dq:outliers";
     /** DQ 离群率。 */
     public static final String DQ_OUTLIER_RATE = "monitor:dq:outlier_rate";
-    /** DQ 缺失率。 */
-    public static final String DQ_MISSING_RATE = "monitor:dq:missing_rate";
     /** 当前平均 DQ 分。 */
     public static final String DQ_AVG_SCORE = "monitor:dq:avg_score";
 

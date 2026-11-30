@@ -12,7 +12,8 @@ final class DqIncidentAutoRemediationPlans {
             DqIncidentMonitorService.DqIncidentSnapshot snapshot,
             boolean remediationEnabled,
             double scoreSuppressionThreshold) {
-        if (!remediationEnabled || snapshot == null || normalizeExchange(snapshot.topExchange()).isBlank()) {
+        if (!remediationEnabled || snapshot == null || evidencePending(snapshot)
+                || normalizeExchange(snapshot.topExchange()).isBlank()) {
             return false;
         }
         return hasQuarantinePressure(snapshot) || hasLowDqScore(snapshot, scoreSuppressionThreshold);
@@ -49,17 +50,17 @@ final class DqIncidentAutoRemediationPlans {
         long safeHoldMs = Math.max(60_000L, holdMs);
         int safeSymbolLimit = Math.max(1, Math.min(symbolLimit, 10));
         if (!remediationEnabled || snapshot == null) {
-            return inactiveRemediationPlan(now, safeHoldMs, "disabled");
+            return inactiveRemediationPlan(now, safeHoldMs, "disabled", snapshot == null ? "UNKNOWN" : snapshot.status());
         }
-        if ("UNKNOWN".equalsIgnoreCase(snapshot.status())) {
-            return inactiveRemediationPlan(now, safeHoldMs, stringValue(snapshot.statusReason()));
+        if (evidencePending(snapshot)) {
+            return inactiveRemediationPlan(now, safeHoldMs, stringValue(snapshot.statusReason()), snapshot.status());
         }
 
         String exchange = normalizeExchange(snapshot.topExchange());
         boolean lowDqScore = hasLowDqScore(snapshot, scoreSuppressionThreshold);
         boolean active = (hasQuarantinePressure(snapshot) || lowDqScore) && !exchange.isBlank();
         if (!active) {
-            return inactiveRemediationPlan(now, safeHoldMs, "stable");
+            return inactiveRemediationPlan(now, safeHoldMs, "stable", snapshot.status());
         }
 
         List<Map<String, Object>> safeImpactedSymbols = impactedSymbols == null ? List.of() : impactedSymbols;
@@ -95,26 +96,36 @@ final class DqIncidentAutoRemediationPlans {
                 safeHoldMs,
                 now,
                 now + safeHoldMs,
-                safeImpactedSymbols);
+                safeImpactedSymbols,
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
     }
 
     private static boolean hasQuarantinePressure(DqIncidentMonitorService.DqIncidentSnapshot snapshot) {
         return snapshot.recentQuarantinedEvents() >= snapshot.warningThreshold();
     }
 
-    private static boolean hasLowDqScore(
-            DqIncidentMonitorService.DqIncidentSnapshot snapshot,
-            double scoreSuppressionThreshold) {
-        return snapshot.minRejectedDqScore() > 0d
-                && snapshot.minRejectedDqScore() <= Math.max(0.01d, scoreSuppressionThreshold);
+    private static boolean evidencePending(DqIncidentMonitorService.DqIncidentSnapshot snapshot) {
+        return "UNKNOWN".equalsIgnoreCase(snapshot.status()) || "STARTING".equalsIgnoreCase(snapshot.status());
     }
 
-    private static DqIncidentMonitorService.DqRemediationPlan inactiveRemediationPlan(long now, long holdMs, String reason) {
+    static boolean hasLowDqScore(
+            DqIncidentMonitorService.DqIncidentSnapshot snapshot,
+            double scoreSuppressionThreshold) {
+        return snapshot != null && hasLowDqScore(snapshot.recentQuarantinedEvents(), snapshot.minRejectedDqScore(),
+                scoreSuppressionThreshold);
+    }
+
+    static boolean hasLowDqScore(long recentQuarantinedEvents, Double minRejectedDqScore, double scoreSuppressionThreshold) {
+        return recentQuarantinedEvents > 0 && minRejectedDqScore != null && minRejectedDqScore >= 0d
+                && minRejectedDqScore <= Math.max(0.01d, scoreSuppressionThreshold);
+    }
+
+    private static DqIncidentMonitorService.DqRemediationPlan inactiveRemediationPlan(long now, long holdMs, String reason, String incidentStatus) {
         return new DqIncidentMonitorService.DqRemediationPlan(
                 false,
                 "NONE",
                 "NONE",
-                "PASS",
+                incidentStatus,
                 "",
                 List.of(),
                 false,
@@ -126,7 +137,8 @@ final class DqIncidentAutoRemediationPlans {
                 Math.max(60_000L, holdMs),
                 now,
                 now + Math.max(60_000L, Math.min(holdMs, 300_000L)),
-                List.of());
+                List.of(),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
     }
 
     private static String normalizeExchange(String exchange) {

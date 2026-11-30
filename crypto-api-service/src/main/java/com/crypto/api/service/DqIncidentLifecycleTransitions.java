@@ -24,8 +24,10 @@ final class DqIncidentLifecycleTransitions {
         boolean acknowledged = acknowledgement != null && acknowledgement.active();
 
         String nextStatus;
-        if (signalActive && (remediationActive || manualActive)) {
+        if (remediationActive || manualActive) {
             nextStatus = "MITIGATING";
+        } else if (current != null && "STARTING".equalsIgnoreCase(current.status()) && previous != null) {
+            nextStatus = "MITIGATING".equalsIgnoreCase(previousStatus) ? "OPEN" : previousStatus;
         } else if (signalActive) {
             nextStatus = "OPEN";
         } else if ("OPEN".equalsIgnoreCase(previousStatus) || "MITIGATING".equalsIgnoreCase(previousStatus)) {

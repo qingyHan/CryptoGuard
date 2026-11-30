@@ -1,10 +1,13 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.entity.KlineData;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -28,6 +31,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -36,21 +41,19 @@ class ClickHouseKlineRepositoryTest {
     @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
 
-    @Test
-    void strictCanonicalModeShouldRejectLegacyFallback() {
-        ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate, true);
-        when(clickHouseJdbcTemplate.query(
-                contains("FROM dws_kline_1m"),
-                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
-                eq("BTC-USDT")))
-                .thenThrow(new IllegalStateException("canonical unavailable"));
-
-        assertThrows(com.crypto.api.exception.ClickHouseQueryException.class,
-                () -> repository.queryLatestCanonicalKlinesBatch(List.of("BTCUSDT"), "1m"));
-        verify(clickHouseJdbcTemplate).query(
-                contains("FROM dws_kline_1m"),
-                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
-                eq("BTC-USDT"));
+    @ParameterizedTest
+    @ValueSource(strings = {"range", "latest", "latestBatch"})
+    void canonicalQueriesRejectUnsupportedIntervalsWithoutReadingLegacy(String operation) {
+        ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
+        assertThrows(IllegalArgumentException.class, () -> {
+            switch (operation) {
+                case "range" -> repository.queryCanonicalKlineData("BTC-USDT", "unsupported", null, null, 10);
+                case "latest" -> repository.queryLatestCanonicalKline("BTC-USDT", "unsupported");
+                case "latestBatch" -> repository.queryLatestCanonicalKlinesBatch(List.of("BTC-USDT"), "unsupported");
+                default -> throw new AssertionError("Unrecognized test operation");
+            }
+        });
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Test
@@ -81,25 +84,19 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void queryLatestCanonicalKlinesBatchShouldFallbackToLegacyWhenCanonicalQueryFails() {
+    void queryLatestCanonicalKlinesBatchShouldPropagateCanonicalFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
-        Map<String, KlineData> legacyRows = Map.of("BTC-USDT", kline("BTC-USDT"));
         when(clickHouseJdbcTemplate.query(
                 contains("FROM dws_kline_1m"),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
                 eq("BTC-USDT")))
                 .thenThrow(new RuntimeException("canonical unavailable"));
-        when(clickHouseJdbcTemplate.query(
-                contains("FROM kline_data"),
-                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
-                eq("BTC-USDT"),
-                eq("1m")))
-                .thenReturn(legacyRows);
 
-        Map<String, KlineData> rows = repository.queryLatestCanonicalKlinesBatch(List.of("BTCUSDT"), "1m");
+        ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryLatestCanonicalKlinesBatch(List.of("BTCUSDT"), "1m"));
 
-        assertEquals(legacyRows, rows);
-        verify(clickHouseJdbcTemplate).query(
+        assertEquals("canonical.kline.latestBatch", failure.getSqlKey());
+        verify(clickHouseJdbcTemplate, never()).query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
                 eq("BTC-USDT"),
@@ -107,7 +104,7 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void queryLatestKlineShouldNotLogLegacyFailurePayloadWhenReturningNull() {
+    void queryLatestKlineShouldNotLogLegacyFailurePayloadWhenPropagatingFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM kline_data"),
@@ -124,9 +121,10 @@ class ClickHouseKlineRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            KlineData row = repository.queryLatestKline("BTCUSDT", "1m");
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryLatestKline("BTCUSDT", "1m"));
 
-            assertNull(row);
+            assertEquals("queryLatestKline", failure.getSqlKey());
             StringBuilder logs = new StringBuilder();
             for (ILoggingEvent event : appender.list) {
                 logs.append(event.getFormattedMessage()).append('\n');
@@ -146,7 +144,7 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void queryLatestKlinesBatchShouldNotLogLegacyFailurePayloadWhenReturningEmptyRows() {
+    void queryLatestKlinesBatchShouldNotLogLegacyFailurePayloadWhenPropagatingFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM kline_data"),
@@ -163,9 +161,10 @@ class ClickHouseKlineRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            Map<String, KlineData> rows = repository.queryLatestKlinesBatch(List.of("BTCUSDT"), "1m");
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryLatestKlinesBatch(List.of("BTCUSDT"), "1m"));
 
-            assertEquals(Map.of(), rows);
+            assertEquals("queryLatestKlinesBatch", failure.getSqlKey());
             StringBuilder logs = new StringBuilder();
             for (ILoggingEvent event : appender.list) {
                 logs.append(event.getFormattedMessage()).append('\n');
@@ -182,9 +181,8 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void queryLatestCanonicalKlinesBatchShouldNotLogCanonicalFailurePayloadWhenFallbackToLegacy() {
+    void queryLatestCanonicalKlinesBatchShouldNotLogFailurePayloadWhenPropagatingFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
-        Map<String, KlineData> legacyRows = Map.of("BTC-USDT", kline("BTC-USDT"));
         when(clickHouseJdbcTemplate.query(
                 contains("FROM dws_kline_1m"),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
@@ -192,12 +190,6 @@ class ClickHouseKlineRepositoryTest {
                 .thenThrow(new RuntimeException(
                         "SELECT * FROM dws_kline_1m WHERE token='must-not-log' AND payload='{secret}'"
                 ));
-        when(clickHouseJdbcTemplate.query(
-                contains("FROM kline_data"),
-                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
-                eq("BTC-USDT"),
-                eq("1m")))
-                .thenReturn(legacyRows);
 
         Logger logger = (Logger) LoggerFactory.getLogger(ClickHouseKlineRepository.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -205,9 +197,10 @@ class ClickHouseKlineRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            Map<String, KlineData> rows = repository.queryLatestCanonicalKlinesBatch(List.of("BTCUSDT"), "1m");
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryLatestCanonicalKlinesBatch(List.of("BTCUSDT"), "1m"));
 
-            assertEquals(legacyRows, rows);
+            assertEquals("canonical.kline.latestBatch", failure.getSqlKey());
             StringBuilder logs = new StringBuilder();
             for (ILoggingEvent event : appender.list) {
                 logs.append(event.getFormattedMessage()).append('\n');
@@ -224,28 +217,20 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void queryCanonical24hStatisticsBatchShouldFallbackToLegacyWhenCanonicalQueryFails() {
+    void queryCanonical24hStatisticsBatchShouldPropagateCanonicalFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
-        Map<String, Map<String, Object>> legacyRows = Map.of(
-                "BTC-USDT",
-                Map.of("kline_count", 1440L));
         when(clickHouseJdbcTemplate.query(
                 contains("FROM dws_kline_1m"),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, Map<String, Object>>>>any(),
                 eq("BTC-USDT"),
                 anyString()))
                 .thenThrow(new RuntimeException("canonical unavailable"));
-        when(clickHouseJdbcTemplate.query(
-                contains("FROM kline_data"),
-                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, Map<String, Object>>>>any(),
-                eq("BTC-USDT"),
-                anyString()))
-                .thenReturn(legacyRows);
 
-        Map<String, Map<String, Object>> rows = repository.queryCanonical24hStatisticsBatch(List.of("BTCUSDT"));
+        ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryCanonical24hStatisticsBatch(List.of("BTCUSDT")));
 
-        assertEquals(legacyRows, rows);
-        verify(clickHouseJdbcTemplate).query(
+        assertEquals("canonical.kline.statistics24h", failure.getSqlKey());
+        verify(clickHouseJdbcTemplate, never()).query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, Map<String, Object>>>>any(),
                 eq("BTC-USDT"),
@@ -276,7 +261,7 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void query24hStatisticsShouldNotLogFailurePayloadWhenReturningEmptyMap() {
+    void query24hStatisticsShouldNotLogFailurePayloadWhenPropagatingFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForMap(
                 contains("FROM kline_data"),
@@ -292,9 +277,10 @@ class ClickHouseKlineRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            Map<String, Object> rows = repository.query24hStatistics("BTCUSDT");
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.query24hStatistics("BTCUSDT"));
 
-            assertEquals(Map.of(), rows);
+            assertEquals("query24hStatistics", failure.getSqlKey());
             StringBuilder logs = new StringBuilder();
             for (ILoggingEvent event : appender.list) {
                 logs.append(event.getFormattedMessage()).append('\n');
@@ -314,7 +300,7 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void query24hStatisticsBatchShouldNotLogFailurePayloadWhenReturningEmptyMap() {
+    void query24hStatisticsBatchShouldNotLogFailurePayloadWhenPropagatingFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM kline_data"),
@@ -331,9 +317,10 @@ class ClickHouseKlineRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            Map<String, Map<String, Object>> rows = repository.query24hStatisticsBatch(List.of("BTCUSDT"));
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.query24hStatisticsBatch(List.of("BTCUSDT")));
 
-            assertEquals(Map.of(), rows);
+            assertEquals("query24hStatisticsBatch", failure.getSqlKey());
             StringBuilder logs = new StringBuilder();
             for (ILoggingEvent event : appender.list) {
                 logs.append(event.getFormattedMessage()).append('\n');
@@ -353,26 +340,20 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void getCanonicalOpenPriceBeforeBatchShouldFallbackToLegacyWhenCanonicalQueryFails() {
+    void getCanonicalOpenPriceBeforeBatchShouldPropagateCanonicalFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
-        Map<String, BigDecimal> legacyRows = Map.of("BTC-USDT", new BigDecimal("101.25"));
         when(clickHouseJdbcTemplate.query(
                 contains("FROM dws_kline_1m"),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, BigDecimal>>>any(),
                 eq("BTC-USDT"),
                 anyString()))
                 .thenThrow(new RuntimeException("canonical unavailable"));
-        when(clickHouseJdbcTemplate.query(
-                contains("FROM kline_data"),
-                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, BigDecimal>>>any(),
-                eq("BTC-USDT"),
-                anyString()))
-                .thenReturn(legacyRows);
 
-        Map<String, BigDecimal> rows = repository.getCanonicalOpenPriceBeforeBatch(List.of("BTCUSDT"), 60);
+        ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.getCanonicalOpenPriceBeforeBatch(List.of("BTCUSDT"), 60));
 
-        assertEquals(legacyRows, rows);
-        verify(clickHouseJdbcTemplate).query(
+        assertEquals("canonical.kline.openBefore", failure.getSqlKey());
+        verify(clickHouseJdbcTemplate, never()).query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, BigDecimal>>>any(),
                 eq("BTC-USDT"),
@@ -380,7 +361,7 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void queryKlineByTimeOffsetShouldNotLogFailurePayloadWhenReturningNull() {
+    void queryKlineByTimeOffsetShouldNotLogFailurePayloadWhenPropagatingFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM kline_data"),
@@ -398,9 +379,10 @@ class ClickHouseKlineRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            KlineData row = repository.queryKlineByTimeOffset("BTCUSDT", "1m", 15);
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryKlineByTimeOffset("BTCUSDT", "1m", 15));
 
-            assertNull(row);
+            assertEquals("queryKlineByTimeOffset", failure.getSqlKey());
             StringBuilder logs = new StringBuilder();
             for (ILoggingEvent event : appender.list) {
                 logs.append(event.getFormattedMessage()).append('\n');
@@ -417,7 +399,7 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void getOpenPriceBeforeShouldNotLogFailurePayloadWhenReturningNull() {
+    void getOpenPriceBeforeShouldNotLogFailurePayloadWhenPropagatingFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForObject(
                 contains("FROM kline_data"),
@@ -434,9 +416,10 @@ class ClickHouseKlineRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            BigDecimal price = repository.getOpenPriceBefore("BTCUSDT", 15);
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.getOpenPriceBefore("BTCUSDT", 15));
 
-            assertNull(price);
+            assertEquals("getOpenPriceBefore", failure.getSqlKey());
             StringBuilder logs = new StringBuilder();
             for (ILoggingEvent event : appender.list) {
                 logs.append(event.getFormattedMessage()).append('\n');
@@ -453,7 +436,7 @@ class ClickHouseKlineRepositoryTest {
     }
 
     @Test
-    void getOpenPriceBeforeBatchShouldNotLogFailurePayloadWhenReturningEmptyMap() {
+    void getOpenPriceBeforeBatchShouldNotLogFailurePayloadWhenPropagatingFailure() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM kline_data"),
@@ -470,9 +453,10 @@ class ClickHouseKlineRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            Map<String, BigDecimal> rows = repository.getOpenPriceBeforeBatch(List.of("BTCUSDT"), 15);
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.getOpenPriceBeforeBatch(List.of("BTCUSDT"), 15));
 
-            assertEquals(Map.of(), rows);
+            assertEquals("getOpenPriceBeforeBatch", failure.getSqlKey());
             StringBuilder logs = new StringBuilder();
             for (ILoggingEvent event : appender.list) {
                 logs.append(event.getFormattedMessage()).append('\n');

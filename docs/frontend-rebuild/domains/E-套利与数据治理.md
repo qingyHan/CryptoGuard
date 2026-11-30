@@ -713,3 +713,7 @@
 - 后端（crypto-api-service 等）：ArbitrageController、AlertServiceImpl.toArbitrageWorkbenchItem、ArbitrageCostModel、ArbitrageAnalysisFunction、WebSocketPushService、KafkaConsumerService、MonitorController、AnalysisAdvancedController、DqIncidentMonitorService、DqAutonomyMonitorService、DqIncidentRealtimePayloads、DqReasonCode、SecurityConfig、SymbolConfigController、AdminSymbolController、SymbolConfigService、AdminStorageController、StorageGovernanceService、DataLineageController、RuntimeLineageService。
 
 未完整读取：各 Workspace 的 CSS/style 块（只做关键令牌 grep，属视觉不属业务契约）；`contracts/symbolConfig.test.js` 后半。
+
+## 2026-11-30 DQ 关联契约补充（M119）
+
+事件证据 UNKNOWN/STARTING 且已有自动措施时，显示“证据待核对，已有处置保留至到期”及后端给出的绝对到期时间；事件已确认也不能将未知当恢复。无生效措施时显示状态未知。人工接管、采集执行失败优先级保留。措施的执行和到期由后端负责，前端不自行续期或清除措施；领域和页面行为由既有测试补充验证。

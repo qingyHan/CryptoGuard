@@ -17,6 +17,7 @@ import com.crypto.api.service.ModelTrainingGovernanceService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
 import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
+import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,6 +34,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.OptionalDouble;
+import com.crypto.api.service.DqOperatorDetails;
+import java.time.format.DateTimeParseException;
 
 /**
  * 分析增强接口。统一使用无版本路径（接口已彻底移除 v1/v2 版本前缀）。
@@ -254,36 +259,11 @@ public class AnalysisAdvancedController {
         Map<String, Object> quarantineSummary = clickHouseRepository.queryDqQuarantineSummary(24);
         List<Map<String, Object>> quarantineReasons = clickHouseRepository.queryDqQuarantineReasonSummary(24, 5);
 
-        double avgDqScore = dqTrend.stream()
-                .map(row -> toDouble(row.get("avg_score")))
-                .filter(score -> score > 0)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
-        double avgMissingRate = dqTrend.stream()
-                .map(row -> toDouble(row.get("missing_rate")))
-                .filter(rate -> rate >= 0)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
-        double avgCoverage = dqTrend.stream()
-                .map(row -> toDouble(row.get("coverage")))
-                .filter(coverage -> coverage >= 0)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
-        double avgOutlierRate = dqTrend.stream()
-                .map(row -> toDouble(row.get("outlier_rate")))
-                .filter(rate -> rate >= 0)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
-        double avgSourceCoverage = sourceTrend.stream()
-                .map(row -> toDouble(row.get("global_coverage")))
-                .filter(coverage -> coverage >= 0)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
+        Double avgDqScore = averageNonNegativeOf(dqTrend, "avg_score");
+        Double avgMissingRate = averageNonNegativeOf(dqTrend, "missing_rate");
+        Double avgCoverage = averageNonNegativeOf(dqTrend, "coverage");
+        Double avgOutlierRate = averageNonNegativeOf(dqTrend, "outlier_rate");
+        Double avgSourceCoverage = averageNonNegativeOf(sourceTrend, "global_coverage");
         Map<String, Object> latestDq = dqTrend.isEmpty() ? Map.of() : dqTrend.get(0);
         Map<String, Object> latestSourceHealth = sourceTrend.isEmpty() ? Map.of() : sourceTrend.get(0);
 
@@ -319,12 +299,7 @@ public class AnalysisAdvancedController {
             @RequestParam(required = false) String model,
             @RequestParam(defaultValue = "48") int limit) {
         List<Map<String, Object>> items = analysisService.getModelDrift(symbol, model, limit);
-        double avgDriftScore = items.stream()
-                .map(item -> toDouble(item.get("drift_score")))
-                .filter(score -> score >= 0)
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
+        Double avgDriftScore = averageNonNegativeOf(items, "drift_score");
         long alertCount = items.stream()
                 .filter(item -> "ALERT".equalsIgnoreCase(String.valueOf(item.get("status"))))
                 .count();
@@ -382,7 +357,7 @@ public class AnalysisAdvancedController {
         data.put("gate", gate);
         data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
         data.put("items", analysisService.getModelDrift(symbol, effectiveModel, limit));
-        // FR-04：判定 STABLE / WARNING / ALERT 的阈值，与 RuleBasedSignalScheduler 读同一份配置
+        // 判定 STABLE / WARNING / ALERT 的阈值，与 RuleBasedSignalScheduler 读同一份配置
         ModelProperties.DriftThreshold drift = modelProperties.getDrift();
         data.put("thresholds", Map.of(
                 "warn", drift.getWarnThreshold(),
@@ -436,7 +411,7 @@ public class AnalysisAdvancedController {
         data.put("hitCount", hitCount);
         data.put("missCount", missCount);
         data.put("neutralCount", neutralCount);
-        // 没有样本时命中率与覆盖率未知（null），不能以 0 代替（FR-05）。
+        // 没有样本时命中率与覆盖率未知（null），不能以 0 代替。
         data.put("hitRate", items.isEmpty() ? null : (double) hitCount / items.size() * 100);
         data.put("avgReturnBps", avgReturnBps);
         data.put("avgAlignedReturnBps", avgAlignedReturnBps);
@@ -653,30 +628,16 @@ public class AnalysisAdvancedController {
     }
 
     /**
-     * 运维信息（操作人、备注、工单）只给 ADMIN / OPS（FR-28、N-11）。隔离台汇总与质量报告给出同样 6 段运维记录，
+     * 运维信息（操作人、备注、工单）只给 ADMIN / OPS。隔离台汇总与质量报告给出同样 6 段运维记录，
      * 两处都经这里剥离，不再各写一份。
      */
     private static void withoutOperatorDetailsUnlessOperator(Map<String, Object> data) {
-        if (com.crypto.api.security.CurrentUserContext.isAdmin() || com.crypto.api.security.CurrentUserContext.isOps()) {
+        if (CurrentUserContext.isAdmin() || CurrentUserContext.isOps()) {
             return;
         }
         for (String section : List.of("remediationHistory", "manualOverride", "manualOverrideHistory",
                 "acknowledgement", "acknowledgementHistory", "lifecycleHistory")) {
-            data.put(section, com.crypto.api.service.DqOperatorDetails.withoutOperatorDetails(data.get(section)));
-        }
-    }
-
-    private double toDouble(Object value) {
-        if (value == null) {
-            return -1000000.0;
-        }
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        try {
-            return Double.parseDouble(value.toString());
-        } catch (Exception ex) {
-            return -1000000.0;
+            data.put(section, DqOperatorDetails.withoutOperatorDetails(data.get(section)));
         }
     }
 
@@ -732,8 +693,8 @@ public class AnalysisAdvancedController {
     }
 
     private double safeMetric(Object value) {
-        double parsed = toDouble(value);
-        return parsed < 0 ? 0.0d : parsed;
+        Double parsed = MonitoringUtils.toNullableDouble(value);
+        return parsed == null || parsed < 0 ? 0.0d : parsed;
     }
 
     private double clamp01(double value) {
@@ -823,7 +784,7 @@ public class AnalysisAdvancedController {
         }
         try {
             return java.time.LocalDateTime.parse(text);
-        } catch (java.time.format.DateTimeParseException ex) {
+        } catch (DateTimeParseException ex) {
             return null;
         }
     }
@@ -934,9 +895,19 @@ public class AnalysisAdvancedController {
 
     /** 指定字段在样本中的平均值；没有任何可解析的值时返回 null（未知），不以 0 代替。 */
     private Double averageOf(List<Map<String, Object>> items, String field) {
-        java.util.OptionalDouble average = items.stream()
-                .map(item -> toDouble(item.get(field)))
-                .filter(value -> value > -999999)
+        OptionalDouble average = items.stream()
+                .map(item -> MonitoringUtils.toNullableDouble(item.get(field)))
+                .filter(Objects::nonNull)
+                .mapToDouble(Double::doubleValue)
+                .average();
+        return average.isPresent() ? average.getAsDouble() : null;
+    }
+
+    private Double averageNonNegativeOf(List<Map<String, Object>> items, String field) {
+        OptionalDouble average = items.stream()
+                .map(item -> MonitoringUtils.toNullableDouble(item.get(field)))
+                .filter(Objects::nonNull)
+                .filter(value -> value >= 0)
                 .mapToDouble(Double::doubleValue)
                 .average();
         return average.isPresent() ? average.getAsDouble() : null;
@@ -955,7 +926,7 @@ public class AnalysisAdvancedController {
         }
         String value = timeframe.trim();
         if (!SIGNAL_TIMEFRAMES.contains(value)) {
-            // FR-24：此前静默改成 1m，调用方拿到的是另一个周期的信号
+            // 此前静默改成 1m，调用方拿到的是另一个周期的信号
             throw BusinessException.badRequest("不支持的 timeframe：" + value + "，模型信号只有 "
                     + String.join("、", SIGNAL_TIMEFRAMES));
         }

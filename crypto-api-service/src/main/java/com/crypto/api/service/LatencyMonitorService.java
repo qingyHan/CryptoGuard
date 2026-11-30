@@ -4,13 +4,15 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.Timer;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -35,7 +37,6 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class LatencyMonitorService {
 
     private static final long DEFAULT_HEALTHY_LAG_SECONDS = 120L;
@@ -47,6 +48,18 @@ public class LatencyMonitorService {
 
     private final StorageStatsRepository storageStatsRepository;
     private final MeterRegistry meterRegistry;
+    private final Clock clock;
+
+    @Autowired
+    public LatencyMonitorService(StorageStatsRepository storageStatsRepository, MeterRegistry meterRegistry) {
+        this(storageStatsRepository, meterRegistry, Clock.systemUTC());
+    }
+
+    LatencyMonitorService(StorageStatsRepository storageStatsRepository, MeterRegistry meterRegistry, Clock clock) {
+        this.storageStatsRepository = java.util.Objects.requireNonNull(storageStatsRepository);
+        this.meterRegistry = java.util.Objects.requireNonNull(meterRegistry);
+        this.clock = java.util.Objects.requireNonNull(clock);
+    }
 
     /**
      * Cached latency snapshot for REST API consumption
@@ -81,11 +94,13 @@ public class LatencyMonitorService {
         try {
             LocalDateTime maxTime = storageStatsRepository.queryMaxTime(table, timeColumn);
             if (maxTime == null) {
+                latencySnapshots.put(table, new LatencySnapshot(table, timeColumn, null, null, "UNOBSERVED"));
+                lastFreshnessStatus.put(table, "UNOBSERVED");
                 log.debug("No data in table {} yet", table);
                 return;
             }
 
-            long lagSeconds = Duration.between(maxTime, DateTimeUtil.nowUtc()).getSeconds();
+            long lagSeconds = Duration.between(DateTimeUtil.utcDateTimeToInstant(maxTime), clock.instant()).getSeconds();
             lagSeconds = Math.max(lagSeconds, 0);
 
             // Record to Micrometer
@@ -117,7 +132,16 @@ public class LatencyMonitorService {
                 log.info("Pipeline freshness recovered: table={} now={} lag={}s", table, status, lagSeconds);
             }
         } catch (Exception e) {
-            log.debug("Failed to measure freshness for {}: {}", table, e.getMessage());
+            latencySnapshots.put(table, new LatencySnapshot(table, timeColumn, null, null, "UNKNOWN"));
+            lastFreshnessStatus.put(table, "UNKNOWN");
+            meterRegistry.counter("pipeline.freshness.read.failures", "table", table).increment();
+            log.warn("Failed to measure freshness: table={} type={}", table, e.getClass().getSimpleName());
+        } finally {
+            Gauge.builder("pipeline.freshness.available", latencySnapshots, snapshots -> {
+                LatencySnapshot snapshot = snapshots.get(table);
+                return snapshot != null && snapshot.lastDataTime() != null ? 1.0d : 0.0d;
+            }).tag("table", table).description("Whether the latest table freshness read has a data timestamp")
+                    .register(meterRegistry);
         }
     }
 
@@ -142,7 +166,19 @@ public class LatencyMonitorService {
      * 获取所有表的延迟快照，供 REST API 使用
      */
     public Map<String, LatencySnapshot> getLatencySnapshots() {
-        return Map.copyOf(latencySnapshots);
+        Instant now = clock.instant();
+        Map<String, LatencySnapshot> current = new java.util.LinkedHashMap<>();
+        latencySnapshots.forEach((table, snapshot) -> {
+            if (snapshot.lastDataTime() == null) {
+                current.put(table, snapshot);
+            } else {
+                // 读取时重新计算年龄，调度停止后不能永久展示上一次的健康状态。
+                long lagSeconds = Math.max(0L, Duration.between(snapshot.lastDataTime(), now).getSeconds());
+                current.put(table, new LatencySnapshot(table, snapshot.timeColumn(), snapshot.lastDataTime(),
+                        lagSeconds, freshnessStatus(table, lagSeconds)));
+            }
+        });
+        return Map.copyOf(current);
     }
 
     /**
@@ -153,7 +189,7 @@ public class LatencyMonitorService {
             String timeColumn,
             @JsonFormat(shape = JsonFormat.Shape.STRING)
             Instant lastDataTime,
-            long lagSeconds,
+            Long lagSeconds,
             String status
     ) {}
 }

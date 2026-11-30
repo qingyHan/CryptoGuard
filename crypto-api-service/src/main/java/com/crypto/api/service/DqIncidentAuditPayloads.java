@@ -22,6 +22,7 @@ final class DqIncidentAuditPayloads {
         appendManualOverrideExpiryContext(payload, manualOverride);
         payload.put("changeType", deriveAuditChangeType(previousPlan, currentPlan));
         payload.put("previousActive", previousPlan != null && previousPlan.active());
+        payload.put("previousOrigin", previousPlan == null ? null : previousPlan.origin().name());
         payload.put("previousAction", previousPlan == null ? "NONE" : previousPlan.action());
         payload.put("previousScope", previousPlan == null ? "NONE" : previousPlan.scope());
         payload.put("previousExchange", previousPlan == null ? "" : previousPlan.exchange());
@@ -30,6 +31,7 @@ final class DqIncidentAuditPayloads {
         payload.put("previousSuppressedSymbols", previousPlan == null ? List.of() : previousPlan.suppressedSymbols());
         payload.put("previousReason", previousPlan == null ? "" : previousPlan.reason());
         payload.put("active", currentPlan.active());
+        payload.put("origin", currentPlan.origin().name());
         payload.put("action", currentPlan.action());
         payload.put("scope", currentPlan.scope());
         payload.put("exchange", currentPlan.exchange());

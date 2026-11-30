@@ -1,5 +1,6 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -12,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,6 +25,18 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ClickHouseMetadataRepositoryTest {
+
+    @Test
+    void missingCountIsRejectedWhileMeasuredZeroRemainsValid() {
+        JdbcTemplate jdbc = org.mockito.Mockito.mock(JdbcTemplate.class);
+        ClickHouseMetadataRepository repository = new ClickHouseMetadataRepository(jdbc);
+        when(jdbc.queryForObject(contains("COUNT(*)"), eq(Long.class))).thenReturn(null, 0L);
+
+        ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class, repository::countKlineData);
+
+        assertTrue(failure.getCause() instanceof org.springframework.dao.DataRetrievalFailureException);
+        assertEquals(0L, repository.countKlineData());
+    }
 
     @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
@@ -62,7 +76,7 @@ class ClickHouseMetadataRepositoryTest {
     }
 
     @Test
-    void querySymbolListShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void querySymbolListShouldNotLogFailurePayloadWhenPropagatingFailure() {
         ClickHouseMetadataRepository repository = new ClickHouseMetadataRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(
                 startsWith("SELECT DISTINCT symbol"),
@@ -77,9 +91,10 @@ class ClickHouseMetadataRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            List<String> symbols = repository.querySymbolList();
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.querySymbolList());
 
-            assertEquals(List.of(), symbols);
+            assertEquals("querySymbolList", failure.getSqlKey());
             assertSanitizedFailureLog(appender);
         } finally {
             logger.detachAppender(appender);
@@ -88,7 +103,7 @@ class ClickHouseMetadataRepositoryTest {
     }
 
     @Test
-    void countKlineDataShouldNotLogFailurePayloadWhenReturningZero() {
+    void countKlineDataShouldNotLogFailurePayloadWhenPropagatingFailure() {
         ClickHouseMetadataRepository repository = new ClickHouseMetadataRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForObject(
                 eq("SELECT COUNT(*) FROM kline_data"),
@@ -103,9 +118,10 @@ class ClickHouseMetadataRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            Long count = repository.countKlineData();
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.countKlineData());
 
-            assertEquals(0L, count);
+            assertEquals("countKlineData", failure.getSqlKey());
             assertSanitizedFailureLog(appender);
         } finally {
             logger.detachAppender(appender);
@@ -114,7 +130,7 @@ class ClickHouseMetadataRepositoryTest {
     }
 
     @Test
-    void countKlineBySymbolShouldNotLogFailurePayloadWhenReturningZero() {
+    void countKlineBySymbolShouldNotLogFailurePayloadWhenPropagatingFailure() {
         ClickHouseMetadataRepository repository = new ClickHouseMetadataRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForObject(
                 contains("WHERE symbol = ?"),
@@ -130,9 +146,10 @@ class ClickHouseMetadataRepositoryTest {
         logger.addAppender(appender);
 
         try {
-            Long count = repository.countKlineBySymbol("btcusdt");
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.countKlineBySymbol("btcusdt"));
 
-            assertEquals(0L, count);
+            assertEquals("countKlineBySymbol", failure.getSqlKey());
             assertSanitizedFailureLog(appender);
         } finally {
             logger.detachAppender(appender);

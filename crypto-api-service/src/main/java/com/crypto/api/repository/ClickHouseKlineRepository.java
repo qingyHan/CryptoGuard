@@ -42,15 +42,9 @@ class ClickHouseKlineRepository {
             "tupleElement(latest, 9) AS trades, tupleElement(latest, 10) AS insert_time ";
 
     private final JdbcTemplate clickHouseJdbcTemplate;
-    private final boolean canonicalStrictMode;
 
     ClickHouseKlineRepository(JdbcTemplate clickHouseJdbcTemplate) {
-        this(clickHouseJdbcTemplate, false);
-    }
-
-    ClickHouseKlineRepository(JdbcTemplate clickHouseJdbcTemplate, boolean canonicalStrictMode) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
-        this.canonicalStrictMode = canonicalStrictMode;
     }
 
     boolean supportsCanonicalKlineInterval(String interval) {
@@ -102,7 +96,7 @@ class ClickHouseKlineRepository {
             LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
         CanonicalKlineSpec spec = resolveCanonicalKlineSpec(interval);
         if (spec == null) {
-            return queryKlineData(symbol, interval, startTime, endTime, limit);
+            throw new IllegalArgumentException("Unsupported canonical Kline interval");
         }
 
         String dbSymbol = normalizeSymbol(symbol);
@@ -141,10 +135,8 @@ class ClickHouseKlineRepository {
             log.debug("查询canonical K线数据：交易对={}，周期={}，返回{}条", dbSymbol, spec.interval(), result.size());
             return result;
         } catch (Exception e) {
-            failIfCanonicalStrict("canonical.kline.range", e);
-            log.warn("查询canonical K线数据失败，回退legacy表：symbol={}, interval={}, err={}",
-                    dbSymbol, spec.interval(), failureReason(e));
-            return queryKlineData(symbol, interval, startTime, endTime, limit);
+            log.warn("Canonical Kline query failed: operation={}, type={}", "canonical.kline.range", failureReason(e));
+            throw new ClickHouseQueryException("canonical.kline.range", e);
         }
     }
 
@@ -160,16 +152,16 @@ class ClickHouseKlineRepository {
             List<KlineData> result = clickHouseJdbcTemplate.query(sql, new KlineDataRowMapper(),
                     dbSymbol, interval);
             return result.isEmpty() ? null : result.get(0);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("从ClickHouse查询最新K线数据失败：err={}", failureReason(e));
-            return null;
+            throw new ClickHouseQueryException("queryLatestKline", e);
         }
     }
 
     KlineData queryLatestCanonicalKline(String symbol, String interval) {
         CanonicalKlineSpec spec = resolveCanonicalKlineSpec(interval);
         if (spec == null) {
-            return queryLatestKline(symbol, interval);
+            throw new IllegalArgumentException("Unsupported canonical Kline interval");
         }
 
         String dbSymbol = normalizeSymbol(symbol);
@@ -186,10 +178,8 @@ class ClickHouseKlineRepository {
                     dbSymbol);
             return result.isEmpty() ? null : result.get(0);
         } catch (Exception e) {
-            failIfCanonicalStrict("canonical.kline.latest", e);
-            log.warn("查询canonical最新K线失败，回退legacy表：symbol={}, interval={}, err={}",
-                    dbSymbol, spec.interval(), failureReason(e));
-            return queryLatestKline(symbol, interval);
+            log.warn("Canonical Kline query failed: operation={}, type={}", "canonical.kline.latest", failureReason(e));
+            throw new ClickHouseQueryException("canonical.kline.latest", e);
         }
     }
 
@@ -223,9 +213,9 @@ class ClickHouseKlineRepository {
             }, params.toArray());
 
             return orderByRequestedSymbols(normalizedSymbols, rows);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("从ClickHouse批量查询最新K线数据失败：interval={}, err={}", interval, failureReason(e));
-            return Map.of();
+            throw new ClickHouseQueryException("queryLatestKlinesBatch", e);
         }
     }
 
@@ -236,7 +226,7 @@ class ClickHouseKlineRepository {
             return Map.of();
         }
         if (spec == null) {
-            return queryLatestKlinesBatch(normalizedSymbols, interval);
+            throw new IllegalArgumentException("Unsupported canonical Kline interval");
         }
 
         String sql = "SELECT std_symbol AS symbol, " + LATEST_KLINE_PROJECTION +
@@ -261,10 +251,8 @@ class ClickHouseKlineRepository {
 
             return orderByRequestedSymbols(normalizedSymbols, rows);
         } catch (Exception e) {
-            failIfCanonicalStrict("canonical.kline.latestBatch", e);
-            log.warn("批量查询canonical最新K线失败，回退legacy表：interval={}, err={}",
-                    spec.interval(), failureReason(e));
-            return queryLatestKlinesBatch(normalizedSymbols, interval);
+            log.warn("Canonical Kline query failed: operation={}, type={}", "canonical.kline.latestBatch", failureReason(e));
+            throw new ClickHouseQueryException("canonical.kline.latestBatch", e);
         }
     }
 
@@ -282,9 +270,9 @@ class ClickHouseKlineRepository {
             List<KlineData> result = clickHouseJdbcTemplate.query(sql, new KlineDataRowMapper(),
                     dbSymbol, interval, toClickHouseDateTime(cutoff));
             return result.isEmpty() ? null : result.get(0);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("查询{}分钟前K线数据失败：symbol={}, err={}", minutesOffset, dbSymbol, failureReason(e));
-            return null;
+            throw new ClickHouseQueryException("queryKlineByTimeOffset", e);
         }
     }
 
@@ -299,9 +287,9 @@ class ClickHouseKlineRepository {
         try {
             return clickHouseJdbcTemplate.queryForObject(
                     sql, BigDecimal.class, dbSymbol, toClickHouseDateTime(cutoff));
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("获取{}分钟前价格失败: symbol={}, err={}", minutes, dbSymbol, failureReason(e));
-            return null;
+            throw new ClickHouseQueryException("getOpenPriceBefore", e);
         }
     }
 
@@ -326,9 +314,9 @@ class ClickHouseKlineRepository {
 
         try {
             return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol, toClickHouseDateTime(cutoff));
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("从ClickHouse查询24小时统计数据失败：err={}", failureReason(e));
-            return Map.of();
+            throw new ClickHouseQueryException("query24hStatistics", e);
         }
     }
 
@@ -363,9 +351,9 @@ class ClickHouseKlineRepository {
                 }
                 return result;
             }, params.toArray());
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("从ClickHouse批量查询24小时统计数据失败：err={}", failureReason(e));
-            return Map.of();
+            throw new ClickHouseQueryException("query24hStatisticsBatch", e);
         }
     }
 
@@ -401,9 +389,8 @@ class ClickHouseKlineRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
-            failIfCanonicalStrict("canonical.kline.statistics24h", e);
-            log.warn("查询canonical 24h统计失败，回退legacy表：err={}", failureReason(e));
-            return query24hStatisticsBatch(normalizedSymbols);
+            log.warn("Canonical Kline query failed: operation={}, type={}", "canonical.kline.statistics24h", failureReason(e));
+            throw new ClickHouseQueryException("canonical.kline.statistics24h", e);
         }
     }
 
@@ -433,9 +420,9 @@ class ClickHouseKlineRepository {
                 }
                 return result;
             }, params.toArray());
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("批量获取{}分钟前价格失败: err={}", minutes, failureReason(e));
-            return Map.of();
+            throw new ClickHouseQueryException("getOpenPriceBeforeBatch", e);
         }
     }
 
@@ -466,16 +453,8 @@ class ClickHouseKlineRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
-            failIfCanonicalStrict("canonical.kline.openBefore", e);
-            log.warn("批量获取canonical {}分钟前价格失败，回退legacy表：err={}", minutes, failureReason(e));
-            return getOpenPriceBeforeBatch(normalizedSymbols, minutes);
-        }
-    }
-
-    private void failIfCanonicalStrict(String operation, Exception failure) {
-        if (canonicalStrictMode) {
-            throw new ClickHouseQueryException(operation,
-                    "Canonical Kline strict mode rejected legacy fallback", failure);
+            log.warn("Canonical Kline query failed: operation={}, type={}", "canonical.kline.openBefore", failureReason(e));
+            throw new ClickHouseQueryException("canonical.kline.openBefore", e);
         }
     }
 

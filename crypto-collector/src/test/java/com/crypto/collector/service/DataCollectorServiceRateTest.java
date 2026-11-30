@@ -12,6 +12,20 @@ import static java.util.Map.entry;
 class DataCollectorServiceRateTest {
 
     @Test
+    void anActiveControlRequiresAFiniteDeadlineAndReadFailuresCannotExtendIt() {
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> DqRemediationCommand.fromPayload(Map.of("active", true), 10_000L));
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> DqRemediationCommand.fromPayload(Map.of("active", "true", "expireAt", 60_000L), 10_000L));
+        var command = DqRemediationCommand.fromPayload(Map.of("active", true, "expireAt", 60_000L), 10_000L);
+        var retained = command.afterReadFailure(20_000L).afterReadFailure(40_000L);
+        Assertions.assertTrue(retained.active());
+        Assertions.assertEquals(60_000L, retained.expireAt());
+        Assertions.assertEquals("UNAVAILABLE", retained.toMap().get("readStatus"));
+        Assertions.assertFalse(retained.afterReadFailure(60_000L).active());
+    }
+
+    @Test
     void computeMessagesPerSecondShouldUseRealDelta() {
         double mps = DataCollectorService.computeMessagesPerSecond(120, 220, 1_000, 2_000);
         Assertions.assertEquals(100.0d, mps, 0.0001d);

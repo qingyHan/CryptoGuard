@@ -1,5 +1,6 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -61,8 +62,8 @@ public class OnChainAnalyticsRepository {
             result.put("status", "READY");
             return result;
         } catch (Exception ex) {
-            log.warn("Query on-chain exchange flow summary failed: {}", ex.getMessage());
-            return emptySummary(safeSymbol, safeRecentHours, "QUERY_FAILED");
+            log.warn("Query on-chain exchange flow summary failed: type={}", ex.getClass().getSimpleName());
+            throw new ClickHouseQueryException("queryExchangeFlowSummary", ex);
         }
     }
 
@@ -85,8 +86,8 @@ public class OnChainAnalyticsRepository {
                     toClickHouseDateTime(DateTimeUtil.nowUtc().minusHours(safeRecentHours)),
                     safeLimit);
         } catch (Exception ex) {
-            log.warn("Query recent on-chain exchange flows failed: {}", ex.getMessage());
-            return List.of();
+            log.warn("Query recent on-chain exchange flows failed: type={}", ex.getClass().getSimpleName());
+            throw new ClickHouseQueryException("queryRecentExchangeFlows", ex);
         }
     }
 
@@ -121,8 +122,8 @@ public class OnChainAnalyticsRepository {
             result.put("status", "READY");
             return result;
         } catch (Exception ex) {
-            log.warn("Query on-chain label coverage failed: {}", ex.getMessage());
-            return emptyLabelCoverage(safeSymbol, safeRecentHours, "QUERY_FAILED");
+            log.warn("Query on-chain label coverage failed: type={}", ex.getClass().getSimpleName());
+            throw new ClickHouseQueryException("queryLabelCoverage", ex);
         }
     }
 

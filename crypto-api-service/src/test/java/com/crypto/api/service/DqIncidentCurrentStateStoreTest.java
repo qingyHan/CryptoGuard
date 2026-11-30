@@ -2,16 +2,28 @@ package com.crypto.api.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.crypto.api.testsupport.RedisStringCommandStub;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.connection.RedisStringCommands;
+import org.springframework.data.redis.core.types.Expiration;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.util.Map;
 import java.time.Instant;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -53,22 +65,32 @@ class DqIncidentCurrentStateStoreTest {
     }
 
     @Test
-    void persistRemediationShouldWriteCurrentPlanAsJsonStringWithPlanTtl() throws Exception {
-        StringRedisTemplate redisTemplate = stringRedisTemplate();
-        ValueOperations<String, String> valueOperations = valueOperations();
+    void persistRemediationWritesJsonWithTheOriginalAbsoluteDeadline() throws Exception {
+        var redis = RedisStringCommandStub.create();
         Map<String, Object> remediation = Map.of("action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS");
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        long deadline = Instant.parse("2030-01-01T00:00:00Z").toEpochMilli();
+        new DqIncidentCurrentStateStore(redis.template()).persistRemediation(remediation, deadline);
 
-        DqIncidentCurrentStateStore store = new DqIncidentCurrentStateStore(redisTemplate);
-
-        store.persistRemediation(remediation, 120_000L);
-
-        Map<String, Object> payload = captureJsonWrite(
-                valueOperations,
-                "control:collector:dq:remediation:current",
-                120_000L,
-                TimeUnit.MILLISECONDS);
+        ArgumentCaptor<byte[]> key = ArgumentCaptor.forClass(byte[].class);
+        ArgumentCaptor<byte[]> value = ArgumentCaptor.forClass(byte[].class);
+        ArgumentCaptor<Expiration> expiry = ArgumentCaptor.forClass(Expiration.class);
+        verify(redis.commands()).set(key.capture(), value.capture(), expiry.capture(), eq(RedisStringCommands.SetOption.UPSERT));
+        assertArrayEquals("control:collector:dq:remediation:current".getBytes(StandardCharsets.UTF_8), key.getValue());
+        assertTrue(expiry.getValue().isUnixTimestamp());
+        assertEquals(deadline, expiry.getValue().getExpirationTimeInMilliseconds());
+        Map<String, Object> payload = OBJECT_MAPPER.readValue(new String(value.getValue(), StandardCharsets.UTF_8), new TypeReference<>() {});
         assertEquals("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", payload.get("action"));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(booleans = {false})
+    void unconfirmedRemediationWriteCannotBeReportedAsSuccess(Boolean receipt) {
+        var redis = RedisStringCommandStub.create();
+        when(redis.commands().set(any(byte[].class), any(byte[].class), any(Expiration.class), eq(RedisStringCommands.SetOption.UPSERT)))
+                .thenReturn(receipt);
+        assertThrows(DataAccessResourceFailureException.class, () -> new DqIncidentCurrentStateStore(redis.template())
+                .persistRemediation(Map.of("active", true), 1_700_000_000_000L));
     }
 
     @Test

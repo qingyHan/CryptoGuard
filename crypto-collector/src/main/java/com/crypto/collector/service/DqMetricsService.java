@@ -36,7 +36,6 @@ public class DqMetricsService {
     private long redisErrorLogIntervalMs;
 
     private final StringRedisTemplate redisTemplate;
-    private final SourceHealthService sourceHealthService;
     private final FusionPriceEngine fusionPriceEngine;
 
     private final AtomicBoolean  redisUnavailable       = new AtomicBoolean(false);
@@ -52,14 +51,12 @@ public class DqMetricsService {
      * mutable reference; Micrometer holds a reference and reads index 0.
      */
     private final double[] gaugeOutlierRate = {0.0};
-    private final double[] gaugeMissingRate = {0.0};
 
     public DqMetricsService(StringRedisTemplate redisTemplate,
                             SourceHealthService sourceHealthService,
                             FusionPriceEngine fusionPriceEngine,
                             MeterRegistry meterRegistry) {
         this.redisTemplate       = redisTemplate;
-        this.sourceHealthService = sourceHealthService;
         this.fusionPriceEngine   = fusionPriceEngine;
 
         this.tradeEventsCounter  = Counter.builder("collector.dq.events")
@@ -74,19 +71,26 @@ public class DqMetricsService {
         Gauge.builder("collector.dq.outlier_rate", gaugeOutlierRate, g -> g[0])
                 .description("Rolling price outlier rate (0-1)")
                 .register(meterRegistry);
-        Gauge.builder("collector.dq.missing_rate", gaugeMissingRate, g -> g[0])
-                .description("Data-source missing rate (0-1)")
+        Gauge.builder("collector.dq.missing_rate", sourceHealthService, source -> {
+                    Double rate = source.currentMissingRate();
+                    return rate == null ? Double.NaN : rate;
+                })
+                .description("Mean missing-source rate across current subscription-plan coverage observations (0-1)")
+                .register(meterRegistry);
+        Gauge.builder("collector.dq.coverage.available", sourceHealthService,
+                        source -> source.currentMissingRate() == null ? 0.0d : 1.0d)
+                .description("Whether current subscription-plan coverage has qualified observations")
                 .register(meterRegistry);
     }
 
     // ── Public API ────────────────────────────────────────────────────────────
 
     /**
-     * 更新 DQ 离群率与数据源缺失率监控指标。
+     * 更新交易事件的离群统计；来源缺失率独立读取合格的全局覆盖观测。
      * <p>仅当存在有效融合价格基准时才将事件计入离群检测分母（{@code monitor:dq:total}）；
      * 无基准事件单独计入 {@code collector.dq.unverifiable}，不稀释已检测离群率。</p>
      */
-    public void updateDqMetrics(String symbol, TradeEvent event, int availableSources) {
+    public void updateDqMetrics(String symbol, TradeEvent event) {
         try {
             tradeEventsCounter.increment();
 
@@ -121,14 +125,6 @@ public class DqMetricsService {
                 redisTemplate.opsForValue().set(RedisKeys.DQ_OUTLIER_RATE, String.format("%.6f", outlierRate));
             }
 
-            SourceHealthService.SymbolSourceHealth health = sourceHealthService.getSymbolHealth(symbol);
-            int expectedSources = health != null ? health.expectedSources()
-                    : sourceHealthService.expectedSourcesForSymbol(symbol);
-            int observedSources = health != null ? health.availableSources() : Math.max(0, availableSources);
-            int clampedSources  = Math.max(0, Math.min(observedSources, expectedSources));
-            double missingRate  = expectedSources > 0 ? (double) (expectedSources - clampedSources) / expectedSources : 0.0;
-            gaugeMissingRate[0] = missingRate;
-            redisTemplate.opsForValue().set(RedisKeys.DQ_MISSING_RATE, String.format("%.6f", missingRate));
         } catch (Exception e) {
             log.debug("Failed to update DQ metrics: {}", e.getMessage());
         }

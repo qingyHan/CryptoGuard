@@ -216,7 +216,8 @@ class DqIncidentAuditPayloadsTest {
                 300_000L,
                 updatedAt,
                 updatedAt + 300_000L,
-                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)));
+                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)),
+                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
     }
 
     private DqIncidentMonitorService.DqIncidentSnapshot incidentSnapshot(String status,

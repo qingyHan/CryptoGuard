@@ -23,6 +23,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.ObjLongConsumer;
+import io.micrometer.core.instrument.DistributionSummary;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.messaging.support.MessageBuilder;
 
 /**
  * 交易事件处理器
@@ -70,27 +77,27 @@ public class TradeEventProcessor {
      * 采集出口事件时间滞后：Kafka 发送时刻 − 交易所事件时间。
      * 端到端延迟链的第一段（后续段：Flink KafkaSource 自带 currentEmitEventTimeLag、
      * API http_server_requests 直方图、WS ws_push_event_time_lag_ms）。
-     * 按 source 打标签（N-15）：单个交易所积压不会被其余来源的低延迟平均掉。source 是归一化后的交易所名，
+     * 按 source 打标签：单个交易所积压不会被其余来源的低延迟平均掉。source 是归一化后的交易所名，
      * 取值有限。经 setter 可选注入（手工构造的测试无 MeterRegistry 时不记录）。
      * 上限取 5 分钟：DQ 罚分到 120s 才归零，直方图须覆盖到那之后。
      */
-    private volatile io.micrometer.core.instrument.MeterRegistry lagMeterRegistry;
-    private final Map<String, io.micrometer.core.instrument.DistributionSummary> eventTimeLagBySource =
+    private volatile MeterRegistry lagMeterRegistry;
+    private final Map<String, DistributionSummary> eventTimeLagBySource =
             new ConcurrentHashMap<>();
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setMeterRegistry(io.micrometer.core.instrument.MeterRegistry meterRegistry) {
+    @Autowired(required = false)
+    public void setMeterRegistry(MeterRegistry meterRegistry) {
         this.lagMeterRegistry = meterRegistry;
         eventTimeLagBySource.clear();
     }
 
-    private io.micrometer.core.instrument.DistributionSummary eventTimeLagSummary(String source) {
-        io.micrometer.core.instrument.MeterRegistry registry = lagMeterRegistry;
+    private DistributionSummary eventTimeLagSummary(String source) {
+        MeterRegistry registry = lagMeterRegistry;
         if (registry == null) {
             return null;
         }
         String tag = source == null || source.isBlank() ? "unknown" : source;
-        return eventTimeLagBySource.computeIfAbsent(tag, key -> io.micrometer.core.instrument.DistributionSummary
+        return eventTimeLagBySource.computeIfAbsent(tag, key -> DistributionSummary
                 .builder("collector.event.time.lag.ms")
                 .description("Collector egress lag: kafka-send time minus exchange event time (ms)")
                 .tag("source", key)
@@ -146,19 +153,19 @@ public class TradeEventProcessor {
      * DataCollectorService 注入当前所有权及连接代次；过期事件在去重记账前拒绝。
      * 此检查不是跨 Redis、归档和 Kafka 的原子事务。
      */
-    private java.util.function.Supplier<Boolean> leadershipActiveSupplier = () -> Boolean.TRUE;
+    private Supplier<Boolean> leadershipActiveSupplier = () -> Boolean.TRUE;
     /** 当前进程的 runId，附在 Kafka header 供链路追踪；不替代存储端 fencing。 */
-    private java.util.function.Supplier<String> leadershipRunIdSupplier = () -> null;
-    private java.util.function.LongSupplier leadershipGenerationSupplier = () -> 0L;
+    private Supplier<String> leadershipRunIdSupplier = () -> null;
+    private LongSupplier leadershipGenerationSupplier = () -> 0L;
 
-    public void setLeadershipGate(java.util.function.Supplier<Boolean> activeSupplier,
-                                   java.util.function.Supplier<String> runIdSupplier) {
+    public void setLeadershipGate(Supplier<Boolean> activeSupplier,
+                                   Supplier<String> runIdSupplier) {
         setLeadershipGate(activeSupplier, runIdSupplier, () -> 0L);
     }
 
-    public void setLeadershipGate(java.util.function.Supplier<Boolean> activeSupplier,
-                                   java.util.function.Supplier<String> runIdSupplier,
-                                   java.util.function.LongSupplier generationSupplier) {
+    public void setLeadershipGate(Supplier<Boolean> activeSupplier,
+                                   Supplier<String> runIdSupplier,
+                                   LongSupplier generationSupplier) {
         if (activeSupplier != null) {
             this.leadershipActiveSupplier = activeSupplier;
         }
@@ -168,7 +175,7 @@ public class TradeEventProcessor {
         if (generationSupplier != null) this.leadershipGenerationSupplier = generationSupplier;
     }
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setDqMetricsService(DqMetricsService dqMetricsService) {
         this.dqMetricsService = dqMetricsService;
     }
@@ -432,7 +439,7 @@ public class TradeEventProcessor {
                 sourceMarketStateWriter.write(tradeEvent);
                 DqMetricsService metrics = dqMetricsService;
                 if (metrics != null) {
-                    metrics.updateDqMetrics(symbol, tradeEvent, 1);
+                    metrics.updateDqMetrics(symbol, tradeEvent);
                     metrics.markRedisOperationSuccess();
                 }
             } catch (Exception e) {
@@ -442,16 +449,16 @@ public class TradeEventProcessor {
             lakehouseArchiveService.append(tradeEvent, json);
             lakehouseParquetArchiveService.append(tradeEvent);
 
-            org.springframework.messaging.support.MessageBuilder<String> mb =
-                    org.springframework.messaging.support.MessageBuilder.withPayload(json)
-                            .setHeader(org.springframework.kafka.support.KafkaHeaders.TOPIC, KafkaTopics.CRYPTO_TRADES)
-                            .setHeader(org.springframework.kafka.support.KafkaHeaders.KEY, symbol);
+            MessageBuilder<String> mb =
+                    MessageBuilder.withPayload(json)
+                            .setHeader(KafkaHeaders.TOPIC, KafkaTopics.CRYPTO_TRADES)
+                            .setHeader(KafkaHeaders.KEY, symbol);
             String runId = pending.runId();
             if (runId != null && !runId.isBlank()) {
                 mb.setHeader("x-leadership-run-id", runId);
             }
             // 出口事件时间滞后（发送发起时刻口径，不含 broker ack 往返）
-            io.micrometer.core.instrument.DistributionSummary lagSummary = eventTimeLagSummary(source);
+            DistributionSummary lagSummary = eventTimeLagSummary(source);
             if (lagSummary != null && tradeEvent.getEventTime() != null && tradeEvent.getEventTime() > 0) {
                 long lagMs = System.currentTimeMillis() - tradeEvent.getEventTime();
                 if (lagMs >= 0) {

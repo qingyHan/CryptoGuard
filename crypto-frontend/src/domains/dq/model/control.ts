@@ -7,7 +7,7 @@
  */
 
 export interface DqIncident {
-  /** PASS, WATCH, ALERT, STARTING. */
+  /** PASS, WATCH, ALERT, STARTING, UNKNOWN. */
   status: string | undefined
   severity: string | undefined
   statusReason: string | undefined
@@ -163,6 +163,7 @@ export type Verdict =
   | { kind: 'override'; minutes: number | undefined }
   | { kind: 'collector' }
   | { kind: 'acknowledge' }
+  | { kind: 'evidence-pending' }
   | { kind: 'remediation' }
   | { kind: 'none' }
   | { kind: 'unknown' }
@@ -171,8 +172,10 @@ export function verdictOf(control: DqControl, autonomy: DqAutonomy | undefined, 
   if (control.manualOverride.active === true)
     return { kind: 'override', minutes: minutesLeft(control.manualOverride.expireAt, now) }
   if (upper(autonomy?.status) === 'FAIL') return { kind: 'collector' }
+  const evidencePending = ['UNKNOWN', 'STARTING'].includes(upper(control.incident.status))
+  if (evidencePending && control.remediation.active === true) return { kind: 'evidence-pending' }
   if (control.incident.operatorActionRequired === true && control.acknowledgement.active !== true)
     return { kind: 'acknowledge' }
   if (control.remediation.active === true) return { kind: 'remediation' }
-  return control.incident.status === undefined ? { kind: 'unknown' } : { kind: 'none' }
+  return evidencePending || control.incident.status === undefined ? { kind: 'unknown' } : { kind: 'none' }
 }
