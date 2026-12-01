@@ -99,7 +99,7 @@ class ClickHouseRepositoryTest {
                 startsWith("SELECT std_symbol AS symbol"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
-                eq("2026-04-21 10:00:00"),
+                eq("2026-04-21 10:00:00.000000000"),
                 eq(10)))
                 .thenThrow(new RuntimeException("canonical unavailable"));
         assertThrows(com.crypto.api.exception.ClickHouseQueryException.class,
@@ -108,14 +108,14 @@ class ClickHouseRepositoryTest {
                 startsWith("SELECT std_symbol AS symbol"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
-                eq("2026-04-21 10:00:00"),
+                eq("2026-04-21 10:00:00.000000000"),
                 eq(10));
         verify(clickHouseJdbcTemplate, never()).query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
                 eq("1m"),
-                eq("2026-04-21 10:00:00"),
+                eq("2026-04-21 10:00:00.000000000"),
                 eq(10));
     }
 

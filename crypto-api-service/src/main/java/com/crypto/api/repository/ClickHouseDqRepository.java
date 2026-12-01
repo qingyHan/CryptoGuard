@@ -1,6 +1,7 @@
 package com.crypto.api.repository;
 
 import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.common.utils.MonitoringUtils;
 import org.springframework.dao.DataRetrievalFailureException;
 import com.crypto.common.utils.DateTimeUtil;
@@ -29,6 +30,36 @@ class ClickHouseDqRepository {
 
     ClickHouseDqRepository(JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+    }
+
+    /** 内部回调和事件证据共用绝对时间窗口，不借用公开列表的最近小时筛选。 */
+    List<Map<String, Object>> querySuspectEventsBetween(String symbol, LocalDateTime start, LocalDateTime end) {
+        StringBuilder sql = new StringBuilder("SELECT event_id, timestamp, symbol, suspect_source, source_median, "
+                + "consensus_median, deviation, stddev, deviation_sigma, created_at "
+                + "FROM ads_dq_suspect_events FINAL WHERE symbol = ?");
+        List<Object> params = new ArrayList<>();
+        params.add(symbol);
+        if (start != null) {
+            sql.append(" AND timestamp >= toDateTime64(?, 9, 'UTC')");
+            params.add(JdbcTimes.clickHouseDateTime64(start));
+        }
+        if (end != null) {
+            sql.append(" AND timestamp <= toDateTime64(?, 9, 'UTC')");
+            params.add(JdbcTimes.clickHouseDateTime64(end));
+        }
+        sql.append(" ORDER BY timestamp DESC LIMIT 100").append(FINAL_FILTER_SETTINGS);
+        return clickHouseJdbcTemplate.query(sql.toString(), (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (String field : List.of("event_id", "symbol", "suspect_source")) {
+                row.put(field, rs.getString(field));
+            }
+            for (String field : List.of("source_median", "consensus_median", "deviation", "stddev", "deviation_sigma")) {
+                row.put(field, rs.getBigDecimal(field));
+            }
+            row.put("timestamp", JdbcTimes.utcDateTime(rs, "timestamp"));
+            row.put("created_at", JdbcTimes.utcDateTime(rs, "created_at"));
+            return row;
+        }, params.toArray());
     }
 
     List<Map<String, Object>> queryDqMetrics(int limit) {

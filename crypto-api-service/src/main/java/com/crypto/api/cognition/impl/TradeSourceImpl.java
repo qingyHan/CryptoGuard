@@ -14,8 +14,6 @@ import org.springframework.stereotype.Service;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.List;
 
@@ -30,9 +28,6 @@ import java.util.List;
 @Slf4j
 @Service
 public class TradeSourceImpl implements TradeSource {
-
-    private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final JdbcTemplate clickHouseJdbcTemplate;
 
@@ -66,16 +61,16 @@ public class TradeSourceImpl implements TradeSource {
         LocalDateTime startTime = triggerTime.minusMinutes(1);
         LocalDateTime endTime = triggerTime.plusMinutes(1);
 
-        String startStr = toClickHouseDateTime(startTime);
-        String endStr = toClickHouseDateTime(endTime);
+        String startStr = JdbcTimes.clickHouseDateTime64(startTime);
+        String endStr = JdbcTimes.clickHouseDateTime64(endTime);
 
         log.debug("开始抓取成交脉冲：交易对={}, 数量阈值={}, 窗口=[{} 至 {}]", symbol, thresholdVolume, startStr, endStr);
 
         String sql = "SELECT exchange, source_symbol, std_symbol, event_time, event_id, trade_id, side, price, qty, quote_qty, latency_ms, dq_score " +
                 "FROM dwd_trade_norm FINAL " +
                 "WHERE std_symbol = ? " +
-                "  AND event_time >= toDateTime(?) " +
-                "  AND event_time <= toDateTime(?) " +
+                "  AND event_time >= toDateTime64(?, 9, 'UTC') " +
+                "  AND event_time <= toDateTime64(?, 9, 'UTC') " +
                 "  AND qty >= ? " +
                 "ORDER BY event_time DESC LIMIT 1000 SETTINGS optimize_move_to_prewhere_if_final = 0";
 
@@ -89,10 +84,6 @@ public class TradeSourceImpl implements TradeSource {
         );
         log.info("成功抓取成交脉冲：交易对={}, 数量={}", symbol, trades.size());
         return trades;
-    }
-
-    private String toClickHouseDateTime(LocalDateTime value) {
-        return value.truncatedTo(ChronoUnit.SECONDS).format(CLICKHOUSE_DATETIME_FORMATTER);
     }
 
     /**

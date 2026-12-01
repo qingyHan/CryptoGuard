@@ -2,6 +2,7 @@ package com.crypto.api.cognition.impl;
 
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.cognition.caselib.CaseLibraryService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import org.junit.jupiter.api.Test;
@@ -81,7 +82,7 @@ class EvidenceSourcesFailurePropagationTest {
     @Test
     void onChainEventSourcePropagatesStorageFailureAndReturnsEmptyOnNoRows() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        OnChainEventSourceImpl source = new OnChainEventSourceImpl(jdbc);
+        OnChainEventSourceImpl source = new OnChainEventSourceImpl(new OnChainAnalyticsRepository(jdbc));
 
         when(jdbc.query(anyString(),
                 org.mockito.ArgumentMatchers.<RowMapper<com.crypto.common.entity.OnChainTransferEvent>>any(),
@@ -98,12 +99,14 @@ class EvidenceSourcesFailurePropagationTest {
     @Test
     void suspectSourcePropagatesStorageFailureAndReturnsEmptyOnNoRows() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        SuspectSourceImpl source = new SuspectSourceImpl(jdbc);
+        SuspectSourceImpl source = new SuspectSourceImpl(new ClickHouseRepository(jdbc));
 
-        when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<java.util.Map<String, Object>>>any(),
+                any(Object[].class))).thenReturn(List.of());
         assertTrue(source.suspectNear(event).isEmpty());
 
-        when(jdbc.queryForList(anyString(), any(Object[].class)))
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<java.util.Map<String, Object>>>any(),
+                any(Object[].class)))
                 .thenThrow(new DataAccessResourceFailureException("clickhouse offline"));
         assertThrows(DataAccessResourceFailureException.class,
                 () -> source.suspectNear(event));

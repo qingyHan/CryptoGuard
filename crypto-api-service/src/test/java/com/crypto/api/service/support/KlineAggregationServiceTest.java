@@ -17,7 +17,6 @@ import org.springframework.jdbc.core.RowMapper;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -128,14 +127,13 @@ class KlineAggregationServiceTest {
         var origin = LocalDateTime.of(2026, 1, 1, 0, 0);
         int minutes = 500 * service.getMinutesPerBar("4h");
         var jdbc = mock(JdbcTemplate.class);
-        var sqlTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             assertThat(sql).contains("FROM dws_kline_1m").doesNotContain("FROM kline_data");
             Object[] bindings = (Object[]) invocation.getRawArguments()[2];
-            return minutePage(origin, minutes, LocalDateTime.parse((String) bindings[1], sqlTime),
-                    LocalDateTime.parse((String) bindings[2], sqlTime), (Integer) bindings[3]);
+            return minutePage(origin, minutes, LocalDateTime.parse(((String) bindings[1]).replace(' ', 'T')),
+                    LocalDateTime.parse(((String) bindings[2]).replace(' ', 'T')), (Integer) bindings[3]);
         });
 
         var actual = new KlineAggregationService(new ClickHouseRepository(jdbc));

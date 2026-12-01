@@ -6,6 +6,7 @@ import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.DataFlowMonitorService;
@@ -53,7 +54,6 @@ import java.util.function.Supplier;
 @RequestMapping("/api/internal")
 public class InternalDataController {
 
-    private final JdbcTemplate clickHouseJdbcTemplate;
     private final ClickHouseRepository clickHouseRepository;
     private final JdbcTemplate pgJdbcTemplate;
     private final AlertService alertService;
@@ -67,11 +67,11 @@ public class InternalDataController {
     private final ModelPredictionSource modelPredictionSource;
     private final FeatureSource featureSource;
     private final FeatureModelRepository featureModelRepository;
+    private final OnChainAnalyticsRepository onChainAnalyticsRepository;
 
     // X-Internal-Token 鉴权已统一移交 InternalApiAuthInterceptor。
     // （集中拦截 /api/internal/**，常量时间比较，fail-closed），本类不再逐方法手写校验。
     public InternalDataController(
-            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             ClickHouseRepository clickHouseRepository,
             @Qualifier("pgJdbcTemplate") JdbcTemplate pgJdbcTemplate,
             AlertService alertService,
@@ -84,8 +84,8 @@ public class InternalDataController {
             DqDiagnosisService dqDiagnosisService,
             ModelPredictionSource modelPredictionSource,
             FeatureSource featureSource,
-            FeatureModelRepository featureModelRepository) {
-        this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+            FeatureModelRepository featureModelRepository,
+            OnChainAnalyticsRepository onChainAnalyticsRepository) {
         this.clickHouseRepository = clickHouseRepository;
         this.pgJdbcTemplate = pgJdbcTemplate;
         this.alertService = alertService;
@@ -99,6 +99,7 @@ public class InternalDataController {
         this.modelPredictionSource = modelPredictionSource;
         this.featureSource = featureSource;
         this.featureModelRepository = featureModelRepository;
+        this.onChainAnalyticsRepository = onChainAnalyticsRepository;
     }
 
     /** Flink DQ 作业使用内部令牌调用，避免伪造最终用户 JWT。 */
@@ -250,23 +251,9 @@ public class InternalDataController {
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end) {
         try {
-            StringBuilder sql = new StringBuilder(
-                    "SELECT symbol, low_exchange AS exchange_a, high_exchange AS exchange_b, " +
-                    "spread_pct, detected_at AS alert_time, " +
-                    "multiIf(spread_pct >= 0.005, 'HIGH', spread_pct >= 0.003, 'MEDIUM', 'LOW') AS severity " +
-                    "FROM ads_arbitrage_alerts FINAL WHERE symbol = ?");
-            List<Object> params = new ArrayList<>();
-            params.add(symbol);
-            if (start != null && !start.isBlank()) {
-                sql.append(" AND detected_at >= ?");
-                params.add(parseTs(start));
-            }
-            if (end != null && !end.isBlank()) {
-                sql.append(" AND detected_at <= ?");
-                params.add(parseTs(end));
-            }
-            sql.append(" ORDER BY detected_at DESC LIMIT 200");
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+            List<Map<String, Object>> rows = clickHouseRepository.queryArbitrageEvidence(symbol,
+                    start == null || start.isBlank() ? null : parseTs(start),
+                    end == null || end.isBlank() ? null : parseTs(end));
             return Map.of("events", rows, "count", rows.size(),
                     "source", "clickhouse/ads_arbitrage_alerts", "provenance", "DERIVED");
         } catch (Exception e) {
@@ -293,13 +280,22 @@ public class InternalDataController {
             int boundedWindow = Math.max(1, Math.min(windowSec, 86_400));
             LocalDateTime lo = center.minusSeconds(boundedWindow);
             LocalDateTime hi = center.plusSeconds(boundedWindow);
-            String sql = "SELECT std_symbol AS symbol, tx_hash, from_address AS from_addr, " +
-                    "to_address AS to_addr, amount_usd AS value_usd, block_time AS event_time, " +
-                    "asset, direction, confidence, source " +
-                    "FROM dwd_onchain_transfer_norm FINAL " +
-                    "WHERE std_symbol = ? AND block_time BETWEEN ? AND ? " +
-                    "ORDER BY amount_usd DESC LIMIT 100";
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, lo, hi);
+            List<Map<String, Object>> rows = onChainAnalyticsRepository.queryTransferEvents(
+                    symbol, lo, hi, OnChainAnalyticsRepository.TransferOrder.LARGEST_USD, 100).stream()
+                    .map(event -> {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("symbol", event.getStdSymbol());
+                        row.put("tx_hash", event.getTxHash());
+                        row.put("from_addr", event.getFromAddress());
+                        row.put("to_addr", event.getToAddress());
+                        row.put("value_usd", event.getAmountUsd());
+                        row.put("event_time", event.getBlockTime());
+                        row.put("asset", event.getAsset());
+                        row.put("direction", event.getDirection());
+                        row.put("confidence", event.getConfidence());
+                        row.put("source", event.getSource());
+                        return row;
+                    }).toList();
             return Map.of("events", rows, "count", rows.size(),
                     "source", "clickhouse/dwd_onchain_transfer_norm", "provenance", "DERIVED");
         } catch (Exception e) {
@@ -433,22 +429,19 @@ public class InternalDataController {
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end) {
         try {
-            StringBuilder sql = new StringBuilder(
-                    "SELECT event_id, timestamp AS event_time, symbol, suspect_source AS source, " +
-                    "'cross_disagree' AS cause, source_median, consensus_median, deviation, stddev, deviation_sigma " +
-                    "FROM ads_dq_suspect_events FINAL WHERE symbol = ?");
-            List<Object> params = new ArrayList<>();
-            params.add(symbol);
-            if (start != null && !start.isBlank()) {
-                sql.append(" AND timestamp >= ?");
-                params.add(parseTs(start));
-            }
-            if (end != null && !end.isBlank()) {
-                sql.append(" AND timestamp <= ?");
-                params.add(parseTs(end));
-            }
-            sql.append(" ORDER BY timestamp DESC LIMIT 100");
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+            List<Map<String, Object>> rows = clickHouseRepository.querySuspectEventsBetween(symbol,
+                    start == null || start.isBlank() ? null : parseTs(start),
+                    end == null || end.isBlank() ? null : parseTs(end)).stream().map(event -> {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        for (String field : List.of("event_id", "symbol", "source_median", "consensus_median",
+                                "deviation", "stddev", "deviation_sigma")) {
+                            row.put(field, event.get(field));
+                        }
+                        row.put("event_time", event.get("timestamp"));
+                        row.put("source", event.get("suspect_source"));
+                        row.put("cause", "cross_disagree");
+                        return row;
+                    }).toList();
             return Map.of("events", rows, "count", rows.size(),
                     "source", "clickhouse/ads_dq_suspect_events", "provenance", "DERIVED");
         } catch (Exception e) {

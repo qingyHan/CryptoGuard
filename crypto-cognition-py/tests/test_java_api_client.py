@@ -41,6 +41,61 @@ def feature_envelope():
     return json.loads(fixture.read_text(encoding="utf-8"))
 
 
+@pytest.fixture
+def market_window_envelopes():
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "crypto-api-service/src/test/resources/contracts/market-window-evidence.json"
+    )
+    return json.loads(fixture.read_text(encoding="utf-8"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kind,tool,module,args,params",
+    [
+        (
+            "onchain",
+            "fetch_onchain_near",
+            "fetch_onchain",
+            {"symbol": "BTC-USDT", "ts": "2026-09-17T00:00:00Z", "window_seconds": 300},
+            {"symbol": "BTC-USDT", "ts": "2026-09-17T00:00:00Z", "windowSec": "300"},
+        ),
+        (
+            "suspect",
+            "query_dq_suspect_events",
+            "query_dq_suspect_events",
+            {"symbol": "BTC-USDT", "start_ts": "2026-09-17T00:00:00Z"},
+            {"symbol": "BTC-USDT", "start": "2026-09-17T00:00:00Z"},
+        ),
+    ],
+)
+async def test_market_window_contract_reaches_the_agent_without_unit_or_field_reconstruction(
+    monkeypatch, market_window_envelopes, kind, tool, module, args, params
+):
+    envelope = market_window_envelopes[kind]
+
+    def respond(request):
+        assert request.url.path == f"/api/internal/{kind}"
+        assert dict(request.url.params) == params
+        return httpx.Response(200, json=envelope)
+
+    client = JavaApiClient()
+    client._client = httpx.AsyncClient(
+        base_url="http://java.test", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(
+        f"crypto_cognition_sidecar.agent.tools.{module}.get_java_client", lambda: client
+    )
+    try:
+        observation = await ToolRegistry().dispatch(tool, args)
+        assert observation.success, observation.error
+        assert observation.result == envelope
+        assert AgentOrchestrator._observation_payload(observation)["events"] == envelope["events"]
+    finally:
+        await client.close()
+
+
 @pytest.mark.asyncio
 async def test_feature_snapshot_preserves_java_fact_identity_and_http_aliases(feature_envelope):
     envelope = feature_envelope

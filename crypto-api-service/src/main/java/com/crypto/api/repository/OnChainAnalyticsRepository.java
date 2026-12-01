@@ -1,6 +1,8 @@
 package com.crypto.api.repository;
 
 import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.support.JdbcTimes;
+import com.crypto.common.entity.OnChainTransferEvent;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +31,36 @@ public class OnChainAnalyticsRepository {
 
     public OnChainAnalyticsRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+    }
+
+    public enum TransferOrder {
+        LATEST, LARGEST_USD
+    }
+
+    /** 相同转账事实的两种证据窗口；排序由调用场景明确选择。 */
+    public List<OnChainTransferEvent> queryTransferEvents(String symbol, LocalDateTime start, LocalDateTime end,
+            TransferOrder order, int limit) {
+        String ordering = switch (order) {
+            case LATEST -> "block_time DESC";
+            case LARGEST_USD -> "amount_usd DESC";
+        };
+        String sql = "SELECT chain, tx_hash, log_index, asset, std_symbol, block_time, ingest_time, "
+                + "from_address, to_address, from_label, to_label, direction, amount, amount_usd, confidence, source "
+                + "FROM dwd_onchain_transfer_norm FINAL WHERE std_symbol = ? "
+                + "AND block_time >= toDateTime64(?, 9, 'UTC') AND block_time <= toDateTime64(?, 9, 'UTC') "
+                + "ORDER BY " + ordering + " LIMIT ?";
+        return clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> OnChainTransferEvent.builder()
+                .chain(rs.getString("chain")).txHash(rs.getString("tx_hash")).logIndex(rs.getInt("log_index"))
+                .asset(rs.getString("asset")).stdSymbol(rs.getString("std_symbol"))
+                .blockTime(JdbcTimes.utcDateTime(rs, "block_time"))
+                .ingestTime(JdbcTimes.utcDateTime(rs, "ingest_time"))
+                .fromAddress(rs.getString("from_address")).toAddress(rs.getString("to_address"))
+                .fromLabel(rs.getString("from_label")).toLabel(rs.getString("to_label"))
+                .direction(rs.getString("direction")).amount(rs.getBigDecimal("amount"))
+                .amountUsd(rs.getBigDecimal("amount_usd")).confidence(rs.getBigDecimal("confidence"))
+                .source(rs.getString("source")).build(),
+                symbol, JdbcTimes.clickHouseDateTime64(start), JdbcTimes.clickHouseDateTime64(end),
+                Math.max(1, Math.min(limit, 1000)));
     }
 
     public Map<String, Object> queryExchangeFlowSummary(String symbol, int recentHours) {

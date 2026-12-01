@@ -1,6 +1,7 @@
 package com.crypto.api.repository;
 
 import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.lineage.CanonicalKlineContract;
@@ -64,10 +65,10 @@ class ClickHouseKlineRepository {
                 .append("WHERE symbol = ? AND `interval` = ? ");
 
         if (startTime != null) {
-            sql.append("AND open_time >= toDateTime(?) ");
+            sql.append("AND open_time >= toDateTime64(?, 9, 'UTC') ");
         }
         if (endTime != null) {
-            sql.append("AND open_time <= toDateTime(?) ");
+            sql.append("AND open_time <= toDateTime64(?, 9, 'UTC') ");
         }
 
         sql.append("ORDER BY open_time DESC ");
@@ -79,8 +80,8 @@ class ClickHouseKlineRepository {
             List<Object> paramList = new ArrayList<>();
             paramList.add(dbSymbol);
             paramList.add(interval);
-            if (startTime != null) paramList.add(toClickHouseDateTime(startTime));
-            if (endTime != null) paramList.add(toClickHouseDateTime(endTime));
+            if (startTime != null) paramList.add(JdbcTimes.clickHouseDateTime64(startTime));
+            if (endTime != null) paramList.add(JdbcTimes.clickHouseDateTime64(endTime));
             paramList.add(effectiveLimit);
 
             List<KlineData> result = clickHouseJdbcTemplate.query(
@@ -106,10 +107,10 @@ class ClickHouseKlineRepository {
         StringBuilder where = new StringBuilder("WHERE std_symbol = ? ");
 
         if (startTime != null) {
-            where.append("AND open_time >= toDateTime(?) ");
+            where.append("AND open_time >= toDateTime64(?, 9, 'UTC') ");
         }
         if (endTime != null) {
-            where.append("AND open_time <= toDateTime(?) ");
+            where.append("AND open_time <= toDateTime64(?, 9, 'UTC') ");
         }
 
         StringBuilder sql = new StringBuilder();
@@ -127,8 +128,8 @@ class ClickHouseKlineRepository {
         try {
             List<Object> paramList = new ArrayList<>();
             paramList.add(dbSymbol);
-            if (startTime != null) paramList.add(toClickHouseDateTime(startTime));
-            if (endTime != null) paramList.add(toClickHouseDateTime(endTime));
+            if (startTime != null) paramList.add(JdbcTimes.clickHouseDateTime64(startTime));
+            if (endTime != null) paramList.add(JdbcTimes.clickHouseDateTime64(endTime));
             if (limit != null && limit > 0) paramList.add(limit);
 
             List<KlineData> result = clickHouseJdbcTemplate.query(

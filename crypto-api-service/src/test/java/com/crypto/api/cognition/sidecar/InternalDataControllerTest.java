@@ -9,6 +9,7 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.DataFlowMonitorService;
@@ -22,6 +23,7 @@ import com.crypto.cognition.evidence.source.ModelPredictionSource;
 import com.crypto.cognition.evidence.source.FeatureSource;
 import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.entity.OnChainTransferEvent;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -119,7 +121,7 @@ class InternalDataControllerTest {
 
     @Test
     void arbitrageEnvelopeMatchesTheSharedPythonContract() throws Exception {
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(clickHouseRepository.queryArbitrageEvidence(eq("BTC-USDT"), isNull(), isNull()))
                 .thenReturn(List.of(Map.of("symbol", "BTC-USDT", "exchange_a", "binance",
                         "exchange_b", "okx", "spread_pct", 0.004,
                         "alert_time", "2026-09-17T00:00:00Z", "severity", "MEDIUM")));
@@ -127,9 +129,7 @@ class InternalDataControllerTest {
         var expected = json.readTree(getClass().getResourceAsStream("/contracts/arbitrage-evidence.json"));
         var actual = newController().getArbitrage("BTC-USDT", null, null);
         assertEquals(expected, json.readTree(json.writeValueAsString(actual)));
-        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-        verify(clickHouseJdbcTemplate).queryForList(sql.capture(), any(Object[].class));
-        assertTrue(sql.getValue().contains("FROM ads_arbitrage_alerts FINAL"));
+        verify(clickHouseRepository).queryArbitrageEvidence("BTC-USDT", null, null);
     }
 
     @Test
@@ -138,7 +138,9 @@ class InternalDataControllerTest {
         when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
                 .thenReturn(List.of());
         when(alertRecordMapper.selectList(anyAlertQuery())).thenReturn(List.of());
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+        when(clickHouseRepository.querySuspectEventsBetween(eq("BTC-USDT"), isNull(), isNull())).thenReturn(List.of());
+        when(onChainAnalyticsRepository.queryTransferEvents(anyString(), any(), any(),
+                eq(OnChainAnalyticsRepository.TransferOrder.LARGEST_USD), eq(100))).thenReturn(List.of());
         InternalDataController controller = newController();
         Map<String, Object> responses = Map.of(
                 "canonical-kline", controller.getKline("BTC-USDT", "1m", null, null, 2),
@@ -152,6 +154,32 @@ class InternalDataControllerTest {
             assertEquals("DERIVED", envelope.get("provenance"));
             assertEquals(0, envelope.get("count"));
         });
+    }
+
+    @Test
+    void marketWindowWireContractsPreserveSourceFieldsAndRealZeros() throws Exception {
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules()
+                .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        var fixture = json.readTree(getClass().getResourceAsStream("/contracts/market-window-evidence.json"));
+        LocalDateTime at = LocalDateTime.parse("2026-09-17T00:00:00");
+        when(onChainAnalyticsRepository.queryTransferEvents(eq("BTC-USDT"), eq(at.minusSeconds(300)),
+                eq(at.plusSeconds(300)), eq(OnChainAnalyticsRepository.TransferOrder.LARGEST_USD), eq(100)))
+                .thenReturn(List.of(OnChainTransferEvent.builder().stdSymbol("BTC-USDT").txHash("tx-1")
+                        .fromAddress("from-1").toAddress("to-1")
+                        // 与 ClickHouse Decimal(24,8) 的实际读取形式一致。
+                        .amountUsd(new BigDecimal("0.00000000")).blockTime(at)
+                        .asset("BTC").direction("INFLOW").confidence(new BigDecimal("0.9"))
+                        .source("chain-fixture").build()));
+        when(clickHouseRepository.querySuspectEventsBetween("BTC-USDT", at, at.plusSeconds(1)))
+                .thenReturn(List.of(Map.of("event_id", "suspect-1", "symbol", "BTC-USDT", "timestamp", at,
+                        "suspect_source", "binance", "source_median", 100.0, "consensus_median", 100.0,
+                        "deviation", 0.0, "stddev", 0.0, "deviation_sigma", 0.0)));
+        var controller = newController();
+        assertEquals(fixture.path("onchain"), json.readTree(json.writeValueAsString(
+                controller.getOnchain("BTC-USDT", "2026-09-17T08:00:00+08:00", 300))));
+        assertEquals(fixture.path("suspect"), json.readTree(json.writeValueAsString(
+                controller.getSuspectEvents("BTC-USDT", "2026-09-17T00:00:00Z", "2026-09-17T00:00:01Z"))));
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Mock
@@ -192,6 +220,9 @@ class InternalDataControllerTest {
 
     @Mock
     private FeatureSource featureSource;
+
+    @Mock
+    private OnChainAnalyticsRepository onChainAnalyticsRepository;
 
     @Test
     void getOpsRuntimeEvidenceShouldAggregateReadOnlyRuntimeSignals() {
@@ -409,7 +440,7 @@ class InternalDataControllerTest {
     @Test
     void getArbitrageShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(clickHouseRepository.queryArbitrageEvidence(anyString(), any(), any()))
                 .thenThrow(sensitiveFailure("ads_arbitrage_alerts"));
 
         ResponseEntity<?> entity = captureControllerLogs(() ->
@@ -424,27 +455,22 @@ class InternalDataControllerTest {
     }
 
     @Test
-    void getArbitrageShouldQueryTheCanonicalClickHouseSchema() {
+    void getArbitragePassesAbsoluteUtcWindowToTheFactRepository() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+        when(clickHouseRepository.queryArbitrageEvidence(anyString(), any(), any())).thenReturn(List.of());
 
         controller.getArbitrage("BTC-USDT", "2026-07-12T00:00:00Z", "2026-07-12T01:00:00Z");
 
-        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(clickHouseJdbcTemplate).queryForList(sqlCaptor.capture(), any(Object[].class));
-        String sql = sqlCaptor.getValue();
-        assertTrue(sql.contains("low_exchange AS exchange_a"));
-        assertTrue(sql.contains("high_exchange AS exchange_b"));
-        assertTrue(sql.contains("detected_at AS alert_time"));
-        assertTrue(sql.contains("detected_at >= ?"));
-        assertTrue(sql.contains("detected_at <= ?"));
-        assertFalse(sql.contains("FROM ads_arbitrage_alerts WHERE symbol = ? AND alert_time"));
+        verify(clickHouseRepository).queryArbitrageEvidence("BTC-USDT",
+                LocalDateTime.parse("2026-07-12T00:00:00"), LocalDateTime.parse("2026-07-12T01:00:00"));
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Test
     void getOnchainShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(onChainAnalyticsRepository.queryTransferEvents(anyString(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.anyInt()))
                 .thenThrow(sensitiveFailure("dwd_onchain_transfer_norm"));
 
         ResponseEntity<?> entity = captureControllerLogs(() ->
@@ -658,7 +684,7 @@ class InternalDataControllerTest {
     @Test
     void getSuspectEventsShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(clickHouseRepository.querySuspectEventsBetween(anyString(), any(), any()))
                 .thenThrow(sensitiveFailure("ads_dq_suspect_events"));
 
         ResponseEntity<?> entity = captureControllerLogs(() ->
@@ -771,7 +797,6 @@ class InternalDataControllerTest {
 
     private InternalDataController newController(FeatureSource source) {
         return new InternalDataController(
-                clickHouseJdbcTemplate,
                 clickHouseRepository,
                 pgJdbcTemplate,
                 alertService,
@@ -784,7 +809,8 @@ class InternalDataControllerTest {
                 dqDiagnosisService,
                 modelPredictionSource,
                 source,
-                new FeatureModelRepository(clickHouseJdbcTemplate));
+                new FeatureModelRepository(clickHouseJdbcTemplate),
+                onChainAnalyticsRepository);
     }
 
     private static SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerSnapshot(

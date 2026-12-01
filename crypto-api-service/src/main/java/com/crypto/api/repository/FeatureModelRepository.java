@@ -223,15 +223,15 @@ public class FeatureModelRepository {
                 "trend, feature_version, source_window_start, source_window_end, lookback_bars, " +
                 "feature_set_hash, fact_id, closed_at, available_at, feature_spec_digest " +
                 "FROM " + MarketDataTables.FEATURE_CURRENT + " " +
-                "WHERE ts >= toDateTime(?) " +
-                "AND ts < toDateTime(?) " +
+                "WHERE ts >= toDateTime64(?, 9, 'UTC') " +
+                "AND ts < toDateTime64(?, 9, 'UTC') " +
                 "AND timeframe = ? " +
                 "AND std_symbol IN (" + placeholders + ") " +
                 "ORDER BY std_symbol, timeframe, ts, feature_version " +
                 "LIMIT " + safeLimit;
         List<Object> params = new ArrayList<>();
-        params.add(toClickHouseDateTime(start));
-        params.add(toClickHouseDateTime(end));
+        params.add(JdbcTimes.clickHouseDateTime64(start));
+        params.add(JdbcTimes.clickHouseDateTime64(end));
         params.add(safeTimeframe);
         params.addAll(safeSymbols);
         try {
@@ -376,11 +376,11 @@ public class FeatureModelRepository {
         StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, ts, model_name, signal, score, model_version, feature_version, decision_id, decided_at, evaluation_ts " +
                 "FROM ads_model_signal_1m FINAL " +
                 "WHERE std_symbol IN (" + placeholders + ") " +
-                "AND ts >= toDateTime(?, 'UTC') AND ts <= toDateTime(?, 'UTC') " +
+                "AND ts >= toDateTime64(?, 9, 'UTC') AND ts <= toDateTime64(?, 9, 'UTC') " +
                 "AND model_version != '' AND feature_version != '' ");
         List<Object> params = new ArrayList<>(safeSymbols);
-        params.add(toClickHouseDateTime(start));
-        params.add(toClickHouseDateTime(end));
+        params.add(JdbcTimes.clickHouseDateTime64(start));
+        params.add(JdbcTimes.clickHouseDateTime64(end));
         List<Integer> requiredHorizons = horizons == null ? List.of() : horizons.stream()
                 .filter(Objects::nonNull).filter(value -> value > 0).distinct().sorted().toList();
         if (!requiredHorizons.isEmpty()) {
@@ -389,11 +389,11 @@ public class FeatureModelRepository {
                     .append("(std_symbol, timeframe, ts, model_name, model_version, feature_version, decision_id, h) NOT IN ")
                     .append("(SELECT std_symbol, timeframe, signal_ts, model_name, model_version, feature_version, decision_id, horizon_minutes ")
                     .append("FROM ads_signal_outcome_eval_1m FINAL WHERE std_symbol IN (").append(placeholders).append(") ")
-                    .append("AND signal_ts >= toDateTime(?, 'UTC') AND signal_ts <= toDateTime(?, 'UTC')), [")
+                    .append("AND signal_ts >= toDateTime64(?, 9, 'UTC') AND signal_ts <= toDateTime64(?, 9, 'UTC')), [")
                     .append(horizonList).append("]) ");
             params.addAll(safeSymbols);
-            params.add(toClickHouseDateTime(start));
-            params.add(toClickHouseDateTime(end));
+            params.add(JdbcTimes.clickHouseDateTime64(start));
+            params.add(JdbcTimes.clickHouseDateTime64(end));
         }
         sql.append("ORDER BY decided_at DESC, std_symbol, model_name, model_version, feature_version, decision_id LIMIT ?");
         params.add(safeLimit);

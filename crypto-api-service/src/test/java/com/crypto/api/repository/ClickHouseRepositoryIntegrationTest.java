@@ -719,16 +719,7 @@ class ClickHouseRepositoryIntegrationTest {
                 .symbol("EVENT-USDT").triggerTime(eventTime.plusSeconds(1)).build();
         var later = source.snapshotAt(laterEvent);
         assertEquals(com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.publicationId(correction), later.get("fact_id"));
-        var controller = new com.crypto.api.cognition.sidecar.InternalDataController(
-                jdbcTemplate, repository, mock(JdbcTemplate.class), mock(AlertService.class),
-                mock(com.crypto.api.repository.AlertRecordMapper.class),
-                mock(com.crypto.api.service.ReleaseGateService.class),
-                mock(com.crypto.api.service.DataFlowMonitorService.class),
-                mock(com.crypto.api.service.LatencyMonitorService.class),
-                mock(com.crypto.api.service.SourceHealthEvidenceService.class),
-                mock(com.crypto.cognition.evidence.source.OrderbookSource.class),
-                mock(com.crypto.api.service.DqDiagnosisService.class),
-                new com.crypto.api.cognition.impl.ModelPredictionSourceImpl(models), source, models);
+        var controller = internalDataController();
         Map<?, ?> callback = assertInstanceOf(Map.class,
                 controller.getFeatureSnapshot("EVENT-USDT", eventTime.toString()));
         assertEquals(evidence.get("fact_id"), callback.get("fact_id"));
@@ -745,6 +736,151 @@ class ClickHouseRepositoryIntegrationTest {
         var before = assertInstanceOf(org.springframework.http.ResponseEntity.class,
                 controller.getFeatureSnapshot("EVENT-USDT", eventTime.minusNanos(1_000_000).toString()));
         assertEquals(404, before.getStatusCode().value());
+    }
+
+    @Test
+    void explicitEvidenceWindowsDoNotRoundTheirLowerBoundaryDown() {
+        LocalDateTime base = fixtureMidnight.plusHours(3);
+        for (int index = 0; index < 2; index++) {
+            LocalDateTime time = base.plusSeconds(index);
+            jdbcTemplate.update("INSERT INTO dwd_trade_norm "
+                    + "(std_symbol, event_time, ingest_time, exchange, event_id, trade_id, qty, price) VALUES (?,?,?,?,?,?,?,?)",
+                    "BTC-USDT", time, time, "binance", "trade-" + index, "trade-" + index, 1000, 100);
+            jdbcTemplate.update("INSERT INTO dwd_onchain_transfer_norm "
+                    + "(std_symbol, block_time, ingest_time, tx_hash, amount_usd) VALUES (?,?,?,?,?)",
+                    "BTC-USDT", time, time, "tx-" + index, 100);
+            jdbcTemplate.update("INSERT INTO ads_dq_suspect_events "
+                    + "(symbol, timestamp, event_id, suspect_source) VALUES (?,?,?,?)",
+                    "BTC-USDT", time, "suspect-" + index, "binance");
+            LocalDateTime candle = base.plusMinutes(index);
+            insertKline("BTC-USDT", "1m", candle.format(DATE_TIME_FORMATTER),
+                    candle.plusMinutes(1).format(DATE_TIME_FORMATTER), 1, 1, 1, 1, 1);
+            var bar = KlineData.builder().symbol("BTC-USDT").interval("1m")
+                    .openTime(candle).closeTime(candle.plusMinutes(1)).sourceVersion((long) index + 1)
+                    .sourceRevisions(Map.of(DateTimeUtil.utcDateTimeToTimestamp(candle), (long) index + 1))
+                    .open(BigDecimal.ONE).high(BigDecimal.ONE).low(BigDecimal.ONE).close(BigDecimal.ONE)
+                    .volume(BigDecimal.ONE).quoteVolume(BigDecimal.ONE).trades(1).build();
+            jdbcTemplate.update(com.crypto.common.lineage.MarketDataJdbc.dwsInsert("dws_kline_1m"),
+                    statement -> com.crypto.common.lineage.MarketDataJdbc.bindDws(statement, bar));
+            jdbcTemplate.update("INSERT INTO ads_model_signal_1m "
+                    + "(std_symbol, ts, model_name, signal, model_version, feature_version) VALUES (?,?,?,?,?,?)",
+                    "BTC-USDT", candle, "window-fixture", "BUY", "model-v1", "feature-v1");
+        }
+        var models = new FeatureModelRepository(jdbcTemplate);
+        models.insertFeatureSnapshots(List.of(featureMeasurement("BTC-USDT", "1m", base, 1),
+                featureMeasurement("BTC-USDT", "1m", base.plusMinutes(1), 1)));
+        LocalDateTime lower = base.plusNanos(1);
+        LocalDateTime upper = base.plusMinutes(2).plusNanos(1);
+        var event = com.crypto.cognition.evidence.model.MarketEvent.builder()
+                .symbol("BTC-USDT").triggerTime(base.plusMinutes(1).plusNanos(1)).build();
+        assertAll("A timestamp before an explicit lower boundary is outside the requested window",
+                () -> assertEquals(1, new com.crypto.api.cognition.impl.TradeSourceImpl(jdbcTemplate)
+                        .burstNear(event, 500).size(), "trade window"),
+                () -> assertEquals(1, new com.crypto.api.cognition.impl.OnChainEventSourceImpl(new OnChainAnalyticsRepository(jdbcTemplate))
+                        .eventsNear(event, java.time.Duration.ofMinutes(1)).size(), "on-chain window"),
+                () -> assertEquals(1, new com.crypto.api.cognition.impl.SuspectSourceImpl(repository)
+                        .suspectNear(event).size(), "suspect window"),
+                () -> assertEquals(1, repository.queryKlineData("BTC-USDT", "1m", lower, upper, 10).size(),
+                        "legacy explicit candle range"),
+                () -> assertEquals(1, repository.queryCanonicalKlineData("BTC-USDT", "1m", lower, upper, 10).size(),
+                        "canonical explicit candle range"),
+                () -> assertEquals(1, models.queryFeatureSnapshots(List.of("BTC-USDT"), lower, upper).size(),
+                        "feature explicit range"),
+                () -> assertEquals(1, models.queryFeatureSnapshots(List.of("BTC-USDT"), base, lower).size(),
+                        "exclusive upper bound retains an earlier whole-second feature"),
+                () -> assertEquals(1, models.querySignalsForOutcomeEvaluation(List.of("BTC-USDT"), lower, upper, 10).size(),
+                        "signal evaluation explicit range"),
+                () -> assertEquals(1, models.querySignalsForOutcomeEvaluation(List.of("BTC-USDT"), lower, upper, 10,
+                        List.of(5)).size(), "signal evaluation and outcome anti-join share the same range"));
+    }
+
+    @Test
+    void internalMarketWindowsKeepTheirOrderingCapsUnitsAndWinningFacts() throws Exception {
+        LocalDateTime base = fixtureMidnight.plusHours(3);
+        String stamp = base.format(DATE_TIME_FORMATTER);
+        jdbcTemplate.execute("""
+                INSERT INTO dwd_onchain_transfer_norm
+                (std_symbol, block_time, ingest_time, tx_hash, amount_usd, source)
+                SELECT 'BTC-USDT', toDateTime('%s') + toIntervalSecond(number),
+                       toDateTime('%s') + toIntervalSecond(100), concat('tx-', toString(number)), 101-number, 'fixture-chain'
+                FROM numbers(101)
+                """.formatted(stamp, stamp));
+        var transfers = new OnChainAnalyticsRepository(jdbcTemplate);
+        var latest = transfers.queryTransferEvents("BTC-USDT", base, base.plusSeconds(100),
+                OnChainAnalyticsRepository.TransferOrder.LATEST, 1);
+        assertEquals("tx-100", latest.getFirst().getTxHash());
+        assertEquals(base.plusSeconds(100), latest.getFirst().getBlockTime());
+        var largest = transfers.queryTransferEvents("BTC-USDT", base, base.plusSeconds(100),
+                OnChainAnalyticsRepository.TransferOrder.LARGEST_USD, 100);
+        assertEquals(100, largest.size());
+        assertEquals("tx-0", largest.getFirst().getTxHash());
+        assertEquals(101, largest.getFirst().getAmountUsd().intValueExact());
+        var event = com.crypto.cognition.evidence.model.MarketEvent.builder()
+                .symbol("BTC-USDT").triggerTime(base.plusSeconds(50)).build();
+        var eventTransfers = new com.crypto.api.cognition.impl.OnChainEventSourceImpl(transfers)
+                .eventsNear(event, java.time.Duration.ofSeconds(50));
+        assertEquals(101, eventTransfers.size());
+        assertEquals("tx-100", eventTransfers.getFirst().getTxHash());
+        var controller = internalDataController();
+        Map<?, ?> onchain = assertInstanceOf(Map.class, controller.getOnchain("BTC-USDT",
+                base.plusSeconds(50).atOffset(ZoneOffset.UTC).toString(), 50));
+        List<?> events = assertInstanceOf(List.class, onchain.get("events"));
+        assertEquals(100, events.size());
+        Map<?, ?> first = assertInstanceOf(Map.class, events.getFirst());
+        assertEquals("tx-0", first.get("tx_hash"));
+        assertEquals(base, first.get("event_time"));
+        assertEquals(101, ((Number) first.get("value_usd")).intValue());
+        assertEquals("fixture-chain", first.get("source"));
+
+        jdbcTemplate.execute("SYSTEM STOP MERGES ads_dq_suspect_events");
+        try {
+            jdbcTemplate.execute("""
+                    INSERT INTO ads_dq_suspect_events (symbol, timestamp, event_id, suspect_source, deviation_sigma, created_at)
+                    SETTINGS optimize_on_insert=0 VALUES
+                    ('BTC-USDT', '%s', 'same', 'binance', 9, '%s'),
+                    ('BTC-USDT', '%s', 'same', 'binance', 0, '%s')
+                    """.formatted(stamp, stamp, stamp, base.plusSeconds(1).format(DATE_TIME_FORMATTER)));
+            assertEquals(2L, jdbcTemplate.queryForObject("SELECT count() FROM ads_dq_suspect_events", Long.class));
+            Map<?, ?> suspect = assertInstanceOf(Map.class,
+                    controller.getSuspectEvents("BTC-USDT", base.toString(), base.toString()));
+            List<?> suspects = assertInstanceOf(List.class, suspect.get("events"));
+            assertEquals(1, suspects.size());
+            Map<?, ?> fact = assertInstanceOf(Map.class, suspects.getFirst());
+            assertEquals(0, ((Number) fact.get("deviation_sigma")).intValue());
+            assertEquals(base, fact.get("event_time"));
+            assertEquals("cross_disagree", fact.get("cause"));
+            assertTrue(repository.querySuspectEventsBetween("BTC-USDT", base.plusNanos(1), base.plusSeconds(1)).isEmpty());
+        } finally {
+            jdbcTemplate.execute("SYSTEM START MERGES ads_dq_suspect_events");
+        }
+
+        jdbcTemplate.update("INSERT INTO ads_arbitrage_alerts "
+                + "(symbol, detected_at, high_exchange, low_exchange, spread_pct) VALUES (?,?,?,?,?)",
+                "BTC-USDT", base, "okx", "binance", new BigDecimal("0.004"));
+        var arbitrage = repository.queryArbitrageEvidence("BTC-USDT", base, base).getFirst();
+        assertEquals(0, new BigDecimal("0.004").compareTo((BigDecimal) arbitrage.get("spread_pct")));
+        assertEquals("MEDIUM", arbitrage.get("severity"));
+        assertEquals(base.toInstant(ZoneOffset.UTC).toString(), arbitrage.get("alert_time"));
+        assertTrue(repository.queryArbitrageEvidence("BTC-USDT", base.plusNanos(1), base.plusSeconds(1)).isEmpty());
+        assertTrue(repository.queryArbitrageEvidence("BTC-USDT", base.minusSeconds(1), base.minusNanos(1)).isEmpty());
+        var publicList = repository.queryArbitrageAlerts("BTC-USDT", null, null, 48, 10);
+        assertEquals(0, new BigDecimal("0.4").compareTo((BigDecimal) publicList.getFirst().get("spread_pct")));
+    }
+
+    private com.crypto.api.cognition.sidecar.InternalDataController internalDataController() {
+        var models = new FeatureModelRepository(jdbcTemplate);
+        return new com.crypto.api.cognition.sidecar.InternalDataController(
+                repository, mock(JdbcTemplate.class), mock(AlertService.class),
+                mock(com.crypto.api.repository.AlertRecordMapper.class),
+                mock(com.crypto.api.service.ReleaseGateService.class),
+                mock(com.crypto.api.service.DataFlowMonitorService.class),
+                mock(com.crypto.api.service.LatencyMonitorService.class),
+                mock(com.crypto.api.service.SourceHealthEvidenceService.class),
+                mock(com.crypto.cognition.evidence.source.OrderbookSource.class),
+                mock(com.crypto.api.service.DqDiagnosisService.class),
+                new com.crypto.api.cognition.impl.ModelPredictionSourceImpl(models),
+                new com.crypto.api.cognition.impl.FeatureSourceImpl(models), models,
+                new OnChainAnalyticsRepository(jdbcTemplate));
     }
 
     private TechnicalFeatureSnapshot featureMeasurement(String symbol, String timeframe, LocalDateTime ts, int minutes) {

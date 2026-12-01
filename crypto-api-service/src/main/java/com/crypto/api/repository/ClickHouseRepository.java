@@ -254,6 +254,10 @@ public class ClickHouseRepository {
         return arbitrageRepository.queryArbitrageAlerts(symbol, exchange, minSpreadPct, recentHours, limit);
     }
 
+    public List<Map<String, Object>> queryArbitrageEvidence(String symbol, LocalDateTime start, LocalDateTime end) {
+        return arbitrageRepository.queryArbitrageEvidence(symbol, start, end);
+    }
+
     /**
      * 查询 DQ 隔离事件摘要
      */
@@ -306,6 +310,10 @@ public class ClickHouseRepository {
     public List<java.util.Map<String, Object>> querySuspectEvents(String symbol, String source,
             double minSigma, int recentHours, int limit) {
         return dqRepository.querySuspectEvents(symbol, source, minSigma, recentHours, limit);
+    }
+
+    public List<Map<String, Object>> querySuspectEventsBetween(String symbol, LocalDateTime start, LocalDateTime end) {
+        return dqRepository.querySuspectEventsBetween(symbol, start, end);
     }
 
     public java.util.Map<String, Object> querySuspectSummary(String symbol, String source,
