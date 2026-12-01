@@ -176,7 +176,8 @@ describe('alert records', () => {
       advisoryOnly: true,
       grounded: true,
       dataMissingReason: undefined,
-      hitRate: { winRate: 0.61, sampleCount: 42, avgReturn30m: 0.008 },
+      hitRate: { winRate: 0.61, sampleCount: 100, avgReturn30m: 0.008 },
+      hitRateStatus: 'AVAILABLE',
       evidence: [
         {
           nodeId: 'brief:alert-1792491908099-27847aba:0:query_kline',
@@ -205,6 +206,7 @@ describe('alert records', () => {
       grounded: false,
       data_missing_reason: 'project_evidence_timeout',
       historical_hit_rate: { win_rate: 0.5, sample_count: 3 },
+      historical_hit_rate_status: 'AVAILABLE',
       evidence_refs: [{ node_id: 'n-1', tool_name: 't', provenance: 'synthetic' }, { tool_name: 'no id' }],
     })
     expect(snake).toMatchObject({
@@ -212,7 +214,8 @@ describe('alert records', () => {
       brief: {
         grounded: false,
         dataMissingReason: 'project_evidence_timeout',
-        hitRate: { winRate: 0.5, sampleCount: 3, avgReturn30m: undefined },
+        hitRate: undefined,
+        hitRateStatus: 'UNAVAILABLE',
         evidence: [{ nodeId: 'n-1', toolName: 't', provenance: 'SYNTHETIC' }],
       },
     })
@@ -593,6 +596,7 @@ describe('alert model · edges', () => {
       grounded: undefined,
       dataMissingReason: undefined,
       hitRate: undefined,
+      hitRateStatus: 'UNKNOWN',
       evidence: [],
     })
     const refs = briefOf({
@@ -612,9 +616,41 @@ describe('alert model · edges', () => {
       1_792_491_900_000,
     ])
     expect(refs?.evidence.map((ref) => ref.provenance)).toEqual(['DERIVED', 'DERIVED', 'DERIVED', 'DERIVED'])
-    expect(refs?.hitRate).toEqual({ winRate: 0.5, sampleCount: undefined, avgReturn30m: undefined })
+    expect(refs?.hitRate).toBeUndefined()
+    expect(refs?.hitRateStatus).toBe('UNKNOWN')
     expect(briefPushOf('push')).toBeUndefined()
     expect(briefPushOf({ alertId: '  ' })).toBeUndefined()
+  })
+
+  it('retains a measured zero in qualified historical statistics', () => {
+    const brief = briefOf({
+      historicalHitRateStatus: 'AVAILABLE',
+      historicalHitRate: { sampleCount: 2, winRate: 0, avgReturn30m: 0 },
+    })
+    expect(brief?.hitRateStatus).toBe('AVAILABLE')
+    expect(brief?.hitRate).toEqual({ sampleCount: 2, winRate: 0, avgReturn30m: 0 })
+  })
+
+  it.each([
+    { status: 'AVAILABLE', rate: { sampleCount: 2, winRate: -0.1, avgReturn30m: 0 }, expected: 'UNAVAILABLE' },
+    { status: 'AVAILABLE', rate: { sampleCount: 2, winRate: 1.1, avgReturn30m: 0 }, expected: 'UNAVAILABLE' },
+    { status: 'AVAILABLE', rate: { sampleCount: 0, winRate: 0, avgReturn30m: 0 }, expected: 'UNAVAILABLE' },
+    { status: 'AVAILABLE', rate: { sampleCount: -1, winRate: 0, avgReturn30m: 0 }, expected: 'UNAVAILABLE' },
+    { status: 'AVAILABLE', rate: { sampleCount: 2.5, winRate: 0, avgReturn30m: 0 }, expected: 'UNAVAILABLE' },
+    { status: 'AVAILABLE', rate: { sampleCount: '2', winRate: 0, avgReturn30m: 0 }, expected: 'UNAVAILABLE' },
+    { status: 'AVAILABLE', rate: { sampleCount: 2, avgReturn30m: 0 }, expected: 'UNAVAILABLE' },
+    { status: 'AVAILABLE', rate: { sampleCount: 2, winRate: 0, avgReturn30m: Number.NaN }, expected: 'UNAVAILABLE' },
+    { status: 'AVAILABLE', rate: null, expected: 'UNAVAILABLE' },
+    { status: 'EMPTY', rate: null, expected: 'EMPTY' },
+    { status: 'EMPTY', rate: {}, expected: 'UNAVAILABLE' },
+    { status: 'NOT_APPLICABLE', rate: undefined, expected: 'NOT_APPLICABLE' },
+    { status: 'NOT_APPLICABLE', rate: {}, expected: 'UNAVAILABLE' },
+    { status: 'UNAVAILABLE', rate: null, expected: 'UNAVAILABLE' },
+    { status: 'UNRECOGNIZED', rate: {}, expected: 'UNKNOWN' },
+  ])('keeps historical statistics qualified: $status → $expected', ({ status, rate, expected }) => {
+    const brief = briefOf({ historicalHitRateStatus: status, historicalHitRate: rate })
+    expect(brief?.hitRateStatus).toBe(expected)
+    expect(brief?.hitRate).toBeUndefined()
   })
 
   it('lists only the readings a type actually carries', () => {

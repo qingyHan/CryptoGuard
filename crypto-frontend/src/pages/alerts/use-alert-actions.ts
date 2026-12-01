@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { alertMutations, alertQueries, batchText, type BatchOutcome } from '@/domains/alerts'
+import { alertMutations, alertQueries, batchText, unreadAlertCountQuery, type BatchOutcome } from '@/domains/alerts'
 import { isAccessDenied } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 
@@ -48,7 +48,7 @@ export function useAlertActions(platform: Platform): AlertActions {
   const refresh = async (): Promise<void> => {
     await Promise.all([
       client.invalidateQueries({ queryKey: alertQueries.workspace() }),
-      client.invalidateQueries({ queryKey: alertQueries.unreadCount(platform).queryKey }),
+      client.invalidateQueries({ queryKey: unreadAlertCountQuery(platform).queryKey }),
       client.invalidateQueries({ queryKey: alertQueries.backlog(platform).queryKey }),
       // The overview's latest alerts show read and handled alerts too.
       client.invalidateQueries({ queryKey: alertQueries.allLatest() }),

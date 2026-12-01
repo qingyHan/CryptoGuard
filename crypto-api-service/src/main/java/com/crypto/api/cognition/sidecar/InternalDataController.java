@@ -1,37 +1,38 @@
 package com.crypto.api.cognition.sidecar;
 
-import com.crypto.common.constants.MarketDataTables;
-
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.crypto.api.security.CurrentUserContext;
+import com.crypto.api.dto.cognition.DqDiagnoseRequest;
+import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.AlertService;
-import com.crypto.api.service.DqDiagnosisService;
-import com.crypto.api.dto.cognition.DqDiagnoseRequest;
-import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.service.DataFlowMonitorService;
+import com.crypto.api.service.DqDiagnosisService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
+import com.crypto.cognition.caselib.PgvectorClient;
 import com.crypto.cognition.evidence.model.MarketEvent;
-import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.cognition.evidence.source.ModelPredictionSource;
+import com.crypto.cognition.evidence.source.OrderbookSource;
+import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
-import jakarta.validation.Valid;
 
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Supplier;
-import com.crypto.cognition.caselib.PgvectorClient;
 
 /**
  * Internal Data API — Python AI Sidecar 回调专用
@@ -64,6 +65,7 @@ public class InternalDataController {
     private final OrderbookSource orderbookSource;
     private final DqDiagnosisService dqDiagnosisService;
     private final ModelPredictionSource modelPredictionSource;
+    private final FeatureModelRepository featureModelRepository;
 
     // X-Internal-Token 鉴权已统一移交 InternalApiAuthInterceptor。
     // （集中拦截 /api/internal/**，常量时间比较，fail-closed），本类不再逐方法手写校验。
@@ -79,7 +81,8 @@ public class InternalDataController {
             SourceHealthEvidenceService sourceHealthEvidenceService,
             OrderbookSource orderbookSource,
             DqDiagnosisService dqDiagnosisService,
-            ModelPredictionSource modelPredictionSource) {
+            ModelPredictionSource modelPredictionSource,
+            FeatureModelRepository featureModelRepository) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.clickHouseRepository = clickHouseRepository;
         this.pgJdbcTemplate = pgJdbcTemplate;
@@ -92,6 +95,7 @@ public class InternalDataController {
         this.orderbookSource = orderbookSource;
         this.dqDiagnosisService = dqDiagnosisService;
         this.modelPredictionSource = modelPredictionSource;
+        this.featureModelRepository = featureModelRepository;
     }
 
     /** Flink DQ 作业使用内部令牌调用，避免伪造最终用户 JWT。 */
@@ -338,41 +342,18 @@ public class InternalDataController {
             @RequestParam String symbol,
             @RequestParam(required = false) String signal,
             @RequestParam(defaultValue = "30") int horizonMinutes) {
+        if (horizonMinutes <= 0) {
+            throw new IllegalArgumentException("后验期限必须为正整数");
+        }
         Map<String, Object> response = new LinkedHashMap<>();
         String normalizedSignal = normalizeDirectionSignal(signal);
         if (symbol == null || symbol.isBlank() || normalizedSignal == null) {
             response.put("historicalHitRate", null);
             return response;
         }
-        int horizon = horizonMinutes > 0 ? horizonMinutes : 30;
-        String sql = "SELECT count() AS sample_count, " +
-                "countIf(outcome = 'HIT') AS hit_count, " +
-                "avg(aligned_return_bps) AS avg_aligned_return_bps " +
-                "FROM ads_signal_outcome_eval_1m FINAL " +
-                "WHERE std_symbol = ? AND timeframe = '1m' AND horizon_minutes = ? AND signal = ? " +
-                "AND model_version != '' AND feature_version != ''";
         try {
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
-                    sql, new Object[]{symbol, horizon, normalizedSignal});
-            if (rows.isEmpty()) {
-                response.put("historicalHitRate", null);
-                return response;
-            }
-            Map<String, Object> row = rows.getFirst();
-            long sampleCount = toLong(row.get("sample_count"));
-            if (sampleCount <= 0) {
-                response.put("historicalHitRate", null);
-                return response;
-            }
-            long hitCount = Math.max(0L, Math.min(toLong(row.get("hit_count")), sampleCount));
-            double avgAlignedReturnBps = toDouble(row.get("avg_aligned_return_bps"));
-            if (!Double.isFinite(avgAlignedReturnBps)) {
-                avgAlignedReturnBps = 0.0d;
-            }
-            response.put("historicalHitRate", Map.of(
-                    "sampleCount", sampleCount,
-                    "winRate", (double) hitCount / sampleCount,
-                    "avgReturn30m", avgAlignedReturnBps / 10_000.0d));
+            response.put("historicalHitRate", featureModelRepository.queryHistoricalOutcomeStatistics(
+                    symbol, normalizedSignal, horizonMinutes).orElse(null));
             return response;
         } catch (Exception e) {
             log.warn("internal/model/outcome/hit-rate failed: reason={}", failureReason(e));
@@ -590,31 +571,4 @@ public class InternalDataController {
         };
     }
 
-    private static long toLong(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        if (value != null) {
-            try {
-                return Long.parseLong(value.toString());
-            } catch (NumberFormatException ignored) {
-                return 0L;
-            }
-        }
-        return 0L;
-    }
-
-    private static double toDouble(Object value) {
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        if (value != null) {
-            try {
-                return Double.parseDouble(value.toString());
-            } catch (NumberFormatException ignored) {
-                return 0.0d;
-            }
-        }
-        return 0.0d;
-    }
 }

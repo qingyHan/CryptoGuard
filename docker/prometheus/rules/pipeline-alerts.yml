@@ -170,6 +170,15 @@ groups:
           summary: "认知证据源采集出现降级或超时"
           description: "Why 归因证据图构建期间有证据源返回 UNAVAILABLE/TIMEOUT/BUSY，请排查 ClickHouse/PostgreSQL/Redis 依赖。"
 
+      - alert: BriefHistoricalEvidenceUnavailable
+        expr: sum(increase(cognition_brief_history_reads_total{status="UNAVAILABLE"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "自动简报的历史统计证据不可用"
+          description: "历史统计查询失败或载荷不合格，简报已单独披露；请检查 Java/ClickHouse 读取链路。"
+
       - alert: StrategyMonitorSkipped
         expr: sum(increase(strategy_monitor_skipped_total[5m])) > 0
         for: 5m

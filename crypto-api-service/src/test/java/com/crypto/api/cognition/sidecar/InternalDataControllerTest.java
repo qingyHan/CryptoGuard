@@ -1,50 +1,57 @@
 package com.crypto.api.cognition.sidecar;
 
+import com.crypto.api.config.GlobalExceptionHandler;
+import com.crypto.api.dto.HistoricalOutcomeStatistics;
+import com.crypto.api.dto.cognition.DqDiagnoseResponse;
+import com.crypto.api.entity.AlertRecordPO;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.security.AuthContext;
+import com.crypto.api.service.AlertService;
+import com.crypto.api.service.DataFlowMonitorService;
+import com.crypto.api.service.DqDiagnosisService;
+import com.crypto.api.service.LatencyMonitorService;
+import com.crypto.api.service.ReleaseGateService;
+import com.crypto.api.service.SourceHealthEvidenceService;
+import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
+import com.crypto.cognition.evidence.source.ModelPredictionSource;
+import com.crypto.cognition.evidence.source.OrderbookSource;
+import com.crypto.common.entity.AlertRecord;
+
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.crypto.api.service.DataFlowMonitorService;
-import com.crypto.api.entity.AlertRecordPO;
-import com.crypto.api.repository.AlertRecordMapper;
-import com.crypto.api.repository.ClickHouseRepository;
-import com.crypto.api.security.AuthContext;
-import com.crypto.api.service.AlertService;
-import com.crypto.api.service.DqDiagnosisService;
-import com.crypto.api.dto.cognition.DqDiagnoseResponse;
-import com.crypto.api.config.GlobalExceptionHandler;
-import com.crypto.api.exception.BizCode;
-import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.http.MediaType;
-import com.crypto.api.service.LatencyMonitorService;
-import com.crypto.api.service.ReleaseGateService;
-import com.crypto.api.service.SourceHealthEvidenceService;
-import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
-import com.crypto.cognition.evidence.source.OrderbookSource;
-import com.crypto.cognition.evidence.source.ModelPredictionSource;
-import com.crypto.common.entity.AlertRecord;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -56,8 +63,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class InternalDataControllerTest {
@@ -234,7 +241,7 @@ class InternalDataControllerTest {
     }
 
     @Test
-    void getModelOutcomeHitRateShouldAggregateOutcomeAndAlignedReturnBps() {
+    void getModelOutcomeHitRateShouldAggregateOutcomeAndAlignedReturnBps() throws Exception {
         InternalDataController controller = newController();
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
                 "sample_count", 2L,
@@ -243,10 +250,14 @@ class InternalDataControllerTest {
 
         Map<?, ?> response = (Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
 
-        Map<?, ?> hitRate = (Map<?, ?>) response.get("historicalHitRate");
-        assertEquals(2L, hitRate.get("sampleCount"));
-        assertEquals(0.5d, (Double) hitRate.get("winRate"), 1e-9);
-        assertEquals(0.008d, (Double) hitRate.get("avgReturn30m"), 1e-9);
+        var hitRate = assertInstanceOf(HistoricalOutcomeStatistics.class, response.get("historicalHitRate"));
+        assertEquals(2L, hitRate.sampleCount());
+        assertEquals(30, hitRate.horizonMinutes());
+        assertEquals(0.5d, hitRate.winRate(), 1e-9);
+        assertEquals(0.008d, hitRate.averageAlignedReturn(), 1e-9);
+        var json = new ObjectMapper();
+        assertEquals(json.readTree(getClass().getResourceAsStream("/contracts/model-outcome-statistics.json")),
+                json.readTree(json.writeValueAsBytes(response)));
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         verify(clickHouseJdbcTemplate).queryForList(sqlCaptor.capture(), any(Object[].class));
@@ -256,19 +267,52 @@ class InternalDataControllerTest {
         assertFalse(sql.contains("post_return"));
     }
 
-    @Test
-    void getModelOutcomeHitRateShouldKeepMetricsFiniteAndBoundHitCount() {
+    @ParameterizedTest
+    @MethodSource("invalidOutcomeAggregates")
+    void getModelOutcomeHitRateRejectsInconsistentAggregates(Map<String, Object> aggregate) {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
-                "sample_count", 2L,
-                "hit_count", 5L,
-                "avg_aligned_return_bps", Double.NaN)));
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(aggregate));
 
-        Map<?, ?> response = (Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
+        var response = assertInstanceOf(ResponseEntity.class,
+                controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30));
 
-        Map<?, ?> hitRate = (Map<?, ?>) response.get("historicalHitRate");
-        assertEquals(1.0d, (Double) hitRate.get("winRate"), 1e-9);
-        assertEquals(0.0d, (Double) hitRate.get("avgReturn30m"), 1e-9);
+        assertEquals(503, response.getStatusCode().value());
+        assertEquals("internal_data_unavailable", ((Map<?, ?>) response.getBody()).get("error"));
+    }
+
+    static Stream<Map<String, Object>> invalidOutcomeAggregates() {
+        return Stream.of(
+                Map.of("sample_count", 2L, "hit_count", 5L, "avg_aligned_return_bps", 80d),
+                Map.of("sample_count", 2L, "hit_count", -1L, "avg_aligned_return_bps", 80d),
+                Map.of("sample_count", 2L, "hit_count", 1L, "avg_aligned_return_bps", Double.NaN),
+                Map.of("sample_count", 2L, "hit_count", 1L, "avg_aligned_return_bps", Double.POSITIVE_INFINITY),
+                Map.of("sample_count", "bad-count", "hit_count", 1L, "avg_aligned_return_bps", 80d),
+                Map.of("sample_count", 2.5d, "hit_count", 1L, "avg_aligned_return_bps", 80d),
+                Map.of("sample_count", 2L, "hit_count", 1L),
+                Map.of("hit_count", 1L, "avg_aligned_return_bps", 80d));
+    }
+
+    @Test
+    void emptyOutcomeSamplesAndARealZeroReturnRemainDifferent() {
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenReturn(List.of(Map.of("sample_count", 0L, "hit_count", 0L, "avg_aligned_return_bps", Double.NaN)))
+                .thenReturn(List.of(Map.of("sample_count", 2L, "hit_count", 0L, "avg_aligned_return_bps", 0d)));
+
+        var controller = newController();
+        assertNull(((Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30)).get("historicalHitRate"));
+        var response = (Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 60);
+        var observed = assertInstanceOf(HistoricalOutcomeStatistics.class, response.get("historicalHitRate"));
+        assertEquals(60, observed.horizonMinutes());
+        assertEquals(2, observed.sampleCount());
+        assertEquals(0, observed.winRate());
+        assertEquals(0, observed.averageAlignedReturn());
+    }
+
+    @Test
+    void invalidHorizonCannotSilentlyBecomeThirtyMinutes() {
+        assertThrows(IllegalArgumentException.class,
+                () -> newController().getModelOutcomeHitRate("BTC-USDT", "BUY", 0));
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Test
@@ -676,7 +720,8 @@ class InternalDataControllerTest {
                 sourceHealthEvidenceService,
                 orderbookSource,
                 dqDiagnosisService,
-                modelPredictionSource);
+                modelPredictionSource,
+                new FeatureModelRepository(clickHouseJdbcTemplate));
     }
 
     private static SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerSnapshot(

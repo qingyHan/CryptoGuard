@@ -274,7 +274,8 @@ describe('Why report · reading', () => {
     await renderWhy()
     const article = await report()
     expect(article).toHaveTextContent('只读建议')
-    expect(article).toHaveTextContent('历史命中率 61.0% · 30 分钟平均收益 0.80%')
+    expect(article).toHaveTextContent('历史命中率 61.0% · 30 分钟方向对齐收益 0.80%')
+    expect(article).toHaveTextContent('跨模型与特征版本；收益未扣执行成本')
     expect(article).toHaveTextContent('来源标记已规范化：MODELLED → UNKNOWN')
   })
 

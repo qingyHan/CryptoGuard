@@ -553,6 +553,10 @@
 
 ## 覆盖自检
 
+### 2026-12-01 · REV-56 后端联动修正
+
+简报历史统计新增独立资格：AVAILABLE、EMPTY、UNAVAILABLE、NOT_APPLICABLE；未提供有效资格的载荷为 UNKNOWN。只有 AVAILABLE 且样本数、命中率、收益全部有效时显示数字，真实零保留；不再展示未获资格或相互矛盾的部分数字。详情与追因报告均披露简报生成时的统计状态，查询失败不当作无样本。原“30 分钟平均收益”明确为“30 分钟方向对齐收益”，并说明是跨模型/特征版本的同方向 1m 历史回标样本、未扣执行成本。C-A7-35、C-W7-11 的有效值与只读建议保留，增加资格边界与失败呈现测试。该变更按后端影响前端的持续授权实施，不更新视觉基线；验收状态见 12 收尾记录。
+
 已完整阅读（相对 `crypto-frontend/`）：
 - Alerts：`src/views/Alerts.vue`、`src/features/alerts/AlertsWorkspace.vue`、`src/features/alerts/AlertsWorkspace.test.js`、`src/features/alerts/components/AlertsManagementCard.vue`、`AlertsStatsBar.vue`、`AlertsDetailDialog.vue`、`AlertNotificationRoutingPanel.vue`、`AlertsSectionComponents.test.js`、`AlertNotificationRoutingPanel.test.js`、`src/composables/useAlertPresentation.js`、`src/api/alert.js`、`src/api/alert.test.js`、`src/api/alertResponse.test.js`、`src/contracts/alert.js`。
 - Copilot / Why：`src/views/Copilot.vue`、`src/features/copilot/index.js`、`copilotContext.js`、`copilotContext.test.js`、`stores/copilotLaunch.js`、`CopilotWorkspace.vue`、`CopilotWorkspace.test.js`、`components/` 下 `ChatPanel.vue`、`ChatPanel.test.js`、`ChatComposer.vue/.test.js`、`ChatSessionList.vue/.test.js`、`ChatMessageList.vue/.test.js`、`ChatMessageBubble.vue/.test.js`、`ChatLoadingBubble.vue/.test.js`、`ChatStepTimeline.vue/.test.js`、`ChatWelcomePanel.vue/.test.js`、`CopilotLaunchButton.vue/.test.js`、`DynamicViewRenderer.vue/.test.js`、`dynamicViewRegistry.js/.test.js`、`dynamicViewKline.js/.test.js`、`dynamicViewOrderbook.js/.test.js`、`dynamicViewTradeBurst.js/.test.js`、`dynamicViewOnChainFlow.js/.test.js`、`dynamicViewCounterfactual.js/.test.js`、`EvidenceCard.vue/.test.js`、`WhyDrawer.vue/.test.js`；`src/api/cognition.js`、`cognition.test.js`、`cognitionBase.test.js`；`src/contracts/cognition.js`；`src/utils/cognitionMessageAdapter.js/.test.js`、`cognitionStreamProtocol.js/.test.js`、`markdown.js/.test.js`；`tests/e2e/alerts-copilot-theme.spec.js`、`tests/types/cognition-stream.contract.js`、`tests/types/cognition-why.contract.js`。

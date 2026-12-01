@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+
 from crypto_cognition_sidecar.models.inference import (
     FEATURE_NAMES,
     FEATURE_SPEC_DIGEST,

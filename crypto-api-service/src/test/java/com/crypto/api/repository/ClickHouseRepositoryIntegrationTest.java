@@ -1,16 +1,22 @@
 package com.crypto.api.repository;
 
-import com.crypto.common.entity.KlineData;
 import com.crypto.api.config.ModelProperties;
-import com.crypto.common.analytics.TechnicalFeatureSnapshot;
-import com.crypto.api.service.AnalysisService;
+import com.crypto.api.dto.ModelSignalOutcomeRecord;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.LiveFeaturePolicy;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.BeforeAll;
+import com.crypto.common.analytics.TechnicalFeatureSnapshot;
 import com.crypto.common.constants.MarketDataTables;
+import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -18,20 +24,15 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.utility.DockerImageName;
-import org.testcontainers.utility.MountableFile;
-import com.github.dockerjava.api.model.ExposedPort;
-import com.github.dockerjava.api.model.PortBinding;
-import com.github.dockerjava.api.model.Ports;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import com.zaxxer.hikari.HikariDataSource;
+import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDateTime;
 import java.time.Clock;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -735,6 +736,43 @@ class ClickHouseRepositoryIntegrationTest {
                     .volume(BigDecimal.ZERO).quoteVolume(BigDecimal.ZERO).trades(0).build());
         }
         return bars;
+    }
+
+    @Test
+    void historicalStatisticsKeepTheirScopeAndMeasuredZeroAfterReplay() throws Exception {
+        createProductionTable("ads_signal_outcome_eval_1m");
+        var repository = new FeatureModelRepository(jdbcTemplate);
+        assertTrue(repository.queryHistoricalOutcomeStatistics("BTC-USDT", "BUY", 30).isEmpty());
+        var records = List.of(
+                historicalOutcome("a", "BUY", 30, "HIT", "100", "100"),
+                historicalOutcome("b", "BUY", 30, "MISS", "-100", "-100"),
+                historicalOutcome("a", "BUY", 60, "HIT", "80", "80"),
+                historicalOutcome("sell", "SELL", 30, "HIT", "-100", "100"));
+        repository.insertSignalOutcomeEvaluations(records);
+        repository.insertSignalOutcomeEvaluations(records);
+
+        var thirty = repository.queryHistoricalOutcomeStatistics("BTC-USDT", "BUY", 30).orElseThrow();
+        assertEquals(30, thirty.horizonMinutes());
+        assertEquals(2, thirty.sampleCount());
+        assertEquals(0.5, thirty.winRate());
+        assertEquals(0, thirty.averageAlignedReturn());
+        var sixty = repository.queryHistoricalOutcomeStatistics("BTC-USDT", "BUY", 60).orElseThrow();
+        assertEquals(60, sixty.horizonMinutes());
+        assertEquals(1, sixty.sampleCount());
+        assertEquals(0.008, sixty.averageAlignedReturn(), 1e-12);
+        assertTrue(repository.queryHistoricalOutcomeStatistics("BTC-USDT", "HOLD", 30).isEmpty());
+    }
+
+    /** 构造价格、毛收益与方向收益一致的合成回标，重放时复用同一事实身份。 */
+    private ModelSignalOutcomeRecord historicalOutcome(String model, String signal, int horizon,
+            String outcome, String rawReturn, String alignedReturn) {
+        LocalDateTime at = DateTimeUtil.nowUtc().minusHours(2).withSecond(0).withNano(0);
+        BigDecimal entry = new BigDecimal("100");
+        BigDecimal returned = new BigDecimal(rawReturn);
+        BigDecimal exit = entry.add(returned.movePointLeft(2));
+        return new ModelSignalOutcomeRecord("BTC-USDT", "1m", at, model, signal, BigDecimal.ONE,
+                horizon, at.plusMinutes(horizon), entry, exit, returned, new BigDecimal(alignedReturn),
+                BigDecimal.ZERO, outcome, "brief-v1", "feature-v1", "brief-" + model + "-" + horizon, at, at);
     }
 
     private void createProductionTable(String table) throws Exception {

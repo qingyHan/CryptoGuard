@@ -1,20 +1,22 @@
 package com.crypto.api.repository;
 
-import com.crypto.api.exception.ClickHouseQueryException;
-import org.springframework.dao.DataRetrievalFailureException;
+import com.crypto.api.dto.HistoricalOutcomeStatistics;
 import com.crypto.api.dto.ModelDecisionRecord;
+import com.crypto.api.dto.ModelDriftRecord;
+import com.crypto.api.dto.ModelSignalOutcomeRecord;
+import com.crypto.api.dto.ModelSignalRecord;
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.analytics.TechnicalFeatureSnapshot;
 import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
-import com.crypto.common.lineage.MarketDataJdbc;
 import com.crypto.common.constants.MarketDataTables;
-import org.springframework.jdbc.core.ConnectionCallback;
-import com.crypto.api.dto.ModelDriftRecord;
-import com.crypto.api.dto.ModelSignalRecord;
-import com.crypto.api.dto.ModelSignalOutcomeRecord;
+import com.crypto.common.lineage.MarketDataJdbc;
 import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Repository;
@@ -30,6 +32,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -52,6 +55,50 @@ public class FeatureModelRepository {
 
     public FeatureModelRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+    }
+
+    /**
+     * 同一交易对、方向和期限内的已回标样本；仅实测零样本为空，坏聚合不改成合法统计。
+     * 统计集合包含所有非空模型/特征版本，不声称它代表当前单一模型的表现。
+     */
+    public Optional<HistoricalOutcomeStatistics> queryHistoricalOutcomeStatistics(
+            String symbol, String signal, int horizonMinutes) {
+        String sql = "SELECT count() AS sample_count, countIf(outcome = 'HIT') AS hit_count, "
+                + "avg(aligned_return_bps) AS avg_aligned_return_bps "
+                + "FROM ads_signal_outcome_eval_1m FINAL "
+                + "WHERE std_symbol = ? AND timeframe = '1m' AND horizon_minutes = ? AND signal = ? "
+                + "AND model_version != '' AND feature_version != ''";
+        List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, horizonMinutes, signal);
+        if (rows.size() != 1) {
+            throw new DataRetrievalFailureException("Historical outcome aggregate must contain one row");
+        }
+        Map<String, Object> row = rows.getFirst();
+        long samples = outcomeCount(row.get("sample_count"));
+        long hits = outcomeCount(row.get("hit_count"));
+        if (samples < 0 || hits < 0 || hits > samples) {
+            throw new DataRetrievalFailureException("Historical outcome counts are inconsistent");
+        }
+        // ClickHouse 的空集合 avg 可为 NaN，只有确认样本为零时才将其判为 EMPTY。
+        if (samples == 0) {
+            return Optional.empty();
+        }
+        Object average = row.get("avg_aligned_return_bps");
+        if (!(average instanceof Number number) || !Double.isFinite(number.doubleValue())) {
+            throw new DataRetrievalFailureException("Historical outcome average is missing or non-finite");
+        }
+        return Optional.of(new HistoricalOutcomeStatistics(
+                horizonMinutes, samples, (double) hits / samples, number.doubleValue() / 10_000d));
+    }
+
+    private static long outcomeCount(Object value) {
+        if (!(value instanceof Number number)) {
+            throw new DataRetrievalFailureException("Historical outcome count is missing or non-numeric");
+        }
+        try {
+            return new BigDecimal(number.toString()).longValueExact();
+        } catch (ArithmeticException | NumberFormatException invalid) {
+            throw new DataRetrievalFailureException("Historical outcome count is not a supported integer", invalid);
+        }
     }
 
     /**

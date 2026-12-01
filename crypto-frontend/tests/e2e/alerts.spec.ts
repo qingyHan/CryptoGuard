@@ -15,6 +15,68 @@ async function serve(page: Page): Promise<{ lists: string[]; events: unknown[] }
 }
 
 test.describe('alerts', () => {
+  for (const theme of ['dark', 'light'] as const) {
+    test(`keeps optional history evidence honest in ${theme} mode`, async ({ page }, testInfo) => {
+      await serve(page)
+      let status = 'UNAVAILABLE'
+      await page.route('**/api/alerts/15', (route) =>
+        route.fulfill({
+          json: {
+            code: 200,
+            data: {
+              ...CEP_MATCH_ALERT,
+              metadata: {
+                ...CEP_MATCH_ALERT.metadata,
+                brief: {
+                  summary: '项目证据已返回，历史统计单独核验。',
+                  isAdvisoryOnly: true,
+                  historicalHitRateStatus: status,
+                  historicalHitRate: status === 'AVAILABLE' ? { sampleCount: 2, winRate: 0, avgReturn30m: 0 } : null,
+                },
+              },
+            },
+          },
+        }),
+      )
+      await page.setViewportSize({ width: 1440, height: 900 })
+      async function verifyHistory(nextStatus: string, text: string): Promise<void> {
+        status = nextStatus
+        await gotoWithTheme(page, '/alerts?alert=15', theme)
+        const brief = page.getByRole('region', { name: '自动简报' })
+        await expect(brief).toContainText('项目证据已返回，历史统计单独核验。')
+        await expect(brief).toContainText(text)
+        if (status === 'AVAILABLE') {
+          await expect(brief).toContainText('30 分钟方向对齐收益0.00%')
+        } else {
+          await expect(brief).not.toContainText('0.0%')
+        }
+        if (status === 'AVAILABLE' || status === 'UNAVAILABLE') {
+          await brief.scrollIntoViewIfNeeded()
+          await testInfo.attach(`brief-history-${status}-${theme}`, {
+            body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+            contentType: 'image/png',
+          })
+        }
+      }
+      await verifyHistory('UNAVAILABLE', '简报生成时，历史统计读取失败或数据不合格。')
+      await verifyHistory('EMPTY', '简报生成时，尚无同方向已回标样本。')
+      await verifyHistory('NOT_APPLICABLE', '未识别到方向信号，不计算历史命中率。')
+      await verifyHistory('AVAILABLE', '历史命中率0.0%')
+      status = 'UNAVAILABLE'
+      await page.setViewportSize({ width: 390, height: 900 })
+      await gotoWithTheme(page, '/alerts?alert=15', theme)
+      const brief = page.getByRole('region', { name: '自动简报' })
+      await expect(brief).toContainText('简报生成时，历史统计读取失败或数据不合格。')
+      await brief.scrollIntoViewIfNeeded()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+      await testInfo.attach(`brief-history-unavailable-mobile-${theme}`, {
+        body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+        contentType: 'image/png',
+      })
+      expect((await axe(page)).violations).toEqual([])
+    })
+  }
+
   test('shows each CEP condition and its own window without a last-bar substitute', async ({ page }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))

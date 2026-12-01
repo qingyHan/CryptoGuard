@@ -275,7 +275,7 @@ describe('thin marks: size and colour are paired per box and per possible class 
   })
 })
 
-describe('api/queries.ts exposes only its own factories', () => {
+describe.each([QUERIES, 'src/domains/alpha/api/count-queries.ts'])('%s exposes only its own factories', (queryPath) => {
   it('rejects re-exports, type exports and values that are just an import', () => {
     const source = [
       "import { send } from './client'",
@@ -289,7 +289,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       'export const bundle = { send, list: endpoints.list }',
       'export const spread = { ...endpoints }',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => [v.rule, v.line])).toEqual([
+    expect(findAstViolations(queryPath, source).map((v) => [v.rule, v.line])).toEqual([
       ['queries-export-only-own-factories', 4],
       ['queries-export-only-own-factories', 5],
       ['queries-export-only-own-factories', 6],
@@ -309,7 +309,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       '}',
       'export function alphaDetail(id: string) { return queryOptions({ queryKey: ["alpha", id], queryFn: () => send(id) }) }',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source)).toEqual([])
+    expect(findAstViolations(queryPath, source)).toEqual([])
   })
 
   // Functions, arrays and calls can carry imports out as well as a plain re-export can.
@@ -326,7 +326,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       'export class Q { static send = send }',
       'export default { send }',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([3, 4, 5, 6, 7, 8, 9, 10])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([3, 4, 5, 6, 7, 8, 9, 10])
   })
 
   it('rejects an import passed through a local constant', () => {
@@ -341,7 +341,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       'export const t = () => api',
       'export const k = [client] as const',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([4, 6, 8, 9])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([4, 6, 8, 9])
   })
 
   it('accepts self-referencing key factories, spreads, member access on parameters and negative numbers', () => {
@@ -352,7 +352,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       '  list: (filter: { level: string }) => [...alertKeys.lists(), filter.level, -1] as const,',
       '}',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source)).toEqual([])
+    expect(findAstViolations(queryPath, source)).toEqual([])
   })
 
   it('accepts methods, template keys and functions with several returns', () => {
@@ -360,7 +360,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       "export const keys = { detail(id: string) { return ['alerts', id] as const }, tag: (id: string) => `alert-${id}` }",
       'export function pick(id: string) { if (id) { return [id] as const } return [] as const }',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source)).toEqual([])
+    expect(findAstViolations(queryPath, source)).toEqual([])
   })
 
   it('rejects let, getters, template keys built from imports and functions without a return', () => {
@@ -371,14 +371,14 @@ describe('api/queries.ts exposes only its own factories', () => {
       'export const tag = `x-${send}`',
       'export function nothing() { send() }',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([2, 3, 4, 5])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([2, 3, 4, 5])
   })
 
   it('accepts query keys as data, including parameters of key functions', () => {
     const source = [
       "export const alertKeys = { all: ['alerts'] as const, list: (filter: string) => ['alerts', 'list', filter] as const }",
     ].join('\n')
-    expect(findAstViolations(QUERIES, source)).toEqual([])
+    expect(findAstViolations(queryPath, source)).toEqual([])
   })
 
   it('accepts the query-key factory exactly as the TanStack documentation writes it', () => {
@@ -391,7 +391,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       '  detail: (id: number) => [...todoKeys.details(), id] as const,',
       '}',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source)).toEqual([])
+    expect(findAstViolations(queryPath, source)).toEqual([])
   })
 
   it('accepts optional chaining, undefined, spreads of data, operators and defaults that are data', () => {
@@ -405,7 +405,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       "  e: (a: string, b = a) => ['e', b, typeof a] as const,",
       '}',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source)).toEqual([])
+    expect(findAstViolations(queryPath, source)).toEqual([])
   })
 
   it('rejects a parameter whose default value is an import, however it is bound', () => {
@@ -417,7 +417,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       'export const pair = ([first] = [send]) => [first] as const',
       'export const keys = [list] as const',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([3, 4, 5, 6])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([3, 4, 5, 6])
   })
 
   it('rejects locals of a function body, even when they hide a module constant of the same name', () => {
@@ -428,7 +428,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       'export function local() { const key = send; return [key] as const }',
       'export const keep = () => base',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([3, 4])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([3, 4])
   })
 
   it('rejects imports reached through shorthand, spreads, computed keys and conditions', () => {
@@ -441,7 +441,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       'export const e = (f?: string) => [f ?? send] as const',
       "export const g = () => ['x', send?.name] as const",
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([2, 3, 4, 5, 6, 7])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([2, 3, 4, 5, 6, 7])
   })
 
   it('accepts every shape of parameter as data, and calls of sibling key factories', () => {
@@ -454,7 +454,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       '  maybe: () => [keys?.all, keys.rest?.()] as const,',
       '}',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source)).toEqual([])
+    expect(findAstViolations(queryPath, source)).toEqual([])
   })
 
   it('rejects destructured or declared locals, computed members, plain calls and destructured exports', () => {
@@ -468,7 +468,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       'let mutable = 1',
       'export const g = () => [mutable] as const',
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([2, 3, 4, 5, 6, 8])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([2, 3, 4, 5, 6, 8])
   })
 
   it('accepts a factory configured from a variable, and a meta given in shorthand only when it is data', () => {
@@ -480,7 +480,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       "export const b = (meta: { id: string }) => queryOptions({ queryKey: ['b'], queryFn: () => send(), meta })",
       "export const c = queryOptions({ queryKey: ['c'], queryFn: () => send(), meta: send })",
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([6])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([6])
   })
 
   it('reads a factory configuration through constants, and rejects one that could hide a meta', () => {
@@ -495,7 +495,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       "const key = 'meta'",
       "export const e = queryOptions({ queryKey: ['e'], queryFn: () => send(), [key]: send })",
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([4, 5, 6, 7, 9])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([4, 5, 6, 7, 9])
   })
 
   it('accepts the built-in conversions of data in keys, unless the module redefines them', () => {
@@ -504,7 +504,7 @@ describe('api/queries.ts exposes only its own factories', () => {
       "import { send as String } from '@/shared/lib/http'",
       "export const other = (n: number) => ['p', String(n)] as const",
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([1, 3])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([1, 3])
   })
 
   it('requires the meta of a factory to be data, since every consumer of the query receives it', () => {
@@ -514,6 +514,6 @@ describe('api/queries.ts exposes only its own factories', () => {
       "export const leak = queryOptions({ queryKey: ['a'], queryFn: () => send(), meta: { client: send } })",
       "export const ok = (id: string) => queryOptions({ queryKey: ['a', id], queryFn: () => send(id), meta: { id } })",
     ].join('\n')
-    expect(findAstViolations(QUERIES, source).map((v) => v.line)).toEqual([3])
+    expect(findAstViolations(queryPath, source).map((v) => v.line)).toEqual([3])
   })
 })

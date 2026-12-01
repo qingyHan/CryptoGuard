@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+from pydantic import ValidationError
 from tenacity import (
     AsyncRetrying,
     retry_if_exception_type,
@@ -26,6 +27,7 @@ from tenacity import (
 from crypto_cognition_sidecar import __version__
 from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.integrations.java_api.context import get_principal_header
+from crypto_cognition_sidecar.integrations.java_api.outcomes import HistoricalOutcomeStatistics
 
 logger = logging.getLogger(__name__)
 
@@ -81,37 +83,42 @@ class JavaApiClient:
         return self._client
 
     async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        client = await self._ensure()
-        retryer = AsyncRetrying(
-            stop=stop_after_attempt(3),
-            wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
-            retry=retry_if_exception_type((httpx.ConnectError, httpx.ReadTimeout)),
-            reraise=True,
-        )
-        response: httpx.Response | None = None
-        async for attempt in retryer:
-            with attempt:
-                response = await client.get(path, params=params, headers=self._principal_headers())
-        if response is None:
-            raise JavaApiError(path, 0, "no response")
-        if response.status_code >= 400:
-            raise JavaApiError(path, response.status_code, response.text[:500])
-        return self._decode_json(path, response)
+        return await self._request("GET", path, attempts=3, params=params)
 
     async def _post(self, path: str, json_body: dict[str, Any]) -> Any:
+        # 当前唯一 POST 是只读案例召回，保留它原有的有界重试策略。
+        return await self._request("POST", path, attempts=2, json_body=json_body)
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        attempts: int,
+        params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
+    ) -> Any:
         client = await self._ensure()
         retryer = AsyncRetrying(
-            stop=stop_after_attempt(2),
+            stop=stop_after_attempt(attempts),
             wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
             retry=retry_if_exception_type((httpx.ConnectError, httpx.ReadTimeout)),
             reraise=True,
         )
         response: httpx.Response | None = None
-        async for attempt in retryer:
-            with attempt:
-                response = await client.post(
-                    path, json=json_body, headers=self._principal_headers()
-                )
+        try:
+            async for attempt in retryer:
+                with attempt:
+                    response = await client.request(
+                        method,
+                        path,
+                        params=params,
+                        json=json_body,
+                        headers=self._principal_headers(),
+                    )
+        except httpx.HTTPError as error:
+            # 传输层统一失败类型，调用方不用猜底层客户端异常；取消与程序错误不吞掉。
+            raise JavaApiError(path, 0, "transport_unavailable") from error
         if response is None:
             raise JavaApiError(path, 0, "no response")
         if response.status_code >= 400:
@@ -215,15 +222,25 @@ class JavaApiClient:
             raise
 
     async def get_historical_hit_rate(
-        self, symbol: str, signal: str, horizon_minutes: int = 30
-    ) -> dict[str, Any] | None:
+        self, symbol: str, signal: str, horizon_minutes: int
+    ) -> HistoricalOutcomeStatistics | None:
+        endpoint = "/api/internal/model/outcome/hit-rate"
         data = await self._get(
-            "/api/internal/model/outcome/hit-rate",
+            endpoint,
             {"symbol": symbol, "signal": signal, "horizonMinutes": horizon_minutes},
         )
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or "historicalHitRate" not in data:
+            raise JavaApiError(endpoint, 502, "invalid_outcome_statistics")
+        payload = data["historicalHitRate"]
+        if payload is None:
             return None
-        return data.get("historicalHitRate")
+        try:
+            statistics = HistoricalOutcomeStatistics.model_validate(payload)
+        except ValidationError:
+            raise JavaApiError(endpoint, 502, "invalid_outcome_statistics") from None
+        if statistics.horizon_minutes != horizon_minutes:
+            raise JavaApiError(endpoint, 502, "outcome_horizon_mismatch")
+        return statistics
 
     async def get_feature_snapshot(self, symbol: str, ts: str) -> dict[str, Any] | None:
         try:

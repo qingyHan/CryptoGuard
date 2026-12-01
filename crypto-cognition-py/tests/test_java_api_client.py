@@ -23,6 +23,69 @@ def arbitrage_envelope():
     return json.loads(fixture.read_text(encoding="utf-8"))
 
 
+@pytest.fixture
+def outcome_envelope():
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "crypto-api-service/src/test/resources/contracts/model-outcome-statistics.json"
+    )
+    return json.loads(fixture.read_text(encoding="utf-8"))
+
+
+@pytest.mark.asyncio
+async def test_java_statistics_serialization_contract_reaches_the_typed_client(outcome_envelope):
+    envelope = outcome_envelope
+    client = JavaApiClient()
+    client._client = httpx.AsyncClient(
+        base_url="http://java.test",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=envelope)),
+    )
+    try:
+        statistics = await client.get_historical_hit_rate("BTC-USDT", "BUY", 30)
+        assert statistics is not None
+        assert statistics.model_dump(by_alias=True) == envelope["historicalHitRate"]
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method,error_type,attempts",
+    [
+        ("GET", httpx.ReadError, 1),
+        ("GET", httpx.ReadTimeout, 3),
+        ("POST", httpx.ReadError, 1),
+        ("POST", httpx.ConnectError, 2),
+    ],
+)
+async def test_java_transport_has_one_failure_contract_and_keeps_its_retry_budget(
+    method, error_type, attempts
+):
+    called = 0
+
+    def fail(request):
+        nonlocal called
+        called += 1
+        raise error_type("synthetic-sensitive-transport-detail", request=request)
+
+    client = JavaApiClient()
+    client._client = httpx.AsyncClient(
+        base_url="http://java.test", transport=httpx.MockTransport(fail)
+    )
+    try:
+        with pytest.raises(JavaApiError) as rejected:
+            if method == "GET":
+                await client._get("/api/internal/kline")
+            else:
+                await client._post("/api/internal/cases/recall", {"eventId": "event-1", "k": 1})
+        assert called == attempts
+        assert rejected.value.status == 0
+        assert rejected.value.detail == "transport_unavailable"
+        assert "synthetic-sensitive-transport-detail" not in str(rejected.value)
+    finally:
+        await client.close()
+
+
 @pytest.mark.asyncio
 async def test_shared_java_arbitrage_contract_reaches_the_agent_without_reconstruction(
     monkeypatch, arbitrage_envelope
@@ -51,6 +114,116 @@ async def test_shared_java_arbitrage_contract_reaches_the_agent_without_reconstr
         assert AgentOrchestrator._has_project_evidence([step], "BTC-USDT", "套利")
         assert step.observation["events"] == envelope["events"]
         assert step.observation["source"] == envelope["source"]
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "envelope,horizon,expected",
+    [
+        ({"historicalHitRate": None}, 30, "empty"),
+        (
+            {
+                "historicalHitRate": {
+                    "horizonMinutes": 30,
+                    "sampleCount": 2,
+                    "winRate": 0.0,
+                    "averageAlignedReturn": 0.0,
+                }
+            },
+            30,
+            "available",
+        ),
+        (
+            {
+                "historicalHitRate": {
+                    "horizonMinutes": 60,
+                    "sampleCount": 2,
+                    "winRate": 0.5,
+                    "averageAlignedReturn": 0.008,
+                }
+            },
+            60,
+            "available",
+        ),
+        (
+            {
+                "historicalHitRate": {
+                    "horizonMinutes": 60,
+                    "sampleCount": 2,
+                    "winRate": 0.5,
+                    "averageAlignedReturn": 0.008,
+                }
+            },
+            30,
+            "invalid",
+        ),
+        ({}, 30, "invalid"),
+        (
+            {
+                "historicalHitRate": {
+                    "horizonMinutes": 30,
+                    "sampleCount": 0,
+                    "winRate": 0.5,
+                    "averageAlignedReturn": 0.0,
+                }
+            },
+            30,
+            "invalid",
+        ),
+        (
+            {
+                "historicalHitRate": {
+                    "horizonMinutes": 30,
+                    "sampleCount": 2,
+                    "winRate": 2.0,
+                    "averageAlignedReturn": 0.0,
+                }
+            },
+            30,
+            "invalid",
+        ),
+        (
+            {
+                "historicalHitRate": {
+                    "horizonMinutes": 30,
+                    "sampleCount": 2,
+                    "winRate": 0.5,
+                    "averageAlignedReturn": "not-a-number",
+                }
+            },
+            30,
+            "invalid",
+        ),
+    ],
+)
+async def test_history_statistics_http_boundary_preserves_qualification(
+    envelope, horizon, expected
+):
+    client = JavaApiClient()
+    client._client = httpx.AsyncClient(
+        base_url="http://java.test",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=envelope)),
+    )
+    try:
+        if expected == "invalid":
+            with pytest.raises(JavaApiError) as rejected:
+                await client.get_historical_hit_rate("BTC-USDT", "BUY", horizon)
+            assert rejected.value.status == 502
+        else:
+            result = await client.get_historical_hit_rate("BTC-USDT", "BUY", horizon)
+            if expected == "empty":
+                assert result is None
+            else:
+                assert result is not None
+                assert result.horizon_minutes == horizon
+                assert result.sample_count == 2
+                assert result.win_rate == envelope["historicalHitRate"]["winRate"]
+                assert (
+                    result.average_aligned_return
+                    == envelope["historicalHitRate"]["averageAlignedReturn"]
+                )
     finally:
         await client.close()
 

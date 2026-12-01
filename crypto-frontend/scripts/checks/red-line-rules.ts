@@ -306,25 +306,27 @@ export const RED_LINE_RULES: readonly RedLineRule[] = [
   {
     id: 'domain-index-exposes-public-layers',
     description:
-      'A domain index.ts re-exports only model/, ui/, realtime/ and api/queries.ts: never DTOs, endpoints or the HTTP client.',
+      'A domain index.ts re-exports only model/, ui/, realtime/ and qualified api query-option entries: never DTOs, endpoints or the HTTP client.',
     appliesTo: (path) => /^src\/domains\/[^/]+\/index\.ts$/.test(path),
     lineTest: (line) => {
       const specifier = /\bfrom\s+['"]([^'"]+)['"]/.exec(line)?.[1]
       return (
-        specifier !== undefined && !/^\.\/(model|ui|realtime)(\/[\w./-]*)?$|^\.\/api\/queries(\.ts)?$/.test(specifier)
+        specifier !== undefined &&
+        !/^\.\/(model|ui|realtime)(\/[\w./-]*)?$|^\.\/api\/(?:queries|[a-z][a-z-]*-queries)(\.ts)?$/.test(specifier)
       )
     },
   },
   {
     id: 'queries-export-only-own-factories',
-    description: 'api/queries.ts exports its own query and mutation factories; it never re-exports other modules.',
-    appliesTo: (path) => /^src\/domains\/[^/]+\/api\/queries\.ts$/.test(path),
+    description:
+      'Query-option entries export their own query and mutation factories; they never re-export other modules.',
+    appliesTo: (path) => /^src\/domains\/[^/]+\/api\/(?:queries|[a-z][a-z-]*-queries)\.ts$/.test(path),
     pattern: /^\s*export\s[^;]*\bfrom\s+['"]/,
   },
   {
     id: 'no-dto-re-export',
-    description: 'A domain’s public surface (index.ts, api/queries.ts) never re-exports DTO shapes.',
-    appliesTo: (path) => /^src\/domains\/[^/]+\/(index|api\/queries)\.ts$/.test(path),
+    description: 'A domain’s public surface (index.ts and query-option entries) never re-exports DTO shapes.',
+    appliesTo: (path) => /^src\/domains\/[^/]+\/(index|api\/(?:queries|[a-z][a-z-]*-queries))\.ts$/.test(path),
     pattern: /export\s[^;]*from\s+['"][^'"]*dto/,
   },
   {

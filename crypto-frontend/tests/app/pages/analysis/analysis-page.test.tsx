@@ -276,7 +276,22 @@ describe('deep analysis', () => {
       await user.click(screen.getByText('市场上下文'))
       // Opening it reads two endpoints and draws their charts; under a loaded full run that can take
       // longer than the default second, so it is given a few.
-      await screen.findByRole('region', { name: '链上交易所流向' }, { timeout: 5_000 })
+      await screen.findByRole(
+        'region',
+        { name: '链上交易所流向' },
+        {
+          timeout: 5_000,
+          onTimeout: (error) => {
+            const context = screen.getByText('市场上下文').closest('details')
+            error.message += `\nMarket context: ${JSON.stringify({
+              open: context?.open,
+              text: context?.textContent?.slice(0, 2_000),
+              requested: served.asked,
+            })}`
+            return error
+          },
+        },
+      )
       await screen.findByRole('region', { name: '相关性矩阵' }, { timeout: 5_000 })
       expect(served.asked).toContain('/api/analysis/onchain/exchange-flow')
       expect(served.asked).toContain('/api/analysis/correlation')

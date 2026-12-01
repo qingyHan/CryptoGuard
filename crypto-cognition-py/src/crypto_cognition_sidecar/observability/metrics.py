@@ -6,6 +6,20 @@ from enum import StrEnum
 
 from prometheus_client import Counter
 
+from crypto_cognition_sidecar.briefing.models import BriefHistoryStatus
+
+BRIEF_HISTORY_READS = Counter(
+    "cognition_brief_history_reads",
+    "Historical outcome evidence used by automatic alert briefs.",
+    ("status",),
+)
+for _status in BriefHistoryStatus:
+    BRIEF_HISTORY_READS.labels(status=_status.value)
+
+
+def record_brief_history(status: BriefHistoryStatus) -> None:
+    BRIEF_HISTORY_READS.labels(status=status.value).inc()
+
 
 class CepCompilationPath(StrEnum):
     DETERMINISTIC = "deterministic"

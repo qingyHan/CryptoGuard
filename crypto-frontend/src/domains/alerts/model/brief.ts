@@ -1,9 +1,8 @@
 /**
- * The server's automatic brief on an alert, as it arrives in the record's `metadata.brief` or pushed on
- * `/topic/…/alert-brief`. It is written by the cognition sidecar (camelCase) or by the Java fallback
- * (snake_case in places), so every field is read by either spelling; an unreadable field is absent.
+ * Sidecar 生成自动简报，Java 将其保存在 metadata.brief 并推送。
+ * 保留既有两种字段拼写的读取边界；统计必须取得明确资格才能显示数字。
  */
-import type { AlertBrief, BriefEvidence, HitRate } from './record'
+import type { AlertBrief, BriefEvidence, HitRate, HitRateStatus } from './record'
 
 type Fields = Readonly<Record<string, unknown>>
 
@@ -53,10 +52,27 @@ function evidenceOf(value: unknown): BriefEvidence[] {
 function hitRateOf(value: unknown): HitRate | undefined {
   if (!isRecord(value)) return undefined
   const count = either(value, 'sampleCount', 'sample_count')
+  const winRate = finiteOf(either(value, 'winRate', 'win_rate'))
+  const average = finiteOf(either(value, 'avgReturn30m', 'avg_return30m'))
+  if (!countOf(count) || count === 0 || winRate === undefined || winRate < 0 || winRate > 1 || average === undefined) {
+    return undefined
+  }
   return {
-    winRate: finiteOf(either(value, 'winRate', 'win_rate')),
-    sampleCount: countOf(count) ? count : undefined,
-    avgReturn30m: finiteOf(either(value, 'avgReturn30m', 'avg_return30m')),
+    winRate,
+    sampleCount: count,
+    avgReturn30m: average,
+  }
+}
+
+function historyStatusOf(value: unknown): HitRateStatus {
+  switch (value) {
+    case 'AVAILABLE':
+    case 'EMPTY':
+    case 'UNAVAILABLE':
+    case 'NOT_APPLICABLE':
+      return value
+    default:
+      return 'UNKNOWN'
   }
 }
 
@@ -64,13 +80,18 @@ function hitRateOf(value: unknown): HitRate | undefined {
 export function briefOf(value: unknown): AlertBrief | undefined {
   if (!isRecord(value)) return undefined
   const grounded = value['grounded']
+  const status = historyStatusOf(either(value, 'historicalHitRateStatus', 'historical_hit_rate_status'))
+  const rawRate = either(value, 'historicalHitRate', 'historical_hit_rate')
+  const hitRate = status === 'AVAILABLE' ? hitRateOf(rawRate) : undefined
+  const contradictory = (status === 'EMPTY' || status === 'NOT_APPLICABLE') && rawRate !== null && rawRate !== undefined
   return {
     summary: textOf(value['summary']),
     recommendation: textOf(value['recommendation']),
     advisoryOnly: value['isAdvisoryOnly'] !== false,
     grounded: typeof grounded === 'boolean' ? grounded : undefined,
     dataMissingReason: textOf(either(value, 'dataMissingReason', 'data_missing_reason')),
-    hitRate: hitRateOf(either(value, 'historicalHitRate', 'historical_hit_rate')),
+    hitRate,
+    hitRateStatus: contradictory || (status === 'AVAILABLE' && hitRate === undefined) ? 'UNAVAILABLE' : status,
     evidence: evidenceOf(either(value, 'evidenceRefs', 'evidence_refs')),
   }
 }

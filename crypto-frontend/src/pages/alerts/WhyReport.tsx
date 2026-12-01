@@ -2,7 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import { alertQueries, alertTypeText, missingEvidenceText, type AlertRecord } from '@/domains/alerts'
+import {
+  alertQueries,
+  alertTypeText,
+  historicalHitRateText,
+  missingEvidenceText,
+  type AlertRecord,
+} from '@/domains/alerts'
 import {
   auditExtraOf,
   byBusinessTime,
@@ -321,16 +327,19 @@ export function WhyReport({ platform, record }: WhyReportProps): React.JSX.Eleme
           )}
           {record.brief.hitRate !== undefined && (
             <p className="text-xs text-text-2">
-              历史命中率{' '}
-              {record.brief.hitRate.winRate === undefined
-                ? '未提供'
-                : `${(record.brief.hitRate.winRate * 100).toFixed(1)}%`}
-              {' · '}30 分钟平均收益{' '}
-              {record.brief.hitRate.avgReturn30m === undefined
-                ? '未提供'
-                : `${(record.brief.hitRate.avgReturn30m * 100).toFixed(2)}%`}
+              历史命中率 {`${(record.brief.hitRate.winRate * 100).toFixed(1)}%`}
+              {' · '}30 分钟方向对齐收益 {`${(record.brief.hitRate.avgReturn30m * 100).toFixed(2)}%`}
             </p>
           )}
+          <p
+            className={
+              record.brief.hitRateStatus === 'UNAVAILABLE' || record.brief.hitRateStatus === 'UNKNOWN'
+                ? 'text-xs text-warning-fg'
+                : 'text-xs text-text-3'
+            }
+          >
+            {historicalHitRateText(record.brief.hitRateStatus)}
+          </p>
           {record.brief.evidence
             .filter((item) => item.normalized)
             .map((item) => (

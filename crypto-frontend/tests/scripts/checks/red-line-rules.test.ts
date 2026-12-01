@@ -73,6 +73,11 @@ describe('red-line rules: violations', () => {
       "export * from './dto'",
       ['no-dto-re-export', 'queries-export-only-own-factories'],
     ],
+    [
+      'src/domains/alerts/api/count-queries.ts',
+      "export * from './dto'",
+      ['no-dto-re-export', 'queries-export-only-own-factories'],
+    ],
     [TS, '// TODO wire later', ['no-unfinished-work']],
     ['vite.config.ts', '// FIXME later', ['no-unfinished-work']],
     [TEST, "it.skip('x', () => {})", ['no-skipped-tests']],

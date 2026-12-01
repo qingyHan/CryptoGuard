@@ -1,0 +1,8 @@
+{
+  "historicalHitRate": {
+    "horizonMinutes": 30,
+    "sampleCount": 2,
+    "winRate": 0.5,
+    "averageAlignedReturn": 0.008
+  }
+}

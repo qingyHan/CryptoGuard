@@ -566,7 +566,8 @@ describe('alerts workspace · the detail in the dock', () => {
     expect(within(detail).getByText(/不代表单一交易所可执行报价/)).toBeInTheDocument()
     const brief = within(detail).getByRole('region', { name: '自动简报' })
     expect(brief).toHaveTextContent('历史命中率61.0%')
-    expect(brief).toHaveTextContent('30 分钟平均收益0.80%')
+    expect(brief).toHaveTextContent('30 分钟方向对齐收益0.80%')
+    expect(brief).toHaveTextContent('跨模型与特征版本；收益未扣执行成本')
     expect(brief).toHaveTextContent('只读建议')
     expect(brief).toHaveTextContent('query_kline · canonical-kline')
     expect(brief).toHaveTextContent('OBSERVED')
@@ -576,7 +577,12 @@ describe('alerts workspace · the detail in the dock', () => {
     )
   })
 
-  it('says when the brief has no project evidence, and why, calling its references audit anchors [C-A7-37]', async () => {
+  it.each([
+    { status: 'UNAVAILABLE', text: '简报生成时，历史统计读取失败或数据不合格。' },
+    { status: 'EMPTY', text: '简报生成时，尚无同方向已回标样本。' },
+    { status: 'NOT_APPLICABLE', text: '未识别到方向信号，不计算历史命中率。' },
+    { status: 'UNRECOGNIZED', text: '这份简报未提供有效的历史统计资格。' },
+  ])('keeps event evidence and $status historical statistics separate [C-A7-37]', async ({ status, text }) => {
     serveAlerts()
     server.use(
       http.get('/api/alerts/15', () =>
@@ -590,6 +596,7 @@ describe('alerts workspace · the detail in the dock', () => {
               dataMissingReason: 'project_evidence_unavailable',
               evidenceRefs: [{ nodeId: 'n-1', toolName: 'mock', provenance: 'SYNTHETIC' }],
               historicalHitRate: null,
+              historicalHitRateStatus: status,
             },
           },
         })),
@@ -602,6 +609,7 @@ describe('alerts workspace · the detail in the dock', () => {
     expect(brief).toHaveTextContent('审计锚点')
     expect(brief).toHaveTextContent('合成证据，仅作降级参考')
     expect(brief).not.toHaveTextContent('0.0%')
+    expect(brief).toHaveTextContent(text)
   })
 
   it('closes the detail from the detail itself, so the address forgets the alert; collapsing the dock only hides it', async () => {
