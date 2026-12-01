@@ -32,6 +32,61 @@ def outcome_envelope():
     return json.loads(fixture.read_text(encoding="utf-8"))
 
 
+@pytest.fixture
+def feature_envelope():
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "crypto-api-service/src/test/resources/contracts/feature-snapshot.json"
+    )
+    return json.loads(fixture.read_text(encoding="utf-8"))
+
+
+@pytest.mark.asyncio
+async def test_feature_snapshot_preserves_java_fact_identity_and_http_aliases(feature_envelope):
+    envelope = feature_envelope
+
+    def respond(request):
+        assert request.url.path == "/api/internal/feature/snapshot"
+        assert dict(request.url.params) == {
+            "symbol": "BTC-USDT",
+            "ts": "2026-09-16T08:00:00.456Z",
+        }
+        return httpx.Response(200, json=envelope)
+
+    client = JavaApiClient()
+    client._client = httpx.AsyncClient(
+        base_url="http://java.test", transport=httpx.MockTransport(respond)
+    )
+    try:
+        snapshot = await client.get_feature_snapshot("BTC-USDT", "2026-09-16T08:00:00.456Z")
+        assert snapshot == envelope
+        assert snapshot["volume"] == 0.0
+        assert snapshot["realized_volatility_20"] == 0.0
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [404, 503])
+async def test_feature_snapshot_only_treats_missing_fact_as_empty(status):
+    client = JavaApiClient()
+    client._client = httpx.AsyncClient(
+        base_url="http://java.test",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(status, json={"error": "unavailable"})
+        ),
+    )
+    try:
+        if status == 404:
+            assert await client.get_feature_snapshot("BTC-USDT", "2026-09-16T08:00:00Z") is None
+        else:
+            with pytest.raises(JavaApiError) as rejected:
+                await client.get_feature_snapshot("BTC-USDT", "2026-09-16T08:00:00Z")
+            assert rejected.value.status == 503
+    finally:
+        await client.close()
+
+
 @pytest.mark.asyncio
 async def test_java_statistics_serialization_contract_reaches_the_typed_client(outcome_envelope):
     envelope = outcome_envelope

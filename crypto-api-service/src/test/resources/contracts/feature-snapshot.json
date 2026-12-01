@@ -1,0 +1,21 @@
+{
+  "symbol": "BTC-USDT",
+  "timeframe": "1m",
+  "snapshot_time": "2026-09-16T07:59:00",
+  "rsi": 50.25,
+  "macd_ratio": 0.0012,
+  "realized_volatility_20": 0.0,
+  "regime": "FLAT",
+  "volume": 0.0,
+  "feature_version": "technical-1m-fixture",
+  "source_window_start": "2026-09-16T06:00:00",
+  "source_window_end": "2026-09-16T08:00:00",
+  "lookback_bars": 120,
+  "feature_set_hash": "fixture-input-hash",
+  "closed_at": "2026-09-16T08:00:00",
+  "available_at": "2026-09-16T08:00:00.123",
+  "feature_spec_digest": "fixture-spec-digest",
+  "fact_id": "fixture-published-fact",
+  "provenance": "DERIVED",
+  "source": "clickhouse/ads_feature_snapshot_1m"
+}

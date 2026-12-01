@@ -1,5 +1,6 @@
 package com.crypto.api.cognition.impl;
 
+import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,7 @@ import static org.mockito.Mockito.*;
 
 class ModelPredictionSourceImplTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final ModelPredictionSourceImpl source = new ModelPredictionSourceImpl(jdbc);
+    private final ModelPredictionSourceImpl source = new ModelPredictionSourceImpl(new FeatureModelRepository(jdbc));
     private final MarketEvent event = MarketEvent.builder().symbol("BTC-USDT")
             .triggerTime(LocalDateTime.parse("2026-09-16T08:00:00")).build();
 

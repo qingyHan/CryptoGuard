@@ -636,7 +636,7 @@ class ClickHouseRepositoryIntegrationTest {
                 "SELECT uniqExact(decision_trace_id) FROM ads_decision_trace_event WHERE symbol = ? AND signal_source = 'rule'", Long.class, symbol));
         assertEquals(2L, jdbcTemplate.queryForObject(
                 "SELECT count() FROM ads_decision_quality_fact WHERE symbol = ? AND decision_source = 'MODEL_SIGNAL' AND signal_source = 'rule'", Long.class, symbol));
-        var evidence = new com.crypto.api.cognition.impl.ModelPredictionSourceImpl(jdbcTemplate).predictionAt(
+        var evidence = new com.crypto.api.cognition.impl.ModelPredictionSourceImpl(new FeatureModelRepository(jdbcTemplate)).predictionAt(
                 com.crypto.cognition.evidence.model.MarketEvent.builder().symbol(symbol)
                         .triggerTime(decidedAt.plusNanos(50_000_000)).build());
         assertEquals("BUY", evidence.get("signal"), "A later correction must not appear in an earlier event's evidence");
@@ -712,12 +712,39 @@ class ClickHouseRepositoryIntegrationTest {
         models.insertFeatureSnapshots(List.of(correction));
         var event = com.crypto.cognition.evidence.model.MarketEvent.builder()
                 .symbol("EVENT-USDT").triggerTime(eventTime).build();
-        var evidence = new com.crypto.api.cognition.impl.FeatureSourceImpl(jdbcTemplate).snapshotAt(event);
+        var source = new com.crypto.api.cognition.impl.FeatureSourceImpl(models);
+        var evidence = source.snapshotAt(event);
         assertEquals(com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.publicationId(initial), evidence.get("fact_id"));
         var laterEvent = com.crypto.cognition.evidence.model.MarketEvent.builder()
                 .symbol("EVENT-USDT").triggerTime(eventTime.plusSeconds(1)).build();
-        var later = new com.crypto.api.cognition.impl.FeatureSourceImpl(jdbcTemplate).snapshotAt(laterEvent);
+        var later = source.snapshotAt(laterEvent);
         assertEquals(com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.publicationId(correction), later.get("fact_id"));
+        var controller = new com.crypto.api.cognition.sidecar.InternalDataController(
+                jdbcTemplate, repository, mock(JdbcTemplate.class), mock(AlertService.class),
+                mock(com.crypto.api.repository.AlertRecordMapper.class),
+                mock(com.crypto.api.service.ReleaseGateService.class),
+                mock(com.crypto.api.service.DataFlowMonitorService.class),
+                mock(com.crypto.api.service.LatencyMonitorService.class),
+                mock(com.crypto.api.service.SourceHealthEvidenceService.class),
+                mock(com.crypto.cognition.evidence.source.OrderbookSource.class),
+                mock(com.crypto.api.service.DqDiagnosisService.class),
+                new com.crypto.api.cognition.impl.ModelPredictionSourceImpl(models), source, models);
+        Map<?, ?> callback = assertInstanceOf(Map.class,
+                controller.getFeatureSnapshot("EVENT-USDT", eventTime.toString()));
+        assertEquals(evidence.get("fact_id"), callback.get("fact_id"));
+        assertEquals(initial.ts(), callback.get("snapshot_time"));
+        assertEquals(initial.sourceWindowStart(), callback.get("source_window_start"));
+        assertEquals(initial.sourceWindowEnd(), callback.get("source_window_end"));
+        assertEquals(initial.closedAt(), callback.get("closed_at"));
+        assertEquals(eventTime, callback.get("available_at"));
+        assertEquals(initial.lookbackBars(), ((Number) callback.get("lookback_bars")).intValue());
+        assertEquals(initial.featureSetHash(), callback.get("feature_set_hash"));
+        Map<?, ?> laterCallback = assertInstanceOf(Map.class,
+                controller.getFeatureSnapshot("EVENT-USDT", eventTime.plusSeconds(1).toString()));
+        assertEquals(later.get("fact_id"), laterCallback.get("fact_id"));
+        var before = assertInstanceOf(org.springframework.http.ResponseEntity.class,
+                controller.getFeatureSnapshot("EVENT-USDT", eventTime.minusNanos(1_000_000).toString()));
+        assertEquals(404, before.getStatusCode().value());
     }
 
     private TechnicalFeatureSnapshot featureMeasurement(String symbol, String timeframe, LocalDateTime ts, int minutes) {

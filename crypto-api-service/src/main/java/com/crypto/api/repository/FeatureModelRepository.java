@@ -6,6 +6,7 @@ import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.dto.ModelSignalOutcomeRecord;
 import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.common.analytics.TechnicalFeatureSnapshot;
 import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
 import com.crypto.common.constants.MarketDataTables;
@@ -30,6 +31,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -49,12 +51,61 @@ public class FeatureModelRepository {
 
     private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter CLICKHOUSE_DATETIME64_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     private static final Pattern SAFE_SYMBOL_PATTERN = Pattern.compile("^[A-Za-z0-9._\\-:]{1,40}$");
     private static final Pattern SAFE_MODEL_PATTERN = Pattern.compile("^[A-Za-z0-9._\\-:]{1,64}$");
     private static final Pattern SAFE_TIMEFRAME_PATTERN = Pattern.compile("^(1m|5m|15m|1h)$");
 
     public FeatureModelRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+    }
+
+    /** 查询事件时点已确认发布的特征；空结果与存储失败保持不同结果。 */
+    public Map<String, Object> queryFeatureSnapshotAt(String symbol, LocalDateTime observedAt) {
+        String sql = "SELECT std_symbol AS symbol, timeframe, ts, rsi, macd, vol, macd_ratio, "
+                + "realized_volatility_20, trend, feature_version, source_window_start, source_window_end, "
+                + "lookback_bars, feature_set_hash, closed_at, available_at, feature_spec_digest, fact_id "
+                + "FROM " + MarketDataTables.FEATURE_AS_OF + "(observed_at = toDateTime64(?, 3, 'UTC')) "
+                + "WHERE std_symbol = ? "
+                + "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
+        List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (String field : List.of("symbol", "timeframe", "trend", "feature_version", "feature_set_hash",
+                    "feature_spec_digest", "fact_id")) {
+                row.put(field, rs.getString(field));
+            }
+            for (String field : List.of("rsi", "macd", "vol", "macd_ratio", "realized_volatility_20")) {
+                row.put(field, rs.getBigDecimal(field));
+            }
+            for (String field : List.of("ts", "source_window_start", "source_window_end", "closed_at", "available_at")) {
+                row.put(field, JdbcTimes.utcDateTime(rs, field));
+            }
+            row.put("lookback_bars", rs.getObject("lookback_bars"));
+            return row;
+        }, observedAt.truncatedTo(ChronoUnit.MILLIS).format(CLICKHOUSE_DATETIME64_FORMATTER), symbol);
+        return rows.isEmpty() ? Map.of() : rows.getFirst();
+    }
+
+    /** 决策按实际决策时间读取，不用修订后的输入改写事件时点。 */
+    public Map<String, Object> queryModelPredictionAt(String symbol, LocalDateTime observedAt) {
+        String sql = "SELECT model_name, signal, score, gate_status, gate_action, recommendation_status, "
+                + "model_version, feature_version, decided_at AS ts, timeframe "
+                + "FROM ads_model_active_decision WHERE std_symbol = ? "
+                + "AND decided_at <= toDateTime64(?, 3, 'UTC') "
+                + "ORDER BY decided_at DESC, decision_id DESC LIMIT 1";
+        List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("symbol", symbol);
+            for (String field : List.of("model_name", "signal", "gate_status", "gate_action",
+                    "recommendation_status", "model_version", "feature_version", "timeframe")) {
+                row.put(field, rs.getString(field));
+            }
+            row.put("score", rs.getBigDecimal("score"));
+            row.put("ts", JdbcTimes.utcDateTime(rs, "ts"));
+            return row;
+        }, symbol, observedAt.truncatedTo(ChronoUnit.MILLIS).format(CLICKHOUSE_DATETIME64_FORMATTER));
+        return rows.isEmpty() ? Map.of() : rows.getFirst();
     }
 
     /**

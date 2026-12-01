@@ -15,9 +15,9 @@ import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.cognition.caselib.PgvectorClient;
 import com.crypto.cognition.evidence.model.MarketEvent;
+import com.crypto.cognition.evidence.source.FeatureSource;
 import com.crypto.cognition.evidence.source.ModelPredictionSource;
 import com.crypto.cognition.evidence.source.OrderbookSource;
-import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
@@ -65,6 +65,7 @@ public class InternalDataController {
     private final OrderbookSource orderbookSource;
     private final DqDiagnosisService dqDiagnosisService;
     private final ModelPredictionSource modelPredictionSource;
+    private final FeatureSource featureSource;
     private final FeatureModelRepository featureModelRepository;
 
     // X-Internal-Token 鉴权已统一移交 InternalApiAuthInterceptor。
@@ -82,6 +83,7 @@ public class InternalDataController {
             OrderbookSource orderbookSource,
             DqDiagnosisService dqDiagnosisService,
             ModelPredictionSource modelPredictionSource,
+            FeatureSource featureSource,
             FeatureModelRepository featureModelRepository) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.clickHouseRepository = clickHouseRepository;
@@ -95,6 +97,7 @@ public class InternalDataController {
         this.orderbookSource = orderbookSource;
         this.dqDiagnosisService = dqDiagnosisService;
         this.modelPredictionSource = modelPredictionSource;
+        this.featureSource = featureSource;
         this.featureModelRepository = featureModelRepository;
     }
 
@@ -372,17 +375,20 @@ public class InternalDataController {
             @RequestParam String symbol,
             @RequestParam String ts) {
         try {
-            String sql = "SELECT std_symbol AS symbol, timeframe, ts AS snapshot_time, rsi, " +
-                    "macd_ratio, realized_volatility_20, trend AS regime, vol AS volume, " +
-                    "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, " +
-                    "closed_at, available_at, feature_spec_digest, fact_id " +
-                    "FROM " + MarketDataTables.FEATURE_AS_OF + "(observed_at = toDateTime64(?, 3, 'UTC')) WHERE std_symbol = ? " +
-                    "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql,
-                    parseTs(ts).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")), symbol);
-            if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
+            Map<String, Object> snapshot = featureSource.snapshotAt(MarketEvent.builder()
+                    .symbol(symbol).triggerTime(parseTs(ts)).build());
+            if (snapshot.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
+            // 仅在 HTTP 边界保留既有别名，事实选择和时间映射由证据端口共用。
+            Map<String, Object> response = new LinkedHashMap<>();
+            for (String field : List.of("symbol", "timeframe", "rsi", "macd_ratio", "realized_volatility_20",
+                    "feature_version", "source_window_start", "source_window_end", "lookback_bars",
+                    "feature_set_hash", "closed_at", "available_at", "feature_spec_digest", "fact_id")) {
+                response.put(field, snapshot.get(field));
+            }
+            response.put("snapshot_time", snapshot.get("ts"));
+            response.put("regime", snapshot.get("trend"));
+            response.put("volume", snapshot.get("vol"));
             // ADS 特征由 Flink/调度任务计算后落库，不是交易所直接观测值。
-            Map<String, Object> response = new LinkedHashMap<>(rows.get(0));
             response.put("provenance", "DERIVED");
             response.put("source", "clickhouse/ads_feature_snapshot_1m");
             return response;

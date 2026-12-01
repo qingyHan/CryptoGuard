@@ -1,6 +1,7 @@
 package com.crypto.api.cognition.sidecar;
 
 import com.crypto.api.config.GlobalExceptionHandler;
+import com.crypto.api.cognition.impl.FeatureSourceImpl;
 import com.crypto.api.dto.HistoricalOutcomeStatistics;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.entity.AlertRecordPO;
@@ -18,6 +19,7 @@ import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import com.crypto.cognition.evidence.source.ModelPredictionSource;
+import com.crypto.cognition.evidence.source.FeatureSource;
 import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.common.entity.AlertRecord;
 
@@ -39,12 +41,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.sql.ResultSet;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -62,6 +67,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -183,6 +189,9 @@ class InternalDataControllerTest {
 
     @Mock
     private ModelPredictionSource modelPredictionSource;
+
+    @Mock
+    private FeatureSource featureSource;
 
     @Test
     void getOpsRuntimeEvidenceShouldAggregateReadOnlyRuntimeSignals() {
@@ -452,7 +461,7 @@ class InternalDataControllerTest {
     @Test
     void getFeatureSnapshotShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(featureSource.snapshotAt(any()))
                 .thenThrow(sensitiveFailure("ads_feature_snapshot_1m"));
 
         ResponseEntity<?> response = captureControllerLogs(() ->
@@ -467,14 +476,63 @@ class InternalDataControllerTest {
     @Test
     void getFeatureSnapshotShouldMarkAdsRowAsDerived() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
-                .thenReturn(List.of(Map.of("symbol", "BTC-USDT", "feature_version", "feature-1")));
+        when(featureSource.snapshotAt(any()))
+                .thenReturn(Map.of("symbol", "BTC-USDT", "feature_version", "feature-1"));
 
         Object response = controller.getFeatureSnapshot("BTC-USDT", "2026-06-19T00:00:00");
 
         assertTrue(response instanceof Map<?, ?>);
         assertEquals("DERIVED", ((Map<?, ?>) response).get("provenance"));
         assertEquals("clickhouse/ads_feature_snapshot_1m", ((Map<?, ?>) response).get("source"));
+    }
+
+    @Test
+    void featureSnapshotUsesTheEventPortAndPreservesTheSharedPythonWireContract() throws Exception {
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules()
+                .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        var expected = json.readTree(getClass().getResourceAsStream("/contracts/feature-snapshot.json"));
+        ResultSet row = mock(ResultSet.class);
+        for (String field : List.of("symbol", "timeframe", "feature_version", "feature_set_hash",
+                "feature_spec_digest", "fact_id")) {
+            when(row.getString(field)).thenReturn(expected.path(field).asText());
+        }
+        when(row.getString("trend")).thenReturn(expected.path("regime").asText());
+        for (String field : List.of("rsi", "macd_ratio", "realized_volatility_20")) {
+            when(row.getBigDecimal(field)).thenReturn(expected.path(field).decimalValue());
+        }
+        when(row.getBigDecimal("vol")).thenReturn(expected.path("volume").decimalValue());
+        when(row.getBigDecimal("macd")).thenReturn(BigDecimal.ZERO);
+        for (String field : List.of("source_window_start", "source_window_end", "closed_at", "available_at")) {
+            when(row.getObject(field, LocalDateTime.class))
+                    .thenReturn(LocalDateTime.parse(expected.path(field).asText()));
+        }
+        when(row.getObject("ts", LocalDateTime.class))
+                .thenReturn(LocalDateTime.parse(expected.path("snapshot_time").asText()));
+        when(row.getObject("lookback_bars")).thenReturn(expected.path("lookback_bars").intValue());
+        when(clickHouseJdbcTemplate.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Map<String, Object>>>any(),
+                eq("2026-09-16 08:00:00.456"), eq("BTC-USDT"))).thenAnswer(invocation -> {
+            RowMapper<Map<String, Object>> mapper = invocation.getArgument(1);
+            return List.of(mapper.mapRow(row, 0));
+        });
+        var source = new FeatureSourceImpl(new FeatureModelRepository(clickHouseJdbcTemplate));
+        var controller = newController(source);
+        var response = controller.getFeatureSnapshot("BTC-USDT", "2026-09-16T16:00:00.456789+08:00");
+        assertEquals(expected, json.readTree(json.writeValueAsString(response)));
+        verifyNoInteractions(featureSource);
+    }
+
+    @Test
+    void featureSnapshotDistinguishesNoPublishedFactFromInvalidEventTime() throws Exception {
+        when(featureSource.snapshotAt(any())).thenReturn(Map.of());
+        var mvc = MockMvcBuilders.standaloneSetup(newController())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/internal/feature/snapshot")
+                .param("symbol", "BTC-USDT").param("ts", "2026-09-16T08:00:00Z"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.error").value("no_snapshot"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/internal/feature/snapshot")
+                .param("symbol", "BTC-USDT").param("ts", "invalid-time"))
+                .andExpect(status().isBadRequest());
+        verify(featureSource).snapshotAt(any());
     }
 
     @Test
@@ -708,6 +766,10 @@ class InternalDataControllerTest {
     }
 
     private InternalDataController newController() {
+        return newController(featureSource);
+    }
+
+    private InternalDataController newController(FeatureSource source) {
         return new InternalDataController(
                 clickHouseJdbcTemplate,
                 clickHouseRepository,
@@ -721,6 +783,7 @@ class InternalDataControllerTest {
                 orderbookSource,
                 dqDiagnosisService,
                 modelPredictionSource,
+                source,
                 new FeatureModelRepository(clickHouseJdbcTemplate));
     }
 

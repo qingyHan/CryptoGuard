@@ -1,6 +1,7 @@
 package com.crypto.api.cognition.impl;
 
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.cognition.caselib.CaseLibraryService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import org.junit.jupiter.api.Test;
@@ -65,7 +66,7 @@ class EvidenceSourcesFailurePropagationTest {
     @Test
     void featureSourcePropagatesStorageFailureAndReturnsEmptyOnNoRows() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        FeatureSourceImpl source = new FeatureSourceImpl(jdbc);
+        FeatureSourceImpl source = new FeatureSourceImpl(new FeatureModelRepository(jdbc));
 
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<java.util.Map<String, Object>>>any(),
                 any(Object[].class))).thenReturn(List.of());
