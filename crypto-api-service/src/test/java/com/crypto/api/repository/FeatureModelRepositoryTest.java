@@ -98,16 +98,26 @@ class FeatureModelRepositoryTest {
     }
 
     @Test
-    void existsFeatureSnapshotShouldPropagateFailureWithoutLoggingPayload() {
+    void featurePublicationLookupShouldPropagateFailureWithoutLoggingPayload() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
                 .thenThrow(sensitiveFailure());
 
         ClickHouseQueryException failure = captureRepositoryLogs(() ->
                 assertThrows(ClickHouseQueryException.class, () ->
-                        repository.existsFeatureSnapshot("BTC-USDT", "1m", sampleTs())));
+                        repository.isFeaturePublished(sampleFeature())));
 
-        assertEquals("existsFeatureSnapshot", failure.getSqlKey());
+        assertEquals("isFeaturePublished", failure.getSqlKey());
+    }
+
+    private com.crypto.common.analytics.TechnicalFeatureSnapshot sampleFeature() {
+        var start = sampleTs();
+        return new com.crypto.common.analytics.TechnicalFeatureSnapshot("BTC-USDT", "1m", start,
+                java.math.BigDecimal.TEN, java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+                com.crypto.common.analytics.TechnicalFeatureSnapshot.Trend.FLAT, "technical-1m",
+                start.minusMinutes(119), start.plusMinutes(1), 120, "a".repeat(64),
+                java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, start.plusMinutes(1), start.plusMinutes(1),
+                "synthetic-contract", java.util.stream.LongStream.rangeClosed(1,120).boxed().toList());
     }
 
     @Test

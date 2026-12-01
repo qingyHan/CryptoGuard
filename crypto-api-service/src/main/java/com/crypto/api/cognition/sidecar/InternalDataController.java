@@ -1,5 +1,7 @@
 package com.crypto.api.cognition.sidecar;
 
+import com.crypto.common.constants.MarketDataTables;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.entity.AlertRecordPO;
@@ -29,6 +31,7 @@ import jakarta.validation.Valid;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Supplier;
+import com.crypto.cognition.caselib.PgvectorClient;
 
 /**
  * Internal Data API — Python AI Sidecar 回调专用
@@ -391,10 +394,11 @@ public class InternalDataController {
             String sql = "SELECT std_symbol AS symbol, timeframe, ts AS snapshot_time, rsi, " +
                     "macd_ratio, realized_volatility_20, trend AS regime, vol AS volume, " +
                     "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, " +
-                    "closed_at, available_at, feature_spec_digest " +
-                    "FROM ads_feature_snapshot_1m FINAL WHERE std_symbol = ? AND ts <= ? " +
+                    "closed_at, available_at, feature_spec_digest, fact_id " +
+                    "FROM " + MarketDataTables.FEATURE_AS_OF + "(observed_at = toDateTime64(?, 3, 'UTC')) WHERE std_symbol = ? " +
                     "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
+            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql,
+                    parseTs(ts).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")), symbol);
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
             // ADS 特征由 Flink/调度任务计算后落库，不是交易所直接观测值。
             Map<String, Object> response = new LinkedHashMap<>(rows.get(0));
@@ -498,7 +502,7 @@ public class InternalDataController {
             String pgVec = String.valueOf(representation.get("vector"));
             String digest = String.valueOf(representation.get("representation_digest"));
             if (pgVec == null || pgVec.isBlank() || "null".equalsIgnoreCase(pgVec)
-                    || !com.crypto.cognition.caselib.PgvectorClient.REPRESENTATION_DIGEST.equalsIgnoreCase(digest)) {
+                    || !PgvectorClient.REPRESENTATION_DIGEST.equalsIgnoreCase(digest)) {
                 return Map.of(
                         "cases", List.of(),
                         "count", 0,
@@ -510,12 +514,12 @@ public class InternalDataController {
                     "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
                     "status, outcome_version, created_at, 1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity " +
                     "FROM cog_case_library WHERE status = 'COMPLETED' " +
-                    "AND outcome_version = '" + com.crypto.cognition.caselib.PgvectorClient.OUTCOME_VERSION + "' " +
+                    "AND outcome_version = '" + PgvectorClient.OUTCOME_VERSION + "' " +
                     "AND representation_vector IS NOT NULL " +
                     "AND representation_digest = ? AND case_id <> ? " +
                     "ORDER BY representation_vector <-> ?::vector LIMIT ?";
             List<Map<String, Object>> cases = pgJdbcTemplate.queryForList(
-                    sql, pgVec, com.crypto.cognition.caselib.PgvectorClient.REPRESENTATION_DIGEST,
+                    sql, pgVec, PgvectorClient.REPRESENTATION_DIGEST,
                     eventId, pgVec, k);
             return Map.of(
                     "cases", cases,

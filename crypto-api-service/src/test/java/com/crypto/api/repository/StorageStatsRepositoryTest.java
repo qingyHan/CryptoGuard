@@ -30,6 +30,22 @@ import static org.mockito.Mockito.doThrow;
 class StorageStatsRepositoryTest {
 
     @ParameterizedTest
+    @ValueSource(strings = {"ads_feature_snapshot_1m", "dws_kline_5m", "dws_kline_15m", "dws_kline_1h"})
+    void marketFreshnessUsesQualifiedFactsWhileWriteRateRemainsPhysical(String table) {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        String view = com.crypto.common.constants.MarketDataTables.currentView(table).orElseThrow();
+        String timeColumn = table.startsWith("ads_") ? "ts" : "open_time";
+        LocalDateTime latest = LocalDateTime.of(2026, 12, 1, 0, 0);
+        when(jdbc.queryForObject("SELECT max(" + timeColumn + ") FROM " + view, LocalDateTime.class)).thenReturn(latest);
+        when(jdbc.queryForObject(eq("SELECT count() FROM " + table + " WHERE " + timeColumn + " >= ?"),
+                eq(Long.class), org.mockito.ArgumentMatchers.any(LocalDateTime.class))).thenReturn(2L);
+        var repository = new StorageStatsRepository(jdbc);
+
+        assertEquals(latest, repository.queryMaxTime(table, timeColumn));
+        assertEquals(2L, repository.countRowsLastSeconds(table, timeColumn, 60));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"countRowsLastSeconds", "queryMaxTime", "existsRowAtTimestamp",
             "queryTableColumns", "queryTableEngine", "queryTableStorageStats"})
     void storageFailureIsNeverAnEmptyOrZeroResult(String operation) {
@@ -88,13 +104,13 @@ class StorageStatsRepositoryTest {
         LocalDateTime expected = LocalDateTime.of(2026, 4, 16, 12, 30);
 
         when(jdbcTemplate.queryForObject(
-                "SELECT max(ts) FROM ads_feature_snapshot_1m",
+                "SELECT max(ts) FROM v_ads_feature_snapshot_current",
                 LocalDateTime.class)).thenReturn(expected);
 
         LocalDateTime actual = repository.queryMaxTime("ads_feature_snapshot_1m", "ts");
 
         assertEquals(expected, actual);
-        verify(jdbcTemplate).queryForObject("SELECT max(ts) FROM ads_feature_snapshot_1m", LocalDateTime.class);
+        verify(jdbcTemplate).queryForObject("SELECT max(ts) FROM v_ads_feature_snapshot_current", LocalDateTime.class);
     }
 
     @Test

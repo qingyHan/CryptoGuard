@@ -9,6 +9,7 @@ import com.crypto.api.entity.ModelRegistryEntryEntity;
 import com.crypto.api.repository.ModelRegistryAuditMapper;
 import com.crypto.api.repository.ModelRegistryEntryMapper;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,15 +69,9 @@ public class ModelVersionRegistry {
     }
 
     public String featureVersion(String timeframe) {
-        String base = featureVersion();
         String safeTimeframe = timeframe == null || timeframe.isBlank() ? "1m" : timeframe.trim();
-        if ("1m".equalsIgnoreCase(safeTimeframe)) {
-            return base;
-        }
-        if (base.contains("-1m-")) {
-            return base.replace("-1m-", "-" + safeTimeframe + "-");
-        }
-        return base + "." + safeTimeframe;
+        return TechnicalFeatureSnapshotFactory.featureVersion(featureVersion(), safeTimeframe.toLowerCase(Locale.ROOT),
+                properties.getFeatureLookbackBars());
     }
 
     public String modelVersion(String modelName) {

@@ -2,11 +2,14 @@ package com.crypto.api.repository;
 
 import com.crypto.common.entity.KlineData;
 import com.crypto.api.config.ModelProperties;
-import com.crypto.api.dto.FeatureSnapshotRecord;
+import com.crypto.common.analytics.TechnicalFeatureSnapshot;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.LiveFeaturePolicy;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.BeforeAll;
+import com.crypto.common.constants.MarketDataTables;
+import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -69,6 +72,34 @@ class ClickHouseRepositoryIntegrationTest {
                     .withPortBindings(new PortBinding(Ports.Binding.bindIpAndPort("127.0.0.1", 0), new ExposedPort(8123))))
             .waitingFor(Wait.forHttp("/ping").forStatusCode(200));
 
+    @BeforeAll
+    static void createProductionSchema() throws Exception {
+        Class.forName("com.clickhouse.jdbc.ClickHouseDriver");
+        var resources = new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+                .getResources("classpath*:db/clickhouse/schema-*.sql");
+        java.util.TreeMap<String, org.springframework.core.io.Resource> migrations = new java.util.TreeMap<>();
+        for (var resource : resources) {
+            String filename = java.util.Objects.requireNonNull(resource.getFilename());
+            var previous = migrations.putIfAbsent(filename, resource);
+            if (previous != null) assertEquals(previous.getContentAsString(StandardCharsets.UTF_8),
+                    resource.getContentAsString(StandardCharsets.UTF_8), "Duplicate migration resources must agree");
+        }
+        assertTrue(migrations.containsKey("schema-v202612010001-market-data-revisions.sql"));
+        for (var resource : migrations.values()) {
+            var result = CLICKHOUSE.execInContainer("clickhouse-client", "--database", "read_contract",
+                    "--user", "default", "--password", "synthetic-verification-only", "--multiquery", "--query",
+                    resource.getContentAsString(StandardCharsets.UTF_8));
+            assertEquals(0, result.getExitCode(), resource.getFilename() + ": " + result.getStderr());
+        }
+    }
+
+    private final LocalDateTime fixtureMidnight = DateTimeUtil.nowUtc().toLocalDate().minusDays(1).atStartOfDay();
+    private long fixtureRevision;
+
+    private String fixtureStamp(int hour, int minute) {
+        return fixtureMidnight.plusHours(hour).plusMinutes(minute).format(DATE_TIME_FORMATTER);
+    }
+
     private ClickHouseRepository repository;
     private JdbcTemplate jdbcTemplate;
     private HikariDataSource dataSource;
@@ -87,32 +118,12 @@ class ClickHouseRepositoryIntegrationTest {
         jdbcTemplate = new JdbcTemplate(ds);
         repository = new ClickHouseRepository(jdbcTemplate);
 
-        // Create tables
-        jdbcTemplate.execute("""
-            CREATE TABLE IF NOT EXISTS kline_data (
-                symbol String,
-                `interval` String,
-                open_time DateTime,
-                close_time DateTime,
-                open Decimal(18, 8),
-                high Decimal(18, 8),
-                low Decimal(18, 8),
-                close Decimal(18, 8),
-                volume Decimal(18, 8),
-                quote_volume Decimal(30, 8),
-                trades UInt32,
-                insert_time DateTime DEFAULT now()
-            ) ENGINE = ReplacingMergeTree(insert_time)
-            PARTITION BY toYYYYMM(open_time)
-            ORDER BY (symbol, `interval`, open_time)
-            """);
-
-        for (String table : List.of("ads_feature_snapshot_1m", "ads_model_signal_1m", "ads_model_signal_active_1m",
-                "ads_signal_outcome_eval_1m", "ads_onchain_exchange_flow_1h")) {
-            jdbcTemplate.execute("TRUNCATE TABLE IF EXISTS " + table);
+        fixtureRevision = 0;
+        for (String table : jdbcTemplate.queryForList(
+                "SELECT name FROM system.tables WHERE database = currentDatabase() AND engine NOT IN ('View', 'MaterializedView')",
+                String.class)) {
+            jdbcTemplate.execute("TRUNCATE TABLE `" + table.replace("`", "``") + "`");
         }
-        // Clear data
-        jdbcTemplate.execute("TRUNCATE TABLE IF EXISTS kline_data");
     }
 
     @AfterEach
@@ -126,17 +137,17 @@ class ClickHouseRepositoryIntegrationTest {
                              double volume) {
         jdbcTemplate.update(
                 "INSERT INTO kline_data (symbol, `interval`, open_time, close_time, " +
-                        "open, high, low, close, volume, quote_volume, trades) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        "open, high, low, close, volume, quote_volume, trades, version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 symbol, interval, openTime, closeTime,
                 BigDecimal.valueOf(open), BigDecimal.valueOf(high),
                 BigDecimal.valueOf(low), BigDecimal.valueOf(close),
-                BigDecimal.valueOf(volume), BigDecimal.valueOf(volume * close), 100);
+                BigDecimal.valueOf(volume), BigDecimal.valueOf(volume * close), 100, ++fixtureRevision);
     }
 
     private void insertRecentKline(String symbol, int minutesAgo,
                                    double open, double high, double low, double close,
                                    double volume) {
-        LocalDateTime openTime = LocalDateTime.now().minusMinutes(minutesAgo);
+        LocalDateTime openTime = DateTimeUtil.nowUtc().minusMinutes(minutesAgo);
         LocalDateTime closeTime = openTime.plusMinutes(1);
         insertKline(
                 symbol,
@@ -153,11 +164,11 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     @DisplayName("queryKlineData returns correct rows ordered by open_time DESC")
     void queryKlineData_returnsOrderedRows() {
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 100000, 101000, 99500, 100500, 10.5);
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:01:00", "2025-01-01 00:02:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 1), fixtureStamp(0, 2),
                 100500, 102000, 100000, 101500, 12.0);
-        insertKline("ETH-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("ETH-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 3500, 3550, 3480, 3520, 50.0);
 
         List<KlineData> result = repository.queryKlineData("BTC-USDT", "1m", null, null, 10);
@@ -172,13 +183,13 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     @DisplayName("queryKlineData filters by time range")
     void queryKlineData_filtersTimeRange() {
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 100000, 101000, 99500, 100500, 10.5);
-        insertKline("BTC-USDT", "1m", "2025-01-01 01:00:00", "2025-01-01 01:01:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(1, 0), fixtureStamp(1, 1),
                 100500, 102000, 100000, 101500, 12.0);
 
-        LocalDateTime start = LocalDateTime.of(2025, 1, 1, 0, 30, 0);
-        LocalDateTime end = LocalDateTime.of(2025, 1, 1, 2, 0, 0);
+        LocalDateTime start = fixtureMidnight.plusMinutes(30);
+        LocalDateTime end = fixtureMidnight.plusHours(2);
 
         List<KlineData> result = repository.queryKlineData("BTC-USDT", "1m", start, end, null);
         assertEquals(1, result.size(), "Should return only row after 00:30");
@@ -187,9 +198,9 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     @DisplayName("queryLatestKline returns single latest row")
     void queryLatestKline_returnsSingleLatest() {
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 100000, 101000, 99500, 100500, 10.5);
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:01:00", "2025-01-01 00:02:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 1), fixtureStamp(0, 2),
                 100500, 102000, 100000, 101500, 12.0);
 
         KlineData latest = repository.queryLatestKline("BTC-USDT", "1m");
@@ -207,11 +218,11 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     @DisplayName("querySymbolList returns distinct symbols")
     void querySymbolList_returnsDistinct() {
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 100000, 101000, 99500, 100500, 10.5);
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:01:00", "2025-01-01 00:02:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 1), fixtureStamp(0, 2),
                 100500, 102000, 100000, 101500, 12.0);
-        insertKline("ETH-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("ETH-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 3500, 3550, 3480, 3520, 50.0);
 
         List<String> symbols = repository.querySymbolList();
@@ -223,9 +234,9 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     @DisplayName("countKlineData returns total row count")
     void countKlineData_returnsCount() {
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 100000, 101000, 99500, 100500, 10.5);
-        insertKline("ETH-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("ETH-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 3500, 3550, 3480, 3520, 50.0);
 
         Long count = repository.countKlineData();
@@ -235,11 +246,11 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     @DisplayName("countKlineBySymbol returns correct per-symbol count")
     void countKlineBySymbol_returnsCorrectCount() {
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 100000, 101000, 99500, 100500, 10.5);
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:01:00", "2025-01-01 00:02:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 1), fixtureStamp(0, 2),
                 100500, 102000, 100000, 101500, 12.0);
-        insertKline("ETH-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("ETH-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 3500, 3550, 3480, 3520, 50.0);
 
         Long btcCount = repository.countKlineBySymbol("BTC-USDT");
@@ -252,7 +263,7 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     @DisplayName("normalizeSymbol converts BTCUSDT to BTC-USDT correctly")
     void queryKlineData_normalizesConcatenatedSymbol() {
-        insertKline("BTC-USDT", "1m", "2025-01-01 00:00:00", "2025-01-01 00:01:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(0, 0), fixtureStamp(0, 1),
                 100000, 101000, 99500, 100500, 10.5);
 
         // Query with BTCUSDT (no hyphen) — repository should normalize
@@ -263,7 +274,7 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     @DisplayName("KlineData RowMapper maps all fields correctly")
     void rowMapper_mapsAllFields() {
-        insertKline("BTC-USDT", "1m", "2025-01-01 12:00:00", "2025-01-01 12:01:00",
+        insertKline("BTC-USDT", "1m", fixtureStamp(12, 0), fixtureStamp(12, 1),
                 100000, 101000, 99500, 100500, 10.5);
 
         KlineData kline = repository.queryLatestKline("BTC-USDT", "1m");
@@ -328,10 +339,10 @@ class ClickHouseRepositoryIntegrationTest {
         String late = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(6).format(DATE_TIME_FORMATTER);
         jdbcTemplate.execute("""
                 INSERT INTO kline_data
-                (symbol, interval, open_time, close_time, open, high, low, close, volume, quote_volume, insert_time)
+                (symbol, interval, open_time, close_time, open, high, low, close, volume, quote_volume, trades, insert_time, version)
                 SETTINGS optimize_on_insert = 0
                 SELECT 'BTC-USDT', '1m', bar_time, bar_time + INTERVAL 1 MINUTE,
-                       open, high, low, close, volume, volume * close, bar_time + revision
+                       open, high, low, close, volume, volume * close, 10, bar_time + (180 - revision), revision
                 FROM values('bar_time DateTime, open UInt16, high UInt16, low UInt16, close UInt16,
                              volume UInt16, revision UInt16',
                             ('%s', 99, 199, 90, 101, 100, 60),
@@ -366,12 +377,12 @@ class ClickHouseRepositoryIntegrationTest {
         jdbcTemplate.execute("TRUNCATE TABLE dws_kline_1m");
         jdbcTemplate.execute("""
             INSERT INTO dws_kline_1m
-            (std_symbol, open_time, close_time, open, high, low, close, volume, quote_volume, trades, version)
+            (std_symbol, open_time, close_time, open, high, low, close, volume, quote_volume, trades, version, source_times, source_revisions)
             VALUES
-            ('BTC-USDT', now()-60, now(), 100, 110, 90, 101, 10, 1010, 10, 1),
-            ('BTC-USDT', now()-60, now(), 100, 120, 90, 115, 20, 2300, 20, 2),
-            ('BTC-USDT', now()-120, now()-60, 99, 101, 98, 100, 30, 3000, 30, 9),
-            ('ETH-USDT', now()-60, now(), 50, 60, 40, 55, 40, 2200, 40, 1)
+            ('BTC-USDT', now()-60, now(), 100, 110, 90, 101, 10, 1010, 10, 1, [toInt64(toUnixTimestamp(now()-60))*1000], [1]),
+            ('BTC-USDT', now()-60, now(), 100, 120, 90, 115, 20, 2300, 20, 2, [toInt64(toUnixTimestamp(now()-60))*1000], [2]),
+            ('BTC-USDT', now()-120, now()-60, 99, 101, 98, 100, 30, 3000, 30, 9, [toInt64(toUnixTimestamp(now()-120))*1000], [9]),
+            ('ETH-USDT', now()-60, now(), 50, 60, 40, 55, 40, 2200, 40, 1, [toInt64(toUnixTimestamp(now()-60))*1000], [1])
             """);
         ClickHouseKlineRepository canonical = new ClickHouseKlineRepository(jdbcTemplate);
         Map<String, KlineData> rows = canonical.queryLatestCanonicalKlinesBatch(
@@ -457,12 +468,16 @@ class ClickHouseRepositoryIntegrationTest {
         }
         LocalDateTime ts = LocalDateTime.now(ZoneOffset.UTC).withNano(0).minusMinutes(10);
         String time = ts.format(DATE_TIME_FORMATTER);
-        jdbcTemplate.execute("""
-                INSERT INTO ads_feature_snapshot_1m
-                (std_symbol, ts, rsi, macd_ratio, updated_at) SETTINGS optimize_on_insert = 0 VALUES
-                ('BTC-USDT', '%s', 10, 0.1, '%s'),
-                ('BTC-USDT', '%s', 90, NULL, '%s')
-                """.formatted(time, time, time, ts.plusSeconds(1).format(DATE_TIME_FORMATTER)));
+        var bars = featureBars("BTC-USDT", "1m", ts, 1);
+        var initial = com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.build(bars, "1m", 120,
+                "technical-1m", ts.plusMinutes(1)).snapshot().orElseThrow();
+        var last = bars.getLast();
+        bars.set(bars.size() - 1, last.toBuilder().high(BigDecimal.valueOf(200)).close(BigDecimal.valueOf(200))
+                .sourceVersion(999L).sourceRevisions(Map.of(DateTimeUtil.utcDateTimeToTimestamp(last.getOpenTime()), 999L)).build());
+        var correction = com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.build(bars, "1m", 120,
+                "technical-1m", ts.plusMinutes(2)).snapshot().orElseThrow();
+        FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
+        models.insertFeatureSnapshots(List.of(correction, initial));
         jdbcTemplate.execute("""
                 INSERT INTO ads_signal_outcome_eval_1m
                 (std_symbol, signal_ts, model_name, signal, horizon_minutes, evaluated_at,
@@ -486,15 +501,14 @@ class ClickHouseRepositoryIntegrationTest {
                 "ads_onchain_exchange_flow_1h")) {
             assertEquals(2L, jdbcTemplate.queryForObject("SELECT count() FROM " + table, Long.class), table);
         }
-        FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
         var latestRows = models.queryLatestFeatureSnapshots(List.of("BTC-USDT"));
         assertEquals(1, latestRows.size());
         var latest = latestRows.getFirst();
-        assertEquals(90, ((Number) latest.get("rsi")).intValue());
-        assertNull(latest.get("macd_ratio"));
+        assertEquals(0, correction.rsi().compareTo((BigDecimal) latest.get("rsi")));
+        assertEquals(0, correction.macdRatio().compareTo((BigDecimal) latest.get("macd_ratio")));
         var snapshots = models.queryFeatureSnapshots(List.of("BTC-USDT"), ts, ts.plusMinutes(1));
         assertEquals(1, snapshots.size());
-        assertEquals(90, ((Number) snapshots.getFirst().get("rsi")).intValue());
+        assertEquals(0, correction.rsi().compareTo((BigDecimal) snapshots.getFirst().get("rsi")));
         var outcomes = models.querySignalOutcomeEvaluations("BTC-USDT", "rule", 5, 10);
         assertEquals(1, outcomes.size());
         assertEquals("MISS", outcomes.getFirst().get("outcome"));
@@ -639,7 +653,7 @@ class ClickHouseRepositoryIntegrationTest {
     }
 
     @Test
-    void writtenFeatureMeasurementsKeepNullsAndHistoricalReadsWhileLiveConfluenceRejectsOldInputs() throws Exception {
+    void publishedFeaturesKeepMeasuredZerosAndHistoricalReadsWhileLiveConfluenceRejectsOldInputs() throws Exception {
         createProductionTable("ads_feature_snapshot_1m");
         LocalDateTime now = com.crypto.common.utils.DateTimeUtil.nowUtc().withSecond(0).withNano(0);
         FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
@@ -652,12 +666,12 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals(2, measured.size());
         for (Map<String, Object> row : measured) {
             assertEquals(0, ((BigDecimal) row.get("vol")).signum());
-            assertNull(row.get("macd_ratio"));
-            assertNull(row.get("realized_volatility_20"));
+            assertEquals(0, ((BigDecimal) row.get("macd_ratio")).signum());
+            assertEquals(0, ((BigDecimal) row.get("realized_volatility_20")).signum());
         }
         assertEquals(1, models.queryLatestFeatureSnapshots(List.of("ETH-USDT")).size());
         AnalysisService analysis = new AnalysisService(repository, models, mock(AlertService.class), null,
-                new LiveFeaturePolicy(new ModelProperties(), Clock.fixed(now.toInstant(ZoneOffset.UTC), ZoneOffset.UTC)));
+                new LiveFeaturePolicy(new ModelProperties(), Clock.systemUTC()));
         assertEquals(2, analysis.getMultiTimeframeConfluence("BTC-USDT").get("availableCount"));
         Map<String, Object> old = analysis.getMultiTimeframeConfluence("ETH-USDT");
         assertEquals(0, old.get("availableCount"));
@@ -666,11 +680,61 @@ class ClickHouseRepositoryIntegrationTest {
         assertNull(old.get("latestTs"));
     }
 
-    private FeatureSnapshotRecord featureMeasurement(String symbol, String timeframe, LocalDateTime ts, int minutes) {
-        LocalDateTime close = ts.plusMinutes(minutes).minusSeconds(1);
-        return new FeatureSnapshotRecord(symbol, timeframe, ts, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-                "FLAT", "technical-" + timeframe, ts.minusMinutes(119L * minutes), close, 120, "a".repeat(64),
-                null, null, close, close.plusSeconds(1), "");
+    @Test
+    void releaseSchemaPassesTheReadOnlyApplicationStartupValidation() {
+        new com.crypto.api.service.ClickHouseSchemaInitializer(jdbcTemplate).validateSchema();
+    }
+
+    @Test
+    void eventEvidenceKeepsTheEarlierPublishedInputWhenACorrectionArrivesLater() throws Exception {
+        LocalDateTime latest = DateTimeUtil.nowUtc().withSecond(0).withNano(0).minusMinutes(1);
+        java.util.ArrayList<KlineData> bars = new java.util.ArrayList<>();
+        for (int index = 0; index < 120; index++) {
+            LocalDateTime open = latest.minusMinutes(119L - index);
+            BigDecimal price = BigDecimal.valueOf(100L + index);
+            bars.add(KlineData.builder().symbol("EVENT-USDT").interval("1m").sourceVersion((long) index + 1)
+                    .openTime(open).closeTime(open.plusMinutes(1)).open(price).high(price).low(price).close(price)
+                    .volume(BigDecimal.ONE).quoteVolume(price).trades(1).build());
+        }
+        var initial = com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.build(bars, "1m", 120,
+                "technical-1m", DateTimeUtil.nowUtc()).snapshot().orElseThrow();
+        FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
+        models.insertFeatureSnapshots(List.of(initial));
+        LocalDateTime eventTime = jdbcTemplate.queryForObject(
+                "SELECT available_at FROM v_ads_feature_snapshot_current WHERE std_symbol='EVENT-USDT'",
+                (row, number) -> row.getObject(1, LocalDateTime.class));
+        assertNotNull(eventTime);
+        bars.set(0, bars.getFirst().toBuilder().sourceVersion(999L).build());
+        // An explicit later calculation time makes the temporal boundary independent of machine speed.
+        var correction = com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.build(bars, "1m", 120,
+                "technical-1m", eventTime.plusSeconds(1)).snapshot().orElseThrow();
+        models.insertFeatureSnapshots(List.of(correction));
+        var event = com.crypto.cognition.evidence.model.MarketEvent.builder()
+                .symbol("EVENT-USDT").triggerTime(eventTime).build();
+        var evidence = new com.crypto.api.cognition.impl.FeatureSourceImpl(jdbcTemplate).snapshotAt(event);
+        assertEquals(com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.publicationId(initial), evidence.get("fact_id"));
+        var laterEvent = com.crypto.cognition.evidence.model.MarketEvent.builder()
+                .symbol("EVENT-USDT").triggerTime(eventTime.plusSeconds(1)).build();
+        var later = new com.crypto.api.cognition.impl.FeatureSourceImpl(jdbcTemplate).snapshotAt(laterEvent);
+        assertEquals(com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.publicationId(correction), later.get("fact_id"));
+    }
+
+    private TechnicalFeatureSnapshot featureMeasurement(String symbol, String timeframe, LocalDateTime ts, int minutes) {
+        return com.crypto.common.analytics.TechnicalFeatureSnapshotFactory.build(featureBars(symbol, timeframe, ts, minutes),
+                timeframe, 120, "technical-1m", ts.plusMinutes(minutes).plusSeconds(1)).snapshot().orElseThrow();
+    }
+
+    private java.util.ArrayList<KlineData> featureBars(String symbol, String timeframe, LocalDateTime ts, int minutes) {
+        java.util.ArrayList<KlineData> bars = new java.util.ArrayList<>();
+        for (int index = 0; index < 120; index++) {
+            LocalDateTime open = ts.minusMinutes((119L - index) * minutes);
+            bars.add(KlineData.builder().symbol(symbol).interval(timeframe).sourceVersion(index + 1L)
+                    .sourceRevisions(Map.of(DateTimeUtil.utcDateTimeToTimestamp(open), index + 1L))
+                    .openTime(open).closeTime(open.plusMinutes(minutes)).open(BigDecimal.valueOf(100))
+                    .high(BigDecimal.valueOf(100)).low(BigDecimal.valueOf(100)).close(BigDecimal.valueOf(100))
+                    .volume(BigDecimal.ZERO).quoteVolume(BigDecimal.ZERO).trades(0).build());
+        }
+        return bars;
     }
 
     private void createProductionTable(String table) throws Exception {

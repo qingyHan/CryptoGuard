@@ -4,8 +4,27 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SignalFeaturePreprocessorTest {
+
+    @Test
+    void sharedContractFixesTheSpecificationAndEveryValidVector() throws Exception {
+        try (var stream = getClass().getResourceAsStream("/contracts/signal-feature-contract.json")) {
+            var fixture = new com.fasterxml.jackson.databind.ObjectMapper().readTree(stream);
+            String expectedDigest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(fixture.get("specification").asText().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(expectedDigest, SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST);
+            for (var row : fixture.get("cases")) {
+                var actual = SignalFeaturePreprocessor.fromRaw(row.get("rsi").asDouble(), row.get("macdRatio").asDouble(),
+                        row.get("volatility").asDouble(), row.get("trend").asText());
+                var expected = row.get("expected");
+                assertArrayEquals(new double[]{expected.get(0).asDouble(), expected.get(1).asDouble(),
+                                expected.get(2).asDouble(), expected.get(3).asDouble()},
+                        new double[]{actual.normalizedRsi(), actual.normalizedMacdRatio(), actual.normalizedRealizedVolatility(), actual.trendBias()}, 1e-12);
+            }
+        }
+    }
 
     @Test
     void shouldMatchTrainingScriptGoldenVector() {
@@ -25,13 +44,18 @@ class SignalFeaturePreprocessorTest {
     }
 
     @Test
-    void shouldUseNeutralDefaultsForInvalidOrFlatInputs() {
+    void shouldPreserveMeasuredFlatInputsAndRejectInvalidMeasurements() {
         SignalFeaturePreprocessor.FeatureVector vector =
-                SignalFeaturePreprocessor.fromRaw(Double.NaN, Double.POSITIVE_INFINITY, -1.0d, "FLAT");
+                SignalFeaturePreprocessor.fromRaw(50.0d, 0.0d, 0.0d, "FLAT");
 
         assertEquals(0.5d, vector.normalizedRsi(), 1e-9);
         assertEquals(0.0d, vector.normalizedMacdRatio(), 1e-9);
         assertEquals(0.0d, vector.normalizedRealizedVolatility(), 1e-9);
         assertEquals(0.0d, vector.trendBias(), 1e-9);
+        assertThrows(IllegalArgumentException.class, () -> SignalFeaturePreprocessor.normalizeRsi(Double.NaN));
+        assertThrows(IllegalArgumentException.class, () -> SignalFeaturePreprocessor.normalizeRsi(101.0d));
+        assertThrows(IllegalArgumentException.class, () -> SignalFeaturePreprocessor.normalizeMacdRatio(Double.POSITIVE_INFINITY));
+        assertThrows(IllegalArgumentException.class, () -> SignalFeaturePreprocessor.normalizeRealizedVolatility(-1.0d));
+        assertThrows(IllegalArgumentException.class, () -> SignalFeaturePreprocessor.trendBias("unknown"));
     }
 }

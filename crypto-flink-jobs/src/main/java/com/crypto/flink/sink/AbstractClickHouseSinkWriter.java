@@ -17,7 +17,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Properties;
 import java.util.concurrent.ScheduledFuture;
 
 /**
@@ -130,7 +129,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
      * 主表批次成功后执行的可选次级投影。异常必须向上游传播，避免清空缓冲后形成永久投影缺口；
      * 重放仍遵循本类声明的 At-Least-Once 语义。传入列表仅在当前回调期间有效。
      */
-    protected void writeSecondaryProjection(List<T> committedRows) {
+    protected void writeSecondaryProjection(Connection connection, List<T> committedRows) throws SQLException {
         // 默认无操作
     }
 
@@ -205,7 +204,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
                 }
                 log.debug("[{}] Flushed {} records (attempt={}, chunkSize={})",
                         getTableName(), total, attempt, chunkSize);
-                writeSecondaryProjection(List.copyOf(buffer));
+                writeSecondaryProjection(connection, List.copyOf(buffer));
                 buffer.clear();
                 try {
                     onPostFlush(total, Math.max(0L, System.currentTimeMillis() - startedAt));
@@ -255,14 +254,8 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         if (connection != null && !connection.isClosed()) {
             return;
         }
-        Properties props = new Properties();
-        String clickhouseUser = System.getProperty("clickhouse.user",
-                System.getenv().getOrDefault("CLICKHOUSE_USER", "default"));
-        props.setProperty("user", clickhouseUser);
-        if (password != null && !password.isEmpty()) {
-            props.setProperty("password", password);
-        }
-        connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl, props);
+        connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl,
+                ClickHouseJdbcUtils.connectionProperties(password));
         stmt = connection.prepareStatement(getInsertSql());
         log.info("[{}] ClickHouse connection established", getTableName());
     }

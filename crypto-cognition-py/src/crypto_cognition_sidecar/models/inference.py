@@ -21,7 +21,13 @@ from pydantic.alias_generators import to_camel
 
 from crypto_cognition_sidecar.api.contracts import normalize_utc
 
-FEATURE_SPEC_DIGEST = "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5"
+FEATURE_SPEC = (
+    "rsi14|macdRatio=(ema12-ema26)/close|realizedVolatility20=log-return-stddev-ddof0|"
+    "trendBias|window=120|closed=exclusive-period-end|timezone=UTC"
+    "|candles=decimal8-half-up|features=rsi4,macd6,vol8,ratio10,volatility10"
+    "|identity=technical-feature-identity-v2"
+)
+FEATURE_SPEC_DIGEST = hashlib.sha256(FEATURE_SPEC.encode("utf-8")).hexdigest()
 FEATURE_NAMES = (
     "normalizedRsi",
     "normalizedMacdRatio",

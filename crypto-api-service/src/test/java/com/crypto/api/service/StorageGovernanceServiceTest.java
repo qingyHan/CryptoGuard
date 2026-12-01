@@ -8,6 +8,8 @@ import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
@@ -211,13 +213,13 @@ class StorageGovernanceServiceTest {
 
     @Test
     void everySeededPolicyHasATableAndEveryTableHasAPolicy() throws Exception {
-        // C-13：此前种子里有 5 层没有映射（清理静默跳过），映射里有 3 层没有种子（永不清理）
         java.util.Set<String> seeded = seededLayers();
+        java.util.Set<String> mapped = StorageGovernanceService.mappedLayers();
         assertTrue(seeded.contains("MYSQL_ALERT_RECORDS"), "解析到了种子");
         assertEquals(java.util.Set.of(), seeded.stream()
-                .filter(layer -> !StorageGovernanceService.cleanable(layer))
+                .filter(layer -> !mapped.contains(layer))
                 .collect(java.util.stream.Collectors.toSet()), "有种子而无映射的层");
-        assertEquals(java.util.Set.of(), StorageGovernanceService.mappedLayers().stream()
+        assertEquals(java.util.Set.of(), mapped.stream()
                 .filter(layer -> !seeded.contains(layer))
                 .collect(java.util.stream.Collectors.toSet()), "有映射而无种子的层");
     }
@@ -251,6 +253,34 @@ class StorageGovernanceServiceTest {
         verify(clickHouseJdbcTemplate).queryForObject(anyString(), eq(Long.class),
                 org.mockito.ArgumentMatchers.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"));
         verify(clickHouseJdbcTemplate, never()).update(anyString(), any(Object.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void featureRetentionUsesOneCutoffForFactsThenPublicationReceipts(boolean dryRun) {
+        var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties(), jobStore());
+        var policy = DataRetentionPolicy.builder().layer("CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M").ttlDays(30).enabled(1).build();
+        when(dataRetentionPolicyMapper.selectList(any())).thenReturn(List.of(policy));
+        when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
+        var cutoffs = org.mockito.ArgumentCaptor.forClass(Object.class);
+
+        var run = service.triggerLifecycleJob("RETENTION_CYCLE", "manual", 1L, true, dryRun);
+
+        assertEquals("SUCCESS", run.getStatus());
+        var ordered = org.mockito.Mockito.inOrder(clickHouseJdbcTemplate);
+        if (dryRun) {
+            ordered.verify(clickHouseJdbcTemplate).queryForObject(eq("SELECT count() FROM ads_feature_snapshot_1m WHERE ts < ?"),
+                    eq(Long.class), cutoffs.capture());
+            ordered.verify(clickHouseJdbcTemplate).queryForObject(eq("SELECT count() FROM ads_feature_publication WHERE feature_ts < ?"),
+                    eq(Long.class), cutoffs.capture());
+            verify(clickHouseJdbcTemplate, never()).update(anyString(), any(Object.class));
+        } else {
+            ordered.verify(clickHouseJdbcTemplate).update(eq("ALTER TABLE ads_feature_snapshot_1m DELETE WHERE ts < ? SETTINGS mutations_sync = 1"), cutoffs.capture());
+            ordered.verify(clickHouseJdbcTemplate).update(eq("ALTER TABLE ads_feature_publication DELETE WHERE feature_ts < ? SETTINGS mutations_sync = 1"), cutoffs.capture());
+        }
+        assertEquals(2, cutoffs.getAllValues().size());
+        assertEquals(cutoffs.getAllValues().getFirst(), cutoffs.getAllValues().getLast());
     }
 
     @Test

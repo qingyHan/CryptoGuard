@@ -17,8 +17,44 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class JsonKafkaRecordDeserializationSchemaTest {
+
+    @Test
+    void consumerCoordinatesOverrideForgedPayloadMetadataAndNeverReturnToJson() throws Exception {
+        String json = "{\"s\":\"BTC-USDT\",\"sourcePosition\":{\"topic\":\"forged\",\"offset\":999}}";
+        List<DecodedKafkaRecord<TradeEvent>> output = new ArrayList<>();
+        byte[] key = "BTC-USDT".getBytes(StandardCharsets.UTF_8);
+        new JsonKafkaRecordDeserializationSchema<>(TradeEvent.class, TradeEvent.SCHEMA_ID).deserialize(
+                new ConsumerRecord<>("dwd-trades", 2, 42L, key, json.getBytes(StandardCharsets.UTF_8)), collector(output));
+        var event = output.getFirst().getEvent();
+        assertEquals("dwd-trades", event.getSourcePosition().getTopic());
+        assertEquals(2, event.getSourcePosition().getPartition());
+        assertEquals(42L, event.getSourcePosition().getOffset());
+        assertEquals(Base64.getEncoder().encodeToString(key), event.getSourcePosition().getKeyBase64());
+        assertFalse(JsonUtil.toJson(event).contains("sourcePosition"));
+    }
+
+    @Test
+    void canonicalCandleDecoderQuarantinesMissingRevisionAndAcceptsTheNextCompleteFact() throws Exception {
+        var bar = com.crypto.common.entity.KlineData.builder().symbol("BTC-USDT").interval("1m")
+                .openTime(java.time.LocalDateTime.of(2026, 12, 1, 10, 0))
+                .closeTime(java.time.LocalDateTime.of(2026, 12, 1, 10, 1))
+                .open(BigDecimal.TEN).high(BigDecimal.TEN).low(BigDecimal.TEN).close(BigDecimal.TEN)
+                .volume(BigDecimal.ONE).quoteVolume(BigDecimal.TEN).trades(1).build();
+        var schema = JsonKafkaRecordDeserializationSchema.canonicalKlines();
+        List<DecodedKafkaRecord<com.crypto.common.entity.KlineData>> output = new ArrayList<>();
+        schema.deserialize(new ConsumerRecord<>("klines", 0, 0, null,
+                JsonUtil.toJson(bar).getBytes(StandardCharsets.UTF_8)), collector(output));
+        bar.setSourceVersion(9_007_199_254_740_993L);
+        schema.deserialize(new ConsumerRecord<>("klines", 0, 1, null,
+                JsonUtil.toJson(bar).getBytes(StandardCharsets.UTF_8)), collector(output));
+        assertFalse(output.getFirst().isSuccess());
+        assertEquals(com.crypto.common.entity.KlineData.SCHEMA_ID,
+                output.getFirst().getFailure().getExpectedPayloadSchema());
+        assertEquals(bar.getSourceVersion(), output.getLast().getEvent().getSourceVersion());
+    }
 
     @Test
     void downstreamFailureMustPropagateInsteadOfBecomingMalformedInput() {

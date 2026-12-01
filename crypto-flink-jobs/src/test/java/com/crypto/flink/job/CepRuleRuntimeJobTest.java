@@ -97,9 +97,9 @@ class CepRuleRuntimeJobTest {
         var rule = rule(step("volume", VOLUME),null);
         org.apache.flink.runtime.checkpoint.OperatorSubtaskState snapshot;
         KlineData old = bar(0,"100","100","10");
-        old.setInsertTime(BASE.plusMinutes(1));
+        old.setSourceVersion(10L);
         KlineData newer = bar(0,"100","100","20");
-        newer.setInsertTime(BASE.plusMinutes(2));
+        newer.setSourceVersion(20L);
         try (var harness = enricher(rule)) {
             harness.open();
             harness.processElement(newer,end(newer));
@@ -124,7 +124,7 @@ class CepRuleRuntimeJobTest {
     }
 
     @Test
-    void sameSecondWireRevisionsKeepLastPartitionSnapshotAcrossCheckpoint() throws Exception {
+    void wireSourceRevisionsSurviveCheckpointAndRejectOlderArrival() throws Exception {
         var rule = rule(step("volume", VOLUME), null);
         var encoder = com.crypto.flink.sink.KeyedJsonRecordSerializer.klines(
                 com.crypto.common.constants.KafkaTopics.CRYPTO_KLINE);
@@ -132,6 +132,8 @@ class CepRuleRuntimeJobTest {
         KlineData later = bar(0, "100", "100", "20");
         earlier.setInsertTime(BASE.plusMinutes(1).withNano(100_000_000));
         later.setInsertTime(BASE.plusMinutes(1).withNano(900_000_000));
+        earlier.setSourceVersion(9_007_199_254_740_993L);
+        later.setSourceVersion(9_007_199_254_740_994L);
         var firstRecord = encoder.serialize(earlier, null, end(earlier));
         var secondRecord = encoder.serialize(later, null, end(later));
         assertArrayEquals(firstRecord.key(), secondRecord.key());
@@ -140,11 +142,13 @@ class CepRuleRuntimeJobTest {
         assertNotNull(first);
         assertNotNull(second);
         assertEquals(first.getInsertTime(), second.getInsertTime());
+        assertEquals(later.getSourceVersion(), second.getSourceVersion());
         org.apache.flink.runtime.checkpoint.OperatorSubtaskState snapshot;
         try (var harness = enricher(rule)) {
             harness.open();
             harness.processElement(first, end(first));
             harness.processElement(second, end(second));
+            harness.processElement(first, end(first));
             snapshot = harness.snapshot(1, 1);
         }
         try (var restored = enricher(rule)) {
@@ -168,6 +172,7 @@ class CepRuleRuntimeJobTest {
             for (int hour = 0; hour <= 50; hour++) {
                 KlineData bar = bar(hour * 60,"100","100",hour < 24 ? "1" : "2");
                 bar.setInterval("1h");
+                bar.setSourceRevisions(Map.of(DateTimeUtil.utcDateTimeToTimestamp(bar.getOpenTime()), bar.getSourceVersion()));
                 bar.setCloseTime(bar.getOpenTime().plusHours(1).minusSeconds(1));
                 long time = CepRuleRuntimeJob.eventTimeMillis(bar);
                 harness.processElement(bar,time);
@@ -318,7 +323,8 @@ class CepRuleRuntimeJobTest {
         BigDecimal start=new BigDecimal(open),finish=new BigDecimal(close);
         return KlineData.builder().symbol("BTC-USDT").interval("1m").openTime(BASE.plusMinutes(minute))
                 .closeTime(BASE.plusMinutes(minute+1).minusSeconds(1)).open(start).high(start.max(finish)).low(start.min(finish)).close(finish)
-                .volume(new BigDecimal(volume)).trades(1).build();
+                .volume(new BigDecimal(volume)).quoteVolume(new BigDecimal(volume).multiply(finish))
+                .trades(1).sourceVersion(minute + 1L).build();
     }
     private static long end(KlineData bar) { return DateTimeUtil.utcDateTimeToInstant(bar.getOpenTime().plusMinutes(1)).toEpochMilli(); }
 }

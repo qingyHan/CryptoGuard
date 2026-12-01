@@ -1,5 +1,7 @@
 package com.crypto.api.cognition.impl;
 
+import com.crypto.common.constants.MarketDataTables;
+
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.FeatureSource;
 import lombok.extern.slf4j.Slf4j;
@@ -14,6 +16,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import com.crypto.api.support.JdbcTimes;
 
 /**
  * 技术特征快照数据源的 SPI 接口实现类。
@@ -27,7 +30,7 @@ import java.util.Map;
 public class FeatureSourceImpl implements FeatureSource {
 
     private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     private final JdbcTemplate clickHouseJdbcTemplate;
 
@@ -60,10 +63,9 @@ public class FeatureSourceImpl implements FeatureSource {
         log.debug("开始抓取特征快照：交易对={}, 截止时间={}", symbol, timeStr);
 
         String sql = "SELECT rsi, macd, vol, macd_ratio, realized_volatility_20, trend, " +
-                "feature_version, ts, timeframe, closed_at, available_at, feature_spec_digest " +
-                "FROM ads_feature_snapshot_1m FINAL " +
+                "feature_version, fact_id, ts, timeframe, closed_at, available_at, feature_spec_digest " +
+                "FROM " + MarketDataTables.FEATURE_AS_OF + "(observed_at = toDateTime64(?, 3, 'UTC')) " +
                 "WHERE std_symbol = ? " +
-                "  AND ts <= toDateTime(?) " +
                 "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
 
         List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(
@@ -77,15 +79,16 @@ public class FeatureSourceImpl implements FeatureSource {
                     map.put("realized_volatility_20", rs.getBigDecimal("realized_volatility_20"));
                     map.put("trend", rs.getString("trend"));
                     map.put("feature_version", rs.getString("feature_version"));
-                    map.put("ts", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ts"));
+                    map.put("fact_id", rs.getString("fact_id"));
+                    map.put("ts", JdbcTimes.utcDateTime(rs, "ts"));
                     map.put("timeframe", rs.getString("timeframe"));
-                    map.put("closed_at", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "closed_at"));
-                    map.put("available_at", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "available_at"));
+                    map.put("closed_at", JdbcTimes.utcDateTime(rs, "closed_at"));
+                    map.put("available_at", JdbcTimes.utcDateTime(rs, "available_at"));
                     map.put("feature_spec_digest", rs.getString("feature_spec_digest"));
                     return map;
                 },
-                symbol,
-                timeStr
+                timeStr,
+                symbol
         );
 
         if (rows.isEmpty()) {
@@ -99,6 +102,6 @@ public class FeatureSourceImpl implements FeatureSource {
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {
-        return value.truncatedTo(ChronoUnit.SECONDS).format(CLICKHOUSE_DATETIME_FORMATTER);
+        return value.truncatedTo(ChronoUnit.MILLIS).format(CLICKHOUSE_DATETIME_FORMATTER);
     }
 }

@@ -4,6 +4,7 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -46,11 +47,13 @@ public class ReleaseGateService {
                     "std_symbol", "fused_price", "source_prices", "source_weights", "confidence", "ts")),
             Map.entry("dws_kline_1m", List.of(
                     "std_symbol", "open_time", "close_time", "open", "high",
-                    "low", "close", "volume", "quote_volume", "trades")),
+                    "low", "close", "volume", "quote_volume", "trades", "version", "source_times", "source_revisions")),
             Map.entry("ads_feature_snapshot_1m", List.of(
                     "std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "trend",
                     "feature_version", "source_window_start", "source_window_end",
-                    "lookback_bars", "feature_set_hash")),
+                    "lookback_bars", "feature_set_hash", "closed_at", "available_at", "feature_spec_digest", "source_revisions", "fact_id")),
+            Map.entry(MarketDataTables.FEATURE_PUBLICATIONS, List.of("fact_id", "feature_ts", "acknowledged_at")),
+            Map.entry(MarketDataTables.SOURCE_BINDING, List.of("pipeline", "topic", "topic_id", "partitions", "contract_version")),
             Map.entry("ads_model_signal_1m", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
                     "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts", "snapshot_digest", "input_json")),
@@ -754,7 +757,10 @@ public class ReleaseGateService {
 
         for (String table : requiredIdempotentTables()) {
             String engine = stringValue(storageStatsRepository.queryTableEngine(table), "");
-            boolean ready = engine.toLowerCase().contains("replacingmergetree");
+            var convergenceView = MarketDataTables.currentView(table);
+            boolean ready = convergenceView.map(view -> ("MergeTree".equals(engine) || "ReplicatedMergeTree".equals(engine))
+                    && "View".equals(storageStatsRepository.queryTableEngine(view)))
+                    .orElseGet(() -> "ReplacingMergeTree".equals(engine) || "ReplicatedReplacingMergeTree".equals(engine));
             if (!ready) {
                 nonIdempotentTables.add(table);
                 reasons.add(table + "=" + (engine.isBlank() ? "UNKNOWN" : engine));

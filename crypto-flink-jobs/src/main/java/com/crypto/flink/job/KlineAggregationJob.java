@@ -4,6 +4,7 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.lineage.CanonicalKlineContract;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.sink.KeyedJsonRecordSerializer;
@@ -11,10 +12,15 @@ import com.crypto.flink.analytics.EnhancedAlertEngine;
 import com.crypto.flink.analytics.RealTimeAnalyzer;
 import com.crypto.flink.analytics.RealTimeAnalyzer.AnalysisResult;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.CanonicalSourceBinding;
+import com.crypto.flink.config.ClickHouseJdbcUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.function.KlineWindowBoundaryFunction;
-import com.crypto.flink.function.TradeToKlineAggregateFunction;
+import com.crypto.flink.function.CanonicalTradeAggregateFunction;
+import com.crypto.flink.function.CanonicalTradeSourceGuard;
+import com.crypto.flink.function.CompleteWindowBootstrapGuard;
+import com.crypto.flink.function.KlineToKlineAggregateFunction;
 import com.crypto.flink.schema.DecodedKafkaRecord;
 import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
 import com.crypto.flink.schema.KafkaDecodedSource;
@@ -35,6 +41,7 @@ import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -86,6 +93,13 @@ public class KlineAggregationJob {
         int    redisPort             = params.getInt("redis.port", 6379);
         boolean debugPrintEnabled    = params.getBoolean("debug.print.enabled", false);
         boolean legacyKlineSinkEnabled = params.getBoolean("legacy.kline.sink.enabled", true);
+        int sourceBindingTimeout = params.getInt("source.binding.timeout.seconds", 30);
+
+        CanonicalSourceBinding binding = CanonicalSourceBinding.inspect(kafkaServers, tradeSourceTopic, sourceBindingTimeout);
+        try (java.sql.Connection connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl,
+                ClickHouseJdbcUtils.connectionProperties(clickhousePassword))) {
+            binding.register(connection, sourceBindingTimeout);
+        }
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.getConfig().setGlobalJobParameters(params);
@@ -98,6 +112,7 @@ public class KlineAggregationJob {
                 .setTopics(tradeSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setProperty(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed")
                 .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(TradeEvent.class, TradeEvent.SCHEMA_ID))
                 .build();
 
@@ -111,10 +126,19 @@ public class KlineAggregationJob {
                 kafkaServers, "kline-aggregation-job-malformed", TradeEvent.class);
 
         // ── 1. 原始流过滤 ────────────────────────────────────────────────────
+        OutputTag<TradeEvent> bootstrapTradeTag = new OutputTag<>(
+                "canonical-bootstrap-trades", TypeInformation.of(TradeEvent.class));
         SingleOutputStreamOperator<TradeEvent> processedStream = rawTradeStream
                 .filter(Objects::nonNull)
                 .filter(TradeEvent::isValid)
-                .name("Validated DWD Trades");
+                .process(new CanonicalTradeSourceGuard(binding, kafkaServers, clickhouseUrl,
+                        clickhousePassword, sourceBindingTimeout))
+                .name("Validated canonical source")
+                .keyBy(TradeEvent::getSymbol)
+                .process(new CompleteWindowBootstrapGuard<>(Duration.ofMinutes(1),
+                        TradeEvent::getEventTime, bootstrapTradeTag))
+                .returns(TypeInformation.of(TradeEvent.class))
+                .name("Complete canonical minute bootstrap window");
 
         // ── 2. 基础 1m K线生成 ────────────────────────────────────────────────
         OutputTag<TradeEvent> lateTradeTag = new OutputTag<>(
@@ -124,16 +148,17 @@ public class KlineAggregationJob {
                 .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1)))
                 .allowedLateness(Duration.ofSeconds(30))
                 .sideOutputLateData(lateTradeTag)
-                .aggregate(new TradeToKlineAggregateFunction(), new KlineWindowBoundaryFunction())
+                .aggregate(new CanonicalTradeAggregateFunction(), new KlineWindowBoundaryFunction())
                 .returns(TypeInformation.of(KlineData.class))
                 .name("1m Aggregate");
-        DataStream<TradeEvent> lateTrades = klineStream.getSideOutput(lateTradeTag);
+        DataStream<TradeEvent> lateTrades = klineStream.getSideOutput(lateTradeTag)
+                .union(processedStream.getSideOutput(bootstrapTradeTag));
 
         SingleOutputStreamOperator<KlineData> enrichedKlineStream = klineStream
                 .map(kline -> {
                     kline.setInterval("1m");
                     kline.setInsertTime(DateTimeUtil.nowUtc());
-                    return kline;
+                    return CanonicalKlineContract.normalizeMeasurements(kline);
                 })
                 .returns(TypeInformation.of(KlineData.class));
 
@@ -224,7 +249,7 @@ public class KlineAggregationJob {
         // ── 5. 预警合流输出（统一格式 AlertRecord → Kafka crypto-alerts）─────────
         DataStream<AlertRecord> totalAlertStream = normalAlerts;
 
-        // C-06：按交易对带 key 写入，同一交易对始终进同一分区
+        // 按交易对带 key 写入，同一交易对始终进同一分区
         KafkaSink<AlertRecord> alertSink = KafkaSinkUtils.withExactlyOnce(
                         KafkaSink.<AlertRecord>builder()
                                 .setBootstrapServers(kafkaServers),
@@ -243,7 +268,7 @@ public class KlineAggregationJob {
                         redisPort))
                 .name("Alert Topic Monitor Sink");
 
-        // C-06：按「交易对|周期」带 key 写入，同一根 K 线的修正版与旧版同分区有序
+        // 按「交易对|周期」带 key 写入，同一根 K 线的修正版与旧版同分区有序
         KafkaSink<KlineData> klineKafkaSink = KafkaSinkUtils.withExactlyOnce(
                         KafkaSink.<KlineData>builder()
                                 .setBootstrapServers(kafkaServers),
@@ -297,31 +322,39 @@ public class KlineAggregationJob {
         for (TimeframeSpec tf : TimeframeSpec.EXTRA_TIMEFRAMES) {
             OutputTag<KlineData> lateCascadeTag = new OutputTag<>(
                     "late-kline-" + tf.label, TypeInformation.of(KlineData.class));
-            SingleOutputStreamOperator<KlineData> aggregated = sourceKlineForCascade
+            SingleOutputStreamOperator<KlineData> qualifiedCascade = sourceKlineForCascade
+                    .keyBy(KlineData::getSymbol)
+                    .process(new CompleteWindowBootstrapGuard<>(tf.duration,
+                            kline -> DateTimeUtil.utcDateTimeToTimestamp(kline.getOpenTime()), lateCascadeTag))
+                    .returns(TypeInformation.of(KlineData.class))
+                    .name("Complete " + tf.label + " bootstrap window");
+            SingleOutputStreamOperator<KlineData> aggregated = qualifiedCascade
                     .keyBy(KlineData::getSymbol)
                     .window(TumblingEventTimeWindows.of(tf.duration))
                     .allowedLateness(Duration.ofSeconds(30))
                     .sideOutputLateData(lateCascadeTag)
                     .aggregate(
-                            new com.crypto.flink.function.KlineToKlineAggregateFunction(),
+                            new KlineToKlineAggregateFunction(),
                             new KlineWindowBoundaryFunction())
                     .returns(TypeInformation.of(KlineData.class));
             aggregated
                     .map(kline -> {
                         kline.setInterval(tf.label);
                         kline.setInsertTime(DateTimeUtil.nowUtc());
-                        return kline;
+                        return CanonicalKlineContract.normalizeMeasurements(kline);
                     })
                     .returns(TypeInformation.of(KlineData.class))
                     .sinkTo(new DwsKlineClickHouseSink(clickhouseUrl, clickhousePassword, tf.dwsTable))
                     .name("DWS " + tf.label + " Sink (cascaded from 1m)");
-            aggregated.getSideOutput(lateCascadeTag)
+            DataStream<KlineData> excludedCascade = aggregated.getSideOutput(lateCascadeTag)
+                    .union(qualifiedCascade.getSideOutput(lateCascadeTag));
+            excludedCascade
                     .map(JsonUtil::toJson)
                     .returns(Types.STRING)
                     .sinkTo(stringKafkaSink(kafkaServers, KafkaTopics.CRYPTO_KLINE_LATE,
                             "kline-cascade-late-" + tf.label))
                     .name("Late " + tf.label + " Kline Replay Kafka Sink");
-            aggregated.getSideOutput(lateCascadeTag)
+            excludedCascade
                     .sinkTo(new KafkaTopicMonitorRedisSink<>(
                             KafkaTopics.CRYPTO_KLINE_LATE,
                             "KlineAggregationJob-" + tf.label,

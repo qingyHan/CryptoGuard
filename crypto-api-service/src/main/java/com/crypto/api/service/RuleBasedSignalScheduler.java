@@ -404,7 +404,8 @@ public class RuleBasedSignalScheduler {
             LocalDateTime closedAt,
             LocalDateTime availableAt,
             int lookbackBars,
-            String snapshotDigest) {
+            String snapshotDigest,
+            String factId) {
         static FeatureSnapshot from(Map<String, Object> row) {
             String symbol = asString(row.get("std_symbol"));
             String timeframe = asString(row.get("timeframe"));
@@ -426,10 +427,11 @@ public class RuleBasedSignalScheduler {
             LocalDateTime availableAt = asTime(row.get("available_at"));
             int lookbackBars = asInt(row.get("lookback_bars"));
             String snapshotDigest = asString(row.get("feature_set_hash"));
+            String factId = asString(row.get("fact_id"));
             return new FeatureSnapshot(symbol, timeframe, ts, rsi, macd, vol,
                     macdRatio, realizedVolatility20, featureSpecDigest, trend,
                     featureVersion,
-                    sourceWindowStart, sourceWindowEnd, closedAt, availableAt, lookbackBars, snapshotDigest);
+                    sourceWindowStart, sourceWindowEnd, closedAt, availableAt, lookbackBars, snapshotDigest, factId);
         }
 
         boolean isValid() {
@@ -455,6 +457,7 @@ public class RuleBasedSignalScheduler {
                     && snapshotDigest != null
                     && !snapshotDigest.isBlank()
                     && snapshotDigest.matches("[0-9a-fA-F]{64}")
+                    && factId != null && factId.matches("[0-9a-f]{64}")
                     && sourceWindowEnd.equals(closedAt)
                     && !sourceWindowStart.isAfter(ts)
                     && !ts.isAfter(closedAt)
@@ -474,7 +477,7 @@ public class RuleBasedSignalScheduler {
         }
 
         String snapshotId() {
-            return symbol + ":" + timeframe + ":" + ts;
+            return factId;
         }
 
         private static boolean recognizedTrend(String value) {

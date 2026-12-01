@@ -10,6 +10,7 @@ import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -33,7 +34,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import com.crypto.api.exception.BusinessException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.NoSuchFileException;
+import java.util.stream.Stream;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
@@ -95,13 +100,13 @@ public class StorageGovernanceService {
             return null;
         }
         if (ttlDays != null && (ttlDays < 1 || ttlDays > 3650)) {
-            throw com.crypto.api.exception.BusinessException.badRequest("保留天数必须在 1 至 3650 之间");
+            throw BusinessException.badRequest("保留天数必须在 1 至 3650 之间");
         }
         if (ttlDays != null) {
             policy.setTtlDays(ttlDays);
         }
         if (compressCodec != null || archiveEnabled != null || activeWindow != null) {
-            throw com.crypto.api.exception.BusinessException.badRequest("压缩、归档和执行时段由部署配置管理，此接口仅修改保留天数与任务启停");
+            throw BusinessException.badRequest("压缩、归档和执行时段由部署配置管理，此接口仅修改保留天数与任务启停");
         }
         if (enabled != null) {
             policy.setEnabled(Boolean.TRUE.equals(enabled) ? 1 : 0);
@@ -401,20 +406,21 @@ public class StorageGovernanceService {
     }
 
     private long cleanupClickHouseLayer(String layer, int ttlDays, boolean dryRun) {
-        LayerTableMapping mapping = clickHouseLayerMapping(layer);
-        validateIdentifier(mapping.table());
-        validateIdentifier(mapping.timeColumn());
         String expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays)
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        if (dryRun) {
-            String countSql = "SELECT count() FROM " + mapping.table() +
-                    " WHERE " + mapping.timeColumn() + " < ?";
-            clickHouseJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
-            return 0L;
+        for (LayerTableMapping mapping : clickHouseLayerMappings(layer)) {
+            validateIdentifier(mapping.table());
+            validateIdentifier(mapping.timeColumn());
+            if (dryRun) {
+                String countSql = "SELECT count() FROM " + mapping.table() +
+                        " WHERE " + mapping.timeColumn() + " < ?";
+                clickHouseJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
+            } else {
+                String deleteSql = "ALTER TABLE " + mapping.table() +
+                        " DELETE WHERE " + mapping.timeColumn() + " < ? SETTINGS mutations_sync = 1";
+                clickHouseJdbcTemplate.update(deleteSql, expireBefore);
+            }
         }
-        String deleteSql = "ALTER TABLE " + mapping.table() +
-                " DELETE WHERE " + mapping.timeColumn() + " < ? SETTINGS mutations_sync = 1";
-        clickHouseJdbcTemplate.update(deleteSql, expireBefore);
         return 0L;
     }
 
@@ -643,9 +649,9 @@ public class StorageGovernanceService {
                 content = content.substring(1);
             }
             Map<String, Object> parsed = MAPPER.readValue(content,
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                    new TypeReference<Map<String, Object>>() {});
             return new DockerAuditReport(parsed == null ? Map.of() : parsed, true, "READY", "ready");
-        } catch (java.nio.file.AccessDeniedException | java.nio.file.NoSuchFileException ex) {
+        } catch (AccessDeniedException | NoSuchFileException ex) {
             // \u6743\u9650/\u6587\u4EF6\u6D88\u5931\uFF1A\u73AF\u5883\u6027\u95EE\u9898\uFF0CDEBUG \u5373\u53EF
             log.debug("Docker audit report access issue: {}", ex.getMessage());
             return new DockerAuditReport(Map.of(), false, "NOT_READABLE", "docker-audit-not-readable");
@@ -759,7 +765,7 @@ public class StorageGovernanceService {
                 + UUID.randomUUID().toString().substring(0, 8);
     }
 
-    /** 策略层 → 表与时间列；与 data_retention_policies 的种子一一对应（C-13，由 StorageGovernanceServiceTest 守护）。 */
+    /** 策略层 → 表与时间列；与 data_retention_policies 的种子一一对应（该约束，由 StorageGovernanceServiceTest 守护）。 */
     private static final Map<String, LayerTableMapping> MYSQL_LAYERS = Map.of(
             "MYSQL_ALERT_RECORDS", new LayerTableMapping("alert_records", "created_at"),
             "MYSQL_API_AUDIT_LOGS", new LayerTableMapping("api_audit_logs", "created_at"),
@@ -791,11 +797,6 @@ public class StorageGovernanceService {
     private static final java.util.Set<String> LAKEHOUSE_LAYERS =
             java.util.Set.of("LAKEHOUSE_ODS", "LAKEHOUSE_DWD", "LAKEHOUSE_PARQUET");
 
-    /** 这一层是否有清理目标。 */
-    static boolean cleanable(String layer) {
-        return MYSQL_LAYERS.containsKey(layer) || CLICKHOUSE_LAYERS.containsKey(layer) || LAKEHOUSE_LAYERS.contains(layer);
-    }
-
     /** 全部有清理目标的层。 */
     static java.util.Set<String> mappedLayers() {
         java.util.Set<String> layers = new java.util.TreeSet<>(MYSQL_LAYERS.keySet());
@@ -804,7 +805,7 @@ public class StorageGovernanceService {
         return layers;
     }
 
-    /** 启用了却没有清理目标的层是配置错误：任务记失败，不再静默跳过（C-13）。 */
+    /** 启用了却没有清理目标的层是配置错误：任务记失败，不再静默跳过。 */
     private static LayerTableMapping requireMapping(Map<String, LayerTableMapping> layers, String layer) {
         LayerTableMapping mapping = layers.get(layer);
         if (mapping == null) {
@@ -817,8 +818,13 @@ public class StorageGovernanceService {
         return requireMapping(MYSQL_LAYERS, layer);
     }
 
-    private LayerTableMapping clickHouseLayerMapping(String layer) {
-        return requireMapping(CLICKHOUSE_LAYERS, layer);
+    private List<LayerTableMapping> clickHouseLayerMappings(String layer) {
+        LayerTableMapping facts = requireMapping(CLICKHOUSE_LAYERS, layer);
+        // 先删过期事实，再按同一业务时间边界删除确认；不独立配置可能漂移的第二个期限。
+        if (MarketDataTables.FEATURE_FACTS.equals(facts.table())) {
+            return List.of(facts, new LayerTableMapping(MarketDataTables.FEATURE_PUBLICATIONS, "feature_ts"));
+        }
+        return List.of(facts);
     }
 
     private record LayerTableMapping(String table, String timeColumn) {
@@ -853,7 +859,7 @@ public class StorageGovernanceService {
     private record UsageSnapshot(Long mysqlBytes, Long clickhouseBytes, Long kafkaBytes, Long lakehouseBytes,
             Long dockerWslBytes) {
         long totalBytes() {
-            return java.util.stream.Stream.of(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes)
+            return Stream.of(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes)
                     .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
         }
 

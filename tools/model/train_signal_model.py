@@ -35,10 +35,13 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, classification_report
 
 FEATURE_PREPROCESSING_VERSION = "signal-feature-preprocess"
-FEATURE_SPEC_DIGEST = hashlib.sha256(
-    b"rsi14|macdRatio=(ema12-ema26)/close|realizedVolatility20=log-return-stddev-ddof0|"
-    b"trendBias|window=120|closed=closeTime|timezone=UTC"
-).hexdigest()
+FEATURE_SPEC = (
+    "rsi14|macdRatio=(ema12-ema26)/close|realizedVolatility20=log-return-stddev-ddof0|"
+    "trendBias|window=120|closed=exclusive-period-end|timezone=UTC"
+    "|candles=decimal8-half-up|features=rsi4,macd6,vol8,ratio10,volatility10"
+    "|identity=technical-feature-identity-v2"
+)
+FEATURE_SPEC_DIGEST = hashlib.sha256(FEATURE_SPEC.encode("utf-8")).hexdigest()
 FEATURE_NAMES = [
     "normalizedRsi",
     "normalizedMacdRatio",
@@ -118,27 +121,16 @@ def normalize_features(
     ).astype(np.float64)
 
 
-def generate_synthetic_training_data(
-    n_samples: int = 10000, seed: int = 42
-) -> TrainingDataset:
+def generate_synthetic_training_data(n_samples: int = 10000, seed: int = 42) -> TrainingDataset:
     rng = np.random.RandomState(seed)
 
     rsi_raw = rng.normal(50, 15, n_samples).clip(5, 95)
     macd_ratio_raw = rng.normal(0, 0.008, n_samples)
     realized_volatility_raw = rng.exponential(0.02, n_samples).clip(0.001, 0.2)
-    trend_raw = rng.choice(
-        ["BULLISH", "BEARISH", "NEUTRAL"], n_samples, p=[0.35, 0.30, 0.35]
-    )
+    trend_raw = rng.choice(["BULLISH", "BEARISH", "NEUTRAL"], n_samples, p=[0.35, 0.30, 0.35])
 
-    features = normalize_features(
-        rsi_raw, macd_ratio_raw, realized_volatility_raw, trend_raw
-    )
-    signal = (
-        0.9 * features[:, 1]
-        + 0.6 * features[:, 0]
-        - 0.3 * features[:, 2]
-        + features[:, 3]
-    )
+    features = normalize_features(rsi_raw, macd_ratio_raw, realized_volatility_raw, trend_raw)
+    signal = 0.9 * features[:, 1] + 0.6 * features[:, 0] - 0.3 * features[:, 2] + features[:, 3]
     noise = rng.normal(0, 0.3, n_samples)
     prob = sigmoid(signal + noise)
     labels = (prob > 0.5).astype(int)
@@ -169,9 +161,7 @@ def sanitize_identifier(value: str, allowed: set[str]) -> str:
 
 
 def sanitize_symbols(symbols: str) -> list[str]:
-    values = [
-        item.strip().upper() for item in str(symbols or "").split(",") if item.strip()
-    ]
+    values = [item.strip().upper() for item in str(symbols or "").split(",") if item.strip()]
     safe = []
     for value in values:
         if not value.replace("-", "").replace("_", "").isalnum():
@@ -205,22 +195,16 @@ def validate_clickhouse_base_url(base_url: str) -> str:
         raise ValueError("ClickHouse URL must not contain query or fragment components")
     if port is not None and not 1 <= port <= 65535:
         raise ValueError("ClickHouse URL port must be between 1 and 65535")
-    configured_hosts = os.getenv(
-        "MODEL_TRAIN_ALLOWED_HOSTS", "localhost,127.0.0.1,::1,clickhouse"
-    )
+    configured_hosts = os.getenv("MODEL_TRAIN_ALLOWED_HOSTS", "localhost,127.0.0.1,::1,clickhouse")
     allowed_hosts = {
-        item.strip().lower().strip("[]")
-        for item in configured_hosts.split(",")
-        if item.strip()
+        item.strip().lower().strip("[]") for item in configured_hosts.split(",") if item.strip()
     }
     if hostname not in allowed_hosts:
         raise ValueError(
             f"ClickHouse URL host {hostname!r} is not allowlisted; "
             "set MODEL_TRAIN_ALLOWED_HOSTS explicitly for managed endpoints"
         )
-    return urlunsplit(
-        (parsed.scheme.lower(), parsed.netloc, parsed.path.rstrip("/"), "", "")
-    )
+    return urlunsplit((parsed.scheme.lower(), parsed.netloc, parsed.path.rstrip("/"), "", ""))
 
 
 def clickhouse_query_json_each_row(
@@ -236,10 +220,8 @@ def clickhouse_query_json_each_row(
     url = base_url.rstrip("/") + "/?" + urlencode(params)
     headers = {"Content-Type": "text/plain; charset=utf-8"}
     if user or password:
-        credentials = f"{user or 'default'}:{password or ''}".encode("utf-8")
-        headers["Authorization"] = "Basic " + base64.b64encode(credentials).decode(
-            "ascii"
-        )
+        credentials = f"{user or 'default'}:{password or ''}".encode()
+        headers["Authorization"] = "Basic " + base64.b64encode(credentials).decode("ascii")
     request = Request(
         url,
         data=query.encode("utf-8"),
@@ -265,6 +247,9 @@ def load_clickhouse_training_data(args: argparse.Namespace) -> TrainingDataset:
     if horizon != 30:
         raise ValueError("The initial signal model requires a 30-minute label horizon")
     lookback_days = max(1, min(int(args.lookback_days), 180))
+    processing_delay_ms = int(args.feature_processing_delay_ms)
+    if processing_delay_ms < 0:
+        raise ValueError("Feature processing delay must not be negative")
     limit = max(100, min(int(args.limit), 500_000))
     neutral_bps = max(0.0, float(args.neutral_bps))
     regime_vol_threshold = max(0.0, float(args.regime_vol_threshold))
@@ -289,31 +274,71 @@ def load_clickhouse_training_data(args: argparse.Namespace) -> TrainingDataset:
     kline_table = "dws_kline_1m"
 
     query = f"""
-WITH latest_snapshots AS (
-    SELECT *
-    FROM ads_feature_snapshot_1m FINAL
+WITH published_observations AS (
+    SELECT std_symbol, timeframe, ts, feature_version, rsi, macd_ratio,
+           realized_volatility_20, trend, source_window_start, source_window_end,
+           closed_at, lookback_bars, feature_spec_digest, source_revisions,
+           feature_set_hash, fact_id,
+           min(greatest(available_at, first_acknowledged)) AS confirmed_at
+    FROM v_ads_feature_observations
     WHERE timeframe = {quote_clickhouse_string(timeframe)}
       AND std_symbol IN ({symbol_expr})
       AND ts >= now() - INTERVAL {lookback_days} DAY
-    ORDER BY std_symbol, timeframe, ts, updated_at DESC, feature_version DESC
-    LIMIT 1 BY std_symbol, timeframe, ts
+      AND ifNull(published, 0) = 1
+      AND feature_spec_digest = {quote_clickhouse_string(FEATURE_SPEC_DIGEST)}
+    GROUP BY ALL
+),
+decision_times AS (
+    SELECT DISTINCT std_symbol, timeframe, ts, feature_version,
+           toStartOfMinute(confirmed_at, 'UTC') + INTERVAL 1 MINUTE AS decisionTs
+    FROM published_observations
+),
+available_at_decision AS (
+    SELECT facts.*, decisions.decisionTs,
+           maxForEach(source_revisions) OVER (
+               PARTITION BY facts.std_symbol, facts.timeframe, facts.ts,
+                            facts.feature_version, decisions.decisionTs) AS required_revisions
+    FROM published_observations AS facts
+    INNER JOIN decision_times AS decisions
+      USING (std_symbol, timeframe, ts, feature_version)
+    WHERE facts.confirmed_at <= decisions.decisionTs
+),
+converged_snapshots AS (
+    SELECT std_symbol, timeframe, ts, feature_version, decisionTs,
+           argMinIf(tuple(rsi, macd_ratio, realized_volatility_20, trend,
+                          source_window_start, source_window_end, closed_at,
+                          lookback_bars, feature_spec_digest, fact_id),
+                    confirmed_at, source_revisions = required_revisions) AS payload,
+           minIf(confirmed_at, source_revisions = required_revisions) AS selected_confirmed_at
+    FROM available_at_decision
+    GROUP BY std_symbol, timeframe, ts, feature_version, decisionTs, required_revisions
+    HAVING throwIf(countIf(source_revisions = required_revisions) = 0,
+                   'Training inputs require a converged revision') = 0
+       AND throwIf(uniqExactIf(feature_set_hash, source_revisions = required_revisions) > 1,
+                   'Training inputs contain conflicting measurements') = 0
 ),
 decision_features AS (
-    SELECT *,
-        toStartOfMinute(greatest(available_at, updated_at), 'UTC')
-            + INTERVAL 1 MINUTE AS decisionTs
-    FROM latest_snapshots
-    WHERE feature_spec_digest = {quote_clickhouse_string(FEATURE_SPEC_DIGEST)}
-      AND closed_at IS NOT NULL
-      AND available_at IS NOT NULL
-      AND available_at >= closed_at
+    SELECT std_symbol, timeframe, ts, feature_version, decisionTs, selected_confirmed_at AS confirmed_at,
+           tupleElement(payload, 1) AS rsi,
+           tupleElement(payload, 2) AS macd_ratio,
+           tupleElement(payload, 3) AS realized_volatility_20,
+           tupleElement(payload, 4) AS trend,
+           tupleElement(payload, 5) AS source_window_start,
+           tupleElement(payload, 6) AS source_window_end,
+           tupleElement(payload, 7) AS closed_at,
+           tupleElement(payload, 8) AS lookback_bars,
+           tupleElement(payload, 9) AS feature_spec_digest,
+           tupleElement(payload, 10) AS fact_id
+    FROM converged_snapshots
+    WHERE confirmed_at >= closed_at
+      AND dateDiff('millisecond', ts, decisionTs) <= 60000 + {processing_delay_ms}
       AND source_window_start < source_window_end
       AND source_window_end <= closed_at
       AND ts <= closed_at
       AND lookback_bars = 120
       AND macd_ratio IS NOT NULL
       AND realized_volatility_20 IS NOT NULL
-    ORDER BY ts DESC, updated_at DESC, feature_version DESC
+    ORDER BY ts DESC, confirmed_at DESC, feature_version DESC, fact_id DESC
     LIMIT 1 BY std_symbol, timeframe, decisionTs
 ),
 klines AS (
@@ -371,14 +396,10 @@ FORMAT JSONEachRow
         raise RuntimeError("ClickHouse returned no labeled training samples")
 
     # 决策时点用于时间切分，同一时点的交易对保持稳定顺序。
-    rows.sort(
-        key=lambda row: (str(row["decisionTs"]), row["stdSymbol"], row["timeframe"])
-    )
+    rows.sort(key=lambda row: (str(row["decisionTs"]), row["stdSymbol"], row["timeframe"]))
 
     rsi = np.asarray([float(row["rsi"]) for row in rows], dtype=np.float64)
-    macd_ratio = np.asarray(
-        [float(row["macd_ratio"]) for row in rows], dtype=np.float64
-    )
+    macd_ratio = np.asarray([float(row["macd_ratio"]) for row in rows], dtype=np.float64)
     realized_volatility = np.asarray(
         [float(row["realized_volatility_20"]) for row in rows], dtype=np.float64
     )
@@ -386,11 +407,7 @@ FORMAT JSONEachRow
     labels = np.asarray([int(row["label"]) for row in rows], dtype=int)
     features = normalize_features(rsi, macd_ratio, realized_volatility, trend)
     feature_versions = sorted(
-        {
-            str(row.get("featureVersion") or "")
-            for row in rows
-            if row.get("featureVersion")
-        }
+        {str(row.get("featureVersion") or "") for row in rows if row.get("featureVersion")}
     )
     regime_distribution: dict[str, int] = {}
     for row in rows:
@@ -419,12 +436,13 @@ FORMAT JSONEachRow
             "timeframe": timeframe,
             "horizonMinutes": horizon,
             "lookbackDays": lookback_days,
+            "featureProcessingDelayMs": processing_delay_ms,
             "neutralBps": neutral_bps,
             "regimeAwareLabels": bool(args.regime_aware_labels),
             "regimeVolThreshold": regime_vol_threshold,
             "regimeTrendThreshold": regime_trend_threshold,
             "regimeDistribution": regime_distribution,
-            "decisionTimeRule": "NEXT_MINUTE_AFTER_FEATURE_AVAILABILITY_AND_UPDATE",
+            "decisionTimeRule": "NEXT_MINUTE_AFTER_CONFIRMED_PUBLICATION_WITH_ASOF_REVISION_CONVERGENCE",
             "entryPriceRule": "DECISION_BAR_OPEN",
             "exitPriceRule": "HORIZON_BAR_OPEN",
             "sampleIdentity": ["stdSymbol", "timeframe", "decisionTs"],
@@ -495,9 +513,7 @@ def split_dataset(dataset: TrainingDataset, seed: int | None = None):
     x_test = dataset.features[test_mask]
     y_test = dataset.labels[test_mask]
     if len(np.unique(y_train)) < 2 or len(np.unique(y_test)) < 2:
-        raise ValueError(
-            "Chronological train/test partitions must both contain two classes"
-        )
+        raise ValueError("Chronological train/test partitions must both contain two classes")
 
     dataset.metadata["validation"] = {
         "method": "CHRONOLOGICAL_PURGED_HOLDOUT",
@@ -527,14 +543,8 @@ def model_metrics(model: LogisticRegression, x_train, y_train, x_test, y_test) -
     )
     print("\n=== 可部署逻辑回归模型评估 ===")
     print(f"  准确率: {accuracy:.4f}")
-    print(
-        f"  模型系数: {dict(zip(FEATURE_NAMES, model.coef_[0].tolist(), strict=True))}"
-    )
-    print(
-        classification_report(
-            y_test, y_pred, target_names=["DOWN", "UP"], zero_division=0
-        )
-    )
+    print(f"  模型系数: {dict(zip(FEATURE_NAMES, model.coef_[0].tolist(), strict=True))}")
+    print(classification_report(y_test, y_pred, target_names=["DOWN", "UP"], zero_division=0))
     return {
         "algorithm": "LOGISTIC_REGRESSION_JSON",
         "trainSamples": int(len(x_train)),
@@ -599,9 +609,7 @@ def export_model_json(
     }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(
-        json.dumps(weights_data, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    output_path.write_text(json.dumps(weights_data, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\n模型 JSON 已导出: {output_path}")
     return weights_data
 
@@ -625,11 +633,7 @@ def deployed_model_metrics(model_data: dict, x_train, y_train, x_test, y_test) -
     )
     print("\n=== 部署 JSON 线性模型评估 ===")
     print(f"  准确率: {accuracy:.4f}")
-    print(
-        classification_report(
-            y_test, predictions, target_names=["DOWN", "UP"], zero_division=0
-        )
-    )
+    print(classification_report(y_test, predictions, target_names=["DOWN", "UP"], zero_division=0))
     return {
         "algorithm": "LOGISTIC_REGRESSION_JSON",
         "trainSamples": int(len(x_train)),
@@ -668,14 +672,10 @@ def write_registry_manifest(
             "featurePreprocessingVersion",
             FEATURE_PREPROCESSING_VERSION,
         ),
-        "featureSpecDigest": dataset_metadata.get(
-            "featureSpecDigest", FEATURE_SPEC_DIGEST
-        ),
+        "featureSpecDigest": dataset_metadata.get("featureSpecDigest", FEATURE_SPEC_DIGEST),
         "trainingWindow": dataset_metadata.get("trainingWindow", ""),
         "trainingDataset": dataset_metadata.get("trainingDataset", ""),
-        "status": "BOOTSTRAP"
-        if dataset_metadata.get("source") == "synthetic"
-        else "TRAINED",
+        "status": "BOOTSTRAP" if dataset_metadata.get("source") == "synthetic" else "TRAINED",
         "registeredBy": args.registered_by,
         "artifacts": {
             # 清单随工件一起移动，不能写入开发机的绝对路径。
@@ -687,18 +687,14 @@ def write_registry_manifest(
         "dataset": dataset_metadata,
         "generatedAt": datetime.now(UTC).isoformat(),
     }
-    output_path.write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    output_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Registry manifest 已导出: {output_path}")
     return manifest
 
 
 def parse_args() -> argparse.Namespace:
     repo_root = pathlib.Path(__file__).resolve().parents[2]
-    default_output = (
-        repo_root / "crypto-api-service" / "src" / "main" / "resources" / "models"
-    )
+    default_output = repo_root / "crypto-api-service" / "src" / "main" / "resources" / "models"
 
     parser = argparse.ArgumentParser(
         description="Train signal model and export JSON/registry artifacts."
@@ -710,13 +706,9 @@ def parse_args() -> argparse.Namespace:
         "--clickhouse-url",
         default=os.getenv("CLICKHOUSE_HTTP_URL", "http://localhost:8123"),
     )
-    parser.add_argument(
-        "--database", default=os.getenv("CLICKHOUSE_DATABASE", "crypto_data")
-    )
+    parser.add_argument("--database", default=os.getenv("CLICKHOUSE_DATABASE", "crypto_data"))
     parser.add_argument("--clickhouse-user", default=os.getenv("CLICKHOUSE_USER"))
-    parser.add_argument(
-        "--clickhouse-password", default=os.getenv("CLICKHOUSE_PASSWORD")
-    )
+    parser.add_argument("--clickhouse-password", default=os.getenv("CLICKHOUSE_PASSWORD"))
     parser.add_argument("--clickhouse-timeout", type=int, default=30)
     parser.add_argument(
         "--symbols", default=os.getenv("MODEL_TRAIN_SYMBOLS", ",".join(DEFAULT_SYMBOLS))
@@ -740,6 +732,12 @@ def parse_args() -> argparse.Namespace:
         help="Future-return label horizon. Fixed at 30 minutes for the initial artifact.",
     )
     parser.add_argument(
+        "--feature-processing-delay-ms",
+        type=int,
+        default=int(os.getenv("MODEL_TRAIN_FEATURE_PROCESSING_DELAY_MS", "120000")),
+        help="Maximum feature age is one candle period plus this processing delay; match the online policy.",
+    )
+    parser.add_argument(
         "--neutral-bps",
         type=float,
         default=float(os.getenv("MODEL_TRAIN_NEUTRAL_BPS", "5")),
@@ -759,25 +757,19 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=float(os.getenv("MODEL_TRAIN_REGIME_TREND_THRESHOLD", "0.002")),
     )
-    parser.add_argument(
-        "--limit", type=int, default=int(os.getenv("MODEL_TRAIN_LIMIT", "50000"))
-    )
+    parser.add_argument("--limit", type=int, default=int(os.getenv("MODEL_TRAIN_LIMIT", "50000")))
     parser.add_argument(
         "--min-samples",
         type=int,
         default=int(os.getenv("MODEL_TRAIN_MIN_SAMPLES", "1000")),
     )
-    parser.add_argument(
-        "--samples", type=int, default=10000, help="Synthetic sample count."
-    )
+    parser.add_argument("--samples", type=int, default=10000, help="Synthetic sample count.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--fallback-synthetic", action=argparse.BooleanOptionalAction, default=False
     )
     parser.add_argument("--output-dir", type=pathlib.Path, default=default_output)
-    parser.add_argument(
-        "--model-name", default=os.getenv("MODEL_TRAIN_NAME", "linear-candidate")
-    )
+    parser.add_argument("--model-name", default=os.getenv("MODEL_TRAIN_NAME", "linear-candidate"))
     parser.add_argument("--role", default=os.getenv("MODEL_TRAIN_ROLE", "canary"))
     parser.add_argument(
         "--model-version",
@@ -817,17 +809,13 @@ def main() -> None:
         metrics,
         dataset.metadata,
     )
-    exported_metrics = deployed_model_metrics(
-        model_data, x_train, y_train, x_test, y_test
-    )
+    exported_metrics = deployed_model_metrics(model_data, x_train, y_train, x_test, y_test)
     if exported_metrics["accuracy"] != metrics["accuracy"]:
         raise RuntimeError("Exported JSON model metrics diverge from trained model")
     metrics = exported_metrics
     model_data["metadata"]["deployedModelMetrics"] = metrics
     output_dir.mkdir(parents=True, exist_ok=True)
-    model_path.write_text(
-        json.dumps(model_data, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    model_path.write_text(json.dumps(model_data, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"JSON 模型已导出: {model_path}")
     print(f"  权重: {model_data['linearWeights']}")
 

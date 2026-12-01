@@ -1,10 +1,10 @@
 {
-  "version": "linear-bootstrap-2026-08",
+  "version": "linear-bootstrap-2026-12",
   "positiveLabel": "UP",
   "negativeLabel": "DOWN",
   "labelDefinition": "1=UP, 0=DOWN; neutral samples excluded",
   "featurePreprocessingVersion": "signal-feature-preprocess",
-  "featureSpecDigest": "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5",
+  "featureSpecDigest": "05e5585c61879be63e61fe255d74c246d40fe4bdebf3cace29bdb28a540ea54f",
   "featureNames": [
     "normalizedRsi",
     "normalizedMacdRatio",
@@ -25,6 +25,6 @@
     "trainingWindow": "bootstrap-no-historical-data",
     "sampleCount": 0,
     "promotionEligible": false,
-    "generatedAt": "2026-08-28T14:05:26.237518+00:00"
+    "generatedAt": "2026-12-01T09:05:11.261016+00:00"
   }
 }

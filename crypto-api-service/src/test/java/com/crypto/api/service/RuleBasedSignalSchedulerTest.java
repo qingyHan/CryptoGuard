@@ -12,6 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -191,20 +192,26 @@ class RuleBasedSignalSchedulerTest {
                 .readTree(decision.inputJson()).path("rsi14").asDouble());
     }
 
-    @Test
-    void revisedInputCreatesANewDecisionAndUnchangedRedeliveryDoesNot() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void revisedInputCreatesANewDecisionAndUnchangedRedeliveryDoesNot(boolean valuesChanged) throws Exception {
         ModelProperties properties = buildProperties();
         LocalDateTime featureTs = NOW.minusMinutes(2);
         Map<String, Object> original = completeSnapshot(featureTs, "UP");
         Map<String, Object> revised = new LinkedHashMap<>(original);
-        revised.put("trend", "DOWN");
-        revised.put("rsi", 20.0d);
-        revised.put("feature_set_hash", "b".repeat(64));
+        if (valuesChanged) {
+            revised.put("trend", "DOWN");
+            revised.put("rsi", 20.0d);
+            revised.put("feature_set_hash", "b".repeat(64));
+        }
+        revised.put("fact_id", "2".repeat(64));
         Map<String, Object> redelivered = new LinkedHashMap<>(revised);
         redelivered.put("available_at", featureTs.plusMinutes(1).plusSeconds(5));
+        Map<String, Object> revisited = new LinkedHashMap<>(original);
+        revisited.put("fact_id", "3".repeat(64));
         when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
                 .thenAnswer(new org.mockito.stubbing.Answer<List<Map<String, Object>>>() {
-                    private final java.util.Iterator<Map<String, Object>> snapshots = List.of(original, revised, redelivered, original).iterator();
+                    private final java.util.Iterator<Map<String, Object>> snapshots = List.of(original, revised, redelivered, revisited).iterator();
                     @Override
                     public List<Map<String, Object>> answer(org.mockito.invocation.InvocationOnMock call) {
                         return List.of(snapshots.next());
@@ -226,12 +233,20 @@ class RuleBasedSignalSchedulerTest {
         Assertions.assertEquals(3, written.size());
         Assertions.assertNotEquals(written.get(0).decisionId(), written.get(1).decisionId());
         Assertions.assertNotEquals(written.get(0).decisionId(), written.get(2).decisionId());
-        Assertions.assertEquals(written.get(0).contextHash(), written.get(2).contextHash());
+        Assertions.assertNotEquals(written.get(0).contextHash(), written.get(2).contextHash());
         Assertions.assertEquals(written.get(0).signals().getFirst().score(), written.get(2).signals().getFirst().score());
-        Assertions.assertNotEquals(written.get(0).signals().getFirst().score(), written.get(1).signals().getFirst().score());
+        if (valuesChanged) {
+            Assertions.assertNotEquals(written.get(0).signals().getFirst().score(), written.get(1).signals().getFirst().score());
+        } else {
+            Assertions.assertEquals(written.get(0).signals().getFirst().score(), written.get(1).signals().getFirst().score());
+        }
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
         Assertions.assertEquals(58.4d, json.readTree(written.get(0).inputJson()).path("rsi14").asDouble());
-        Assertions.assertEquals(20.0d, json.readTree(written.get(1).inputJson()).path("rsi14").asDouble());
+        Assertions.assertEquals(valuesChanged ? 20.0d : 58.4d, json.readTree(written.get(1).inputJson()).path("rsi14").asDouble());
+        for (int index = 0; index < written.size(); index++) {
+            Assertions.assertEquals(Integer.toString(index + 1).repeat(64),
+                    json.readTree(written.get(index).inputJson()).path("snapshotId").asText());
+        }
         for (ModelDecisionRecord decision : written) {
             Assertions.assertEquals(properties.getSignal().getBuyThreshold(), json.readTree(decision.contextJson()).path("buyThreshold").asDouble());
             Assertions.assertEquals(featureTs, decision.signals().getFirst().featureTs());
@@ -294,7 +309,7 @@ class RuleBasedSignalSchedulerTest {
                 entry("trend", trend), entry("feature_version", "technical-1m"),
                 entry("source_window_start", windowStart), entry("source_window_end", ts.plusSeconds(59)),
                 entry("closed_at", ts.plusSeconds(59)), entry("available_at", ts.plusMinutes(1)),
-                entry("lookback_bars", 120), entry("feature_set_hash", "a".repeat(64)));
+                entry("lookback_bars", 120), entry("feature_set_hash", "a".repeat(64)), entry("fact_id", "1".repeat(64)));
     }
 
     private List<Map<String, Object>> buildDriftSnapshots(LocalDateTime bucketTs) {

@@ -31,6 +31,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.nio.file.Files;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 /**
  * 人工触发的受控训练与只读影子审计服务。
@@ -366,6 +369,7 @@ public final class ModelTrainingGovernanceService {
                 "--symbols", String.join(",", request.symbols()),
                 "--lookback-days", String.valueOf(request.lookbackDays()),
                 "--horizon-minutes", String.valueOf(request.horizonMinutes()),
+                "--feature-processing-delay-ms", String.valueOf(properties.getFeatureProcessingDelayMs()),
                 "--limit", String.valueOf(request.sampleLimit()),
                 "--min-samples", String.valueOf(properties.getTraining().getMinSamples()),
                 "--output-dir", outputDirectory.toString(),
@@ -381,10 +385,10 @@ public final class ModelTrainingGovernanceService {
         try {
             assertLifecycleUsable(lifecycleDeadlineNanos, leaseCheck);
             Path manifestPath = outputDirectory.resolve("model_registry_manifest.json").normalize();
-            if (!manifestPath.startsWith(outputDirectory) || !java.nio.file.Files.isRegularFile(manifestPath)) {
+            if (!manifestPath.startsWith(outputDirectory) || !Files.isRegularFile(manifestPath)) {
                 throw new IllegalStateException("controlled training manifest is unavailable");
             }
-            long manifestBytes = java.nio.file.Files.size(manifestPath);
+            long manifestBytes = Files.size(manifestPath);
             if (manifestBytes <= 0L || manifestBytes > MAX_MANIFEST_BYTES) {
                 throw new IllegalStateException("controlled training manifest exceeds the bounded size");
             }
@@ -416,10 +420,10 @@ public final class ModelTrainingGovernanceService {
             }
             Path rawModelPath = Path.of(required(text(artifacts.get("model")), "manifest.artifacts.model"));
             Path model = (rawModelPath.isAbsolute() ? rawModelPath : outputDirectory.resolve(rawModelPath)).normalize();
-            if (!model.startsWith(outputDirectory) || !java.nio.file.Files.isRegularFile(model)) {
+            if (!model.startsWith(outputDirectory) || !Files.isRegularFile(model)) {
                 throw new IllegalStateException("training artifact escapes controlled output directory");
             }
-            long artifactBytes = java.nio.file.Files.size(model);
+            long artifactBytes = Files.size(model);
             if (artifactBytes <= 0L || artifactBytes > MAX_ARTIFACT_BYTES) {
                 throw new IllegalStateException("training artifact exceeds the bounded size");
             }
@@ -493,12 +497,12 @@ public final class ModelTrainingGovernanceService {
     }
 
     private void cleanupFailedArtifacts(Path outputDirectory, String runId) {
-        if (outputDirectory == null || !java.nio.file.Files.exists(outputDirectory)) {
+        if (outputDirectory == null || !Files.exists(outputDirectory)) {
             return;
         }
-        try (var paths = java.nio.file.Files.walk(outputDirectory)) {
+        try (var paths = Files.walk(outputDirectory)) {
             for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                java.nio.file.Files.deleteIfExists(path);
+                Files.deleteIfExists(path);
             }
         } catch (Exception ex) {
             log.warn("训练产物清理失败: runId={}, type={}", runId, ex.getClass().getSimpleName());
@@ -544,11 +548,11 @@ public final class ModelTrainingGovernanceService {
 
     private Path resolveRepositoryRoot() {
         Path current = Path.of(System.getProperty("user.dir", ".")).toAbsolutePath().normalize();
-        if (java.nio.file.Files.isRegularFile(current.resolve("tools/model/train_signal_model.py"))) {
+        if (Files.isRegularFile(current.resolve("tools/model/train_signal_model.py"))) {
             return current;
         }
         Path parent = current.getParent();
-        if (parent != null && java.nio.file.Files.isRegularFile(parent.resolve("tools/model/train_signal_model.py"))) {
+        if (parent != null && Files.isRegularFile(parent.resolve("tools/model/train_signal_model.py"))) {
             return parent;
         }
         throw new IllegalStateException("repository root with controlled training entry point is unavailable");
@@ -574,7 +578,7 @@ public final class ModelTrainingGovernanceService {
     private byte[] readBounded(Path path, long maximumBytes, long lifecycleDeadlineNanos,
             ControlledModelTrainingExecutor.LeaseCheck leaseCheck) throws Exception {
         java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-        try (var input = java.nio.file.Files.newInputStream(path)) {
+        try (var input = Files.newInputStream(path)) {
             byte[] buffer = new byte[8192];
             long total = 0L;
             int read;
@@ -594,7 +598,7 @@ public final class ModelTrainingGovernanceService {
     private String sha256(Path path, long lifecycleDeadlineNanos,
             ControlledModelTrainingExecutor.LeaseCheck leaseCheck) throws Exception {
         java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-        try (var input = java.nio.file.Files.newInputStream(path)) {
+        try (var input = Files.newInputStream(path)) {
             byte[] bytes = new byte[8192];
             int read;
             while ((read = input.read(bytes)) >= 0) {
@@ -634,7 +638,7 @@ public final class ModelTrainingGovernanceService {
 
     private static Map<String, Object> object(Object value) {
         return value instanceof Map<?, ?> raw
-                ? raw.entrySet().stream().collect(java.util.stream.Collectors.toMap(
+                ? raw.entrySet().stream().collect(Collectors.toMap(
                         item -> String.valueOf(item.getKey()), Map.Entry::getValue, (left, right) -> right,
                         java.util.LinkedHashMap::new))
                 : Map.of();
@@ -689,8 +693,8 @@ public final class ModelTrainingGovernanceService {
     final class TrainingLifecycleLease implements AutoCloseable {
         private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(
                 Thread.ofVirtual().name("model-training-lease-", 0).factory());
-        private final java.util.concurrent.atomic.AtomicBoolean closed =
-                new java.util.concurrent.atomic.AtomicBoolean();
+        private final AtomicBoolean closed =
+                new AtomicBoolean();
         private final AtomicReference<TrainingLeaseLostException> authoritativeLoss = new AtomicReference<>();
         private final AtomicReference<RuntimeException> lastRenewalError = new AtomicReference<>();
         private final AtomicLong confirmedLocalLeaseExpiryNanos;

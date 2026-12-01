@@ -72,10 +72,10 @@ class ClickHouseRepositoryTest {
     }
 
     @Test
-    void queryCanonicalKlineDataShouldUseFiveMinuteCanonicalTable() {
+    void queryCanonicalKlineDataShouldUseQualifiedFiveMinuteView() {
         ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.query(
-                contains("FROM dws_kline_5m"),
+                contains("FROM v_dws_kline_5m_current"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
                 eq(25)))
@@ -85,7 +85,7 @@ class ClickHouseRepositoryTest {
 
         assertTrue(rows.isEmpty());
         verify(clickHouseJdbcTemplate).query(
-                contains("FROM dws_kline_5m"),
+                contains("FROM v_dws_kline_5m_current"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
                 eq(25));

@@ -147,7 +147,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
         }
 
         @Override
-        protected void writeSecondaryProjection(List<TradeEvent> committedRows) {
+        protected void writeSecondaryProjection(java.sql.Connection connection, List<TradeEvent> committedRows) {
             if (committedRows.isEmpty()) {
                 return;
             }

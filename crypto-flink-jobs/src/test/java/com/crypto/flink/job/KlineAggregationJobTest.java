@@ -51,7 +51,7 @@ public class KlineAggregationJobTest {
      * 
      * <p>
      * 验证单条有效 K 线数据输入后，累加器的所有状态（开高低收、成交量、成交额、时间戳等）
-     * 是否能 100% 正确映射并填充。
+     * 是否按契约映射。
      * </p>
      */
     @Test
@@ -59,7 +59,7 @@ public class KlineAggregationJobTest {
         LocalDateTime openTime = LocalDateTime.of(2026, 5, 22, 10, 0);
         LocalDateTime closeTime = LocalDateTime.of(2026, 5, 22, 10, 1);
         
-        KlineData kline = KlineData.builder()
+        KlineData kline = KlineData.builder().interval("1m").sourceVersion(1L)
                 .symbol("BTC-USDT")
                 .open(new BigDecimal("60000.00"))
                 .high(new BigDecimal("61000.00"))
@@ -104,7 +104,7 @@ public class KlineAggregationJobTest {
         LocalDateTime baseTime = LocalDateTime.of(2026, 5, 22, 10, 0);
         
         // 第一条 K 线：开盘价 60000，局部最高 60500，局部最低 59900，收盘 60200
-        KlineData k1 = KlineData.builder()
+        KlineData k1 = KlineData.builder().interval("1m").sourceVersion(1L)
                 .symbol("BTC-USDT")
                 .open(new BigDecimal("60000.00"))
                 .high(new BigDecimal("60500.00"))
@@ -118,7 +118,7 @@ public class KlineAggregationJobTest {
                 .build();
 
         // 第二条 K 线：全局最高价 61500，全局最低价 59000
-        KlineData k2 = KlineData.builder()
+        KlineData k2 = KlineData.builder().interval("1m").sourceVersion(1L)
                 .symbol("BTC-USDT")
                 .open(new BigDecimal("60200.00"))
                 .high(new BigDecimal("61500.00")) // 全局最高
@@ -132,7 +132,7 @@ public class KlineAggregationJobTest {
                 .build();
 
         // 第三条 K 线：收盘价 61000（全局收盘）
-        KlineData k3 = KlineData.builder()
+        KlineData k3 = KlineData.builder().interval("1m").sourceVersion(1L)
                 .symbol("BTC-USDT")
                 .open(new BigDecimal("61100.00"))
                 .high(new BigDecimal("61200.00"))
@@ -186,7 +186,7 @@ public class KlineAggregationJobTest {
         LocalDateTime baseTime = LocalDateTime.of(2026, 5, 22, 10, 0);
 
         // 窗口 A (早段)
-        KlineData k1 = KlineData.builder()
+        KlineData k1 = KlineData.builder().interval("1m").sourceVersion(1L)
                 .symbol("BTC-USDT")
                 .open(new BigDecimal("60000.00"))
                 .high(new BigDecimal("60500.00"))
@@ -201,7 +201,7 @@ public class KlineAggregationJobTest {
         KlineToKlineAggregateFunction.Acc accA = aggregateFunction.add(k1, aggregateFunction.createAccumulator());
 
         // 窗口 B (晚段，包含最高价和最低价的剧烈波动)
-        KlineData k2 = KlineData.builder()
+        KlineData k2 = KlineData.builder().interval("1m").sourceVersion(1L)
                 .symbol("BTC-USDT")
                 .open(new BigDecimal("60200.00"))
                 .high(new BigDecimal("62000.00")) // 全局最高
@@ -232,7 +232,7 @@ public class KlineAggregationJobTest {
      * 测试用例 5：空值输入下的安全防御逻辑
      * 
      * <p>
-     * 验证累加函数在输入 null 级异常边界时能够防挂起、不报错，
+     * 验证累加函数在输入 null 时明确拒绝，
      * 并完整保留原有的累加状态。
      * </p>
      */
@@ -240,9 +240,7 @@ public class KlineAggregationJobTest {
     void testAdd_空值输入边界容错() {
         KlineToKlineAggregateFunction.Acc acc = aggregateFunction.createAccumulator();
         // 传入 null 数据
-        KlineToKlineAggregateFunction.Acc result = aggregateFunction.add(null, acc);
-        
-        assertSame(acc, result, "输入 null 时应直接返回原累加器");
-        assertNull(result.symbol, "累加器状态不应被非法突变");
+        assertThrows(IllegalArgumentException.class, () -> aggregateFunction.add(null, acc));
+        assertNull(acc.symbol, "无效输入失败前不得修改累加器");
     }
 }

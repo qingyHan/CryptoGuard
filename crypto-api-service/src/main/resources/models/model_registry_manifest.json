@@ -1,12 +1,12 @@
 {
   "role": "canary",
   "modelName": "linear-candidate",
-  "modelVersion": "linear-bootstrap-2026-08",
+  "modelVersion": "linear-bootstrap-2026-12",
   "modelFamily": "logistic_regression",
   "positiveLabel": "UP",
   "negativeLabel": "DOWN",
   "featureVersion": "technical-1m",
-  "featureSpecDigest": "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5",
+  "featureSpecDigest": "05e5585c61879be63e61fe255d74c246d40fe4bdebf3cace29bdb28a540ea54f",
   "featurePreprocessingVersion": "signal-feature-preprocess",
   "trainingWindow": "bootstrap-no-historical-data",
   "trainingDataset": "bootstrap-no-historical-data",
@@ -14,7 +14,7 @@
   "registeredBy": "bootstrap-script",
   "artifacts": {
     "model": "signal_model.json",
-    "modelSha256": "57fa4ad1f3cc6625da705d30ab9cdd72794c84b5941a68ad12530af45d39c87d"
+    "modelSha256": "f0f5ac5fbf2a55767c9d827b0993f09a8d8b150e289bf7c56cf74adf0e61e5b1"
   },
   "metrics": {
     "provenance": "BOOTSTRAP",
@@ -25,5 +25,5 @@
     "sampleCount": 0,
     "promotionEligible": false
   },
-  "generatedAt": "2026-08-28T14:05:26.258450+00:00"
+  "generatedAt": "2026-12-01T09:05:11.280621+00:00"
 }

@@ -76,7 +76,7 @@ class ClickHouseKlineRepositoryTest {
         verify(clickHouseJdbcTemplate).query(
                 org.mockito.ArgumentMatchers.argThat(sql ->
                         sql.contains("FROM dws_kline_1m") &&
-                                 sql.contains("argMax(close, version)") &&
+                                sql.contains("argMax(tuple(close_time, open, high, low, close, volume, quote_volume, trades, source_times, source_revisions), version)") &&
                                 sql.contains("GROUP BY std_symbol, open_time")),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
                 eq("BTC-USDT"),
@@ -252,7 +252,7 @@ class ClickHouseKlineRepositoryTest {
         verify(clickHouseJdbcTemplate).query(
                 org.mockito.ArgumentMatchers.argThat(sql ->
                         sql.contains("FROM dws_kline_1m") &&
-                                 sql.contains("argMax(volume, version)") &&
+                                sql.contains("argMax(tuple(close_time, open, high, low, close, volume, quote_volume, trades, source_times, source_revisions), version)") &&
                                 sql.contains("GROUP BY std_symbol, open_time") &&
                                 sql.contains("sum(volume) as volume_24h")),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, Map<String, Object>>>>any(),

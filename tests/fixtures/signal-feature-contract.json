@@ -1,0 +1,10 @@
+{
+  "specification": "rsi14|macdRatio=(ema12-ema26)/close|realizedVolatility20=log-return-stddev-ddof0|trendBias|window=120|closed=exclusive-period-end|timezone=UTC|candles=decimal8-half-up|features=rsi4,macd6,vol8,ratio10,volatility10|identity=technical-feature-identity-v2",
+  "cases": [
+    {"rsi":60,"macdRatio":0.01,"volatility":0.04,"trend":"BULLISH","expected":[0.6224593312018546,0.9640275800758169,0.6666666666666667,0.5]},
+    {"rsi":50,"macdRatio":0,"volatility":0,"trend":"FLAT","expected":[0.5,0,0,0]},
+    {"rsi":40,"macdRatio":-0.01,"volatility":0.02,"trend":"下跌","expected":[0.3775406687981454,-0.9640275800758169,0.5,-0.5]},
+    {"rsi":0,"macdRatio":0,"volatility":0,"trend":"NEUTRAL","expected":[0.07585818002124355,0,0,0]},
+    {"rsi":100,"macdRatio":0.005,"volatility":0.01,"trend":"UP","expected":[0.9241418199787566,0.7615941559557649,0.33333333333333337,0.5]}
+  ]
+}

@@ -1,7 +1,9 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
-import com.crypto.api.dto.FeatureSnapshotRecord;
+import com.crypto.common.analytics.TechnicalFeatureSnapshot;
+import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
@@ -59,17 +61,17 @@ class FeatureSnapshotSchedulerTest {
         when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
                 .thenThrow(cause);
         when(clickHouseRepository.queryCanonicalKlineData(eq("ETH-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
-                .thenReturn(buildKlines(ts, new BigDecimal("100"), 1));
-        when(featureModelRepository.existsFeatureSnapshot("ETH-USDT", "1m", ts)).thenReturn(false);
+                .thenReturn(buildKlines(ts, new BigDecimal("100"), 1).stream()
+                        .map(bar -> bar.toBuilder().symbol("ETH-USDT").build()).toList());
         FeatureSnapshotScheduler scheduler = new FeatureSnapshotScheduler(
                 clickHouseRepository, featureModelRepository, properties, immediateCoordinator);
 
         IllegalStateException failure = assertThrows(IllegalStateException.class, scheduler::buildFeatureSnapshots);
 
         assertSame(cause, failure.getCause());
-        ArgumentCaptor<List<FeatureSnapshotRecord>> captor = listCaptor();
+        ArgumentCaptor<List<TechnicalFeatureSnapshot>> captor = listCaptor();
         verify(featureModelRepository).insertFeatureSnapshots(captor.capture());
-        assertEquals(List.of("ETH-USDT"), captor.getValue().stream().map(FeatureSnapshotRecord::stdSymbol).toList());
+        assertEquals(List.of("ETH-USDT"), captor.getValue().stream().map(TechnicalFeatureSnapshot::stdSymbol).toList());
     }
 
     @Test
@@ -90,13 +92,12 @@ class FeatureSnapshotSchedulerTest {
         LocalDateTime latestTime = LocalDateTime.of(2026, 4, 16, 20, 0);
         when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
                 .thenReturn(buildKlines(latestTime, BigDecimal.ZERO, 1));
-        when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", "1m", latestTime)).thenReturn(false);
 
         scheduler.buildFeatureSnapshots();
 
-        ArgumentCaptor<List<FeatureSnapshotRecord>> captor = listCaptor();
+        ArgumentCaptor<List<TechnicalFeatureSnapshot>> captor = listCaptor();
         verify(featureModelRepository).insertFeatureSnapshots(captor.capture());
-        FeatureSnapshotRecord record = captor.getValue().getFirst();
+        TechnicalFeatureSnapshot record = captor.getValue().getFirst();
         assertNotNull(record);
         assertEquals("BTC-USDT", record.stdSymbol());
         assertEquals("1m", record.timeframe());
@@ -122,9 +123,9 @@ class FeatureSnapshotSchedulerTest {
         when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
                 .thenReturn(buildKlines(ts, volume == null ? null : new BigDecimal(volume), 1));
 
-        new FeatureSnapshotScheduler(clickHouseRepository, featureModelRepository, properties, immediateCoordinator)
-                .buildFeatureSnapshots();
-
+        FeatureSnapshotScheduler scheduler = new FeatureSnapshotScheduler(
+                clickHouseRepository, featureModelRepository, properties, immediateCoordinator);
+        assertThrows(IllegalStateException.class, scheduler::buildFeatureSnapshots);
         verify(featureModelRepository, never()).insertFeatureSnapshots(any());
     }
 
@@ -146,7 +147,7 @@ class FeatureSnapshotSchedulerTest {
         LocalDateTime latestTime = LocalDateTime.of(2026, 4, 16, 20, 0);
         when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
                 .thenReturn(buildKlines(latestTime, new BigDecimal("100"), 1));
-        when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", "1m", latestTime)).thenReturn(true);
+        when(featureModelRepository.isFeaturePublished(any())).thenReturn(true);
 
         scheduler.buildFeatureSnapshots();
 
@@ -171,19 +172,39 @@ class FeatureSnapshotSchedulerTest {
         LocalDateTime latestTime = LocalDateTime.of(2026, 4, 16, 20, 0);
         when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
                 .thenReturn(buildKlines(latestTime, new BigDecimal("100"), 1));
-        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("5m"), isNull(), isNull(), eq(120)))
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("5m"), isNull(), isNull(), eq(40)))
                 .thenReturn(buildKlines(latestTime, new BigDecimal("120"), 5));
-        when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", "1m", latestTime)).thenReturn(false);
-        when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", "5m", latestTime)).thenReturn(false);
 
         scheduler.buildFeatureSnapshots();
 
-        ArgumentCaptor<List<FeatureSnapshotRecord>> captor = listCaptor();
+        ArgumentCaptor<List<TechnicalFeatureSnapshot>> captor = listCaptor();
         verify(featureModelRepository).insertFeatureSnapshots(captor.capture());
         List<String> timeframes = captor.getValue().stream()
-                .map(FeatureSnapshotRecord::timeframe)
+                .map(TechnicalFeatureSnapshot::timeframe)
                 .toList();
         assertEquals(List.of("1m", "5m"), timeframes);
+    }
+
+    @Test
+    void correctedInputsAtAnExistingTimestampHaveTheirOwnPublicationIdentity() {
+        ModelProperties properties = new ModelProperties();
+        properties.setSymbols(List.of("BTC-USDT"));
+        properties.setFeatureTimeframes(List.of("1m"));
+        var candles = buildKlines(LocalDateTime.of(2026, 4, 16, 20, 0), BigDecimal.ONE, 1);
+        var corrected = new ArrayList<>(candles);
+        corrected.set(0, candles.getFirst().toBuilder().sourceVersion(500L).build());
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
+                .thenReturn(candles, corrected);
+        when(featureModelRepository.isFeaturePublished(any())).thenReturn(true, false);
+        var scheduler = new FeatureSnapshotScheduler(clickHouseRepository, featureModelRepository, properties, immediateCoordinator);
+        scheduler.buildFeatureSnapshots();
+        scheduler.buildFeatureSnapshots();
+        ArgumentCaptor<TechnicalFeatureSnapshot> inspected = ArgumentCaptor.forClass(TechnicalFeatureSnapshot.class);
+        verify(featureModelRepository, org.mockito.Mockito.times(2)).isFeaturePublished(inspected.capture());
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                TechnicalFeatureSnapshotFactory.publicationId(inspected.getAllValues().get(0)),
+                TechnicalFeatureSnapshotFactory.publicationId(inspected.getAllValues().get(1)));
+        verify(featureModelRepository).insertFeatureSnapshots(List.of(inspected.getAllValues().get(1)));
     }
 
     private List<KlineData> buildKlines(LocalDateTime latestOpenTime, BigDecimal latestVolume, int intervalMinutes) {
@@ -203,6 +224,9 @@ class FeatureSnapshotSchedulerTest {
                     .volume(i == 119 ? latestVolume : BigDecimal.valueOf(10 + i))
                     .quoteVolume(BigDecimal.valueOf(1000 + i))
                     .trades(10 + i)
+                    .sourceVersion((long) i + 1)
+                    .sourceRevisions(intervalMinutes == 1 ? null : java.util.Map.of(
+                            DateTimeUtil.utcDateTimeToTimestamp(openTime), (long) i + 1))
                     .build());
         }
         return klines;

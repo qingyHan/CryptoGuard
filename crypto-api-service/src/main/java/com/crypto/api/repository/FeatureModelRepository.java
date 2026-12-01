@@ -3,7 +3,11 @@ package com.crypto.api.repository;
 import com.crypto.api.exception.ClickHouseQueryException;
 import org.springframework.dao.DataRetrievalFailureException;
 import com.crypto.api.dto.ModelDecisionRecord;
-import com.crypto.api.dto.FeatureSnapshotRecord;
+import com.crypto.common.analytics.TechnicalFeatureSnapshot;
+import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
+import com.crypto.common.lineage.MarketDataJdbc;
+import com.crypto.common.constants.MarketDataTables;
+import org.springframework.jdbc.core.ConnectionCallback;
 import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.dto.ModelSignalOutcomeRecord;
@@ -71,8 +75,8 @@ public class FeatureModelRepository {
         String placeholders = String.join(",", Collections.nCopies(safeSymbols.size(), "?"));
         StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, rsi, macd, vol, macd_ratio, " +
                 "realized_volatility_20, trend, feature_version, feature_spec_digest, source_window_start, " +
-                "source_window_end, lookback_bars, feature_set_hash, closed_at, available_at, ts AS latest_ts " +
-                "FROM ads_feature_snapshot_1m FINAL " +
+                "source_window_end, lookback_bars, feature_set_hash, fact_id, closed_at, available_at, ts AS latest_ts " +
+                "FROM " + MarketDataTables.FEATURE_CURRENT + " " +
                 "WHERE std_symbol IN (" + placeholders + ") ");
         List<Object> params = new ArrayList<>(safeSymbols);
         if (timeframe != null && !timeframe.isBlank()) {
@@ -119,8 +123,8 @@ public class FeatureModelRepository {
         int safeLimit = Math.max(1, Math.min(limit, 100_000));
         String sql = "SELECT std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, " +
                 "trend, feature_version, source_window_start, source_window_end, lookback_bars, " +
-                "feature_set_hash, closed_at, available_at, feature_spec_digest " +
-                "FROM ads_feature_snapshot_1m FINAL " +
+                "feature_set_hash, fact_id, closed_at, available_at, feature_spec_digest " +
+                "FROM " + MarketDataTables.FEATURE_CURRENT + " " +
                 "WHERE ts >= toDateTime(?) " +
                 "AND ts < toDateTime(?) " +
                 "AND timeframe = ? " +
@@ -140,85 +144,29 @@ public class FeatureModelRepository {
         }
     }
 
-    /**
-     * 写入特征快照
-     */
-    public void insertFeatureSnapshots(List<FeatureSnapshotRecord> records) {
-        if (records == null || records.isEmpty()) {
-            return;
-        }
-        String sql = "INSERT INTO ads_feature_snapshot_1m " +
-                "(std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, trend, " +
-                "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, " +
-                "closed_at, available_at, feature_spec_digest) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
-            @Override
-            public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
-                FeatureSnapshotRecord record = records.get(i);
-                ps.setString(1, record.stdSymbol());
-                ps.setString(2, record.timeframe());
-                ps.setObject(3, record.ts());
-                ps.setBigDecimal(4, record.rsi());
-                ps.setBigDecimal(5, record.macd());
-                ps.setBigDecimal(6, record.vol());
-                if (record.macdRatio() == null) {
-                    ps.setNull(7, java.sql.Types.DECIMAL);
-                } else {
-                    ps.setBigDecimal(7, record.macdRatio());
-                }
-                if (record.realizedVolatility20() == null) {
-                    ps.setNull(8, java.sql.Types.DECIMAL);
-                } else {
-                    ps.setBigDecimal(8, record.realizedVolatility20());
-                }
-                ps.setString(9, record.trend());
-                ps.setString(10, record.featureVersion());
-                ps.setObject(11, record.sourceWindowStart());
-                ps.setObject(12, record.sourceWindowEnd());
-                ps.setInt(13, record.lookbackBars());
-                ps.setString(14, record.featureSetHash());
-                ps.setObject(15, record.closedAt());
-                ps.setObject(16, record.availableAt());
-                ps.setString(17, record.featureSpecDigest() == null ? "" : record.featureSpecDigest());
-            }
-
-            @Override
-            public int getBatchSize() {
-                return records.size();
-            }
+    /** 事实与写入成功后的发布确认共用同一写入合同。 */
+    public void insertFeatureSnapshots(List<TechnicalFeatureSnapshot> records) {
+        if (records == null || records.isEmpty()) return;
+        clickHouseJdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
+            MarketDataJdbc.writeFeatures(connection, records);
+            return null;
         });
     }
 
-    /**
-     * 判断指定时间点特征快照是否已存在（用于避免重复写入）
-     */
-    public boolean existsFeatureSnapshot(String stdSymbol, LocalDateTime ts) {
-        return existsFeatureSnapshot(stdSymbol, "1m", ts);
-    }
-
-    public boolean existsFeatureSnapshot(String stdSymbol, String timeframe, LocalDateTime ts) {
-        if (stdSymbol == null || stdSymbol.isBlank() || ts == null) {
-            return false;
-        }
-        List<String> safeSymbols = sanitizeSymbols(List.of(stdSymbol));
-        if (safeSymbols.isEmpty()) {
-            return false;
-        }
-        String safeSymbol = safeSymbols.get(0);
-        String safeTimeframe = sanitizeTimeframe(timeframe);
-        String sql = "SELECT count() FROM ads_feature_snapshot_1m " +
-                "WHERE std_symbol = ? " +
-                "AND timeframe = ? " +
-                "AND ts = toDateTime(?)";
+    /** 按完整事实身份查询确认，避免未确认的修订阻断自身补偿。 */
+    public boolean isFeaturePublished(TechnicalFeatureSnapshot snapshot) {
+        String factId = TechnicalFeatureSnapshotFactory.publicationId(snapshot);
+        String sql = "SELECT count() FROM (SELECT 1 FROM " + MarketDataTables.FEATURE_FACTS
+                + " WHERE std_symbol = ? AND timeframe = ? AND ts = toDateTime(?) AND feature_version = ? AND fact_id = ?"
+                + " AND fact_id IN (SELECT fact_id FROM " + MarketDataTables.FEATURE_PUBLICATIONS
+                + " WHERE fact_id = ?) LIMIT 1)";
         try {
-            Long count = clickHouseJdbcTemplate.queryForObject(
-                    sql, Long.class, safeSymbol, safeTimeframe, toClickHouseDateTime(ts));
-            return requireCount(count) > 0L;
-        } catch (Exception e) {
-            log.debug("查询特征快照是否存在失败: symbol={}, ts={}, reason={}",
-                    safeSymbol, ts, failureReason(e));
-            throw new ClickHouseQueryException("existsFeatureSnapshot", e);
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, snapshot.stdSymbol(), snapshot.timeframe(),
+                    toClickHouseDateTime(snapshot.ts()), snapshot.featureVersion(), factId, factId);
+            return requireCount(count) > 0;
+        } catch (Exception failure) {
+            log.warn("Feature publication lookup failed: type={}", failureReason(failure));
+            throw new ClickHouseQueryException("isFeaturePublished", failure);
         }
     }
 

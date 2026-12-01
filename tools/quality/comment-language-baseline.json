@@ -102,7 +102,6 @@
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/CrossSourceValidator.java": 2,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/DwdEtlJob.java": 3,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/FeatureSnapshotJob.java": 1,
-  "crypto-flink-jobs/src/main/java/com/crypto/flink/job/HistoryBackfillJob.java": 6,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/KlineAggregationJob.java": 1,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/TradeIngestJob.java": 1,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/TrustScoreRollingJob.java": 2,
@@ -113,6 +112,5 @@
   "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/DwdTradeClickHouseSink.java": 1,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/DwsKlineClickHouseSink.java": 3,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/FeatureSnapshotClickHouseSink.java": 1,
-  "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/TradeClickHouseSink.java": 6,
-  "crypto-flink-jobs/src/main/java/com/crypto/flink/source/ClickHouseJdbcInputFormat.java": 21
+  "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/TradeClickHouseSink.java": 6
 }

@@ -49,6 +49,8 @@ class KafkaTopicPayloadContractTest {
             assertFalse(contract.payload().isBlank(), topic);
             assertFalse(contract.schemaVersion().isBlank(), topic);
         });
+        KafkaTopics.contracts().stream().filter(contract -> contract.payloadClass() == KlineData.class)
+                .forEach(contract -> assertEquals(KlineData.SCHEMA_ID, contract.schemaVersion(), contract.topic()));
     }
 
     @Test

@@ -1,6 +1,12 @@
 package com.crypto.common.entity;
 
+import com.crypto.common.lineage.SourceRevision;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -10,6 +16,8 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.HashMap;
 
 /**
  * K线数据实体类 (OHLCV)
@@ -19,7 +27,7 @@ import java.time.LocalDateTime;
  * 
  * <h3>数据来源与存储：</h3>
  * <ul>
- *   <li><strong>来源</strong>：由 Flink 作业从实时 {@link TradeEvent} 流聚合生成，或由有界历史回补作业从数仓补录。</li>
+ *   <li><strong>来源</strong>：由 Flink 作业从实时 {@link TradeEvent} 流聚合生成。</li>
  *   <li><strong>存储</strong>：ClickHouse (历史分析) + Redis (实时缓存)。</li>
  * </ul>
  * 
@@ -27,13 +35,20 @@ import java.time.LocalDateTime;
  * 支持 1m, 5m, 15m, 1h, 4h, 1d 等标准周期。
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
-@AllArgsConstructor
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class KlineData implements Serializable {
 
     private static final long serialVersionUID = 1L;
+    public static final String SCHEMA_ID = "v2.kline-data";
     private static final BigDecimal HUNDRED = new BigDecimal("100");
+
+    /** 级联 K 线的逐分钟来源修订，以 UTC 开始时间的毫秒时间戳为键。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonSerialize(contentUsing = ToStringSerializer.class)
+    @JsonDeserialize(contentUsing = SourceRevision.Deserializer.class)
+    private Map<Long, Long> sourceRevisions;
 
     /**
      * 交易对符号
@@ -97,6 +112,27 @@ public class KlineData implements Serializable {
      */
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "UTC")
     private LocalDateTime insertTime;
+
+    /** 由正式生产端分配，落盘及重放保持不变。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonSerialize(using = ToStringSerializer.class)
+    @JsonDeserialize(using = SourceRevision.Deserializer.class)
+    private Long sourceVersion;
+
+    public Map<Long, Long> getSourceRevisions() {
+        return sourceRevisions == null ? null : new HashMap<>(sourceRevisions);
+    }
+
+    public void setSourceRevisions(Map<Long, Long> revisions) {
+        this.sourceRevisions = revisions == null ? null : new HashMap<>(revisions);
+    }
+
+    public static class KlineDataBuilder {
+        public KlineDataBuilder sourceRevisions(Map<Long, Long> revisions) {
+            this.sourceRevisions = revisions == null ? null : new HashMap<>(revisions);
+            return this;
+        }
+    }
 
     /**
      * 计算涨跌幅百分比

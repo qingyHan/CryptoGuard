@@ -2,6 +2,10 @@ package com.crypto.api.repository;
 
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.constants.MarketDataTables;
+import com.crypto.common.lineage.CanonicalKlineContract;
+import com.crypto.common.lineage.MarketDataJdbc;
+import com.crypto.common.lineage.SourceRevision;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -26,9 +30,6 @@ import java.util.Objects;
 class ClickHouseKlineRepository {
 
     private static final String CANONICAL_KLINE_1M_TABLE = "dws_kline_1m";
-    private static final String CANONICAL_KLINE_5M_TABLE = "dws_kline_5m";
-    private static final String CANONICAL_KLINE_15M_TABLE = "dws_kline_15m";
-    private static final String CANONICAL_KLINE_1H_TABLE = "dws_kline_1h";
     private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -39,7 +40,9 @@ class ClickHouseKlineRepository {
             "tupleElement(latest, 3) AS open, tupleElement(latest, 4) AS high, " +
             "tupleElement(latest, 5) AS low, tupleElement(latest, 6) AS close, " +
             "tupleElement(latest, 7) AS volume, tupleElement(latest, 8) AS quote_volume, " +
-            "tupleElement(latest, 9) AS trades, tupleElement(latest, 10) AS insert_time ";
+            "tupleElement(latest, 9) AS trades, tupleElement(latest, 10) AS insert_time, " +
+            "tupleElement(latest, 11) AS source_version, tupleElement(latest, 12) AS source_times, " +
+            "tupleElement(latest, 13) AS source_revisions ";
 
     private final JdbcTemplate clickHouseJdbcTemplate;
 
@@ -56,7 +59,7 @@ class ClickHouseKlineRepository {
         String dbSymbol = normalizeSymbol(symbol);
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT symbol, `interval`, open_time, close_time, open, high, low, close, ")
-                .append("volume, quote_volume, trades, insert_time ")
+                .append("volume, quote_volume, trades, insert_time, version AS source_version ")
                 .append("FROM kline_data FINAL ")
                 .append("WHERE symbol = ? AND `interval` = ? ");
 
@@ -111,7 +114,7 @@ class ClickHouseKlineRepository {
 
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT std_symbol AS symbol, open_time, close_time, open, high, low, close, ")
-                .append("volume, quote_volume, trades, close_time AS insert_time ")
+                .append("volume, quote_volume, trades, close_time AS insert_time, source_version, source_times, source_revisions ")
                 .append("FROM (")
                 .append(canonicalLatestVersionSubquery(spec.tableName(), where.toString()))
                 .append(") ");
@@ -143,7 +146,7 @@ class ClickHouseKlineRepository {
     KlineData queryLatestKline(String symbol, String interval) {
         String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT symbol, `interval`, open_time, close_time, open, high, low, close, " +
-                "volume, quote_volume, trades, insert_time " +
+                "volume, quote_volume, trades, insert_time, version AS source_version " +
                 "FROM kline_data FINAL " +
                 "WHERE symbol = ? AND `interval` = ? " +
                 "ORDER BY open_time DESC LIMIT 1";
@@ -166,7 +169,7 @@ class ClickHouseKlineRepository {
 
         String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT std_symbol AS symbol, open_time, close_time, open, high, low, close, " +
-                "volume, quote_volume, trades, close_time AS insert_time " +
+                "volume, quote_volume, trades, close_time AS insert_time, source_version, source_times, source_revisions " +
                 "FROM (" + canonicalLatestVersionSubquery(
                         spec.tableName(), "WHERE std_symbol = ?") + ") " +
                 "ORDER BY open_time DESC LIMIT 1";
@@ -193,7 +196,7 @@ class ClickHouseKlineRepository {
         String sql = "SELECT symbol, `interval`, " + LATEST_KLINE_PROJECTION +
                 "FROM (SELECT symbol, `interval`, " +
                 "argMax(tuple(open_time, close_time, open, high, low, close, volume, " +
-                "quote_volume, trades, insert_time), tuple(open_time, insert_time)) AS latest " +
+                "quote_volume, trades, insert_time, version, [toInt64(toUnixTimestamp(open_time)) * 1000], [version]), tuple(open_time, version)) AS latest " +
                 "FROM kline_data FINAL " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
                 "AND `interval` = ? " +
@@ -232,7 +235,7 @@ class ClickHouseKlineRepository {
         String sql = "SELECT std_symbol AS symbol, " + LATEST_KLINE_PROJECTION +
                 "FROM (SELECT std_symbol, " +
                 "argMax(tuple(open_time, close_time, open, high, low, close, volume, " +
-                "quote_volume, trades, close_time), open_time) AS latest " +
+                "quote_volume, trades, close_time, source_version, source_times, source_revisions), open_time) AS latest " +
                 "FROM (" + canonicalLatestVersionSubquery(
                         spec.tableName(),
                         "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ")") + ") " +
@@ -260,7 +263,7 @@ class ClickHouseKlineRepository {
         String dbSymbol = normalizeSymbol(symbol);
         LocalDateTime cutoff = utcMinutesAgo(minutesOffset);
         String sql = "SELECT symbol, `interval`, open_time, close_time, open, high, low, close, " +
-                "volume, quote_volume, trades, insert_time " +
+                "volume, quote_volume, trades, insert_time, version AS source_version " +
                 "FROM kline_data FINAL " +
                 "WHERE symbol = ? AND `interval` = ? " +
                 "AND open_time <= toDateTime(?) " +
@@ -500,22 +503,17 @@ class ClickHouseKlineRepository {
         return String.join(",", Collections.nCopies(size, "?"));
     }
 
-    /**
-     * ReplacingMergeTree 的后台合并是异步的。查询先按业务键和单调 version 取最新版本，
-     * 避免重放产生的旧行进入 latest、24h 聚合和开盘价计算；同时避免对大范围查询使用 FINAL。
-     */
+    /** 分钟读按来源修订去重；级联读先进入按输入向量收敛的视图。 */
     private static String canonicalLatestVersionSubquery(String tableName, String whereClause) {
-        return "SELECT std_symbol, open_time, " +
-                "argMax(close_time, version) AS close_time, " +
-                "argMax(open, version) AS open, " +
-                "argMax(high, version) AS high, " +
-                "argMax(low, version) AS low, " +
-                "argMax(close, version) AS close, " +
-                "argMax(volume, version) AS volume, " +
-                "argMax(quote_volume, version) AS quote_volume, " +
-                "argMax(trades, version) AS trades " +
-                "FROM " + tableName + " " + whereClause + " " +
-                "GROUP BY std_symbol, open_time";
+        return "SELECT std_symbol, open_time, tupleElement(latest, 1) AS close_time, "
+                + "tupleElement(latest, 2) AS open, tupleElement(latest, 3) AS high, tupleElement(latest, 4) AS low, "
+                + "tupleElement(latest, 5) AS close, tupleElement(latest, 6) AS volume, "
+                + "tupleElement(latest, 7) AS quote_volume, tupleElement(latest, 8) AS trades, "
+                + "tupleElement(latest, 9) AS source_times, tupleElement(latest, 10) AS source_revisions, source_version "
+                + "FROM (SELECT std_symbol, open_time, "
+                + "argMax(tuple(close_time, open, high, low, close, volume, quote_volume, trades, source_times, source_revisions), version) AS latest, "
+                + "max(version) AS source_version FROM " + tableName + " " + whereClause
+                + " GROUP BY std_symbol, open_time)";
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {
@@ -545,19 +543,15 @@ class ClickHouseKlineRepository {
         if (interval == null || interval.isBlank()) {
             return null;
         }
-        return switch (interval.trim()) {
-            case "1m" -> new CanonicalKlineSpec(CANONICAL_KLINE_1M_TABLE, "1m");
-            case "5m" -> new CanonicalKlineSpec(CANONICAL_KLINE_5M_TABLE, "5m");
-            case "15m" -> new CanonicalKlineSpec(CANONICAL_KLINE_15M_TABLE, "15m");
-            case "1h" -> new CanonicalKlineSpec(CANONICAL_KLINE_1H_TABLE, "1h");
-            default -> null;
-        };
+        String normalized = interval.trim().toLowerCase(java.util.Locale.ROOT);
+        return MarketDataTables.canonicalKlineReadTable(normalized)
+                .map(table -> new CanonicalKlineSpec(table, normalized)).orElse(null);
     }
 
     private static class KlineDataRowMapper implements RowMapper<KlineData> {
         @Override
         public KlineData mapRow(@NonNull ResultSet rs, int rowNum) throws SQLException {
-            return KlineData.builder()
+            KlineData bar = KlineData.builder()
                     .symbol(rs.getString("symbol"))
                     .interval(rs.getString("interval"))
                     .openTime(rs.getObject("open_time", LocalDateTime.class))
@@ -570,7 +564,10 @@ class ClickHouseKlineRepository {
                     .quoteVolume(rs.getBigDecimal("quote_volume"))
                     .trades(rs.getInt("trades"))
                     .insertTime(rs.getObject("insert_time", LocalDateTime.class))
+                    .sourceVersion(SourceRevision.requirePositive(rs.getObject("source_version", Long.class)))
                     .build();
+            CanonicalKlineContract.require(bar);
+            return bar;
         }
     }
 
@@ -583,7 +580,7 @@ class ClickHouseKlineRepository {
 
         @Override
         public KlineData mapRow(@NonNull ResultSet rs, int rowNum) throws SQLException {
-            return KlineData.builder()
+            KlineData bar = KlineData.builder()
                     .symbol(rs.getString("symbol"))
                     .interval(interval)
                     .openTime(rs.getObject("open_time", LocalDateTime.class))
@@ -596,7 +593,11 @@ class ClickHouseKlineRepository {
                     .quoteVolume(rs.getBigDecimal("quote_volume"))
                     .trades(rs.getInt("trades"))
                     .insertTime(rs.getObject("insert_time", LocalDateTime.class))
+                    .sourceVersion(SourceRevision.requirePositive(rs.getObject("source_version", Long.class)))
+                    .sourceRevisions(MarketDataJdbc.readSourceInputs(rs))
                     .build();
+            CanonicalKlineContract.require(bar);
+            return bar;
         }
     }
 

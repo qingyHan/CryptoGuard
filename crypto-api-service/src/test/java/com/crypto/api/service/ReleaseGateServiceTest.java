@@ -34,6 +34,17 @@ import static org.mockito.Mockito.when;
 class ReleaseGateServiceTest {
 
     @Test
+    void appendOnlyMarketStorageRequiresItsConvergenceView() {
+        var fixture = healthyReleaseGate(Map.of());
+        when(fixture.repository().queryTableEngine("v_ads_feature_snapshot_current")).thenReturn("");
+
+        var result = fixture.service().evaluate().storageIdempotence();
+
+        assertFalse(result.ready());
+        assertFalse(result.tables().get("ads_feature_snapshot_1m").ready());
+    }
+
+    @Test
     void evaluateShouldPassWhenSchemaBacktestAndFlinkAreHealthy() {
         StorageStatsRepository repository = mock(StorageStatsRepository.class);
         BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
@@ -347,7 +358,8 @@ class ReleaseGateServiceTest {
         assertEquals("FAIL", snapshot.status());
         assertFalse(snapshot.ready());
         assertFalse(snapshot.schemaReady());
-        assertEquals(List.of("trades"), snapshot.schemaTables().get("dws_kline_1m").missingColumns());
+        assertEquals(List.of("trades", "version", "source_times", "source_revisions"),
+                snapshot.schemaTables().get("dws_kline_1m").missingColumns());
         assertEquals(List.of("snapshot_time"), snapshot.schemaTables().get("ads_feature_snapshot_1m").legacyColumns());
         assertFalse(snapshot.backtestPersistence().ready());
         assertFalse(snapshot.flinkCheckpoint().ready());
@@ -632,8 +644,11 @@ class ReleaseGateServiceTest {
                 "std_symbol", "fused_price", "source_prices", "source_weights", "confidence", "ts"));
         when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
                 "std_symbol", "open_time", "close_time", "open", "high",
-                "low", "close", "volume", "quote_volume", "trades"));
+                "low", "close", "volume", "quote_volume", "trades", "version", "source_times", "source_revisions"));
         when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(featureSnapshotColumns());
+        when(repository.queryTableColumns("ads_feature_publication")).thenReturn(List.of("fact_id", "feature_ts", "acknowledged_at"));
+        when(repository.queryTableColumns("market_data_source_binding"))
+                .thenReturn(List.of("pipeline", "topic", "topic_id", "partitions", "contract_version"));
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
         when(repository.queryTableColumns("ads_model_active_decision")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
@@ -653,7 +668,7 @@ class ReleaseGateServiceTest {
         return List.of(
                 "std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "trend",
                 "feature_version", "source_window_start", "source_window_end",
-                "lookback_bars", "feature_set_hash");
+                "lookback_bars", "feature_set_hash", "closed_at", "available_at", "feature_spec_digest", "source_revisions", "fact_id");
     }
 
     private List<String> modelSignalColumns() {
@@ -839,6 +854,11 @@ class ReleaseGateServiceTest {
 
     private void stubIdempotentEngines(StorageStatsRepository repository) {
         when(repository.queryTableEngine(anyString())).thenReturn("ReplacingMergeTree");
+        for (String table : List.of("ads_feature_snapshot_1m", "dws_kline_5m", "dws_kline_15m", "dws_kline_1h")) {
+            when(repository.queryTableEngine(table)).thenReturn("MergeTree");
+            when(repository.queryTableEngine(com.crypto.common.constants.MarketDataTables.currentView(table).orElseThrow()))
+                    .thenReturn("View");
+        }
     }
 
     private void stubBusinessOutputReady(StorageStatsRepository repository) {

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from argparse import Namespace
 from base64 import b64decode
 from io import BytesIO
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 import pytest
+
 from tools.model import train_signal_model as trainer
 from tools.model.train_signal_model import (
     TrainingDataset,
@@ -15,6 +19,29 @@ from tools.model.train_signal_model import (
     validate_clickhouse_base_url,
 )
 from tools.model.verify_signal_model import check_manifest
+
+
+def test_shared_feature_contract_fixes_training_vectors_and_artifact_specifications():
+    from tools.model import generate_signal_model, verify_signal_model
+
+    fixture = json.loads(
+        (
+            Path(__file__).resolve().parents[3] / "tests/fixtures/signal-feature-contract.json"
+        ).read_text(encoding="utf-8")
+    )
+    expected_digest = hashlib.sha256(fixture["specification"].encode("utf-8")).hexdigest()
+    assert (
+        trainer.FEATURE_SPEC_DIGEST == generate_signal_model.FEATURE_SPEC_DIGEST == expected_digest
+    )
+    assert verify_signal_model.EXPECTED_FEATURE_SPEC_DIGEST == expected_digest
+    cases = fixture["cases"]
+    actual = normalize_features(
+        np.asarray([row["rsi"] for row in cases]),
+        np.asarray([row["macdRatio"] for row in cases]),
+        np.asarray([row["volatility"] for row in cases]),
+        [row["trend"] for row in cases],
+    )
+    np.testing.assert_allclose(actual, [row["expected"] for row in cases], rtol=0, atol=1e-12)
 
 
 def test_split_dataset_is_chronological_and_purges_label_overlap():
@@ -73,10 +100,7 @@ def test_manifest_rejects_machine_specific_artifact_path(tmp_path):
 
 
 def test_clickhouse_url_requires_allowlisted_http_endpoint(monkeypatch):
-    assert (
-        validate_clickhouse_base_url("HTTP://localhost:8123/")
-        == "http://localhost:8123"
-    )
+    assert validate_clickhouse_base_url("HTTP://localhost:8123/") == "http://localhost:8123"
 
     with pytest.raises(ValueError, match="http or https"):
         validate_clickhouse_base_url("file:///etc/passwd")
@@ -119,13 +143,12 @@ def test_clickhouse_dataset_uses_decision_time_for_ordering_and_manifest(monkeyp
             "featureVersion": "technical-1m",
         },
     ]
-    monkeypatch.setattr(
-        trainer, "clickhouse_query_json_each_row", lambda *args, **kwargs: rows
-    )
+    monkeypatch.setattr(trainer, "clickhouse_query_json_each_row", lambda *args, **kwargs: rows)
     args = Namespace(
         timeframe="1m",
         symbols="BTC-USDT",
         horizon_minutes=30,
+        feature_processing_delay_ms=120_000,
         lookback_days=3,
         limit=100,
         neutral_bps=5,
@@ -143,9 +166,7 @@ def test_clickhouse_dataset_uses_decision_time_for_ordering_and_manifest(monkeyp
 
     assert dataset.timestamps.tolist() == ["2026-01-01 00:03:00", "2026-01-01 01:00:00"]
     assert dataset.labels.tolist() == [0, 1]
-    assert (
-        dataset.metadata["trainingWindow"] == "2026-01-01 00:03:00..2026-01-01 01:00:00"
-    )
+    assert dataset.metadata["trainingWindow"] == "2026-01-01 00:03:00..2026-01-01 01:00:00"
     assert dataset.metadata["entryPriceRule"] == "DECISION_BAR_OPEN"
     assert dataset.metadata["exitPriceRule"] == "HORIZON_BAR_OPEN"
 
@@ -157,9 +178,7 @@ def test_clickhouse_dataset_uses_decision_time_for_ordering_and_manifest(monkeyp
         (None, "test-password", "default:test-password"),
     ],
 )
-def test_clickhouse_authentication_uses_a_header(
-    monkeypatch, user, password, credentials
-):
+def test_clickhouse_authentication_uses_a_header(monkeypatch, user, password, credentials):
     requests = []
 
     def open_query(request, timeout):

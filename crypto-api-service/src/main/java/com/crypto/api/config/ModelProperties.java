@@ -42,6 +42,7 @@ public class ModelProperties {
     /**
      * 特征计算回看 K 线数量
      */
+    @Positive
     private int featureLookbackBars = 120;
 
     /** 实时特征的最大年龄为 K 线周期加处理延迟，单位为毫秒。 */

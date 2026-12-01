@@ -1,6 +1,7 @@
 package com.crypto.api.repository;
 
 import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +41,7 @@ public class StorageStatsRepository {
             "dws_kline_15m",
             "dws_kline_1h",
             "ads_feature_snapshot_1m",
+            MarketDataTables.FEATURE_PUBLICATIONS,
             "ads_model_signal_1m",
             "ads_model_signal_active_1m",
             "ads_model_drift_1h",
@@ -54,6 +56,10 @@ public class StorageStatsRepository {
             "ads_onchain_exchange_flow_1h");
 
     private static final Set<String> ALLOWED_TABLES = Set.of(
+            MarketDataTables.FEATURE_PUBLICATIONS,
+            MarketDataTables.SOURCE_BINDING,
+            MarketDataTables.FEATURE_CURRENT,
+            "v_dws_kline_5m_current", "v_dws_kline_15m_current", "v_dws_kline_1h_current",
             "ads_model_active_decision",
             "trade_details",
             "kline_data",
@@ -173,7 +179,8 @@ public class StorageStatsRepository {
         if (!isAllowedTable(table) || !isAllowedTimeColumn(table, timeColumn)) {
             return null;
         }
-        String sql = "SELECT max(" + timeColumn + ") FROM " + table;
+        String readTable = MarketDataTables.currentView(table).orElse(table);
+        String sql = "SELECT max(" + timeColumn + ") FROM " + readTable;
         try {
             LocalDateTime maxTime = clickHouseJdbcTemplate.queryForObject(sql, LocalDateTime.class);
             // ClickHouse DateTime 的空表聚合值是 Unix epoch，而不是 SQL NULL。

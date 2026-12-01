@@ -2,6 +2,7 @@ package com.crypto.flink.schema;
 
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.flink.config.CanonicalSourceBinding;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
@@ -42,6 +43,11 @@ class KafkaDecodedSourceIntegrationTest {
                         .all().get(15, TimeUnit.SECONDS);
             }
         }
+        // 短于 Kafka 默认请求超时的配置也须可用，不能在客户端装配阶段被拒绝。
+        var binding = CanonicalSourceBinding.inspect(broker, rawTopic, 5);
+        assertEquals(1, binding.partitions());
+        assertEquals(rawTopic, binding.topic());
+        binding.requireSameSource(CanonicalSourceBinding.inspect(broker, rawTopic, 10));
         try (KafkaProducer<String, String> producer = new KafkaProducer<>(Map.of(
                 "bootstrap.servers", broker, "key.serializer", StringSerializer.class,
                 "value.serializer", StringSerializer.class))) {

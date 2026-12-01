@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import jakarta.annotation.PostConstruct;
+import com.crypto.common.constants.MarketDataTables;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -27,13 +28,13 @@ public class ClickHouseSchemaInitializer {
 
     static final String SHARED_SCHEMA_RESOURCE_PATH = "db/clickhouse/schema-00-layered.sql";
     private static final Pattern DECLARATION = Pattern.compile(
-            "^[ \\t]*CREATE[ \\t]+(TABLE IF NOT EXISTS|OR REPLACE VIEW)[ \\t]+([a-z_][a-z0-9_]*)\\b",
+            "^[ \\t]*CREATE[ \\t]+(TABLE IF NOT EXISTS|OR REPLACE TABLE|OR REPLACE VIEW)[ \\t]+([a-z_][a-z0-9_]*)\\b",
             Pattern.MULTILINE);
 
     private static final List<String> KLINE_COLUMNS = List.of(
             "std_symbol", "open_time", "close_time", "open", "high", "low", "close",
-            "volume", "quote_volume", "trades", "version", "updated_at");
-    private static final Map<String, List<String>> REPLACING_TABLES = Map.ofEntries(
+            "volume", "quote_volume", "trades", "version", "updated_at", "source_times", "source_revisions");
+    private static final Map<String, List<String>> REQUIRED_TABLE_COLUMNS = Map.ofEntries(
             Map.entry("dws_kline_1m", KLINE_COLUMNS),
             Map.entry("dws_kline_5m", KLINE_COLUMNS),
             Map.entry("dws_kline_15m", KLINE_COLUMNS),
@@ -42,7 +43,10 @@ public class ClickHouseSchemaInitializer {
                     "std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "macd_ratio",
                     "realized_volatility_20", "trend", "feature_version", "source_window_start",
                     "source_window_end", "lookback_bars", "feature_set_hash", "closed_at",
-                    "available_at", "feature_spec_digest", "updated_at")),
+                    "available_at", "feature_spec_digest", "updated_at", "source_revisions", "fact_id")),
+            Map.entry(MarketDataTables.FEATURE_PUBLICATIONS, List.of("fact_id", "feature_ts", "acknowledged_at")),
+            Map.entry(MarketDataTables.SOURCE_BINDING, List.of("pipeline", "topic", "topic_id", "partitions", "contract_version", "bound_at")),
+            Map.entry(MarketDataTables.LEGACY_KLINES, List.of("symbol", "interval", "open_time", "close_time", "open", "high", "low", "close", "volume", "quote_volume", "trades", "version", "insert_time")),
             Map.entry("ads_model_signal_1m", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score", "model_version",
                     "feature_version", "feature_ts", "training_window", "updated_at", "decision_id", "decision_context_hash", "decision_context_json",
@@ -66,6 +70,10 @@ public class ClickHouseSchemaInitializer {
             Map.entry("ads_signal_outcome_eval_1m", List.of(
                     "max_adverse_excursion_bps", "model_version", "feature_version", "decision_id", "decided_at", "evaluation_ts")));
 
+    private static final Set<String> APPEND_ONLY_MARKET_TABLES = Set.of(
+            "dws_kline_5m", "dws_kline_15m", "dws_kline_1h", MarketDataTables.FEATURE_FACTS,
+            MarketDataTables.FEATURE_PUBLICATIONS, MarketDataTables.SOURCE_BINDING);
+
     private final JdbcTemplate jdbc;
     private final List<Resource> sharedSchemas;
 
@@ -73,7 +81,8 @@ public class ClickHouseSchemaInitializer {
     public ClickHouseSchemaInitializer(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate jdbc) {
         this(jdbc, new ClassPathResource(SHARED_SCHEMA_RESOURCE_PATH),
                 new ClassPathResource("db/clickhouse/schema-02-ops-diagnosis.sql"),
-                new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"));
+                new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"),
+                new ClassPathResource("db/clickhouse/schema-v202612010001-market-data-revisions.sql"));
     }
 
     ClickHouseSchemaInitializer(JdbcTemplate jdbc, Resource... sharedSchemas) {
@@ -86,9 +95,13 @@ public class ClickHouseSchemaInitializer {
         Map<String, Boolean> expectedObjects = expectedObjects();
         Map<String, String> engines = new HashMap<>();
         Map<String, String> sortingKeys = new HashMap<>();
-        jdbc.query("SELECT name, engine, sorting_key FROM system.tables WHERE database = currentDatabase()", rs -> {
+        Map<String, String> sourceVersionColumns = new HashMap<>();
+        jdbc.query("SELECT name, engine, sorting_key, if(name IN ('dws_kline_1m', 'kline_data'), "
+                + "extract(engine_full, '^.*?ReplacingMergeTree[(][^)]*?([A-Za-z_][A-Za-z0-9_]*)[)]'), '') AS source_version_column "
+                + "FROM system.tables WHERE database = currentDatabase()", rs -> {
             engines.put(rs.getString("name"), rs.getString("engine"));
             sortingKeys.put(rs.getString("name"), rs.getString("sorting_key"));
+            sourceVersionColumns.put(rs.getString("name"), rs.getString("source_version_column"));
         });
         Map<String, Set<String>> columns = new HashMap<>();
         Map<String, Map<String, String>> columnTypes = new HashMap<>();
@@ -117,13 +130,34 @@ public class ClickHouseSchemaInitializer {
                 problems.add(name + " missing");
             } else if (isView != "View".equals(engine)) {
                 problems.add(name + " unexpected engine " + engine);
-            } else if (REPLACING_TABLES.containsKey(name)) {
-                if (!engine.endsWith("ReplacingMergeTree")) {
-                    problems.add(name + " requires ReplacingMergeTree, found " + engine);
+            } else if (REQUIRED_TABLE_COLUMNS.containsKey(name)) {
+                String requiredEngine = APPEND_ONLY_MARKET_TABLES.contains(name) ? "MergeTree" : "ReplacingMergeTree";
+                if (!engine.equals(requiredEngine) && !engine.equals("Replicated" + requiredEngine)) {
+                    problems.add(name + " requires " + requiredEngine + ", found " + engine);
                 }
-                checkColumns(name, REPLACING_TABLES.get(name), columns, problems);
+                checkColumns(name, REQUIRED_TABLE_COLUMNS.get(name), columns, problems);
             }
         });
+        for (String table : MarketDataTables.canonicalKlineTables()) {
+            if (expectedObjects.containsKey(table)) {
+                checkTypes(table, Map.of("source_times", "Array(Int64)", "source_revisions", "Array(UInt64)",
+                        "version", "UInt64"), columnTypes, problems);
+            }
+        }
+        if (expectedObjects.containsKey(MarketDataTables.FEATURE_FACTS)) {
+            checkTypes(MarketDataTables.FEATURE_FACTS, Map.of("source_revisions", "Array(UInt64)",
+                    "fact_id", "FixedString(64)", "closed_at", "DateTime64(3, 'UTC')",
+                    "available_at", "DateTime64(3, 'UTC')", "updated_at", "DateTime64(3, 'UTC')"), columnTypes, problems);
+        }
+        if (expectedObjects.containsKey(MarketDataTables.FEATURE_PUBLICATIONS)) {
+            checkTypes(MarketDataTables.FEATURE_PUBLICATIONS, Map.of("fact_id", "FixedString(64)",
+                    "acknowledged_at", "DateTime64(3, 'UTC')"), columnTypes, problems);
+        }
+        for (String table : List.of("dws_kline_1m", MarketDataTables.LEGACY_KLINES)) {
+            if (expectedObjects.containsKey(table) && !"version".equals(sourceVersionColumns.get(table))) {
+                problems.add(table + " requires version as the replacement column");
+            }
+        }
         if (engines.containsKey("cog_kpi_event")) {
             checkColumns("cog_kpi_event", List.of("event_origin"), columns, problems);
         }

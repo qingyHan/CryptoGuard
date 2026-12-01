@@ -44,4 +44,14 @@ public final class ClickHouseJdbcUtils {
         ensureDriverLoaded();
         return DriverManager.getConnection(url, properties);
     }
+
+    public static Properties connectionProperties(String password) {
+        Properties properties = new Properties();
+        properties.setProperty("user", System.getProperty("clickhouse.user",
+                System.getenv().getOrDefault("CLICKHOUSE_USER", "default")));
+        if (password != null && !password.isEmpty()) {
+            properties.setProperty("password", password);
+        }
+        return properties;
+    }
 }

@@ -218,7 +218,7 @@ public final class KafkaTopics {
                         TopicLifecycle.PRODUCER_ONLY),
                 new TopicContract(
                         CRYPTO_KLINE,
-                        "v1.kline-data",
+                        KlineData.SCHEMA_ID,
                         "KlineData JSON",
                         KlineData.class,
                         "realtime",
@@ -227,7 +227,7 @@ public final class KafkaTopics {
                         TopicLifecycle.ACTIVE),
                 new TopicContract(
                         CRYPTO_KLINE_LATE,
-                        "v1.kline-data",
+                        KlineData.SCHEMA_ID,
                         "KlineData JSON",
                         KlineData.class,
                         "replay",
