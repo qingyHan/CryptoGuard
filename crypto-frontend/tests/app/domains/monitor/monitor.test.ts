@@ -1,19 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  pipelineOverviewOf,
-  qualityIncidentOf,
-  qualitySnapshotOf,
-  remediationOf,
-  sourcesHealthOf,
-  trendOf,
-} from '@/domains/monitor/api/dto'
+import { pipelineOverviewOf, sourcesHealthOf } from '@/domains/monitor/api/dto'
+import { qualityIncidentOf, qualitySnapshotOf, remediationOf, trendOf } from '@/domains/monitor/api/quality-dto'
 import { explainReason, missingJobs, serviceReadings, summarize, type SourcesHealth } from '@/domains/monitor'
 import { latencyFrom, latencyText } from '@/domains/monitor/model/latency'
 import { stageHealthOf } from '@/domains/monitor/model/pipeline'
 import { incidentStateOf, lifecycleOf } from '@/domains/monitor/model/quality'
 import { sourcesStatusOf } from '@/domains/monitor/model/sources'
 import { sample, type SampleName } from '@test/fixtures/samples'
+import { measureSnapshot } from '@test/fixtures/dq-control'
 
 /** The `data` of an enveloped sample, or the whole body of a bare one. */
 /** An overview whose ClickHouse stage has `status` and `lastWriteTime`, taken at a fixed moment. */
@@ -238,13 +233,33 @@ describe('data quality', () => {
   })
 
   it('reads the remediation in force', () => {
-    expect(remediationOf(dataOf('monitor/remediation.none'))).toEqual({
+    expect(remediationOf(dataOf('monitor/remediation.none'))).toMatchObject({
       active: false,
       action: 'NONE',
       reason: 'stable',
       expireAt: 1_760_753_400_000,
       impactedSymbols: [],
+      measures: [],
     })
+  })
+
+  it('keeps measured symbol observations separate from execution targets and rejects a broken object list', () => {
+    const plan = measureSnapshot(
+      [{ kind: 'REDUCE_LOAD', exchange: '', suppressedSymbols: [], issuedAt: 1000, expireAt: 5000 }],
+      {
+        impactedSymbols: [{ std_symbol: 'BTC-USDT', rejected_count: 7 }, { std_symbol: 'ETH-USDT' }],
+      },
+    )
+    expect(remediationOf(plan)).toMatchObject({
+      action: 'REDUCE_LOAD',
+      suppressedSymbols: [],
+      impactedSymbols: [
+        { symbol: 'BTC-USDT', rejectedCount: 7 },
+        { symbol: 'ETH-USDT', rejectedCount: undefined },
+      ],
+    })
+    expect(() => remediationOf({ ...plan, impactedSymbols: ['BTC-USDT'] })).toThrow(TypeError)
+    expect(() => remediationOf({ ...plan, impactedSymbols: [{}] })).toThrow(TypeError)
   })
 })
 

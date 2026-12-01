@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.api.testsupport.DqMeasureFixtures;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -75,7 +77,7 @@ class DqIncidentStateSubmitterTest {
 
         DqStateSubmissionResult result = submitter.submit(new DqStateSubmissionRequest(
                 Map.of("status", "ALERT"),
-                Map.of("active", true, "action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"),
+                activePlan().toMap(),
                 Map.of("status", "ALERT"),
                 inactivePlan(),
                 activePlan(),
@@ -175,7 +177,7 @@ class DqIncidentStateSubmitterTest {
             boolean broadcastSystemMessage) {
         return new DqStateSubmissionRequest(
                 Map.of("status", "ALERT"),
-                Map.of("active", true, "action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"),
+                remediationPlan.toMap(),
                 Map.of("status", "ALERT"),
                 previousPlan,
                 remediationPlan,
@@ -189,44 +191,20 @@ class DqIncidentStateSubmitterTest {
 
     private static DqIncidentMonitorService.DqRemediationPlan inactivePlan() {
         return new DqIncidentMonitorService.DqRemediationPlan(
-                false,
-                "NONE",
-                "NONE",
-                "OK",
-                "",
-                List.of(),
-                false,
-                false,
-                "stable",
-                "stable",
-                0L,
-                "",
-                120_000L,
-                1_000L,
-                121_000L,
-                List.of(),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                List.of(), "stable", "OK", 1_000L, 1_000L, 121_000L),
+                "stable", 0L, "", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.INACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, ""));
     }
 
     private static DqIncidentMonitorService.DqRemediationPlan activePlan() {
         return new DqIncidentMonitorService.DqRemediationPlan(
-                true,
-                "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
-                "SYMBOL",
-                "ALERT",
-                "BINANCE",
-                List.of("BTCUSDT"),
-                true,
-                false,
-                "dqIncident=ALERT",
-                "burst",
-                30L,
-                "PRICE_OUTLIER",
-                120_000L,
-                2_000L,
-                122_000L,
-                List.of(),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("BINANCE", List.of("BTCUSDT"), true, false, 2_000L, 122_000L), "dqIncident=ALERT", "ALERT", 2_000L, 2_000L, 122_000L),
+                "burst", 30L, "PRICE_OUTLIER", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "BINANCE"));
     }
 
     private static ValueOperations<String, String> valueOperations() {

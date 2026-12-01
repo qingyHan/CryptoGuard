@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.api.testsupport.DqMeasureFixtures;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -16,8 +18,6 @@ class DqIncidentAuditPayloadsTest {
         long now = 1_700_000_000_000L;
         DqIncidentMonitorService.DqRemediationPlan previousPlan = remediationPlan(
                 true,
-                "PAUSE_EXCHANGE_AND_REDUCE_LOAD",
-                "EXCHANGE",
                 "OKX",
                 List.of("BTC-USDT"),
                 true,
@@ -26,8 +26,6 @@ class DqIncidentAuditPayloadsTest {
                 now);
         DqIncidentMonitorService.DqRemediationPlan currentPlan = remediationPlan(
                 true,
-                "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
-                "SYMBOL",
                 "OKX",
                 List.of("BTC-USDT", "ETH-USDT"),
                 true,
@@ -58,11 +56,13 @@ class DqIncidentAuditPayloadsTest {
         assertEquals("SCHEDULED_REFRESH", payload.get("triggerType"));
         assertEquals("UPDATED", payload.get("changeType"));
         assertEquals("PAUSE_EXCHANGE_AND_REDUCE_LOAD", payload.get("previousAction"));
-        assertEquals("EXCHANGE", payload.get("previousScope"));
-        assertEquals("OKX", payload.get("previousExchange"));
+        assertEquals("MULTIPLE", payload.get("previousScope"));
+        assertEquals(previousPlan.measures(), payload.get("previousMeasures"));
+        assertEquals("", payload.get("previousExchange"));
         assertEquals(List.of("BTC-USDT"), payload.get("previousSuppressedSymbols"));
         assertEquals("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", payload.get("action"));
-        assertEquals("SYMBOL", payload.get("scope"));
+        assertEquals("MULTIPLE", payload.get("scope"));
+        assertEquals(currentPlan.measures(), payload.get("measures"));
         assertEquals(List.of("BTC-USDT", "ETH-USDT"), payload.get("suppressedSymbols"));
         assertEquals(2, payload.get("suppressedSymbolCount"));
         assertEquals(true, payload.get("manualOverrideExpired"));
@@ -78,8 +78,6 @@ class DqIncidentAuditPayloadsTest {
         long now = 1_700_000_000_000L;
         DqIncidentMonitorService.DqRemediationPlan previousPlan = remediationPlan(
                 false,
-                "NONE",
-                "NONE",
                 "",
                 List.of(),
                 false,
@@ -88,8 +86,6 @@ class DqIncidentAuditPayloadsTest {
                 now);
         DqIncidentMonitorService.DqRemediationPlan currentPlan = remediationPlan(
                 true,
-                "SUPPRESS_SYMBOLS",
-                "SYMBOL",
                 "OKX",
                 List.of("BTC-USDT"),
                 false,
@@ -192,8 +188,6 @@ class DqIncidentAuditPayloadsTest {
     }
 
     private DqIncidentMonitorService.DqRemediationPlan remediationPlan(boolean active,
-            String action,
-            String scope,
             String exchange,
             List<String> suppressedSymbols,
             boolean forceLoadShedding,
@@ -201,23 +195,11 @@ class DqIncidentAuditPayloadsTest {
             String reason,
             long updatedAt) {
         return new DqIncidentMonitorService.DqRemediationPlan(
-                active,
-                action,
-                scope,
-                active ? "ALERT" : "PASS",
-                exchange,
-                suppressedSymbols,
-                forceLoadShedding,
-                pauseExchange,
-                reason,
-                "incident-reason",
-                active ? 9L : 0L,
-                active ? "LOW_DQ_SCORE" : "",
-                300_000L,
-                updatedAt,
-                updatedAt + 300_000L,
-                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                (active) ? DqMeasureFixtures.measures(exchange, suppressedSymbols, forceLoadShedding, pauseExchange, updatedAt, updatedAt + 300_000L) : List.of(), reason, active ? "ALERT" : "PASS", updatedAt, updatedAt, updatedAt + 300_000L),
+                "incident-reason", active ? 9L : 0L, active ? "LOW_DQ_SCORE" : "", List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence((active) ? DqRemediationEvidence.Pressure.ACTIVE : DqRemediationEvidence.Pressure.INACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, exchange));
     }
 
     private DqIncidentMonitorService.DqIncidentSnapshot incidentSnapshot(String status,

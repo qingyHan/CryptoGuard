@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.common.control.DqRemediationMeasure;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,9 +54,13 @@ final class DqIncidentGapReportPayloads {
             DqIncidentMonitorService.DqIncidentSnapshot snapshot,
             DqIncidentMonitorService.DqRemediationPlan remediationPlan) {
         Map<String, Object> scope = new LinkedHashMap<>();
-        scope.put("exchange",
-                remediationPlan == null ? (snapshot == null ? "" : snapshot.topExchange()) : remediationPlan.exchange());
-        scope.put("symbols", remediationPlan == null ? List.of() : remediationPlan.suppressedSymbols());
+        List<DqRemediationMeasure> targets = remediationPlan == null ? List.of() : remediationPlan.measures().stream()
+                .filter(measure -> measure.kind() != DqRemediationMeasure.Kind.REDUCE_LOAD).toList();
+        List<String> exchanges = targets.stream().map(DqRemediationMeasure::exchange).distinct().toList();
+        scope.put("exchange", exchanges.size() > 1 ? null : exchanges.size() == 1 ? exchanges.getFirst()
+                : snapshot == null ? "" : snapshot.topExchange());
+        scope.put("symbols", exchanges.size() > 1 || remediationPlan == null ? List.of() : remediationPlan.suppressedSymbols());
+        scope.put("scopes", targets);
         scope.put("windowMinutes", snapshot == null ? 0 : snapshot.windowMinutes());
         scope.put("reasonCode", snapshot == null ? "" : snapshot.topReasonCode());
         return scope;

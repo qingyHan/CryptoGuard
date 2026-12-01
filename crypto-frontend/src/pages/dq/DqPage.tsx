@@ -6,6 +6,7 @@ import { lazy, Suspense, useState } from 'react'
 import { CopilotLaunchButton } from '@/domains/cognition'
 import {
   dqAddressOf,
+  autonomyForControl,
   dqSearchOf,
   exchangeName,
   reasonName,
@@ -138,7 +139,8 @@ function AutonomyCheck({ autonomy, failed }: { autonomy: DqAutonomy | undefined;
               { key: '预期动作', value: stateText(autonomy.expectedAction ?? 'NONE') },
               {
                 key: '目标交易所',
-                value: autonomy.expectedExchange === undefined ? '全局' : exchangeName(autonomy.expectedExchange),
+                value:
+                  autonomy.expectedExchange === undefined ? '见逐项处置范围' : exchangeName(autonomy.expectedExchange),
               },
               { key: '采集角色', value: stateText(autonomy.collectorRole ?? 'UNKNOWN') },
               {
@@ -205,7 +207,17 @@ export function DqPage({ platform, address, onAddress }: DqPageProps): React.JSX
       ...dq.rows.map((row) => row.symbol),
     ]),
   ]
-  const autonomy = dq.denied ? undefined : dq.autonomy.data
+  const readsAfterWrite =
+    !actions.busy &&
+    (actions.writeSequence === undefined ||
+      (dq.workbench.data !== undefined &&
+        dq.workbench.data.readSequence > actions.writeSequence &&
+        dq.autonomy.data?.readSequence !== undefined &&
+        dq.autonomy.data.readSequence > actions.writeSequence))
+  const autonomy =
+    dq.denied || dq.autonomy.isError
+      ? undefined
+      : autonomyForControl(dq.control, dq.autonomy.data, now, readsAfterWrite)
   const start = (next: Command): void => {
     actions.dismissNotice()
     setCommand(next)

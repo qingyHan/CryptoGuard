@@ -5,6 +5,8 @@
  * it. Samples are returned as fresh copies, so a test may change one without affecting another.
  */
 
+import { measureSnapshot } from './dq-control'
+
 export interface Sample {
   /** Where the shape comes from: a capture, or the backend source that produces it. */
   source: string
@@ -1041,13 +1043,14 @@ const SAMPLES = {
     },
   },
   'monitor/remediation.none': {
-    source: MONITOR_CAPTURE,
+    source: 'DqRemediationControl.toMap v2 (synthetic source fixture, not a capture)',
     status: 200,
     headers: traced('trace-remediation'),
     body: {
       code: 200,
       message: 'Success',
       data: {
+        ...measureSnapshot([], { updatedAt: 1_760_753_040_000, evaluatedAt: 1_760_753_040_000 }),
         active: false,
         action: 'NONE',
         scope: 'NONE',
@@ -3385,6 +3388,8 @@ const SAMPLES = {
           generatedAt: 1793088955089,
         },
         remediation: {
+          // Canonical control updated from source; the surrounding historical capture is unchanged.
+          ...measureSnapshot([], { evaluatedAt: 1793088944124 }),
           active: false,
           action: 'NONE',
           scope: 'NONE',
@@ -3571,6 +3576,8 @@ const SAMPLES = {
           generatedAt: 1793088955089,
         },
         remediation: {
+          // Canonical control updated from source; the surrounding historical capture is unchanged.
+          ...measureSnapshot([], { evaluatedAt: 1793088944124 }),
           active: false,
           action: 'NONE',
           scope: 'NONE',
@@ -3803,6 +3810,8 @@ const SAMPLES = {
         expectedSuppressedSymbols: [],
         observedActiveSymbols: [],
         observedDqRemediation: {
+          // Execution observation uses the v2 contract; synthetic source update to this historical capture.
+          ...measureSnapshot([], { evaluatedAt: 1793088944124 }),
           active: false,
           action: 'NONE',
           scope: 'NONE',

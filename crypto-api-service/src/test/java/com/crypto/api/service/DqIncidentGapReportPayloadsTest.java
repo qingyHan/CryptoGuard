@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.api.testsupport.DqMeasureFixtures;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -119,22 +121,10 @@ class DqIncidentGapReportPayloadsTest {
 
     private DqIncidentMonitorService.DqRemediationPlan remediationPlan(long now) {
         return new DqIncidentMonitorService.DqRemediationPlan(
-                true,
-                "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
-                "SYMBOL",
-                "ALERT",
-                "OKX",
-                List.of("BTC-USDT", "ETH-USDT"),
-                true,
-                false,
-                "low score quarantine",
-                "source degraded",
-                9L,
-                "LOW_DQ_SCORE",
-                300_000L,
-                now,
-                now + 300_000L,
-                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("OKX", List.of("BTC-USDT", "ETH-USDT"), true, false, now, now + 300_000L), "low score quarantine", "ALERT", now, now, now + 300_000L),
+                "source degraded", 9L, "LOW_DQ_SCORE", List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "OKX"));
     }
 }

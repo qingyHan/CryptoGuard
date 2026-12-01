@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -43,13 +44,53 @@ import static org.mockito.Mockito.when;
 
 class DqIncidentMonitorServiceTest {
     @ParameterizedTest
+    @ValueSource(strings = {"monitor:dq:incident:current", "control:collector:dq:remediation:current", "monitor:dq:gap-report:current"})
+    void publicWritesCannotReportSuccessWhenAssociatedStateIsOnlyPartiallyPersisted(String failedKey) {
+        for (String operation : List.of("apply", "release", "ack")) {
+            var redis = RedisStringCommandStub.create();
+            var values = redis.template().opsForValue();
+            when(redis.template().opsForList()).thenReturn(listOperations());
+            if (failedKey.startsWith("control:")) {
+                doThrow(new IllegalStateException("synthetic private storage failure")).when(values).set(eq(failedKey), anyString());
+            } else {
+                doThrow(new IllegalStateException("synthetic private storage failure")).when(values)
+                        .set(eq(failedKey), anyString(), eq(10L), eq(TimeUnit.MINUTES));
+            }
+            var repository = mock(ClickHouseRepository.class);
+            when(repository.queryDqQuarantineSummaryByRecentMinutes(anyInt())).thenReturn(Map.of());
+            var sources = mock(SourceHealthEvidenceService.class);
+            when(sources.getSourceHealth(null)).thenReturn(Map.of("available", false));
+            var service = new DqIncidentMonitorService(repository, redis.template(), sources,
+                    mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+            var failure = org.junit.jupiter.api.Assertions.assertThrows(com.crypto.api.exception.BusinessException.class, () -> {
+                switch (operation) {
+                    case "apply" -> service.applyManualOverride(new DqIncidentMonitorService.DqManualOverrideCommand(
+                            "ops", "synthetic request", "CASE-1", "BINANCE", List.of("BTC-USDT"), true, false, 60_000L));
+                    case "release" -> service.releaseManualOverride(new DqIncidentMonitorService.DqManualReleaseCommand(
+                            "ops", "synthetic release", "CASE-1"));
+                    case "ack" -> service.acknowledgeIncident(new DqIncidentMonitorService.DqIncidentAckCommand(
+                            "ops", "synthetic acknowledgement", "CASE-1", 60_000L));
+                    default -> throw new AssertionError(operation);
+                }
+            });
+            assertEquals(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, failure.getHttpStatus());
+            assertTrue(failure.getMessage().contains("可能已生效"));
+            assertFalse(failure.getMessage().contains("private storage"));
+            org.junit.jupiter.api.Assertions.assertNotNull(values.get(operation.equals("ack")
+                    ? "monitor:dq:incident:ack:current" : "control:collector:dq:remediation:manual"));
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"control:collector:dq:remediation:manual", "monitor:dq:incident:ack:current"})
     void failedOwnershipRestoreRemainsAFailureAndCanBeRetried(String key) {
         StringRedisTemplate redis = stringRedisTemplate();
         var values = valueOperations();
         when(redis.opsForValue()).thenReturn(values);
         when(values.get(key)).thenThrow(new IllegalStateException("synthetic unavailable state"))
-                .thenReturn("{\"active\":false}");
+                .thenReturn(key.endsWith("manual")
+                        ? com.crypto.common.control.DqControlStateJson.write(DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("released").toMap())
+                        : com.crypto.common.control.DqControlStateJson.write(DqIncidentMonitorService.DqIncidentAcknowledgement.inactive("released").toMap()));
         var service = new DqIncidentMonitorService(mock(ClickHouseRepository.class), redis,
                 mock(SourceHealthEvidenceService.class), mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
         java.util.function.BooleanSupplier active = key.endsWith("manual")
@@ -574,13 +615,7 @@ class DqIncidentMonitorServiceTest {
                         true,
                         300_000L));
         clearInvocations(stringListOperations, webSocketPushService);
-        when(stringValueOperations.get("control:collector:dq:remediation:manual")).thenReturn(
-                "{\"active\":true,\"action\":\"PAUSE_EXCHANGE_AND_REDUCE_LOAD\",\"scope\":\"EXCHANGE\","
-                        + "\"exchange\":\"OKX\",\"suppressedSymbols\":[\"BTC-USDT\"],"
-                        + "\"forceLoadShedding\":true,\"pauseExchange\":true,"
-                        + "\"operator\":\"ops-amy\",\"note\":\"manual containment\","
-                        + "\"ticketId\":\"INC-42\",\"updatedAt\":" + override.updatedAt()
-                        + ",\"expireAt\":" + (System.currentTimeMillis() - 1L) + "}");
+        when(stringValueOperations.get("control:collector:dq:remediation:manual")).thenReturn(expiredManualState(override));
         doThrow(new IllegalStateException("redis unavailable"))
                 .when(stringValueOperations)
                 .set(eq("monitor:dq:incident:current"), anyString(), eq(10L), eq(TimeUnit.MINUTES));
@@ -713,13 +748,7 @@ class DqIncidentMonitorServiceTest {
                         true,
                         300_000L));
         clearInvocations((Object) stringListOperations);
-        when(stringValueOperations.get("control:collector:dq:remediation:manual")).thenReturn(
-                "{\"active\":true,\"action\":\"PAUSE_EXCHANGE_AND_REDUCE_LOAD\",\"scope\":\"EXCHANGE\","
-                        + "\"exchange\":\"OKX\",\"suppressedSymbols\":[\"BTC-USDT\"],"
-                        + "\"forceLoadShedding\":true,\"pauseExchange\":true,"
-                        + "\"operator\":\"ops-amy\",\"note\":\"manual containment\","
-                        + "\"ticketId\":\"INC-42\",\"updatedAt\":" + override.updatedAt()
-                        + ",\"expireAt\":" + (System.currentTimeMillis() - 1L) + "}");
+        when(stringValueOperations.get("control:collector:dq:remediation:manual")).thenReturn(expiredManualState(override));
         doThrow(new IllegalStateException("redis unavailable"))
                 .when(stringListOperations)
                 .leftPush(eq("monitor:dq:remediation:manual:audit"), anyString());
@@ -898,9 +927,10 @@ class DqIncidentMonitorServiceTest {
         DqIncidentMonitorService.DqRemediationPlan remediationPlan = service.getCurrentRemediationPlan();
         assertTrue(remediationPlan.active());
         assertTrue(remediationPlan.forceLoadShedding());
-        assertEquals("BYBIT", remediationPlan.exchange());
+        assertTrue(remediationPlan.control().pauses("BYBIT"));
+        assertEquals("", remediationPlan.exchange());
         assertTrue(remediationPlan.pauseExchange());
-        assertEquals("EXCHANGE", remediationPlan.scope());
+        assertEquals("MULTIPLE", remediationPlan.scope());
         assertEquals(List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"), remediationPlan.suppressedSymbols());
         verify(stringValueOperations).set(eq("monitor:dq:incident:current"), org.mockito.ArgumentMatchers.isA(String.class), eq(10L), eq(java.util.concurrent.TimeUnit.MINUTES));
         verify(stringRedisTemplate).execute(org.mockito.ArgumentMatchers.<RedisCallback<Boolean>>any());
@@ -1114,12 +1144,13 @@ class DqIncidentMonitorServiceTest {
         assertEquals("ALERT", result.snapshot().status());
         assertTrue(result.currentStatePersisted());
         assertTrue(result.remediationPlan().active());
-        assertEquals("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", result.remediationPlan().action());
+        assertEquals("REDUCE_LOAD", result.remediationPlan().action());
         assertTrue(result.remediationPlan().forceLoadShedding());
         assertFalse(result.remediationPlan().pauseExchange());
         assertEquals(List.of(), result.remediationPlan().suppressedSymbols());
         assertEquals(List.of(), result.remediationPlan().impactedSymbols());
-        assertTrue(result.remediationPlan().reason().contains("impactedSymbols=unavailable"));
+        assertEquals(DqRemediationEvidence.Targets.UNAVAILABLE, result.remediationPlan().evidence().targets());
+        assertTrue(result.remediationPlan().evidence().pending());
     }
 
     @Test
@@ -1232,6 +1263,11 @@ class DqIncidentMonitorServiceTest {
         assertTrue(remediationPlan.active());
         assertEquals("PAUSE_EXCHANGE_AND_REDUCE_LOAD", remediationPlan.action());
         assertTrue(remediationPlan.reason().contains("manualOverride"));
+        verify(webSocketPushService).pushDqIncident(org.mockito.ArgumentMatchers.argThat(payload ->
+                payload instanceof Map<?, ?> push && "MANUAL_OVERRIDE_APPLIED".equals(push.get("triggerType"))
+                        && !payload.toString().contains("ops-amy")
+                        && !payload.toString().contains("INC-42")
+                        && !payload.toString().contains("manual containment")));
         verify(stringValueOperations).set(eq("control:collector:dq:remediation:manual"), org.mockito.ArgumentMatchers.isA(String.class), anyLong(), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
         verify(stringListOperations).leftPush(eq("monitor:dq:remediation:manual:audit"), org.mockito.ArgumentMatchers.anyString());
         verify(stringListOperations).leftPush(eq("monitor:dq:remediation:audit"), org.mockito.ArgumentMatchers.argThat(auditJsonMatches(payload ->
@@ -1239,7 +1275,9 @@ class DqIncidentMonitorServiceTest {
                         && "UPDATED".equals(payload.get("changeType"))
                         && "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS".equals(payload.get("previousAction"))
                         && "PAUSE_EXCHANGE_AND_REDUCE_LOAD".equals(payload.get("action"))
-                        && "OKX".equals(payload.get("previousExchange"))
+                        && "".equals(payload.get("previousExchange"))
+                        && payload.get("previousMeasures") instanceof List<?> measures
+                        && measures.stream().anyMatch(value -> value instanceof Map<?, ?> measure && "OKX".equals(measure.get("exchange")))
                         && List.of("BTC-USDT").equals(payload.get("previousSuppressedSymbols")))));
     }
 
@@ -1296,16 +1334,7 @@ class DqIncidentMonitorServiceTest {
                         false,
                         true,
                         300_000L));
-        Map<String, Object> expiredOverride = new java.util.LinkedHashMap<>(override.toMap());
-        expiredOverride.put("active", true);
-        expiredOverride.put("expireAt", System.currentTimeMillis() - 1L);
-        when(stringValueOperations.get("control:collector:dq:remediation:manual")).thenReturn(
-                "{\"active\":true,\"action\":\"PAUSE_EXCHANGE_AND_REDUCE_LOAD\",\"scope\":\"EXCHANGE\","
-                        + "\"exchange\":\"OKX\",\"suppressedSymbols\":[\"BTC-USDT\"],"
-                        + "\"forceLoadShedding\":true,\"pauseExchange\":true,"
-                        + "\"operator\":\"ops-amy\",\"note\":\"manual containment\","
-                        + "\"ticketId\":\"INC-42\",\"updatedAt\":" + expiredOverride.get("updatedAt")
-                        + ",\"expireAt\":" + expiredOverride.get("expireAt") + "}");
+        when(stringValueOperations.get("control:collector:dq:remediation:manual")).thenReturn(expiredManualState(override));
 
         service.refreshInternal();
 
@@ -1319,8 +1348,10 @@ class DqIncidentMonitorServiceTest {
                         && "UPDATED".equals(payload.get("changeType"))
                         && "PAUSE_EXCHANGE_AND_REDUCE_LOAD".equals(payload.get("previousAction"))
                         && "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS".equals(payload.get("action"))
-                        && "OKX".equals(payload.get("previousExchange"))
-                        && "OKX".equals(payload.get("exchange"))
+                        && "".equals(payload.get("previousExchange"))
+                        && payload.get("previousMeasures") instanceof List<?> measures
+                        && measures.stream().anyMatch(value -> value instanceof Map<?, ?> measure && "OKX".equals(measure.get("exchange")))
+                        && "".equals(payload.get("exchange"))
                         && List.of("BTC-USDT").equals(payload.get("previousSuppressedSymbols")))));
         verify(stringListOperations).leftPush(eq("monitor:dq:remediation:manual:audit"), org.mockito.ArgumentMatchers.argThat(auditJsonMatches(payload ->
                 "MANUAL_EXPIRED".equals(payload.get("changeType"))
@@ -1708,6 +1739,14 @@ class DqIncidentMonitorServiceTest {
 
     private static StringRedisTemplate stringRedisTemplate() {
         return RedisStringCommandStub.create().template();
+    }
+
+    private static String expiredManualState(DqIncidentMonitorService.DqManualOverrideSnapshot original) {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>(original.toMap());
+        long expiry = System.currentTimeMillis() - 1L;
+        payload.put("updatedAt", expiry - (original.expireAt() - original.updatedAt()));
+        payload.put("expireAt", expiry);
+        return com.crypto.common.control.DqControlStateJson.write(payload);
     }
 
     private static ValueOperations<String, String> valueOperations() {

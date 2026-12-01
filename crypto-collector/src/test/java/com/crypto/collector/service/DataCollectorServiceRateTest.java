@@ -2,6 +2,9 @@ package com.crypto.collector.service;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import com.crypto.common.control.DqControlStateJson;
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.common.control.DqRemediationMeasure;
 
 import java.util.List;
 import java.util.Map;
@@ -12,12 +15,23 @@ import static java.util.Map.entry;
 class DataCollectorServiceRateTest {
 
     @Test
+    void duplicateAndIncompleteWireControlsAreFailuresRatherThanReleaseCommands() {
+        String complete = DqRemediationFixtures.json(Map.of());
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> DqRemediationCommand.fromJson(complete.replaceFirst("\\{", "{\"active\":false,"), 10_000L));
+        Map<String, Object> incomplete = DqRemediationFixtures.complete(Map.of());
+        incomplete.remove("measures");
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> DqRemediationCommand.fromJson(com.crypto.common.control.DqControlStateJson.write(incomplete), 10_000L));
+    }
+
+    @Test
     void anActiveControlRequiresAFiniteDeadlineAndReadFailuresCannotExtendIt() {
         Assertions.assertThrows(IllegalArgumentException.class,
                 () -> DqRemediationCommand.fromPayload(Map.of("active", true), 10_000L));
         Assertions.assertThrows(IllegalArgumentException.class,
                 () -> DqRemediationCommand.fromPayload(Map.of("active", "true", "expireAt", 60_000L), 10_000L));
-        var command = DqRemediationCommand.fromPayload(Map.of("active", true, "expireAt", 60_000L), 10_000L);
+        var command = DqRemediationCommand.fromPayload(DqRemediationFixtures.complete(Map.of("active", true, "expireAt", 60_000L)), 10_000L);
         var retained = command.afterReadFailure(20_000L).afterReadFailure(40_000L);
         Assertions.assertTrue(retained.active());
         Assertions.assertEquals(60_000L, retained.expireAt());
@@ -86,15 +100,16 @@ class DataCollectorServiceRateTest {
 
     @Test
     void applyDqSuppressionShouldPauseMatchingExchange() {
-        DqRemediationCommand command = DqRemediationCommand.fromPayload(Map.ofEntries(
+        DqRemediationCommand command = DqRemediationCommand.fromPayload(DqRemediationFixtures.complete(Map.ofEntries(
                 entry("active", true),
                 entry("action", "PAUSE_EXCHANGE_AND_REDUCE_LOAD"),
                 entry("scope", "EXCHANGE"),
                 entry("exchange", "BYBIT"),
                 entry("suppressedSymbols", List.of("BTC-USDT")),
                 entry("pauseExchange", true),
+                entry("forceLoadShedding", true),
                 entry("expireAt", 60_000L),
-                entry("updatedAt", 1_000L)), 10_000L);
+                entry("updatedAt", 1_000L))), 10_000L);
 
         List<String> selected = CollectorLoadSheddingPolicy.applyDqSuppression(
                 List.of("BTC-USDT", "ETH-USDT"),
@@ -107,14 +122,14 @@ class DataCollectorServiceRateTest {
 
     @Test
     void applyDqSuppressionShouldFilterOnlyMatchingStdSymbolsInOrder() {
-        DqRemediationCommand command = DqRemediationCommand.fromPayload(Map.ofEntries(
+        DqRemediationCommand command = DqRemediationCommand.fromPayload(DqRemediationFixtures.complete(Map.ofEntries(
                 entry("active", true),
                 entry("action", "SUPPRESS_SYMBOLS"),
                 entry("scope", "SYMBOL"),
                 entry("exchange", "BINANCE"),
                 entry("suppressedSymbols", List.of("BTC-USDT", "DOGE-USDT")),
                 entry("expireAt", 60_000L),
-                entry("updatedAt", 1_000L)), 10_000L);
+                entry("updatedAt", 1_000L))), 10_000L);
 
         List<String> selected = CollectorLoadSheddingPolicy.applyDqSuppression(
                 List.of("btcusdt", "ethusdt", "solusdt"),
@@ -231,7 +246,7 @@ class DataCollectorServiceRateTest {
 
     @Test
     void planLoadProfileShouldApplyDqSuppressionBeforeForcedCoreSelection() {
-        DqRemediationCommand command = DqRemediationCommand.fromPayload(Map.ofEntries(
+        DqRemediationCommand command = DqRemediationCommand.fromPayload(DqRemediationFixtures.complete(Map.ofEntries(
                 entry("active", true),
                 entry("action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"),
                 entry("scope", "SYMBOL"),
@@ -240,7 +255,7 @@ class DataCollectorServiceRateTest {
                 entry("forceLoadShedding", true),
                 entry("reason", "dqIncident=ALERT"),
                 entry("expireAt", 60_000L),
-                entry("updatedAt", 1_000L)), 10_000L);
+                entry("updatedAt", 1_000L))), 10_000L);
 
         CollectorLoadSheddingPolicy.LoadProfilePlan plan = CollectorLoadSheddingPolicy.planLoadProfile(
                 List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"),
@@ -264,7 +279,7 @@ class DataCollectorServiceRateTest {
         Assertions.assertTrue(plan.loadSheddingActive());
         Assertions.assertFalse(plan.ingressLoadSheddingActive());
         Assertions.assertEquals(
-                "dq_remediation:reduce_load_and_suppress_symbols,exchange=BINANCE,dqIncident=ALERT",
+                "dq_remediation:reduce_load_and_suppress_symbols,dqIncident=ALERT",
                 plan.reason());
     }
 
@@ -285,9 +300,9 @@ class DataCollectorServiceRateTest {
 
     @Test
     void dqRemediationCommandShouldNormalizeSymbolsAndExposeLifecycleStatus() {
-        DqRemediationCommand command = DqRemediationCommand.fromPayload(Map.ofEntries(
+        DqRemediationCommand command = DqRemediationCommand.fromPayload(DqRemediationFixtures.complete(Map.ofEntries(
                 entry("active", true),
-                entry("action", "SUPPRESS_SYMBOLS"),
+                entry("action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"),
                 entry("scope", "SYMBOL"),
                 entry("exchange", "okx"),
                 entry("suppressedSymbols", List.of("btcusdt", "ETH-USDT", "btcusdt")),
@@ -297,12 +312,44 @@ class DataCollectorServiceRateTest {
                 entry("incidentStatus", "ALERT"),
                 entry("incidentLifecycleStatus", "MITIGATING"),
                 entry("expireAt", 60_000L),
-                entry("updatedAt", 1_000L)), 10_000L);
+                entry("updatedAt", 1_000L))), 10_000L);
 
         Assertions.assertTrue(command.active());
-        Assertions.assertEquals("OKX", command.exchange());
+        Assertions.assertEquals("MULTIPLE", command.scope());
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), command.suppressedSymbolsFor("OKX"));
+        Assertions.assertTrue(command.suppressedSymbolsFor("BINANCE").isEmpty());
         Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), command.suppressedSymbols());
         Assertions.assertEquals("MITIGATING", command.toMap().get("incidentLifecycleStatus"));
+    }
+
+    @Test
+    void readFailuresExpireOnlyTheDueMeasureAndNeverExtendTheRemainingOne() {
+        var suppression = new DqRemediationMeasure(DqRemediationMeasure.Kind.SUPPRESS_SYMBOLS,
+                "BINANCE", List.of("BTC-USDT"), 10_000L, 70_000L);
+        var reduction = new DqRemediationMeasure(DqRemediationMeasure.Kind.REDUCE_LOAD,
+                "", List.of(), 30_000L, 150_000L);
+        var control = new DqRemediationControl(2, List.of(suppression, reduction), "partial evidence",
+                "ALERT", 30_000L, 30_000L, 150_000L);
+        var command = DqRemediationCommand.fromJson(DqControlStateJson.write(control), 40_000L);
+        Assertions.assertEquals(List.of("ethusdt"), CollectorLoadSheddingPolicy.applyDqSuppression(
+                List.of("btcusdt", "ethusdt"), command, "BINANCE", DataCollectorServiceRateTest::normalizeBinanceStd));
+        var firstExpired = command.afterReadFailure(70_000L);
+        Assertions.assertEquals(List.of("btcusdt", "ethusdt"), CollectorLoadSheddingPolicy.applyDqSuppression(
+                List.of("btcusdt", "ethusdt"), firstExpired, "BINANCE", DataCollectorServiceRateTest::normalizeBinanceStd));
+        Assertions.assertTrue(firstExpired.forceLoadShedding());
+        Assertions.assertEquals(List.of(reduction), firstExpired.control().measures());
+        Assertions.assertFalse(firstExpired.afterReadFailure(150_000L).active());
+    }
+
+    @Test
+    void explicitGlobalSymbolSuppressionAppliesToEveryExchangeWithoutPausingOtherSymbols() {
+        var command = DqRemediationCommand.fromPayload(DqRemediationFixtures.complete(Map.of("exchange", "")), 10_000L);
+        for (String exchange : List.of("OKX", "BINANCE", "BYBIT")) {
+            Assertions.assertEquals(List.of("ETH-USDT"), CollectorLoadSheddingPolicy.applyDqSuppression(
+                    List.of("BTC-USDT", "ETH-USDT"), command, exchange, java.util.function.Function.identity()));
+        }
+        Assertions.assertFalse(command.pauseExchange());
+        Assertions.assertFalse(command.forceLoadShedding());
     }
 
     private static String normalizeBinanceStd(String symbol) {

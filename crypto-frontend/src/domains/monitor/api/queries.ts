@@ -3,16 +3,7 @@ import { queryOptions } from '@tanstack/react-query'
 import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
-import {
-  fetchCoverageTrend,
-  fetchPipelineLatency,
-  fetchPipelineOverview,
-  fetchQualityIncident,
-  fetchQualitySnapshot,
-  fetchQualityTrend,
-  fetchRemediation,
-  fetchSourcesHealth,
-} from './monitor-api'
+import { fetchPipelineLatency, fetchPipelineOverview, fetchSourcesHealth } from './monitor-api'
 import { MONITOR_REFRESH_MS, TREND_REFRESH_MS } from './refresh-policy'
 
 const monitorKeys = {
@@ -52,7 +43,10 @@ const sourcesQuery = (platform: Platform) =>
 const qualityQuery = (platform: Platform) =>
   queryOptions({
     queryKey: monitorKeys.of('quality'),
-    queryFn: ({ signal }) => fetchQualitySnapshot(clientOf(platform.transport), signal),
+    queryFn: ({ signal }) =>
+      import('./quality-api').then(({ fetchQualitySnapshot }) =>
+        fetchQualitySnapshot(clientOf(platform.transport), signal),
+      ),
     refetchInterval: MONITOR_REFRESH_MS,
     retry: false,
   })
@@ -60,7 +54,10 @@ const qualityQuery = (platform: Platform) =>
 const incidentQuery = (platform: Platform) =>
   queryOptions({
     queryKey: monitorKeys.of('incident'),
-    queryFn: ({ signal }) => fetchQualityIncident(clientOf(platform.transport), signal),
+    queryFn: ({ signal }) =>
+      import('./quality-api').then(({ fetchQualityIncident }) =>
+        fetchQualityIncident(clientOf(platform.transport), signal),
+      ),
     refetchInterval: MONITOR_REFRESH_MS,
     retry: false,
   })
@@ -68,7 +65,8 @@ const incidentQuery = (platform: Platform) =>
 const remediationQuery = (platform: Platform) =>
   queryOptions({
     queryKey: monitorKeys.of('remediation'),
-    queryFn: ({ signal }) => fetchRemediation(clientOf(platform.transport), signal),
+    queryFn: ({ signal }) =>
+      import('./quality-api').then(({ fetchRemediation }) => fetchRemediation(clientOf(platform.transport), signal)),
     refetchInterval: MONITOR_REFRESH_MS,
     retry: false,
   })
@@ -76,7 +74,8 @@ const remediationQuery = (platform: Platform) =>
 const qualityTrendQuery = (platform: Platform) =>
   queryOptions({
     queryKey: monitorKeys.of('quality-trend'),
-    queryFn: ({ signal }) => fetchQualityTrend(clientOf(platform.transport), signal),
+    queryFn: ({ signal }) =>
+      import('./quality-api').then(({ fetchQualityTrend }) => fetchQualityTrend(clientOf(platform.transport), signal)),
     refetchInterval: TREND_REFRESH_MS,
     retry: false,
   })
@@ -84,7 +83,10 @@ const qualityTrendQuery = (platform: Platform) =>
 const coverageTrendQuery = (platform: Platform) =>
   queryOptions({
     queryKey: monitorKeys.of('coverage-trend'),
-    queryFn: ({ signal }) => fetchCoverageTrend(clientOf(platform.transport), signal),
+    queryFn: ({ signal }) =>
+      import('./quality-api').then(({ fetchCoverageTrend }) =>
+        fetchCoverageTrend(clientOf(platform.transport), signal),
+      ),
     refetchInterval: TREND_REFRESH_MS,
     retry: false,
   })

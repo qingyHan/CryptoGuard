@@ -22,13 +22,16 @@ final class DqIncidentLifecycleTransitions {
         boolean remediationActive = remediationPlan != null && remediationPlan.active();
         boolean manualActive = manualOverride != null && manualOverride.active();
         boolean acknowledged = acknowledgement != null && acknowledgement.active();
+        boolean evidencePending = remediationPlan != null
+                && remediationPlan.origin() == DqIncidentMonitorService.RemediationOrigin.AUTOMATIC
+                && remediationPlan.evidence().pending();
 
         String nextStatus;
         if (remediationActive || manualActive) {
             nextStatus = "MITIGATING";
         } else if (current != null && "STARTING".equalsIgnoreCase(current.status()) && previous != null) {
             nextStatus = "MITIGATING".equalsIgnoreCase(previousStatus) ? "OPEN" : previousStatus;
-        } else if (signalActive) {
+        } else if (signalActive || evidencePending) {
             nextStatus = "OPEN";
         } else if ("OPEN".equalsIgnoreCase(previousStatus) || "MITIGATING".equalsIgnoreCase(previousStatus)) {
             nextStatus = "RECOVERING";
@@ -42,7 +45,7 @@ final class DqIncidentLifecycleTransitions {
                 : now;
         String reason = buildLifecycleReason(nextStatus, current, remediationPlan, manualOverride, acknowledged);
         boolean operatorActionRequired = ("OPEN".equalsIgnoreCase(nextStatus) || "MITIGATING".equalsIgnoreCase(nextStatus))
-                && !acknowledged;
+                && (!acknowledged || evidencePending);
         return new LifecycleState(nextStatus, reason, updatedAt, operatorActionRequired);
     }
 
@@ -62,8 +65,11 @@ final class DqIncidentLifecycleTransitions {
         if (remediationPlan != null && remediationPlan.active()) {
             reasons.add("remediation=" + remediationPlan.action());
         }
+        if (remediationPlan != null && remediationPlan.evidence().pending()) {
+            reasons.add("remediationEvidence=" + remediationPlan.evidence().pressure() + "/" + remediationPlan.evidence().targets());
+        }
         if (manualOverride != null && manualOverride.active()) {
-            reasons.add("manualOverride=" + manualOverride.operator());
+            reasons.add("manualOverride=" + manualOverride.action());
         }
         reasons.add(acknowledged ? "acknowledged" : "ack-pending");
         return String.join(",", reasons);

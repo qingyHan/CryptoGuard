@@ -1,5 +1,8 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.service.DqRemediationEvidence;
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.api.testsupport.DqMeasureFixtures;
 import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.config.SecurityConfig;
 import com.crypto.api.config.SourceHealthProperties;
@@ -330,7 +333,7 @@ class MonitorControllerIntegrationTest {
                         0L,
                         0L,
                         new ReleaseGateService.CollectorLoadProfileCheck(
-                                "applied", true, "", "", 1_776_419_940_000L),
+                                "applied", true, "", "", 1_776_419_940_000L, true),
                         List.of()),
                 new ReleaseGateService.FreshnessCheck(
                         true,
@@ -505,30 +508,27 @@ class MonitorControllerIntegrationTest {
     @WithMockUser
     void dqRemediationShouldExposeCurrentCollectorPlan() throws Exception {
         when(dqIncidentMonitorService.getCurrentRemediationPlan()).thenReturn(new DqIncidentMonitorService.DqRemediationPlan(
-                true,
-                "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
-                "SYMBOL",
-                "ALERT",
-                "BYBIT",
-                List.of("BTC-USDT", "ETH-USDT"),
-                true,
-                false,
-                "dqIncident=ALERT,exchange=BYBIT",
-                "quarantineBurst=23/20",
-                23L,
-                "INVALID_PRICE",
-                300_000L,
-                1_776_420_000_000L,
-                1_776_420_300_000L,
-                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L)),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC));
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("BYBIT", List.of("BTC-USDT", "ETH-USDT"), true, false, 1_776_420_000_000L, 1_776_420_300_000L), "dqIncident=ALERT,exchange=BYBIT", "ALERT", 1_776_420_000_000L, 1_776_420_000_000L, 1_776_420_300_000L),
+                "quarantineBurst=23/20", 23L, "INVALID_PRICE", List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L)), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "BYBIT")));
 
         mockMvc.perform(get("/api/monitor/dq/remediation"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.active").value(true))
                 .andExpect(jsonPath("$.data.action").value("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"))
-                .andExpect(jsonPath("$.data.exchange").value("BYBIT"))
+                .andExpect(jsonPath("$.data.protocolVersion").value(2))
+                .andExpect(jsonPath("$.data.exchange").value(""))
+                .andExpect(jsonPath("$.data.scope").value("MULTIPLE"))
+                .andExpect(jsonPath("$.data.measures[0].kind").value("SUPPRESS_SYMBOLS"))
+                .andExpect(jsonPath("$.data.measures[0].exchange").value("BYBIT"))
+                .andExpect(jsonPath("$.data.measures[0].suppressedSymbols[0]").value("BTC-USDT"))
+                .andExpect(jsonPath("$.data.measures[0].issuedAt").value(1_776_420_000_000L))
+                .andExpect(jsonPath("$.data.measures[0].expireAt").value(1_776_420_300_000L))
+                .andExpect(jsonPath("$.data.measures[1].kind").value("REDUCE_LOAD"))
+                .andExpect(jsonPath("$.data.control").doesNotExist())
                 .andExpect(jsonPath("$.data.forceLoadShedding").value(true));
     }
 
@@ -584,6 +584,22 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data[0].action").value("PAUSE_EXCHANGE_AND_REDUCE_LOAD"))
                 .andExpect(jsonPath("$.data[0].scope").value("EXCHANGE"))
                 .andExpect(jsonPath("$.data[0].pauseExchange").value(true));
+    }
+
+    @Test
+    @WithMockUser(roles = "OPS")
+    void unconfirmedManualWriteReturnsUnavailableRatherThanAnAppliedResponse() throws Exception {
+        when(dqIncidentMonitorService.applyManualOverride(any())).thenThrow(new com.crypto.api.exception.BusinessException(
+                com.crypto.api.exception.BizCode.SERVICE_UNAVAILABLE, "请求可能已生效，但关联状态尚未确认；请刷新核对后再操作"));
+        mockMvc.perform(post("/api/monitor/dq/remediation/manual").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"note":"synthetic containment","ticketId":"CASE-1","exchange":"BINANCE",
+                                 "suppressedSymbols":["BTC-USDT"],"forceLoadShedding":true,"holdMs":60000}
+                                """))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(10004))
+                .andExpect(jsonPath("$.message").value("请求可能已生效，但关联状态尚未确认；请刷新核对后再操作"))
+                .andExpect(jsonPath("$.data").doesNotExist());
     }
 
     @Test

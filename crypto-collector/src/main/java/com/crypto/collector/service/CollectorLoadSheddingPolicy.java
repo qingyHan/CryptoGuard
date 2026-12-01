@@ -42,19 +42,18 @@ final class CollectorLoadSheddingPolicy {
         List<String> configured = configuredSymbols == null ? List.of() : configuredSymbols;
         if (remediationPlan == null
                 || !remediationPlan.active()
-                || exchange == null
-                || !exchange.equalsIgnoreCase(remediationPlan.exchange())) {
+                || exchange == null) {
             return List.copyOf(configured);
         }
-        if (remediationPlan.pauseExchange()) {
+        if (remediationPlan.pauses(exchange)) {
             return List.of();
         }
-        if (remediationPlan.suppressedSymbols().isEmpty()) {
+        if (remediationPlan.suppressedSymbolsFor(exchange).isEmpty()) {
             return List.copyOf(configured);
         }
 
         LinkedHashSet<String> suppressed = new LinkedHashSet<>();
-        for (String symbol : remediationPlan.suppressedSymbols()) {
+        for (String symbol : remediationPlan.suppressedSymbolsFor(exchange)) {
             String normalized = BinanceEndpointManager.normalizeToStdSymbol(symbol);
             if (normalized != null && !normalized.isBlank()) {
                 suppressed.add(normalized);

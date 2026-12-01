@@ -13,8 +13,8 @@ export type OverrideAction = 'suppress' | 'shed' | 'pause'
 
 export const OVERRIDE_ACTIONS: readonly { value: OverrideAction; label: string; description: string }[] = [
   { value: 'suppress', label: '抑制交易对', description: '停止采集所列交易对，其余照常。' },
-  { value: 'shed', label: '降载并抑制', description: '停止采集所列交易对，并降低该交易所的采集负载。' },
-  { value: 'pause', label: '整所暂停', description: '停止采集该交易所的全部交易对。' },
+  { value: 'shed', label: '全局降载', description: '降低各交易所采集负载；可同时抑制所列交易对。' },
+  { value: 'pause', label: '整所暂停', description: '停止采集该交易所的全部交易对，并全局降载。' },
 ]
 
 export const OVERRIDE_MAX_MINUTES = 360
@@ -68,7 +68,7 @@ const withoutBlanks = (errors: Partial<Record<DraftField, string | undefined>>):
 export function overrideErrors(draft: OverrideDraft): DraftErrors {
   return withoutBlanks({
     exchange: draft.action === 'pause' && draft.exchange === undefined ? '整所暂停须选择交易所' : undefined,
-    symbols: draft.action !== 'pause' && draft.symbols.length === 0 ? '请至少列出一个要抑制的交易对' : undefined,
+    symbols: draft.action === 'suppress' && draft.symbols.length === 0 ? '请至少列出一个要抑制的交易对' : undefined,
     holdMinutes: holdError(draft.holdMinutes, OVERRIDE_MAX_MINUTES),
     note: noteError(draft.note),
     ticketId: ticketError(draft.ticketId, true),
@@ -133,8 +133,8 @@ export function overrideConsequence(draft: OverrideDraft): string {
   const place = draft.exchange === undefined ? '各交易所' : exchangeName(draft.exchange)
   const symbols = draft.symbols.join('、')
   const effect: Readonly<Record<OverrideAction, string>> = {
-    pause: `采集器将停止采集 ${place} 的全部交易对。`,
-    shed: `采集器将停止采集 ${place} 的 ${symbols}，并降低 ${place} 的采集负载。`,
+    pause: `采集器将停止采集 ${place} 的全部交易对，并降低各交易所的采集负载。`,
+    shed: `${symbols === '' ? '' : `采集器将停止采集 ${place} 的 ${symbols}；`}降低各交易所的采集负载。`,
     suppress: `采集器将停止采集 ${place} 的 ${symbols}。`,
   }
   return effect[draft.action]

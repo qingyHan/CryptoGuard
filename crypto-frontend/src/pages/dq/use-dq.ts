@@ -4,7 +4,6 @@ import { useState, type RefObject } from 'react'
 import {
   dqQueries,
   incidentPushFrom,
-  joinPatches,
   matches,
   mergeRows,
   rowFromPush,
@@ -127,10 +126,7 @@ export function useDq(platform: Platform, query: DqQuery, source: string | undef
   const control =
     read === undefined
       ? undefined
-      : withPatch(
-          read.workbench.control,
-          newer.reduce<DqControlPatch>((joined, each) => joinPatches(joined, each.patch), {}),
-        )
+      : newer.reduce<DqControl>((current, each) => withPatch(current, each.patch), read.workbench.control)
   const refused = hub.refused()
   const suspectData =
     denied || suspectsDenied || (lastDeniedAt !== undefined && suspects.dataUpdatedAt <= lastDeniedAt)

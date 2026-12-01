@@ -502,6 +502,8 @@ public class ReleaseGateService {
             if (!loadProfile.runtimeConsistent()) {
                 reasons.add("load_profile_runtime_inconsistent:" + loadProfile.rollbackFailureStage());
             }
+            if (!loadProfile.desiredApplied()) reasons.add("load_profile_target_not_applied");
+            if (!Boolean.TRUE.equals(body.get("loadProfileObservationCurrent"))) reasons.add("load_profile_observation_unconfirmed");
 
             boolean ready = reasons.isEmpty();
             return new CollectorIngressCheck(
@@ -543,18 +545,11 @@ public class ReleaseGateService {
     }
 
     private CollectorLoadProfileCheck evaluateCollectorLoadProfile(Object value) {
-        if (!(value instanceof Map<?, ?> raw)) {
-            return CollectorLoadProfileCheck.unknown();
-        }
-        String outcome = stringValue(raw.get("outcome"), "unknown");
-        boolean runtimeConsistent = !raw.containsKey("runtimeConsistent")
-                || toBoolean(raw.get("runtimeConsistent"));
+        var observation = CollectorLoadProfileObservation.read(value);
         return new CollectorLoadProfileCheck(
-                outcome,
-                runtimeConsistent,
-                stringValue(raw.get("originalFailureStage"), ""),
-                stringValue(raw.get("rollbackFailureStage"), ""),
-                MonitoringUtils.toLong(raw.get("observedAt")));
+                observation.outcome().wireValue(), observation.runtimeConsistent(),
+                observation.originalFailureStage(), observation.rollbackFailureStage(), observation.observedAt(),
+                observation.confirms(System.currentTimeMillis(), 0L));
     }
 
     private FreshnessCheck evaluateFreshness() {
@@ -1001,10 +996,11 @@ public class ReleaseGateService {
             boolean runtimeConsistent,
             String originalFailureStage,
             String rollbackFailureStage,
-            long observedAt
+            long observedAt,
+            boolean desiredApplied
     ) {
         private static CollectorLoadProfileCheck unknown() {
-            return new CollectorLoadProfileCheck("unknown", true, "", "", 0L);
+            return new CollectorLoadProfileCheck("unknown", false, "", "", 0L, false);
         }
     }
 

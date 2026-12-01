@@ -76,6 +76,7 @@ class CollectorLoadProfileMetricsTest {
         CollectorLoadProfileMetrics.RuntimeSnapshot snapshot = metrics.snapshot();
         Assertions.assertEquals("rolled_back", snapshot.outcome());
         Assertions.assertTrue(snapshot.runtimeConsistent());
+        Assertions.assertFalse(snapshot.desiredApplied());
         Assertions.assertEquals("target_switch", snapshot.originalFailureStage());
         Assertions.assertEquals("", snapshot.rollbackFailureStage());
     }
@@ -99,7 +100,21 @@ class CollectorLoadProfileMetricsTest {
         CollectorLoadProfileMetrics.RuntimeSnapshot snapshot = metrics.snapshot();
         Assertions.assertEquals("applied", snapshot.outcome());
         Assertions.assertTrue(snapshot.runtimeConsistent());
+        Assertions.assertTrue(snapshot.desiredApplied());
         Assertions.assertEquals("", snapshot.originalFailureStage());
         Assertions.assertEquals("", snapshot.rollbackFailureStage());
+    }
+
+    @Test
+    void aNewRuntimeCannotInheritThePreviousSuccessfulApplication() {
+        var metrics = CollectorLoadProfileMetrics.noop();
+        metrics.record(new CollectorLoadProfileApplier.ApplyResult(true, true, false, false, null, null, null, null));
+        metrics.resetRuntime();
+        Assertions.assertEquals("never_applied", metrics.snapshot().outcome());
+        Assertions.assertFalse(metrics.snapshot().desiredApplied());
+        metrics.beginApplication();
+        Assertions.assertEquals("applying", metrics.snapshot().outcome());
+        Assertions.assertFalse(metrics.snapshot().runtimeConsistent());
+        Assertions.assertFalse(metrics.snapshot().desiredApplied());
     }
 }

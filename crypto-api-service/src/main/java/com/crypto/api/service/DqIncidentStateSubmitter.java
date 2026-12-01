@@ -113,6 +113,8 @@ final class DqIncidentStateSubmitter {
             return previousPlan.active();
         }
         return previousPlan.active() != currentPlan.active()
+                || !previousPlan.measures().equals(currentPlan.measures())
+                || !previousPlan.evidence().equals(currentPlan.evidence())
                 || previousPlan.origin() != currentPlan.origin()
                 || !stringValue(previousPlan.incidentStatus()).equalsIgnoreCase(stringValue(currentPlan.incidentStatus()))
                 || !stringValue(previousPlan.action()).equalsIgnoreCase(stringValue(currentPlan.action()))

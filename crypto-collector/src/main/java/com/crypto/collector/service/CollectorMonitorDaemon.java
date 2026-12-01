@@ -49,7 +49,7 @@ public class CollectorMonitorDaemon {
     public interface ReconnectDelegate {
         void reconnectOkx(String symbol) throws Exception;
         void reconnectBinance(String symbol) throws Exception;
-        void reconnectBybit(List<String> symbols) throws Exception;
+        void reconnectBybit() throws Exception;
         List<String> getActiveOkxSymbols();
         List<String> getActiveBinanceSymbols();
         List<String> getActiveBybitSymbols();
@@ -244,7 +244,7 @@ public class CollectorMonitorDaemon {
                 }
             }
             if (needsReconnect) {
-                try { reconnectDelegate.reconnectBybit(bybitSymbols == null ? List.of() : bybitSymbols); }
+                try { reconnectDelegate.reconnectBybit(); }
                 catch (Exception e) { log.error("Bybit reconnect failed: {}", e.getMessage()); }
             }
         }

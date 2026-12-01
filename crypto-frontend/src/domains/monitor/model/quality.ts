@@ -41,14 +41,11 @@ export interface QualityIncident {
   at: number | undefined
 }
 
-export interface Remediation {
-  active: boolean | undefined
-  /** NONE, AUTO, THROTTLE, QUARANTINE, LOAD_SHEDDING, PAUSE_SOURCE. */
-  action: string | undefined
-  reason: string | undefined
-  /** Until when the remediation holds (epoch ms). */
-  expireAt: number | undefined
-  impactedSymbols: readonly string[]
+import type { DqRemediation } from '@/domains/dq/model'
+
+export interface Remediation extends DqRemediation {
+  /** Diagnostic observations, distinct from execution targets. */
+  impactedSymbols: readonly { symbol: string; rejectedCount: number | undefined }[]
 }
 
 export function incidentStateOf(status: string | undefined): IncidentState {
@@ -96,6 +93,11 @@ export const REMEDIATION_ACTION_TEXT: Readonly<Record<string, string>> = {
   QUARANTINE: '隔离',
   LOAD_SHEDDING: '降载',
   PAUSE_SOURCE: '暂停数据源',
+  SUPPRESS_SYMBOLS: '抑制交易对',
+  REDUCE_LOAD: '全局降载',
+  PAUSE_EXCHANGE: '整所暂停',
+  REDUCE_LOAD_AND_SUPPRESS_SYMBOLS: '降载并抑制',
+  PAUSE_EXCHANGE_AND_REDUCE_LOAD: '暂停并降载',
 }
 
 const SOURCE_STATE_TEXT: Readonly<Record<string, string>> = {

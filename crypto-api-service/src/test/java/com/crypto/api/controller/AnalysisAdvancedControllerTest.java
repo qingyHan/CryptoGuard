@@ -1,5 +1,8 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.service.DqRemediationEvidence;
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.api.testsupport.DqMeasureFixtures;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.exception.BusinessException;
@@ -139,6 +142,9 @@ class AnalysisAdvancedControllerTest {
                 true, "ops-ben", "acked", "INC-42", "ALERT", "degraded", 1L, 2L));
         when(dqIncidentMonitorService.getRecentManualOverrideAudits(10)).thenReturn(List.of(Map.of(
                 "changeType", "ACTIVATED", "operator", "ops-amy", "next", Map.of("note", "n", "ticketId", "INC-1"))));
+        when(dqIncidentMonitorService.getRecentRemediationAudits(10)).thenReturn(List.of(Map.of(
+                "changeType", "UPDATED", "manualOverrideOperator", "ops-amy",
+                "manualOverrideNote", "manual containment", "manualOverrideTicketId", "INC-42")));
         AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 mock(AnalysisService.class), mock(BacktestRunStore.class), mock(BacktestRunPersistenceService.class),
                 mock(ClickHouseRepository.class), dqIncidentMonitorService,
@@ -156,12 +162,20 @@ class AnalysisAdvancedControllerTest {
             Map<String, Object> audit = ((List<Map<String, Object>>) asUser.get("manualOverrideHistory")).get(0);
             assertFalse(audit.containsKey("operator"));
             assertFalse(((Map<String, Object>) audit.get("next")).containsKey("ticketId"));
+            Map<String, Object> remediation = ((List<Map<String, Object>>) asUser.get("remediationHistory")).getFirst();
+            assertFalse(remediation.containsKey("manualOverrideOperator"));
+            assertFalse(remediation.containsKey("manualOverrideNote"));
+            assertFalse(remediation.containsKey("manualOverrideTicketId"));
 
             signIn("ROLE_OPS");
             Map<String, Object> asOps = controller.qualityReport(120).getData();
             assertNotNull(asOps);
             assertInstanceOf(DqIncidentMonitorService.DqIncidentAcknowledgement.class, asOps.get("acknowledgement"));
             assertEquals("ops-ben", ((DqIncidentMonitorService.DqIncidentAcknowledgement) asOps.get("acknowledgement")).operator());
+            Map<String, Object> opsRemediation = ((List<Map<String, Object>>) asOps.get("remediationHistory")).getFirst();
+            assertEquals("ops-amy", opsRemediation.get("manualOverrideOperator"));
+            assertEquals("manual containment", opsRemediation.get("manualOverrideNote"));
+            assertEquals("INC-42", opsRemediation.get("manualOverrideTicketId"));
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
@@ -202,10 +216,11 @@ class AnalysisAdvancedControllerTest {
         when(dqIncidentMonitorService.getRecentAcknowledgementAudits(10)).thenReturn(List.of());
         when(dqIncidentMonitorService.getRecentRemediationAudits(10)).thenReturn(List.of());
         when(dqIncidentMonitorService.getCurrentRemediationPlan()).thenReturn(new DqIncidentMonitorService.DqRemediationPlan(
-                true, "SUPPRESS_SYMBOLS", "SYMBOL", "WATCH", "OKX", List.of("BTC-USDT"), false, false,
-                "dqIncident=WATCH,exchange=OKX", "quarantineWarning=7/5", 7L, "LOW_DQ_SCORE",
-                300_000L, 1_713_600_000_000L, 1_713_600_300_000L, List.of(),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC));
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("OKX", List.of("BTC-USDT"), false, false, 1_713_600_000_000L, 1_713_600_300_000L), "dqIncident=WATCH,exchange=OKX", "WATCH", 1_713_600_000_000L, 1_713_600_000_000L, 1_713_600_300_000L),
+                "quarantineWarning=7/5", 7L, "LOW_DQ_SCORE", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "OKX")));
 
         when(clickHouseRepository.queryDqMetrics(120)).thenReturn(List.of(
                 Map.of(
@@ -598,10 +613,11 @@ class AnalysisAdvancedControllerTest {
         when(dqIncidentMonitorService.getRecentRemediationAudits(10)).thenReturn(List.of(
                 Map.of("changeType", "ACTIVATED", "action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS")));
         when(dqIncidentMonitorService.getCurrentRemediationPlan()).thenReturn(new DqIncidentMonitorService.DqRemediationPlan(
-                true, "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", "SYMBOL", "ALERT", "OKX", List.of("BTC-USDT"), true, false,
-                "dqIncident=ALERT,exchange=OKX", "quarantineBurst=9/8", 9L, "LOW_DQ_SCORE",
-                300_000L, 1_713_600_100_000L, 1_713_600_400_000L, List.of(),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC));
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("OKX", List.of("BTC-USDT"), true, false, 1_713_600_100_000L, 1_713_600_400_000L), "dqIncident=ALERT,exchange=OKX", "ALERT", 1_713_600_100_000L, 1_713_600_100_000L, 1_713_600_400_000L),
+                "quarantineBurst=9/8", 9L, "LOW_DQ_SCORE", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "OKX")));
 
         when(analysisService.getDqQuarantineEvents("BTC-USDT", "OKX", "LOW_DQ_SCORE", 120)).thenReturn(List.of(
                 Map.of("std_symbol", "BTC-USDT", "reason_code", "LOW_DQ_SCORE", "exchange", "OKX")));

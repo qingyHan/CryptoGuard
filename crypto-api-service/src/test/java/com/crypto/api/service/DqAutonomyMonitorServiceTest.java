@@ -1,168 +1,194 @@
 package com.crypto.api.service;
 
+import com.crypto.api.testsupport.DqMeasureFixtures;
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.common.control.DqRemediationMeasure;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestTemplate;
-
-import java.util.List;
-import java.util.Map;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 class DqAutonomyMonitorServiceTest {
+    private static final long ISSUED_AT = System.currentTimeMillis() - 1_000L;
+    private static final long DEADLINE = ISSUED_AT + 600_000L;
+
+    @Test
+    void anAppliedOldControlCannotConfirmANewManualIntentOrItsRelease() {
+        var automatic = plan("BINANCE", List.of("BTC-USDT"), true, false);
+        var manual = new DqIncidentMonitorService.DqManualOverrideSnapshot(true, "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
+                "SYMBOL", "BINANCE", List.of("BTC-USDT"), true, false, "ops", "synthetic", "CASE-1", ISSUED_AT, DEADLINE);
+        var status = Map.<String, Object>of("dqRemediation", automatic.control().toMap(),
+                "loadSheddingActive", true, "activeBinanceSymbols", List.of("ETH-USDT"));
+        assertTrue(evaluate(automatic, manual, status).reasons().contains("manualIntentMismatch"));
+        var owned = new DqIncidentMonitorService.DqRemediationPlan(automatic.control(), automatic.incidentReason(),
+                automatic.recentQuarantinedEvents(), automatic.topReasonCode(), automatic.impactedSymbols(),
+                DqIncidentMonitorService.RemediationOrigin.MANUAL, automatic.evidence());
+        assertTrue(evaluate(owned, manual, status).ready());
+        assertTrue(evaluate(owned, DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("released"), status)
+                .reasons().contains("manualIntentMismatch"));
+        var changed = new DqIncidentMonitorService.DqManualOverrideSnapshot(true, "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
+                "SYMBOL", "BINANCE", List.of("SOL-USDT"), true, false, "ops", "synthetic", "CASE-2", ISSUED_AT, DEADLINE);
+        assertTrue(evaluate(owned, changed, status).reasons().contains("manualIntentMismatch"));
+    }
 
     @Test
     void evaluateShouldPassWhenCollectorPausedImpactedExchange() {
-        DqIncidentMonitorService incidentMonitorService = mock(DqIncidentMonitorService.class);
-        RestTemplate restTemplate = mock(RestTemplate.class);
-        when(incidentMonitorService.getCurrentRemediationPlan()).thenReturn(plan(
-                "PAUSE_EXCHANGE_AND_REDUCE_LOAD",
-                "EXCHANGE",
-                "BYBIT",
-                List.of("BTC-USDT", "ETH-USDT"),
-                true,
-                true));
-        stubCollectorStatus(restTemplate, Map.of(
-                "collectorRole", "LEADER",
-                "loadSheddingActive", true,
-                "ingressLoadSheddingActive", false,
-                "activeBybitSymbols", List.of(),
-                "dqRemediation", Map.of(
-                        "active", true,
-                        "action", "PAUSE_EXCHANGE_AND_REDUCE_LOAD",
-                        "scope", "EXCHANGE",
-                        "exchange", "BYBIT",
-                        "suppressedSymbols", List.of("BTC-USDT", "ETH-USDT"),
-                        "forceLoadShedding", true,
-                        "pauseExchange", true,
-                        "reason", "dqIncident=ALERT,exchange=BYBIT")));
-
-        DqAutonomyMonitorService service = service(incidentMonitorService, restTemplate);
-
-        DqAutonomyMonitorService.DqAutonomySnapshot snapshot = service.evaluate();
-
-        assertTrue(snapshot.ready());
-        assertEquals("PASS", snapshot.status());
-        assertTrue(snapshot.collectorCompliant());
-        assertEquals(List.of(), snapshot.observedActiveSymbols());
-        assertEquals("BYBIT", snapshot.expectedExchange());
+        var plan = plan("BYBIT", List.of("BTC-USDT", "ETH-USDT"), true, true);
+        var result = evaluate(plan, Map.of("collectorRole", "LEADER", "loadSheddingActive", true,
+                "activeBybitSymbols", List.of(), "dqRemediation", plan.control().toMap()));
+        assertTrue(result.ready());
+        assertEquals("PASS", result.status());
+        assertTrue(result.collectorCompliant());
+        assertTrue(result.observedActiveSymbols().isEmpty());
+        assertEquals("", result.expectedExchange());
+        assertEquals(plan.measures(), result.observedDqRemediation().get("measures"));
     }
 
     @Test
     void evaluateShouldFailWhenSuppressedSymbolIsStillActive() {
-        DqIncidentMonitorService incidentMonitorService = mock(DqIncidentMonitorService.class);
-        RestTemplate restTemplate = mock(RestTemplate.class);
-        when(incidentMonitorService.getCurrentRemediationPlan()).thenReturn(plan(
-                "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
-                "SYMBOL",
-                "BINANCE",
-                List.of("BTC-USDT"),
-                true,
-                false));
-        stubCollectorStatus(restTemplate, Map.of(
-                "collectorRole", "LEADER",
-                "loadSheddingActive", true,
-                "activeBinanceSymbols", List.of("btcusdt", "ethusdt"),
-                "dqRemediation", Map.of(
-                        "active", true,
-                        "action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
-                        "scope", "SYMBOL",
-                        "exchange", "BINANCE",
-                        "suppressedSymbols", List.of("BTC-USDT"),
-                        "forceLoadShedding", true,
-                        "pauseExchange", false)));
-
-        DqAutonomyMonitorService service = service(incidentMonitorService, restTemplate);
-
-        DqAutonomyMonitorService.DqAutonomySnapshot snapshot = service.evaluate();
-
-        assertFalse(snapshot.ready());
-        assertEquals("FAIL", snapshot.status());
-        assertTrue(snapshot.reasons().contains("suppressedSymbolStillActive=BTC-USDT"));
-        assertEquals(List.of("BTC-USDT", "ETH-USDT"), snapshot.observedActiveSymbols());
+        var plan = plan("BINANCE", List.of("BTC-USDT"), true, false);
+        var result = evaluate(plan, Map.of("loadSheddingActive", true,
+                "activeBinanceSymbols", List.of("btcusdt", "ethusdt"), "dqRemediation", plan.control().toMap()));
+        assertFalse(result.ready());
+        assertEquals("FAIL", result.status());
+        assertTrue(result.reasons().contains("suppressedSymbolStillActive=BTC-USDT,exchange=BINANCE"));
+        assertEquals(List.of("BTC-USDT", "ETH-USDT"), result.observedActiveSymbols());
     }
 
     @Test
     void evaluateShouldPassWhenNoRemediationIsActiveAndCollectorIsIdle() {
-        DqIncidentMonitorService incidentMonitorService = mock(DqIncidentMonitorService.class);
-        RestTemplate restTemplate = mock(RestTemplate.class);
-        when(incidentMonitorService.getCurrentRemediationPlan()).thenReturn(plan(
-                "NONE",
-                "NONE",
-                "",
-                List.of(),
-                false,
-                false));
-        stubCollectorStatus(restTemplate, Map.of(
-                "collectorRole", "LEADER",
-                "dqRemediation", Map.of(
-                        "active", false,
-                        "action", "NONE",
-                        "exchange", "")));
-
-        DqAutonomyMonitorService service = service(incidentMonitorService, restTemplate);
-
-        DqAutonomyMonitorService.DqAutonomySnapshot snapshot = service.evaluate();
-
-        assertTrue(snapshot.ready());
-        assertFalse(snapshot.remediationActive());
-        assertTrue(snapshot.collectorCommandObserved());
+        var plan = plan("", List.of(), false, false);
+        var result = evaluate(plan, Map.of("dqRemediation", plan.control().toMap()));
+        assertTrue(result.ready());
+        assertFalse(result.remediationActive());
+        assertTrue(result.collectorCommandObserved());
     }
 
-    private DqAutonomyMonitorService service(
-            DqIncidentMonitorService incidentMonitorService,
-            RestTemplate restTemplate) {
-        DqAutonomyMonitorService service = new DqAutonomyMonitorService(incidentMonitorService, restTemplate);
+    @Test
+    void matchingDisplayFieldsCannotConcealADifferentMeasureDeadline() {
+        var plan = plan("OKX", List.of("BTC-USDT"), false, false);
+        var observedMeasure = new DqRemediationMeasure(DqRemediationMeasure.Kind.SUPPRESS_SYMBOLS, "OKX",
+                List.of("BTC-USDT"), ISSUED_AT, DEADLINE + 60_000L);
+        var observed = new DqRemediationControl(2, List.of(observedMeasure), "same-display", "WATCH",
+                ISSUED_AT, ISSUED_AT, observedMeasure.expireAt()).toMap();
+        var result = evaluate(plan, Map.of("dqRemediation", observed, "activeOkxSymbols", List.of("ETH-USDT")));
+        assertFalse(result.ready());
+        assertTrue(result.reasons().contains("measureMismatch"));
+    }
+
+    @Test
+    void globalSuppressionChecksAllSourcesAndMissingSourceEvidenceCannotPass() {
+        var plan = plan("", List.of("BTC-USDT"), false, false);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("dqRemediation", plan.control().toMap());
+        body.put("activeOkxSymbols", List.of("ETH-USDT"));
+        body.put("activeBinanceSymbols", List.of("ethusdt"));
+        var missing = evaluate(plan, body);
+        assertFalse(missing.ready());
+        assertTrue(missing.reasons().contains("activeSymbolsUnavailable exchange=BYBIT"));
+        body.put("activeBybitSymbols", List.of("BTC-USDT"));
+        assertTrue(evaluate(plan, body).reasons().contains("suppressedSymbolStillActive=BTC-USDT,exchange=BYBIT"));
+        body.put("activeBybitSymbols", List.of("ETH-USDT"));
+        assertTrue(evaluate(plan, body).ready());
+    }
+
+    @Test
+    void incompleteObservedRecordsAndFailedReadsDoNotPassAsSuccessfulExecution() {
+        var plan = plan("", List.of(), false, false);
+        var incomplete = evaluate(plan, Map.of("dqRemediation", Map.of("active", false)));
+        assertFalse(incomplete.ready());
+        assertTrue(incomplete.reasons().contains("invalidObservedControl"));
+        var unavailable = plan.control().toMap();
+        unavailable.put("readStatus", "UNAVAILABLE");
+        assertTrue(evaluate(plan, Map.of("dqRemediation", unavailable)).reasons().contains("collectorControlReadUnavailable"));
+    }
+
+    @Test
+    void releasedOrReducedRestrictionsCannotPassWhenTheSubscriptionChangeRolledBack() {
+        for (List<String> symbols : List.of(List.<String>of(), List.of("BTC-USDT"))) {
+            var expected = plan("BINANCE", symbols, false, false);
+            var result = evaluate(expected, Map.of("dqRemediation", expected.control().toMap(),
+                    "activeBinanceSymbols", List.of("solusdt"), "loadProfileApply", Map.of(
+                            "outcome", "rolled_back", "runtimeConsistent", true, "desiredApplied", false,
+                            "originalFailureStage", "target_switch", "rollbackFailureStage", "", "observedAt", System.currentTimeMillis())));
+            assertFalse(result.ready());
+            assertTrue(result.reasons().contains("collectorDesiredProfileNotApplied"));
+        }
+    }
+
+    @Test
+    void expiredObservedMeasuresStillNeedActualRestorationRatherThanOnlyTimeProjection() {
+        long now = System.currentTimeMillis();
+        var expired = new DqRemediationControl(2, List.of(new DqRemediationMeasure(
+                DqRemediationMeasure.Kind.SUPPRESS_SYMBOLS, "BINANCE", List.of("BTC-USDT"), now - 60_000L, now - 1L)),
+                "previous containment", "WATCH", now - 60_000L, now - 60_000L, now - 1L);
+        var result = evaluate(plan("", List.of(), false, false), Map.of("dqRemediation", expired.toMap(),
+                "activeBinanceSymbols", List.of("ethusdt")));
+        assertFalse(result.ready());
+        assertTrue(result.reasons().contains("measureMismatch"));
+    }
+
+    @Test
+    void stoppedCollectorCannotConfirmExecutionUsingAnOldSuccessfulReceipt() {
+        var expected = plan("", List.of(), false, false);
+        var result = evaluate(expected, Map.of("dqRemediation", expected.control().toMap(), "collectorRuntimeActive", false));
+        assertFalse(result.ready());
+        assertTrue(result.reasons().contains("collectorRuntimeNotActive"));
+    }
+
+    @Test
+    void aCrossRuntimeObservationCannotPassEvenWithMatchingMeasuresAndASuccessfulOldReceipt() {
+        var expected = plan("", List.of(), false, false);
+        var result = evaluate(expected, Map.of("dqRemediation", expected.control().toMap(),
+                "collectorRuntimeActive", true, "loadProfileObservationCurrent", false));
+        assertFalse(result.ready());
+        assertTrue(result.reasons().contains("collectorExecutionObservationUnavailable"));
+    }
+
+    private DqAutonomyMonitorService.DqAutonomySnapshot evaluate(DqIncidentMonitorService.DqRemediationPlan plan,
+            Map<String, Object> body) {
+        return evaluate(plan, DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"), body);
+    }
+
+    private DqAutonomyMonitorService.DqAutonomySnapshot evaluate(DqIncidentMonitorService.DqRemediationPlan plan,
+            DqIncidentMonitorService.DqManualOverrideSnapshot manual, Map<String, Object> body) {
+        Map<String, Object> status = new LinkedHashMap<>(body);
+        status.putIfAbsent("collectorRuntimeActive", true);
+        status.putIfAbsent("loadProfileObservationCurrent", true);
+        if (!status.containsKey("loadProfileApply")) status.put("loadProfileApply", Map.of(
+                "outcome", "applied", "runtimeConsistent", true, "desiredApplied", true,
+                "originalFailureStage", "", "rollbackFailureStage", "", "observedAt", System.currentTimeMillis()));
+        if (status.get("dqRemediation") instanceof Map<?, ?> raw) {
+            Map<String, Object> command = new LinkedHashMap<>();
+            raw.forEach((key, value) -> command.put(String.valueOf(key), value));
+            command.putIfAbsent("readStatus", "CURRENT");
+            status.put("dqRemediation", command);
+        }
+        var monitor = mock(DqIncidentMonitorService.class);
+        var http = mock(RestTemplate.class);
+        when(monitor.getCurrentRemediationPlan()).thenReturn(plan);
+        when(monitor.getCurrentManualOverride()).thenReturn(manual);
+        when(http.exchange(eq("http://collector/status"), eq(org.springframework.http.HttpMethod.GET),
+                isNull(), org.mockito.ArgumentMatchers.<org.springframework.core.ParameterizedTypeReference<Map<String, Object>>>any()))
+                .thenReturn(ResponseEntity.ok(status));
+        var service = new DqAutonomyMonitorService(monitor, http);
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/status");
-        return service;
+        return service.evaluate();
     }
 
-    private void stubCollectorStatus(RestTemplate restTemplate, Map<String, Object> body) {
-        when(restTemplate.exchange(
-                eq("http://collector/status"),
-                eq(HttpMethod.GET),
-                isNull(),
-                anyCollectorStatusType())).thenReturn(ResponseEntity.ok(body));
-    }
-
-    private ParameterizedTypeReference<Map<String, Object>> anyCollectorStatusType() {
-        return any();
-    }
-
-    private DqIncidentMonitorService.DqRemediationPlan plan(
-            String action,
-            String scope,
-            String exchange,
-            List<String> suppressedSymbols,
-            boolean forceLoadShedding,
-            boolean pauseExchange) {
-        return new DqIncidentMonitorService.DqRemediationPlan(
-                !"NONE".equals(action),
-                action,
-                scope,
-                "ALERT",
-                exchange,
-                suppressedSymbols,
-                forceLoadShedding,
-                pauseExchange,
-                "dqIncident=ALERT,exchange=" + exchange,
-                "quarantineBurst=23/20",
-                23L,
-                "INVALID_PRICE",
-                300_000L,
-                1_776_420_000_000L,
-                1_776_420_300_000L,
-                List.of(),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+    private static DqIncidentMonitorService.DqRemediationPlan plan(String exchange, List<String> symbols,
+            boolean reduceLoad, boolean pause) {
+        return new DqIncidentMonitorService.DqRemediationPlan(new DqRemediationControl(2,
+                DqMeasureFixtures.measures(exchange, symbols, reduceLoad, pause, ISSUED_AT, DEADLINE),
+                "containment", "ALERT", ISSUED_AT, ISSUED_AT, DEADLINE), "quarantine burst", 23L,
+                "INVALID_PRICE", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, exchange));
     }
 }

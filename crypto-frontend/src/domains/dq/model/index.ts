@@ -18,8 +18,8 @@ export {
 } from './commands'
 export {
   autonomyTone,
+  autonomyForControl,
   incidentTone,
-  joinPatches,
   lifecycleTone,
   minutesLeft,
   overrideTone,
@@ -30,8 +30,10 @@ export {
   type DqAutonomy,
   type DqControl,
   type DqControlPatch,
+  type DqRemediation,
   type Verdict,
 } from './control'
+export { remediationFrom, remediationEvidencePending, measureText } from './remediation'
 export { matches, mergeRows, rowFromPush, withPushedRow, type DqQuery, type QuarantineRow } from './quarantine'
 export { reasonText } from './reason'
 export { sigmaTone, SUSPECT_HOURS, SUSPECT_MIN_SIGMA, type SuspectSnapshot } from './suspect'

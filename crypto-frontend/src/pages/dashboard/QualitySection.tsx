@@ -7,9 +7,10 @@ import {
   type Remediation,
   type TrendPoint,
 } from '@/domains/monitor'
+import { remediationEvidencePending, RemediationMeasures } from '@/domains/dq'
 import { TimeSeriesChart, type ChartTone } from '@/shared/charts'
 import { useNow } from '@/shared/lib/clock'
-import { formatAge, formatDuration, formatPercent } from '@/shared/lib/format'
+import { formatAge, formatPercent } from '@/shared/lib/format'
 
 import { TONE_CLASS } from './tone'
 import type { CriterionTone } from './verdict'
@@ -150,16 +151,21 @@ export function QualitySection(props: QualitySectionProps): React.JSX.Element {
             ) : (
               <dd className="text-text-1">
                 {action === undefined ? '动作未知' : (REMEDIATION_ACTION_TEXT[action] ?? action)}
-                {remediation.active === true && remediation.expireAt !== undefined && (
-                  <span className="text-text-3">，{formatDuration(remediation.expireAt - now)}后到期</span>
-                )}
                 {remediation.impactedSymbols.length > 0 && (
-                  <span className="text-text-2">，涉及 {remediation.impactedSymbols.join('、')}</span>
+                  <span className="text-text-2">
+                    ，观测到 {remediation.impactedSymbols.map((row) => row.symbol).join('、')}
+                  </span>
                 )}
               </dd>
             )}
           </div>
         </dl>
+        {remediationEvidencePending(remediation?.evidence) && (
+          <p className="text-sm text-warning-fg">处置证据待核对；已有措施按各自原定期限到期。</p>
+        )}
+        {remediation?.measures !== undefined && remediation.measures.length > 0 && (
+          <RemediationMeasures measures={remediation.measures} now={now} />
+        )}
       </div>
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
         <Trend label="质量分趋势" points={props.qualityTrend} failed={props.qualityTrendFailed} tone="brand" />

@@ -1,5 +1,8 @@
 package com.crypto.api.service;
 
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.common.control.DqRemediationMeasure;
+import com.crypto.api.testsupport.DqMeasureFixtures;
 import com.crypto.api.config.SourceHealthProperties;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.api.repository.ClickHouseRepository;
@@ -26,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.spy;
@@ -41,6 +45,51 @@ import static org.mockito.ArgumentMatchers.eq;
 @SuppressWarnings("resource")
 class DqRemediationRedisIntegrationTest {
     private enum FailedWrite { GAP_AFTER_CONTROL, CONTROL_REPLY_AFTER_APPLICATION }
+
+    @Test
+    void damagedOwnershipRecordsCannotReleaseOrRenewTheConfirmedExecutionPlan() throws Exception {
+        try (GenericContainer<?> container = newContainer()) {
+            container.start();
+            LettuceConnectionFactory factory = new LettuceConnectionFactory(container.getHost(), container.getMappedPort(6379));
+            try {
+                factory.afterPropertiesSet();
+                factory.start();
+                StringRedisTemplate redis = new StringRedisTemplate(factory);
+                long now = System.currentTimeMillis();
+                long deadline = now + 120_000L;
+                var plan = new DqIncidentMonitorService.DqRemediationPlan(
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("OKX", List.of("BTC-USDT"), false, false, now, deadline), "low-score", "WATCH", now, now, deadline),
+                "low-score", 1L, "LOW_SCORE", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "OKX"));
+                new DqIncidentCurrentStateStore(redis).persistRemediation(plan.toMap(), deadline);
+                for (String key : List.of("control:collector:dq:remediation:manual", "monitor:dq:incident:ack:current")) {
+                    String before = redis.opsForValue().get("control:collector:dq:remediation:current");
+                    redis.opsForValue().set(key, "{\"active\":true}");
+                    DqIncidentMonitorService service = restartedService(redis);
+                    assertThatThrownBy(service::refreshInternal).isInstanceOf(DataAccessResourceFailureException.class);
+                    assertThat(redis.opsForValue().get("control:collector:dq:remediation:current")).isEqualTo(before);
+                    assertDeadline(container, deadline);
+                    redis.delete(key);
+                    assertThat(service.refreshInternal().currentStatePersisted()).isTrue();
+                    assertThat(service.getCurrentRemediationPlan().expireAt()).isEqualTo(deadline);
+                    assertDeadline(container, deadline);
+                }
+                String key = "control:collector:dq:remediation:current";
+                redis.opsForValue().set(key, "{}");
+                DqIncidentMonitorService service = restartedService(redis);
+                assertThatThrownBy(service::getCurrentRemediationPlan).isInstanceOf(DataAccessResourceFailureException.class);
+                assertThatThrownBy(service::refreshInternal).isInstanceOf(DataAccessResourceFailureException.class);
+                assertThat(redis.opsForValue().get(key)).isEqualTo("{}");
+                new DqIncidentCurrentStateStore(redis).persistRemediation(plan.toMap(), deadline);
+                assertCurrentPlan(service, plan);
+                assertDeadline(container, deadline);
+            } finally {
+                factory.destroy();
+            }
+        }
+    }
 
     @Test
     void serverExpiredManualKeyProducesAnAuditWithoutReenteringControlDecisions() throws Exception {
@@ -92,14 +141,16 @@ class DqRemediationRedisIntegrationTest {
                 long now = System.currentTimeMillis();
                 long deadline = now + 120_000L;
                 var original = new DqIncidentMonitorService.DqRemediationPlan(
-                        true, "SUPPRESS_SYMBOLS", "SYMBOL", "ALERT", "OKX", List.of("BTC-USDT"),
-                        false, false, "low-dq-score", "rejected-score", 1L, "LOW_DQ_SCORE",
-                        deadline - now, now, deadline, List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("OKX", List.of("BTC-USDT"), false, false, now, deadline), "low-dq-score", "ALERT", now, now, deadline),
+                "rejected-score", 1L, "LOW_DQ_SCORE", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "OKX"));
                 new DqIncidentCurrentStateStore(redis).persistRemediation(original.toMap(), deadline);
                 assertDeadline(container, deadline);
 
                 DqIncidentMonitorService service = restartedService(redis);
-                assertThat(service.getCurrentRemediationPlan()).isEqualTo(original);
+                assertCurrentPlan(service, original);
                 for (int refresh = 0; refresh < 2; refresh++) {
                     var result = service.refreshInternal();
                     assertThat(result.currentStatePersisted()).isTrue();
@@ -112,7 +163,7 @@ class DqRemediationRedisIntegrationTest {
                     assertThat(held.expireAt()).isEqualTo(deadline);
                     assertDeadline(container, deadline);
                     service = restartedService(redis);
-                    assertThat(service.getCurrentRemediationPlan()).isEqualTo(held);
+                    assertCurrentPlan(service, held);
                 }
                 var manual = service.applyManualOverride(new DqIncidentMonitorService.DqManualOverrideCommand(
                         "ops", "manual containment", "INC-1", "OKX", List.of("ETH-USDT"), false, false, 120_000L));
@@ -184,6 +235,50 @@ class DqRemediationRedisIntegrationTest {
                 factory.destroy();
             }
         }
+    }
+
+    @Test
+    void oneExpiredMeasureDoesNotDeleteOrExtendAnIndependentLiveMeasureAcrossRestart() throws Exception {
+        try (GenericContainer<?> container = newContainer()) {
+            container.start();
+            LettuceConnectionFactory factory = new LettuceConnectionFactory(container.getHost(), container.getMappedPort(6379));
+            try {
+                factory.afterPropertiesSet();
+                factory.start();
+                StringRedisTemplate redis = new StringRedisTemplate(factory);
+                long now = System.currentTimeMillis();
+                var suppression = new DqRemediationMeasure(DqRemediationMeasure.Kind.SUPPRESS_SYMBOLS,
+                        "OKX", List.of("BTC-USDT"), now - 2_000L, now + 3_000L);
+                var reduction = new DqRemediationMeasure(DqRemediationMeasure.Kind.REDUCE_LOAD,
+                        "", List.of(), now - 1_000L, now + 120_000L);
+                var plan = new DqIncidentMonitorService.DqRemediationPlan(new DqRemediationControl(2,
+                        List.of(suppression, reduction), "partial evidence", "ALERT", now - 1_000L, now, reduction.expireAt()),
+                        "target evidence unavailable", 23L, "LOW_DQ_SCORE", List.of(),
+                        DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                        new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                                DqRemediationEvidence.Targets.UNAVAILABLE, "OKX"));
+                new DqIncidentCurrentStateStore(redis).persistRemediation(plan.toMap(), reduction.expireAt());
+                assertCurrentPlan(restartedService(redis), plan);
+                assertDeadline(container, reduction.expireAt());
+                while (System.currentTimeMillis() < suppression.expireAt()) Thread.sleep(50L);
+                var service = restartedService(redis);
+                assertThat(service.getCurrentRemediationPlan().measures()).containsExactly(reduction);
+                assertThat(redis.hasKey("control:collector:dq:remediation:current")).isTrue();
+                var refreshed = service.refreshInternal();
+                assertThat(refreshed.currentStatePersisted()).isTrue();
+                assertThat(refreshed.remediationPlan().measures()).containsExactly(reduction);
+                assertThat(refreshed.snapshot().operatorActionRequired()).isTrue();
+                assertThat(restartedService(redis).getCurrentRemediationPlan().measures()).containsExactly(reduction);
+                assertDeadline(container, reduction.expireAt());
+            } finally {
+                factory.destroy();
+            }
+        }
+    }
+
+    private static void assertCurrentPlan(DqIncidentMonitorService service, DqIncidentMonitorService.DqRemediationPlan expected) {
+        var current = service.getCurrentRemediationPlan();
+        assertThat(current).isEqualTo(expected.effectiveAt(current.control().evaluatedAt()));
     }
 
     private static GenericContainer<?> newContainer() {

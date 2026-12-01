@@ -8,10 +8,10 @@ final class CollectorLoadProfileApplier {
     static ApplyResult apply(
             CollectorLoadProfileState previousState,
             CollectorLoadProfileState targetState,
-            String reason,
+            boolean forceApply,
             ProfileSwitcher switcher,
             ProfileCommitter committer) {
-        if (!targetState.differsFrom(previousState)) {
+        if (!forceApply && !targetState.differsFrom(previousState)) {
             return new ApplyResult(false, false, false, false, null, null, null, null);
         }
         try {

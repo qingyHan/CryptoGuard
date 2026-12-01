@@ -21,9 +21,9 @@ export interface DqIncident {
 
 interface Plan {
   active: boolean | undefined
-  /** NONE, SUPPRESS_SYMBOLS, REDUCE_LOAD_AND_SUPPRESS_SYMBOLS, PAUSE_EXCHANGE_AND_REDUCE_LOAD. */
+  /** Display summary; execution scope and deadlines come from individual measures. */
   action: string | undefined
-  /** NONE, SYMBOL, EXCHANGE. */
+  /** NONE, SYMBOL, EXCHANGE, GLOBAL, MULTIPLE. */
   scope: string | undefined
   exchange: string | undefined
   suppressedSymbols: readonly string[] | undefined
@@ -34,7 +34,28 @@ interface Plan {
 }
 
 export interface DqRemediation extends Plan {
+  origin: 'AUTOMATIC' | 'MANUAL' | undefined
   reason: string | undefined
+  measures: readonly DqMeasure[] | undefined
+  evaluatedAt: number | undefined
+  evidence: DqRemediationEvidence | undefined
+}
+
+type DqMeasureKind = 'SUPPRESS_SYMBOLS' | 'REDUCE_LOAD' | 'PAUSE_EXCHANGE'
+
+export interface DqMeasure {
+  kind: DqMeasureKind
+  /** Blank means all sources, only for suppression and global reduction. */
+  exchange: string
+  suppressedSymbols: readonly string[]
+  issuedAt: number
+  expireAt: number
+}
+
+export interface DqRemediationEvidence {
+  pressure: 'ACTIVE' | 'INACTIVE' | 'UNKNOWN' | 'DISABLED'
+  targets: 'OBSERVED' | 'EMPTY' | 'UNAVAILABLE' | 'NOT_REQUIRED'
+  exchange: string
 }
 
 export interface DqManualOverride extends Plan {
@@ -55,6 +76,8 @@ export interface DqAcknowledgement {
 }
 
 export interface DqAutonomy {
+  /** Local ordering of request starts and writes; independent of server and browser clocks. */
+  readSequence?: number
   ready: boolean | undefined
   /** PASS or FAIL. */
   status: string | undefined
@@ -68,6 +91,96 @@ export interface DqAutonomy {
   expectedSuppressedSymbols: readonly string[]
   observedActiveSymbols: readonly string[]
   reasons: readonly string[]
+  observedMeasures: readonly DqMeasure[] | undefined
+  evaluatedAt: number | undefined
+}
+
+/** A previous PASS cannot confirm a later plan, even when their aggregate action is the same. */
+export function autonomyForControl(
+  control: DqControl | undefined,
+  check: DqAutonomy | undefined,
+  now: number,
+  readsAfterWrite = true,
+): DqAutonomy | undefined {
+  if (check === undefined) return check
+  if (readsAfterWrite && check.status !== 'PASS') return check
+  const plan = control?.remediation
+  const measures = plan?.measures
+  const matches =
+    readsAfterWrite &&
+    control !== undefined &&
+    manualIntentMatches(control) &&
+    check.ready === true &&
+    check.collectorCompliant === true &&
+    plan !== undefined &&
+    measures !== undefined &&
+    sameMeasures(measures, check.observedMeasures) &&
+    measures.every((measure) => measure.expireAt > now) &&
+    check.evaluatedAt !== undefined &&
+    plan.updatedAt !== undefined &&
+    check.evaluatedAt >= plan.updatedAt
+  if (matches) return check
+  return {
+    ...check,
+    ready: false,
+    status: 'PENDING',
+    collectorCompliant: undefined,
+    collectorCommandObserved: undefined,
+    expectedAction: plan?.action,
+    expectedExchange: plan?.exchange,
+    expectedSuppressedSymbols: plan?.suppressedSymbols ?? [],
+    remediationActive: plan?.active,
+    reasons: [readsAfterWrite ? 'planAwaitingObservation' : 'controlWriteAwaitingVerification'],
+  }
+}
+
+function manualIntentMatches({ remediation, manualOverride: manual }: DqControl): boolean {
+  if (manual.active === undefined) return false
+  if (!manual.active)
+    return remediation.origin === 'AUTOMATIC' || (remediation.origin === 'MANUAL' && remediation.active === false)
+  if (
+    manual.updatedAt === undefined ||
+    manual.expireAt === undefined ||
+    manual.suppressedSymbols === undefined ||
+    manual.forceLoadShedding === undefined ||
+    manual.pauseExchange === undefined ||
+    remediation.origin !== 'MANUAL'
+  )
+    return false
+  const expected: DqMeasure[] = []
+  const lifetime = { issuedAt: manual.updatedAt, expireAt: manual.expireAt }
+  if (manual.suppressedSymbols.length > 0 && manual.exchange === undefined) return false
+  if (manual.suppressedSymbols.length > 0)
+    expected.push({
+      ...lifetime,
+      kind: 'SUPPRESS_SYMBOLS',
+      exchange: manual.exchange ?? '',
+      suppressedSymbols: manual.suppressedSymbols,
+    })
+  if (manual.forceLoadShedding) expected.push({ ...lifetime, kind: 'REDUCE_LOAD', exchange: '', suppressedSymbols: [] })
+  if (manual.pauseExchange) {
+    if (manual.exchange === undefined || manual.exchange === '') return false
+    expected.push({ ...lifetime, kind: 'PAUSE_EXCHANGE', exchange: manual.exchange, suppressedSymbols: [] })
+  }
+  return expected.length > 0 && sameMeasures(expected, remediation.measures)
+}
+
+function sameMeasures(expected: readonly DqMeasure[], observed: readonly DqMeasure[] | undefined): boolean {
+  return (
+    observed !== undefined &&
+    expected.length === observed.length &&
+    expected.every((measure) =>
+      observed.some(
+        (other) =>
+          measure.kind === other.kind &&
+          measure.exchange === other.exchange &&
+          measure.issuedAt === other.issuedAt &&
+          measure.expireAt === other.expireAt &&
+          measure.suppressedSymbols.length === other.suppressedSymbols.length &&
+          measure.suppressedSymbols.every((symbol) => other.suppressedSymbols.includes(symbol)),
+      ),
+    )
+  )
 }
 
 export interface DqControl {
@@ -96,23 +209,28 @@ function overlay<T extends object>(base: T, patch: Partial<T> | undefined): T {
   return result
 }
 
-/** `control` with `patch` laid over it, part by part and field by field. */
-export function withPatch(control: DqControl, patch: DqControlPatch): DqControl {
-  return {
-    incident: overlay(control.incident, patch.incident),
-    remediation: overlay(control.remediation, patch.remediation),
-    manualOverride: overlay(control.manualOverride, patch.manualOverride),
-    acknowledgement: overlay(control.acknowledgement, patch.acknowledgement),
-  }
+/** Evaluation time orders complete observations; issue time may decrease when a newer lease expires. */
+function isOlderSnapshot(base: Partial<DqRemediation> | undefined, patch: Partial<DqRemediation> | undefined): boolean {
+  return (
+    patch?.measures !== undefined &&
+    patch.evaluatedAt !== undefined &&
+    base?.evaluatedAt !== undefined &&
+    patch.evaluatedAt < base.evaluatedAt
+  )
 }
 
-/** Two patches as one, the later winning field by field. */
-export function joinPatches(earlier: DqControlPatch, later: DqControlPatch): DqControlPatch {
+/** `control` with `patch` laid over it, part by part and field by field. */
+export function withPatch(control: DqControl, patch: DqControlPatch): DqControl {
+  if (isOlderSnapshot(control.remediation, patch.remediation)) return control
+  const remediation = patch.remediation
   return {
-    incident: overlay(earlier.incident ?? {}, later.incident),
-    remediation: overlay(earlier.remediation ?? {}, later.remediation),
-    manualOverride: overlay(earlier.manualOverride ?? {}, later.manualOverride),
-    acknowledgement: overlay(earlier.acknowledgement ?? {}, later.acknowledgement),
+    incident: overlay(control.incident, patch.incident),
+    remediation:
+      remediation?.measures === undefined
+        ? overlay(control.remediation, remediation)
+        : { ...control.remediation, ...remediation },
+    manualOverride: overlay(control.manualOverride, patch.manualOverride),
+    acknowledgement: overlay(control.acknowledgement, patch.acknowledgement),
   }
 }
 
@@ -164,15 +282,25 @@ export type Verdict =
   | { kind: 'collector' }
   | { kind: 'acknowledge' }
   | { kind: 'evidence-pending' }
+  | { kind: 'expiry-pending' }
   | { kind: 'remediation' }
   | { kind: 'none' }
   | { kind: 'unknown' }
 
 export function verdictOf(control: DqControl, autonomy: DqAutonomy | undefined, now: number): Verdict {
-  if (control.manualOverride.active === true)
+  const { remediation, manualOverride } = control
+  const manualExpired =
+    manualOverride.active === true && manualOverride.expireAt !== undefined && manualOverride.expireAt <= now
+  if (control.manualOverride.active === true && !manualExpired)
     return { kind: 'override', minutes: minutesLeft(control.manualOverride.expireAt, now) }
   if (upper(autonomy?.status) === 'FAIL') return { kind: 'collector' }
-  const evidencePending = ['UNKNOWN', 'STARTING'].includes(upper(control.incident.status))
+  if (manualOverride.active === undefined) return { kind: 'unknown' }
+  if (manualExpired || remediation.measures?.some((measure) => measure.expireAt <= now) === true)
+    return { kind: 'expiry-pending' }
+  const evidencePending =
+    ['UNKNOWN', 'STARTING'].includes(upper(control.incident.status)) ||
+    remediation.evidence?.pressure === 'UNKNOWN' ||
+    (remediation.evidence?.pressure === 'ACTIVE' && ['EMPTY', 'UNAVAILABLE'].includes(remediation.evidence.targets))
   if (evidencePending && control.remediation.active === true) return { kind: 'evidence-pending' }
   if (control.incident.operatorActionRequired === true && control.acknowledgement.active !== true)
     return { kind: 'acknowledge' }

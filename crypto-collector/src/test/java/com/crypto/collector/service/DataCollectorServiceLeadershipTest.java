@@ -63,6 +63,7 @@ class DataCollectorServiceLeadershipTest {
                 Map.of(
                         "outcome", "never_applied",
                         "runtimeConsistent", true,
+                        "desiredApplied", false,
                         "originalFailureStage", "",
                         "rollbackFailureStage", "",
                         "observedAt", 0L),
@@ -257,6 +258,75 @@ class DataCollectorServiceLeadershipTest {
         Assertions.assertNotNull(worker);
         worker.join(3_000L);
         Assertions.assertFalse(worker.isAlive(), "运行时协调任务未完成");
+    }
+
+    @Test
+    void malformedStartupControlPreventsCollectionAndTheNextHeartbeatRetriesAfterRecovery() throws Exception {
+        ReflectionTestUtils.setField(service, "externalRemediationEnabled", true);
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        when(stringRedisTemplate.execute(
+                org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                org.mockito.ArgumentMatchers.<List<String>>any(), any(), any(), any())).thenReturn(1L);
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn("{}");
+        service.reconcileLeadershipOnce();
+        awaitRuntimeWorker();
+        Assertions.assertEquals(false, service.getConnectionStatus().get("collectorRuntimeActive"));
+        Assertions.assertTrue(service.getActiveOkxSymbols().isEmpty());
+        org.mockito.Mockito.verify(symbolMappingClient, org.mockito.Mockito.never()).refreshMappings();
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(null);
+        service.reconcileLeadershipOnce();
+        awaitRuntimeWorker();
+        Assertions.assertEquals(true, service.getConnectionStatus().get("collectorRuntimeActive"));
+        verify(symbolMappingClient).refreshMappings();
+        Assertions.assertEquals(true, ((Map<?, ?>) service.getConnectionStatus().get("loadProfileApply")).get("desiredApplied"));
+    }
+
+    @Test
+    void aStatusReadAcrossRestartCannotConfirmAnOldSuccessfulApplicationAsTheNewRuntime() throws Exception {
+        when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        when(stringRedisTemplate.execute(
+                org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                org.mockito.ArgumentMatchers.<List<String>>any(), any(), any(), any())).thenReturn(0L);
+        service.reconcileLeadershipOnce();
+        awaitRuntimeWorker();
+        CountDownLatch observationTaken = new CountDownLatch(1);
+        CountDownLatch returnStatus = new CountDownLatch(1);
+        AtomicBoolean blockOnce = new AtomicBoolean(true);
+        when(tradeEventProcessor.getMessageCount()).thenAnswer(call -> {
+            if (blockOnce.compareAndSet(true, false)) {
+                observationTaken.countDown();
+                Assertions.assertTrue(returnStatus.await(5, TimeUnit.SECONDS));
+            }
+            return new AtomicLong();
+        });
+        try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var oldRequest = executor.submit(service::getConnectionStatus);
+            try {
+                Assertions.assertTrue(observationTaken.await(5, TimeUnit.SECONDS));
+                service.reconcileLeadershipOnce();
+                awaitRuntimeWorker();
+                when(symbolMappingClient.getSourceSymbols("okx")).thenReturn(List.of("BTC-USDT"));
+                var factory = mock(DataCollectorService.OkxClientFactory.class);
+                when(factory.create(any(java.net.URI.class), org.mockito.ArgumentMatchers.anyList(), any()))
+                        .thenThrow(new IllegalStateException("synthetic unavailable connection"));
+                ReflectionTestUtils.setField(service, "okxClientFactory", factory);
+                var properties = (OkxApiProperties) ReflectionTestUtils.getField(service, "okxApiProperties");
+                Assertions.assertNotNull(properties);
+                properties.setWsUrl("wss://okx.test/ws");
+                service.reconcileLeadershipOnce();
+                awaitRuntimeWorker();
+                var current = service.getConnectionStatus();
+                Assertions.assertEquals(true, current.get("collectorRuntimeActive"));
+                Assertions.assertEquals(false, ((Map<?, ?>) current.get("loadProfileApply")).get("desiredApplied"));
+                returnStatus.countDown();
+                var previous = oldRequest.get(3, TimeUnit.SECONDS);
+                Assertions.assertEquals(true, ((Map<?, ?>) previous.get("loadProfileApply")).get("desiredApplied"));
+                Assertions.assertEquals(true, previous.get("collectorRuntimeActive"));
+                Assertions.assertEquals(false, previous.get("loadProfileObservationCurrent"));
+            } finally {
+                returnStatus.countDown();
+            }
+        }
     }
 
     @Test

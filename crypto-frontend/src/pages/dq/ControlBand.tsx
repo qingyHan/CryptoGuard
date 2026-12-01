@@ -7,6 +7,7 @@ import {
   overrideTone,
   reasonText,
   remediationTone,
+  RemediationMeasures,
   stateText,
   verdictOf,
   type ControlTone,
@@ -30,10 +31,11 @@ function verdictWords(verdict: Verdict): { title: string; tone: ControlTone } {
       tone: 'warning',
     }
   const words: Readonly<Record<Exclude<Verdict['kind'], 'override'>, { title: string; tone: ControlTone }>> = {
-    collector: { title: '需要处置：采集器未执行处置计划', tone: 'critical' },
+    collector: { title: '需要处置：执行闭环校验未通过', tone: 'critical' },
     acknowledge: { title: '需要确认事件', tone: 'warning' },
     'evidence-pending': { title: '证据待核对，已有处置保留至到期', tone: 'warning' },
-    remediation: { title: '自动处置生效中，无需人工操作', tone: 'calm' },
+    'expiry-pending': { title: '处置期限已过，等待执行核对', tone: 'warning' },
+    remediation: { title: '处置计划已下发，执行以闭环校验为准', tone: 'calm' },
     none: { title: '无需操作', tone: 'calm' },
     unknown: { title: '事件状态未知', tone: 'calm' },
   }
@@ -65,10 +67,10 @@ function cellsOf(control: DqControl, autonomy: DqAutonomy | undefined, autonomyF
     },
     {
       term: '自动处置',
-      value: remediation.active === true ? stateText(remediation.action) : '无',
+      value: remediation.active === undefined ? '未知' : remediation.active ? stateText(remediation.action) : '无',
       note:
         remediation.active === true
-          ? `${remediation.exchange === undefined ? '全局' : exchangeName(remediation.exchange)} / ${String(suppressed)} 对`
+          ? `${stateText(remediation.scope)} / 抑制 ${String(suppressed)} 对，期限见逐项措施`
           : reasonText(remediation.reason, '稳定'),
       tone: remediationTone(remediation),
     },
@@ -94,11 +96,18 @@ function cellsOf(control: DqControl, autonomy: DqAutonomy | undefined, autonomyF
         },
     {
       term: '人工接管',
-      value: manualOverride.active === true ? stateText(manualOverride.action) : '自动',
+      value:
+        manualOverride.active === undefined
+          ? '未知'
+          : manualOverride.active
+            ? stateText(manualOverride.action)
+            : '自动',
       note:
         manualOverride.active === true
-          ? `${manualOverride.exchange === undefined ? '全局' : exchangeName(manualOverride.exchange)} / ${manualOverride.operator ?? '人工'}`
-          : '未接管',
+          ? `${manualOverride.exchange === undefined ? '范围未知' : manualOverride.exchange === '' ? '各交易所' : exchangeName(manualOverride.exchange)} / ${manualOverride.operator ?? '人工'}`
+          : manualOverride.active === undefined
+            ? '人工意图未确认'
+            : '未接管',
       tone: overrideTone(manualOverride),
     },
     {
@@ -136,9 +145,6 @@ export function ControlBand({ control, autonomy, autonomyFailed, now }: ControlB
         </h2>
         <p className="text-sm text-text-2">
           事件{stateText(control.incident.status)} · {reasonText(control.incident.statusReason, '等待评估')}
-          {verdict.kind === 'evidence-pending' &&
-            control.remediation.expireAt !== undefined &&
-            ` · 处置至 ${clockText(control.remediation.expireAt)}`}
           {until !== undefined && minutesLeft(until, now) !== undefined && ` · 接管至 ${clockText(until)}`}
         </p>
       </div>
@@ -156,6 +162,9 @@ export function ControlBand({ control, autonomy, autonomyFailed, now }: ControlB
           ))}
         </dl>
       </section>
+      {control.remediation.measures !== undefined && control.remediation.measures.length > 0 && (
+        <RemediationMeasures measures={control.remediation.measures} now={now} />
+      )}
     </section>
   )
 }

@@ -1,145 +1,70 @@
 package com.crypto.collector.service;
 
-import com.crypto.common.utils.MonitoringUtils;
-
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
+import com.crypto.common.control.DqControlStateJson;
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.common.utils.JsonUtil;
+import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.List;
 import java.util.Map;
-import java.util.Locale;
 
-/**
- * Redis command contract consumed by the collector for DQ incident remediation.
- */
-record DqRemediationCommand(
-        boolean active,
-        String action,
-        String scope,
-        String exchange,
-        List<String> suppressedSymbols,
-        boolean forceLoadShedding,
-        boolean pauseExchange,
-        String reason,
-        String incidentStatus,
-        String incidentLifecycleStatus,
-        long expireAt,
-        long updatedAt,
-        ReadStatus readStatus) {
-
+/** 已验证的执行快照；读取失败不改变任何措施的原始期限。 */
+record DqRemediationCommand(DqRemediationControl control, String incidentLifecycleStatus, ReadStatus readStatus) {
     enum ReadStatus { UNOBSERVED, CURRENT, UNAVAILABLE, DISABLED }
+
+    private static final TypeReference<Map<String, Object>> PAYLOAD_TYPE = new TypeReference<>() {};
 
     static DqRemediationCommand inactive(String reason) {
         return inactive(reason, ReadStatus.UNOBSERVED);
     }
 
     static DqRemediationCommand inactive(String reason, ReadStatus readStatus) {
-        return new DqRemediationCommand(
-                false,
-                "NONE",
-                "NONE",
-                "",
-                List.of(),
-                false,
-                false,
-                reason,
-                "PASS",
-                "CLOSED",
-                0L,
-                System.currentTimeMillis(),
-                readStatus);
+        long now = System.currentTimeMillis();
+        return new DqRemediationCommand(new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                List.of(), reason, "PASS", now, now, 0L), "CLOSED", readStatus);
     }
 
     static DqRemediationCommand fromPayload(Map<String, Object> payload, long nowMs) {
-        if (payload == null || payload.isEmpty()) {
-            return inactive("missing-plan", ReadStatus.CURRENT);
-        }
-        if (!(payload.get("active") instanceof Boolean requestedActive)) {
-            throw new IllegalArgumentException("DQ remediation requires a boolean active flag");
-        }
-        Long deadline = MonitoringUtils.toNullableLong(payload.get("expireAt"));
-        if (requestedActive && (deadline == null || deadline <= 0L)) {
-            throw new IllegalArgumentException("Active DQ remediation requires an absolute expiry");
-        }
-        long expireAt = deadline == null ? 0L : deadline;
-        boolean active = requestedActive && expireAt > nowMs;
-        return new DqRemediationCommand(
-                active,
-                stringValue(payload.get("action")),
-                stringValue(payload.get("scope")),
-                stringValue(payload.get("exchange")).toUpperCase(Locale.ROOT),
-                normalizeStdSymbols(toStringList(payload.get("suppressedSymbols"))),
-                toBoolean(payload.get("forceLoadShedding")) && active,
-                toBoolean(payload.get("pauseExchange")) && active,
-                stringValue(payload.get("reason")),
-                stringValue(payload.get("incidentStatus")),
-                stringValue(payload.get("incidentLifecycleStatus")),
-                expireAt,
-                MonitoringUtils.toLong(payload.get("updatedAt")),
-                ReadStatus.CURRENT);
+        return payload == null ? inactive("missing-plan", ReadStatus.CURRENT)
+                : fromJson(DqControlStateJson.write(payload), nowMs);
+    }
+
+    static DqRemediationCommand fromJson(String json, long nowMs) {
+        DqRemediationControl control = DqControlStateJson.read(json, DqRemediationControl.class);
+        Map<String, Object> payload = JsonUtil.fromJsonOrThrow(json, PAYLOAD_TYPE);
+        return new DqRemediationCommand(control.effectiveAt(nowMs),
+                stringValue(payload.get("incidentLifecycleStatus")), ReadStatus.CURRENT);
     }
 
     DqRemediationCommand afterReadFailure(long nowMs) {
-        if (!active || expireAt <= nowMs) return inactive("read-error", ReadStatus.UNAVAILABLE);
-        return new DqRemediationCommand(true, action, scope, exchange, suppressedSymbols, forceLoadShedding,
-                pauseExchange, reason, incidentStatus, incidentLifecycleStatus, expireAt, updatedAt, ReadStatus.UNAVAILABLE);
+        // 本地时钟回退时不能把已确认租约变为损坏记录，也不能重写其原期限。
+        var retained = nowMs < control.evaluatedAt() ? control : control.effectiveAt(nowMs);
+        return new DqRemediationCommand(retained, incidentLifecycleStatus, ReadStatus.UNAVAILABLE);
     }
 
+    boolean active() { return control.active(); }
+    String action() { return control.action().name(); }
+    String scope() { return control.scope().name(); }
+    String exchange() { return control.exchange(); }
+    List<String> suppressedSymbols() { return control.suppressedSymbols(); }
+    List<String> suppressedSymbolsFor(String exchange) { return control.suppressedSymbolsFor(exchange); }
+    boolean pauses(String exchange) { return control.pauses(exchange); }
+    boolean pauseExchange() { return control.pauseExchange(); }
+    boolean forceLoadShedding() { return control.forceLoadShedding(); }
+    String reason() { return control.reason(); }
+    String incidentStatus() { return control.incidentStatus(); }
+    long expireAt() { return control.expireAt(); }
+    long updatedAt() { return control.updatedAt(); }
+
     Map<String, Object> toMap() {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("active", active);
-        payload.put("action", action);
-        payload.put("scope", scope);
-        payload.put("exchange", exchange);
-        payload.put("suppressedSymbols", suppressedSymbols);
-        payload.put("suppressedSymbolCount", suppressedSymbols == null ? 0 : suppressedSymbols.size());
-        payload.put("forceLoadShedding", forceLoadShedding);
-        payload.put("pauseExchange", pauseExchange);
-        payload.put("reason", reason);
-        payload.put("incidentStatus", incidentStatus);
+        Map<String, Object> payload = control.toMap();
         payload.put("incidentLifecycleStatus", incidentLifecycleStatus);
-        payload.put("expireAt", expireAt);
-        payload.put("updatedAt", updatedAt);
         payload.put("readStatus", readStatus.name());
         return payload;
     }
 
-    private static List<String> normalizeStdSymbols(List<String> symbols) {
-        if (symbols == null || symbols.isEmpty()) {
-            return List.of();
-        }
-        LinkedHashSet<String> normalized = new LinkedHashSet<>();
-        for (String symbol : symbols) {
-            String value = BinanceEndpointManager.normalizeToStdSymbol(symbol);
-            if (value != null && !value.isBlank()) {
-                normalized.add(value);
-            }
-        }
-        return List.copyOf(normalized);
-    }
-
-    private static boolean toBoolean(Object value) {
-        if (value instanceof Boolean bool) {
-            return bool;
-        }
-        return value != null && Boolean.parseBoolean(String.valueOf(value));
-    }
-
     private static String stringValue(Object value) {
-        return value == null ? "" : String.valueOf(value).trim();
-    }
-
-    private static List<String> toStringList(Object value) {
-        if (value instanceof List<?> list) {
-            List<String> values = new ArrayList<>();
-            for (Object item : list) {
-                String str = stringValue(item);
-                if (!str.isBlank()) {
-                    values.add(str);
-                }
-            }
-            return values;
-        }
-        return List.of();
+        if (value == null) return "";
+        if (value instanceof String text) return text.trim();
+        throw new IllegalArgumentException("DQ remediation display metadata must be text");
     }
 }

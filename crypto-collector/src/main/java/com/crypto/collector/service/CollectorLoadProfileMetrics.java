@@ -49,6 +49,14 @@ public class CollectorLoadProfileMetrics {
         return runtimeSnapshot.get();
     }
 
+    void beginApplication() {
+        runtimeSnapshot.set(new RuntimeSnapshot("applying", false, false, "", "", System.currentTimeMillis()));
+    }
+
+    void resetRuntime() {
+        runtimeSnapshot.set(RuntimeSnapshot.initial());
+    }
+
     void recordRemediationReadFailure() {
         if (remediationReadFailures != null) remediationReadFailures.increment();
     }
@@ -94,12 +102,13 @@ public class CollectorLoadProfileMetrics {
     record RuntimeSnapshot(
             String outcome,
             boolean runtimeConsistent,
+            boolean desiredApplied,
             String originalFailureStage,
             String rollbackFailureStage,
             long observedAt) {
 
         private static RuntimeSnapshot initial() {
-            return new RuntimeSnapshot("never_applied", true, "", "", 0L);
+            return new RuntimeSnapshot("never_applied", true, false, "", "", 0L);
         }
 
         private static RuntimeSnapshot from(
@@ -108,7 +117,8 @@ public class CollectorLoadProfileMetrics {
                 long observedAt) {
             return new RuntimeSnapshot(
                     outcome,
-                    result.applied() || (result.rollbackAttempted() && result.rollbackSucceeded()),
+                    !result.changed() || result.applied() || (result.rollbackAttempted() && result.rollbackSucceeded()),
+                    !result.changed() || result.applied(),
                     stageName(result.originalFailureStage()),
                     stageName(result.rollbackFailureStage()),
                     observedAt);
@@ -118,6 +128,7 @@ public class CollectorLoadProfileMetrics {
             Map<String, Object> value = new LinkedHashMap<>();
             value.put("outcome", outcome);
             value.put("runtimeConsistent", runtimeConsistent);
+            value.put("desiredApplied", desiredApplied);
             value.put("originalFailureStage", originalFailureStage);
             value.put("rollbackFailureStage", rollbackFailureStage);
             value.put("observedAt", observedAt);

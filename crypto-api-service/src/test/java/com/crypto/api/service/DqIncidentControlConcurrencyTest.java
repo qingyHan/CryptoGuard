@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.api.testsupport.DqMeasureFixtures;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
@@ -54,7 +56,9 @@ class DqIncidentControlConcurrencyTest {
         assertThat(service.getCurrentSnapshot().status()).isEqualTo("ALERT");
         assertThat(service.getCurrentRemediationPlan().incidentStatus()).isEqualTo("UNKNOWN");
 
-        service.acknowledgeIncident(new DqIncidentMonitorService.DqIncidentAckCommand("ops", "triaged", "INC-1", 120_000L));
+        var failure = assertThrows(com.crypto.api.exception.BusinessException.class,
+                () -> service.acknowledgeIncident(new DqIncidentMonitorService.DqIncidentAckCommand("ops", "triaged", "INC-1", 120_000L)));
+        assertThat(failure.getHttpStatus()).isEqualTo(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE);
         var held = service.getCurrentRemediationPlan();
         assertThat(held.active()).isTrue();
         assertThat(held.incidentStatus()).isEqualTo("UNKNOWN");
@@ -135,10 +139,12 @@ class DqIncidentControlConcurrencyTest {
         var values = redis.template().opsForValue();
 
         long now = System.currentTimeMillis();
-        var automatic = new DqIncidentMonitorService.DqRemediationPlan(true, "SUPPRESS_SYMBOLS", "SYMBOL",
-                "ALERT", "OKX", List.of("BTC-USDT"), false, false, "low-score", "low-score", 1L,
-                "LOW_DQ_SCORE", 120_000L, now, now + 120_000L, List.of(),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+        var automatic = new DqIncidentMonitorService.DqRemediationPlan(
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("OKX", List.of("BTC-USDT"), false, false, now, now + 120_000L), "low-score", "ALERT", now, now, now + 120_000L),
+                "low-score", 1L, "LOW_DQ_SCORE", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "OKX"));
         String planKey = "control:collector:dq:remediation:current";
         values.set(planKey, new ObjectMapper().writeValueAsString(automatic.toMap()));
         CountDownLatch refreshWriting = new CountDownLatch(1);
@@ -177,9 +183,8 @@ class DqIncidentControlConcurrencyTest {
                 var persisted = new DqIncidentCurrentStateStore(redis.template()).readRemediation();
                 assertThat(persisted.origin()).isEqualTo(DqIncidentMonitorService.RemediationOrigin.MANUAL);
                 assertThat(persisted.suppressedSymbols()).containsExactly("ETH-USDT");
-                ObjectMapper json = new ObjectMapper();
-                assertThat(json.writeValueAsString(service.getCurrentRemediationPlan().toMap()))
-                        .isEqualTo(json.writeValueAsString(persisted.toMap()));
+                var current = service.getCurrentRemediationPlan();
+                assertThat(current).isEqualTo(persisted.effectiveAt(current.control().evaluatedAt()));
             } finally {
                 releaseRefresh.countDown();
             }

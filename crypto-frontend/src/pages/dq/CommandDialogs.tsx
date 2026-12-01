@@ -129,7 +129,9 @@ function OverrideDialog({
   }
   const errors: DraftErrors = {
     ...overrideErrors(draft),
-    ...(parsed.unreadable.length > 0 ? { symbols: `无法识别：${parsed.unreadable.join('、')}` } : {}),
+    ...(action !== 'pause' && parsed.unreadable.length > 0
+      ? { symbols: `无法识别：${parsed.unreadable.join('、')}` }
+      : {}),
   }
   const shown = shownErrors(tried, errors)
   const send = async (sent: typeof draft): Promise<void> => {
@@ -186,7 +188,7 @@ function OverrideDialog({
           </div>
           {action !== 'pause' && (
             <TextField
-              label="抑制交易对（逗号或空格分隔）"
+              label={action === 'shed' ? '抑制交易对（可选，逗号或空格分隔）' : '抑制交易对（逗号或空格分隔）'}
               placeholder="BTC-USDT, ETH-USDT"
               value={symbolText}
               error={shown.symbols}
@@ -315,7 +317,11 @@ function ReleaseDialog({
         {override !== undefined && (
           <p className="text-sm text-text-1">
             当前接管：{stateText(override.action)} ·{' '}
-            {override.exchange === undefined ? '全局' : exchangeName(override.exchange)}
+            {override.exchange === undefined
+              ? '范围未知'
+              : override.exchange === ''
+                ? '各交易所'
+                : exchangeName(override.exchange)}
             {expireAt !== undefined && expireAt > now && ` · 原定至 ${clockText(expireAt)}`}
           </p>
         )}

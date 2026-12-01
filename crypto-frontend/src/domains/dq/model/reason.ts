@@ -13,6 +13,9 @@ const WORDS: Readonly<Record<string, string>> = {
   'not-acknowledged': '未确认',
   'not-configured': '未配置',
   loadSheddingNotActive: '降载未生效',
+  planAwaitingObservation: '计划已变化，等待本次执行核对',
+  controlWriteAwaitingVerification: '操作后状态待核对，旧执行结果不代表本次操作',
+  manualIntentMismatch: '人工意图与执行计划不一致，等待重新核对',
 }
 
 const percentText = (value: string): string | undefined => {

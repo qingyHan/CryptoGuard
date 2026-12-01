@@ -1,5 +1,7 @@
 package com.crypto.api.service;
 
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.api.testsupport.DqMeasureFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -20,7 +22,7 @@ class DqIncidentLifecycleTransitionsTest {
         DqIncidentLifecycleTransitions.LifecycleState state = DqIncidentLifecycleTransitions.transition(
                 null,
                 incidentSnapshot("ALERT", "", 0L),
-                remediationPlan("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"),
+                remediationPlan(true),
                 DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"),
                 DqIncidentMonitorService.DqIncidentAcknowledgement.inactive("not-acknowledged"),
                 now);
@@ -36,7 +38,7 @@ class DqIncidentLifecycleTransitionsTest {
     @Test
     void anEffectivePreventivePlanIsMitigatingEvenBeforeTheIncidentBurstThreshold() {
         var state = DqIncidentLifecycleTransitions.transition(null, incidentSnapshot("PASS", "", 0L),
-                remediationPlan("SUPPRESS_SYMBOLS"), DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"),
+                remediationPlan(false), DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"),
                 DqIncidentMonitorService.DqIncidentAcknowledgement.inactive("not-acknowledged"), 10_000L);
         assertEquals("MITIGATING", state.status());
         assertTrue(state.operatorActionRequired());
@@ -60,7 +62,7 @@ class DqIncidentLifecycleTransitionsTest {
         DqIncidentLifecycleTransitions.LifecycleState state = DqIncidentLifecycleTransitions.transition(
                 incidentSnapshot("ALERT", "MITIGATING", previousUpdatedAt),
                 incidentSnapshot("ALERT", "", 0L),
-                remediationPlan("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"),
+                remediationPlan(true),
                 DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"),
                 acknowledgement,
                 now);
@@ -94,6 +96,24 @@ class DqIncidentLifecycleTransitionsTest {
         assertEquals("RECOVERING", recovering.status());
         assertEquals("CLOSED", closed.status());
         assertFalse(closed.operatorActionRequired());
+    }
+
+    @Test
+    void missingDecisionEvidenceCannotCloseAnAcknowledgedIncidentOrPretendItsExpiredMeasuresRemainActive() {
+        long now = 1_700_000_000_000L;
+        var inactive = inactiveRemediationPlan(now);
+        var pending = new DqIncidentMonitorService.DqRemediationPlan(inactive.control(), "score unavailable", 2L,
+                "LOW_DQ_SCORE", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.UNKNOWN,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "OKX"));
+        var acknowledged = new DqIncidentMonitorService.DqIncidentAcknowledgement(true, "ops", "triaged", "INC-1",
+                "WATCH", "score unavailable", now - 1_000L, now + 60_000L);
+        var state = DqIncidentLifecycleTransitions.transition(incidentSnapshot("WATCH", "OPEN", now - 1_000L),
+                incidentSnapshot("PASS", "", 0L), pending,
+                DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"), acknowledged, now);
+        assertEquals("OPEN", state.status());
+        assertTrue(state.operatorActionRequired());
+        assertFalse(pending.active());
     }
 
     @ParameterizedTest
@@ -148,46 +168,22 @@ class DqIncidentLifecycleTransitionsTest {
                 !lifecycleStatus.isBlank());
     }
 
-    private DqIncidentMonitorService.DqRemediationPlan remediationPlan(String action) {
+    private DqIncidentMonitorService.DqRemediationPlan remediationPlan(boolean reduceLoad) {
         long now = 1_700_000_000_000L;
         return new DqIncidentMonitorService.DqRemediationPlan(
-                true,
-                action,
-                "SYMBOL",
-                "ALERT",
-                "OKX",
-                List.of("BTC-USDT"),
-                true,
-                false,
-                "low score quarantine",
-                "source degraded",
-                9L,
-                "LOW_DQ_SCORE",
-                300_000L,
-                now,
-                now + 300_000L,
-                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("OKX", List.of("BTC-USDT"), reduceLoad, false, now, now + 300_000L), "low score quarantine", "ALERT", now, now, now + 300_000L),
+                "source degraded", 9L, "LOW_DQ_SCORE", List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 9L)), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.OBSERVED, "OKX"));
     }
 
     private DqIncidentMonitorService.DqRemediationPlan inactiveRemediationPlan(long now) {
         return new DqIncidentMonitorService.DqRemediationPlan(
-                false,
-                "NONE",
-                "NONE",
-                "PASS",
-                "",
-                List.of(),
-                false,
-                false,
-                "healthy",
-                "healthy",
-                0L,
-                "",
-                300_000L,
-                now,
-                now + 300_000L,
-                List.of(),
-                DqIncidentMonitorService.RemediationOrigin.AUTOMATIC);
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                List.of(), "healthy", "PASS", now, now, now + 300_000L),
+                "healthy", 0L, "", List.of(), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.INACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, ""));
     }
 }

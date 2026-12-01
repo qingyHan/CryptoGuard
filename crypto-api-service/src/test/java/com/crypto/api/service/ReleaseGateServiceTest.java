@@ -505,6 +505,7 @@ class ReleaseGateServiceTest {
         collectorStatus.put("loadProfileApply", Map.of(
                 "outcome", "rollback_failed",
                 "runtimeConsistent", false,
+                "desiredApplied", false,
                 "originalFailureStage", "target_commit",
                 "rollbackFailureStage", "rollback_switch",
                 "observedAt", System.currentTimeMillis()));
@@ -802,12 +803,34 @@ class ReleaseGateServiceTest {
         return new ReleaseGateFixture(service, repository);
     }
 
+    @Test
+    void missingIncompleteAndRolledBackApplicationsCannotPassTheLeaderReleaseGate() {
+        Object[] receipts = {null, Map.of(), Map.of("outcome", "rolled_back", "runtimeConsistent", true,
+                "desiredApplied", false, "originalFailureStage", "target_switch", "rollbackFailureStage", "",
+                "observedAt", System.currentTimeMillis())};
+        for (Object receipt : receipts) {
+            Map<String, Object> status = new LinkedHashMap<>(Map.of("totalConnections", 2,
+                    "loadSheddingEnabled", true, "loadSheddingActive", false, "ingressPressureMode", false,
+                    "ingressPressureRatio", 0.0d, "throttledEvents", 0L, "coalescedEvents", 0L, "droppedEvents", 0L));
+            status.put("loadProfileApply", receipt);
+            var result = healthyReleaseGate(status).service().evaluate();
+            assertFalse(result.collectorIngress().ready());
+            assertFalse(result.collectorIngress().loadProfile().desiredApplied());
+            assertTrue(result.collectorIngress().reasons().contains("load_profile_target_not_applied"));
+        }
+    }
+
     private void stubCollectorStatus(RestTemplate restTemplate, Map<String, Object> body) {
+        Map<String, Object> status = new LinkedHashMap<>(body);
+        status.putIfAbsent("loadProfileObservationCurrent", true);
+        if (!status.containsKey("loadProfileApply")) status.put("loadProfileApply", Map.of(
+                "outcome", "applied", "runtimeConsistent", true, "desiredApplied", true,
+                "originalFailureStage", "", "rollbackFailureStage", "", "observedAt", System.currentTimeMillis()));
         when(restTemplate.exchange(
                 eq("http://collector/collector/status"),
                 eq(HttpMethod.GET),
                 isNull(),
-                anyCollectorStatusType())).thenReturn(new ResponseEntity<>(body, HttpStatus.OK));
+                anyCollectorStatusType())).thenReturn(new ResponseEntity<>(status, HttpStatus.OK));
     }
 
     private ParameterizedTypeReference<Map<String, Object>> anyCollectorStatusType() {

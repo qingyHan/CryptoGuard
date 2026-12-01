@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { sample, type SampleName } from '@test/fixtures/samples'
+import { measureSnapshot } from '@test/fixtures/dq-control'
 import { respondWith } from '@test/msw/samples'
 import { server } from '@test/msw/server'
 import { fakeRealtime } from '@test/realtime'
@@ -110,7 +111,8 @@ async function renderDq(path = '/dq-quarantine') {
   return { ...rendered, realtime }
 }
 
-const verdict = (): Promise<HTMLElement> => screen.findByRole('heading', { level: 2, name: /需要|无需|生效中|未知/ })
+const verdict = (): Promise<HTMLElement> =>
+  screen.findByRole('heading', { level: 2, name: /需要|无需|生效中|未知|等待执行核对|处置计划已下发|证据待核对/ })
 const band = (): HTMLElement => screen.getByRole('region', { name: '处置状态' })
 const rowsTable = (): Promise<HTMLElement> => screen.findByRole('table', { name: '隔离明细' })
 const cell = (term: string): HTMLElement => {
@@ -147,7 +149,15 @@ describe('dq page · reading', () => {
               dataOf('dq/quarantine.captured', (data) => ({
                 ...data,
                 incident: { status, operatorActionRequired: false },
-                remediation: { active: true, action: 'SUPPRESS_SYMBOLS', expireAt },
+                remediation: measureSnapshot([
+                  {
+                    kind: 'SUPPRESS_SYMBOLS',
+                    exchange: 'BINANCE',
+                    suppressedSymbols: ['BTC-USDT'],
+                    issuedAt: expireAt - 180_000,
+                    expireAt,
+                  },
+                ]),
                 manualOverride: { active: false },
                 acknowledgement: { active: true },
               })),
@@ -156,7 +166,9 @@ describe('dq page · reading', () => {
       })
       await renderDq()
       expect(await screen.findByRole('heading', { name: '证据待核对，已有处置保留至到期' })).toBeInTheDocument()
-      expect(screen.getByText(/处置至/)).toBeInTheDocument()
+      const measures = screen.getByRole('list', { name: '逐项处置期限' })
+      expect(measures).toHaveTextContent('Binance · 抑制交易对 BTC-USDT')
+      expect(measures.querySelector(`time[datetime="${new Date(expireAt).toISOString()}"]`)).toBeInTheDocument()
       expect(screen.queryByText('自动处置生效中，无需人工操作')).not.toBeInTheDocument()
     },
   )
@@ -320,6 +332,187 @@ describe('dq page · conditions', () => {
 })
 
 describe('dq page · realtime', () => {
+  it('does not certify a write with the first autonomy request that started before it, even if that response arrives later', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const user = userEvent.setup()
+    const oldCheck = deferred()
+    const served = serveDq({
+      role: 'ops',
+      workbench: [captured, capturedWith('acknowledgement', 'dq/acknowledge.ok')],
+      autonomy: [
+        async () => {
+          await oldCheck.promise
+          return ok(dataOf('dq/autonomy.captured'))
+        },
+        () => ok(dataOf('dq/autonomy.captured')),
+      ],
+    })
+    await renderDq()
+    await verdict()
+    await waitFor(() => expect(served.autonomyReads()).toBe(1))
+    await user.click(screen.getByRole('button', { name: '确认事件' }))
+    const dialog = await screen.findByRole('dialog', { name: '确认事件' })
+    await user.type(within(dialog).getByRole('textbox', { name: /确认说明/ }), '已接手')
+    await user.click(within(dialog).getByRole('button', { name: '确认事件' }))
+    await screen.findByText('已确认当前事件')
+    await act(async () => {
+      oldCheck.release()
+      await oldCheck.promise
+    })
+    await waitFor(() => expect(cell('采集执行闭环')).toHaveTextContent('操作后状态待核对，旧执行结果不代表本次操作'))
+    expect(served.autonomyReads()).toBe(1)
+    expect(cell('采集执行闭环')).not.toHaveTextContent('采集器已执行')
+    await user.click(screen.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(cell('采集执行闭环')).toHaveTextContent('采集器已执行'))
+    expect(served.autonomyReads()).toBe(2)
+    expect(served.writes).toHaveLength(1)
+  })
+
+  it('does not let a late older full push replace the newer REST measure snapshot', async () => {
+    const now = Date.now()
+    const current = measureSnapshot(
+      [{ kind: 'REDUCE_LOAD', exchange: '', suppressedSymbols: [], issuedAt: now - 1000, expireAt: now + 300_000 }],
+      { evaluatedAt: now },
+    )
+    const older = measureSnapshot(
+      [
+        {
+          kind: 'SUPPRESS_SYMBOLS',
+          exchange: 'BINANCE',
+          suppressedSymbols: ['BTC-USDT'],
+          issuedAt: now - 2000,
+          expireAt: now + 180_000,
+        },
+      ],
+      { evaluatedAt: now - 1000 },
+    )
+    serveDq({
+      workbench: [
+        () =>
+          ok(
+            dataOf('dq/quarantine.captured', (data) => ({
+              ...data,
+              incident: { status: 'ALERT', lifecycleStatus: 'MITIGATING' },
+              remediation: current,
+              manualOverride: { active: false },
+              acknowledgement: { active: true },
+            })),
+          ),
+      ],
+    })
+    const { realtime } = await renderDq()
+    const measures = await screen.findByRole('list', { name: '逐项处置期限' })
+    expect(measures).toHaveTextContent('各交易所 · 全局降载')
+    await act(async () => {
+      realtime.connect()
+      await Promise.resolve()
+    })
+    act(() => {
+      realtime.deliver('/topic/dq-quarantine/incident', {
+        status: 'WATCH',
+        lifecycleStatus: 'CLOSED',
+        remediation: older,
+        manualOverride: { active: true },
+        acknowledgement: { active: false },
+      })
+    })
+    expect(measures).toHaveTextContent('各交易所 · 全局降载')
+    expect(measures).not.toHaveTextContent('BTC-USDT')
+    expect(cell('自动升级态')).toHaveTextContent('告警')
+    expect(cell('事件生命周期')).toHaveTextContent('处置中')
+    expect(cell('人工接管')).toHaveTextContent('自动')
+    expect(cell('事件确认')).toHaveTextContent('已确认')
+    act(() => {
+      realtime.deliver('/topic/dq-quarantine/incident', {
+        status: 'ALERT',
+        lifecycleStatus: 'RECOVERING',
+        remediation: { reason: 'latest' },
+      })
+    })
+    expect(cell('事件生命周期')).toHaveTextContent('恢复中')
+  })
+
+  it('requires a new execution check after a plan push, and stops using that check when refresh fails', async () => {
+    const user = userEvent.setup()
+    const issuedAt = Date.now()
+    const plan = measureSnapshot([
+      {
+        kind: 'SUPPRESS_SYMBOLS',
+        exchange: 'BINANCE',
+        suppressedSymbols: ['BTC-USDT'],
+        issuedAt,
+        expireAt: issuedAt + 300_000,
+      },
+    ])
+    const currentRead = () => ok(dataOf('dq/quarantine.captured', (data) => ({ ...data, remediation: plan })))
+    serveDq({
+      workbench: [captured, currentRead],
+      autonomy: [
+        () => ok(dataOf('dq/autonomy.captured')),
+        () =>
+          ok(
+            dataOf('dq/autonomy.captured', (data) => ({
+              ...data,
+              remediationActive: true,
+              observedDqRemediation: plan,
+              evaluatedAt: issuedAt + 1,
+            })),
+          ),
+        () => broken(),
+      ],
+    })
+    const { realtime } = await renderDq()
+    await waitFor(() => expect(cell('采集执行闭环')).toHaveTextContent('采集器已执行'))
+    await act(async () => {
+      realtime.connect()
+      await Promise.resolve()
+    })
+    act(() => {
+      realtime.deliver('/topic/dq-quarantine/incident', { status: 'WATCH', remediation: plan })
+    })
+    expect(cell('采集执行闭环')).toHaveTextContent('计划已变化，等待本次执行核对')
+    expect(cell('采集执行闭环')).not.toHaveTextContent('采集器已执行')
+    await user.click(screen.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(cell('采集执行闭环')).toHaveTextContent('采集器已执行'))
+    await user.click(screen.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(cell('采集执行闭环')).toHaveTextContent('暂不可用自治校验读取失败'))
+    expect(screen.getByText('自治校验暂不可用。')).toBeInTheDocument()
+    expect(cell('采集执行闭环')).not.toHaveTextContent('采集器已执行')
+  })
+
+  it('does not reuse a pre-expiry PASS after only the clock crosses a measure deadline', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(Date.parse('2026-12-01T00:00:00Z'))
+    const issuedAt = Date.now()
+    const plan = measureSnapshot([
+      {
+        kind: 'SUPPRESS_SYMBOLS',
+        exchange: 'BINANCE',
+        suppressedSymbols: ['BTC-USDT'],
+        issuedAt,
+        expireAt: issuedAt + 30_000,
+      },
+    ])
+    const served = serveDq({
+      workbench: [() => ok(dataOf('dq/quarantine.captured', (data) => ({ ...data, remediation: plan })))],
+      autonomy: [
+        () =>
+          ok(
+            dataOf('dq/autonomy.captured', (data) => ({ ...data, observedDqRemediation: plan, evaluatedAt: issuedAt })),
+          ),
+      ],
+    })
+    await renderDq()
+    await waitFor(() => expect(cell('采集执行闭环')).toHaveTextContent('采集器已执行'))
+    await act(async () => {
+      vi.advanceTimersByTime(31_000)
+    })
+    expect(await verdict()).toHaveTextContent('处置期限已过，等待执行核对')
+    expect(cell('采集执行闭环')).not.toHaveTextContent('采集器已执行')
+    expect(screen.getByRole('list', { name: '逐项处置期限' })).toHaveTextContent('期限已过，等待执行核对')
+    expect(served.autonomyReads()).toBe(1)
+  })
+
   it('subscribes to both DQ topics and says so; a pushed row goes on top, a pushed incident changes the answer [E-Q7-06→M73] [E-Q7-07] [E-Q7-08] [E-Q7-51]', async () => {
     serveDq({ workbench: [withRows] })
     const { realtime } = await renderDq()
@@ -401,7 +594,18 @@ describe('dq page · realtime', () => {
       realtime.deliver('/topic/dq-quarantine/incident', {
         status: 'WATCH',
         lifecycleStatus: 'RECOVERING',
-        remediation: { active: true, reason: 'latest', action: 'SUPPRESS_SYMBOLS' },
+        remediation: measureSnapshot(
+          [
+            {
+              kind: 'SUPPRESS_SYMBOLS',
+              exchange: 'BINANCE',
+              suppressedSymbols: ['BTC-USDT'],
+              issuedAt: Date.now(),
+              expireAt: Date.now() + 60_000,
+            },
+          ],
+          { reason: 'latest' },
+        ),
       })
     })
     await act(async () => {
@@ -648,60 +852,87 @@ describe('dq page · operators', () => {
     expect(screen.queryByRole('button', { name: '确认事件' })).not.toBeInTheDocument()
   })
 
-  it('acknowledges in the operator’s name after checking the draft, lays the answer over the page, says so once and reads again once [E-Q7-31] [E-Q7-32] [E-Q7-33]', async () => {
-    const user = userEvent.setup()
-    const reread = deferred()
-    const served = serveDq({
-      role: 'ops',
-      workbench: [
-        captured,
-        async () => {
-          await reread.promise
-          return capturedWith('acknowledgement', 'dq/acknowledge.ok')()
+  it.each([
+    { status: 200, dialogs: 0, successes: 1, message: '已确认当前事件', acknowledgement: '已确认ops-wang / no-ticket' },
+    {
+      status: 503,
+      dialogs: 1,
+      successes: 0,
+      message: /确认事件结果待核对：.*请求可能已生效，请刷新核对后再操作/,
+      acknowledgement: '待确认待人工确认',
+    },
+  ])(
+    'acknowledges with truthful write outcome $status and requires fresh reads after the write [E-Q7-31] [E-Q7-32] [E-Q7-33]',
+    async ({ status, dialogs, successes, message, acknowledgement }) => {
+      // Clock ties must not let an earlier read confirm a later write.
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const user = userEvent.setup()
+      const reread = deferred()
+      const served = serveDq({
+        role: 'ops',
+        writes: {
+          ack: () =>
+            status === 200
+              ? respondWith('dq/acknowledge.ok')
+              : HttpResponse.json({ code: 10004, message: 'synthetic private database detail' }, { status: 503 }),
         },
-      ],
-    })
-    await renderDq()
-    await verdict()
-    await user.click(screen.getByRole('button', { name: '确认事件' }))
-    const dialog = await screen.findByRole('dialog', { name: '确认事件' })
-    expect(dialog).toHaveTextContent('操作人：analyst')
-    await user.clear(within(dialog).getByRole('textbox', { name: /保持时长/ }))
-    await user.type(within(dialog).getByRole('textbox', { name: /保持时长/ }), '300')
-    await user.click(within(dialog).getByRole('button', { name: '确认事件' }))
-    expect(within(dialog).getByText('保持时长须为 1–240 分钟的整数')).toBeInTheDocument()
-    expect(within(dialog).getByText('请写明原因')).toBeInTheDocument()
-    expect(served.writes).toEqual([])
+        workbench: [
+          captured,
+          async () => {
+            await reread.promise
+            return capturedWith('acknowledgement', 'dq/acknowledge.ok')()
+          },
+        ],
+      })
+      await renderDq()
+      await verdict()
+      await user.click(screen.getByRole('button', { name: '确认事件' }))
+      const dialog = await screen.findByRole('dialog', { name: '确认事件' })
+      expect(dialog).toHaveTextContent('操作人：analyst')
+      await user.clear(within(dialog).getByRole('textbox', { name: /保持时长/ }))
+      await user.type(within(dialog).getByRole('textbox', { name: /保持时长/ }), '300')
+      await user.click(within(dialog).getByRole('button', { name: '确认事件' }))
+      expect(within(dialog).getByText('保持时长须为 1–240 分钟的整数')).toBeInTheDocument()
+      expect(within(dialog).getByText('请写明原因')).toBeInTheDocument()
+      expect(served.writes).toEqual([])
 
-    await user.clear(within(dialog).getByRole('textbox', { name: /保持时长/ }))
-    await user.type(within(dialog).getByRole('textbox', { name: /保持时长/ }), '30')
-    await user.type(within(dialog).getByRole('textbox', { name: /确认说明/ }), '已接手覆盖率问题')
-    const readsBefore = served.workbenchReads.length
-    await user.click(within(dialog).getByRole('button', { name: '确认事件' }))
+      await user.clear(within(dialog).getByRole('textbox', { name: /保持时长/ }))
+      await user.type(within(dialog).getByRole('textbox', { name: /保持时长/ }), '30')
+      await user.type(within(dialog).getByRole('textbox', { name: /确认说明/ }), '已接手覆盖率问题')
+      const readsBefore = served.workbenchReads.length
+      await user.click(within(dialog).getByRole('button', { name: '确认事件' }))
 
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: '确认事件' })).not.toBeInTheDocument()
-    })
-    expect(served.writes).toEqual([
-      {
-        path: '/api/monitor/dq/incident/ack',
-        // The backend records the signed-in user as the operator (FR-29): none is sent.
-        body: { note: '已接手覆盖率问题', ticketId: '', holdMs: 1_800_000 },
-      },
-    ])
-    expect(screen.getAllByText('已确认当前事件')).toHaveLength(1)
-    // The answer is shown before the page is read again.
-    expect(cell('事件确认')).toHaveTextContent('已确认ops-wang / no-ticket')
-    await waitFor(() => {
+      await waitFor(() => expect(screen.queryAllByRole('dialog', { name: '确认事件' })).toHaveLength(dialogs))
+      await waitFor(() => expect(screen.getAllByText(message).length).toBeGreaterThanOrEqual(1))
+      expect(screen.queryByText(/synthetic private database detail/)).not.toBeInTheDocument()
+      expect(served.writes).toEqual([
+        {
+          path: '/api/monitor/dq/incident/ack',
+          // The backend records the signed-in user as the operator (FR-29): none is sent.
+          body: { note: '已接手覆盖率问题', ticketId: '', holdMs: 1_800_000 },
+        },
+      ])
+      expect(screen.queryAllByText('已确认当前事件')).toHaveLength(successes)
+      // A refusal keeps its dialog open; close it before inspecting the modal's inert background.
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '确认事件' })).not.toBeInTheDocument())
+      // The answer is shown before the page is read again.
+      expect(cell('事件确认')).toHaveTextContent(acknowledgement)
+      await waitFor(() => expect(cell('采集执行闭环')).toHaveTextContent('操作后状态待核对，旧执行结果不代表本次操作'))
+      expect(cell('采集执行闭环')).not.toHaveTextContent('采集器已执行')
+      await waitFor(() => {
+        expect(served.workbenchReads).toHaveLength(readsBefore + 1)
+      })
+      await act(async () => {
+        reread.release()
+        await reread.promise
+      })
+      await waitFor(() => expect(cell('事件确认')).toHaveTextContent('已确认ops-wang / no-ticket'))
       expect(served.workbenchReads).toHaveLength(readsBefore + 1)
-    })
-    await act(async () => {
-      reread.release()
-      await reread.promise
-    })
-    expect(cell('事件确认')).toHaveTextContent('已确认ops-wang / no-ticket')
-    expect(served.workbenchReads).toHaveLength(readsBefore + 1)
-  })
+      await waitFor(() => expect(cell('采集执行闭环')).toHaveTextContent('采集器已执行'))
+      expect(served.writes).toHaveLength(1)
+    },
+  )
 
   it('pauses an exchange only after the effect is shown and the word is typed [E-Q7-36]', async () => {
     const user = userEvent.setup()
@@ -720,7 +951,11 @@ describe('dq page · operators', () => {
     await verdict()
     await user.click(screen.getByRole('button', { name: '人工接管' }))
     const dialog = await screen.findByRole('dialog', { name: '人工接管' })
+    await user.type(within(dialog).getByRole('textbox', { name: /抑制交易对/ }), '???')
+    await user.click(within(dialog).getByRole('button', { name: '下一步：查看影响' }))
+    expect(within(dialog).getByText('无法识别：???')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('radio', { name: /整所暂停/ }))
+    expect(within(dialog).queryByRole('textbox', { name: /抑制交易对/ })).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: '下一步：查看影响' }))
     expect(within(dialog).getByText('整所暂停须选择交易所')).toBeInTheDocument()
     expect(within(dialog).getByText('请填写工单号')).toBeInTheDocument()
@@ -731,7 +966,7 @@ describe('dq page · operators', () => {
 
     const confirm = await screen.findByRole('dialog', { name: '确认人工接管' })
     expect(confirm).toHaveTextContent('将对 OKX 执行「整所暂停」，持续 60 分钟')
-    expect(confirm).toHaveTextContent('采集器将停止采集 OKX 的全部交易对。')
+    expect(confirm).toHaveTextContent('采集器将停止采集 OKX 的全部交易对，并降低各交易所的采集负载。')
     const go = within(confirm).getByRole('button', { name: '确认接管' })
     expect(go).toBeDisabled()
     await user.type(within(confirm).getByRole('textbox'), '暂停')
