@@ -1,67 +1,72 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.api.cognition.routing.CognitionPrincipalScope;
+import com.crypto.api.cognition.routing.CognitionRouteOwnership;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
-import com.crypto.api.exception.BusinessException;
 import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
+import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.AlertService;
-import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.CognitionKpiQueryService;
 import com.crypto.api.service.CognitionStreamAdmissionGuard;
 import com.crypto.api.service.DqDiagnosisService;
-import com.crypto.api.cognition.outbound.CognitionPyClient;
-import com.crypto.api.cognition.routing.CognitionRouteOwnership;
-import com.crypto.api.security.CurrentUserContext;
-import com.crypto.cognition.logging.DecisionPrincipal;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.crypto.api.service.KpiEventService;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
+import com.crypto.cognition.evidence.model.DataProvenance;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.logging.CognitionKpiResponse;
+import com.crypto.cognition.logging.DecisionPrincipal;
+import com.crypto.cognition.logging.FeedbackEvent;
 import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.logging.FeedbackRequest;
-import com.crypto.cognition.logging.FeedbackEvent;
-import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.cognition.logging.RecordDecision;
+import com.crypto.cognition.ops.FlinkScalingAdvisor;
+import com.crypto.cognition.ops.OpsCopilotService;
+import com.crypto.cognition.report.MonthlyReviewService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.sandbox.ReplayShareService;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.utils.DateTimeUtil;
+
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.PositiveOrZero;
-import jakarta.validation.constraints.Size;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.*;
-import com.crypto.cognition.ops.OpsCopilotService;
-import com.crypto.cognition.ops.FlinkScalingAdvisor;
-import com.crypto.cognition.report.MonthlyReviewService;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.net.http.HttpResponse;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
-import java.util.Locale;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * 认知层因果推断与主动协作控制器
@@ -76,7 +81,7 @@ import java.util.UUID;
 @RequestMapping("/api/cognition")
 public class CognitionController {
 
-    /** 认知响应信封的 source（FR-37）：由 Sidecar 生成，或确定性降级。 */
+    /** 认知响应信封的 source：由 Sidecar 生成，或确定性降级。 */
     static final String SOURCE_SIDECAR = "SIDECAR";
     static final String SOURCE_FALLBACK = "DETERMINISTIC_FALLBACK";
 
@@ -171,7 +176,7 @@ public class CognitionController {
                 .triggerTime(alert.getTriggerTime())
                 .message(alert.getMessage())
                 .payloadJson(payloadJson)
-                .provenance(com.crypto.cognition.evidence.model.DataProvenance.DERIVED)
+                .provenance(DataProvenance.DERIVED)
                 .build();
 
         WhyResponse whyResponse = whyEngineService.analyze(trigger);
@@ -186,7 +191,7 @@ public class CognitionController {
 
         ApiResponse<WhyResponse> response = ApiResponse.success(whyResponse);
         if (whyResponse != null && whyResponse.getExecutionPath() != null) {
-            // FR-37：降级口径统一在信封；data 内的 execution_path / degraded_reason 保留一个版本
+            // 降级口径统一在信封；data 内的 execution_path / degraded_reason 保留一个版本
             boolean fallback = SOURCE_FALLBACK.equals(whyResponse.getExecutionPath());
             response.withFallbackMetadata(whyResponse.getExecutionPath(),
                     fallback ? whyResponse.getDegradedReason() : null);
@@ -365,19 +370,19 @@ public class CognitionController {
         private String requestId;
         @Pattern(regexp = "^(agent|facts_only)$")
         private String mode = "agent";
-        /** FR-02：从哪类页面发起（与侧车 ChatContext.kind 同一组取值）。 */
+        /** 从哪类页面发起（与侧车 ChatContext.kind 同一组取值）。 */
         @Pattern(regexp = "^(GENERAL|ALERT|MARKET|ARBITRAGE|DATA_QUALITY|OPERATIONS|ANALYSIS)$")
         private String kind;
-        /** FR-02：针对的预警业务 id。 */
+        /** 针对的预警业务 id。 */
         @Size(max = 64)
         @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
         private String alertId;
-        /** FR-02：针对的证据节点，至多 20 个。 */
+        /** 针对的证据节点，至多 20 个。 */
         @Size(max = 20)
         private List<@Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String> evidenceNodeIds;
     }
 
-    /** 把请求中的结构化上下文按侧车 ChatContext 的字段转出；一项都没有时不带（FR-02）。 */
+    /** 把请求中的结构化上下文按侧车 ChatContext 的字段转出；一项都没有时不带。 */
     private static void putContext(Map<String, Object> payload, ChatRequest request) {
         Map<String, Object> context = new LinkedHashMap<>();
         if (request.getKind() != null) {
@@ -583,7 +588,7 @@ public class CognitionController {
                 : cognitionPyClient.post(path, payload);
     }
 
-    private java.net.http.HttpResponse<java.io.InputStream> postStreamToPy(String path, Object payload,
+    private HttpResponse<java.io.InputStream> postStreamToPy(String path, Object payload,
             CognitionPyClient.PrincipalContext principal) throws CognitionPyClient.CognitionPyException {
         return cognitionPyClient.isPrincipalSigningConfigured()
                 ? cognitionPyClient.postStream(path, payload, principal)
@@ -630,7 +635,7 @@ public class CognitionController {
     }
 
     /**
-     * FR-37：对话是否降级为模板写在信封（与 Why 同一口径）；data 内的 isTemplateFallback 保留一个版本。
+     * 对话是否降级为模板写在信封（与 Why 同一口径）；data 内的 isTemplateFallback 保留一个版本。
      * Sidecar 没有给出该标记时不猜。
      */
     private static void markChatSource(ApiResponse<JsonNode> body) {
@@ -698,7 +703,7 @@ public class CognitionController {
      * Python 编译自然语言，Java 校验 IR v2；不可用时明确失败。
      */
     @PostMapping("/cep/compile")
-    @com.crypto.cognition.logging.RecordDecision(actionType = "CEP_CHANGE")
+    @RecordDecision(actionType = "CEP_CHANGE")
     public ApiResponse<String> compileCepRule(@Valid @RequestBody CepCompileRequest request) {
         String symbol = request.getSymbol();
         log.info("自然语言规则编译请求: symbol={}, ruleLength={}", symbol,
@@ -727,13 +732,13 @@ public class CognitionController {
 
     @Data
     public static class SandboxReplayRequest {
-        @jakarta.validation.constraints.NotBlank
+        @NotBlank
         @Size(max = 64)
         private String symbol;
-        @jakarta.validation.constraints.NotBlank
+        @NotBlank
         @Size(max = 64)
         private String targetTime;
-        @jakarta.validation.constraints.NotBlank
+        @NotBlank
         @Size(max = 256)
         private String excludeWhaleTxHash;
     }
@@ -742,7 +747,7 @@ public class CognitionController {
      * What-If 反事实模拟沙箱接口：模拟排除指定鲸鱼大单时价格与 RSI 量化指标的双轨收敛偏差
      */
     @PostMapping("/sandbox/replay")
-    @com.crypto.cognition.logging.RecordDecision(actionType = "REPLAY_RUN")
+    @RecordDecision(actionType = "REPLAY_RUN")
     public ApiResponse<CounterfactualReplayService.ReplayResult> replayCounterfactual(
             @Valid @RequestBody SandboxReplayRequest request) {
         String symbol = request.getSymbol().trim().toUpperCase(java.util.Locale.ROOT);
@@ -924,10 +929,10 @@ public class CognitionController {
             return java.time.OffsetDateTime.parse(normalized)
                     .withOffsetSameInstant(java.time.ZoneOffset.UTC)
                     .toLocalDateTime();
-        } catch (java.time.format.DateTimeParseException ignored) {
+        } catch (DateTimeParseException ignored) {
             try {
                 return LocalDateTime.parse(normalized);
-            } catch (java.time.format.DateTimeParseException invalid) {
+            } catch (DateTimeParseException invalid) {
                 throw BusinessException.badRequest("eventTime 必须为 ISO-8601 日期时间");
             }
         }

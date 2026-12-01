@@ -1,8 +1,8 @@
 package com.crypto.api.service.support;
 
 import com.crypto.api.dto.BacktestParams;
-import com.crypto.api.dto.PaperTradingBarRequest;
 import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.dto.PaperTradingBarRequest;
 import com.crypto.common.utils.DateTimeUtil;
 
 import java.math.BigDecimal;
@@ -47,7 +47,7 @@ public class PaperTradingEngine {
                 new BacktestTradingEngine(strategyName(normalized), params));
     }
 
-    /** 最近一次被采纳的 Bar 的喂数元数据，随账户持久化，恢复引擎时带回（FR-41）。 */
+    /** 最近一次被采纳的 Bar 的喂数元数据，随账户持久化，恢复引擎时带回。 */
     public record FeedState(String feedMode, String interval, String signal, String signalSource,
             String dataSource, Long dataFreshnessMs) {
         public static final FeedState NONE = new FeedState(null, null, null, null, null, null);
@@ -72,7 +72,7 @@ public class PaperTradingEngine {
         return engine;
     }
 
-    /** 喂一根 Bar；应答说明是否被采纳（FR-22：此前重复或更早的 Bar 被静默忽略）。 */
+    /** 喂一根 Bar；应答说明是否被采纳（此前重复或更早的 Bar 被静默忽略）。 */
     public PaperTradingSnapshot onBar(PaperTradingBarRequest bar) {
         // 请求体已按 @Positive 校验；内部喂数路径（实时、调度）不经过校验，这里再守一道
         if (bar.getOpen() == null || bar.getOpen().signum() <= 0

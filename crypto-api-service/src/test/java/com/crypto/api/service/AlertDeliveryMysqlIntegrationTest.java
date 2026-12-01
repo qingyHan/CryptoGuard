@@ -1,57 +1,58 @@
 package com.crypto.api.service;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import com.crypto.api.repository.AlertIngestionReceiptMapper;
-import com.crypto.api.repository.AlertNotificationDeliveryMapper;
-import com.crypto.api.repository.AlertRecordMapper;
-import com.crypto.api.repository.UserMapper;
-import com.crypto.api.repository.LifecycleJobRunMapper;
-import com.crypto.api.repository.DataRetentionPolicyMapper;
-import com.crypto.api.repository.StorageUsageSnapshotMapper;
+import com.crypto.api.config.StorageGovernanceProperties;
+import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.entity.DataRetentionPolicy;
 import com.crypto.api.entity.LifecycleJobRun;
 import com.crypto.api.entity.StorageUsageSnapshot;
-import com.crypto.api.config.StorageGovernanceProperties;
-import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.entity.User;
-import com.crypto.api.repository.UserSymbolPreferenceMapper;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
+import com.crypto.api.repository.AlertIngestionReceiptMapper;
+import com.crypto.api.repository.AlertNotificationDeliveryMapper;
+import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.repository.DataRetentionPolicyMapper;
+import com.crypto.api.repository.LifecycleJobRunMapper;
+import com.crypto.api.repository.StorageUsageSnapshotMapper;
+import com.crypto.api.repository.UserMapper;
+import com.crypto.api.repository.UserSymbolPreferenceMapper;
 import com.crypto.api.service.impl.AlertServiceImpl;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
+
+import com.alibaba.druid.pool.DruidDataSource;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.transaction.support.TransactionTemplate;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import com.alibaba.druid.pool.DruidDataSource;
-import org.springframework.dao.DataAccessResourceFailureException;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.file.Path;
-import java.util.UUID;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 
 /** 仅连接调用方显式提供的隔离 MySQL，验证真实事务、JSON 映射和并发领取。 */
 @EnabledIfSystemProperty(named = "test.alert.mysql.url", matches = ".+")

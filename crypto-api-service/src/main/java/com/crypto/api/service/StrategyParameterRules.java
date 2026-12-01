@@ -10,14 +10,14 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 策略类型 → 参数模式（必填、范围、是否整数）的注册表，校验与 {@link StrategyMonitorService} 的执行共用（FR-10）。
+ * 策略类型 → 参数模式（必填、范围、是否整数）的注册表，校验与 {@link StrategyMonitorService} 的执行共用。
  *
  * <p>引擎只执行能从这里读出合规参数的策略：参数缺失或越界的旧配置不再被默认值或截断「修好」后执行。
- * {@code PRICE_ALERT}、{@code VOLATILITY_ALERT} 曾被接受保存，但引擎从未实现，校验时拒绝（FR-39）。</p>
+ * {@code PRICE_ALERT}、{@code VOLATILITY_ALERT} 曾被接受保存，但引擎从未实现，校验时拒绝。</p>
  */
 public final class StrategyParameterRules {
 
-    /** 一项不合格的原因：字段（参数为 {@code parameters.<键>}）、代码与写给人看的说明（FR-09）。 */
+    /** 一项不合格的原因：字段（参数为 {@code parameters.<键>}）、代码与写给人看的说明。 */
     public record Problem(String field, String code, String message) {
     }
 

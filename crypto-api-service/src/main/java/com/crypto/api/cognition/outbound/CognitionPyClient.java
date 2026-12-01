@@ -1,14 +1,15 @@
 package com.crypto.api.cognition.outbound;
 
 import com.crypto.api.cognition.routing.CognitionPrincipalScope;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.JsonSerializer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.module.SimpleModule;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -36,13 +37,13 @@ import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.Map;
 import java.util.TreeMap;
-import javax.crypto.Mac;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import javax.crypto.Mac;
 
 /**
  * Python Sidecar 的唯一 Java 出站适配器。
@@ -127,7 +128,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
      * 侧车线上格式：Java 端的 {@code LocalDateTime} 一律表示 UTC 时刻，发出时必须带 {@code Z}。
      *
      * <p>侧车的 Pydantic 契约拒绝不带时区的时间（{@code contracts.py normalize_utc}），Spring 默认的
-     * {@code LocalDateTime} 序列化不带偏移量，曾导致 Why 主路径恒为 422 并降级为模板（N-02）。
+     * {@code LocalDateTime} 序列化不带偏移量，曾导致 Why 主路径恒为 422 并降级为模板。
      * 只在本客户端的副本上注册，避免改变 REST 响应的全局格式。</p>
      */
     private static ObjectMapper sidecarWireMapper(ObjectMapper base) {
@@ -373,7 +374,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
                 output.write(buffer, 0, Math.min(count, maximumBytes - output.size()));
             }
         }
-        return output.toString(java.nio.charset.StandardCharsets.UTF_8);
+        return output.toString(StandardCharsets.UTF_8);
     }
 
     private static void closeAfterStreamFailure(InputStream inputStream, Exception original) {

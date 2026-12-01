@@ -1,8 +1,9 @@
 package com.crypto.common.entity;
 
-import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertLifecycleStatus;
+import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
+
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -13,6 +14,7 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 预警记录实体类 - 系统预警数据模型
@@ -194,7 +196,7 @@ public class AlertRecord implements Serializable {
      */
     public static String generateAlertId() {
         long ts = System.currentTimeMillis();
-        String rand = Long.toHexString(java.util.concurrent.ThreadLocalRandom.current().nextLong() & 0xFFFFFFFFL);
+        String rand = Long.toHexString(ThreadLocalRandom.current().nextLong() & 0xFFFFFFFFL);
         return "alert-" + ts + "-" + rand;
     }
 }

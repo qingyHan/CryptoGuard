@@ -1,14 +1,14 @@
 package com.crypto.collector.service;
 
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.constants.SourceConstants;
 import com.crypto.common.utils.MonitoringUtils;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -342,14 +342,6 @@ public class SourceHealthService {
 
     private BigDecimal meanCoverage(BigDecimal sum, int observations) {
         return observations == 0 ? null : sum.divide(BigDecimal.valueOf(observations), 4, RoundingMode.HALF_UP);
-    }
-
-    /**
-     * Clears this process's cached health observations and subscription baseline.
-     */
-    public synchronized void clearCaches() {
-        symbolHealthCache.clear();
-        expectedStdSymbolsBySource = Map.of();
     }
 
     // ─── private helpers ─────────────────────────────────────────────

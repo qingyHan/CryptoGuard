@@ -1,7 +1,5 @@
 package com.crypto.api.service.support;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.PageResult;
@@ -14,6 +12,10 @@ import com.crypto.api.repository.PaperTradingPositionMapper;
 import com.crypto.api.repository.PaperTradingTradeMapper;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -117,7 +119,7 @@ public class PaperTradingPersistenceService {
     }
 
     /**
-     * 当前用户的账户列表（FR-17）：当前租户内属于本人（或无归属）且未删除的账户，按更新时间倒序。
+     * 当前用户的账户列表：当前租户内属于本人（或无归属）且未删除的账户，按更新时间倒序。
      * 管理员同样只列自己的账户；按 accountId 打开他人账户仍走 {@link #loadSnapshot(String)} 的规则。
      */
     public PageResult<PaperTradingAccountSummary> listAccessibleAccounts(long current, long size) {
@@ -266,7 +268,7 @@ public class PaperTradingPersistenceService {
             }
             return new PreparedFeed(toPositionEntity(next, null, null), trades,
                     expectedLastBarTimestamp, previousCount);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+        } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Paper trading feed could not be serialized", invalid);
         }
     }
@@ -458,7 +460,7 @@ public class PaperTradingPersistenceService {
                 throw new IllegalStateException("Persisted paper trading engine state is incomplete");
             }
             return state;
-        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+        } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Persisted paper trading engine state could not be decoded", invalid);
         }
     }
@@ -470,7 +472,7 @@ public class PaperTradingPersistenceService {
             var result = objectMapper.readTree(json);
             validateStoredResult(result);
             return objectMapper.treeToValue(result, BacktestResult.class);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+        } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Persisted paper trading result could not be decoded", invalid);
         }
     }
@@ -493,7 +495,7 @@ public class PaperTradingPersistenceService {
                 throw new IllegalStateException("Persisted paper trading " + field + " must be an object");
             }
             return value;
-        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+        } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Persisted paper trading " + field + " could not be decoded", invalid);
         }
     }
@@ -522,7 +524,7 @@ public class PaperTradingPersistenceService {
     }
 
     private PaperTradingPosition toPositionEntity(PaperTradingSnapshot snapshot, Long tenantId, Long ownerId)
-            throws com.fasterxml.jackson.core.JsonProcessingException {
+            throws JsonProcessingException {
         BacktestResult result = snapshot.getResult();
         LocalDateTime now = DateTimeUtil.nowUtc();
         return PaperTradingPosition.builder()

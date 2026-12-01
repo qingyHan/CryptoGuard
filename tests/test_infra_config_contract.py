@@ -350,7 +350,6 @@ def test_rolling_trust_age_is_wired_across_runtime_inputs():
     assert "rolling-trust-max-age-ms: ${TRUST_ROLLING_MAX_AGE_MS:300000}" in (
         COLLECTOR_YML.read_text(encoding="utf-8")
     )
-    assert "TRUST_ROLLING_MAX_AGE_MS=300000" in PLATFORM_ENV.read_text(encoding="utf-8")
 
 
 def test_postgres_password_is_shared_by_compose_and_local_api_runtime():
@@ -459,13 +458,18 @@ def test_funding_history_uses_one_switch_for_collection_and_release_gate():
 
 
 def test_cross_source_deviation_signal_is_wired_to_flink_and_collector():
-    env_text = PLATFORM_ENV.read_text(encoding="utf-8")
     compose_text = COMPOSE.read_text(encoding="utf-8")
     submitter_text = FLINK_SUBMITTER.read_text(encoding="utf-8")
 
-    assert "CROSS_SOURCE_SIGMA_THRESHOLD=3.0" in env_text
-    assert "CROSS_SOURCE_MIN_SOURCES=3" in env_text
-    assert "TRUST_DEVIATION_PENALTY_PER_SIGMA=0.25" in env_text
+    assert (
+        "CROSS_SOURCE_SIGMA_THRESHOLD: ${CROSS_SOURCE_SIGMA_THRESHOLD:-3.0}"
+        in compose_text
+    )
+    assert "CROSS_SOURCE_MIN_SOURCES: ${CROSS_SOURCE_MIN_SOURCES:-3}" in compose_text
+    assert (
+        "TRUST_DEVIATION_PENALTY_PER_SIGMA: ${TRUST_DEVIATION_PENALTY_PER_SIGMA:-0.25}"
+        in compose_text
+    )
     assert '--redis.host "${REDIS_HOST}"' in submitter_text
     assert (
         '--deviation.signal.ttl.seconds "${CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS}"'
@@ -476,15 +480,20 @@ def test_cross_source_deviation_signal_is_wired_to_flink_and_collector():
 
 
 def test_decision_quality_statistical_assumptions_are_explicitly_configured():
-    env_text = PLATFORM_ENV.read_text(encoding="utf-8")
     compose_text = COMPOSE.read_text(encoding="utf-8")
 
-    assert "DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT=30" in env_text
-    assert "DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS=10.0" in env_text
-    assert "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS=20.0" in env_text
-    assert "DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT:" in compose_text
-    assert "DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:" in compose_text
-    assert "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:" in compose_text
+    assert (
+        "DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT: ${DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT:-30}"
+        in compose_text
+    )
+    assert (
+        "DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS: ${DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:-10.0}"
+        in compose_text
+    )
+    assert (
+        "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS: ${DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:-20.0}"
+        in compose_text
+    )
 
 
 def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():

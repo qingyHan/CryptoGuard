@@ -2,6 +2,7 @@ package com.crypto.common.analytics;
 
 import com.crypto.common.entity.DepthEvent;
 import com.crypto.common.entity.OrderBookLevel;
+
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -82,16 +83,6 @@ class OrderBookAnalyticsTest {
 
         assertBdEquals("101", fill.avgFillPrice());
         assertBdEquals("101", fill.quoteSpent());
-    }
-
-    @Test
-    void walkTheBookByQuote_buy() {
-        // 预算 151.5 USDT 买：151.5/101 = 1.5
-        var fill = OrderBookAnalytics.walkTheBookByQuote(book(), OrderBookAnalytics.Side.BUY, new BigDecimal("151.5"));
-        assertNull(fill.requestedBaseQty());
-        assertBdEquals("1.5", fill.filledBaseQty());
-        assertBdEquals("101", fill.avgFillPrice());
-        assertTrue(fill.fullyFilled());
     }
 
     @Test

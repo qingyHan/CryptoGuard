@@ -2,6 +2,7 @@ package com.crypto.cognition.caselib;
 
 import com.crypto.cognition.caselib.model.CaseRecord;
 import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -208,7 +209,7 @@ public class PgvectorClient {
             CaseRecord record = new CaseRecord();
             record.setCaseId(rs.getString("case_id"));
             record.setSymbol(rs.getString("symbol"));
-            record.setTriggerTime(com.crypto.common.utils.DateTimeUtil
+            record.setTriggerTime(DateTimeUtil
                     .dateToUtcDateTime(rs.getTimestamp("trigger_time")));
             record.setEventType(rs.getString("event_type"));
             record.setMessage(rs.getString("message"));

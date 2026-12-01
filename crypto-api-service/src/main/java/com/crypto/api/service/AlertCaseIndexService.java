@@ -2,7 +2,9 @@ package com.crypto.api.service;
 
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.cognition.caselib.CaseLibraryService;
+import com.crypto.cognition.evidence.model.DataProvenance;
 import com.crypto.cognition.evidence.model.MarketEvent;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -86,7 +88,7 @@ public class AlertCaseIndexService {
                 .triggerTime(alert.getTriggerTime())
                 .message(alert.getMessage())
                 .payloadJson(payloadJson)
-                .provenance(com.crypto.cognition.evidence.model.DataProvenance.DERIVED)
+                .provenance(DataProvenance.DERIVED)
                 .build();
     }
 }

@@ -2,17 +2,18 @@ package com.crypto.collector.service;
 
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.constants.SourceConstants;
-import com.crypto.common.metrics.RollingLongPercentile;
-import com.crypto.common.utils.JsonUtil;
 import com.crypto.common.market.MarketQuotePolicy;
 import com.crypto.common.market.QuoteAvailability;
+import com.crypto.common.metrics.RollingLongPercentile;
+import com.crypto.common.utils.JsonUtil;
+
 import io.micrometer.core.instrument.MeterRegistry;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -172,7 +173,7 @@ public class FusionPriceEngine {
         // 未按用户筛选的快照观察全部支持来源；配置的预期连接数仍只用于覆盖率和置信度。
         fusedPayload.put("selectedSourceCount", SOURCE_BASE_WEIGHTS.size());
         fusedPayload.put("timestamp",     timestamp.toString());
-        // FR-25：本次融合实际使用的阈值，读方据此说明剔除与降权，不再各自写死
+        // 本次融合实际使用的阈值，读方据此说明剔除与降权，不再各自写死
         fusedPayload.put("thresholds", Map.of(
                 "exclusionTrust", TRUST_BLOCK_THRESHOLD,
                 "deviationSigma", deviationSigmaThreshold,

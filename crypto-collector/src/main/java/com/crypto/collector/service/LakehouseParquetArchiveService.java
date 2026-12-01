@@ -3,14 +3,15 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.LakehouseProperties;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.DateTimeUtil;
-import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
+
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.avro.Schema;
 import org.apache.avro.Conversions.DecimalConversion;
 import org.apache.avro.LogicalTypes;
+import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.hadoop.conf.Configuration;
@@ -19,14 +20,15 @@ import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.io.OutputFile;
 import org.apache.parquet.io.PositionOutputStream;
-import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -184,7 +186,7 @@ public class LakehouseParquetArchiveService {
             String[] parts = entry.getKey().split("/");
             String date = parts[0];
             String hour = parts[1];
-            java.nio.file.Path path = buildPath(properties.getParquetPath(), date, hour);
+            Path path = buildPath(properties.getParquetPath(), date, hour);
             flushPartition(entry.getValue(), path, date, hour);
         }
     }
@@ -192,7 +194,7 @@ public class LakehouseParquetArchiveService {
     /**
      * 失败批次按二分法隔离坏记录；单条记录失败后进入恢复队列，不再无限重试整个批次。
      */
-    private void flushPartition(List<TradeEvent> records, java.nio.file.Path path, String date, String hour) {
+    private void flushPartition(List<TradeEvent> records, Path path, String date, String hour) {
         try {
             writeParquet(records, path);
             return;
@@ -214,11 +216,11 @@ public class LakehouseParquetArchiveService {
         }
     }
 
-    private void writeParquet(List<TradeEvent> records, java.nio.file.Path path) throws Exception {
+    private void writeParquet(List<TradeEvent> records, Path path) throws Exception {
         if (records == null || records.isEmpty()) {
             return;
         }
-        java.nio.file.Path parent = path.getParent();
+        Path parent = path.getParent();
         if (parent != null) {
             Files.createDirectories(parent);
         }
@@ -236,10 +238,10 @@ public class LakehouseParquetArchiveService {
         }
     }
 
-    private java.nio.file.Path buildPath(String base, String date, String hour) {
+    private Path buildPath(String base, String date, String hour) {
         String folder = "date=" + date + "/hour=" + hour;
         String file = "part-" + UUID.randomUUID() + ".parquet";
-        return java.nio.file.Path.of(base, folder, file);
+        return Path.of(base, folder, file);
     }
 
     private String formatDate(Long time) {
@@ -342,7 +344,7 @@ public class LakehouseParquetArchiveService {
      * 触发 ClosedChannelException。该适配器只使用 java.nio，并保证 close/flush 幂等，因而
      * 同时适用于 Windows、macOS 与 Linux 的本地归档目录。
      */
-    private record NioOutputFile(java.nio.file.Path path) implements OutputFile {
+    private record NioOutputFile(Path path) implements OutputFile {
 
         @Override
         public PositionOutputStream create(long blockSizeHint) throws IOException {

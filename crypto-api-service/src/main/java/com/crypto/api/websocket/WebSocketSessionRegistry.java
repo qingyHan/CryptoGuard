@@ -5,6 +5,8 @@ import com.crypto.api.security.JwtAccessAuthentication;
 import com.crypto.api.security.JwtRevocationService;
 import com.crypto.api.security.RevocationStoreUnavailableException;
 import com.crypto.api.security.TokenRevokedEvent;
+import com.crypto.api.security.UserTokensRevokedEvent;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataAccessException;
@@ -74,7 +76,7 @@ public class WebSocketSessionRegistry {
     }
 
     @EventListener
-    public void onUserRevoked(com.crypto.api.security.UserTokensRevokedEvent event) {
+    public void onUserRevoked(UserTokensRevokedEvent event) {
         authenticated.values().stream()
                 .filter(tracked -> event.userId().equals(tracked.account().getUserId())
                         && (tracked.issuedAtSecond() == null || tracked.issuedAtSecond() <= event.cutoffEpochSecond()))

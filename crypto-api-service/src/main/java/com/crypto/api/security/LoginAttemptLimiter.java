@@ -2,6 +2,7 @@ package com.crypto.api.security;
 
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
+
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -17,18 +18,19 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 /**
- * 登录失败限流（C-14），补在按 IP 的请求限流之上。
+ * 登录失败限流，补在按 IP 的请求限流之上。
  * <ul>
- * <li>锁定按「账号 + 来源地址」计（审查 R-04）：同一来源对同一账号在窗口内失败达到 {@link #MAX_FAILURES} 次后，
+ * <li>锁定按「账号 + 来源地址」计：同一来源对同一账号在窗口内失败达到 {@link #MAX_FAILURES} 次后，
  * 该来源对该账号的登录被拒绝，直到窗口过去；成功登录清零。此前只按账号锁定且在校验密码之前，任何人从任何地址
  * 输错 10 次就能让别人（包括管理员）一直无法登录。</li>
  * <li>账号总失败数只告警、不锁定：窗口内累计达到 {@link #ACCOUNT_ALERT_FAILURES} 次时记一次告警指标与 WARN，
  * 用来发现从多个地址对同一账号的尝试；锁定它会重新给出可被滥用的锁死手段。</li>
  * </ul>
  * 账号名规范化后与地址一起取哈希作键，不把原始输入写进 Redis。计数存储与吊销存储同为 Redis：不可用时
- * fail-closed，并与吊销检查共用退避（审查 R-02），退避期内直接报不可用，不再等超时。
+ * fail-closed，并与吊销检查共用退避，退避期内直接报不可用，不再等超时。
  */
 @Slf4j
 @Component
@@ -42,7 +44,7 @@ public class LoginAttemptLimiter {
 
     /**
      * 本来源与账号总数各加一，并只在各自第一次（窗口开始时）设过期，返回账号总数：在 Redis 里一起完成，不会留下
-     * 没有过期的计数（审查 R-03）。
+     * 没有过期的计数。
      */
     private static final RedisScript<Long> COUNT_FAILURE = new DefaultRedisScript<>(
             "local source = redis.call('INCR', KEYS[1]) "
@@ -90,7 +92,7 @@ public class LoginAttemptLimiter {
         callStore(() -> redis.delete(sourceKeyOf(username, clientIp)), "login attempts could not be cleared");
     }
 
-    private <T> T callStore(java.util.function.Supplier<T> call, String failure) {
+    private <T> T callStore(Supplier<T> call, String failure) {
         if (backoff.inBackoff()) {
             throw new RevocationStoreUnavailableException(failure);
         }

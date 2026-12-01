@@ -11,7 +11,7 @@ import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 采集端 Redis 客户端的断线行为（N-03）。
+ * 采集端 Redis 客户端的断线行为。
  *
  * <p>Lettuce 默认在断线期间把命令排队，直到命令超时（3 秒）才失败，重连退避最长 30 秒。
  * 选主续约与行情写入因此在 Redis 恢复后仍持续超时约 50 秒。这里改为断线时立即拒绝命令、

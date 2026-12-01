@@ -2,6 +2,7 @@ package com.crypto.flink.analytics;
 
 import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.entity.KlineData;
+
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 
@@ -313,17 +314,6 @@ public class RealTimeAnalyzer implements Serializable {
     }
 
     /**
-     * 计算MACD指标
-     */
-    public TechnicalIndicators.MACDResult calculateMACDIndicator() {
-        if (dataWindow.size() < 34) {
-            return new TechnicalIndicators.MACDResult(
-                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "HOLD");
-        }
-        return TechnicalIndicators.calculateMACD(new ArrayList<>(dataWindow));
-    }
-
-    /**
      * 计算布林带
      */
     public TechnicalIndicators.BollingerBandsResult calculateBollingerBands() {
@@ -334,16 +324,6 @@ public class RealTimeAnalyzer implements Serializable {
         BigDecimal currentPrice = dataWindow.getLast().getClose();
         return TechnicalIndicators.calculateBollingerBands(
                 new ArrayList<>(dataWindow), 20, 2.0, currentPrice);
-    }
-
-    /**
-     * 计算KDJ指标
-     */
-    public TechnicalIndicators.KDJResult calculateKDJIndicator() {
-        if (dataWindow.size() < 9) {
-            return new TechnicalIndicators.KDJResult(new BigDecimal("50"), new BigDecimal("50"), new BigDecimal("50"), "NEUTRAL");
-        }
-        return TechnicalIndicators.calculateKDJ(new ArrayList<>(dataWindow), 9);
     }
 
     /**

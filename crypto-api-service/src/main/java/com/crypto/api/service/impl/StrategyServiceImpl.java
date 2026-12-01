@@ -1,19 +1,20 @@
 package com.crypto.api.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.StrategyConfigMapper;
-import com.crypto.api.service.StrategyParameterRules;
-import com.crypto.api.service.SymbolConfigService;
-import com.crypto.api.service.StrategyService;
 import com.crypto.api.security.CurrentUserContext;
+import com.crypto.api.service.StrategyParameterRules;
+import com.crypto.api.service.StrategyService;
+import com.crypto.api.service.SymbolConfigService;
 import com.crypto.common.exception.DataValidationException;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +24,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 策略服务实现
@@ -66,7 +68,7 @@ public class StrategyServiceImpl implements StrategyService {
         return PageResult.of(resultPage);
     }
 
-    /** 不分页列表的硬上限：超过时拒绝，而不是只给一部分（FR-47）。 */
+    /** 不分页列表的硬上限：超过时拒绝，而不是只给一部分。 */
     public static final int UNPAGED_LIMIT = 1000;
 
     @Override
@@ -219,17 +221,17 @@ public class StrategyServiceImpl implements StrategyService {
             return false;
         }
         if (Boolean.TRUE.equals(enabled) && !StrategyParameterRules.executes(existing.getStrategyType())) {
-            // FR-39：引擎不执行的旧类型，启用后永不触发
+            // 引擎不执行的旧类型，启用后永不触发
             throw BusinessException.conflict("策略类型 " + existing.getStrategyType() + " 引擎不执行，不能启用");
         }
         if (Boolean.TRUE.equals(enabled)) {
-            // 审查 R-06：参数不合规的旧策略引擎会跳过（FR-10），启用后永不触发；拒绝并点名问题
+            // 参数不合规的旧策略引擎会跳过，启用后永不触发；拒绝并点名问题
             List<StrategyParameterRules.Problem> problems =
                     StrategyParameterRules.check(existing.getStrategyType(), existing.getParameters());
             if (!problems.isEmpty()) {
                 throw BusinessException.conflict("参数不合规，不能启用：" + problems.stream()
                         .map(StrategyParameterRules.Problem::message)
-                        .collect(java.util.stream.Collectors.joining("；")));
+                        .collect(Collectors.joining("；")));
             }
         }
         StrategyConfig config = new StrategyConfig();
@@ -311,13 +313,13 @@ public class StrategyServiceImpl implements StrategyService {
         return problems;
     }
 
-    /** 不合格时以全部问题拒绝（FR-09：此前只说「Invalid strategy configuration」）；合格时返回规范化的交易对。 */
+    /** 不合格时以全部问题拒绝（此前只说「Invalid strategy configuration」）；合格时返回规范化的交易对。 */
     private String requireValid(StrategyDTO strategyDTO) {
         List<StrategyParameterRules.Problem> problems = checkStrategy(strategyDTO);
         if (!problems.isEmpty()) {
             throw new DataValidationException("Invalid strategy configuration: " + problems.stream()
                     .map(problem -> problem.field() + " " + problem.message())
-                    .collect(java.util.stream.Collectors.joining("；")));
+                    .collect(Collectors.joining("；")));
         }
         return normalizeAndValidateSymbols(strategyDTO.getSymbols());
     }
@@ -387,7 +389,7 @@ public class StrategyServiceImpl implements StrategyService {
         return symbolConfigService.getCollectableSymbols().stream()
                 .map(config -> normalizeSymbolToken(config.getSymbol()))
                 .filter(symbol -> symbol != null && !"*".equals(symbol))
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     private String normalizeSymbolToken(String rawSymbol) {

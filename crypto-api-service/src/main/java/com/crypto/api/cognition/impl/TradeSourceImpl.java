@@ -1,8 +1,10 @@
 package com.crypto.api.cognition.impl;
 
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.TradeSource;
 import com.crypto.common.entity.TradeEvent;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -100,7 +102,7 @@ public class TradeSourceImpl implements TradeSource {
 
         @Override
         public TradeEvent mapRow(ResultSet rs, int rowNum) throws SQLException {
-            Long eventTimeMillis = com.crypto.api.support.JdbcTimes.utcEpochMillis(rs, "event_time");
+            Long eventTimeMillis = JdbcTimes.utcEpochMillis(rs, "event_time");
 
             // 侧边主动买卖解析: side='sell' 代表买方是 Maker (被动成交，主动卖单砸盘)
             String side = rs.getString("side");

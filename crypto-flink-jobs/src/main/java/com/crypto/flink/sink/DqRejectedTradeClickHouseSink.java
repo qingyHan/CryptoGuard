@@ -1,6 +1,8 @@
 package com.crypto.flink.sink;
 
 import com.crypto.common.entity.DqRejectedTradeEvent;
+import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -92,7 +94,7 @@ public class DqRejectedTradeClickHouseSink implements Sink<DqRejectedTradeEvent>
             if (timestamp == null || timestamp <= 0) {
                 return java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
             }
-            return com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(timestamp);
+            return DateTimeUtil.timestampToUtcDateTime(timestamp);
         }
 
         private static BigDecimal decimalOrZero(BigDecimal value, BigDecimal max, int scale) {

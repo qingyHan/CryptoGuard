@@ -7,7 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 回测任务的持久化（FR-13）。状态迁移都是带前置状态的条件更新：返回 false 表示任务已不在该前置状态
+ * 回测任务的持久化。状态迁移都是带前置状态的条件更新：返回 false 表示任务已不在该前置状态
  * （例如已被取消或已被判失联），调用方据此放弃本次迁移，而不是覆盖别人的结论。
  */
 public interface BacktestJobStore {

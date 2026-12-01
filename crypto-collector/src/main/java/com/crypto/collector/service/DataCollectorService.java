@@ -657,11 +657,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         return status;
     }
 
-    // Getter for tests
-    CollectorLeadershipCoordinator getLeadershipCoordinator() {
-        return leadershipCoordinator;
-    }
-
     // ── Private connection logic ──────────────────────────────────────────────
 
     private synchronized void connectToSymbol(String symbol) throws URISyntaxException {
@@ -738,7 +733,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
     }
 
-    // ── Utility (package‑private for tests) ───────────────────────────────────
+    // ── 连接日志与采集速率 ────────────────────────────────────────────────────
 
     /**
      * 统一的交易所连接失败日志：连接性错误（不可达/握手失败）降 WARN 不打堆栈，

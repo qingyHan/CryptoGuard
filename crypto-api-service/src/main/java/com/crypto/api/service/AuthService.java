@@ -1,10 +1,5 @@
 package com.crypto.api.service;
 
-import com.crypto.api.exception.BusinessException;
-
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.dto.auth.AuthTokenResponse;
 import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.api.dto.auth.LoginRequest;
@@ -14,15 +9,20 @@ import com.crypto.api.entity.Role;
 import com.crypto.api.entity.Tenant;
 import com.crypto.api.entity.User;
 import com.crypto.api.entity.UserRole;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.RefreshTokenMapper;
 import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.TenantMapper;
-import com.crypto.api.repository.UserRoleMapper;
 import com.crypto.api.repository.UserMapper;
-import com.crypto.api.security.JwtTokenProvider;
+import com.crypto.api.repository.UserRoleMapper;
 import com.crypto.api.security.JwtRevocationService;
+import com.crypto.api.security.JwtTokenProvider;
 import com.crypto.api.security.RevocationStoreUnavailableException;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -34,10 +34,10 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -160,7 +160,7 @@ public class AuthService {
         if (user == null) {
             throw new BadCredentialsException("Invalid username or password");
         }
-        // 撤销存储不可用时签发的令牌无法通过任何认证：如实返回 503，不签发（FR-50）
+        // 撤销存储不可用时签发的令牌无法通过任何认证：如实返回 503，不签发
         requireRevocationStore();
 
         List<String> roles = loadRoles(user.getId());
@@ -295,7 +295,7 @@ public class AuthService {
     }
 
     /**
-     * 登出所有设备（FR-26）：作废该用户全部 refresh 令牌，并记下用户级吊销水位，此前签发的 access 令牌全部失效、
+     * 登出所有设备：作废该用户全部 refresh 令牌，并记下用户级吊销水位，此前签发的 access 令牌全部失效、
      * 已建立的 WebSocket 会话断开。MySQL 更新与 Redis 水位写入解耦，水位写不进时 refresh 令牌照常作废，再以 503 如实告知。
      */
     public void logoutAll(Long userId) {

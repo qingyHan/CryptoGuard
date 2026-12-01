@@ -7,17 +7,18 @@ import com.crypto.api.entity.StorageUsageSnapshot;
 import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,16 +27,16 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
 
 @ExtendWith(MockitoExtension.class)
 class StorageGovernanceServiceTest {
@@ -212,16 +213,26 @@ class StorageGovernanceServiceTest {
     }
 
     @Test
-    void everySeededPolicyHasATableAndEveryTableHasAPolicy() throws Exception {
+    void everySeededPolicyCanDispatchAnIsolatedPreview() throws Exception {
         java.util.Set<String> seeded = seededLayers();
-        java.util.Set<String> mapped = StorageGovernanceService.mappedLayers();
         assertTrue(seeded.contains("MYSQL_ALERT_RECORDS"), "解析到了种子");
-        assertEquals(java.util.Set.of(), seeded.stream()
-                .filter(layer -> !mapped.contains(layer))
-                .collect(java.util.stream.Collectors.toSet()), "有种子而无映射的层");
-        assertEquals(java.util.Set.of(), mapped.stream()
-                .filter(layer -> !seeded.contains(layer))
-                .collect(java.util.stream.Collectors.toSet()), "有映射而无种子的层");
+        var properties = new StorageGovernanceProperties();
+        properties.setLakehouseOdsPath(tempDir.resolve("ods").toString());
+        properties.setLakehouseDwdPath(tempDir.resolve("dwd").toString());
+        properties.setLakehouseParquetPath(tempDir.resolve("parquet").toString());
+        var policies = seeded.stream().map(layer -> DataRetentionPolicy.builder()
+                .layer(layer).ttlDays(30).enabled(1).build()).toList();
+        when(dataRetentionPolicyMapper.selectList(any())).thenReturn(policies);
+        when(mysqlJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
+        when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
+        var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, properties, jobStore());
+
+        var run = service.triggerLifecycleJob("RETENTION_CYCLE", "manual", 1L, true, true);
+
+        assertEquals("SUCCESS", run.getStatus(), run.getErrorSummary());
+        verify(mysqlJdbcTemplate, never()).update(anyString(), any(Object.class));
+        verify(clickHouseJdbcTemplate, never()).update(anyString(), any(Object.class));
     }
 
     @Test

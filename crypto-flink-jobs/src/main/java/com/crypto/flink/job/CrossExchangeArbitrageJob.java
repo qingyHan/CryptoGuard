@@ -9,7 +9,9 @@ import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.schema.DecodedKafkaRecord;
 import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
 import com.crypto.flink.schema.KafkaDecodedSource;
+import com.crypto.flink.sink.AbstractClickHouseSinkWriter;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
+
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -19,15 +21,14 @@ import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.state.MapStateDescriptor;
+import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
-import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.typeinfo.TypeHint;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
-
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
@@ -425,7 +426,7 @@ public class CrossExchangeArbitrageJob {
         // ── inner writer ──────────────────────────────────────────────────────
 
         private static class ArbitrageAlertWriter
-                extends com.crypto.flink.sink.AbstractClickHouseSinkWriter<ArbitrageAlert> {
+                extends AbstractClickHouseSinkWriter<ArbitrageAlert> {
 
             ArbitrageAlertWriter(String url, String password) {
                 super(url, password);

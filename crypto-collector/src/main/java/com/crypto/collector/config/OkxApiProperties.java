@@ -5,6 +5,8 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.stream.Collectors;
+
 /**
  * OKX API 配置属性
  * 用于管理 OKX 交易所 API 的配置信息
@@ -117,7 +119,7 @@ public class OkxApiProperties {
             java.util.List<String> envSymbolList = java.util.Arrays.stream(envSymbols.split(","))
                     .map(String::trim)
                     .filter(s -> !s.isEmpty())
-                    .collect(java.util.stream.Collectors.toList());
+                    .collect(Collectors.toList());
             if (!envSymbolList.isEmpty()) {
                 this.symbols = envSymbolList;
             }

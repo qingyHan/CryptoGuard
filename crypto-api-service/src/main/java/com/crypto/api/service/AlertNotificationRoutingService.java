@@ -1,7 +1,5 @@
 package com.crypto.api.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.entity.AlertNotificationRule;
 import com.crypto.api.entity.User;
@@ -14,10 +12,14 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -109,7 +111,7 @@ public class AlertNotificationRoutingService {
         this.utcClock = utcClock == null ? DateTimeUtil::nowUtc : utcClock;
     }
 
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY)
     public void enqueueAlert(AlertRecord alertRecord) {
         if (alertRecord == null || alertRecord.getTenantId() == null || alertRecord.getTenantId() <= 0) {
             throw new IllegalArgumentException("通知任务必须关联具有有效租户的告警");
@@ -163,7 +165,7 @@ public class AlertNotificationRoutingService {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("recentDelivered", delivered);
         summary.put("recentFailed", failed);
-        // C-09：次数用尽、不再重试的投递
+        // 次数用尽、不再重试的投递
         summary.put("recentDeadLettered", deliveries.stream()
                 .filter(row -> AlertNotificationDispatcher.STATUS_DEAD_LETTER.equals(row.getDeliveryStatus())).count());
         summary.put("recentSkipped", skipped);

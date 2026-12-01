@@ -23,7 +23,7 @@ public interface StrategyService {
     PageResult<StrategyConfig> queryStrategies(Long current, Long size);
 
     /**
-     * 当前用户可见的全部策略（FR-47：此前经分页取，被截到 100 条）。超过不分页上限时以 400 拒绝并提示分页。
+     * 当前用户可见的全部策略（此前经分页取，被截到 100 条）。超过不分页上限时以 400 拒绝并提示分页。
      */
     List<StrategyConfig> listAllStrategies();
 
@@ -124,7 +124,7 @@ public interface StrategyService {
     Long countEnabled();
 
     /**
-     * 检查策略配置（FR-09）：名称、类型、交易对与按类型的参数规则（{@link StrategyParameterRules}）。
+     * 检查策略配置：名称、类型、交易对与按类型的参数规则（{@link StrategyParameterRules}）。
      *
      * @param strategyDTO 策略DTO
      * @return 全部问题；空表示可以保存

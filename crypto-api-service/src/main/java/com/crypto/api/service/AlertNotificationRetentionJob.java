@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.api.config.NotificationProperties;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -14,7 +15,7 @@ import java.time.LocalDateTime;
 import java.util.function.Supplier;
 
 /**
- * C-09：通知投递与输入事件回执的保留策略。只删已结束的投递（送达、已读、跳过、死信），待发与失败的照常留给重试；
+ * 通知投递与输入事件回执的保留策略。只删已结束的投递（送达、已读、跳过、死信），待发与失败的照常留给重试；
  * 回执按创建时间过期（保留期长于 Kafka 重放窗口，重放仍能去重）。按批删除，避免长事务锁表；数据库故障上抛。
  */
 @Slf4j

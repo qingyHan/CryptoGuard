@@ -12,11 +12,12 @@ import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.support.PaperTradingAccountSummary;
 import com.crypto.api.service.support.PaperTradingEngine;
-import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.api.service.support.PaperTradingFeedService;
 import com.crypto.api.service.support.PaperTradingInterval;
+import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.api.service.support.PaperTradingSnapshot;
 import com.crypto.common.utils.DateTimeUtil;
+
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -145,7 +146,7 @@ public class PaperTradingService {
         return persistenceService.listTrades(accountId);
     }
 
-    /** FR-12：没有初始资金时拒绝，不以 10000 顶替。 */
+    /** 没有初始资金时拒绝，不以 10000 顶替。 */
     private static BigDecimal requireInitialCash(BigDecimal initialCash, String reason) {
         if (initialCash == null) {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, reason);

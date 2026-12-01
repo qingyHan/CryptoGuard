@@ -36,7 +36,7 @@ public class KlineAccumulator implements Serializable {
 
     /**
      * 窗口内已计入的成交 eventId。上游 EXACTLY_ONCE 事务回滚重放时，read_uncommitted 的下游会
-     * 再次收到同一笔成交；按 eventId 去重保证成交量、成交额与笔数只计一次（C-01）。
+     * 再次收到同一笔成交；按 eventId 去重保证成交量、成交额与笔数只计一次。
      */
     java.util.Set<String> countedEventIds = new java.util.HashSet<>();
 }

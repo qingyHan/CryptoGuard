@@ -7,10 +7,11 @@ import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.strategy.TradingStrategyRegistry;
 import com.crypto.api.service.support.BacktestDataService;
-import com.crypto.api.service.support.BacktestTradingEngine;
-import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestDataMeta;
+import com.crypto.api.service.support.BacktestRunPersistenceService;
+import com.crypto.api.service.support.BacktestTradingEngine;
 import com.crypto.common.entity.KlineData;
+
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -20,7 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 
 /**
- * 一次回测从校验到入库的完整执行，同步接口 {@code POST /runs} 与回测任务（FR-13）共用。
+ * 一次回测从校验到入库的完整执行，同步接口 {@code POST /runs} 与回测任务共用。
  *
  * <p>阶段边界与策略逐根循环中检查线程中断，任务被取消时以 {@link CancellationException} 结束；
  * 已入库之前取消不会留下运行记录。数据载入（ClickHouse 查询）本身不响应中断，取消在载入结束后生效。</p>
@@ -54,7 +55,7 @@ public class BacktestRunExecutor {
 
     /**
      * 校验不依赖数据的参数（必填项、时间范围、策略类型与策略参数）。提交任务时先调用，参数有误立即 400，
-     * 不必排队后才失败；不补默认值（FR-12）。
+     * 不必排队后才失败；不补默认值。
      */
     public void validate(BacktestParams params) {
         if (params.getInitialCash() == null) {

@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 @Component("mysqlSchema")
 public final class MysqlSchemaHealthIndicator implements HealthIndicator {
 
-    /** API 需要的最低迁移版本：20261104 新增 backtest_jobs（FR-13）。 */
+    /** API 需要的最低迁移版本：20261104 新增 backtest_jobs。 */
     static final long MINIMUM_COMPATIBLE_VERSION = 20261104L;
     static final long MINIMUM_COMPATIBLE_MINOR = 0L;
     private static final Pattern VERSION_PATTERN = Pattern.compile("([0-9]+)(?:\\.([0-9]+))?");

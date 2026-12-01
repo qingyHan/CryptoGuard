@@ -1,11 +1,13 @@
 package com.crypto.cognition.report;
 
+import com.crypto.cognition.evidence.model.DataProvenance;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -110,7 +112,7 @@ public class NarrativeReportService {
                         .triggerTime(DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("trigger_time")))
                         .message(rs.getString("message"))
                         .payloadJson(metadataStr != null ? metadataStr : "{}")
-                        .provenance(com.crypto.cognition.evidence.model.DataProvenance.DERIVED)
+                        .provenance(DataProvenance.DERIVED)
                         .build();
             }, DateTimeUtil.toUtcTimestamp(startTime), MAX_ALERTS_PER_REPORT);
         } catch (Exception e) {

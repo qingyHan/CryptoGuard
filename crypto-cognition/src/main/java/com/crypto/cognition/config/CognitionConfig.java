@@ -1,8 +1,10 @@
 package com.crypto.cognition.config;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -71,8 +73,8 @@ public class CognitionConfig {
      * @return 实例化后的 JdbcTemplate
      */
     @Bean(name = "pgJdbcTemplate")
-    public org.springframework.jdbc.core.JdbcTemplate pgJdbcTemplate(
-            @org.springframework.beans.factory.annotation.Qualifier("pgDataSource") javax.sql.DataSource pgDataSource) {
-        return new org.springframework.jdbc.core.JdbcTemplate(pgDataSource);
+    public JdbcTemplate pgJdbcTemplate(
+            @Qualifier("pgDataSource") javax.sql.DataSource pgDataSource) {
+        return new JdbcTemplate(pgDataSource);
     }
 }

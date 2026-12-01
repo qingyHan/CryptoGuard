@@ -1,19 +1,21 @@
 package com.crypto.api.service;
 
+import com.crypto.api.dto.MarketDataDTO;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
-import com.crypto.api.dto.MarketDataDTO;
 import com.crypto.api.port.outbound.MarketDataQueryPort;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
-import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.DateTimeUtil;
+
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -23,8 +25,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
-
-import org.springframework.data.redis.core.StringRedisTemplate;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 按启用的用户策略检查行情并生成告警。
@@ -158,7 +159,7 @@ public final class StrategyMonitorService {
     }
 
     /** 已报告过的跳过：策略 id 与当时的类型、参数；参数改动后算新的一次。 */
-    private final java.util.Set<String> reportedSkips = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Set<String> reportedSkips = ConcurrentHashMap.newKeySet();
 
     /** 这个策略以当前的类型与参数第一次被跳过时为 true。 */
     boolean firstSkipOf(StrategyConfig strategy) {
@@ -185,11 +186,11 @@ public final class StrategyMonitorService {
         }
         strategyType = strategyType.trim().toUpperCase(Locale.ROOT);
 
-        // FR-10：与校验共用参数规则；缺失或越界的旧配置不再换成默认值执行
+        // 与校验共用参数规则；缺失或越界的旧配置不再换成默认值执行
         Optional<StrategyParameterRules.Values> checked = StrategyParameterRules.values(strategyType, params);
         if (checked.isEmpty()) {
             recordSkipped("invalid_parameters");
-            // 审查 R-06：同一策略的同一组参数只报一次（此前每 10 秒一条）；列表里已标出「参数不合规，未执行」
+            // 同一策略的同一组参数只报一次（此前每 10 秒一条）；列表里已标出「参数不合规，未执行」
             if (firstSkipOf(strategy)) {
                 log.warn("策略参数不合规则或类型不执行，跳过: strategyId={}, type={}, problems={}",
                         strategy.getId(), strategyType, StrategyParameterRules.check(strategyType, params));
@@ -278,7 +279,7 @@ public final class StrategyMonitorService {
             return null;
         }
         
-        // 计算涨幅；判定与策略预览共用（FR-42）
+        // 计算涨幅；判定与策略预览共用
         BigDecimal change = StrategyTriggers.changePercent(currentPrice, oldPrice);
         
         // 检查是否超过阈值（正向涨幅）
@@ -327,7 +328,7 @@ public final class StrategyMonitorService {
             return null;
         }
         
-        // 计算跌幅；判定与策略预览共用（FR-42）
+        // 计算跌幅；判定与策略预览共用
         BigDecimal change = StrategyTriggers.changePercent(currentPrice, oldPrice);
         
         // 检查是否超过阈值（负向跌幅）
@@ -706,7 +707,7 @@ public final class StrategyMonitorService {
         try {
             stringRedisTemplate.opsForValue().set(
                     RedisKeys.buildStrategyCooldownKey(key), "1",
-                    StrategyTriggers.COOLDOWN.toMinutes(), java.util.concurrent.TimeUnit.MINUTES);
+                    StrategyTriggers.COOLDOWN.toMinutes(), TimeUnit.MINUTES);
         } catch (Exception e) {
             log.warn("Redis cooldown set failed for {}: {}", key, e.getMessage());
         }

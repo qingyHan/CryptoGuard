@@ -2,11 +2,12 @@ package com.crypto.common.utils;
 
 import com.crypto.common.constants.SystemConstants;
 
-import java.time.*;
-import java.time.format.DateTimeParseException;
-import java.time.format.DateTimeFormatter;
-import java.util.Date;
 import java.sql.Timestamp;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.Date;
 
 /**
  * 日期时间工具类
@@ -93,19 +94,6 @@ public final class DateTimeUtil {
     }
 
     /**
-     * 解析日期时间字符串
-     *
-     * @param dateTimeStr 日期时间字符串
-     * @return LocalDateTime
-     */
-    public static LocalDateTime parseDateTime(String dateTimeStr) {
-        if (dateTimeStr == null || dateTimeStr.isEmpty()) {
-            return null;
-        }
-        return LocalDateTime.parse(dateTimeStr, DATETIME_FORMATTER);
-    }
-
-    /**
      * 按 UTC 语义解析日期时间字符串。
      *
      * <p>支持无时区字符串、显式 UTC instant 以及带偏移时间。
@@ -132,19 +120,6 @@ public final class DateTimeUtil {
     }
 
     /**
-     * 解析日期字符串
-     *
-     * @param dateStr 日期字符串
-     * @return LocalDate
-     */
-    public static LocalDate parseDate(String dateStr) {
-        if (dateStr == null || dateStr.isEmpty()) {
-            return null;
-        }
-        return LocalDate.parse(dateStr, DATE_FORMATTER);
-    }
-
-    /**
      * 获取当前时间戳(毫秒)
      *
      * @return 毫秒时间戳
@@ -163,7 +138,7 @@ public final class DateTimeUtil {
         // 序列化为 "yyyy-MM-dd HH:mm:ss.nnnnnnnnn"；目标列为 DateTime（秒精度）时 CH 抛
         // Code 53 TYPE_MISMATCH。统一在源头截到毫秒，既保留 DateTime64(3) 可用精度，
         // 也让 DateTime 秒级列正常接受（CH 自动截 ms 尾部）。
-        return LocalDateTime.now(UTC_ZONE).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        return LocalDateTime.now(UTC_ZONE).truncatedTo(ChronoUnit.MILLIS);
     }
 
     /**
@@ -237,34 +212,6 @@ public final class DateTimeUtil {
     }
 
     /**
-     * 计算两个时间之间的秒数
-     *
-     * @param start 开始时间
-     * @param end   结束时间
-     * @return 秒数
-     */
-    public static long secondsBetween(LocalDateTime start, LocalDateTime end) {
-        if (start == null || end == null) {
-            return 0L;
-        }
-        return Duration.between(start, end).getSeconds();
-    }
-
-    /**
-     * 计算两个时间之间的分钟数
-     *
-     * @param start 开始时间
-     * @param end   结束时间
-     * @return 分钟数
-     */
-    public static long minutesBetween(LocalDateTime start, LocalDateTime end) {
-        if (start == null || end == null) {
-            return 0L;
-        }
-        return Duration.between(start, end).toMinutes();
-    }
-
-    /**
      * 获取 UTC 分钟开始时间（秒和毫秒归零）。
      *
      * @param timestamp 时间戳
@@ -306,77 +253,5 @@ public final class DateTimeUtil {
     public static String timestampToUtcString(long timestamp) {
         LocalDateTime localDateTime = timestampToUtcDateTime(timestamp);
         return format(localDateTime);
-    }
-
-    /**
-     * @deprecated 使用 {@link #timestampToUtcDateTime(long)} 明确 UTC 语义。
-     */
-    @Deprecated(since = "2026-04-16")
-    public static LocalDateTime timestampToLocalDateTime(long timestamp) {
-        return timestampToUtcDateTime(timestamp);
-    }
-
-    /**
-     * @deprecated 使用 {@link #utcDateTimeToTimestamp(LocalDateTime)} 明确 UTC 语义。
-     */
-    @Deprecated(since = "2026-04-16")
-    public static long localDateTimeToTimestamp(LocalDateTime localDateTime) {
-        return utcDateTimeToTimestamp(localDateTime);
-    }
-
-    /**
-     * @deprecated 使用 {@link #nowUtc()} 明确 UTC 语义。
-     */
-    @Deprecated(since = "2026-04-16")
-    public static LocalDateTime now() {
-        return nowUtc();
-    }
-
-    /**
-     * @deprecated 使用 {@link #dateToUtcDateTime(Date)} 明确 UTC 语义。
-     */
-    @Deprecated(since = "2026-04-16")
-    public static LocalDateTime dateToLocalDateTime(Date date) {
-        return dateToUtcDateTime(date);
-    }
-
-    /**
-     * @deprecated 使用 {@link #utcDateTimeToDate(LocalDateTime)} 明确 UTC 语义。
-     */
-    @Deprecated(since = "2026-04-16")
-    public static Date localDateTimeToDate(LocalDateTime localDateTime) {
-        return utcDateTimeToDate(localDateTime);
-    }
-
-    /**
-     * @deprecated 使用 {@link #getUtcMinuteStart(long)} 明确 UTC 语义。
-     */
-    @Deprecated(since = "2026-04-16")
-    public static LocalDateTime getMinuteStart(long timestamp) {
-        return getUtcMinuteStart(timestamp);
-    }
-
-    /**
-     * @deprecated 使用 {@link #getUtcHourStart(long)} 明确 UTC 语义。
-     */
-    @Deprecated(since = "2026-04-16")
-    public static LocalDateTime getHourStart(long timestamp) {
-        return getUtcHourStart(timestamp);
-    }
-
-    /**
-     * @deprecated 使用 {@link #getUtcDayStart(long)} 明确 UTC 语义。
-     */
-    @Deprecated(since = "2026-04-16")
-    public static LocalDateTime getDayStart(long timestamp) {
-        return getUtcDayStart(timestamp);
-    }
-
-    /**
-     * @deprecated 使用 {@link #timestampToUtcString(long)} 明确 UTC 语义。
-     */
-    @Deprecated(since = "2026-04-16")
-    public static String timestampToString(long timestamp) {
-        return timestampToUtcString(timestamp);
     }
 }

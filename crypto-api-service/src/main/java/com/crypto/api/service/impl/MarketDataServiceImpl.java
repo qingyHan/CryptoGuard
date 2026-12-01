@@ -1,14 +1,8 @@
 package com.crypto.api.service.impl;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.dto.MarketDataDTO;
-import com.crypto.api.exception.ClickHouseQueryException;
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.MeterRegistry;
-import com.crypto.common.market.QuoteAvailability;
 import com.crypto.api.entity.SymbolConfig;
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.SymbolConfigMapper;
 import com.crypto.api.service.MarketDataService;
@@ -16,23 +10,32 @@ import com.crypto.api.service.support.KlineAggregationService;
 import com.crypto.api.service.support.OkxApiFallbackService;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.market.QuoteAvailability;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.common.utils.SymbolUtils;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.common.lang.Nullable;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 
@@ -632,7 +635,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             payload.put("sourceEventTimes", map.getOrDefault("sourceEventTimes", Map.of()));
             payload.put("confidence", toBigDecimal(map.get("confidence")));
             payload.put("timestamp", toSnapshotInstant(map.get("timestamp")));
-            // FR-25：采集端融合时使用的阈值；旧快照没有时不给
+            // 采集端融合时使用的阈值；旧快照没有时不给
             Map<String, Object> thresholds = normalizeDecimalMap(map.get("thresholds"));
             if (!thresholds.isEmpty()) {
                 payload.put("thresholds", thresholds);
@@ -726,7 +729,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         JsonNode el = arr.get(1);
                         return el.isNumber() ? el.decimalValue() : new BigDecimal(el.asText());
                     }
-                } catch (com.fasterxml.jackson.core.JsonProcessingException | NumberFormatException e) {
+                } catch (JsonProcessingException | NumberFormatException e) {
                     log.debug("JSON数组解析失败: {}", trimmed);
                 }
             }
@@ -757,9 +760,9 @@ public class MarketDataServiceImpl implements MarketDataService {
         if (value instanceof String str && !str.isBlank()) {
             try {
                 Map<String, Object> parsed = objectMapper.readValue(str,
-                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                        new TypeReference<Map<String, Object>>() {});
                 return parsed == null ? Map.of() : parsed;
-            } catch (com.fasterxml.jackson.core.JsonProcessingException ignore) {
+            } catch (JsonProcessingException ignore) {
                 return Map.of();
             }
         }

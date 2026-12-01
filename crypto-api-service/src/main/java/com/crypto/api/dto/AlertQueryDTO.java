@@ -1,16 +1,19 @@
 package com.crypto.api.dto;
 
-import com.crypto.common.enums.AlertSeverity;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.common.enums.AlertLifecycleStatus;
+import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
+import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import com.crypto.common.utils.DateTimeUtil;
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 
 /**
  * 预警查询DTO
@@ -122,12 +125,12 @@ public class AlertQueryDTO implements Serializable {
         return parse(endTime, "endTime");
     }
 
-    /** 格式错误为 400 并指明参数（N-08：此前 DateTimeParseException 落到 500）。 */
+    /** 格式错误为 400 并指明参数（此前 DateTimeParseException 落到 500）。 */
     private static LocalDateTime parse(String raw, String name) {
         try {
             return DateTimeUtil.parseUtcDateTimeFlexible(raw);
-        } catch (java.time.format.DateTimeParseException ex) {
-            throw com.crypto.api.exception.BusinessException.badRequest(
+        } catch (DateTimeParseException ex) {
+            throw BusinessException.badRequest(
                     name + " 格式错误，期望 UTC ISO-8601 或 yyyy-MM-dd HH:mm:ss");
         }
     }

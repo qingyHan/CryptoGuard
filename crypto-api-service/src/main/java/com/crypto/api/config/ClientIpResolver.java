@@ -170,8 +170,4 @@ public class ClientIpResolver {
         }
     }
 
-    /** 暴露给测试/诊断：当前可信网段数量。 */
-    public int trustedRangeCount() {
-        return trustedProxies.size();
-    }
 }

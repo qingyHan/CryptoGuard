@@ -1,27 +1,32 @@
 package com.crypto.api.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.AlertQueryDTO;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.entity.AlertRecordPO;
+import com.crypto.api.exception.BusinessException;
+import com.crypto.api.repository.AlertIngestionReceiptMapper;
 import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.AlertBriefService;
 import com.crypto.api.service.AlertCaseIndexService;
 import com.crypto.api.service.AlertIngestionResult;
+import com.crypto.api.service.AlertNotificationRoutingService;
 import com.crypto.api.service.AlertService;
-import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertLifecycleStatus;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -57,8 +62,8 @@ public class AlertServiceImpl implements AlertService {
     private final AlertRecordMapper alertRecordMapper;
     private final AlertBriefService alertBriefService;
     private final AlertCaseIndexService alertCaseIndexService;
-    private final com.crypto.api.repository.AlertIngestionReceiptMapper receiptMapper;
-    private final com.crypto.api.service.AlertNotificationRoutingService notificationRoutingService;
+    private final AlertIngestionReceiptMapper receiptMapper;
+    private final AlertNotificationRoutingService notificationRoutingService;
 
     @Value("${crypto.alert.dedup-suppression-minutes:5}")
     private int dedupSuppressionMinutes = 5;
@@ -75,8 +80,8 @@ public class AlertServiceImpl implements AlertService {
 
     public AlertServiceImpl(AlertRecordMapper alertRecordMapper, AlertBriefService alertBriefService,
             AlertCaseIndexService alertCaseIndexService,
-            com.crypto.api.repository.AlertIngestionReceiptMapper receiptMapper,
-            com.crypto.api.service.AlertNotificationRoutingService notificationRoutingService) {
+            AlertIngestionReceiptMapper receiptMapper,
+            AlertNotificationRoutingService notificationRoutingService) {
         this.alertRecordMapper = alertRecordMapper;
         this.alertBriefService = alertBriefService;
         this.alertCaseIndexService = alertCaseIndexService;
@@ -476,7 +481,7 @@ public class AlertServiceImpl implements AlertService {
      * @return 操作是否成功
      */
     @Override
-    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean saveAlert(AlertRecord alertRecord) {
         AlertIngestionResult result = ingestAlert(alertRecord);
         return result.status() == AlertIngestionResult.Status.CREATED
@@ -484,7 +489,7 @@ public class AlertServiceImpl implements AlertService {
     }
 
     @Override
-    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AlertIngestionResult ingestAlert(AlertRecord alertRecord) {
         if (alertRecord == null) {
             return AlertIngestionResult.invalid();
@@ -856,7 +861,7 @@ public class AlertServiceImpl implements AlertService {
     @Transactional
     public int deleteExpiredAlerts(int days) {
         if (!CurrentUserContext.isAdmin() && !CurrentUserContext.isOps()) {
-            throw com.crypto.api.exception.BusinessException.forbidden("清理过期预警");
+            throw BusinessException.forbidden("清理过期预警");
         }
         int keepDays = days <= 0 ? 30 : days;
         int count = alertRecordMapper.deleteExpiredAlerts(keepDays, CurrentUserContext.requireTenantId());
@@ -906,8 +911,7 @@ public class AlertServiceImpl implements AlertService {
         BigDecimal lowPrice = toBigDecimal(metadata.get("minPrice"));
         BigDecimal highPrice = toBigDecimal(metadata.get("maxPrice"));
 
-        // 净价差成本分解：ArbitrageAnalysisFunction 输出 netSpreadPct/grossSpreadPct/
-        // net/gross 已是百分数，成本字段为小数比例；仅缺失净值时使用旧行 changePercent。
+        // 净价差成本分解：net/gross 已是百分数，成本字段为小数比例；仅缺失净值时使用旧行 changePercent。
         Double netSpreadPct = toDouble(metadata.get("netSpreadPct"));
         if (netSpreadPct == null) {
             netSpreadPct = toDouble(alertRecord.getChangePercent());

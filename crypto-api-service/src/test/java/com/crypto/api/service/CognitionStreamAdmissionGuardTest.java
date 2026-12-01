@@ -11,8 +11,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CognitionStreamAdmissionGuardTest {
@@ -25,6 +25,7 @@ class CognitionStreamAdmissionGuardTest {
         CountDownLatch ready = new CountDownLatch(workers);
         CountDownLatch start = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch attempted = new CountDownLatch(workers);
         AtomicInteger active = new AtomicInteger();
         AtomicInteger observedMax = new AtomicInteger();
         List<Future<?>> futures = new ArrayList<>();
@@ -36,11 +37,13 @@ class CognitionStreamAdmissionGuardTest {
                     start.await();
                     CognitionStreamAdmissionGuard.Permit permit = guard.tryAcquire(42L);
                     if (permit == null) {
+                        attempted.countDown();
                         return null;
                     }
                     try (permit) {
                         int current = active.incrementAndGet();
                         observedMax.accumulateAndGet(current, Math::max);
+                        attempted.countDown();
                         release.await();
                     } finally {
                         active.decrementAndGet();
@@ -50,18 +53,23 @@ class CognitionStreamAdmissionGuardTest {
             }
             assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
             start.countDown();
-            Thread.sleep(100);
+            assertTrue(attempted.await(5, java.util.concurrent.TimeUnit.SECONDS));
             assertEquals(1, observedMax.get());
-            assertEquals(1, guard.activeFor(42L));
+            assertNull(guard.tryAcquire(42L));
             release.countDown();
             for (Future<?> future : futures) {
                 future.get(5, java.util.concurrent.TimeUnit.SECONDS);
             }
-            assertEquals(0, guard.activeFor(42L));
+            assertEquals(0, active.get());
             CognitionStreamAdmissionGuard.Permit next = guard.tryAcquire(42L);
             assertNotNull(next);
             assertNull(guard.tryAcquire(42L));
             next.close();
+            next.close();
+            try (var afterRepeatedClose = guard.tryAcquire(42L)) {
+                assertNotNull(afterRepeatedClose);
+                assertNull(guard.tryAcquire(42L));
+            }
         } finally {
             release.countDown();
             executor.shutdownNow();

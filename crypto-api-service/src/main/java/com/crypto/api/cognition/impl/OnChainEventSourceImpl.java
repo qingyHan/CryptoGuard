@@ -1,8 +1,10 @@
 package com.crypto.api.cognition.impl;
 
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.OnChainEventSource;
 import com.crypto.common.entity.OnChainTransferEvent;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -101,9 +103,9 @@ public class OnChainEventSourceImpl implements OnChainEventSource {
 
         @Override
         public OnChainTransferEvent mapRow(ResultSet rs, int rowNum) throws SQLException {
-            LocalDateTime blockTime = com.crypto.api.support.JdbcTimes.utcDateTime(rs, "block_time");
+            LocalDateTime blockTime = JdbcTimes.utcDateTime(rs, "block_time");
 
-            LocalDateTime ingestTime = com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ingest_time");
+            LocalDateTime ingestTime = JdbcTimes.utcDateTime(rs, "ingest_time");
 
             return OnChainTransferEvent.builder()
                     .chain(rs.getString("chain"))

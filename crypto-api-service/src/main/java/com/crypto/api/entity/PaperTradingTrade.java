@@ -1,5 +1,7 @@
 package com.crypto.api.entity;
 
+import com.crypto.api.dto.Trade;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -50,7 +52,7 @@ public class PaperTradingTrade implements Serializable {
     private String signal;
 
     @TableField("calculation_mode")
-    private com.crypto.api.dto.Trade.CalculationMode calculationMode;
+    private Trade.CalculationMode calculationMode;
 
     @TableField("calculated_at_ms")
     private Long calculatedAt;

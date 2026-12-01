@@ -26,7 +26,7 @@ public enum BizCode {
     ACCESS_DENIED       (20002, HttpStatus.FORBIDDEN),
     /** 认证后端（账户或吊销存储）不可用：按失败关闭处理，不能误报凭据错误或未登录 */
     AUTH_BACKEND_UNAVAILABLE (20003, HttpStatus.SERVICE_UNAVAILABLE),
-    /** 同一账号登录失败次数过多（C-14），窗口过后再试 */
+    /** 同一账号登录失败次数过多，窗口过后再试 */
     LOGIN_TOO_MANY_ATTEMPTS (20004, HttpStatus.TOO_MANY_REQUESTS),
 
     // Market / Symbol

@@ -69,78 +69,17 @@ def test_docs_use_semantic_directories_instead_of_phase_diaries():
 
     assert not phase_docs
     for path in (
+        "AGENTS.md",
         "docs/README.md",
+        "docs/git-workflow.md",
         "docs/architecture/system-overview.md",
-        "docs/development/setup-and-handoff.md",
-        "docs/development/ai-codebase-handoff.md",
         "docs/development/standards.md",
-        "docs/plans/roadmap.md",
-        "docs/plans/implementation-evidence-ledger.md",
-        "docs/plans/b10-backtest-paper-trading-design.md",
-        "docs/reviews/engineering-review-2026-07-30.md",
+        "docs/frontend-rebuild/01-目标与原则.md",
+        "docs/backend-review/06-全面审查.md",
+        "docs/backend-review/07-可靠性优化推进.md",
+        "docs/backend-review/08-可靠性整改交接.md",
     ):
         assert (ROOT / path).is_file(), path
-
-
-def test_ai_handoff_requires_current_code_reconstruction_and_preserves_safety_boundaries():
-    handoff = read("docs/development/ai-codebase-handoff.md")
-
-    for required in (
-        "当前源码与可执行契约永远优先于本文",
-        "git status --porcelain=v2 --branch",
-        "IMPLEMENTED_OFFLINE",
-        "RUNTIME_PENDING",
-        "Python Sidecar 是 Agent 权威",
-        "不自动晋升模型",
-        "不切 reader",
-        "Test-K8sStageReadiness.ps1",
-        "Test-K8sProductionReadiness.ps1",
-        "git add -A",
-        "document/",
-    ):
-        assert required in handoff, required
-
-    assert "development/ai-codebase-handoff.md" in read("docs/README.md")
-    assert "docs/development/ai-codebase-handoff.md" in read("Readme.md")
-
-
-def test_implemented_offline_roadmap_items_have_complete_evidence_packages():
-    """离线完成声明必须可追溯到设计、验收、扩展审查和真实运行边界。"""
-    ledger = read("docs/plans/implementation-evidence-ledger.md")
-    required_sections = (
-        "范围和非目标",
-        "当前事实与研究设计",
-        "失败模式、权限与数据/API 合同",
-        "RED → 实现 → GREEN",
-        "扩展审查",
-        "运行时后续",
-    )
-    packages = ledger.split("\n## ")[1:]
-    implemented_packages = [
-        package for package in packages if "**状态**：`IMPLEMENTED_OFFLINE" in package
-    ]
-
-    assert implemented_packages, (
-        "实施证据台账必须至少包含一个 IMPLEMENTED_OFFLINE 实施包"
-    )
-    for package in implemented_packages:
-        title, _, body = package.partition("\n")
-        missing = [
-            section for section in required_sections if f"**{section}**" not in body
-        ]
-        assert not missing, f"{title} 缺少实施证据字段: {', '.join(missing)}"
-        assert "`RUNTIME_PENDING`" in body, f"{title} 必须明确真实运行边界"
-
-
-def test_roadmap_and_review_link_to_implementation_evidence_ledger():
-    roadmap = read("docs/plans/roadmap.md")
-    review = read("docs/reviews/planning-implementation-review-2026-07-30.md")
-
-    assert "implementation-evidence-ledger.md" in roadmap
-    assert "implementation-evidence-ledger.md" in review
-    assert "b10-backtest-paper-trading-design.md" in read(
-        "docs/plans/implementation-evidence-ledger.md"
-    )
 
 
 def test_root_readme_describes_current_runtime_shape():
@@ -151,7 +90,7 @@ def test_root_readme_describes_current_runtime_shape():
         "Python Agent Sidecar",
         "Flink",
         "ClickHouse",
-        "Vue3",
+        "React 19 + TypeScript 7",
     ]
     missing = [term for term in required_terms if term not in readme]
 

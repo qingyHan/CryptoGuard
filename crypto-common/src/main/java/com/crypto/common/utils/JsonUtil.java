@@ -1,15 +1,18 @@
 package com.crypto.common.utils;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -39,10 +42,10 @@ public final class JsonUtil {
         OBJECT_MAPPER.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
 
         // 序列化：与 Spring 配置一致
-        OBJECT_MAPPER.setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
+        OBJECT_MAPPER.setSerializationInclusion(JsonInclude.Include.NON_NULL);
         OBJECT_MAPPER.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         OBJECT_MAPPER.disable(SerializationFeature.FAIL_ON_EMPTY_BEANS);
-        OBJECT_MAPPER.enable(com.fasterxml.jackson.core.JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN);
+        OBJECT_MAPPER.enable(JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN);
 
         // 反序列化
         OBJECT_MAPPER.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
@@ -158,27 +161,6 @@ public final class JsonUtil {
     }
 
     /**
-     * JSON字符串转List
-     *
-     * @param json  JSON字符串
-     * @param clazz 元素类型
-     * @param <T>   泛型类型
-     * @return List对象,失败返回空列表
-     */
-    public static <T> List<T> fromJsonToList(String json, Class<T> clazz) {
-        if (json == null || json.isEmpty()) {
-            return Collections.emptyList();
-        }
-        try {
-            return OBJECT_MAPPER.readValue(json,
-                    OBJECT_MAPPER.getTypeFactory().constructCollectionType(List.class, clazz));
-        } catch (JsonProcessingException e) {
-            log.error("JSON to List failed: {}", e.getMessage(), e);
-            return Collections.emptyList();
-        }
-    }
-
-    /**
      * JSON字符串转Map
      *
      * @param json JSON字符串
@@ -225,12 +207,12 @@ public final class JsonUtil {
     }
 
     /** 返回针对指定类型的 ObjectReader（不可变，可安全共享）。 */
-    public static <T> com.fasterxml.jackson.databind.ObjectReader getReader(Class<T> clazz) {
+    public static <T> ObjectReader getReader(Class<T> clazz) {
         return OBJECT_MAPPER.readerFor(clazz);
     }
 
     /** 返回不可变 ObjectWriter。 */
-    public static com.fasterxml.jackson.databind.ObjectWriter getWriter() {
+    public static ObjectWriter getWriter() {
         return OBJECT_MAPPER.writer();
     }
 }

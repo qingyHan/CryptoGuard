@@ -1,5 +1,6 @@
 package com.crypto.api.tools;
 
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.common.utils.DateTimeUtil;
 
 import java.math.BigDecimal;
@@ -187,7 +188,7 @@ public class ReplayValidationTool {
             bindClickHouseWindow(ps, symbol, start, end);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    LocalDateTime ts = com.crypto.api.support.JdbcTimes.utcDateTime(rs, 1);
+                    LocalDateTime ts = JdbcTimes.utcDateTime(rs, 1);
                     BigDecimal price = rs.getBigDecimal(2);
                     points.add(new PricePoint(ts, price));
                 }
@@ -319,7 +320,7 @@ public class ReplayValidationTool {
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         String type = rs.getString(1);
-                        LocalDateTime triggerTime = com.crypto.api.support.JdbcTimes.utcDateTime(rs, 2);
+                        LocalDateTime triggerTime = JdbcTimes.utcDateTime(rs, 2);
                         BigDecimal currentPrice = rs.getBigDecimal(3);
                         total++;
                         Confirmation confirmation = confirm(clickhouse, symbol, type, triggerTime, currentPrice,

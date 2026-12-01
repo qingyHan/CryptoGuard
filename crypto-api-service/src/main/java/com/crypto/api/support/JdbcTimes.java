@@ -6,7 +6,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
 /**
- * 从结果集读取库中的 UTC 时间（N-17）。
+ * 从结果集读取库中的 UTC 时间。
  *
  * <p>ClickHouse、MySQL 中的时间都按 UTC 存储；{@link ResultSet#getTimestamp} 会按 JVM 默认时区解释，
  * 非 UTC 的 JVM 上读出的时间整体偏移。这里一律以 {@link LocalDateTime} 读取，库里是什么就是什么。</p>

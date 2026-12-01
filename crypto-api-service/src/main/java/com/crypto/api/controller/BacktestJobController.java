@@ -7,6 +7,7 @@ import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.backtest.BacktestJob;
 import com.crypto.api.service.backtest.BacktestJobService;
 import com.crypto.common.utils.DateTimeUtil;
+
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,7 +21,7 @@ import java.time.LocalDateTime;
 import java.util.regex.Pattern;
 
 /**
- * 回测任务（FR-13）：提交后立即返回，按任务 ID 轮询状态，成功后按 {@code runId} 读取结果
+ * 回测任务：提交后立即返回，按任务 ID 轮询状态，成功后按 {@code runId} 读取结果
  * （{@code GET /api/backtests/runs/{runId}}）。同步接口 {@code POST /runs} 保留。
  */
 @RestController

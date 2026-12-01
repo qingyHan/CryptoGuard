@@ -6,11 +6,13 @@ import com.crypto.api.service.support.BacktestMetricsCalculator;
 import com.crypto.api.service.support.BacktestTradingEngine;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
 
 /**
@@ -83,9 +85,9 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
     private void replay(List<KlineData> klines, BacktestParams params, BiConsumer<KlineData, SignalResult> onSignal) {
         onBeforeLoop(klines, params);
         for (int i = getStartIndex(params); i < klines.size(); i++) {
-            // 回测任务被取消时中断执行线程（FR-13）；大区间的逐根循环是主要耗时，在这里停下
+            // 回测任务被取消时中断执行线程；大区间的逐根循环是主要耗时，在这里停下
             if (Thread.currentThread().isInterrupted()) {
-                throw new java.util.concurrent.CancellationException("backtest cancelled");
+                throw new CancellationException("backtest cancelled");
             }
             KlineData current = klines.get(i);
             if (current == null || current.getClose() == null) {
@@ -149,7 +151,7 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
 
     /**
      * 读取整数参数：缺省用默认值；无法解析、不是整数或越界时抛出 {@link IllegalArgumentException}
-     * 并指明参数（FR-12：此前一律悄悄换成默认值，跑出的不是用户要的回测）。
+     * 并指明参数（此前一律悄悄换成默认值，跑出的不是用户要的回测）。
      */
     protected int intParam(
             BacktestParams params,

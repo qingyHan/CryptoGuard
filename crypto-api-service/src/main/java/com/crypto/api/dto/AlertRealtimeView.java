@@ -35,7 +35,7 @@ public record AlertRealtimeView(
         Instant firstSeenAt,
         Instant lastSeenAt,
         String routingChannel,
-        /** 触发该告警的策略（FR-11）；非策略告警为 null。 */
+        /** 触发该告警的策略；非策略告警为 null。 */
         Long strategyId) {
 
     public static AlertRealtimeView from(AlertRecord alert) {

@@ -1,8 +1,9 @@
 package com.crypto.cognition.why.model;
 
 import com.crypto.cognition.evidence.model.EvidenceNode;
-import com.fasterxml.jackson.annotation.JsonProperty;
+
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -42,12 +43,12 @@ public class WhyResponse {
     /** 实际生成结果的模型标识；确定性降级时为固定模板标识。 */
     private String model;
 
-    /** 服务端实际执行路径，不能由模型输入覆盖。已由信封 {@code source} 取代（FR-37），保留一个版本。 */
+    /** 服务端实际执行路径，不能由模型输入覆盖。已由信封 {@code source} 取代，保留一个版本。 */
     @JsonProperty("execution_path")
     @JsonAlias("executionPath")
     private String executionPath;
 
-    /** 发生确定性降级时的稳定原因码或安全摘要；正常路径为空。已由信封 {@code fallbackReason} 取代（FR-37），保留一个版本。 */
+    /** 发生确定性降级时的稳定原因码或安全摘要；正常路径为空。已由信封 {@code fallbackReason} 取代，保留一个版本。 */
     @JsonProperty("degraded_reason")
     @JsonAlias("degradedReason")
     private String degradedReason;

@@ -1,6 +1,8 @@
 package com.crypto.flink.sink;
 
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.flink.model.DqDiagnosisRecord;
+
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -9,8 +11,8 @@ import org.apache.flink.api.connector.sink2.WriterInitContext;
 import java.io.IOException;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.util.List;
 import java.sql.Types;
+import java.util.List;
 
 /**
  * 数据质量异常诊断结果 ClickHouse Sink。
@@ -54,7 +56,7 @@ public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
 
         @Override
         protected void bindRow(PreparedStatement ps, DqDiagnosisRecord row) throws SQLException {
-            ps.setTimestamp(1, toTimestamp(com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(row.getEventTime())));
+            ps.setTimestamp(1, toTimestamp(DateTimeUtil.timestampToUtcDateTime(row.getEventTime())));
             ps.setString(2, safe(row.getSymbol()));
             ps.setString(3, safe(row.getSource()));
             ps.setString(4, row.getCause());
@@ -69,7 +71,7 @@ public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
             ps.setArray(7, sqlArray);
 
             ps.setBoolean(8, row.isAutoExecuted());
-            ps.setTimestamp(9, toTimestamp(com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(row.getCreatedAt())));
+            ps.setTimestamp(9, toTimestamp(DateTimeUtil.timestampToUtcDateTime(row.getCreatedAt())));
             if (row.getExecutionPath() == null) throw new SQLException("诊断记录缺少执行路径");
             ps.setString(10, row.getExecutionPath().name());
             ps.setString(11, safe(row.getDegradedReason()));

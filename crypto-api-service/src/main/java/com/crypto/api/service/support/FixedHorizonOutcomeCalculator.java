@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.IntStream;
 
 /**
  * Fixed-horizon decision outcome calculator shared by model and advisory signals.
@@ -63,7 +64,7 @@ public class FixedHorizonOutcomeCalculator {
             return Optional.empty();
         }
         if (fromOpen && (path.size() != horizonMinutes
-                || java.util.stream.IntStream.range(0, horizonMinutes)
+                || IntStream.range(0, horizonMinutes)
                 .anyMatch(index -> !path.get(index).getOpenTime().equals(signalTs.plusMinutes(index))))) {
             return Optional.empty();
         }

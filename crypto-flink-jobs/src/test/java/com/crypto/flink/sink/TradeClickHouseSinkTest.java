@@ -4,18 +4,87 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeDlqEnvelope;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
+import com.crypto.flink.config.ClickHouseJdbcUtils;
 import com.crypto.flink.job.TradeIngestJob;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class TradeClickHouseSinkTest {
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void canonicalAndLegacyWritesPreserveEveryTradeAndRetryProjectionFailures(boolean failProjection) throws Exception {
+        String url = "jdbc:clickhouse://synthetic-verification/unused";
+        Connection canonical = mock(Connection.class);
+        Connection legacy = mock(Connection.class);
+        Connection retry = mock(Connection.class);
+        PreparedStatement rawRows = mock(PreparedStatement.class);
+        PreparedStatement legacyRows = mock(PreparedStatement.class);
+        PreparedStatement retriedRows = mock(PreparedStatement.class);
+        when(canonical.prepareStatement(startsWith("INSERT INTO ods_trade_raw"))).thenReturn(rawRows);
+        when(legacy.prepareStatement(startsWith("INSERT INTO trade_details"))).thenReturn(legacyRows);
+        when(retry.prepareStatement(startsWith("INSERT INTO trade_details"))).thenReturn(retriedRows);
+        if (failProjection) {
+            doThrow(new SQLException("synthetic projection outage")).when(legacyRows).executeBatch();
+        }
+
+        try (var jdbc = mockStatic(ClickHouseJdbcUtils.class)) {
+            jdbc.when(() -> ClickHouseJdbcUtils.connectionProperties("")).thenReturn(new Properties());
+            jdbc.when(() -> ClickHouseJdbcUtils.openConnection(eq(url), any(Properties.class)))
+                    .thenReturn(canonical, legacy, retry);
+            try (var writer = new TradeClickHouseSink.TradeClickHouseSinkWriter(url, "", null)) {
+                for (long id : new long[]{1L, 2L}) {
+                    TradeEvent event = validEvent(120L);
+                    event.setSourceExchange("binance");
+                    event.setSourceSymbol("BTCUSDT");
+                    event.setTradeId(id);
+                    writer.write(event, null);
+                }
+                if (failProjection) {
+                    assertThrows(IllegalStateException.class, () -> writer.flush(false));
+                    verify(legacyRows).close();
+                    verify(legacy).close();
+                }
+                writer.flush(false);
+                writer.flush(false); // 已确认批次清空，空刷新不得重复发送。
+
+                int attempts = failProjection ? 2 : 1;
+                verify(rawRows, times(attempts)).executeBatch();
+                verify(rawRows, times(attempts)).setString(6, "1");
+                verify(rawRows, times(attempts)).setString(6, "2");
+                PreparedStatement completed = failProjection ? retriedRows : legacyRows;
+                verify(completed).executeBatch();
+                verify(completed).setLong(3, 1L);
+                verify(completed).setLong(3, 2L);
+                var order = inOrder(rawRows, legacyRows);
+                order.verify(rawRows).executeBatch();
+                order.verify(legacyRows).executeBatch();
+            }
+        }
+    }
 
     @Test
     void acceptsTheLargestClickHouseUInt32LatencyWithoutIntOverflow() {

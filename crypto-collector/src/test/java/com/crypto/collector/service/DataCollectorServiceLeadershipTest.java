@@ -195,7 +195,10 @@ class DataCollectorServiceLeadershipTest {
             for (int i = 0; i < 20; i++) {
                 Assertions.assertTimeoutPreemptively(Duration.ofSeconds(1), service::reconcileLeadershipOnce);
             }
-            Assertions.assertTrue(service.getLeadershipCoordinator().isLeadershipActive());
+            verify(stringRedisTemplate, times(20)).execute(
+                    org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                    org.mockito.ArgumentMatchers.<List<String>>any(), any(), any(), any());
+            Assertions.assertEquals("LEADER", service.getConnectionStatus().get("leadershipStatus"));
             Assertions.assertEquals(false, service.getConnectionStatus().get("collectorRuntimeActive"));
         } finally {
             release.countDown();

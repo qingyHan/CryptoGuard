@@ -2,6 +2,7 @@ package com.crypto.api.service.strategy;
 
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.common.entity.KlineData;
+
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Component;
@@ -64,7 +65,7 @@ public class RsiStrategy extends AbstractTradingStrategy {
         smooth = 1.0 / period;
         double resolvedOversold = doubleParam(params, "oversoldThreshold", "oversold", DEFAULT_OVERSOLD, 0.0, 100.0);
         double resolvedOverbought = doubleParam(params, "overboughtThreshold", "overbought", DEFAULT_OVERBOUGHT, 0.0, 100.0);
-        // FR-12：阈值颠倒时拒绝，不再悄悄换回默认阈值
+        // 阈值颠倒时拒绝，不再悄悄换回默认阈值
         requireOrderedThresholds(resolvedOversold, resolvedOverbought);
         oversoldThreshold = resolvedOversold;
         overboughtThreshold = resolvedOverbought;

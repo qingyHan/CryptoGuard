@@ -2,12 +2,14 @@ package com.crypto.collector.service;
 
 import com.crypto.collector.config.SymbolMappingProperties;
 import com.crypto.common.utils.JsonUtil;
-import lombok.extern.slf4j.Slf4j;
+
 import jakarta.annotation.PostConstruct;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
@@ -131,7 +133,7 @@ public class SymbolMappingClient {
     }
 
     private RestTemplate buildRestTemplate() {
-        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(properties.getConnectTimeoutMs());
         factory.setReadTimeout(properties.getReadTimeoutMs());
         return new RestTemplate(factory);

@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
 /**
- * 按消费组计算 Kafka 积压（N-12）。
+ * 按消费组计算 Kafka 积压。
  *
  * <p>此前 {@code consumerLag} 读取的 Redis 键 {@code monitor:kafka:consumer_lag} 没有任何写入方，
  * 接口恒报「积压 0」。这里以 broker 上各分区的最新位移减去消费组已提交位移计算：Flink 作业在

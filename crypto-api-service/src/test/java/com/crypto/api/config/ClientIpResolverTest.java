@@ -67,7 +67,7 @@ class ClientIpResolverTest {
     @Test
     void emptyTrustedList_treatsEverythingAsDirect() {
         ClientIpResolver none = new ClientIpResolver("");
-        assertEquals(0, none.trustedRangeCount());
+        assertFalse(none.isTrusted("10.0.0.1"));
         // 无可信代理 → 即便对端是内网也按直连，忽略 XFF
         assertEquals("10.0.0.1", none.resolve(req("10.0.0.1", "203.0.113.50", null)));
     }
@@ -75,7 +75,8 @@ class ClientIpResolverTest {
     @Test
     void invalidCidrIgnored_validOnesStillLoad() {
         ClientIpResolver r = new ClientIpResolver("not-a-cidr, 10.0.0.0/8, 999.999/8");
-        assertEquals(1, r.trustedRangeCount());
         assertTrue(r.isTrusted("10.1.2.3"));
+        assertFalse(r.isTrusted("203.0.113.1"));
+        assertEquals("203.0.113.50", r.resolve(req("10.1.2.3", "203.0.113.50", null)));
     }
 }

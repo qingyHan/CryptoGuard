@@ -6,22 +6,23 @@ import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
+import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.model.DqAggregateResult;
 import com.crypto.flink.model.DqDiagnosisRecord;
 import com.crypto.flink.schema.DecodedKafkaRecord;
 import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
 import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.DqDiagnosisClickHouseSink;
-import com.crypto.flink.config.KafkaSinkUtils;
+
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.AggregateFunction;
 import org.apache.flink.api.common.functions.OpenContext;
-import org.apache.flink.connector.kafka.source.KafkaSource;
-import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
-import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
+import org.apache.flink.connector.kafka.sink.KafkaSink;
+import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.streaming.api.datastream.AsyncDataStream;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -68,7 +69,7 @@ public class DqDiagnosticJob {
         String diagnoseApiUrl = params.get(
                 "diagnose.api.url",
                 "http://crypto-api:8080/api/internal/dq/diagnose");
-        // C-10：令牌经环境变量传入，不出现在程序参数与作业配置页
+        // 令牌经环境变量传入，不出现在程序参数与作业配置页
         String diagnoseApiToken = FlinkJobParameterUtils.resolveString(
                 params, "diagnose.api.token", null, "DQ_DIAGNOSE_API_TOKEN", "");
         boolean debugPrintEnabled = params.getBoolean("debug.print.enabled", false);

@@ -2,11 +2,12 @@ package com.crypto.api.service;
 
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 
 import java.util.Set;
 

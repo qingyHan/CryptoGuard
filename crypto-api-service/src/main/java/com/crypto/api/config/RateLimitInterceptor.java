@@ -1,6 +1,7 @@
 package com.crypto.api.config;
 
 import com.crypto.api.security.CurrentUserContext;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -13,12 +14,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 /**
  * API 速率限制拦截器（Redis 分布式版）
@@ -49,11 +52,11 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private final ConcurrentHashMap<String, LocalWindowCounter> localFallbackCounters = new ConcurrentHashMap<>();
 
     /**
-     * N-10：共享计数器失败后，这段时间内不再访问 Redis，直接按不可用处理（GENERAL 用本地计数，
+     * 共享计数器失败后，这段时间内不再访问 Redis，直接按不可用处理（GENERAL 用本地计数，
      * AUTH/HEAVY 照旧拒绝）；此前每个请求都要先等满 Redis 命令超时。
      */
     static final long REDIS_BACKOFF_MS = 15_000L;
-    private java.util.function.LongSupplier clock = System::currentTimeMillis;
+    private LongSupplier clock = System::currentTimeMillis;
     private volatile long redisUnavailableUntil;
 
     /**
@@ -166,18 +169,18 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     /** 用 AntPathMatcher 显式匹配路径，避免 contains("/backtest") 误中
      * /api/backtests/strategies 等只读端点；将来新增 @RateTier 注解可在此扩展。 */
-    private static final org.springframework.util.AntPathMatcher PATH_MATCHER =
-            new org.springframework.util.AntPathMatcher();
+    private static final AntPathMatcher PATH_MATCHER =
+            new AntPathMatcher();
     private static final java.util.List<String> AUTH_PATTERNS = java.util.List.of(
             "/api/auth/login", "/api/auth/register", "/api/auth/refresh");
     private static final java.util.List<String> HEAVY_PATTERNS = java.util.List.of(
             "/api/backtests/runs", "/api/backtests/runs/**",
-            // FR-13：只有提交任务属 HEAVY；GET/DELETE /jobs/{id} 是轮询与取消
+            // 只有提交任务属 HEAVY；GET/DELETE /jobs/{id} 是轮询与取消
             "/api/backtests/jobs",
             "/api/replay/**", "/api/cognition/chat/stream",
-            // N-11：调用大模型或跑重查询的认知端点
+            // 调用大模型或跑重查询的认知端点
             "/api/cognition/cep/**", "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions",
-            // FR-42：策略预览按区间回放 K 线
+            // 策略预览按区间回放 K 线
             "/api/strategies/preview");
 
     private Tier classifyTier(String uri) {

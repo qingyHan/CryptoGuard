@@ -7,10 +7,10 @@ import org.springframework.stereotype.Component;
 
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.function.LongSupplier;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 
 /**
  * 分布式锁主备选举协调器
@@ -175,7 +175,7 @@ public class CollectorLeadershipCoordinator {
             RenewOutcome outcome = isLeadershipActive() ? renewLeadershipLease() : RenewOutcome.LOST;
             if (outcome == RenewOutcome.UNREACHABLE && withinRenewSafetyMargin()) {
                 // Redis 不可达只说明所有权未知；本地截止时间以续约请求发出时刻为起点，早于 Redis 端过期，
-                // 在安全余量内继续采集并尽快重试，避免一次抖动就关闭全部交易所连接（N-03）。
+                // 在安全余量内继续采集并尽快重试，避免一次抖动就关闭全部交易所连接。
                 return;
             }
             if (outcome == RenewOutcome.RENEWED) {

@@ -3,6 +3,7 @@ package com.crypto.api.repository;
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -117,7 +118,7 @@ class ClickHouseArbitrageRepository {
             params.add(normalizedSymbol);
         }
         if (exchange != null && !exchange.isBlank()) {
-            // FR-40：采集端写小写交易所，筛选大小写不敏感
+            // 采集端写小写交易所，筛选大小写不敏感
             sql.append("AND (lower(high_exchange) = lower(?) OR lower(low_exchange) = lower(?)) ");
             params.add(exchange.trim());
             params.add(exchange.trim());

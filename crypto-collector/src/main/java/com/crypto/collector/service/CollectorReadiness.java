@@ -3,7 +3,7 @@ package com.crypto.collector.service;
 import java.util.Map;
 
 /**
- * 采集器就绪判定（N-13）。
+ * 采集器就绪判定。
  *
  * <p>存活（/collector/health）只说明进程在服务；就绪要回答「采集是否真的在发生」：</p>
  * <ul>

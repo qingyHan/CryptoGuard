@@ -32,7 +32,7 @@ final class DqIncidentRealtimePayloads {
 
     /**
      * 推送主题全局可见（市场数据质量不分租户），运维信息（操作人、备注、工单）只经 ADMIN / OPS 的接口读取
-     * （FR-28，D4-A）。前端合并推送时，缺失的字段保留接口读到的值。
+     * （该约束，D4-A）。前端合并推送时，缺失的字段保留接口读到的值。
      */
     private static Map<String, Object> withoutOperatorDetails(Map<String, Object> section) {
         Map<String, Object> publicSection = new LinkedHashMap<>(section);

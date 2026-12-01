@@ -9,8 +9,14 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.PaperTradingService;
-import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.backtest.BacktestRunExecutor;
+import com.crypto.api.service.support.BacktestRunPersistenceService;
+import com.crypto.api.service.support.PaperTradingSnapshot;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,12 +25,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.Timer;
-import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * 回测运行接口。统一使用无版本路径（接口已彻底移除 v1/v2 版本前缀）。
@@ -35,8 +38,8 @@ import java.util.Map;
 public class BacktestRunController {
 
     /** runId 格式：32 位十六进制（UUID 去横线） */
-    private static final java.util.regex.Pattern RUN_ID_PATTERN =
-            java.util.regex.Pattern.compile("[a-f0-9]{32}");
+    private static final Pattern RUN_ID_PATTERN =
+            Pattern.compile("[a-f0-9]{32}");
     private final BacktestRunExecutor runExecutor;
     private final BacktestRunStore backtestRunStore;
     private final BacktestRunPersistenceService persistenceService;
@@ -124,7 +127,7 @@ public class BacktestRunController {
         return ApiResponse.success(result.getEquityCurve());
     }
 
-    /** 运行标签（FR-15）：只读，与运行同样的访问规则。 */
+    /** 运行标签：只读，与运行同样的访问规则。 */
     @GetMapping("/runs/{runId}/tags")
     public ApiResponse<Map<String, Object>> getRunTags(@PathVariable String runId) {
         if (!RUN_ID_PATTERN.matcher(runId).matches()) {
@@ -140,7 +143,7 @@ public class BacktestRunController {
     }
 
     @PostMapping("/runs/{runId}/paper-trading-account")
-    public ApiResponse<com.crypto.api.service.support.PaperTradingSnapshot> createPaperTradingAccount(
+    public ApiResponse<PaperTradingSnapshot> createPaperTradingAccount(
             @PathVariable String runId) {
         if (!RUN_ID_PATTERN.matcher(runId).matches()) {
             throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid runId format");

@@ -1,27 +1,33 @@
 package com.crypto.api.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.config.StorageGovernanceProperties;
 import com.crypto.api.entity.DataRetentionPolicy;
 import com.crypto.api.entity.LifecycleJobRun;
 import com.crypto.api.entity.StorageUsageSnapshot;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
-import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.constants.MarketDataTables;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
@@ -34,12 +40,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import com.crypto.api.exception.BusinessException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import java.nio.file.AccessDeniedException;
-import java.nio.file.NoSuchFileException;
 import java.util.stream.Stream;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 存储治理服务
@@ -765,7 +766,7 @@ public class StorageGovernanceService {
                 + UUID.randomUUID().toString().substring(0, 8);
     }
 
-    /** 策略层 → 表与时间列；与 data_retention_policies 的种子一一对应（该约束，由 StorageGovernanceServiceTest 守护）。 */
+    /** 策略层映射到明确的表与时间列；迁移种子须通过真实预览分派验收。 */
     private static final Map<String, LayerTableMapping> MYSQL_LAYERS = Map.of(
             "MYSQL_ALERT_RECORDS", new LayerTableMapping("alert_records", "created_at"),
             "MYSQL_API_AUDIT_LOGS", new LayerTableMapping("api_audit_logs", "created_at"),
@@ -793,17 +794,6 @@ public class StorageGovernanceService {
             Map.entry("CLICKHOUSE_ADS_DQ_METRICS_1M", new LayerTableMapping("ads_dq_metrics_1m", "ts")),
             Map.entry("CLICKHOUSE_ADS_SOURCE_HEALTH_1M", new LayerTableMapping("ads_source_health_1m", "ts")),
             Map.entry("CLICKHOUSE_ADS_ARBITRAGE_ALERTS", new LayerTableMapping("ads_arbitrage_alerts", "detected_at")));
-
-    private static final java.util.Set<String> LAKEHOUSE_LAYERS =
-            java.util.Set.of("LAKEHOUSE_ODS", "LAKEHOUSE_DWD", "LAKEHOUSE_PARQUET");
-
-    /** 全部有清理目标的层。 */
-    static java.util.Set<String> mappedLayers() {
-        java.util.Set<String> layers = new java.util.TreeSet<>(MYSQL_LAYERS.keySet());
-        layers.addAll(CLICKHOUSE_LAYERS.keySet());
-        layers.addAll(LAKEHOUSE_LAYERS);
-        return layers;
-    }
 
     /** 启用了却没有清理目标的层是配置错误：任务记失败，不再静默跳过。 */
     private static LayerTableMapping requireMapping(Map<String, LayerTableMapping> layers, String layer) {

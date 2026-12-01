@@ -1,15 +1,16 @@
 package com.crypto.api.service;
 
-import com.crypto.api.exception.BizCode;
-import com.crypto.api.exception.BusinessException;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.entity.ModelRegistryAudit;
 import com.crypto.api.entity.ModelRegistryEntryEntity;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ModelRegistryAuditMapper;
 import com.crypto.api.repository.ModelRegistryEntryMapper;
-import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
+import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -411,22 +412,6 @@ public class ModelVersionRegistry {
                 safe.reason(),
                 safe.operator(),
                 now);
-    }
-
-    /** 只允许热加载已经完成审批并处于 ACTIVE 状态的不可变制品。 */
-    public PhysicalModelRegistryEntry requireActiveArtifact(String artifactUri) {
-        ensurePhysicalRegistryAvailable();
-        String safeUri = required(artifactUri, "artifactUri");
-        ModelRegistryEntryEntity entry = registryEntryMapper.selectOne(
-                new QueryWrapper<ModelRegistryEntryEntity>()
-                        .eq("artifact_uri", safeUri)
-                        .eq("status", "ACTIVE")
-                        .orderByDesc("promoted_at")
-                        .last("LIMIT 1"));
-        if (entry == null) {
-            throw new IllegalStateException("model artifact is not ACTIVE in the physical registry");
-        }
-        return toPhysicalEntry(entry);
     }
 
     private ModelRegistryRegistration sanitizeRegistration(ModelRegistryRegistration registration) {

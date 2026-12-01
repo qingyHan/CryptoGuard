@@ -1,24 +1,22 @@
 package com.crypto.api.config;
 
-import org.springframework.web.socket.handler.WebSocketHandlerDecorator;
-import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
-import org.springframework.web.socket.WebSocketSession;
-import org.springframework.web.socket.CloseStatus;
-import org.springframework.context.annotation.Bean;
-import com.crypto.api.websocket.WebSocketSessionRegistry;
-import com.crypto.api.websocket.WebSocketPushService;
-import com.crypto.api.security.JwtRevocationService;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.security.JwtAccessAuthentication;
+import com.crypto.api.security.JwtRevocationService;
 import com.crypto.api.security.RevocationStoreUnavailableException;
-import org.springframework.dao.DataAccessException;
-import org.springframework.messaging.MessageDeliveryException;
+import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.api.websocket.WebSocketSessionRegistry;
+
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DataAccessException;
 import org.springframework.lang.NonNull;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.MessageDeliveryException;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.simp.stomp.StompCommand;
@@ -26,11 +24,14 @@ import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
-
-import jakarta.annotation.PostConstruct;
+import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
+import org.springframework.web.socket.handler.WebSocketHandlerDecorator;
 
 /**
  * WebSocket STOMP配置。
@@ -154,7 +155,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 }
                 // 实时通道只负责服务端推送。客户端不能直接向 broker 主题注入伪造业务事件。
                 if (accessor != null && StompCommand.SEND.equals(accessor.getCommand())) {
-                    throw new org.springframework.messaging.MessageDeliveryException(
+                    throw new MessageDeliveryException(
                             "Client SEND is disabled; use authenticated REST commands");
                 }
                 // 订阅访问范围必须来自认证主体，不能仅凭可猜测的主题路径。
@@ -163,16 +164,16 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     if (!sessionRegistry.canSubscribe(accessor.getSessionId())) {
                         log.warn("拒绝实时订阅，无法确认会话授权: sessionId={}",
                                 accessor.getSessionId());
-                        throw new org.springframework.messaging.MessageDeliveryException(
+                        throw new MessageDeliveryException(
                                 "Token revoked or expired");
                     }
                     String dest = accessor.getDestination();
                     java.security.Principal user = accessor.getUser();
-                    if (!(user instanceof org.springframework.security.core.Authentication authentication)
+                    if (!(user instanceof Authentication authentication)
                             || !authentication.isAuthenticated() || dest == null || !isDestinationAllowed(dest, user)) {
                         log.warn("Reject STOMP SUBSCRIBE: user={} dest={}",
                                 user == null ? "anon" : user.getName(), dest);
-                        throw new org.springframework.messaging.MessageDeliveryException(
+                        throw new MessageDeliveryException(
                                 "Subscription not permitted: " + dest);
                     }
                 }
@@ -183,14 +184,14 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     /**
      * 实时订阅按公共、租户、用户和管理员范围校验。公共主题只列 WebSocketPushService 实际发送的
-     * （FR-33：/topic/market、/topic/dq、/topic/notification、/topic/heartbeat 无发布者，已移出）。
+     * （/topic/market、/topic/dq、/topic/notification、/topic/heartbeat 无发布者，已移出）。
      */
     private boolean isDestinationAllowed(String dest, java.security.Principal user) {
         if (dest.startsWith("/topic/tenant/")) {
             return isTenantDestinationAllowed(dest, user);
         }
         if (dest.startsWith("/topic/admin/")) {
-            return user instanceof org.springframework.security.core.Authentication a
+            return user instanceof Authentication a
                     && a.getAuthorities().stream().anyMatch(g -> "ROLE_ADMIN".equals(g.getAuthority()));
         }
         if (dest.startsWith("/user/")) {
@@ -221,7 +222,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         } catch (NumberFormatException ex) {
             return false;
         }
-        if (!(user instanceof org.springframework.security.core.Authentication authentication)
+        if (!(user instanceof Authentication authentication)
                 || !(authentication.getDetails() instanceof AuthContext context)) {
             return false;
         }

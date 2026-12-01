@@ -1,6 +1,7 @@
 package com.crypto.api.config;
 
 import com.crypto.api.security.JwtAuthenticationFilter;
+
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -9,6 +10,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -16,17 +18,17 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 
 /**
  * Spring Security 安全配置类
  */
 @Configuration
 @EnableWebSecurity
-// C-04：启用方法级鉴权，@PreAuthorize 与 URL 规则同时生效（此前注解未被处理）
-@org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity
+// 启用方法级鉴权，@PreAuthorize 与 URL 规则同时生效（此前注解未被处理）
+@EnableMethodSecurity
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -81,7 +83,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/market/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/backtests/strategies").permitAll()
 
-                        // N-11：组件内部监控、DQ 处置与确认记录（含操作人、工单、备注）、手动刷新行情只给 ADMIN / OPS；
+                        // 组件内部监控、DQ 处置与确认记录（含操作人、工单、备注）、手动刷新行情只给 ADMIN / OPS；
                         // 运行总览、DQ 事件态与处置计划仍对登录用户开放（前端普通用户在用）
                         .requestMatchers(HttpMethod.GET,
                                 "/api/monitor/kafka/**", "/api/monitor/flink/**", "/api/monitor/clickhouse/**",

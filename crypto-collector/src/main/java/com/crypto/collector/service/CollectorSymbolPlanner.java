@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Pure symbol planning helpers for connection grouping and source coverage tracking.
@@ -16,10 +17,10 @@ final class CollectorSymbolPlanner {
     }
 
     /**
-     * 一个交易所的采集计划（N-16，采集与融合共用）：显式白名单是采集范围的安全边界；映射表可能含尚未上线的候选
+     * 一个交易所的采集计划（该约束，采集与融合共用）：显式白名单是采集范围的安全边界；映射表可能含尚未上线的候选
      * 品种，不能覆盖白名单；只有未配置任何交易对时，才取映射表给出的集合。
      */
-    static List<String> plannedSymbols(List<String> configured, java.util.function.Supplier<List<String>> mapping) {
+    static List<String> plannedSymbols(List<String> configured, Supplier<List<String>> mapping) {
         if (configured != null && !configured.isEmpty()) {
             return configured;
         }

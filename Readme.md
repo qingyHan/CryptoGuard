@@ -9,15 +9,15 @@ CryptoGuard 是一个加密货币实时分析平台，当前聚焦“证据可�
 - Python Agent Sidecar：`crypto-cognition-py` 承担 Agent/LLM 推理、自然语言编译与解释主路径；Java 负责认证授权、业务事实、执行校验、状态与持久化。
 - Flink：`crypto-flink-jobs` 负责实时 ETL、质量门禁、聚合、CEP 规则匹配与信号链路。
 - ClickHouse：承载 ODS/DWD/DWS/ADS 分层分析数据。
-- React 19 + TypeScript 7（由历史 Vue3 基线重建）：`crypto-frontend` 提供行情、套利、告警、数据质量、Agent、回测与模拟盘工作台。
+- React 19 + TypeScript 7：`crypto-frontend` 提供行情、套利、告警、数据质量、Agent、回测与模拟盘工作台。
 
 ## 项目文档入口
 
 - 协作者与 Agent 最高规范入口：`AGENTS.md`、`docs/git-workflow.md`
+- 系统全景架构与数据流：`docs/architecture/system-overview.md`
 - 前端重建架构与领域契约：`docs/frontend-rebuild/`（`01-目标与原则.md` 至 `10-复盘与改进.md` 及 `domains/`）
-- 后端可靠性审查与整改交接：`docs/backend-review/06-全面审查.md`、`docs/backend-review/07-可靠性优化推进.md`、`docs/backend-review/08-可靠性整改交接.md`
-- AI 源码重建交接清单：`docs/development/ai-codebase-handoff.md`（接手入口，仍以当前源码为最高事实）。
-- 其余历史材料（`document/` 及 `docs/` 早期记录）只作为检索线索，不能覆盖当前源码事实。
+- 后端可靠性审查与整改交接：`docs/backend-review/06-全面审查.md`、`docs/backend-review/07-可靠性优化推进.md`、`docs/backend-review/08-可靠性整改交接.md`、`docs/backend-review/09-最终全面审查报告.md`
+- 当前逐项复核、阶段验收与剩余范围：`docs/backend-review/10-整改后全面复审.md`、`docs/backend-review/11-新增问题整改推进.md`、`docs/backend-review/12-项目整体收尾.md`。整体仍在收尾，历史报告标题不代表最终验收。
 
 ## 本地最小启动
 

@@ -1,31 +1,37 @@
 package com.crypto.api.config;
 
 import com.crypto.api.cognition.routing.CognitionPrincipalScope;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.entity.User;
-import com.crypto.api.repository.UserMapper;
 import com.crypto.api.repository.RoleMapper;
+import com.crypto.api.repository.UserMapper;
+import com.crypto.api.security.AuthContext;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.lang.NonNull;
-import org.springframework.core.env.Environment;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.time.Instant;
+import java.util.regex.Pattern;
 
 import static com.crypto.api.security.ProductionTokenPolicy.isProduction;
 import static com.crypto.api.security.ProductionTokenPolicy.validateProductionToken;
@@ -53,10 +59,10 @@ import static com.crypto.api.security.ProductionTokenPolicy.validateProductionTo
 @Component
 public final class InternalApiAuthInterceptor implements HandlerInterceptor {
 
-    private static final java.util.regex.Pattern REQUEST_ID_PATTERN =
-            java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$");
-    private static final java.util.regex.Pattern SCOPE_PATTERN =
-            java.util.regex.Pattern.compile("^agent\\.(chat|sessions)$");
+    private static final Pattern REQUEST_ID_PATTERN =
+            Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$");
+    private static final Pattern SCOPE_PATTERN =
+            Pattern.compile("^agent\\.(chat|sessions)$");
 
     private final List<byte[]> acceptedTokenBytes;
     private final boolean isTokenConfigured;
@@ -281,13 +287,13 @@ public final class InternalApiAuthInterceptor implements HandlerInterceptor {
                 .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase())
                 .distinct()
                 .toList();
-        var context = com.crypto.api.security.AuthContext.builder().userId(userId)
+        var context = AuthContext.builder().userId(userId)
                 .tenantId(tenantId).username(user.getUsername()).roles(roles).build();
-        var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+        var authentication = new UsernamePasswordAuthenticationToken(
                 context.getUsername(), null, roles.stream()
-                        .map(org.springframework.security.core.authority.SimpleGrantedAuthority::new).toList());
+                        .map(SimpleGrantedAuthority::new).toList());
         authentication.setDetails(context);
-        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(authentication);
+        SecurityContextHolder.getContext().setAuthentication(authentication);
         return true;
     }
 

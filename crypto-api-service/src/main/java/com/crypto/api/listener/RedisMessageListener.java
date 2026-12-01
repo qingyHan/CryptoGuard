@@ -1,9 +1,11 @@
 package com.crypto.api.listener;
 
-import com.crypto.api.websocket.WebSocketPushService;
 import com.crypto.api.service.MarketDataService;
-import com.crypto.common.utils.JsonUtil;
+import com.crypto.api.websocket.WebSocketPushService;
 import com.crypto.common.market.QuoteAvailability;
+import com.crypto.common.utils.JsonUtil;
+
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
@@ -13,7 +15,7 @@ import org.springframework.lang.NonNull;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
-import jakarta.annotation.PostConstruct;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
@@ -64,8 +66,8 @@ public class RedisMessageListener implements MessageListener {
     @Override
     public void onMessage(@NonNull Message message, @Nullable byte[] pattern) {
         try {
-            String channel = new String(message.getChannel(), java.nio.charset.StandardCharsets.UTF_8);
-            String body = new String(message.getBody(), java.nio.charset.StandardCharsets.UTF_8);
+            String channel = new String(message.getChannel(), StandardCharsets.UTF_8);
+            String body = new String(message.getBody(), StandardCharsets.UTF_8);
 
             log.debug("收到Redis消息，频道: {}", channel);
 

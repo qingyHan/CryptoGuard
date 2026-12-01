@@ -15,18 +15,17 @@ import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.DqRejectedTradeClickHouseSink;
 import com.crypto.flink.sink.DwdTradeClickHouseSink;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
+
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.api.common.serialization.SerializationSchema;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
-import org.apache.flink.api.common.serialization.SerializationSchema;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
-import org.apache.kafka.clients.producer.ProducerRecord;
-
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.MetricGroup;
 import org.apache.flink.metrics.SimpleCounter;
@@ -37,6 +36,7 @@ import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.streaming.api.functions.ProcessFunction;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.OutputTag;
+import org.apache.kafka.clients.producer.ProducerRecord;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -62,7 +62,7 @@ import java.util.function.Function;
 @Slf4j
 public class DwdEtlJob {
 
-    /** 补算 DQ 分数（缺少采集侧分数时）的最低阈值；采集侧已打分的只在分数为 0 时隔离（审查 R-05） */
+    /** 补算 DQ 分数（缺少采集侧分数时）的最低阈值；采集侧已打分的只在分数为 0 时隔离 */
     private static final BigDecimal DQ_SCORE_THRESHOLD = new BigDecimal("0.5000");
     private static final String DQ_STAGE_NAME = "DWD_ETL";
     private static final BigDecimal MAX_PRICE_OR_QUANTITY = new BigDecimal("9999999999.99999999");
@@ -233,7 +233,7 @@ public class DwdEtlJob {
             }
             return null;
         }
-        // 采集侧已打分（审查 R-05，用户决定）：分数随延迟连续下降，只用于融合价降权；DWD 只隔离分数为 0 的成交
+        // 采集侧已打分（审查 该约束，用户决定）：分数随延迟连续下降，只用于融合价降权；DWD 只隔离分数为 0 的成交
         // （数据无效，或延迟达到 120 秒、已不能当作实时成交）。迟到但仍有效的成交照常进 K 线，成交量不缺。
         if (event.getDqScore().signum() <= 0) {
             return buildRejectedEvent(

@@ -33,11 +33,6 @@ public class CognitionStreamAdmissionGuard {
         return acquired.get() ? new Permit(this, userId) : null;
     }
 
-    int activeFor(long userId) {
-        UserAdmission admission = activeByUser.get(userId);
-        return admission == null ? 0 : admission.active;
-    }
-
     private void release(long userId) {
         activeByUser.compute(userId, (ignored, admission) -> {
             if (admission == null || admission.active <= 0) {

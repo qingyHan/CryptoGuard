@@ -4,6 +4,7 @@ import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
 import com.crypto.common.utils.SymbolUtils;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -79,7 +80,7 @@ public class FusedMarketScheduler {
     }
 
     /**
-     * 只融合实际采集计划里的交易对（N-16）：与 DataCollectorService 同一规则（CollectorSymbolPlanner.plannedSymbols）。
+     * 只融合实际采集计划里的交易对：与 DataCollectorService 同一规则（CollectorSymbolPlanner.plannedSymbols）。
      * 此前加上目录里的全部活跃交易对，未采集的那些在来源健康里永远「降级」，全局覆盖率失真。
      */
     private Set<String> resolveStandardSymbols() {
