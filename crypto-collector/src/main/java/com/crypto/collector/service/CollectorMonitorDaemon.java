@@ -11,6 +11,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -333,7 +334,7 @@ public class CollectorMonitorDaemon {
     }
 
     static String buildReconnectGroupKey(String source, List<String> reconnectGroup, String fallbackSymbol) {
-        String effectiveSource = source == null ? "unknown" : source.trim().toLowerCase();
+        String effectiveSource = source == null ? "unknown" : source.trim().toLowerCase(Locale.ROOT);
         if (reconnectGroup == null || reconnectGroup.isEmpty()) {
             return effectiveSource + ":" + (fallbackSymbol == null ? "" : fallbackSymbol.trim());
         }

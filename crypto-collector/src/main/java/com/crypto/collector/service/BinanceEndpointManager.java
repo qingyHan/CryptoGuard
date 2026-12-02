@@ -1,12 +1,14 @@
 package com.crypto.collector.service;
 
 import com.crypto.collector.config.BinanceProperties;
+import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -111,7 +113,7 @@ public class BinanceEndpointManager {
             for (String symbol : symbols) {
                 String normalized = normalizeBinanceSubscriptionSymbol(symbol);
                 if (!normalized.isBlank()) {
-                    streams.add(normalized.toLowerCase() + "@trade");
+                    streams.add(normalized.toLowerCase(Locale.ROOT) + "@trade");
                 }
             }
         }
@@ -265,7 +267,7 @@ public class BinanceEndpointManager {
         if (symbol == null || symbol.isBlank()) {
             return "";
         }
-        return symbol.replace("-", "").trim().toUpperCase();
+        return SymbolUtils.toRawSymbol(symbol.trim());
     }
 
     // ==================== 重连退避 ====================
@@ -335,23 +337,7 @@ public class BinanceEndpointManager {
         if (rawSymbol == null || rawSymbol.isBlank()) {
             return null;
         }
-        String value = rawSymbol.trim().toUpperCase().replace("_", "-");
-        if (value.contains("-")) {
-            return value;
-        }
-        if (value.endsWith("USDT") && value.length() > 4) {
-            return value.substring(0, value.length() - 4) + "-USDT";
-        }
-        if (value.endsWith("USDC") && value.length() > 4) {
-            return value.substring(0, value.length() - 4) + "-USDC";
-        }
-        if (value.endsWith("BTC") && value.length() > 3) {
-            return value.substring(0, value.length() - 3) + "-BTC";
-        }
-        if (value.endsWith("ETH") && value.length() > 3) {
-            return value.substring(0, value.length() - 3) + "-ETH";
-        }
-        return value;
+        return SymbolUtils.normalizeSymbol(rawSymbol);
     }
 
     // ==================== 内部辅助方法 ====================
@@ -412,7 +398,7 @@ public class BinanceEndpointManager {
     }
 
     private boolean isBinanceRegionalRestrictionError(String message) {
-        String normalized = message == null ? "" : message.toLowerCase();
+        String normalized = message == null ? "" : message.toLowerCase(Locale.ROOT);
         return normalized.contains("status code 451")
                 || normalized.contains("status code 403")
                 || normalized.contains("forbidden")
@@ -421,7 +407,7 @@ public class BinanceEndpointManager {
     }
 
     private boolean isBinanceSymbolConstraintError(String message) {
-        String normalized = message == null ? "" : message.toLowerCase();
+        String normalized = message == null ? "" : message.toLowerCase(Locale.ROOT);
         return normalized.contains("invalid symbol")
                 || normalized.contains("unknown symbol")
                 || normalized.contains("status code 404")

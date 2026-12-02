@@ -16,6 +16,16 @@
 
 ## 1. 基础约定
 
+### 市场机器标识
+
+交易对、来源、策略类型及状态码的大小写转换使用 `Locale.ROOT`，不随 JVM 默认语言变化。
+风控配置的保存与解析、策略的保存与按交易对查询、策略监控共用 `SymbolUtils.normalizeSymbol`：
+`-`、`_`、`/` 统一为 `-`；无分隔符且以 USDT、USDC、BUSD、TUSD、DAI、BTC、ETH 结尾的完整交易对按该计价币拆分。
+例如 `linkusdt`、`link_usdt`、`link/usdt` 均对应 `LINK-USDT`，`ethusdc` 对应 `ETH-USDC`。
+未知计价币不自行猜测，使用有分隔符的完整交易对；策略仍要求属于可采集池，风控空交易对仍表示 `*`。
+自定义交易对与用户偏好还依据数据库计价币、首选计价币补全裸币名，属于各自领域规则。
+本次未新增端点或响应字段，未迁移已有错误身份记录；开发数据按 D32 清理重取，不将旧记录视为新规则下已校正的数据。
+
 ### 运维控制台目录
 
 `GET /api/admin/system/consoles` 仅 ADMIN/OPS 可读，返回原始 JSON 数组及 `Cache-Control: no-store`。

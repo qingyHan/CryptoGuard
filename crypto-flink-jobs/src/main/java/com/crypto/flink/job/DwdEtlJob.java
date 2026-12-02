@@ -43,6 +43,7 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
@@ -426,7 +427,7 @@ public class DwdEtlJob {
             if (reasonCode == null || reasonCode.isBlank()) {
                 return "UNKNOWN";
             }
-            return reasonCode.trim().toUpperCase().replaceAll("[^A-Z0-9_]", "_");
+            return reasonCode.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_]", "_");
         }
 
         record Snapshot(

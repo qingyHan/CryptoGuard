@@ -10,6 +10,7 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.SymbolUtils;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -606,10 +607,10 @@ public final class StrategyMonitorService {
             return List.copyOf(supportedSymbols);
         }
         
-        List<String> result = new ArrayList<>();
+        Set<String> result = new LinkedHashSet<>();
         for (String s : symbols.split(",")) {
-            String trimmed = s.trim().toUpperCase().replace('_', '-');
-            if (supportedSymbols.contains(trimmed)) {
+            String trimmed = normalizeSymbolToken(s);
+            if (trimmed != null && supportedSymbols.contains(trimmed)) {
                 result.add(trimmed);
             }
         }
@@ -620,7 +621,7 @@ public final class StrategyMonitorService {
             return List.of();
         }
 
-        return result;
+        return List.copyOf(result);
     }
 
     List<String> getSupportedSymbolsForMonitoring() {
@@ -661,10 +662,7 @@ public final class StrategyMonitorService {
         if (rawSymbol == null || rawSymbol.isBlank()) {
             return null;
         }
-        String normalized = rawSymbol.trim().toUpperCase().replace('_', '-');
-        if (!normalized.contains("-") && normalized.endsWith("USDT") && normalized.length() > 4) {
-            normalized = normalized.substring(0, normalized.length() - 4) + "-USDT";
-        }
+        String normalized = SymbolUtils.normalizeSymbol(rawSymbol);
         return normalized.isBlank() ? null : normalized;
     }
 

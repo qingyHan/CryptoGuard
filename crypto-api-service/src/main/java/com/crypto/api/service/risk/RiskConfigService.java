@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.entity.RiskExecutionConfig;
 import com.crypto.api.repository.RiskExecutionConfigMapper;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -238,7 +239,7 @@ public class RiskConfigService {
     }
 
     private String normalizeSymbol(String symbol) {
-        return symbol == null || symbol.isBlank() ? "*" : symbol.trim().toUpperCase();
+        return symbol == null || symbol.isBlank() ? "*" : SymbolUtils.normalizeSymbol(symbol);
     }
 
     private Long parseLong(Object value) {

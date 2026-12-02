@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 
 /** 资金费率采集、小时桶幂等和历史查询用例层。 */
 @Service
@@ -131,6 +132,6 @@ public class FundingRateHistoryService {
 
     private String normalizedExchange() {
         String exchange = properties.getExchange();
-        return exchange == null || exchange.isBlank() ? "binance" : exchange.trim().toLowerCase();
+        return exchange == null || exchange.isBlank() ? "binance" : exchange.trim().toLowerCase(Locale.ROOT);
     }
 }

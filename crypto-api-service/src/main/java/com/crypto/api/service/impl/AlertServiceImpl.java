@@ -41,6 +41,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -816,7 +817,7 @@ public class AlertServiceImpl implements AlertService {
     }
 
     private String buildFingerprint(AlertRecord alertRecord) {
-        String symbol = stringValue(alertRecord.getSymbol()).toUpperCase();
+        String symbol = stringValue(alertRecord.getSymbol()).toUpperCase(Locale.ROOT);
         String route = "";
         Map<String, Object> metadata = alertRecord.getMetadata();
         if (metadata != null) {
@@ -826,7 +827,7 @@ public class AlertServiceImpl implements AlertService {
         String raw = String.join("|",
                 stringValue(alertRecord.getTenantId()),
                 stringValue(alertRecord.getUserId()),
-                stringValue(alertRecord.getSourceExchange()).toLowerCase(),
+                stringValue(alertRecord.getSourceExchange()).toLowerCase(Locale.ROOT),
                 stringValue(alertRecord.getStrategyId()),
                 alertRecord.getAlertType() == null ? "UNKNOWN" : alertRecord.getAlertType().name(),
                 symbol,

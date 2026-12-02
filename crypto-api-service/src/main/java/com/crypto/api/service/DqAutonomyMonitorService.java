@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -62,7 +63,7 @@ public class DqAutonomyMonitorService {
         Map<String, Object> observedCommand = toMap(collectorStatus.get("dqRemediation"));
         boolean expectedActive = plan != null && plan.active();
         String expectedAction = plan == null ? "NONE" : stringValue(plan.action(), "NONE");
-        String expectedExchange = plan == null ? "" : stringValue(plan.exchange(), "").toUpperCase();
+        String expectedExchange = plan == null ? "" : stringValue(plan.exchange(), "").toUpperCase(Locale.ROOT);
         List<String> expectedSuppressedSymbols = plan == null ? List.of() : normalizeSymbols(plan.suppressedSymbols());
         List<String> observedActiveSymbols = activeSymbolsForExchange(collectorStatus, expectedExchange);
         boolean loadSheddingActive = toBoolean(collectorStatus.get("loadSheddingActive"));
@@ -147,7 +148,7 @@ public class DqAutonomyMonitorService {
                 false,
                 "UNKNOWN",
                 plan == null ? "NONE" : stringValue(plan.action(), "NONE"),
-                plan == null ? "" : stringValue(plan.exchange(), "").toUpperCase(),
+                plan == null ? "" : stringValue(plan.exchange(), "").toUpperCase(Locale.ROOT),
                 plan == null ? List.of() : normalizeSymbols(plan.suppressedSymbols()),
                 List.of(),
                 Map.of(),
@@ -199,7 +200,7 @@ public class DqAutonomyMonitorService {
         payload.put("active", toBoolean(command.get("active")));
         payload.put("action", stringValue(command.get("action"), "NONE"));
         payload.put("scope", stringValue(command.get("scope"), "NONE"));
-        payload.put("exchange", stringValue(command.get("exchange"), "").toUpperCase());
+        payload.put("exchange", stringValue(command.get("exchange"), "").toUpperCase(Locale.ROOT));
         payload.put("suppressedSymbols", normalizeSymbols(toStringList(command.get("suppressedSymbols"))));
         payload.put("forceLoadShedding", toBoolean(command.get("forceLoadShedding")));
         payload.put("pauseExchange", toBoolean(command.get("pauseExchange")));

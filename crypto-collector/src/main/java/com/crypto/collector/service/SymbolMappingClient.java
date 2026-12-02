@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -109,7 +110,7 @@ public class SymbolMappingClient {
         }
         String std = exchangeMap.get(sourceSymbol);
         if (std == null) {
-            std = exchangeMap.get(sourceSymbol.toUpperCase());
+            std = exchangeMap.get(sourceSymbol.toUpperCase(Locale.ROOT));
         }
         return std;
     }

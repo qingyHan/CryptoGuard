@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -265,7 +266,7 @@ public class MarketRealtimeController {
         if (source == null || source.isBlank()) {
             return "fused";
         }
-        String normalized = source.trim().toLowerCase();
+        String normalized = source.trim().toLowerCase(Locale.ROOT);
         return switch (normalized) {
             case "fused", "okx", "binance", "bybit" -> normalized;
             default -> "fused";

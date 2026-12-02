@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.entity.RiskExecutionConfig;
 import com.crypto.api.repository.RiskExecutionConfigMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.access.AccessDeniedException;
 
@@ -27,6 +29,25 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class RiskConfigServiceTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"linkusdt", "link_usdt", "link/usdt", "LINK-USDT"})
+    void savedAliasesAreSelectedByCanonicalMarketQueries(String symbol) {
+        var mapper = mock(RiskExecutionConfigMapper.class);
+        var service = new RiskConfigService(mapper, List.of());
+        RiskExecutionConfig saved = service.saveConfig(1L, 42L,
+                Map.of("symbol", symbol, "riskPct", "0.25", "configVersion", "risk-symbol-test"));
+        when(mapper.selectOne(anyQueryWrapper())).thenAnswer(call -> {
+            QueryWrapper<?> query = call.getArgument(0);
+            query.getSqlSegment();
+            return query.getParamNameValuePairs().containsValue(saved.getSymbol()) ? saved : null;
+        });
+
+        assertEquals("LINK-USDT", saved.getSymbol());
+        var resolved = service.resolve(1L, 42L, "LINK-USDT", null, null);
+        assertEquals("risk-symbol-test", resolved.configVersion());
+        assertEquals(0.25d, resolved.riskPct());
+    }
 
     @Test
     void incompleteIdentityCannotReadDefaultTenantOrCreateTenantPolicy() {

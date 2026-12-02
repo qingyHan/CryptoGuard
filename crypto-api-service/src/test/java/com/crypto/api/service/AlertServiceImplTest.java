@@ -16,6 +16,7 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
@@ -30,6 +31,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
 
@@ -45,7 +47,35 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
+@Isolated
 class AlertServiceImplTest {
+
+    @Test
+    void deduplicationIdentityIsIndependentOfTheJvmLanguage() {
+        Locale previous = Locale.getDefault();
+        Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale format = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            AlertRecord english = buildAlert("locale-en");
+            english.setSymbol("link-usdt");
+            english.setSourceExchange("BINANCE");
+            Locale.setDefault(Locale.US);
+            alertService.ingestAlert(english);
+
+            AlertRecord turkish = buildAlert("locale-tr");
+            turkish.setSymbol("link-usdt");
+            turkish.setSourceExchange("BINANCE");
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            alertService.ingestAlert(turkish);
+
+            assertNotNull(english.getFingerprint());
+            assertEquals(english.getFingerprint(), turkish.getFingerprint());
+        } finally {
+            Locale.setDefault(previous);
+            Locale.setDefault(Locale.Category.DISPLAY, display);
+            Locale.setDefault(Locale.Category.FORMAT, format);
+        }
+    }
 
     @Mock
     private AlertRecordMapper alertRecordMapper;

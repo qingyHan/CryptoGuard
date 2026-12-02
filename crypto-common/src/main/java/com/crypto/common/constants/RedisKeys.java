@@ -1,5 +1,7 @@
 package com.crypto.common.constants;
 
+import java.util.Locale;
+
 /**
  * Redis键常量
  * <p>
@@ -340,7 +342,7 @@ public final class RedisKeys {
         if (source == null || source.isBlank()) {
             throw new IllegalArgumentException("source must not be blank");
         }
-        return source.trim().toLowerCase();
+        return source.trim().toLowerCase(Locale.ROOT);
     }
 
     private static void validateSymbol(String symbol) {

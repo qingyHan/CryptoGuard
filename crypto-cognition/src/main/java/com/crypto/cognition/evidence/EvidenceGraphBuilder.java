@@ -418,7 +418,7 @@ public final class EvidenceGraphBuilder {
         Object provenance = source.get("provenance");
         if (provenance instanceof String s) {
             try {
-                return DataProvenance.valueOf(s.trim().toUpperCase());
+                return DataProvenance.valueOf(s.trim().toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException invalidProvenance) {
                 log.warn("Unknown evidence provenance '{}'; treating as UNKNOWN", s);
                 return DataProvenance.UNKNOWN;

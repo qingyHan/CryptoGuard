@@ -3,6 +3,7 @@ package com.crypto.collector.service;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -131,7 +132,7 @@ final class CollectorLoadSheddingPolicy {
             boolean effectiveLoadShedding) {
         List<String> reasons = new ArrayList<>();
         if (remediationPlan != null && remediationPlan.active()) {
-            reasons.add("dq_remediation:" + remediationPlan.action().toLowerCase());
+            reasons.add("dq_remediation:" + remediationPlan.action().toLowerCase(Locale.ROOT));
             if (!remediationPlan.exchange().isBlank()) {
                 reasons.add("exchange=" + remediationPlan.exchange());
             }

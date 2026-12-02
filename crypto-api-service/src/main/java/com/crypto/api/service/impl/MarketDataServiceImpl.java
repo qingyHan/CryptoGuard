@@ -696,7 +696,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         if (source == null || source.isBlank()) {
             return "fused";
         }
-        String normalized = source.trim().toLowerCase();
+        String normalized = source.trim().toLowerCase(Locale.ROOT);
         return switch (normalized) {
             case "okx", "binance", "bybit", "fused" -> normalized;
             default -> "fused";

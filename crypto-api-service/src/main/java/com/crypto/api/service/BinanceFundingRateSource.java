@@ -18,6 +18,7 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Locale;
 import java.util.Map;
 
 /** Binance USDⓈ-M {@code premiumIndex} 公共接口适配器。 */
@@ -80,7 +81,7 @@ public class BinanceFundingRateSource implements FundingRateSource {
                 BigDecimal.valueOf(fundingIntervalHours), 12, RoundingMode.HALF_UP);
 
         return new FundingRateSnapshot(
-                properties.getExchange().trim().toLowerCase(),
+                properties.getExchange().trim().toLowerCase(Locale.ROOT),
                 normalized,
                 exchangeSymbol,
                 bucketTime,
@@ -107,7 +108,7 @@ public class BinanceFundingRateSource implements FundingRateSource {
 
     private static void requireMatchingSymbol(Map<String, Object> body, String expectedSymbol) {
         Object raw = body.get("symbol");
-        String actual = raw == null ? "" : raw.toString().trim().toUpperCase();
+        String actual = raw == null ? "" : raw.toString().trim().toUpperCase(Locale.ROOT);
         if (!expectedSymbol.equals(actual)) {
             throw new IllegalStateException("资金费率数据源返回的交易对与请求不一致");
         }

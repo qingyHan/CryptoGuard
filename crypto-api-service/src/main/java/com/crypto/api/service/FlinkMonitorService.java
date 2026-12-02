@@ -421,7 +421,7 @@ public class FlinkMonitorService {
 
     private boolean isActiveFlinkState(String state) {
         if (state == null || state.isBlank()) return false;
-        return switch (state.toUpperCase()) {
+        return switch (state.toUpperCase(Locale.ROOT)) {
             case "RUNNING", "RESTARTING", "CREATED", "INITIALIZING", "DEPLOYING",
                  "RECONCILING", "CANCELLING", "FAILING" -> true;
             default -> false;

@@ -23,6 +23,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -679,7 +680,7 @@ public class DqIncidentMonitorService {
         if (exchange == null || exchange.isBlank()) {
             return "";
         }
-        String normalized = exchange.trim().toUpperCase();
+        String normalized = exchange.trim().toUpperCase(Locale.ROOT);
         return switch (normalized) {
             case "BINANCE", "OKX", "BYBIT" -> normalized;
             default -> normalized;

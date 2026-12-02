@@ -1,17 +1,20 @@
 package com.crypto.api.service;
 
 import com.crypto.api.entity.InstrumentDim;
+import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.repository.InstrumentDimMapper;
 import com.crypto.api.repository.SymbolConfigMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -19,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@Isolated
 class SymbolConfigServiceTest {
 
     @Mock
@@ -34,6 +38,31 @@ class SymbolConfigServiceTest {
         symbolConfigService = new SymbolConfigService();
         ReflectionTestUtils.setField(symbolConfigService, "symbolConfigMapper", symbolConfigMapper);
         ReflectionTestUtils.setField(symbolConfigService, "instrumentDimMapper", instrumentDimMapper);
+    }
+
+    @Test
+    void missingCandidateFilterUsesTheSameIdentityAcrossJvmLanguages() {
+        when(symbolConfigMapper.selectList(any())).thenReturn(List.of(
+                SymbolConfig.builder().symbol("link-usdt").build()));
+        when(instrumentDimMapper.selectList(any())).thenReturn(List.of(
+                InstrumentDim.builder().exchange("binance").stdSymbol("LINK-USDT")
+                        .baseCurrency("LINK").quoteCurrency("USDT").status(1).build(),
+                InstrumentDim.builder().exchange("binance").stdSymbol("BTC-USDT")
+                        .baseCurrency("BTC").quoteCurrency("USDT").status(1).build()));
+        Locale previous = Locale.getDefault();
+        Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale format = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            for (Locale locale : List.of(Locale.US, Locale.forLanguageTag("tr-TR"))) {
+                Locale.setDefault(locale);
+                var rows = symbolConfigService.getCandidateSymbols(true, "usdt", null, 1, true);
+                Assertions.assertEquals(List.of("BTC-USDT"), rows.stream().map(row -> row.get("symbol")).toList());
+            }
+        } finally {
+            Locale.setDefault(previous);
+            Locale.setDefault(Locale.Category.DISPLAY, display);
+            Locale.setDefault(Locale.Category.FORMAT, format);
+        }
     }
 
     @Test

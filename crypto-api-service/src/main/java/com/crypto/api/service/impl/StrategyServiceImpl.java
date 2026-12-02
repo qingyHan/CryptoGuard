@@ -11,6 +11,7 @@ import com.crypto.api.service.StrategyService;
 import com.crypto.api.service.SymbolConfigService;
 import com.crypto.common.exception.DataValidationException;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.SymbolUtils;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -396,10 +397,7 @@ public class StrategyServiceImpl implements StrategyService {
         if (rawSymbol == null || rawSymbol.isBlank()) {
             return null;
         }
-        String normalized = rawSymbol.trim().toUpperCase().replace('_', '-');
-        if (!normalized.contains("-") && normalized.endsWith("USDT") && normalized.length() > 4) {
-            normalized = normalized.substring(0, normalized.length() - 4) + "-USDT";
-        }
+        String normalized = SymbolUtils.normalizeSymbol(rawSymbol);
         if (normalized.length() > 32) {
             return null;
         }

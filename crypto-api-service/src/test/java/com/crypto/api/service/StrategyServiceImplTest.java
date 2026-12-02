@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
@@ -13,6 +14,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -29,6 +32,18 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class StrategyServiceImplTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ethusdc", "eth_usdc", "eth/usdc", "ETH-USDC"})
+    void symbolLookupUsesTheSameIdentityAsStrategyPersistence(String symbol) {
+        authenticateStrategyUser("ROLE_USER");
+        strategyService.getStrategiesBySymbol(symbol);
+        ArgumentCaptor<QueryWrapper<StrategyConfig>> query = com.crypto.api.testsupport.MockitoGenericSupport.queryWrapperCaptor();
+        verify(strategyConfigMapper).selectList(query.capture());
+        query.getValue().getSqlSegment();
+
+        Assertions.assertTrue(query.getValue().getParamNameValuePairs().containsValue("ETH-USDC"));
+    }
 
     @Mock
     private StrategyConfigMapper strategyConfigMapper;
@@ -167,19 +182,22 @@ class StrategyServiceImplTest {
     @Test
     void createStrategyShouldNormalizeAndDeduplicateSymbols() {
         authenticateStrategyUser("ROLE_USER");
-        mockCollectableSymbols();
+        when(symbolConfigService.getCollectableSymbols()).thenReturn(List.of(
+                SymbolConfig.builder().symbol("BTC-USDT").build(),
+                SymbolConfig.builder().symbol("ETH-USDT").build(),
+                SymbolConfig.builder().symbol("ETH-USDC").build()));
         when(strategyConfigMapper.insert(any(StrategyConfig.class))).thenAnswer(invocation -> {
             StrategyConfig strategy = invocation.getArgument(0);
             strategy.setId(101L);
             return 1;
         });
 
-        StrategyConfig created = strategyService.createStrategy(baseStrategy("btcusdt, ETH_USDT,btc-usdt"));
-        Assertions.assertEquals("BTC-USDT,ETH-USDT", created.getSymbols());
+        StrategyConfig created = strategyService.createStrategy(baseStrategy("btcusdt, ETH_USDT,btc-usdt, ethusdc, eth/usdc"));
+        Assertions.assertEquals("BTC-USDT,ETH-USDT,ETH-USDC", created.getSymbols());
 
         ArgumentCaptor<StrategyConfig> captor = ArgumentCaptor.forClass(StrategyConfig.class);
         verify(strategyConfigMapper).insert(captor.capture());
-        Assertions.assertEquals("BTC-USDT,ETH-USDT", captor.getValue().getSymbols());
+        Assertions.assertEquals("BTC-USDT,ETH-USDT,ETH-USDC", captor.getValue().getSymbols());
     }
 
     private void mockCollectableSymbols() {

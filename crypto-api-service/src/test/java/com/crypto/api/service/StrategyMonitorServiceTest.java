@@ -36,14 +36,18 @@ class StrategyMonitorServiceTest {
 
     @Test
     void getStrategySymbolsShouldMatchNormalizedDashedSymbols() {
+        when(symbolConfigService.getCollectableSymbols()).thenReturn(List.of(
+                SymbolConfig.builder().symbol("BTC-USDT").build(),
+                SymbolConfig.builder().symbol("ETH-USDT").build(),
+                SymbolConfig.builder().symbol("ETH-USDC").build()));
         StrategyMonitorService service = newService(mockRedisTemplate());
 
         StrategyConfig strategy = StrategyConfig.builder()
                 .id(1L)
-                .symbols("btc_usdt, ETH-USDT")
+                .symbols("btc_usdt, ,ETH-USDT, ethusdc, ETH/USDC")
                 .build();
 
-        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), service.getStrategySymbols(strategy));
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT", "ETH-USDC"), service.getStrategySymbols(strategy));
     }
 
     @Test

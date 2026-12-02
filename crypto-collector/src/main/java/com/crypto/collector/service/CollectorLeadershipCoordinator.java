@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -353,7 +354,7 @@ public class CollectorLeadershipCoordinator {
     }
 
     private void updateLeadershipStatus(String nextStatus, String reason) {
-        String status = nextStatus == null || nextStatus.isBlank() ? "UNKNOWN" : nextStatus.trim().toUpperCase();
+        String status = nextStatus == null || nextStatus.isBlank() ? "UNKNOWN" : nextStatus.trim().toUpperCase(Locale.ROOT);
         String previous = leadershipStatus.getAndSet(status);
         leadershipReason.set(reason == null ? "" : reason);
         if (!status.equals(previous)) {

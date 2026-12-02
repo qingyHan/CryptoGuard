@@ -36,6 +36,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -336,7 +337,7 @@ public class StorageGovernanceService {
         if (jobType == null || jobType.isBlank()) {
             return JOB_TYPE_RETENTION_CYCLE;
         }
-        return jobType.trim().toUpperCase();
+        return jobType.trim().toUpperCase(Locale.ROOT);
     }
 
     private static String boundedErrorSummary(String summary) {
@@ -348,7 +349,7 @@ public class StorageGovernanceService {
         if (triggerMode == null || triggerMode.isBlank()) {
             return "manual";
         }
-        String normalized = triggerMode.trim().toLowerCase();
+        String normalized = triggerMode.trim().toLowerCase(Locale.ROOT);
         if (!"auto".equals(normalized) && !"manual".equals(normalized)) {
             return "manual";
         }
@@ -374,7 +375,7 @@ public class StorageGovernanceService {
     }
 
     private long applyPolicy(DataRetentionPolicy policy, boolean dryRun) {
-        String layer = policy.getLayer().toUpperCase();
+        String layer = policy.getLayer().toUpperCase(Locale.ROOT);
         int ttlDays = Math.max(1, policy.getTtlDays());
 
         if (layer.startsWith("MYSQL_")) {

@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -402,7 +403,7 @@ public class SourceHealthService {
         if (source == null || source.isBlank()) {
             return false;
         }
-        return switch (source.toLowerCase()) {
+        return switch (source.toLowerCase(Locale.ROOT)) {
             case "okx" -> true;
             case "binance" -> binanceProperties.isEnabled();
             case "bybit" -> bybitProperties.isEnabled();

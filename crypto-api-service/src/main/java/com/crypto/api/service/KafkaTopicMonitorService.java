@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -125,7 +126,7 @@ public class KafkaTopicMonitorService {
         double mps = MonitoringUtils.toDouble(messagesPerSecond);
         long lastMessageTs = MonitoringUtils.toLong(lastMessageTime);
         long ageMs = lastMessageTs > 0L ? Math.max(now - lastMessageTs, 0L) : -1L;
-        String explicitStatus = statusObj == null ? "" : String.valueOf(statusObj).trim().toUpperCase();
+        String explicitStatus = statusObj == null ? "" : String.valueOf(statusObj).trim().toUpperCase(Locale.ROOT);
         String producer = producerObj == null ? "" : String.valueOf(producerObj).trim();
         boolean hasObservation = lastMessageTs > 0L
                 || received > 0L

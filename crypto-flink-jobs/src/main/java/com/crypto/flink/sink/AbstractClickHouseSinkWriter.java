@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ScheduledFuture;
 
 /**
@@ -272,7 +273,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         while (current != null) {
             String message = current.getMessage();
             if (message != null) {
-                String normalized = message.toLowerCase();
+                String normalized = message.toLowerCase(Locale.ROOT);
                 if (normalized.contains("memory_limit_exceeded")
                         || normalized.contains("memory limit exceeded")
                         || normalized.contains("overcommittracker")) {

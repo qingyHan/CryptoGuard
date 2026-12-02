@@ -27,6 +27,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 回测数据加载服务
@@ -126,13 +127,13 @@ public class BacktestDataService {
 
     public static String normalizeEngineMode(String mode) {
         if (mode == null || mode.isBlank()) return "BAR";
-        String n = mode.trim().toUpperCase();
+        String n = mode.trim().toUpperCase(Locale.ROOT);
         return "TICK".equals(n) ? "TICK" : "BAR";
     }
 
     public static String normalizeDataSource(String source) {
         if (source == null || source.isBlank()) return "KLINE";
-        String n = source.trim().toUpperCase();
+        String n = source.trim().toUpperCase(Locale.ROOT);
         return "TRADE".equals(n) ? "TRADE" : "KLINE";
     }
 

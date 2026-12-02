@@ -14,6 +14,7 @@ import com.crypto.common.constants.KafkaTopics;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.BlockingDeque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -628,7 +629,7 @@ public class TradeEventProcessor {
                 .replace('/', '-')
                 .replace('_', '-')
                 .replace(" ", "")
-                .toUpperCase();
+                .toUpperCase(Locale.ROOT);
     }
 
     private String firstNonBlank(String primary, String secondary) {

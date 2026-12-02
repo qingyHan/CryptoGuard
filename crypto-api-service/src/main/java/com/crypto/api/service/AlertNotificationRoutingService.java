@@ -26,6 +26,7 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
@@ -425,8 +426,8 @@ public class AlertNotificationRoutingService {
     }
 
     private boolean matchesSymbol(String pattern, String symbol) {
-        String normalizedPattern = safeString(pattern, "*").trim().toUpperCase();
-        String normalizedSymbol = safeString(symbol, "").trim().toUpperCase();
+        String normalizedPattern = safeString(pattern, "*").trim().toUpperCase(Locale.ROOT);
+        String normalizedSymbol = safeString(symbol, "").trim().toUpperCase(Locale.ROOT);
         if ("*".equals(normalizedPattern)) {
             return true;
         }
@@ -532,7 +533,7 @@ public class AlertNotificationRoutingService {
     }
 
     private String normalizeExternalChannel(String channel) {
-        String normalized = safeString(channel, CHANNEL_WEBHOOK).trim().toUpperCase();
+        String normalized = safeString(channel, CHANNEL_WEBHOOK).trim().toUpperCase(Locale.ROOT);
         return EXTERNAL_CHANNELS.contains(normalized) ? normalized : CHANNEL_WEBHOOK;
     }
 
