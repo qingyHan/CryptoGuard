@@ -301,6 +301,11 @@ jobs:
           cache: npm
           cache-dependency-path: crypto-frontend/package-lock.json
 
+      - name: Audit frontend dependency lock
+        run: |
+          mkdir -p test-reports
+          npm audit --package-lock-only --ignore-scripts --audit-level=info --json > test-reports/npm-audit.json
+
       - name: Install dependencies
         run: npm ci
 
@@ -328,12 +333,14 @@ jobs:
       - name: Full frontend Playwright regression
         run: npm run test:e2e
 
-      - name: Preserve frontend browser evidence
+      - name: Preserve frontend test and audit evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: frontend-browser-evidence
-          path: crypto-frontend/test-results/
+          path: |
+            crypto-frontend/test-results/
+            crypto-frontend/test-reports/npm-audit.json
           if-no-files-found: ignore
           retention-days: 7
 
