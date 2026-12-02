@@ -1,5 +1,7 @@
 package com.crypto.api.service.support;
 
+import com.crypto.api.service.risk.AccountPositionProvider.AccountSnapshot;
+import com.crypto.api.service.risk.RiskExecutionPolicy;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
 
@@ -11,19 +13,17 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Pure calculation engine that turns an analysis signal into bounded execution intent.
+ * Pure calculation engine for advisory execution intent based on market and account evidence.
+ * Live execution requires a separate account adapter and snapshot freshness contract.
  */
 public final class RealtimeRiskDecisionEngine {
 
-    private static final BigDecimal DEFAULT_ACCOUNT_EQUITY = new BigDecimal("10000");
-    private static final double DEFAULT_RISK_PCT = 1.0d;
-    private static final double MIN_RISK_PCT = 0.1d;
-    private static final double MAX_RISK_PCT = 5.0d;
     private static final double MIN_CONFIDENCE = 45.0d;
     private static final double MAX_NOTIONAL_RATIO = 0.5d;
     private static final double REWARD_RISK_RATIO = 2.0d;
-    private static final double PORTFOLIO_EXPOSURE_WARN_PCT = 50.0d;
-    private static final double PORTFOLIO_EXPOSURE_LIMIT_PCT = 65.0d;
+    private static final int POSITION_SIZE_SCALE = 8;
+    private static final String ACCOUNT_POSITION_UNKNOWN = "ACCOUNT_POSITION_UNKNOWN";
+    private static final String ORDER_BELOW_PRECISION = "ORDER_BELOW_PRECISION";
     private static final double VAR_95_MULTIPLIER = 1.65d;
     private static final double EXPECTED_SHORTFALL_MULTIPLIER = 1.25d;
 
@@ -34,11 +34,12 @@ public final class RealtimeRiskDecisionEngine {
             String symbol,
             BigDecimal currentPrice,
             Map<String, Object> confluence,
-            BigDecimal accountEquity,
-            Double requestedRiskPct) {
+            RiskExecutionPolicy policy,
+            AccountSnapshot accountSnapshot) {
 
-        BigDecimal equity = sanitizeEquity(accountEquity);
-        double riskPct = sanitizeRiskPct(requestedRiskPct);
+        BigDecimal equity = policy.accountEquity();
+        double riskPct = policy.riskPct();
+        boolean hasAccountEvidence = accountSnapshot != null && accountSnapshot.hasPositionEvidence();
         Double measuredConfidence = MonitoringUtils.toNullableDouble(value(confluence, "confidence"));
         if (measuredConfidence != null && (measuredConfidence < 0.0d || measuredConfidence > 100.0d)) {
             measuredConfidence = null;
@@ -71,22 +72,28 @@ public final class RealtimeRiskDecisionEngine {
             reasons.add("RISK_FLAG_BLOCKED");
         }
 
-        boolean preliminaryActionable = reasons.isEmpty();
+        boolean preliminaryActionable = reasons.isEmpty() && hasAccountEvidence;
         double sizeMultiplier = preliminaryActionable ? sizeMultiplier(status, riskFlags) : 0.0d;
         double stopDistanceBps = stopDistanceBps(status, riskFlags);
 
         OrderMath tentativeOrder = preliminaryActionable
                 ? calculateOrder(side, entryPrice, equity, riskPct, sizeMultiplier, stopDistanceBps)
-                : OrderMath.noTrade(entryPrice, stopDistanceBps);
+                : OrderMath.noTrade(entryPrice);
+        boolean orderBelowPrecision = preliminaryActionable && !tentativeOrder.hasRepresentableSize();
+        BigDecimal currentExposure = hasAccountEvidence ? accountSnapshot.currentExposure() : null;
         Map<String, Object> portfolioRisk = buildPortfolioRisk(
-                confluence, tentativeOrder, equity, riskPct, stopDistanceBps, riskFlags);
+                currentExposure, tentativeOrder, policy, riskFlags, orderBelowPrecision);
         Map<String, Object> preTradeGate = buildPreTradeGate(portfolioRisk);
-        if (preliminaryActionable && "BLOCK".equals(preTradeGate.get("status"))) {
+        if (!hasAccountEvidence) {
+            reasons.add(ACCOUNT_POSITION_UNKNOWN);
+        } else if (orderBelowPrecision) {
+            reasons.add(ORDER_BELOW_PRECISION);
+        } else if (preliminaryActionable && !Boolean.TRUE.equals(preTradeGate.get("allowed"))) {
             reasons.add("PORTFOLIO_RISK_BLOCKED=" + preTradeGate.get("primaryReason"));
         }
 
         boolean actionable = reasons.isEmpty();
-        OrderMath order = actionable ? tentativeOrder : OrderMath.noTrade(entryPrice, stopDistanceBps);
+        OrderMath order = actionable ? tentativeOrder : OrderMath.noTrade(entryPrice);
 
         String decisionStatus = resolveDecisionStatus(actionable, validPrice, reasons);
         String action = actionable ? ("LONG".equals(side) ? "OPEN_LONG" : "OPEN_SHORT") : "NO_TRADE";
@@ -103,15 +110,16 @@ public final class RealtimeRiskDecisionEngine {
         source.put("riskFlags", riskFlags);
 
         Map<String, Object> profile = new LinkedHashMap<>();
-        profile.put("accountEquity", scaleMoney(equity));
+        profile.put("accountEquity", hasAccountEvidence ? scaleMoney(equity) : null);
         profile.put("riskPct", roundDouble(riskPct));
-        profile.put("riskAmount", scaleMoney(equity.multiply(BigDecimal.valueOf(riskPct / 100.0d))));
-        profile.put("effectiveRiskAmount", order.maxLossAmount());
+        profile.put("riskAmount", portfolioRisk.get("riskBudget"));
+        profile.put("effectiveRiskAmount", hasAccountEvidence ? scaleMoney(order.maxLossAmount()) : null);
         profile.put("minConfidence", MIN_CONFIDENCE);
         profile.put("maxNotionalRatio", MAX_NOTIONAL_RATIO);
-        profile.put("maxNotional", scaleMoney(equity.multiply(BigDecimal.valueOf(MAX_NOTIONAL_RATIO))));
-        profile.put("portfolioExposureWarnPct", roundDouble(PORTFOLIO_EXPOSURE_WARN_PCT));
-        profile.put("portfolioExposureLimitPct", roundDouble(PORTFOLIO_EXPOSURE_LIMIT_PCT));
+        profile.put("maxNotional", hasAccountEvidence
+                ? scaleMoney(equity.multiply(BigDecimal.valueOf(MAX_NOTIONAL_RATIO))) : null);
+        profile.put("portfolioExposureWarnPct", policy.exposureWarnPct());
+        profile.put("portfolioExposureLimitPct", policy.exposureLimitPct());
         profile.put("rewardRiskRatio", REWARD_RISK_RATIO);
         profile.put("stopDistanceBps", roundDouble(stopDistanceBps));
         profile.put("sizeMultiplier", roundDouble(sizeMultiplier));
@@ -120,18 +128,18 @@ public final class RealtimeRiskDecisionEngine {
         position.put("side", side);
         position.put("entryPrice", scalePrice(entryPrice));
         position.put("quantity", order.positionSize());
-        position.put("notional", order.positionNotional());
-        position.put("maxLossAmount", order.maxLossAmount());
+        position.put("notional", scaleMoney(order.positionNotional()));
+        position.put("maxLossAmount", scaleMoney(order.maxLossAmount()));
 
         Map<String, Object> orderIntent = new LinkedHashMap<>();
         orderIntent.put("action", action);
         orderIntent.put("side", side);
         orderIntent.put("entryPrice", scalePrice(entryPrice));
-        orderIntent.put("stopLossPrice", order.stopLossPrice());
-        orderIntent.put("takeProfitPrice", order.takeProfitPrice());
+        orderIntent.put("stopLossPrice", scalePrice(order.stopLossPrice()));
+        orderIntent.put("takeProfitPrice", scalePrice(order.takeProfitPrice()));
         orderIntent.put("positionSize", order.positionSize());
-        orderIntent.put("positionNotional", order.positionNotional());
-        orderIntent.put("maxLossAmount", order.maxLossAmount());
+        orderIntent.put("positionNotional", scaleMoney(order.positionNotional()));
+        orderIntent.put("maxLossAmount", scaleMoney(order.maxLossAmount()));
         orderIntent.put("riskRewardRatio", REWARD_RISK_RATIO);
         orderIntent.put("cappedByMaxNotional", order.cappedByMaxNotional());
 
@@ -166,27 +174,25 @@ public final class RealtimeRiskDecisionEngine {
         BigDecimal takeProfit = takeProfitPrice(side, entryPrice, stopDistanceBps * REWARD_RISK_RATIO);
         BigDecimal perUnitRisk = entryPrice.subtract(stopLoss).abs();
         if (perUnitRisk.compareTo(BigDecimal.ZERO) <= 0) {
-            return OrderMath.noTrade(entryPrice, stopDistanceBps);
+            return OrderMath.noTrade(entryPrice);
         }
 
         BigDecimal riskAmount = equity
-                .multiply(BigDecimal.valueOf(riskPct / 100.0d))
+                .multiply(BigDecimal.valueOf(riskPct).movePointLeft(2))
                 .multiply(BigDecimal.valueOf(sizeMultiplier));
-        BigDecimal rawQuantity = riskAmount.divide(perUnitRisk, 8, RoundingMode.HALF_UP);
-        BigDecimal rawNotional = rawQuantity.multiply(entryPrice);
         BigDecimal maxNotional = equity.multiply(BigDecimal.valueOf(MAX_NOTIONAL_RATIO));
 
-        boolean capped = rawNotional.compareTo(maxNotional) > 0;
-        BigDecimal finalNotional = capped ? maxNotional : rawNotional;
-        BigDecimal finalQuantity = finalNotional.divide(entryPrice, 8, RoundingMode.HALF_UP);
-        BigDecimal finalMaxLoss = finalQuantity.multiply(perUnitRisk);
+        boolean capped = riskAmount.multiply(entryPrice).compareTo(maxNotional.multiply(perUnitRisk)) > 0;
+        BigDecimal finalQuantity = capped
+                ? maxNotional.divide(entryPrice, POSITION_SIZE_SCALE, RoundingMode.DOWN)
+                : riskAmount.divide(perUnitRisk, POSITION_SIZE_SCALE, RoundingMode.DOWN);
 
         return new OrderMath(
-                scalePrice(stopLoss),
-                scalePrice(takeProfit),
-                scaleQuantity(finalQuantity),
-                scaleMoney(finalNotional),
-                scaleMoney(finalMaxLoss),
+                stopLoss,
+                takeProfit,
+                finalQuantity,
+                finalQuantity.multiply(entryPrice),
+                finalQuantity.multiply(perUnitRisk),
                 capped);
     }
 
@@ -252,7 +258,8 @@ public final class RealtimeRiskDecisionEngine {
         }
         if (reasons.stream().anyMatch(reason ->
                 reason.startsWith("RISK_FLAG_BLOCKED")
-                        || reason.startsWith("PORTFOLIO_RISK_BLOCKED"))) {
+                        || reason.startsWith("PORTFOLIO_RISK_BLOCKED")
+                        || ORDER_BELOW_PRECISION.equals(reason))) {
             return "BLOCKED";
         }
         return "WATCH_ONLY";
@@ -283,20 +290,6 @@ public final class RealtimeRiskDecisionEngine {
         return "LOW";
     }
 
-    private static BigDecimal sanitizeEquity(BigDecimal accountEquity) {
-        if (accountEquity == null || accountEquity.compareTo(BigDecimal.ZERO) <= 0) {
-            return DEFAULT_ACCOUNT_EQUITY;
-        }
-        return accountEquity;
-    }
-
-    private static double sanitizeRiskPct(Double requestedRiskPct) {
-        if (requestedRiskPct == null || requestedRiskPct.isNaN() || requestedRiskPct.isInfinite()) {
-            return DEFAULT_RISK_PCT;
-        }
-        return Math.max(MIN_RISK_PCT, Math.min(MAX_RISK_PCT, requestedRiskPct));
-    }
-
     private static Object value(Map<String, Object> map, String key) {
         return map == null ? null : map.get(key);
     }
@@ -307,52 +300,58 @@ public final class RealtimeRiskDecisionEngine {
     }
 
     private static Map<String, Object> buildPortfolioRisk(
-            Map<String, Object> confluence,
+            BigDecimal currentExposure,
             OrderMath tentativeOrder,
-            BigDecimal equity,
-            double riskPct,
-            double stopDistanceBps,
-            List<String> riskFlags) {
-        BigDecimal currentExposure = equity.multiply(BigDecimal.valueOf(currentExposurePct(confluence) / 100.0d));
-        BigDecimal projectedExposure = currentExposure.add(tentativeOrder.positionNotional());
-        double projectedExposurePct = pctOfEquity(projectedExposure, equity);
-
+            RiskExecutionPolicy policy,
+            List<String> riskFlags,
+            boolean orderBelowPrecision) {
+        BigDecimal equity = policy.accountEquity();
+        BigDecimal projectedExposure = null;
+        BigDecimal valueAtRisk95 = null;
+        BigDecimal expectedShortfall95 = null;
+        BigDecimal riskBudget = null;
         double correlationMultiplier = correlationMultiplier(riskFlags);
-        BigDecimal stopRisk = tentativeOrder.positionNotional()
-                .multiply(BigDecimal.valueOf(stopDistanceBps / 10000.0d));
-        BigDecimal valueAtRisk95 = stopRisk
-                .multiply(BigDecimal.valueOf(VAR_95_MULTIPLIER))
-                .multiply(BigDecimal.valueOf(correlationMultiplier));
-        BigDecimal expectedShortfall95 = valueAtRisk95.multiply(BigDecimal.valueOf(EXPECTED_SHORTFALL_MULTIPLIER));
-        BigDecimal riskBudget = equity.multiply(BigDecimal.valueOf(riskPct / 100.0d));
-
         List<String> gateReasons = new ArrayList<>();
-        if (projectedExposurePct > PORTFOLIO_EXPOSURE_LIMIT_PCT) {
-            gateReasons.add("EXPOSURE_LIMIT_EXCEEDED");
-        } else if (projectedExposurePct > PORTFOLIO_EXPOSURE_WARN_PCT) {
-            gateReasons.add("EXPOSURE_WARN_THRESHOLD");
+        String gateStatus = "UNKNOWN";
+        if (currentExposure == null) {
+            gateReasons.add(ACCOUNT_POSITION_UNKNOWN);
+        } else {
+            if (orderBelowPrecision) {
+                gateReasons.add(ORDER_BELOW_PRECISION);
+            }
+            projectedExposure = currentExposure.add(tentativeOrder.positionNotional());
+            BigDecimal projectedExposureTimes100 = projectedExposure.movePointRight(2);
+            if (projectedExposureTimes100.compareTo(equity.multiply(policy.exposureLimitPct())) > 0) {
+                gateReasons.add("EXPOSURE_LIMIT_EXCEEDED");
+            } else if (projectedExposureTimes100.compareTo(equity.multiply(policy.exposureWarnPct())) > 0) {
+                gateReasons.add("EXPOSURE_WARN_THRESHOLD");
+            }
+            valueAtRisk95 = tentativeOrder.maxLossAmount()
+                    .multiply(BigDecimal.valueOf(VAR_95_MULTIPLIER))
+                    .multiply(BigDecimal.valueOf(correlationMultiplier));
+            expectedShortfall95 = valueAtRisk95.multiply(BigDecimal.valueOf(EXPECTED_SHORTFALL_MULTIPLIER));
+            riskBudget = equity.multiply(BigDecimal.valueOf(policy.riskPct()).movePointLeft(2));
+            if (valueAtRisk95.compareTo(riskBudget) > 0) {
+                gateReasons.add("VAR_EXCEEDS_RISK_BUDGET");
+            }
+            if (correlationMultiplier > 1.0d) {
+                gateReasons.add("CORRELATION_STRESS_MULTIPLIER");
+            }
+            gateStatus = orderBelowPrecision || gateReasons.contains("EXPOSURE_LIMIT_EXCEEDED") ? "BLOCK"
+                    : gateReasons.isEmpty() ? "PASS" : "WARN";
         }
-        if (valueAtRisk95.compareTo(riskBudget) > 0) {
-            gateReasons.add("VAR_EXCEEDS_RISK_BUDGET");
-        }
-        if (correlationMultiplier > 1.0d) {
-            gateReasons.add("CORRELATION_STRESS_MULTIPLIER");
-        }
-
-        String gateStatus = gateReasons.contains("EXPOSURE_LIMIT_EXCEEDED") ? "BLOCK"
-                : gateReasons.isEmpty() ? "PASS" : "WARN";
 
         Map<String, Object> portfolioRisk = new LinkedHashMap<>();
         portfolioRisk.put("currentExposure", scaleMoney(currentExposure));
         portfolioRisk.put("projectedExposure", scaleMoney(projectedExposure));
-        portfolioRisk.put("currentExposurePct", roundDouble(currentExposurePct(confluence)));
-        portfolioRisk.put("projectedExposurePct", roundDouble(projectedExposurePct));
-        portfolioRisk.put("exposureWarnPct", roundDouble(PORTFOLIO_EXPOSURE_WARN_PCT));
-        portfolioRisk.put("exposureLimitPct", roundDouble(PORTFOLIO_EXPOSURE_LIMIT_PCT));
+        portfolioRisk.put("currentExposurePct", pctOfEquity(currentExposure, equity));
+        portfolioRisk.put("projectedExposurePct", pctOfEquity(projectedExposure, equity));
+        portfolioRisk.put("exposureWarnPct", policy.exposureWarnPct());
+        portfolioRisk.put("exposureLimitPct", policy.exposureLimitPct());
         portfolioRisk.put("valueAtRisk95", scaleMoney(valueAtRisk95));
-        portfolioRisk.put("valueAtRiskPct", roundDouble(pctOfEquity(valueAtRisk95, equity)));
+        portfolioRisk.put("valueAtRiskPct", pctOfEquity(valueAtRisk95, equity));
         portfolioRisk.put("expectedShortfall95", scaleMoney(expectedShortfall95));
-        portfolioRisk.put("expectedShortfallPct", roundDouble(pctOfEquity(expectedShortfall95, equity)));
+        portfolioRisk.put("expectedShortfallPct", pctOfEquity(expectedShortfall95, equity));
         portfolioRisk.put("riskBudget", scaleMoney(riskBudget));
         portfolioRisk.put("correlationMultiplier", roundDouble(correlationMultiplier));
         portfolioRisk.put("gateStatus", gateStatus);
@@ -364,23 +363,14 @@ public final class RealtimeRiskDecisionEngine {
         List<String> reasons = portfolioRisk.get("gateReasons") instanceof List<?> rawReasons
                 ? rawReasons.stream().map(String::valueOf).toList()
                 : List.of();
-        String status = stringValue(portfolioRisk.get("gateStatus"), "PASS");
+        String status = stringValue(portfolioRisk.get("gateStatus"), "UNKNOWN");
         Map<String, Object> preTradeGate = new LinkedHashMap<>();
         preTradeGate.put("status", status);
-        preTradeGate.put("allowed", !"BLOCK".equals(status));
+        preTradeGate.put("allowed", "PASS".equals(status) || "WARN".equals(status));
         preTradeGate.put("primaryReason", reasons.isEmpty() ? "NONE" : reasons.get(0));
         preTradeGate.put("reasons", reasons);
         preTradeGate.put("evaluatedAt", DateTimeUtil.nowUtc());
         return preTradeGate;
-    }
-
-    private static double currentExposurePct(Map<String, Object> confluence) {
-        Object pctValue = value(confluence, "portfolioExposurePct");
-        if (pctValue != null) {
-            return clampPct(toDouble(pctValue, 0.0d));
-        }
-        double ratio = toDouble(value(confluence, "portfolioExposureRatio"), 0.0d);
-        return clampPct(ratio <= 1.0d ? ratio * 100.0d : ratio);
     }
 
     private static double correlationMultiplier(List<String> riskFlags) {
@@ -392,20 +382,8 @@ public final class RealtimeRiskDecisionEngine {
         return stressed ? 1.15d : 1.0d;
     }
 
-    private static double pctOfEquity(BigDecimal value, BigDecimal equity) {
-        if (equity.compareTo(BigDecimal.ZERO) <= 0) {
-            return 0.0d;
-        }
-        return value.divide(equity, 8, RoundingMode.HALF_UP)
-                .multiply(BigDecimal.valueOf(100.0d))
-                .doubleValue();
-    }
-
-    private static double clampPct(double value) {
-        if (Double.isNaN(value) || Double.isInfinite(value)) {
-            return 0.0d;
-        }
-        return Math.max(0.0d, Math.min(100.0d, value));
+    private static BigDecimal pctOfEquity(BigDecimal value, BigDecimal equity) {
+        return value == null ? null : value.movePointRight(2).divide(equity, 4, RoundingMode.HALF_UP);
     }
 
     private static String stringValue(Object value, String fallback) {
@@ -413,20 +391,6 @@ public final class RealtimeRiskDecisionEngine {
             return fallback;
         }
         return String.valueOf(value);
-    }
-
-    private static double toDouble(Object value, double fallback) {
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        if (value == null) {
-            return fallback;
-        }
-        try {
-            return Double.parseDouble(String.valueOf(value));
-        } catch (Exception ex) {
-            return fallback;
-        }
     }
 
     private static List<String> stringList(Object value) {
@@ -441,14 +405,10 @@ public final class RealtimeRiskDecisionEngine {
     }
 
     private static BigDecimal scaleMoney(BigDecimal value) {
-        return value.setScale(2, RoundingMode.HALF_UP);
+        return value == null ? null : value.setScale(2, RoundingMode.HALF_UP);
     }
 
     private static BigDecimal scalePrice(BigDecimal value) {
-        return value.setScale(8, RoundingMode.HALF_UP);
-    }
-
-    private static BigDecimal scaleQuantity(BigDecimal value) {
         return value.setScale(8, RoundingMode.HALF_UP);
     }
 
@@ -460,14 +420,17 @@ public final class RealtimeRiskDecisionEngine {
             BigDecimal maxLossAmount,
             boolean cappedByMaxNotional
     ) {
-        static OrderMath noTrade(BigDecimal entryPrice, double stopDistanceBps) {
-            BigDecimal price = entryPrice == null ? BigDecimal.ZERO : entryPrice;
+        boolean hasRepresentableSize() {
+            return positionSize.signum() > 0 && scaleMoney(positionNotional).signum() > 0;
+        }
+
+        static OrderMath noTrade(BigDecimal entryPrice) {
             return new OrderMath(
-                    scalePrice(price),
-                    scalePrice(price),
-                    BigDecimal.ZERO.setScale(8, RoundingMode.HALF_UP),
-                    BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
-                    BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+                    entryPrice,
+                    entryPrice,
+                    BigDecimal.ZERO.setScale(POSITION_SIZE_SCALE),
+                    BigDecimal.ZERO,
+                    BigDecimal.ZERO,
                     false);
         }
     }

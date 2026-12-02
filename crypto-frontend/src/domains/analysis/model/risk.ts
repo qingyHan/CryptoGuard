@@ -1,18 +1,24 @@
 /**
  * The real-time risk decision of one pair (`GET /analysis/risk/decision`, RealtimeRiskDecisionEngine),
  * read whole: the decision, the order it would place, the risk profile, the portfolio risk and the
- * pre-trade gate, the configuration it used and whether an account is connected. The gate is what a
+ * pre-trade gate, its configuration and whether account evidence is available. The gate is what a
  * trader must not miss: a gate the backend did not report is unknown, never "passed".
  * `riskPct` and every `*Pct` are percentages already.
  */
 import { booleanIn, isRecord, momentIn, numberIn, recordAt, textIn, textsIn } from '@/shared/lib/fields'
+import { directionOfText, type Direction } from './report'
 
-export type GateStatus = 'PASS' | 'WARN' | 'BLOCK'
+export type GateStatus = 'PASS' | 'WARN' | 'BLOCK' | 'UNKNOWN'
 
 const isGate = (value: string | undefined): value is GateStatus =>
-  value === 'PASS' || value === 'WARN' || value === 'BLOCK'
+  value === 'PASS' || value === 'WARN' || value === 'BLOCK' || value === 'UNKNOWN'
 
-export const GATE_TEXT: Readonly<Record<GateStatus, string>> = { PASS: '通过', WARN: '警告', BLOCK: '阻断' }
+export const GATE_TEXT: Readonly<Record<GateStatus, string>> = {
+  PASS: '通过',
+  WARN: '警告',
+  BLOCK: '阻断',
+  UNKNOWN: '未知',
+}
 
 export const DECISION_TEXT: Readonly<Record<string, string>> = {
   READY: '可执行',
@@ -33,7 +39,7 @@ export const ACTION_TEXT: Readonly<Record<string, string>> = {
   NO_TRADE: '不交易',
 }
 
-export const SIDE_TEXT: Readonly<Record<string, string>> = { LONG: '多', SHORT: '空', FLAT: '空仓' }
+export const SIDE_TEXT: Readonly<Record<string, string>> = { LONG: '多', SHORT: '空', FLAT: '无方向' }
 
 export interface RiskDecision {
   status: string | undefined
@@ -41,6 +47,7 @@ export interface RiskDecision {
   action: string | undefined
   side: string | undefined
   signal: string | undefined
+  marketDirection: Direction | undefined
   /** 0–100. */
   confidence: number | undefined
   reasons: readonly string[]
@@ -88,7 +95,7 @@ export interface RiskDecision {
   account: {
     connected: boolean | undefined
     provider: string | undefined
-    /** Why no account is connected, as the backend says. */
+    /** Why the account position snapshot was unavailable, as the backend says. */
     reason: string | undefined
   }
   generatedAt: number | undefined
@@ -97,6 +104,7 @@ export interface RiskDecision {
 /** GET /analysis/risk/decision. */
 export function riskDecisionFrom(data: unknown): RiskDecision {
   if (!isRecord(data)) throw new TypeError('The risk decision is not an object.')
+  const source = recordAt(data, 'source')
   const intent = recordAt(data, 'orderIntent')
   const profile = recordAt(data, 'riskProfile')
   const portfolio = recordAt(data, 'portfolioRisk')
@@ -110,7 +118,8 @@ export function riskDecisionFrom(data: unknown): RiskDecision {
     action: textIn(data, 'action'),
     side: textIn(data, 'side'),
     signal: textIn(data, 'signal'),
-    confidence: numberIn(data, 'confidence'),
+    marketDirection: directionOfText(textIn(source, 'dominantDirection')),
+    confidence: numberIn(source, 'confidence') ?? numberIn(data, 'confidence'),
     reasons: textsIn(data, 'reasons'),
     intent: {
       entry: numberIn(intent, 'entryPrice'),
@@ -169,11 +178,14 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   CONFIDENCE_BELOW_MIN: '置信度低于下限',
   RISK_FLAG_BLOCKED: '风险标记阻断',
   PORTFOLIO_RISK_BLOCKED: '组合风险阻断',
+  ACCOUNT_POSITION_UNKNOWN: '账户持仓未知',
+  ORDER_BELOW_PRECISION: '建议订单低于精度下限',
   EXPOSURE_LIMIT_EXCEEDED: '敞口超过上限',
   EXPOSURE_WARN_THRESHOLD: '敞口超过预警线',
   VAR_EXCEEDS_RISK_BUDGET: 'VaR 超过风险预算',
   CORRELATION_STRESS_MULTIPLIER: '相关性压力系数生效',
-  'external-account-adapter-not-configured': '未配置外部账户适配器，使用配置中的权益',
+  'external-account-adapter-not-configured': '未配置外部账户适配器',
+  'invalid-snapshot': '账户快照无效',
 }
 
 /** A reason code in words, keeping its detail: `CONFLUENCE_NOT_ACTIONABLE=INSUFFICIENT_DATA`. */

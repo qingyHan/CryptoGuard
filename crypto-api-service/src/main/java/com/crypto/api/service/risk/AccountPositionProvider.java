@@ -24,12 +24,18 @@ public interface AccountPositionProvider {
             return new AccountSnapshot(false, provider, null, null, Map.of("reason", reason));
         }
 
+        public boolean hasPositionEvidence() {
+            return available && accountEquity != null && accountEquity.signum() > 0
+                    && currentExposure != null && currentExposure.signum() >= 0;
+        }
+
         public Map<String, Object> toMap() {
+            boolean hasEvidence = hasPositionEvidence();
             Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("available", available);
+            payload.put("available", hasEvidence);
             payload.put("provider", provider);
-            payload.put("accountEquity", accountEquity);
-            payload.put("currentExposure", currentExposure);
+            payload.put("accountEquity", hasEvidence ? accountEquity : null);
+            payload.put("currentExposure", hasEvidence ? currentExposure : null);
             payload.put("metadata", metadata == null ? Map.of() : metadata);
             return payload;
         }

@@ -3,10 +3,12 @@ package com.crypto.api.service.risk;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.entity.RiskExecutionConfig;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.RiskExecutionConfigMapper;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
@@ -27,14 +29,18 @@ public class RiskConfigService {
 
     private static final BigDecimal DEFAULT_ACCOUNT_EQUITY = new BigDecimal("10000");
     private static final BigDecimal DEFAULT_RISK_PCT = new BigDecimal("1.0");
+    private static final BigDecimal DEFAULT_EXPOSURE_WARN_PCT = new BigDecimal("50.0");
+    private static final BigDecimal DEFAULT_EXPOSURE_LIMIT_PCT = new BigDecimal("65.0");
+    private static final BigDecimal MAX_STORED_EXPOSURE_PCT = new BigDecimal("9999.9999");
+    private static final BigDecimal MAX_STORED_ACCOUNT_EQUITY = new BigDecimal("999999999999.99999999");
 
     private final RiskExecutionConfigMapper configMapper;
     private final List<AccountPositionProvider> accountPositionProviders;
 
     public RiskConfigService(RiskExecutionConfigMapper configMapper,
             List<AccountPositionProvider> accountPositionProviders) {
-        this.configMapper = configMapper;
-        this.accountPositionProviders = accountPositionProviders == null ? List.of() : accountPositionProviders;
+        this.configMapper = Objects.requireNonNull(configMapper);
+        this.accountPositionProviders = List.copyOf(accountPositionProviders);
     }
 
     public ResolvedRiskContext resolve(
@@ -44,33 +50,36 @@ public class RiskConfigService {
             BigDecimal requestedAccountEquity,
             Double requestedRiskPct) {
         requireTenant(tenantId);
+        if (requestedRiskPct != null && !Double.isFinite(requestedRiskPct)) {
+            throw BusinessException.badRequest("riskPct 必须是有限数值");
+        }
+        if (requestedAccountEquity != null && requestedAccountEquity.signum() <= 0) {
+            throw BusinessException.badRequest("accountEquity 必须大于 0");
+        }
         RiskExecutionConfig config = selectConfig(tenantId, userId, normalizeSymbol(symbol));
+        if (config != null) {
+            validateStoredConfig(config);
+        }
         AccountPositionProvider.AccountSnapshot accountSnapshot = resolveAccountSnapshot(config, tenantId, userId, symbol);
         BigDecimal effectiveEquity = firstPositive(
                 requestedAccountEquity,
-                accountSnapshot == null ? null : accountSnapshot.accountEquity(),
+                accountSnapshot.hasPositionEvidence() ? accountSnapshot.accountEquity() : null,
                 config == null ? null : config.getAccountEquity(),
                 DEFAULT_ACCOUNT_EQUITY);
         BigDecimal effectiveRiskPct = sanitizeRiskPct(requestedRiskPct == null
                 ? (config == null ? DEFAULT_RISK_PCT : config.getRiskPct())
                 : BigDecimal.valueOf(requestedRiskPct));
-        String configVersion = config == null || isBlank(config.getConfigVersion())
-                ? "risk-default"
-                : config.getConfigVersion();
-
-        return new ResolvedRiskContext(
+        RiskExecutionPolicy policy = new RiskExecutionPolicy(
                 effectiveEquity,
                 effectiveRiskPct.doubleValue(),
-                accountSnapshot == null ? AccountPositionProvider.AccountSnapshot.unavailable("CONFIG_FALLBACK", "no-provider") : accountSnapshot,
-                config == null ? null : config,
-                configVersion);
+                config == null ? DEFAULT_EXPOSURE_WARN_PCT : config.getExposureWarnPct(),
+                config == null ? DEFAULT_EXPOSURE_LIMIT_PCT : config.getExposureLimitPct());
+        return new ResolvedRiskContext(policy, accountSnapshot, config,
+                config == null ? "risk-default" : config.getConfigVersion());
     }
 
     public List<RiskExecutionConfig> listConfigs(Long tenantId, Long userId) {
         requireTenant(tenantId);
-        if (configMapper == null) {
-            return List.of();
-        }
         QueryWrapper<RiskExecutionConfig> wrapper = new QueryWrapper<>();
         wrapper.eq("tenant_id", tenantId);
         if (userId != null) {
@@ -93,13 +102,26 @@ public class RiskConfigService {
             boolean canManageTenantScope) {
         requireTenant(tenantId);
         requireUser(userId);
-        if (configMapper == null) {
-            throw new IllegalStateException("risk config mapper is unavailable");
-        }
         Map<String, Object> safeRequest = request == null ? Map.of() : request;
         boolean tenantScope = parseBoolean(safeRequest.get("tenantScope"), false);
         if (tenantScope && !canManageTenantScope) {
             throw new AccessDeniedException("Tenant scoped risk config requires ADMIN or OPS role");
+        }
+        BigDecimal exposureWarnPct = parseDecimal(safeRequest, "exposureWarnPct", DEFAULT_EXPOSURE_WARN_PCT);
+        BigDecimal exposureLimitPct = parseDecimal(safeRequest, "exposureLimitPct", DEFAULT_EXPOSURE_LIMIT_PCT);
+        if (!RiskExecutionPolicy.validExposureThresholds(exposureWarnPct, exposureLimitPct)) {
+            throw BusinessException.badRequest("敞口告警阈值须非负，阻断阈值须大于 0，告警阈值不得高于阻断阈值");
+        }
+        if (!fitsDecimalColumn(exposureWarnPct, MAX_STORED_EXPOSURE_PCT, 4)
+                || !fitsDecimalColumn(exposureLimitPct, MAX_STORED_EXPOSURE_PCT, 4)) {
+            throw BusinessException.badRequest("敞口阈值最多支持 4 位整数和 4 位小数");
+        }
+        BigDecimal accountEquity = parseDecimal(safeRequest, "accountEquity", DEFAULT_ACCOUNT_EQUITY);
+        if (accountEquity.signum() <= 0) {
+            throw BusinessException.badRequest("accountEquity 必须大于 0");
+        }
+        if (!fitsDecimalColumn(accountEquity, MAX_STORED_ACCOUNT_EQUITY, 8)) {
+            throw BusinessException.badRequest("accountEquity 最多支持 12 位整数和 8 位小数");
         }
         LocalDateTime now = DateTimeUtil.nowUtc();
         RiskExecutionConfig config = RiskExecutionConfig.builder()
@@ -107,10 +129,10 @@ public class RiskConfigService {
                 .tenantId(tenantId)
                 .userId(tenantScope ? null : userId)
                 .symbol(normalizeSymbol(stringValue(safeRequest.get("symbol"), "*")))
-                .riskPct(sanitizeRiskPct(parseBigDecimal(safeRequest.get("riskPct"), DEFAULT_RISK_PCT)))
-                .accountEquity(firstPositive(parseBigDecimal(safeRequest.get("accountEquity"), DEFAULT_ACCOUNT_EQUITY), DEFAULT_ACCOUNT_EQUITY))
-                .exposureWarnPct(parseBigDecimal(safeRequest.get("exposureWarnPct"), new BigDecimal("50.0")))
-                .exposureLimitPct(parseBigDecimal(safeRequest.get("exposureLimitPct"), new BigDecimal("65.0")))
+                .riskPct(sanitizeRiskPct(parseDecimal(safeRequest, "riskPct", DEFAULT_RISK_PCT)))
+                .accountEquity(accountEquity)
+                .exposureWarnPct(exposureWarnPct)
+                .exposureLimitPct(exposureLimitPct)
                 .accountProvider(stringValue(safeRequest.get("accountProvider"), "CONFIG_FALLBACK"))
                 .configVersion(stringValue(safeRequest.get("configVersion"), "risk-config-" + now))
                 .enabled(parseBoolean(safeRequest.get("enabled"), true))
@@ -143,7 +165,7 @@ public class RiskConfigService {
     public boolean deleteConfig(Long tenantId, Long userId, Long id, boolean canManageTenantScope) {
         requireTenant(tenantId);
         requireUser(userId);
-        if (configMapper == null || id == null || id <= 0) {
+        if (id == null || id <= 0) {
             return false;
         }
         QueryWrapper<RiskExecutionConfig> wrapper = new QueryWrapper<>();
@@ -168,9 +190,6 @@ public class RiskConfigService {
     }
 
     private RiskExecutionConfig selectConfig(Long tenantId, Long userId, String symbol) {
-        if (configMapper == null) {
-            return null;
-        }
         QueryWrapper<RiskExecutionConfig> wrapper = new QueryWrapper<>();
         wrapper.eq("tenant_id", tenantId)
                 .eq("enabled", true)
@@ -183,13 +202,20 @@ public class RiskConfigService {
                 })
                 .in("symbol", List.of(symbol, "*"))
                 .last("ORDER BY CASE WHEN user_id IS NULL THEN 1 ELSE 0 END, CASE WHEN symbol = '*' THEN 1 ELSE 0 END, id DESC LIMIT 1");
-        try {
-            return configMapper.selectOne(wrapper);
-        } catch (Exception ex) {
-            log.warn("Resolve risk config failed: tenantId={}, userId={}, symbol={}, reason={}",
-                    tenantId, userId, symbol, ex.getMessage());
-            return null;
+        return configMapper.selectOne(wrapper);
+    }
+
+    private void validateStoredConfig(RiskExecutionConfig config) {
+        if (config.getAccountEquity() == null || config.getAccountEquity().signum() <= 0
+                || config.getRiskPct() == null || config.getRiskPct().signum() <= 0
+                || !RiskExecutionPolicy.validExposureThresholds(config.getExposureWarnPct(), config.getExposureLimitPct())
+                || isBlank(config.getConfigVersion())) {
+            throw new DataRetrievalFailureException("Invalid persisted realtime risk policy");
         }
+    }
+
+    private static boolean fitsDecimalColumn(BigDecimal value, BigDecimal maxValue, int maxScale) {
+        return value.compareTo(maxValue) <= 0 && value.stripTrailingZeros().scale() <= maxScale;
     }
 
     private AccountPositionProvider.AccountSnapshot resolveAccountSnapshot(
@@ -214,9 +240,13 @@ public class RiskConfigService {
             String symbol) {
         try {
             AccountPositionProvider.AccountSnapshot snapshot = provider.getSnapshot(tenantId, userId, symbol);
-            return snapshot == null
-                    ? AccountPositionProvider.AccountSnapshot.unavailable(provider.providerType(), "empty-snapshot")
-                    : snapshot;
+            if (snapshot == null) {
+                return AccountPositionProvider.AccountSnapshot.unavailable(provider.providerType(), "empty-snapshot");
+            }
+            if (snapshot.available() && !snapshot.hasPositionEvidence()) {
+                return AccountPositionProvider.AccountSnapshot.unavailable(provider.providerType(), "invalid-snapshot");
+            }
+            return snapshot;
         } catch (Exception ex) {
             log.warn("Account position provider failed: provider={}, symbol={}, reason={}",
                     provider.providerType(), symbol, ex.getMessage());
@@ -226,7 +256,8 @@ public class RiskConfigService {
 
     private BigDecimal sanitizeRiskPct(BigDecimal value) {
         BigDecimal candidate = firstPositive(value, DEFAULT_RISK_PCT);
-        return candidate.max(new BigDecimal("0.1")).min(new BigDecimal("5.0")).setScale(4, RoundingMode.HALF_UP);
+        return candidate.max(RiskExecutionPolicy.MIN_RISK_PCT).min(RiskExecutionPolicy.MAX_RISK_PCT)
+                .setScale(4, RoundingMode.HALF_UP);
     }
 
     private BigDecimal firstPositive(BigDecimal... values) {
@@ -253,14 +284,14 @@ public class RiskConfigService {
         }
     }
 
-    private BigDecimal parseBigDecimal(Object value, BigDecimal fallback) {
-        if (value == null || String.valueOf(value).isBlank()) {
+    private BigDecimal parseDecimal(Map<String, Object> request, String field, BigDecimal fallback) {
+        if (!request.containsKey(field)) {
             return fallback;
         }
         try {
-            return new BigDecimal(String.valueOf(value));
+            return new BigDecimal(String.valueOf(request.get(field)).trim());
         } catch (NumberFormatException ex) {
-            return fallback;
+            throw BusinessException.badRequest(field + " 必须是有效数值");
         }
     }
 
@@ -283,21 +314,24 @@ public class RiskConfigService {
     }
 
     public record ResolvedRiskContext(
-            BigDecimal accountEquity,
-            Double riskPct,
+            RiskExecutionPolicy policy,
             AccountPositionProvider.AccountSnapshot accountSnapshot,
             RiskExecutionConfig sourceConfig,
             String configVersion) {
 
-        public BigDecimal currentExposure() {
-            return accountSnapshot == null ? null : accountSnapshot.currentExposure();
+        public BigDecimal accountEquity() {
+            return policy.accountEquity();
+        }
+
+        public double riskPct() {
+            return policy.riskPct();
         }
 
         public Map<String, Object> configPayload() {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("configVersion", configVersion);
-            payload.put("effectiveAccountEquity", accountEquity);
-            payload.put("effectiveRiskPct", riskPct);
+            payload.put("effectiveAccountEquity", accountEquity());
+            payload.put("effectiveRiskPct", riskPct());
             payload.put("source", sourceConfig == null ? "DEFAULTS" : "MYSQL");
             payload.put("tenantId", sourceConfig == null ? null : sourceConfig.getTenantId());
             payload.put("userId", sourceConfig == null ? null : sourceConfig.getUserId());
@@ -308,22 +342,7 @@ public class RiskConfigService {
         }
 
         public Map<String, Object> accountPayload() {
-            return accountSnapshot == null
-                    ? AccountPositionProvider.AccountSnapshot.unavailable("CONFIG_FALLBACK", "no-provider").toMap()
-                    : accountSnapshot.toMap();
-        }
-
-        @Override
-        public boolean equals(Object obj) {
-            return obj instanceof ResolvedRiskContext other
-                    && Objects.equals(accountEquity, other.accountEquity)
-                    && Objects.equals(riskPct, other.riskPct)
-                    && Objects.equals(configVersion, other.configVersion);
-        }
-
-        @Override
-        public int hashCode() {
-            return Objects.hash(accountEquity, riskPct, configVersion);
+            return accountSnapshot.toMap();
         }
     }
 }

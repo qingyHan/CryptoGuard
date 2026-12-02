@@ -1,4 +1,5 @@
 import { ProhibitIcon } from '@phosphor-icons/react/dist/csr/Prohibit'
+import { QuestionIcon } from '@phosphor-icons/react/dist/csr/Question'
 import { ShieldCheckIcon } from '@phosphor-icons/react/dist/csr/ShieldCheck'
 import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
 
@@ -14,12 +15,14 @@ import {
 } from '@/domains/analysis'
 import { KeyValueList, Tag } from '@/shared/ui'
 
+import { DirectionMark } from './ConfluencePanel'
 import { numberText, percentText, priceText, UNKNOWN, usdText } from './format'
 
 const GATE_LOOK: Readonly<Record<GateStatus, { box: string; text: string; icon: typeof ShieldCheckIcon }>> = {
   PASS: { box: 'border-consensus-fg/40 bg-consensus/8', text: 'text-consensus-fg', icon: ShieldCheckIcon },
   WARN: { box: 'border-warning-fg/40 bg-warning/8', text: 'text-warning-fg', icon: WarningIcon },
   BLOCK: { box: 'border-critical-fg/40 bg-critical/8', text: 'text-critical-fg', icon: ProhibitIcon },
+  UNKNOWN: { box: 'border-info-fg/40 bg-info/8', text: 'text-info-fg', icon: QuestionIcon },
 }
 
 const DECISION_TONE: Readonly<Record<string, 'ok' | 'warning' | 'critical'>> = {
@@ -54,7 +57,9 @@ function Gate({ gate }: { gate: RiskDecision['gate'] }): React.JSX.Element {
       <p className={`flex items-center gap-2 font-semibold ${look.text}`}>
         <Icon size={18} weight="fill" aria-hidden="true" />
         预交易门禁 {GATE_TEXT[gate.status]}
-        {gate.allowed === false && <span className="text-xs font-normal">（不允许下单）</span>}
+        {(gate.status === 'UNKNOWN' || gate.allowed === false) && (
+          <span className="text-xs font-normal">（不允许下单）</span>
+        )}
       </p>
       {gate.primaryReason !== undefined && (
         <p className="text-sm text-text-1">主因：{reasonText(gate.primaryReason)}</p>
@@ -96,6 +101,7 @@ function PriceLadder({ intent }: { intent: RiskDecision['intent'] }): React.JSX.
 /** The real-time risk decision, read whole: decision, gate, order intent, risk profile, portfolio risk. */
 export function RiskDecisionView({ risk }: { risk: RiskDecision }): React.JSX.Element {
   const confidence = risk.confidence
+  const intent = risk.gate.status === 'UNKNOWN' ? undefined : risk.intent
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -106,8 +112,13 @@ export function RiskDecisionView({ risk }: { risk: RiskDecision }): React.JSX.El
           {named(RISK_LEVEL_TEXT, risk.level)}
         </Tag>
         <span className="text-sm text-text-2">
-          意图 {named(ACTION_TEXT, risk.action)} · 方向 {named(SIDE_TEXT, risk.side)} · 置信度{' '}
-          {confidence === undefined ? UNKNOWN : `${numberText(confidence, 1)} / 100`}
+          意图 {named(ACTION_TEXT, risk.action)} · 行情方向{' '}
+          {risk.marketDirection === undefined ? (
+            named(SIDE_TEXT, risk.side)
+          ) : (
+            <DirectionMark direction={risk.marketDirection} />
+          )}{' '}
+          · 置信度 {confidence === undefined ? UNKNOWN : `${numberText(confidence, 1)} / 100`}
         </span>
       </div>
       <Gate gate={risk.gate} />
@@ -123,16 +134,16 @@ export function RiskDecisionView({ risk }: { risk: RiskDecision }): React.JSX.El
           </ul>
         </div>
       )}
-      <PriceLadder intent={risk.intent} />
+      {intent !== undefined && <PriceLadder intent={intent} />}
       <div className="grid gap-x-8 gap-y-4 md:grid-cols-2">
         <KeyValueList
           items={[
-            { key: '建议名义本金', value: usdText(risk.intent.notional) },
+            { key: '建议名义本金', value: usdText(intent?.notional) },
             {
               key: '数量',
-              value: risk.intent.size === undefined || risk.intent.size <= 0 ? '—' : numberText(risk.intent.size, 6),
+              value: intent?.size === undefined ? UNKNOWN : intent.size <= 0 ? '—' : numberText(intent.size, 6),
             },
-            { key: '最大亏损', value: usdText(risk.intent.maxLoss) },
+            { key: '最大亏损', value: usdText(intent?.maxLoss) },
             { key: '风险预算', value: percentText(risk.profile.riskPct) },
             { key: '账户权益', value: usdText(risk.profile.accountEquity) },
             {
@@ -169,7 +180,7 @@ export function RiskDecisionView({ risk }: { risk: RiskDecision }): React.JSX.El
                 risk.account.connected === true
                   ? '已接入'
                   : risk.account.connected === false
-                    ? '未接入'
+                    ? '持仓不可用'
                     : '接入状态未知'
               }`,
             },
@@ -178,8 +189,7 @@ export function RiskDecisionView({ risk }: { risk: RiskDecision }): React.JSX.El
       </div>
       {risk.account.connected === false && (
         <p className="text-xs text-text-3">
-          未接入实盘账户：{risk.account.reason === undefined ? '后端未说明原因' : reasonText(risk.account.reason)}。
-          仓位按配置中的权益计算。
+          账户持仓不可用。{risk.account.reason === undefined ? '后端未说明原因' : reasonText(risk.account.reason)}。
         </p>
       )}
     </div>

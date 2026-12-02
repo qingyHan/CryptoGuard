@@ -294,6 +294,16 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 
 `GET /`、`POST /`、`DELETE /{id}`
 
+`POST` 保存的 `exposureWarnPct`、`exposureLimitPct` 实际参与实时组合门禁；告警阈值须非负、阻断阈值须为正，且前者不得高于后者。
+阈值允许大于 100%，须能无损保存到 `DECIMAL(8,4)`；权益须为正并符合 `DECIMAL(20,8)`。省略值使用默认策略值，显式非法/空数值返回 400，不默默替换。
+风险比例继续采用已有 0.1～5% 限制规则。数据库查询失败不能作为“无配置”处理；真实无记录才使用内置默认，已存关键策略损坏返回安全错误。
+
+`GET /api/analysis/risk/decision` 将有效策略与账户证据分别传入计算。账户持仓不可用、缺失或非法时，
+`preTradeGate.status=UNKNOWN`、`allowed=false`，返回 `NO_TRADE`，账户派生的敞口、风险预算、VaR/ES 等为未知，保留行情方向与置信度。
+有效且真实为零的持仓仍按选中阈值正常评估。配置读取的资源失败、超时、执行错误分别沿既有 503/504/500 合同返回；前端失败后撤下旧放行决策，允许重试。
+数量按本接口既有 8 位参考精度向下量化，准入以数量乘价格的精确金额判断，显示金额再舍入；零规模返回 `ORDER_BELOW_PRECISION`、`BLOCKED/NO_TRADE`。
+这仍是参考研判接口；请求权益覆盖不能制造账户证据，当前唯一生产账户适配器不可用，不代表实盘下单、交易所精度或未来账户快照时效已经实现。
+
 ### 用户偏好 / 自定义交易对
 
 - `UserPreferenceController`（base `/api/user/preferences`）：`GET/PUT /symbols`、`POST /symbols/custom`、`GET /symbols/quote-currencies`

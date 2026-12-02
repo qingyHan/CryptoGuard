@@ -13,6 +13,8 @@ import com.crypto.api.repository.UserMapper;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.service.impl.StrategyServiceImpl;
 import com.crypto.api.service.risk.RiskConfigService;
+import com.crypto.api.service.risk.AccountPositionProvider;
+import com.crypto.api.service.support.RealtimeRiskDecisionEngine;
 import com.crypto.common.utils.DateTimeUtil;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
@@ -25,9 +27,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +41,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -111,5 +117,59 @@ class MarketIdentityMysqlIntegrationTest {
         for (String alias : List.of("ethusdc", "eth_usdc", "eth/usdc", "ETH-USDC")) {
             assertTrue(restarted.getStrategiesBySymbol(alias).stream().anyMatch(row -> row.getId().equals(saved.getId())), alias);
         }
+    }
+
+    @Test
+    void persistedExposureLimitsControlDecisionsAndKnownZeroPositionCanPass() {
+        AccountPositionProvider observed = new AccountPositionProvider() {
+            @Override
+            public String providerType() {
+                return "NATIVE_TEST_ACCOUNT";
+            }
+
+            @Override
+            public AccountSnapshot getSnapshot(Long tenantId, Long userId, String symbol) {
+                return new AccountSnapshot(true, providerType(), new BigDecimal("10000"), BigDecimal.ZERO, Map.of());
+            }
+        };
+        var service = new RiskConfigService(session.getMapper(RiskExecutionConfigMapper.class), List.of(observed));
+        RiskExecutionConfig saved = service.saveConfig(user.getTenantId(), user.getId(), Map.of(
+                "symbol", "BTC-USDT", "riskPct", "1", "accountProvider", observed.providerType(),
+                "exposureWarnPct", "10", "exposureLimitPct", "15"));
+        var first = service.resolve(user.getTenantId(), user.getId(), "BTC-USDT", null, null);
+        var signal = Map.<String, Object>of("status", "STRONG_CONFLUENCE", "signal", "BUY",
+                "dominantDirection", "BULLISH", "confidence", 80, "riskFlags", List.of());
+        var blocked = RealtimeRiskDecisionEngine.decide("BTC-USDT", new BigDecimal("100"),
+                signal, first.policy(), first.accountSnapshot());
+        assertEquals("BLOCK", ((Map<?, ?>) blocked.get("preTradeGate")).get("status"));
+        assertEquals("NO_TRADE", blocked.get("action"));
+
+        service.saveConfig(user.getTenantId(), user.getId(), Map.of("id", saved.getId(),
+                "symbol", "BTC-USDT", "riskPct", "1", "accountProvider", observed.providerType(),
+                "exposureWarnPct", "60", "exposureLimitPct", "80"));
+        var restarted = new RiskConfigService(session.getMapper(RiskExecutionConfigMapper.class), List.of(observed));
+        var updated = restarted.resolve(user.getTenantId(), user.getId(), "BTC-USDT", null, null);
+        assertEquals(0, updated.policy().exposureLimitPct().compareTo(new BigDecimal("80")));
+        var allowed = RealtimeRiskDecisionEngine.decide("BTC-USDT", new BigDecimal("100"),
+                signal, updated.policy(), updated.accountSnapshot());
+        assertEquals("READY", allowed.get("decisionStatus"));
+        assertEquals("OPEN_LONG", allowed.get("action"));
+        assertEquals("PASS", ((Map<?, ?>) allowed.get("preTradeGate")).get("status"));
+    }
+
+    @Test
+    void unavailablePolicyTableIsNotAnEmptyPolicyAndCanRecover() {
+        var service = new RiskConfigService(session.getMapper(RiskExecutionConfigMapper.class), List.of());
+        String version = "native-" + UUID.randomUUID();
+        service.saveConfig(user.getTenantId(), user.getId(), Map.of("symbol", "BTC-USDT", "configVersion", version));
+        var jdbc = new JdbcTemplate(session.getSqlSessionFactory().getConfiguration().getEnvironment().getDataSource());
+        jdbc.execute("RENAME TABLE risk_execution_configs TO risk_execution_configs_unavailable");
+        try {
+            assertThrows(DataAccessException.class,
+                    () -> service.resolve(user.getTenantId(), user.getId(), "BTC-USDT", null, null));
+        } finally {
+            jdbc.execute("RENAME TABLE risk_execution_configs_unavailable TO risk_execution_configs");
+        }
+        assertEquals(version, service.resolve(user.getTenantId(), user.getId(), "BTC-USDT", null, null).configVersion());
     }
 }

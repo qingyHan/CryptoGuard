@@ -230,7 +230,14 @@ export function AnalysisPage({ platform, address, onAddress }: AnalysisPageProps
       />
       <ConclusionBand criteria={criteria} />
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <ReadPanel id="analysis-risk" title="实时风控决策" primary read={risk} subject="风控决策">
+        <ReadPanel
+          id="analysis-risk"
+          title="实时风控决策"
+          primary
+          read={risk}
+          shouldKeepStaleData={false}
+          subject="风控决策"
+        >
           {(data) => <RiskDecisionView risk={data} />}
         </ReadPanel>
         <ReadPanel

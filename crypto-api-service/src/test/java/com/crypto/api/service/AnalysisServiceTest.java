@@ -3,15 +3,25 @@ package com.crypto.api.service;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.entity.RiskExecutionConfig;
+import com.crypto.api.repository.RiskExecutionConfigMapper;
+import com.crypto.api.security.AuthContext;
+import com.crypto.api.service.risk.AccountPositionProvider;
+import com.crypto.api.service.risk.NoopAccountPositionProvider;
+import com.crypto.api.service.risk.RiskConfigService;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -48,9 +58,36 @@ class AnalysisServiceTest {
     }
 
     private AnalysisService newService(ModelProperties properties) {
-        return new AnalysisService(clickHouseRepository, featureModelRepository, alertService, null,
+        AccountPositionProvider observed = new AccountPositionProvider() {
+            @Override
+            public String providerType() {
+                return "TEST_ACCOUNT";
+            }
+
+            @Override
+            public AccountSnapshot getSnapshot(Long tenantId, Long userId, String symbol) {
+                return new AccountSnapshot(true, providerType(), new BigDecimal("10000"), BigDecimal.ZERO, Map.of());
+            }
+        };
+        RiskConfigService risk = new RiskConfigService(riskConfigMapper, List.of(new NoopAccountPositionProvider(), observed));
+        return new AnalysisService(clickHouseRepository, featureModelRepository, alertService, risk,
                 new LiveFeaturePolicy(properties, Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC)));
     }
+
+    @BeforeEach
+    void establishOwner() {
+        var authentication = new UsernamePasswordAuthenticationToken("analysis-owner", null, List.of());
+        authentication.setDetails(AuthContext.builder().tenantId(1L).userId(42L).roles(List.of("USER")).build());
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+
+    @AfterEach
+    void clearOwner() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Mock
+    private RiskExecutionConfigMapper riskConfigMapper;
 
     @Mock
     private ClickHouseRepository clickHouseRepository;
@@ -380,6 +417,11 @@ class AnalysisServiceTest {
 
     @Test
     void getRealtimeRiskDecisionShouldReturnBoundedLongIntentWhenConfluenceIsStrong() {
+        when(riskConfigMapper.selectOne(any())).thenReturn(RiskExecutionConfig.builder()
+                .tenantId(1L).userId(42L).symbol("BTC-USDT").enabled(true)
+                .riskPct(BigDecimal.ONE).accountEquity(new BigDecimal("10000"))
+                .exposureWarnPct(new BigDecimal("50")).exposureLimitPct(new BigDecimal("65"))
+                .accountProvider("TEST_ACCOUNT").configVersion("observed-zero-position").build());
         AnalysisService service = newService();
         LocalDateTime ts = LocalDateTime.of(2026, 4, 30, 10, 0);
         when(clickHouseRepository.queryCanonicalKlineData(

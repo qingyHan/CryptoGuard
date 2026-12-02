@@ -7,6 +7,7 @@ import com.crypto.api.dto.ModelSignalOutcomeRecord;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.LiveFeaturePolicy;
+import com.crypto.api.service.risk.RiskConfigService;
 import com.crypto.cognition.caselib.CaseLibraryService;
 import com.crypto.cognition.caselib.FeatureVectorizer;
 import com.crypto.cognition.caselib.PgvectorClient;
@@ -719,7 +720,7 @@ class ClickHouseRepositoryIntegrationTest {
             assertEquals(0, ((BigDecimal) row.get("realized_volatility_20")).signum());
         }
         assertEquals(1, models.queryLatestFeatureSnapshots(List.of("ETH-USDT")).size());
-        AnalysisService analysis = new AnalysisService(repository, models, mock(AlertService.class), null,
+        AnalysisService analysis = new AnalysisService(repository, models, mock(AlertService.class), mock(RiskConfigService.class),
                 new LiveFeaturePolicy(new ModelProperties(), Clock.systemUTC()));
         assertEquals(2, analysis.getMultiTimeframeConfluence("BTC-USDT").get("availableCount"));
         Map<String, Object> old = analysis.getMultiTimeframeConfluence("ETH-USDT");
