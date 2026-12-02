@@ -7,6 +7,7 @@ import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.evidence.model.*;
 import com.crypto.cognition.evidence.source.*;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -61,12 +62,15 @@ public final class EvidenceGraphBuilder {
 
     private <T> CompletableFuture<T> collect(Supplier<T> supplier, T fallback, String label,
                                             EvidenceGraph graph, NodeType type) {
+        var budget = CognitionRequestBudget.current();
+        long limitNanos = TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS);
+        long timeoutNanos = budget == null ? limitNanos : Math.min(limitNanos, budget.remainingNanos());
         CompletableFuture<T> result = new CompletableFuture<>();
         Future<?> running;
         try {
             running = executor.submit(() -> {
                 try {
-                    result.complete(supplier.get());
+                    result.complete(budget == null ? supplier.get() : budget.run(supplier));
                 } catch (Throwable error) {
                     result.completeExceptionally(error);
                 }
@@ -81,7 +85,7 @@ public final class EvidenceGraphBuilder {
             if (result.completeExceptionally(new TimeoutException(label + " timed out"))) {
                 running.cancel(true);
             }
-        }, TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        }, timeoutNanos, TimeUnit.NANOSECONDS);
         return result.handle((value, error) -> {
             if (error == null) {
                 boolean unavailable = value == null || (value instanceof Map<?, ?> map

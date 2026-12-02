@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from typing import Any
 from urllib.parse import quote
 
@@ -28,6 +29,14 @@ from crypto_cognition_sidecar import __version__
 from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.integrations.java_api.context import get_principal_header
 from crypto_cognition_sidecar.integrations.java_api.outcomes import HistoricalOutcomeStatistics
+from crypto_cognition_sidecar.request_budget import (
+    DEADLINE_EXCEEDED_CODE,
+    DEADLINE_HEADER,
+    RequestBudget,
+    RequestBudgetExpiredError,
+    current_budget,
+    retry_sleep,
+)
 
 logger = logging.getLogger(__name__)
 CASE_RECALL_CONTRACT_VERSION = "case-recall-v3"
@@ -64,6 +73,7 @@ class JavaApiClient:
         s = get_settings()
         self._base_url = s.java_api.java_api_base_url.rstrip("/")
         self._token = s.java_api.java_api_internal_token
+        self._request_timeout_ms = s.service.cognition_py_timeout_ms
         self._client: httpx.AsyncClient | None = None
         self._client_lock = asyncio.Lock()
 
@@ -99,24 +109,32 @@ class JavaApiClient:
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
     ) -> Any:
-        client = await self._ensure()
+        budget = current_budget() or RequestBudget.start([], self._request_timeout_ms)
+        budget.remaining()
         retryer = AsyncRetrying(
             stop=stop_after_attempt(attempts),
             wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
             retry=retry_if_exception_type((httpx.ConnectError, httpx.ReadTimeout)),
             reraise=True,
+            sleep=partial(retry_sleep, budget=budget),
         )
         response: httpx.Response | None = None
         try:
-            async for attempt in retryer:
-                with attempt:
-                    response = await client.request(
-                        method,
-                        path,
-                        params=params,
-                        json=json_body,
-                        headers=self._principal_headers(),
-                    )
+            async with asyncio.timeout_at(budget.monotonic_end) as timeout:
+                client = await self._ensure()
+                async for attempt in retryer:
+                    with attempt:
+                        response = await client.request(
+                            method,
+                            path,
+                            params=params,
+                            json=json_body,
+                            **self._request_options(budget),
+                        )
+        except TimeoutError as error:
+            if timeout.expired() or isinstance(error, RequestBudgetExpiredError):
+                raise RequestBudgetExpiredError(DEADLINE_EXCEEDED_CODE) from error
+            raise
         except httpx.HTTPError as error:
             # 传输层统一失败类型，调用方不用猜底层客户端异常；取消与程序错误不吞掉。
             raise JavaApiError(path, 0, "transport_unavailable") from error
@@ -126,10 +144,18 @@ class JavaApiClient:
             raise JavaApiError(path, response.status_code, response.text[:500])
         return self._decode_json(path, response)
 
-    @staticmethod
-    def _principal_headers() -> dict[str, str]:
+    def _request_options(self, budget: RequestBudget) -> dict[str, Any]:
         value = get_principal_header()
-        return {"X-Cognition-Principal": value} if value else {}
+        headers = {"X-Cognition-Principal": value} if value else {}
+        left = budget.remaining()
+        if self._token:
+            headers[DEADLINE_HEADER] = str(budget.epoch_ms)
+        return {
+            "headers": headers,
+            "timeout": httpx.Timeout(
+                connect=min(2, left), read=min(15, left), write=min(5, left), pool=min(2, left)
+            ),
+        }
 
     def _decode_json(self, path: str, response: httpx.Response) -> Any:
         try:

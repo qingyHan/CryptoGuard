@@ -5,6 +5,7 @@ import com.crypto.cognition.evidence.model.CaseReference;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.NarrativeReportStore;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
@@ -50,7 +51,7 @@ class NarrativeReportServiceTest {
     @EnumSource(NarrativeReportType.class)
     void aSuccessfulEmptyQueryIsScopedAndPersistedWithoutClaimingTheMarketIsCalm(NarrativeReportType type) {
         window(List.of(), false);
-        var result = service.generateReport(type, reader);
+        var result = service.generateReport(type, reader, CognitionRequestBudget.start(Duration.ofSeconds(5)));
         assertEquals(reader, result.getReader());
         assertEquals(type, result.getReportType());
         assertEquals(Duration.ofDays(type == NarrativeReportType.DAILY ? 1 : 7), Duration.between(result.getWindowStart(), result.getWindowEnd()));
@@ -75,7 +76,7 @@ class NarrativeReportServiceTest {
         when(gateway.post(anyString(), any(), eq(NarrativeReportService.ReportAggregateResponseDto.class)))
                 .thenReturn(new NarrativeReportService.ReportAggregateResponseDto(NarrativeReportResult.CONTRACT_VERSION,
                         "# 已确认的报告", "已确认的摘要", NarrativeReportResult.AggregationMode.SIDECAR));
-        var report = service.generateReport(NarrativeReportType.DAILY, reader);
+        var report = service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5)));
         verify(why).analyze(first);
         verify(why).analyze(second);
         var request = ArgumentCaptor.forClass(NarrativeReportService.ReportAggregateRequestDto.class);
@@ -101,7 +102,7 @@ class NarrativeReportServiceTest {
         if (mode.equals("python_fallback")) when(gateway.post(anyString(), any(), eq(NarrativeReportService.ReportAggregateResponseDto.class)))
                 .thenReturn(new NarrativeReportService.ReportAggregateResponseDto(NarrativeReportResult.CONTRACT_VERSION,
                         "模型聚合不可用", "当前订阅范围的降级汇总", NarrativeReportResult.AggregationMode.DETERMINISTIC_FALLBACK));
-        var result = service.generateReport(NarrativeReportType.WEEKLY, reader);
+        var result = service.generateReport(NarrativeReportType.WEEKLY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5)));
         assertEquals(NarrativeReportResult.AggregationMode.DETERMINISTIC_FALLBACK, result.getAggregationMode());
         assertTrue(result.getContent().contains("模型聚合不可用"));
         Reason expected = switch (mode) { case "disabled" -> Reason.DISABLED; case "invalid" -> Reason.INVALID_RESPONSE; default -> Reason.CALL_FAILED; };
@@ -112,13 +113,13 @@ class NarrativeReportServiceTest {
     @Test
     void alertReadAndReportWriteFailuresPropagateWithoutSuccessfulResults() {
         when(store.readAlerts(any(), any(), any(), anyInt())).thenThrow(new DataAccessResourceFailureException("synthetic read failure"));
-        assertThrows(DataAccessResourceFailureException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader));
+        assertThrows(DataAccessResourceFailureException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5))));
         verify(store, never()).save(any());
         verifyNoInteractions(why, gateway);
         reset(store);
         window(List.of(), false);
         doThrow(new DataAccessResourceFailureException("synthetic save failure")).when(store).save(any());
-        assertThrows(DataAccessResourceFailureException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader));
+        assertThrows(DataAccessResourceFailureException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5))));
     }
 
     @ParameterizedTest
@@ -126,7 +127,7 @@ class NarrativeReportServiceTest {
     void aFailedOrMissingAnalysisCannotBecomeAnEmptyAggregate(boolean throwsFailure) {
         window(List.of(event("event", "HIGH")), false);
         if (throwsFailure) when(why.analyze(any())).thenThrow(new IllegalStateException("synthetic analysis failure"));
-        assertThrows(RuntimeException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader));
+        assertThrows(RuntimeException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5))));
         verifyNoInteractions(gateway);
         verify(store, never()).save(any());
     }
@@ -137,7 +138,7 @@ class NarrativeReportServiceTest {
                 .symbol("BTC-USDT").triggerTime(DateTimeUtil.nowUtc().minusMinutes(5))
                 .caseReference(new CaseReference(3, "foreign", 2)).caseOwnerId(8L).caseReader(reader).build();
         window(List.of(wrongOwner), false);
-        assertThrows(IllegalStateException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader));
+        assertThrows(IllegalStateException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5))));
         verifyNoInteractions(why, gateway);
         verify(store, never()).save(any());
     }
@@ -146,7 +147,7 @@ class NarrativeReportServiceTest {
     void theFullTwoHundredAlertContractIsRetainedAndTruncationIsVisible() {
         window(IntStream.range(0, NarrativeReportResult.MAX_ALERTS).mapToObj(i -> event("event-" + i, "HIGH")).toList(), true);
         when(why.analyze(any())).thenReturn(analysis("event"));
-        var result = service.generateReport(NarrativeReportType.DAILY, reader);
+        var result = service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5)));
         assertEquals(200, result.getAlertCount());
         assertTrue(result.isTruncated());
         assertTrue(result.getContent().contains("仅纳入窗口内最新的 200 条"));

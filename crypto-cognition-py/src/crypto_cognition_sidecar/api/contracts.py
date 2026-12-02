@@ -215,17 +215,21 @@ class DqDiagnoseRequest(BaseSchema):
         return values
 
 
+DqCause = Literal[
+    "clock_skew",
+    "latency_spike",
+    "seq_gap",
+    "low_dq_score",
+    "invalid_payload",
+    "unknown",
+]
+DqAction = Literal["quarantine", "throttle", "warn", "ignore"]
+
+
 class DqDiagnoseResponse(BaseSchema):
-    cause: Literal[
-        "clock_skew",
-        "latency_spike",
-        "seq_gap",
-        "low_dq_score",
-        "invalid_payload",
-        "unknown",
-    ]
+    cause: DqCause
     confidence: float = Field(ge=0.0, le=1.0)
-    suggested_action: Literal["quarantine", "throttle", "warn", "ignore"]
+    suggested_action: DqAction
     reason: str = Field(min_length=1, max_length=1000)
     execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"] = "SIDECAR"
     degraded_reason: str | None = Field(default=None, max_length=256)

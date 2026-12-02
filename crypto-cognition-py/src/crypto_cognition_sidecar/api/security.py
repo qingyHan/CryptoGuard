@@ -8,17 +8,18 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable
 
 import redis.asyncio as redis_aio
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.integrations.java_api.context import (
     reset_principal_header,
     set_principal_header,
 )
+from crypto_cognition_sidecar.request_budget import RequestBudgetMiddleware
 
 PUBLIC_PATHS = {"/health", "/metrics"}
 PROTECTED_PREFIXES = ("/api/cognition", "/internal")
@@ -45,13 +46,25 @@ logger = logging.getLogger("crypto_cognition_sidecar.security")
 
 
 def install_internal_auth_middleware(app: FastAPI) -> None:
-    @app.middleware("http")
-    async def internal_auth_middleware(
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
+    app.add_middleware(InternalAuthMiddleware)
+
+
+class InternalAuthMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+        self._authenticated = RequestBudgetMiddleware(
+            self._with_principal,
+            local_max_ms=lambda: get_settings().service.cognition_py_timeout_ms,
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        request = Request(scope)
         if not _requires_internal_auth(request.url.path):
-            return await call_next(request)
+            await self._app(scope, receive, send)
+            return
 
         settings = get_settings().security
         accepted = tuple(
@@ -59,20 +72,24 @@ def install_internal_auth_middleware(app: FastAPI) -> None:
             for token in (settings.internal_token, settings.internal_token_rotation)
             if token.strip()
         )
-        if not accepted:
-            return _reject("internal_token_not_configured")
-
         received = _extract_token(request)
-        if not received:
-            return _reject("internal_token_missing")
+        if not accepted:
+            error = "internal_token_not_configured"
+        elif not received:
+            error = "internal_token_missing"
+        else:
+            received_bytes = received.encode("utf-8")
+            valid = False
+            for expected in accepted:
+                valid |= hmac.compare_digest(expected.encode("utf-8"), received_bytes)
+            if valid:
+                await self._authenticated(scope, receive, send)
+                return
+            error = "internal_token_invalid"
+        await _reject(error)(scope, receive, send)
 
-        received_bytes = received.encode("utf-8")
-        valid = False
-        for expected in accepted:
-            valid |= hmac.compare_digest(expected.encode("utf-8"), received_bytes)
-        if not valid:
-            return _reject("internal_token_invalid")
-
+    async def _with_principal(self, scope: Scope, receive: Receive, send: Send) -> None:
+        request = Request(scope)
         principal_token = None
         if _requires_principal_context(request.url.path):
             principal_secret = get_settings().security.principal_signing_secret.strip()
@@ -80,17 +97,19 @@ def install_internal_auth_middleware(app: FastAPI) -> None:
                 encoded = request.headers.get(PRINCIPAL_CONTEXT_HEADER, "").strip()
                 context = _verify_principal_context(request, principal_secret)
                 if context is None:
-                    return _reject("principal_context_invalid")
+                    await _reject("principal_context_invalid")(scope, receive, send)
+                    return
                 if request.method == "DELETE" and not await _consume_principal_nonce(
                     request, encoded
                 ):
-                    return _reject("principal_context_replayed")
+                    await _reject("principal_context_replayed")(scope, receive, send)
+                    return
                 request.state.principal_context = context
                 principal_token = set_principal_header(
                     request.headers.get(PRINCIPAL_CONTEXT_HEADER)
                 )
         try:
-            return await call_next(request)
+            await self._app(scope, receive, send)
         finally:
             if principal_token is not None:
                 reset_principal_header(principal_token)

@@ -28,6 +28,7 @@ data:
   COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090
   COGNITION_PY_ENABLED: "true"
   COGNITION_PY_TIMEOUT_MS: "60000"
+  # Optional COGNITION_PY_STREAM_HANDSHAKE_TIMEOUT_MS and COGNITION_REPORT_RUN_TIMEOUT_MS default to the RPC timeout.
   COGNITION_PY_STREAM_IDLE_TIMEOUT_MS: "180000"
   # StreamingResponseBody 必须覆盖 Sidecar stream idle budget。
   SPRING_MVC_ASYNC_REQUEST_TIMEOUT_MS: "240000"

@@ -3,6 +3,7 @@ package com.crypto.api.cognition.sidecar;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.SymbolMappingView;
 import com.crypto.api.service.SymbolMappingQueryService;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -21,6 +22,7 @@ public class InternalSymbolMappingController {
 
     @GetMapping
     public ApiResponse<List<SymbolMappingView>> listEnabledMappings() {
+        CognitionRequestBudget.requireCurrentTime();
         return ApiResponse.success(queryService.listEnabledMappings());
     }
 }

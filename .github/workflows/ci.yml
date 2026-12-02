@@ -396,6 +396,9 @@ jobs:
           uv run --frozen --extra dev ruff check src tests promptfoo
           uv run --frozen --extra dev ruff format --check src tests promptfoo
 
+      - name: Sidecar type checking
+        run: uv run --locked --extra dev python -m mypy src
+
       - name: Pytest (unit, external services skipped)
         run: uv run --frozen --extra dev python -m pytest
 
@@ -405,6 +408,7 @@ jobs:
           uv sync --locked --extra dev
           uv run --frozen --extra dev ruff check src tests examples
           uv run --frozen --extra dev ruff format --check src tests examples
+          uv run --locked --extra dev python -m mypy src
           uv run --frozen --extra dev python -m pytest tests/ -q
 
       - name: Preserve Python audit evidence

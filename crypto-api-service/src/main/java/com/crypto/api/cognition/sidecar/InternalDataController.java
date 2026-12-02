@@ -16,6 +16,7 @@ import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.cognition.caselib.CaseLibraryService;
 import com.crypto.cognition.caselib.model.CaseRecall;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.evidence.model.CaseReader;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.FeatureSource;
@@ -106,6 +107,7 @@ public class InternalDataController {
     /** Flink DQ 作业使用内部令牌调用，避免伪造最终用户 JWT。 */
     @PostMapping("/dq/diagnose")
     public DqDiagnoseResponse diagnoseDq(@Valid @RequestBody DqDiagnoseRequest request) {
+        CognitionRequestBudget.requireCurrentTime();
         return dqDiagnosisService.diagnose(request);
     }
 
@@ -139,6 +141,7 @@ public class InternalDataController {
         try {
             LocalDateTime startTime = start == null || start.isBlank() ? null : parseTs(start);
             LocalDateTime endTime = end == null || end.isBlank() ? null : parseTs(end);
+            CognitionRequestBudget.requireCurrentTime();
             List<Map<String, Object>> rows = clickHouseRepository.queryCanonicalKlineData(
                     symbol, tf, startTime, endTime, Math.max(1, Math.min(limit, 5000))).stream()
                     .map(InternalDataController::toKlineRow)
@@ -199,6 +202,7 @@ public class InternalDataController {
                 q.and(scope -> scope.isNull(AlertRecordPO::getUserId)
                         .or().eq(AlertRecordPO::getUserId, principal.getUserId()));
             }
+            CognitionRequestBudget.requireCurrentTime();
             List<AlertRecordPO> rows = alertRecordMapper.selectList(q);
             return Map.of("alerts", rows.stream().map(AlertRecordPO::toDTO).toList(), "count", rows.size(),
                     "source", "mysql/alert_record", "provenance", "DERIVED");
@@ -220,6 +224,7 @@ public class InternalDataController {
             return missingAlertPrincipal();
         }
         try {
+            CognitionRequestBudget.requireCurrentTime();
             AlertRecord alert;
             try {
                 Long id = Long.parseLong(alertId);
@@ -252,6 +257,7 @@ public class InternalDataController {
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end) {
         try {
+            CognitionRequestBudget.requireCurrentTime();
             List<Map<String, Object>> rows = clickHouseRepository.queryArbitrageEvidence(symbol,
                     start == null || start.isBlank() ? null : parseTs(start),
                     end == null || end.isBlank() ? null : parseTs(end));
@@ -281,6 +287,7 @@ public class InternalDataController {
             int boundedWindow = Math.max(1, Math.min(windowSec, 86_400));
             LocalDateTime lo = center.minusSeconds(boundedWindow);
             LocalDateTime hi = center.plusSeconds(boundedWindow);
+            CognitionRequestBudget.requireCurrentTime();
             List<Map<String, Object>> rows = onChainAnalyticsRepository.queryTransferEvents(
                     symbol, lo, hi, OnChainAnalyticsRepository.TransferOrder.LARGEST_USD, 100).stream()
                     .map(event -> {
@@ -319,6 +326,7 @@ public class InternalDataController {
             @RequestParam String ts) {
         try {
             // Why 与 Agent 复用同一事实读取，不再维护两份 SQL 与不同时间/分数含义。
+            CognitionRequestBudget.requireCurrentTime();
             Map<String, Object> prediction = modelPredictionSource.predictionAt(MarketEvent.builder()
                     .symbol(symbol).triggerTime(parseTs(ts)).build());
             if (prediction.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_prediction"));
@@ -352,6 +360,7 @@ public class InternalDataController {
             return response;
         }
         try {
+            CognitionRequestBudget.requireCurrentTime();
             response.put("historicalHitRate", featureModelRepository.queryHistoricalOutcomeStatistics(
                     symbol, normalizedSignal, horizonMinutes).orElse(null));
             return response;
@@ -372,6 +381,7 @@ public class InternalDataController {
             @RequestParam String symbol,
             @RequestParam String ts) {
         try {
+            CognitionRequestBudget.requireCurrentTime();
             Map<String, Object> snapshot = featureSource.snapshotAt(MarketEvent.builder()
                     .symbol(symbol).triggerTime(parseTs(ts)).build());
             if (snapshot.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
@@ -404,6 +414,7 @@ public class InternalDataController {
     @GetMapping("/orderbook")
     public Object getOrderbookSnapshot(@RequestParam String symbol) {
         try {
+            CognitionRequestBudget.requireCurrentTime();
             Map<String, Object> snapshot = orderbookSource.latestNear(MarketEvent.builder()
                     .eventType("INTERNAL_ORDERBOOK_LATEST_QUERY")
                     .symbol(symbol)
@@ -430,6 +441,7 @@ public class InternalDataController {
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end) {
         try {
+            CognitionRequestBudget.requireCurrentTime();
             List<Map<String, Object>> rows = clickHouseRepository.querySuspectEventsBetween(symbol,
                     start == null || start.isBlank() ? null : parseTs(start),
                     end == null || end.isBlank() ? null : parseTs(end)).stream().map(event -> {
@@ -505,6 +517,7 @@ public class InternalDataController {
                 return ResponseEntity.status(400).body(Map.of("error", "event_revision_is_invalid"));
             }
             CaseReader reader = new CaseReader(principal.getTenantId(), principal.getUserId(), principal.hasRole("ADMIN"));
+            CognitionRequestBudget.requireCurrentTime();
             CaseRecall recall = caseLibraryService.recallSaved(eventId, eventRevision, reader, k);
             if (!recall.available()) {
                 return Map.of("cases", List.of(), "count", 0, "available", false,
@@ -538,6 +551,7 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     private Object readRuntimeSignal(String signalName, Supplier<?> supplier) {
         try {
+            CognitionRequestBudget.requireCurrentTime();
             return supplier.get();
         } catch (Exception e) {
             log.warn("internal/ops/runtime {} failed: reason={}", signalName, failureReason(e));
@@ -553,6 +567,7 @@ public class InternalDataController {
     }
 
     private static String failureReason(Exception e) {
+        CognitionRequestBudget.requireCurrentTime();
         return e == null ? "UnknownException" : e.getClass().getSimpleName();
     }
 

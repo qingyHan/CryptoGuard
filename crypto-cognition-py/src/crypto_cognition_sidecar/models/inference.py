@@ -14,7 +14,7 @@ import re
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
@@ -349,13 +349,21 @@ def predict_batch(
     return PredictionBatchResponse(request_id=request.request_id, results=results)
 
 
+class _ShadowComparisonFields(TypedDict):
+    request_id: str
+    baseline_model_name: str
+    baseline_model_version: str
+    candidate_artifact_digest: str
+    feature_spec_digest: str
+
+
 def compare_shadow(
     request: ShadowComparisonRequest,
     store: LinearArtifactStore | None = None,
 ) -> ShadowComparisonResponse:
     """在 sidecar 内完成候选评分与确定性基线的只读比较。"""
 
-    base = dict(
+    base = _ShadowComparisonFields(
         request_id=request.request_id,
         baseline_model_name=request.baseline_model_name,
         baseline_model_version=request.baseline_model_version,
@@ -428,9 +436,9 @@ def compare_shadow(
             failure_rate=1.0 if total else 0.0,
             error_code="all_snapshots_invalid",
         )
-    completed_base = {**base, "candidate_artifact_digest": digest}
+    base["candidate_artifact_digest"] = digest
     return ShadowComparisonResponse(
-        **completed_base,
+        **base,
         status="COMPLETED",
         coverage_count=valid,
         difference_rate=different / valid,

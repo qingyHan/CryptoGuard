@@ -64,14 +64,14 @@ class ReportAggregator:
         )
 
         try:
-            response = await complete_llm(
+            llm_response = await complete_llm(
                 system_prompt=system_prompt,
                 user_message=prompt,
                 max_tokens=4000,
                 temperature=0.3,
                 purpose=LlmPurpose.REPORT_DAILY,
             )
-            content = response.content
+            content = llm_response.content
             if not content or not content.strip():
                 raise ValueError("report_model_content_empty")
 

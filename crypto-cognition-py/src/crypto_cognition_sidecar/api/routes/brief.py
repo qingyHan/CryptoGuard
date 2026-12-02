@@ -8,7 +8,7 @@ import re
 import time
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
@@ -19,6 +19,7 @@ from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.integrations.java_api import get_java_client
 from crypto_cognition_sidecar.integrations.java_api.client import JavaApiError
 from crypto_cognition_sidecar.observability.metrics import record_brief_history
+from crypto_cognition_sidecar.request_budget import RequestBudgetExpiredError, remaining_budget
 from crypto_cognition_sidecar.why_engine.linter import extract_citations
 
 router = APIRouter(prefix="/api/cognition/brief", tags=["brief"])
@@ -127,6 +128,7 @@ FORBIDDEN_RECOMMENDATION_WORD_PATTERNS = (
 
 @router.post("/generate", response_model=BriefResponse)
 async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
+    remaining_budget()
     start = time.perf_counter()
     orch = get_agent_orchestrator()
     try:
@@ -139,9 +141,9 @@ async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
             ),
             timeout=min(180.0, float(get_settings().agent.agent_turn_lease_seconds)),
         )
+    except RequestBudgetExpiredError:
+        raise
     except TimeoutError as exc:
-        from fastapi import HTTPException
-
         raise HTTPException(status_code=504, detail="brief_generation_timeout") from exc
 
     evidence_refs = _evidence_refs(req.alert_id, agent_response.steps, req.symbol)
@@ -151,7 +153,9 @@ async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
     valid_node_ids = {ref.node_id for ref in evidence_refs}
     summary = _ensure_summary_citations(_first_300_chars(agent_response.answer), valid_node_ids)
     recommendation = _sanitize_recommendation(agent_response.answer)
+    remaining_budget()
     historical_hit_rate, history_status = await _load_historical_hit_rate(req)
+    remaining_budget()
     record_brief_history(history_status)
 
     return BriefResponse(
@@ -241,12 +245,13 @@ def _safe_node_segment(value: Any) -> str:
     return text or "unknown"
 
 
-def _provenance(step: Any) -> str:
+def _provenance(step: object) -> EvidenceProvenance:
     observation = getattr(step, "observation", None)
     if isinstance(observation, dict):
         value = observation.get("provenance") or observation.get("dataProvenance")
-        if str(value).upper() in {"OBSERVED", "DERIVED", "SYNTHETIC", "UNKNOWN"}:
-            return str(value).upper()
+        match str(value).upper():
+            case "OBSERVED" | "DERIVED" | "SYNTHETIC" as provenance:
+                return provenance
     return "UNKNOWN"
 
 

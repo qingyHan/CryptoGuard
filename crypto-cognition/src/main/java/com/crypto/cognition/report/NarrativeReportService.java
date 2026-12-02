@@ -2,6 +2,7 @@ package com.crypto.cognition.report;
 
 import com.crypto.cognition.evidence.model.CaseReader;
 import com.crypto.cognition.evidence.model.MarketEvent;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.port.outbound.NarrativeReportStore;
@@ -18,13 +19,17 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder.Capability.REPORT_AGGREGATE;
 import static com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK;
@@ -54,12 +59,15 @@ public class NarrativeReportService {
         this.outcomes = outcomes;
     }
 
-    public NarrativeReportResult generateReport(NarrativeReportType type, CaseReader reader) {
+    public NarrativeReportResult generateReport(NarrativeReportType type, CaseReader reader,
+                                                CognitionRequestBudget budget) {
         Objects.requireNonNull(type, "report_type_required");
         Objects.requireNonNull(reader, "report_reader_required");
         LocalDateTime end = DateTimeUtil.nowUtc().truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime start = type.windowStart(end);
+        budget.requireTime();
         var window = store.readAlerts(reader, start, end, NarrativeReportResult.MAX_ALERTS);
+        budget.requireTime();
         if (window.events().size() > NarrativeReportResult.MAX_ALERTS) {
             throw new IllegalStateException("report_alert_limit_exceeded");
         }
@@ -80,8 +88,8 @@ public class NarrativeReportService {
             content = new ReportContent("该订阅账户可见范围和统计窗口内未查到 HIGH/CRITICAL 告警。",
                     "当前订阅范围内未查到高危告警。", NarrativeReportResult.AggregationMode.EMPTY);
         } else {
-            var analyses = analyze(window.events());
-            content = aggregate(type, analyses, distribution, start, end, window.truncated());
+            var analyses = analyze(window.events(), budget);
+            content = budget.run(() -> aggregate(type, analyses, distribution, start, end, window.truncated(), budget));
         }
         String coverage = "> 范围：订阅账户可见的 HIGH/CRITICAL 告警。\n> 统计窗口（UTC）："
                 + DateTimeUtil.formatUtcInstant(start) + " 至 " + DateTimeUtil.formatUtcInstant(end)
@@ -93,16 +101,39 @@ public class NarrativeReportService {
                 .alertCount(window.events().size()).truncated(window.truncated()).aggregationMode(content.mode())
                 .title(type.title()).content(coverage + content.markdown()).summary(content.summary())
                 .severityDistributionJson(distribution).build();
+        budget.requireTime();
         store.save(result);
+        budget.requireTime();
         return result;
     }
 
-    private List<WhyResponse> analyze(List<MarketEvent> events) {
-        // 与输入上限共同约束单份报告的并发；执行器不继承请求线程的权限上下文。
-        try (ExecutorService executor = Executors.newFixedThreadPool(Math.min(MAX_ANALYSIS_THREADS, events.size()))) {
-            var futures = events.stream().map(event -> CompletableFuture.supplyAsync(() ->
-                    Objects.requireNonNull(whyEngineService.analyze(event), "report_analysis_unavailable"), executor)).toList();
-            return futures.stream().map(CompletableFuture::join).toList();
+    private List<WhyResponse> analyze(List<MarketEvent> events, CognitionRequestBudget budget) {
+        List<Callable<WhyResponse>> tasks = events.stream().<Callable<WhyResponse>>map(event -> () ->
+                budget.run(() -> Objects.requireNonNull(whyEngineService.analyze(event), "report_analysis_unavailable")))
+                .toList();
+        ExecutorService executor = Executors.newFixedThreadPool(Math.min(MAX_ANALYSIS_THREADS, tasks.size()));
+        try {
+            var futures = executor.invokeAll(tasks, budget.remainingNanos(), TimeUnit.NANOSECONDS);
+            budget.requireTime();
+            List<WhyResponse> analyses = new ArrayList<>(futures.size());
+            for (Future<WhyResponse> future : futures) {
+                if (future.isCancelled()) {
+                    throw new CognitionRequestBudget.Expired();
+                }
+                analyses.add(future.get());
+            }
+            return List.copyOf(analyses);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CognitionRequestBudget.Expired(interrupted);
+        } catch (ExecutionException analysisFailed) {
+            if (analysisFailed.getCause() instanceof CognitionRequestBudget.Expired expired) {
+                throw expired;
+            }
+            throw new IllegalStateException("report_analysis_failed", analysisFailed.getCause());
+        } finally {
+            // 已开始的 JDBC 调用可能不响应中断，不能让执行器关闭无限期阻塞调度器。
+            executor.shutdownNow();
         }
     }
 
@@ -119,7 +150,8 @@ public class NarrativeReportService {
     }
 
     private ReportContent aggregate(NarrativeReportType type, List<WhyResponse> analyses, String distribution,
-                                    LocalDateTime start, LocalDateTime end, boolean truncated) {
+                                    LocalDateTime start, LocalDateTime end, boolean truncated,
+                                    CognitionRequestBudget budget) {
         Reason reason = Reason.DISABLED;
         if (sidecarGateway.isEnabled()) {
             reason = Reason.CALL_FAILED;
@@ -127,6 +159,7 @@ public class NarrativeReportService {
                 var request = new ReportAggregateRequestDto(NarrativeReportResult.CONTRACT_VERSION, type.name(), analyses,
                         distribution, start, end, truncated);
                 var response = sidecarGateway.post("/api/cognition/report/aggregate", request, ReportAggregateResponseDto.class);
+                budget.requireTime();
                 if (response != null && NarrativeReportResult.CONTRACT_VERSION.equals(response.contractVersion())
                         && response.markdownContent() != null && !response.markdownContent().isBlank()
                         && response.executiveSummary() != null && !response.executiveSummary().isBlank()
@@ -138,10 +171,13 @@ public class NarrativeReportService {
                     return new ReportContent(response.markdownContent(), response.executiveSummary(), response.aggregationMode());
                 }
                 reason = Reason.INVALID_RESPONSE;
+            } catch (CognitionRequestBudget.Expired expired) {
+                throw expired;
             } catch (RuntimeException failure) {
                 log.warn("叙事报告侧车聚合失败: reason={}", failure.getClass().getSimpleName());
             }
         }
+        budget.requireTime();
         outcomes.record(REPORT_AGGREGATE, DETERMINISTIC_FALLBACK, reason);
         StringBuilder facts = new StringBuilder("# ").append(type.title())
                 .append("\n\n模型聚合不可用，以下仅列出已获得的逐事件分析。\n\n");

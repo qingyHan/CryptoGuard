@@ -17,7 +17,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -40,6 +40,7 @@ from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.llm import (
     get_llm_gateway,
 )
+from crypto_cognition_sidecar.request_budget import RequestBudgetExpiredError, remaining_budget
 
 logger = logging.getLogger("crypto_cognition_sidecar.agent.orchestrator")
 
@@ -63,17 +64,20 @@ _MAX_CONTEXT_CHARS = 24_000
 _MAX_CONTEXT_MESSAGE_CHARS = 8_000
 
 
+type _GroundingAction = tuple[str, Callable[[str], dict[str, str | int]]]
+
+
 class AgentOrchestrator:
     """受约束的 LangGraph 单 Agent 调度器。"""
 
     SYSTEM_PROMPT = NATIVE_SYSTEM_PROMPT
 
-    MARKET_GROUNDING_ACTIONS = (
+    MARKET_GROUNDING_ACTIONS: tuple[_GroundingAction, ...] = (
         ("query_kline", lambda symbol: {"symbol": symbol, "timeframe": "1m", "limit": 120}),
         ("query_alerts", lambda symbol: {"symbol": symbol, "limit": 20}),
         ("query_arbitrage_events", lambda symbol: {"symbol": symbol}),
     )
-    DQ_OPS_GROUNDING_ACTIONS = (
+    DQ_OPS_GROUNDING_ACTIONS: tuple[_GroundingAction, ...] = (
         ("query_ops_runtime", lambda symbol: {}),
         ("query_dq_suspect_events", lambda symbol: {"symbol": symbol}),
         ("query_alerts", lambda symbol: {"symbol": symbol, "limit": 20}),
@@ -150,7 +154,7 @@ class AgentOrchestrator:
             frozenset({"recall_similar_cases", "get_event_evidence"}),
         ),
     )
-    INTENT_GROUNDING_ACTIONS = (
+    INTENT_GROUNDING_ACTIONS: tuple[_GroundingAction, ...] = (
         ("query_funding_rate", lambda symbol: {"symbol": symbol}),
         ("query_orderbook_snapshot", lambda symbol: {"symbol": symbol}),
         ("query_alerts", lambda symbol: {"symbol": symbol, "limit": 20}),
@@ -243,7 +247,10 @@ class AgentOrchestrator:
         因而流式和 JSON 调用方始终共享同一条编排路径。
         """
 
+        remaining_budget()
+
         async def emit(event_type: str, payload: dict[str, Any]) -> None:
+            remaining_budget()
             if on_event is not None:
                 await on_event(event_type, payload)
 
@@ -264,7 +271,7 @@ class AgentOrchestrator:
 
     def _bounded_context_messages(
         self,
-        chat_history: list[ChatMessage | dict[str, Any]] | None,
+        chat_history: Sequence[ChatMessage | dict[str, Any]] | None,
         symbol: str,
         query: str,
         context: ChatContext | dict[str, Any] | None = None,
@@ -303,12 +310,16 @@ class AgentOrchestrator:
 
     async def _dispatch(self, action_name: str, action_input: dict[str, Any]) -> Observation:
         """带超时的工具调度：单工具阻塞不得拖垮整轮调查。"""
+        remaining_budget()
         try:
             return await asyncio.wait_for(
                 self._registry.dispatch(action_name, action_input),
                 timeout=self._tool_timeout,
             )
+        except RequestBudgetExpiredError:
+            raise
         except TimeoutError:
+            remaining_budget()
             logger.warning("Tool %s timed out after %.1fs", action_name, self._tool_timeout)
             return Observation(
                 tool_name=action_name,
@@ -519,7 +530,7 @@ class AgentOrchestrator:
 
         # 先按稳定顺序加入基础集合，再追加每个显式数据面的工具；去重后
         # 既保留通用行情取证，也不会因多个意图互相覆盖而漏采证据。
-        candidates: list[tuple[str, Any]] = []
+        candidates: list[_GroundingAction] = []
         if dq_requested:
             candidates.extend(cls.DQ_OPS_GROUNDING_ACTIONS)
         elif market_requested:
@@ -717,6 +728,8 @@ class AgentOrchestrator:
             return None
 
         obs = kline_step.observation
+        if not isinstance(obs, dict):
+            return None
         interval = "1m"
         if isinstance(kline_step.action_input, dict):
             interval = kline_step.action_input.get("timeframe") or "1m"

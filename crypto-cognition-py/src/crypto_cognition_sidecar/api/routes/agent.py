@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Literal
 
@@ -45,6 +46,7 @@ from crypto_cognition_sidecar.agent.session_store import (
     get_session_store,
 )
 from crypto_cognition_sidecar.config import get_settings
+from crypto_cognition_sidecar.request_budget import remaining_budget
 
 logger = logging.getLogger("crypto_cognition_sidecar.api.routes.agent")
 router = APIRouter(prefix="/api/cognition/agent", tags=["agent"])
@@ -315,6 +317,7 @@ async def _run_persisted_chat(
         )
     )
     try:
+        remaining_budget()
         await _run_with_lease_guard(
             store.update_session_metadata(
                 session_id,
@@ -326,7 +329,9 @@ async def _run_persisted_chat(
             ),
             lease_lost,
         )
+        remaining_budget()
         history = await store.get_history(session_id, owner, exclude_request_id=req.request_id)
+        remaining_budget()
         await store.add_message(
             session_id,
             "user",
@@ -365,9 +370,11 @@ async def _run_persisted_chat(
                 resp = await run_agent(checkpointer)
         else:
             resp = await run_agent()
+        remaining_budget()
         response_payload = _persisted_response_payload(resp)
         if before_complete is not None:
             await before_complete(resp)
+        remaining_budget()
         await _run_with_lease_guard(
             store.complete_turn(
                 session_id,
@@ -485,8 +492,8 @@ def _utf8_chunks(value: str, maximum_encoded_bytes: int = _SSE_CHUNK_TARGET):
         yield "".join(chunk)
 
 
-async def _bounded_shielded_cleanup(awaitable, *, description: str) -> None:
-    cleanup = asyncio.create_task(awaitable)
+async def _bounded_shielded_cleanup(awaitable: Awaitable[None], *, description: str) -> None:
+    cleanup = asyncio.ensure_future(awaitable)
     try:
         await asyncio.wait_for(asyncio.shield(cleanup), timeout=10.0)
     except asyncio.CancelledError as cancellation:
@@ -524,8 +531,17 @@ async def _bounded_shielded_cleanup(awaitable, *, description: str) -> None:
 class _ClaimedStreamingResponse(StreamingResponse):
     """响应退出时关闭生产者，响应体未启动时释放预占的turn。"""
 
-    def __init__(self, *args, on_unstarted_close, started: asyncio.Event, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        body: AsyncGenerator[bytes],
+        *,
+        on_unstarted_close: Callable[[], Awaitable[None]],
+        started: asyncio.Event,
+        media_type: str,
+        headers: Mapping[str, str],
+    ) -> None:
+        super().__init__(body, media_type=media_type, headers=headers)
+        self._body = body
         self._on_unstarted_close = on_unstarted_close
         self._started = started
 
@@ -537,7 +553,7 @@ class _ClaimedStreamingResponse(StreamingResponse):
                 if self._started.is_set():
                     # ASGI 2.4发送失败发生在迭代器外部，必须主动关闭才能进入生产者finally。
                     await _bounded_shielded_cleanup(
-                        self.body_iterator.aclose(),
+                        self._body.aclose(),
                         description="Agent stream body cleanup",
                     )
                 else:
@@ -625,7 +641,7 @@ async def stream_chat(req: AgentChatRequest, request: Request) -> StreamingRespo
             if not consumer_closed.is_set():
                 await event_queue.put(None)
 
-    async def event_generator():
+    async def event_generator() -> AsyncGenerator[bytes]:
         body_started.set()
         task = asyncio.create_task(run_turn())
         try:

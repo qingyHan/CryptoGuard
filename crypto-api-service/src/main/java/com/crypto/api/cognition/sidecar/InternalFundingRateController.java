@@ -2,6 +2,7 @@ package com.crypto.api.cognition.sidecar;
 
 import com.crypto.api.dto.FundingRateHistoryResponse;
 import com.crypto.api.service.FundingRateHistoryService;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -23,6 +24,7 @@ public class InternalFundingRateController {
             @RequestParam String symbol,
             @RequestParam(defaultValue = "168") int hours,
             @RequestParam(defaultValue = "168") int limit) {
+        CognitionRequestBudget.requireCurrentTime();
         return historyService.history(symbol, hours, limit);
     }
 }

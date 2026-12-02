@@ -198,6 +198,8 @@ class CepClause:
         if len(quantities) == 1:
             quantity = quantities[0]
             sign, digits, exponent = Decimal(quantity.group(1)).as_tuple()
+            if not isinstance(exponent, int):
+                raise ValueError("原句的数值阈值必须有限")
             expected = Decimal(
                 (sign, digits, exponent + _SCALE_POWERS.get((quantity.group(2) or "").lower(), 0))
             )

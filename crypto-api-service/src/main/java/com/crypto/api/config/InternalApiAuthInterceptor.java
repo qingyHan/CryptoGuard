@@ -1,6 +1,7 @@
 package com.crypto.api.config;
 
 import com.crypto.api.cognition.routing.CognitionPrincipalScope;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.api.entity.User;
 import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.UserMapper;
@@ -69,6 +70,11 @@ public final class InternalApiAuthInterceptor implements HandlerInterceptor {
     private final boolean isTokenConfigured;
     private final ObjectMapper objectMapper;
     private final List<String> principalSecrets;
+    private static final String RESTORE_BUDGET = InternalApiAuthInterceptor.class.getName() + ".budget";
+
+    @Value("${cognition.py.timeout-ms:60000}")
+    private long callbackTimeoutMs = 60_000L;
+
     private final ObjectProvider<UserMapper> userMapperProvider;
     private final ObjectProvider<RoleMapper> roleMapperProvider;
 
@@ -177,6 +183,21 @@ public final class InternalApiAuthInterceptor implements HandlerInterceptor {
             // 新增内部端点必须先声明数据范围，避免 token-only 访问策略悄然扩散。
             return reject(response, "internal_endpoint_not_classified");
         }
+        var deadlines = request.getHeaders(CognitionRequestBudget.HEADER);
+        String deadline = deadlines != null && deadlines.hasMoreElements() ? deadlines.nextElement() : null;
+        if (deadlines != null && deadlines.hasMoreElements()) {
+            return reject(response, HttpServletResponse.SC_BAD_REQUEST, CognitionRequestBudget.INVALID_DEADLINE_CODE);
+        }
+        CognitionRequestBudget callbackBudget;
+        var localLimit = CognitionRequestBudget.configuredTimeout(callbackTimeoutMs);
+        try {
+            callbackBudget = deadline == null ? CognitionRequestBudget.start(localLimit)
+                    : CognitionRequestBudget.received(deadline, localLimit);
+        } catch (CognitionRequestBudget.Expired expired) {
+            return reject(response, HttpServletResponse.SC_GATEWAY_TIMEOUT, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE);
+        } catch (IllegalArgumentException invalid) {
+            return reject(response, HttpServletResponse.SC_BAD_REQUEST, CognitionRequestBudget.INVALID_DEADLINE_CODE);
+        }
         String encoded = request.getHeader("X-Cognition-Principal");
         boolean principalProvided = encoded != null && !encoded.isBlank();
         if (accessScope == AccessScope.USER || principalProvided) {
@@ -194,12 +215,30 @@ public final class InternalApiAuthInterceptor implements HandlerInterceptor {
             if (!CognitionPrincipalScope.CHAT.wireValue().equals(principal.get("scope"))) {
                 return reject(response, "principal_scope_invalid");
             }
-            if (!setSecurityContext(principal)) {
-                return reject(response, "principal_user_not_found");
+            try {
+                if (!callbackBudget.run(() -> setSecurityContext(principal))) {
+                    return reject(response, "principal_user_not_found");
+                }
+            } catch (CognitionRequestBudget.Expired expired) {
+                return reject(response, HttpServletResponse.SC_GATEWAY_TIMEOUT, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE);
             }
             request.setAttribute("cognitionPrincipal", principal);
         }
+        try {
+            request.setAttribute(RESTORE_BUDGET, callbackBudget.bind());
+        } catch (CognitionRequestBudget.Expired expired) {
+            return reject(response, HttpServletResponse.SC_GATEWAY_TIMEOUT, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE);
+        }
         return true;
+    }
+
+    @Override
+    public void afterCompletion(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response,
+                                @NonNull Object handler, Exception failure) {
+        if (request.getAttribute(RESTORE_BUDGET) instanceof Runnable restore) {
+            request.removeAttribute(RESTORE_BUDGET);
+            restore.run();
+        }
     }
 
     private enum AccessScope {
@@ -283,6 +322,7 @@ public final class InternalApiAuthInterceptor implements HandlerInterceptor {
             return false;
         }
         RoleMapper roleMapper = roleMapperProvider == null ? null : roleMapperProvider.getIfAvailable();
+        CognitionRequestBudget.requireCurrentTime();
         List<String> roles = roleMapper == null ? List.of("ROLE_USER") : roleMapper.selectRolesByUserId(userId).stream()
                 .map(role -> RoleCodes.normalize(role.getRoleCode()))
                 .distinct()
@@ -298,7 +338,11 @@ public final class InternalApiAuthInterceptor implements HandlerInterceptor {
     }
 
     private boolean reject(HttpServletResponse response, String error) throws Exception {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        return reject(response, HttpServletResponse.SC_UNAUTHORIZED, error);
+    }
+
+    private boolean reject(HttpServletResponse response, int status, String error) throws Exception {
+        response.setStatus(status);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.getWriter().write(objectMapper.writeValueAsString(Map.of("error", error)));

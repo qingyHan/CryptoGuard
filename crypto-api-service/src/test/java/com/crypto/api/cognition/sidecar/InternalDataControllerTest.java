@@ -2,6 +2,7 @@ package com.crypto.api.cognition.sidecar;
 
 import com.crypto.api.config.GlobalExceptionHandler;
 import com.crypto.api.cognition.impl.FeatureSourceImpl;
+import com.crypto.api.dto.FundingRateHistoryResponse;
 import com.crypto.api.dto.HistoricalOutcomeStatistics;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.entity.AlertRecordPO;
@@ -14,11 +15,13 @@ import com.crypto.api.security.AuthContext;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.DqDiagnosisService;
+import com.crypto.api.service.FundingRateHistoryService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.caselib.CaseLibraryService;
 import com.crypto.cognition.caselib.model.CaseRecall;
 import com.crypto.cognition.evidence.model.CaseReader;
@@ -57,6 +60,7 @@ import java.sql.ResultSet;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -73,6 +77,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -109,6 +115,35 @@ class InternalDataControllerTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code")
                         .value(BizCode.SERVICE_UNAVAILABLE.getCode()));
+    }
+
+    @Test
+    void fundingCallbackReturnsTimeoutBeforeWritingExpiredData() throws Exception {
+        var expired = new AtomicBoolean();
+        var history = mock(FundingRateHistoryService.class);
+        when(history.history("BTC-USDT", 6, 4)).thenAnswer(ignored -> {
+            expired.set(true);
+            return new FundingRateHistoryResponse("BTC-USDT", null, List.of(), 0, "UNAVAILABLE");
+        });
+        var mvc = MockMvcBuilders.standaloneSetup(new InternalFundingRateController(history))
+                .setControllerAdvice(new CognitionCallbackResponseAdvice(), new GlobalExceptionHandler()).build();
+
+        try (var budget = mockStatic(CognitionRequestBudget.class)) {
+            budget.when(CognitionRequestBudget::requireCurrentTime).thenAnswer(ignored -> {
+                if (expired.get()) throw new CognitionRequestBudget.Expired();
+                return null;
+            });
+            // 首个请求在查询返回后过期，后续已过期的请求不得再次查询。
+            var request = get("/api/internal/funding-rate")
+                    .param("symbol", "BTC-USDT").param("hours", "6").param("limit", "4");
+            for (int attempt = 0; attempt < 2; attempt++) {
+                mvc.perform(request)
+                        .andExpect(status().isGatewayTimeout())
+                        .andExpect(jsonPath("$.error").value("cognition_deadline_exceeded"))
+                        .andExpect(jsonPath("$.symbol").doesNotExist());
+            }
+        }
+        verify(history).history("BTC-USDT", 6, 4);
     }
 
     @AfterEach

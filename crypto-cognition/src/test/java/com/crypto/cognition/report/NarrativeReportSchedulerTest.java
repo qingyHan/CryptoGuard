@@ -2,6 +2,7 @@ package com.crypto.cognition.report;
 
 import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.evidence.model.CaseReader;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.NarrativeReportStore;
 import com.crypto.cognition.port.outbound.ScheduledTaskCoordinator;
 
@@ -14,6 +15,7 @@ import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -34,8 +36,9 @@ class NarrativeReportSchedulerTest {
         subscribe();
         var scheduler = scheduler(mail, "reports@example.test");
         scheduler.generateDailyReport();
-        verify(reports).generateReport(NarrativeReportType.DAILY, first.reader());
-        verify(reports).generateReport(NarrativeReportType.DAILY, second.reader());
+        var budgets = ArgumentCaptor.forClass(CognitionRequestBudget.class);
+        verify(reports, times(2)).generateReport(eq(NarrativeReportType.DAILY), any(), budgets.capture());
+        assertSame(budgets.getAllValues().get(0), budgets.getAllValues().get(1));
         var sent = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mail, times(2)).send(sent.capture());
         assertArrayEquals(new String[]{first.email()}, sent.getAllValues().get(0).getTo());
@@ -48,7 +51,7 @@ class NarrativeReportSchedulerTest {
     @Test
     void aRecipientFailureDoesNotPreventOthersButTheCoordinatedTaskFails() {
         subscribe();
-        when(reports.generateReport(NarrativeReportType.DAILY, first.reader()))
+        when(reports.generateReport(eq(NarrativeReportType.DAILY), eq(first.reader()), any()))
                 .thenThrow(new DataAccessResourceFailureException("synthetic scoped failure"));
         assertThrows(IllegalStateException.class, () -> scheduler(mail, "reports@example.test").generateDailyReport());
         var sent = ArgumentCaptor.forClass(SimpleMailMessage.class);
@@ -89,15 +92,33 @@ class NarrativeReportSchedulerTest {
         verifyNoInteractions(store, reports, mail);
     }
 
+    @Test
+    void expiryDuringFirstReportPreventsDeliveryAndNextSubscriber() {
+        subscribe();
+        when(reports.generateReport(eq(NarrativeReportType.DAILY), eq(first.reader()), any()))
+                .thenAnswer(invocation -> {
+                    CognitionRequestBudget budget = invocation.getArgument(2);
+                    Thread.sleep(Duration.ofNanos(budget.remainingNanos()).plusMillis(2));
+                    return report("late");
+                });
+        var scheduler = new NarrativeReportScheduler(reports, store, mail, coordinator, properties,
+                "reports@example.test", 500L);
+        assertThrows(CognitionRequestBudget.Expired.class, scheduler::generateDailyReport);
+        verify(reports).generateReport(eq(NarrativeReportType.DAILY), eq(first.reader()), any());
+        verify(reports, never()).generateReport(eq(NarrativeReportType.DAILY), eq(second.reader()), any());
+        verify(store, never()).isCurrentSubscriber(any(), any());
+        verifyNoInteractions(mail);
+    }
+
     private void subscribe() {
         when(store.findSubscribers(NarrativeReportType.DAILY)).thenReturn(List.of(first, second));
         when(store.isCurrentSubscriber(any(), eq(NarrativeReportType.DAILY))).thenReturn(true);
-        when(reports.generateReport(NarrativeReportType.DAILY, first.reader())).thenReturn(report("tenant-one"));
-        when(reports.generateReport(NarrativeReportType.DAILY, second.reader())).thenReturn(report("tenant-two"));
+        when(reports.generateReport(eq(NarrativeReportType.DAILY), eq(first.reader()), any())).thenReturn(report("tenant-one"));
+        when(reports.generateReport(eq(NarrativeReportType.DAILY), eq(second.reader()), any())).thenReturn(report("tenant-two"));
     }
 
     private NarrativeReportScheduler scheduler(JavaMailSender sender, String from) {
-        return new NarrativeReportScheduler(reports, store, sender, coordinator, properties, from);
+        return new NarrativeReportScheduler(reports, store, sender, coordinator, properties, from, 5_000L);
     }
 
     private static NarrativeReportResult report(String content) {

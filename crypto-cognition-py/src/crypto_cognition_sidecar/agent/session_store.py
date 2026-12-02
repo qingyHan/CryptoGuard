@@ -14,12 +14,15 @@ import logging
 import uuid
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import asyncpg
 
 from crypto_cognition_sidecar.agent.contracts import ChatMessage, ChatRole
 from crypto_cognition_sidecar.config import get_settings
+
+if TYPE_CHECKING:
+    from asyncpg.pool import PoolConnectionProxy
 
 logger = logging.getLogger("crypto_cognition_sidecar.agent.session_store")
 
@@ -99,7 +102,9 @@ class ChatSessionStore:
         return self._pool
 
     @staticmethod
-    async def _configure_connection(conn: asyncpg.Connection) -> None:
+    async def _configure_connection(
+        conn: asyncpg.Connection[asyncpg.Record] | PoolConnectionProxy[asyncpg.Record],
+    ) -> None:
         """统一 JSON 边界：调用者传 Python 对象，连接负责唯一一次编解码。"""
         for type_name in ("json", "jsonb"):
             await conn.set_type_codec(
@@ -452,7 +457,7 @@ class ChatSessionStore:
         logger.info("Chat 会话持久化表 DDL 初始化完成")
 
     @staticmethod
-    async def _enforce_tenant_ownership(conn: asyncpg.Connection) -> None:
+    async def _enforce_tenant_ownership(conn: PoolConnectionProxy[asyncpg.Record]) -> None:
         enforced = await conn.fetchval(
             "SELECT attnotnull FROM pg_attribute WHERE attrelid = $1::text::regclass AND attname = 'tenant_id'",
             _SESSION_TABLE,

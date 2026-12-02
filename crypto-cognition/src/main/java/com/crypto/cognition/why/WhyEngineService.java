@@ -5,6 +5,7 @@ import com.crypto.cognition.evidence.EvidenceRanker;
 import com.crypto.cognition.evidence.model.EvidenceGraph;
 import com.crypto.cognition.evidence.model.EvidenceNode;
 import com.crypto.cognition.evidence.model.MarketEvent;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.why.model.WhyResponse;
@@ -83,7 +84,9 @@ public class WhyEngineService {
         boolean sidecarAttempted = false;
         try {
             // 阶段 1：并发构建证据图谱。
+            CognitionRequestBudget.requireCurrentTime();
             graph = graphBuilder.buildFor(trigger);
+            CognitionRequestBudget.requireCurrentTime();
             log.info("阶段 1 BUILD 完成：图谱节点数 {}, 边数 {}", graph.nodeCount(), graph.edgeCount());
 
             // 阶段 2：按相关度排序，剔除相关度低于 0.1 的噪声节点。
@@ -109,6 +112,7 @@ public class WhyEngineService {
                     "/api/cognition/why/analyze",
                     requestDto,
                     WhyResponse.class);
+            CognitionRequestBudget.requireCurrentTime();
             if (whyResponse == null || whyResponse.getSummary() == null || whyResponse.getSummary().isBlank()) {
                 recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
                 return templateNarrative.fallback(graph, correlationId, "Python sidecar returned invalid response");
@@ -150,6 +154,7 @@ public class WhyEngineService {
             return whyResponse;
 
         } catch (Exception e) {
+            CognitionRequestBudget.requireCurrentTime();
             recordFallback(sidecarAttempted
                     ? CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED
                     : CognitionSidecarOutcomeRecorder.Reason.PRECONDITION_FAILED);

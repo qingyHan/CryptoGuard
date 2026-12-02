@@ -1,6 +1,7 @@
 package com.crypto.api.config;
 
 import com.crypto.api.entity.Role;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.api.entity.User;
 import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.UserMapper;
@@ -28,6 +29,7 @@ import javax.crypto.spec.SecretKeySpec;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -64,6 +66,7 @@ class InternalApiAuthInterceptorTest {
             assertTrue(CurrentUserContext.isAdmin());
             assertEquals("ROLE_ADMIN", SecurityContextHolder.getContext().getAuthentication().getAuthorities().iterator().next().getAuthority());
         } finally {
+            callback.afterCompletion(request, new MockHttpServletResponse(), new Object(), null);
             Locale.setDefault(previous);
             SecurityContextHolder.clearContext();
         }
@@ -82,6 +85,7 @@ class InternalApiAuthInterceptorTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         assertTrue(interceptor.preHandle(request, response, new Object()));
+        interceptor.afterCompletion(request, response, new Object(), null);
     }
 
     @Test
@@ -91,6 +95,37 @@ class InternalApiAuthInterceptorTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         assertTrue(interceptor.preHandle(request, response, new Object()));
+        interceptor.afterCompletion(request, response, new Object(), null);
+    }
+
+    @Test
+    void deadlineIsTrustedOnlyAfterTokenAndClearedAfterDispatch() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/api/internal/kline");
+        var response = new MockHttpServletResponse();
+        request.addHeader(CognitionRequestBudget.HEADER, "bad");
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(401, response.getStatus());
+        request.addHeader("X-Internal-Token", "active-java-api-token");
+        response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(400, response.getStatus());
+        request.removeHeader(CognitionRequestBudget.HEADER);
+        request.addHeader(CognitionRequestBudget.HEADER, "1");
+        response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(504, response.getStatus());
+
+        request.removeHeader(CognitionRequestBudget.HEADER);
+        String deadline = Long.toString(System.currentTimeMillis() + 10_000);
+        request.addHeader(CognitionRequestBudget.HEADER, deadline);
+        response = new MockHttpServletResponse();
+        try {
+            assertTrue(interceptor.preHandle(request, response, new Object()));
+            assertEquals(deadline, CognitionRequestBudget.current().wireValue());
+        } finally {
+            interceptor.afterCompletion(request, response, new Object(), null);
+        }
+        assertNull(CognitionRequestBudget.current());
     }
 
     @Test
@@ -144,6 +179,7 @@ class InternalApiAuthInterceptorTest {
             assertTrue(userInterceptor.preHandle(authenticated, new MockHttpServletResponse(), new Object()));
             assertEquals("audit-user", SecurityContextHolder.getContext().getAuthentication().getName());
         } finally {
+            userInterceptor.afterCompletion(authenticated, new MockHttpServletResponse(), new Object(), null);
             SecurityContextHolder.clearContext();
         }
 
@@ -154,6 +190,7 @@ class InternalApiAuthInterceptorTest {
             assertTrue(userInterceptor.preHandle(detail, new MockHttpServletResponse(), new Object()));
             assertEquals("audit-user", SecurityContextHolder.getContext().getAuthentication().getName());
         } finally {
+            userInterceptor.afterCompletion(detail, new MockHttpServletResponse(), new Object(), null);
             SecurityContextHolder.clearContext();
         }
 
@@ -249,6 +286,7 @@ class InternalApiAuthInterceptorTest {
         request.addHeader("X-Internal-Token", token);
         MockHttpServletResponse response = new MockHttpServletResponse();
         boolean allowed = interceptor.preHandle(request, response, new Object());
+        interceptor.afterCompletion(request, response, new Object(), null);
         return new AuthorizationResult(allowed, response);
     }
 

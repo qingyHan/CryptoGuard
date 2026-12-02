@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeGuard
 
 _COLLECTIONS = {
     "query_kline": "klines",
@@ -51,7 +51,7 @@ def runtime_evidence_payload(payload: dict) -> dict:
     return result
 
 
-def finite_number(value: Any) -> bool:
+def finite_number(value: object) -> TypeGuard[int | float | str]:
     """JSON 数值或十进制字符串可表示事实，布尔值和非有限值不可。"""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return False
@@ -106,14 +106,19 @@ def _record_has_fact(tool: str, row: Any) -> bool:
     if not isinstance(row, dict):
         return False
     if tool == "query_kline":
-        prices = [row.get(key) for key in ("open", "high", "low", "close")]
-        if not all(finite_number(value) and float(value) > 0 for value in prices):
-            return False
-        opened, high, low, closed = map(float, prices)
+        prices: list[float] = []
+        for key in ("open", "high", "low", "close"):
+            value = row.get(key)
+            if finite_number(value) and (price := float(value)) > 0:
+                prices.append(price)
+            else:
+                return False
+        opened, high, low, closed = prices
+        volume = row.get("volume")
         return (
             low <= min(opened, closed) <= max(opened, closed) <= high
-            and finite_number(row.get("volume"))
-            and float(row["volume"]) >= 0
+            and finite_number(volume)
+            and float(volume) >= 0
             and _kline_open_ms(row.get("open_time")) is not None
         )
     if tool in {"query_alerts", "get_event_evidence"}:
@@ -163,7 +168,7 @@ def qualification_reason(tool: str, payload: Any, symbol: str | None = None) -> 
         if tool == "query_kline":
             retrieved = _epoch_ms(payload.get("retrievedAt"))
             times = [_kline_open_ms(row.get("open_time")) for row in rows]
-            if retrieved is None or any(time > retrieved for time in times):
+            if retrieved is None or any(time is None or time > retrieved for time in times):
                 return "unqualified_time"
             if len(set(times)) != len(times):
                 return "duplicate_kline_time"
@@ -172,19 +177,21 @@ def qualification_reason(tool: str, payload: Any, symbol: str | None = None) -> 
         reason = _orderbook_time_quality_reason(payload)
         if reason:
             return reason
-        sides = [payload.get("bids"), payload.get("asks")]
-        if all(
-            isinstance(side, list)
-            and side
+        bids, asks = payload.get("bids"), payload.get("asks")
+        if (
+            isinstance(bids, list)
+            and isinstance(asks, list)
             and all(
-                isinstance(level, list)
-                and len(level) == 2
-                and all(finite_number(value) and float(value) > 0 for value in level)
-                for level in side
+                side
+                and all(
+                    isinstance(level, list)
+                    and len(level) == 2
+                    and all(finite_number(value) and float(value) > 0 for value in level)
+                    for level in side
+                )
+                for side in (bids, asks)
             )
-            for side in sides
         ):
-            bids, asks = sides
             if any(float(bids[i][0]) <= float(bids[i + 1][0]) for i in range(len(bids) - 1)):
                 return "invalid_orderbook"
             if any(float(asks[i][0]) >= float(asks[i + 1][0]) for i in range(len(asks) - 1)):

@@ -1,6 +1,7 @@
 package com.crypto.cognition.report;
 
 import com.crypto.cognition.config.CognitionProperties;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.NarrativeReportStore;
 import com.crypto.cognition.port.outbound.ScheduledTaskCoordinator;
 
@@ -11,6 +12,8 @@ import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import java.time.Duration;
 
 /** 逐订阅者生成、归档并投递；失败保留到协调器，不模拟成功发送。 */
 @Component
@@ -25,17 +28,21 @@ public class NarrativeReportScheduler {
     private final ScheduledTaskCoordinator coordinator;
     private final boolean enabled;
     private final String mailFrom;
+    private final Duration runTimeout;
 
     public NarrativeReportScheduler(NarrativeReportService reports, NarrativeReportStore store,
                                      @Nullable JavaMailSender mailSender,
                                      ScheduledTaskCoordinator coordinator, CognitionProperties properties,
-                                     @Value("${cognition.reports.mail-from:${spring.mail.username:}}") String mailFrom) {
+                                     @Value("${cognition.reports.mail-from:${spring.mail.username:}}") String mailFrom,
+                                     @Value("${cognition.reports.run-timeout-ms:${cognition.py.timeout-ms:60000}}")
+                                     long runTimeoutMs) {
         this.reports = reports;
         this.store = store;
         this.mailSender = mailSender;
         this.coordinator = coordinator;
         this.enabled = properties.isEnabled();
         this.mailFrom = mailFrom == null ? "" : mailFrom.trim();
+        this.runTimeout = CognitionRequestBudget.configuredTimeout(runTimeoutMs);
     }
 
     @Scheduled(cron = "0 0 9 * * ?")
@@ -50,15 +57,19 @@ public class NarrativeReportScheduler {
 
     private void generate(NarrativeReportType type) {
         if (!enabled) return;
-        var subscribers = store.findSubscribers(type);
+        var budget = CognitionRequestBudget.start(runTimeout);
+        var subscribers = budget.run(() -> store.findSubscribers(type));
+        budget.requireTime();
         if (subscribers.isEmpty()) return;
         if (mailSender == null || mailFrom.isBlank()) throw new IllegalStateException("report_mail_unavailable");
         int failures = 0;
         for (var subscriber : subscribers) {
+            budget.requireTime();
             try {
-                var report = reports.generateReport(type, subscriber.reader());
+                var report = reports.generateReport(type, subscriber.reader(), budget);
+                budget.requireTime();
                 // 分析包含外部调用；投递前再次确认订阅、地址、账号、租户及角色均未改变。
-                if (!store.isCurrentSubscriber(subscriber, type)) {
+                if (!budget.run(() -> store.isCurrentSubscriber(subscriber, type))) {
                     throw new IllegalStateException("report_subscriber_changed");
                 }
                 var message = new SimpleMailMessage();
@@ -66,12 +77,16 @@ public class NarrativeReportScheduler {
                 message.setFrom(mailFrom);
                 message.setSubject(report.getTitle() + " - " + report.getReportId());
                 message.setText(report.getContent());
+                budget.requireTime();
                 mailSender.send(message);
+            } catch (CognitionRequestBudget.Expired expired) {
+                throw expired;
             } catch (RuntimeException failure) {
                 failures++;
                 log.warn("订阅报告未完成投递: reportType={}, reason={}", type, failure.getClass().getSimpleName());
             }
         }
+        budget.requireTime();
         if (failures > 0) throw new IllegalStateException("report_subscriber_deliveries_failed: " + failures);
     }
 }
