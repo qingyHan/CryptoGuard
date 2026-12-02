@@ -19,6 +19,9 @@ import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
+import com.crypto.cognition.caselib.CaseLibraryService;
+import com.crypto.cognition.caselib.model.CaseRecall;
+import com.crypto.cognition.evidence.model.CaseReader;
 import com.crypto.cognition.evidence.source.ModelPredictionSource;
 import com.crypto.cognition.evidence.source.FeatureSource;
 import com.crypto.cognition.evidence.source.OrderbookSource;
@@ -76,6 +79,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @ExtendWith(MockitoExtension.class)
 class InternalDataControllerTest {
+    private final CaseReader caseReader = new CaseReader(2, 7, false);
 
     @Test
     void internalDiagnosisUsesRawDtoAndServiceFailureDoesNotBecomeSuccessfulData() throws Exception {
@@ -189,7 +193,7 @@ class InternalDataControllerTest {
     private ClickHouseRepository clickHouseRepository;
 
     @Mock
-    private JdbcTemplate pgJdbcTemplate;
+    private CaseLibraryService caseLibraryService;
 
     @Mock
     private AlertService alertService;
@@ -699,14 +703,47 @@ class InternalDataControllerTest {
     }
 
     @Test
+    void caseRecallRequiresAPrincipalEvenWhenCalledOutsideTheMvcInterceptor() {
+        var response = assertInstanceOf(ResponseEntity.class,
+                newController().recallCases(Map.of("eventId", "evt-1", "eventRevision", 1, "k", 5)));
+        assertEquals(401, response.getStatusCode().value());
+        verifyNoInteractions(caseLibraryService);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidCaseRevisions")
+    void recallRejectsInvalidFactVersionsBeforeStorage(Object revision) {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        var response = assertInstanceOf(ResponseEntity.class,
+                newController().recallCases(Map.of("eventId", "evt-1", "eventRevision", revision, "k", 5)));
+        assertEquals(400, response.getStatusCode().value());
+        verifyNoInteractions(caseLibraryService);
+    }
+
+    private static Stream<Object> invalidCaseRevisions() {
+        return Stream.of(0, -1, 1.5, true, "1", Double.NaN,
+                new java.math.BigInteger("9223372036854775808"), new java.math.BigDecimal("1e1000000"));
+    }
+
+    @Test
+    void recallUsesTheVerifiedPrincipalRatherThanAuthorityFieldsInTheBody() {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        when(caseLibraryService.recallSaved("evt-1", 1, caseReader, 5)).thenReturn(new CaseRecall(false, List.of()));
+        newController().recallCases(Map.of("eventId", "evt-1", "eventRevision", 1, "k", 5,
+                "tenantId", 99, "userId", 99, "admin", true));
+        verify(caseLibraryService).recallSaved("evt-1", 1, caseReader, 5);
+    }
+
+    @Test
     void recallCasesShouldNotLogOrReturnSensitiveFailurePayload() {
+        authenticateAlertReader(List.of("ROLE_USER"));
         InternalDataController controller = newController();
-        when(pgJdbcTemplate.queryForMap(anyString(), any(Object[].class)))
+        when(caseLibraryService.recallSaved(anyString(), org.mockito.ArgumentMatchers.anyLong(), any(CaseReader.class), org.mockito.ArgumentMatchers.anyInt()))
                 .thenThrow(sensitiveFailure("cog_case_library"));
 
         ResponseEntity<?> entity = captureControllerLogs(() ->
                 (ResponseEntity<?>) controller.recallCases(Map.of(
-                        "eventId", "evt-1",
+                        "eventRevision", 1, "eventId", "evt-1",
                         "k", 5)));
         Map<?, ?> response = (Map<?, ?>) entity.getBody();
         assertEquals(503, entity.getStatusCode().value());
@@ -718,24 +755,48 @@ class InternalDataControllerTest {
     }
 
     @Test
-    void recallCasesRequiresCurrentOutcomeVersion() {
-        when(pgJdbcTemplate.queryForMap(anyString(), any(Object[].class)))
-                .thenReturn(Map.of("vector", "[0.1, 0.2]", "representation_digest",
-                        com.crypto.cognition.caselib.PgvectorClient.REPRESENTATION_DIGEST));
-        when(pgJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+    void recallCasesDistinguishesUnqualifiedAnchorFromTrueZeroMatches() {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        when(caseLibraryService.recallSaved("evt-1", 1, caseReader, 5)).thenReturn(new CaseRecall(false, List.of()),
+                new CaseRecall(true, List.of()));
+        Map<?, ?> unavailable = (Map<?, ?>) newController().recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", 5));
+        assertEquals(false, unavailable.get("available"));
+        assertEquals(CaseRecall.UNAVAILABLE_ERROR, unavailable.get("error"));
+        Map<?, ?> empty = (Map<?, ?>) newController().recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", 5));
+        assertEquals(true, empty.get("available"));
+        assertEquals(List.of(), empty.get("cases"));
+        assertFalse(empty.containsKey("error"));
+    }
 
-        Map<?, ?> response = (Map<?, ?>) newController().recallCases(Map.of("eventId", "evt-1", "k", 5));
+    @Test
+    void savedCasesKeepTheSharedPythonEnvelopeAndFieldContract() throws Exception {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        ObjectMapper json = new ObjectMapper();
+        var expected = json.readTree(java.nio.file.Files.readString(
+                java.nio.file.Path.of("..", "tests", "fixtures", "case-recall.json")));
+        List<Map<String, Object>> cases = json.convertValue(expected.path("cases"),
+                new com.fasterxml.jackson.core.type.TypeReference<>() {});
+        when(caseLibraryService.recallSaved("anchor-1", 1, caseReader, 5)).thenReturn(new CaseRecall(true, cases));
+        assertEquals(expected, json.readTree(json.writeValueAsString(newController().recallCases(
+                Map.of("eventRevision", 1, "eventId", "anchor-1", "k", 5)))));
+    }
 
-        assertEquals(true, response.get("available"));
-        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-        verify(pgJdbcTemplate).queryForList(sql.capture(), any(Object[].class));
-        assertTrue(sql.getValue().contains("outcome_version = '"
-                + com.crypto.cognition.caselib.PgvectorClient.OUTCOME_VERSION + "'"));
-        assertTrue(sql.getValue().contains("case_id <> ?"));
+    @Test
+    void recallCountRejectsFractionalInputAndBoundsLargeIntegersWithoutOverflow() {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        var controller = newController();
+        var bad = assertInstanceOf(ResponseEntity.class, controller.recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", 1.5)));
+        assertEquals(400, bad.getStatusCode().value());
+        verifyNoInteractions(caseLibraryService);
+        when(caseLibraryService.recallSaved("evt-1", 1, caseReader, 20)).thenReturn(new CaseRecall(true, List.of()));
+        controller.recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", new java.math.BigInteger("18446744073709551617")));
+        controller.recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", new java.math.BigDecimal("1e1000000")));
+        verify(caseLibraryService, org.mockito.Mockito.times(2)).recallSaved("evt-1", 1, caseReader, 20);
     }
 
     @Test
     void recallCasesRejectsArbitraryVectorInputBeforeDatabaseCall() {
+        authenticateAlertReader(List.of("ROLE_USER"));
         InternalDataController controller = newController();
 
         Object response = controller.recallCases(Map.of(
@@ -745,7 +806,7 @@ class InternalDataControllerTest {
         assertEquals(
                 Map.of("error", "event_id_is_invalid"),
                 ((ResponseEntity<?>) response).getBody());
-        verifyNoInteractions(pgJdbcTemplate);
+        verifyNoInteractions(caseLibraryService);
     }
 
     private static RuntimeException sensitiveFailure(String tableName) {
@@ -798,7 +859,7 @@ class InternalDataControllerTest {
     private InternalDataController newController(FeatureSource source) {
         return new InternalDataController(
                 clickHouseRepository,
-                pgJdbcTemplate,
+                caseLibraryService,
                 alertService,
                 alertRecordMapper,
                 releaseGateService,

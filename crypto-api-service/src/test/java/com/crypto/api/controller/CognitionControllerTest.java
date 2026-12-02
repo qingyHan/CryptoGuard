@@ -460,7 +460,7 @@ class CognitionControllerTest {
         AlertRecord record = AlertRecord.builder()
                 .id(id)
                 .alertId("alert-123")
-                .alertType(AlertType.PRICE_SPIKE)
+                .tenantId(1L).userId(1001L).dedupCount(3).alertType(AlertType.PRICE_SPIKE)
                 .symbol("BTC_USDT")
                 .triggerTime(LocalDateTime.now())
                 .message("Price pump alert")
@@ -489,6 +489,11 @@ class CognitionControllerTest {
         assertEquals("alert-123", trigger.getEventId());
         assertEquals("PRICE_SPIKE", trigger.getEventType());
         assertEquals("BTC_USDT", trigger.getSymbol());
+        assertEquals(1L, trigger.getCaseReference().tenantId());
+        assertEquals(3L, trigger.getCaseReference().eventRevision());
+        assertEquals(1001L, trigger.getCaseOwnerId());
+        assertEquals(1001L, trigger.getCaseReader().userId());
+        assertFalse(trigger.getCaseReader().admin());
 
         verify(alertService).updateAlertExplanation(id, whyResponse.getSummary());
     }
@@ -500,7 +505,7 @@ class CognitionControllerTest {
         AlertRecord record = AlertRecord.builder()
                 .id(789L)
                 .alertId(uuid)
-                .alertType(AlertType.VOLUME_ANOMALY)
+                .tenantId(1L).userId(1001L).dedupCount(3).alertType(AlertType.VOLUME_ANOMALY)
                 .symbol("ETH_USDT")
                 .triggerTime(LocalDateTime.now())
                 .message("Volume spike alert")
@@ -531,7 +536,7 @@ class CognitionControllerTest {
         AlertRecord record = AlertRecord.builder()
                 .id(124L)
                 .alertId("alert-without-time")
-                .alertType(AlertType.PRICE_SPIKE)
+                .tenantId(1L).userId(1001L).dedupCount(3).alertType(AlertType.PRICE_SPIKE)
                 .symbol("BTC_USDT")
                 .build();
         when(alertService.getAlertById(124L)).thenReturn(record);
@@ -544,7 +549,7 @@ class CognitionControllerTest {
     }
 
     private ApiResponse<WhyResponse> whyFor(WhyResponse whyResponse) {
-        AlertRecord record = AlertRecord.builder().id(321L).alertId("alert-321").alertType(AlertType.PRICE_SPIKE)
+        AlertRecord record = AlertRecord.builder().id(321L).alertId("alert-321").tenantId(1L).userId(1001L).dedupCount(3).alertType(AlertType.PRICE_SPIKE)
                 .symbol("BTC-USDT").triggerTime(LocalDateTime.now()).message("m").metadata(new HashMap<>()).build();
         when(alertService.getAlertById(321L)).thenReturn(record);
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);

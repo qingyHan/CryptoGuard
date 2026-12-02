@@ -67,7 +67,8 @@ class ApplicationConfigBindingTest {
                         "MODEL_BUY_THRESHOLD=0.7",
                         "MODEL_FEATURE_PROCESSING_DELAY_MS=45000",
                         "SCHEDULED_JOB_COORDINATOR_MODE=local",
-                        "COGNITION_ORDERBOOK_FRESHNESS_MS=4321")
+                        "COGNITION_ORDERBOOK_FRESHNESS_MS=4321",
+                        "COGNITION_REPORT_MAIL_FROM=reports@example.test")
                 .run(context -> {
                     Binder binder = Binder.get(context.getEnvironment());
                     assertThat(binder.bind("crypto.funding-history", FundingRateProperties.class)
@@ -86,6 +87,8 @@ class ApplicationConfigBindingTest {
                             .isEqualTo("local");
                     assertThat(context.getEnvironment().getProperty("cognition.orderbook.freshness-ms"))
                             .isEqualTo("4321");
+                    assertThat(context.getEnvironment().getProperty("cognition.reports.mail-from"))
+                            .isEqualTo("reports@example.test");
                 });
     }
 

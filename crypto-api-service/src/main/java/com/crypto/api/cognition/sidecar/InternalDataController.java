@@ -14,7 +14,9 @@ import com.crypto.api.service.DqDiagnosisService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
-import com.crypto.cognition.caselib.PgvectorClient;
+import com.crypto.cognition.caselib.CaseLibraryService;
+import com.crypto.cognition.caselib.model.CaseRecall;
+import com.crypto.cognition.evidence.model.CaseReader;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.FeatureSource;
 import com.crypto.cognition.evidence.source.ModelPredictionSource;
@@ -26,12 +28,11 @@ import com.crypto.common.utils.DateTimeUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.ResponseEntity;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -55,7 +56,7 @@ import java.util.function.Supplier;
 public class InternalDataController {
 
     private final ClickHouseRepository clickHouseRepository;
-    private final JdbcTemplate pgJdbcTemplate;
+    private final CaseLibraryService caseLibraryService;
     private final AlertService alertService;
     private final AlertRecordMapper alertRecordMapper;
     private final ReleaseGateService releaseGateService;
@@ -73,7 +74,7 @@ public class InternalDataController {
     // （集中拦截 /api/internal/**，常量时间比较，fail-closed），本类不再逐方法手写校验。
     public InternalDataController(
             ClickHouseRepository clickHouseRepository,
-            @Qualifier("pgJdbcTemplate") JdbcTemplate pgJdbcTemplate,
+            CaseLibraryService caseLibraryService,
             AlertService alertService,
             AlertRecordMapper alertRecordMapper,
             ReleaseGateService releaseGateService,
@@ -87,7 +88,7 @@ public class InternalDataController {
             FeatureModelRepository featureModelRepository,
             OnChainAnalyticsRepository onChainAnalyticsRepository) {
         this.clickHouseRepository = clickHouseRepository;
-        this.pgJdbcTemplate = pgJdbcTemplate;
+        this.caseLibraryService = caseLibraryService;
         this.alertService = alertService;
         this.alertRecordMapper = alertRecordMapper;
         this.releaseGateService = releaseGateService;
@@ -461,6 +462,11 @@ public class InternalDataController {
     @PostMapping("/cases/recall")
     public Object recallCases(
             @RequestBody Map<String, Object> body) {
+        var principal = CurrentUserContext.get();
+        if (principal == null || principal.getTenantId() == null || principal.getUserId() == null
+                || principal.getTenantId() <= 0 || principal.getUserId() <= 0) {
+            return missingAlertPrincipal();
+        }
         try {
             Object eventIdValue = body.get("eventId");
             if (!(eventIdValue instanceof String eventId)
@@ -473,38 +479,47 @@ public class InternalDataController {
             if (!(kObj instanceof Number)) {
                 return ResponseEntity.status(400).body(Map.of("error", "k_must_be_numeric"));
             }
-            int k = Math.max(1, Math.min(((Number) kObj).intValue(), 20));
-            Map<String, Object> representation = pgJdbcTemplate.queryForMap(
-                    "SELECT representation_vector::text AS vector, representation_digest "
-                            + "FROM cog_case_library WHERE case_id = ? "
-                            + "AND status IN ('PENDING', 'COMPLETED') LIMIT 1",
-                    eventId);
-            String pgVec = String.valueOf(representation.get("vector"));
-            String digest = String.valueOf(representation.get("representation_digest"));
-            if (pgVec == null || pgVec.isBlank() || "null".equalsIgnoreCase(pgVec)
-                    || !PgvectorClient.REPRESENTATION_DIGEST.equalsIgnoreCase(digest)) {
-                return Map.of(
-                        "cases", List.of(),
-                        "count", 0,
-                        "available", false,
-                        "error", "case_representation_unavailable",
-                        "representation", "case-technical-30d-l2");
+            int k;
+            try {
+                BigDecimal requested = new BigDecimal(kObj.toString());
+                if (requested.stripTrailingZeros().scale() > 0) {
+                    return ResponseEntity.status(400).body(Map.of("error", "k_must_be_integer"));
+                }
+                k = requested.max(BigDecimal.ONE).min(BigDecimal.valueOf(20)).intValueExact();
+            } catch (ArithmeticException | NumberFormatException invalid) {
+                return ResponseEntity.status(400).body(Map.of("error", "k_must_be_integer"));
             }
-            String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
-                    "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
-                    "status, outcome_version, created_at, 1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity " +
-                    "FROM cog_case_library WHERE status = 'COMPLETED' " +
-                    "AND outcome_version = '" + PgvectorClient.OUTCOME_VERSION + "' " +
-                    "AND representation_vector IS NOT NULL " +
-                    "AND representation_digest = ? AND case_id <> ? " +
-                    "ORDER BY representation_vector <-> ?::vector LIMIT ?";
-            List<Map<String, Object>> cases = pgJdbcTemplate.queryForList(
-                    sql, pgVec, PgvectorClient.REPRESENTATION_DIGEST,
-                    eventId, pgVec, k);
+            Object revisionObj = body.get("eventRevision");
+            if (!(revisionObj instanceof Number)) {
+                return ResponseEntity.status(400).body(Map.of("error", "event_revision_is_invalid"));
+            }
+            long eventRevision;
+            try {
+                BigDecimal revision = new BigDecimal(revisionObj.toString());
+                if (revision.signum() <= 0 || revision.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0
+                        || revision.stripTrailingZeros().scale() > 0) {
+                    return ResponseEntity.status(400).body(Map.of("error", "event_revision_is_invalid"));
+                }
+                eventRevision = revision.longValueExact();
+            } catch (ArithmeticException | NumberFormatException invalid) {
+                return ResponseEntity.status(400).body(Map.of("error", "event_revision_is_invalid"));
+            }
+            CaseReader reader = new CaseReader(principal.getTenantId(), principal.getUserId(), principal.hasRole("ADMIN"));
+            CaseRecall recall = caseLibraryService.recallSaved(eventId, eventRevision, reader, k);
+            if (!recall.available()) {
+                return Map.of("cases", List.of(), "count", 0, "available", false,
+                        "error", CaseRecall.UNAVAILABLE_ERROR, "representation", "case-technical-30d-l2",
+                        "source", "postgres/cog_case_library", "provenance", "DERIVED",
+                        "contract_version", CaseRecall.CONTRACT_VERSION, "event_id", eventId, "event_revision", eventRevision);
+            }
+            List<Map<String, Object>> cases = recall.cases();
             return Map.of(
                     "cases", cases,
                     "count", cases.size(),
                     "available", true,
+                    "contract_version", CaseRecall.CONTRACT_VERSION,
+                    "event_id", eventId,
+                    "event_revision", eventRevision,
                     "representation", "case-technical-30d-l2",
                     "provenance", "DERIVED",
                     "source", "postgres/cog_case_library");

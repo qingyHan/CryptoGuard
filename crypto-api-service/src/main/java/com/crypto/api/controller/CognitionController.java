@@ -10,6 +10,8 @@ import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.security.CurrentUserContext;
+import com.crypto.api.cognition.AlertCaseEvent;
+import com.crypto.cognition.evidence.model.CaseReader;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.CognitionKpiQueryService;
 import com.crypto.api.service.CognitionStreamAdmissionGuard;
@@ -162,22 +164,12 @@ public class CognitionController {
             throw BusinessException.badRequest("预警缺少有效触发时间");
         }
 
-        String payloadJson = "";
-        try {
-            payloadJson = objectMapper.writeValueAsString(alert.getMetadata());
-        } catch (Exception e) {
-            log.warn("序列化预警元数据失败: reason={}", exceptionType(e));
+        var principal = CurrentUserContext.get();
+        if (principal == null || principal.getTenantId() == null || principal.getUserId() == null) {
+            throw BusinessException.unauthenticated("缺少有效的租户身份");
         }
-
-        MarketEvent trigger = MarketEvent.builder()
-                .eventId(alert.getAlertId())
-                .eventType(alert.getAlertType() != null ? alert.getAlertType().name() : "ALERT")
-                .symbol(alert.getSymbol())
-                .triggerTime(alert.getTriggerTime())
-                .message(alert.getMessage())
-                .payloadJson(payloadJson)
-                .provenance(DataProvenance.DERIVED)
-                .build();
+        MarketEvent trigger = AlertCaseEvent.from(alert, objectMapper,
+                new CaseReader(principal.getTenantId(), principal.getUserId(), principal.hasRole("ADMIN")));
 
         WhyResponse whyResponse = whyEngineService.analyze(trigger);
 

@@ -179,6 +179,15 @@ groups:
           summary: "自动简报的历史统计证据不可用"
           description: "历史统计查询失败或载荷不合格，简报已单独披露；请检查 Java/ClickHouse 读取链路。"
 
+      - alert: NarrativeReportAggregationDegraded
+        expr: sum(increase(cognition_sidecar_semantic_outcomes_total{capability="report_aggregate",execution="deterministic_fallback"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "订阅报告的模型聚合不可用"
+          description: "报告已披露模板降级，检查 Python 侧车、模型及跨语言回复合同；数据读取、保存和投递故障由定时任务失败告警报告。"
+
       - alert: StrategyMonitorSkipped
         expr: sum(increase(strategy_monitor_skipped_total[5m])) > 0
         for: 5m

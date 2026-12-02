@@ -1,5 +1,6 @@
 import json
 import logging
+from datetime import datetime
 
 from crypto_cognition_sidecar.api.contracts import WhyResponse
 from crypto_cognition_sidecar.llm.completion import complete_llm
@@ -10,7 +11,13 @@ logger = logging.getLogger("report.report_aggregator")
 
 class ReportAggregator:
     async def aggregate(
-        self, report_type: str, analyses: list[WhyResponse], severity_distribution_json: str
+        self,
+        report_type: str,
+        analyses: list[WhyResponse],
+        severity_distribution_json: str,
+        window_start: datetime,
+        window_end: datetime,
+        truncated: bool,
     ) -> dict:
         logger.info("ReportAggregator 启动报告聚合，报告类型: %s", report_type)
 
@@ -31,7 +38,10 @@ class ReportAggregator:
         # 2. 组装 prompt
         period_name = "每日" if report_type.upper() == "DAILY" else "每周"
         prompt = (
-            f"请为以下事件生成一份精炼而专业的{period_name}整体叙事性汇总报告。包含以下部分：\n"
+            f"请为以下订阅账户可见告警生成一份精炼而专业的{period_name}叙事性汇总报告。"
+            "结论仅限本次输入告警，不能推断全市场平稳、数据完整或其他用户的告警情况。"
+            f"统计窗口为 [{window_start.isoformat()}, {window_end.isoformat()})，"
+            f"纳入 {len(analyses)} 条告警，查询是否截断：{'是' if truncated else '否'}。包含以下部分：\n"
             "1. 全局宏观执行摘要 (Executive Summary)\n"
             "2. 市场主导驱动因子整合分析 (Core Market Drivers)\n"
             "3. 尾部风险暴露与冲突反面论证 (Risks & Counter-Evidence)\n"
@@ -62,9 +72,11 @@ class ReportAggregator:
                 purpose=LlmPurpose.REPORT_DAILY,
             )
             content = response.content
+            if not content or not content.strip():
+                raise ValueError("report_model_content_empty")
 
             # 提取首句或首段作为 executive summary
-            executive_summary = "无重要市场异常异动"
+            executive_summary = "当前订阅范围的高危告警汇总。"
             if content:
                 for line in content.split("\n"):
                     cleaned_line = line.strip().replace("#", "").replace("*", "").replace("`", "")
@@ -72,33 +84,37 @@ class ReportAggregator:
                         executive_summary = cleaned_line
                         break
 
-            return {"markdownContent": content, "executiveSummary": executive_summary}
+            return {
+                "contractVersion": "narrative-report-v2",
+                "markdownContent": content,
+                "executiveSummary": executive_summary,
+                "aggregationMode": "SIDECAR",
+            }
         except Exception as e:
             logger.error(
                 "ReportAggregator 报告聚合大模型调用失败: error_type=%s",
                 type(e).__name__,
             )
-            # 上游数据缺失时返回可识别的降级报告。
+            # 模型聚合失败时保留已获得的分析，显式返回降级资格。
             fallback_title = (
-                "加密货币市场异常每日叙事性分析报告"
+                "订阅账户可见高危告警每日报告"
                 if report_type.upper() == "DAILY"
-                else "加密货币市场异常每周叙事性深度报告"
+                else "订阅账户可见高危告警每周报告"
             )
             fallback_md = (
                 f"# {fallback_title}\n\n"
                 "## 1. 宏观执行摘要 (Executive Summary)\n"
-                "本报告为大模型网关不可用时自动触发的规则化降级本地报告。主要汇总了在此期间发生的多次市场异动因果链。\n\n"
+                "模型聚合不可用，以下仅列出本次订阅范围内已获得的逐事件分析。\n\n"
                 "## 2. 局部异动因果详情\n"
                 f"{facts_str}\n"
                 "## 3. 严重度分布（Java 聚合事实）\n"
                 f"```json\n{severity_distribution}\n```\n\n"
-                "## 4. 防御性安全风控建议\n"
-                "- 鉴于模型暂时处于规则降级模式，建议风控端以保守运行为主，适当调宽套利监控阈值，避免误报。\n"
-                "- 密切监视高频偏置与流动性衰退指标。\n"
             )
             return {
+                "contractVersion": "narrative-report-v2",
                 "markdownContent": fallback_md,
-                "executiveSummary": "市场异动分析模板降级汇总报告。",
+                "executiveSummary": "当前订阅范围的高危告警汇总；模型聚合不可用。",
+                "aggregationMode": "DETERMINISTIC_FALLBACK",
             }
 
     @staticmethod

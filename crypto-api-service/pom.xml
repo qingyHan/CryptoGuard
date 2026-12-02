@@ -248,6 +248,7 @@
                 <includes>
                     <include>schema-00-layered.sql</include>
                     <include>schema-02-ops-diagnosis.sql</include>
+                    <include>schema-03-narrative-reports.sql</include>
                     <include>schema-v202611110001-model-outcome-identity.sql</include>
                     <include>schema-v202611110002-model-decision-lineage.sql</include>
                     <include>schema-v202612010001-market-data-revisions.sql</include>

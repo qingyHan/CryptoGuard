@@ -17,6 +17,7 @@ import { strategyBody } from '@/domains/strategy/model/draft'
 import { parameterProblem } from '@/domains/strategy/model/registry'
 import { problemsOf, savedStrategyOf, strategiesFrom, symbolsOf } from '@/domains/strategy/model/strategy'
 import { sample } from '@test/fixtures/samples'
+import parameterCases from '../../../../../tests/fixtures/strategy-parameter-cases.json' with { type: 'json' }
 
 function dataOf(name: 'strategies/list.ok' | 'strategies/validate.ok' | 'strategies/validate.refused'): unknown {
   const { body } = sample(name)
@@ -144,7 +145,7 @@ describe('strategies · types and parameters', () => {
     expect(typeOf('SOMETHING').label).toBe('SOMETHING')
   })
 
-  it('checks a parameter against its range, step and decimals', () => {
+  it('checks the shared ranges and integer windows without restricting decimal parameters', () => {
     const [threshold, timeWindow] = typeOf('PRICE_SPIKE').parameters
     if (threshold === undefined || timeWindow === undefined) throw new TypeError('parameters')
     expect(parameterProblem(threshold, '5')).toBeUndefined()
@@ -152,9 +153,35 @@ describe('strategies · types and parameters', () => {
     expect(parameterProblem(threshold, '')).toBe('请填写上涨阈值（0.1%–50%）')
     expect(parameterProblem(threshold, '50.5')).toBe('上涨阈值须在 0.1%–50%之间')
     expect(parameterProblem(threshold, 'abc')).toBe('上涨阈值须在 0.1%–50%之间')
-    expect(parameterProblem(threshold, '1.25')).toBe('上涨阈值最多 1 位小数')
+    expect(parameterProblem(threshold, '1.25')).toBeUndefined()
     expect(parameterProblem(timeWindow, '1.5')).toBe('时间窗口须为整数')
+    expect(parameterProblem(timeWindow, '1.0000000001')).toBe('时间窗口须为整数')
   })
+
+  it.each(parameterCases.cases)('uses the same parameter behavior as Java: $id', (each) => {
+    const draft = {
+      ...newDraft(each.type),
+      name: '共享参数行为样本',
+      allSymbols: true,
+      parameters: Object.fromEntries(Object.entries(each.parameters).map(([key, value]) => [key, String(value)])),
+    }
+    const problems = draftProblems(draft)
+    expect(Object.keys(problems).toSorted()).toEqual(
+      each.errors.map((problem) => problem.field.replace('parameters.', 'parameter:')).toSorted(),
+    )
+  })
+
+  it.each(parameterCases.cases.filter((each) => each.errors.length === 0))(
+    'preserves valid stored parameters when only the name changes: $id',
+    (each) => {
+      const existing = strategy({ strategyType: each.type, parameters: each.parameters })
+      const editing = { ...draftOf(existing), name: '只改名称' }
+      expect(draftProblems(editing)).toEqual({})
+      expect(strategyBody(editing)['parameters']).toEqual(
+        Object.fromEntries(Object.entries(each.parameters).map(([key, value]) => [key, Number(value)])),
+      )
+    },
+  )
 })
 
 describe('strategies · the draft', () => {

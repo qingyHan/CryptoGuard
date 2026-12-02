@@ -1,8 +1,8 @@
 package com.crypto.api.service;
 
 import com.crypto.api.entity.AlertRecordPO;
+import com.crypto.api.cognition.AlertCaseEvent;
 import com.crypto.cognition.caselib.CaseLibraryService;
-import com.crypto.cognition.evidence.model.DataProvenance;
 import com.crypto.cognition.evidence.model.MarketEvent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,7 +20,7 @@ import java.util.concurrent.Executor;
  * 从未触发召回的告警永远进不了库。现在 RESOLVED 即归档，由既有回标调度补 outcome。</p>
  *
  * <p>边界：索引是尽力而为的旁路——任何失败只记日志，<b>绝不影响解除告警主流程</b>；
- * caseId 复用 alertId（与 Why 召回同源），配合 exists 预检实现跨路径幂等。</p>
+ * 案例身份由租户、告警及其持久版本确定，与 Why 建档共用同一事实映射。</p>
  */
 @Slf4j
 @Service
@@ -45,8 +45,11 @@ public class AlertCaseIndexService {
         if (!enabled || alert == null) {
             return;
         }
-        MarketEvent trigger = toMarketEvent(alert);
-        if (trigger == null) {
+        MarketEvent trigger;
+        try {
+            trigger = AlertCaseEvent.from(alert.toDTO(), objectMapper, null);
+        } catch (RuntimeException failure) {
+            log.warn("告警案例事实不可用，未提交索引: reason={}", failure.getClass().getSimpleName());
             return;
         }
         try {
@@ -68,27 +71,4 @@ public class AlertCaseIndexService {
         }
     }
 
-    private MarketEvent toMarketEvent(AlertRecordPO alert) {
-        String eventId = alert.getAlertId() != null && !alert.getAlertId().isBlank()
-                ? alert.getAlertId()
-                : (alert.getId() == null ? null : "alert-" + alert.getId());
-        if (eventId == null || alert.getTriggerTime() == null) {
-            return null;
-        }
-        String payloadJson = null;
-        try {
-            payloadJson = alert.getMetadata() == null ? null : objectMapper.writeValueAsString(alert.getMetadata());
-        } catch (Exception e) {
-            log.debug("告警 metadata 序列化失败，payloadJson 置空: {}", e.getClass().getSimpleName());
-        }
-        return MarketEvent.builder()
-                .eventId(eventId)
-                .eventType(alert.getAlertType() == null ? "ALERT" : alert.getAlertType().name())
-                .symbol(alert.getSymbol())
-                .triggerTime(alert.getTriggerTime())
-                .message(alert.getMessage())
-                .payloadJson(payloadJson)
-                .provenance(DataProvenance.DERIVED)
-                .build();
-    }
 }

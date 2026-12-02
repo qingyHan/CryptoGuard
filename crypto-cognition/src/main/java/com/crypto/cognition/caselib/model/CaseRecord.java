@@ -1,5 +1,6 @@
 package com.crypto.cognition.caselib.model;
 
+import com.crypto.cognition.evidence.model.CaseReference;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -21,6 +22,11 @@ public class CaseRecord {
 
     /** 案例的唯一追踪标识 ID */
     private String caseId;
+
+    /** 案例所保存的原告警事实身份，与案例主键分开。 */
+    private CaseReference reference;
+
+    private Long ownerId;
 
     /** 标的交易对，例如 "BTC_USDT" */
     private String symbol;
@@ -49,7 +55,7 @@ public class CaseRecord {
     /** 后续 2 小时内的最大价格回撤比例 */
     private Double maxDrawdown2h;
 
-    /** 回标与回填处理状态: PENDING / COMPLETED / FAILED */
+    /** 后验状态：PENDING / WAITING_DATA / DATA_UNAVAILABLE / COMPLETED / FAILED。 */
     private String status;
 
     /** 异常/错误信息 */
@@ -60,6 +66,15 @@ public class CaseRecord {
 
     /** 记录更新时间 */
     private LocalDateTime updatedAt;
+
+    /** 后验所采用窗口的排他终点，不从回标写入时间推算。 */
+    private LocalDateTime outcomeWindowEnd;
+
+    /** 数据库记录完整后验的 UTC 时刻；不随普通元数据更新而变化。 */
+    private LocalDateTime outcomeAvailableAt;
+
+    /** 本次召回锚点的触发时刻，仅查询时填充。 */
+    private LocalDateTime knowledgeCutoff;
 
     /** 由 L2 距离映射得到的相似度 1/(1+distance)，取值范围 (0, 1]，仅在查询时填充 */
     private double similarity;

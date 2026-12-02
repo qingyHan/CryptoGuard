@@ -5,6 +5,7 @@ import com.crypto.api.entity.User;
 import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.security.AuthContext;
+import com.crypto.api.security.RoleCodes;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -217,13 +218,13 @@ public final class InternalApiAuthInterceptor implements HandlerInterceptor {
             return null;
         }
         if (path.matches(".*/api/internal/alerts$")
-                || path.matches(".*/api/internal/alert/[^/]+$")) {
+                || path.matches(".*/api/internal/alert/[^/]+$")
+                || path.matches(".*/api/internal/cases/recall$")) {
             return AccessScope.USER;
         }
         if (path.matches(".*/api/internal/(ops/runtime|kline|arbitrage|onchain|orderbook|suspect|dq/diagnose|symbol-mappings)$")
                 || path.matches(".*/api/internal/model/(prediction|outcome/hit-rate)$")
                 || path.matches(".*/api/internal/feature/snapshot$")
-                || path.matches(".*/api/internal/cases/recall$")
                 || path.matches(".*/api/internal/funding-rate$")) {
             return AccessScope.SERVICE;
         }
@@ -283,8 +284,7 @@ public final class InternalApiAuthInterceptor implements HandlerInterceptor {
         }
         RoleMapper roleMapper = roleMapperProvider == null ? null : roleMapperProvider.getIfAvailable();
         List<String> roles = roleMapper == null ? List.of("ROLE_USER") : roleMapper.selectRolesByUserId(userId).stream()
-                .map(role -> role.getRoleCode() == null ? "ROLE_USER" : role.getRoleCode())
-                .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase())
+                .map(role -> RoleCodes.normalize(role.getRoleCode()))
                 .distinct()
                 .toList();
         var context = AuthContext.builder().userId(userId)

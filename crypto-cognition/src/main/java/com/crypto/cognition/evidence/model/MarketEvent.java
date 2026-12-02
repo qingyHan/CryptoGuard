@@ -1,5 +1,6 @@
 package com.crypto.cognition.evidence.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Builder;
 import lombok.Value;
 
@@ -35,6 +36,16 @@ public class MarketEvent {
 
     /** JSON 格式的元数据与详情载荷 */
     String payloadJson;
+
+    /** 仅在 Java 进程内传递原告警归属与版本，不能由叙事请求提供或向 LLM 序列化。 */
+    @JsonIgnore
+    CaseReference caseReference;
+
+    @JsonIgnore
+    Long caseOwnerId;
+
+    @JsonIgnore
+    CaseReader caseReader;
 
     /**
      * 触发事件本身的来源等级。告警通常是规则/模型计算产物，不能仅因已写入数据库就视为交易所观测。

@@ -28,8 +28,8 @@ public class AuthContext implements Serializable {
         if (roles == null || role == null || role.isBlank()) {
             return false;
         }
-        String normalized = role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase();
-        return roles.stream().anyMatch(r -> normalized.equalsIgnoreCase(r));
+        String normalized = RoleCodes.normalize(role);
+        return roles.stream().anyMatch(r -> r != null && normalized.equals(RoleCodes.normalize(r)));
     }
 }
 

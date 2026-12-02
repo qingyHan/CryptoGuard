@@ -1,145 +1,246 @@
 package com.crypto.cognition.caselib;
 
+import com.crypto.cognition.caselib.model.CaseAnchor;
+import com.crypto.cognition.caselib.model.CaseRecall;
 import com.crypto.cognition.caselib.model.CaseRecord;
+import com.crypto.cognition.evidence.model.CaseReader;
+import com.crypto.cognition.evidence.model.CaseReference;
 import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.KlineSource;
 import com.crypto.common.entity.KlineData;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
-/**
- * {@link CaseLibraryService#indexEvent} —— 告警解决自动归档入口。
- */
+/** 事件建档、重复召回与存储故障必须共享已保存的事实。 */
 @ExtendWith(MockitoExtension.class)
-@DisplayName("CaseLibraryService.indexEvent — 自动索引与跨路径幂等")
 class CaseLibraryServiceIndexEventTest {
-
-    @Mock
-    private PgvectorClient pgvectorClient;
-    @Mock
-    private FeatureVectorizer featureVectorizer;
-    @Mock
-    private KlineSource klineSource;
-
-    private CognitionProperties cognitionProperties;
+    @Mock private PgvectorClient repository;
+    @Mock private FeatureVectorizer vectorizer;
+    @Mock private KlineSource klines;
+    private CognitionProperties properties;
     private CaseLibraryService service;
+    private final CaseReader reader = new CaseReader(1, 7, false);
+    private final MarketEvent event = MarketEvent.builder().eventId("alert-case-1").symbol("BTC-USDT")
+            .caseReference(new CaseReference(1, "alert-case-1", 1)).caseOwnerId(7L).caseReader(reader)
+            .eventType("PRICE_SURGE").triggerTime(LocalDateTime.of(2026, 7, 26, 12, 0)).build();
+    private final CaseAnchor anchor = new CaseAnchor(event.getCaseReference(), 7L, event.getSymbol(), event.getTriggerTime(), event.getEventType(), event.getMessage(), true);
 
     @BeforeEach
     void setUp() {
-        cognitionProperties = new CognitionProperties();
-        cognitionProperties.setEnabled(true);
-        cognitionProperties.getCaselib().setEnabled(true);
-        service = new CaseLibraryService(
-                pgvectorClient, featureVectorizer, klineSource, cognitionProperties, (taskName, action) -> {
-                    action.run();
-                    return true;
-                });
+        properties = new CognitionProperties();
+        properties.setEnabled(true);
+        properties.getCaselib().setEnabled(true);
+        service = new CaseLibraryService(repository, vectorizer, klines, properties, (task, action) -> false);
     }
 
     @Test
-    @DisplayName("新案例：向量化并以 PENDING 入库，建档口径与 recallTop 一致")
-    void shouldVectorizeAndSaveAsPending() {
-        MarketEvent trigger = trigger("alert-idx-1");
-        when(pgvectorClient.exists("alert-idx-1")).thenReturn(false);
-        when(klineSource.windowAround(any(), anyInt(), anyInt()))
-                .thenReturn(List.of(new KlineData()));
-        when(featureVectorizer.vectorize(any())).thenReturn(new double[30]);
-        when(pgvectorClient.save(any(CaseRecord.class))).thenReturn(true);
-
-        assertTrue(service.indexEvent(trigger));
-
-        ArgumentCaptor<CaseRecord> captor = ArgumentCaptor.forClass(CaseRecord.class);
-        verify(pgvectorClient).save(captor.capture());
-        assertEquals("alert-idx-1", captor.getValue().getCaseId());
-        assertEquals("PENDING", captor.getValue().getStatus());
-        assertEquals("BTC-USDT", captor.getValue().getSymbol());
-        assertEquals("PRICE_SURGE", captor.getValue().getEventType());
+    void newEventIsVectorizedAndSavedPendingBeforeItIsConfirmed() {
+        when(repository.findAnchor(event.getCaseReference())).thenReturn(Optional.empty(), Optional.of(anchor));
+        when(klines.windowAround(event, 60, 0)).thenReturn(List.of(closedBar()));
+        when(vectorizer.vectorize(any())).thenReturn(new double[30]);
+        assertTrue(service.indexEvent(event));
+        var record = ArgumentCaptor.forClass(CaseRecord.class);
+        verify(repository).saveIfAbsent(record.capture());
+        assertEquals(event.getCaseReference().caseId(), record.getValue().getCaseId());
+        assertEquals(event.getCaseReference(), record.getValue().getReference());
+        assertEquals(7L, record.getValue().getOwnerId());
+        assertEquals("PENDING", record.getValue().getStatus());
+        assertEquals(event.getSymbol(), record.getValue().getSymbol());
+        assertEquals(event.getEventType(), record.getValue().getEventType());
+        verify(repository, times(2)).findAnchor(event.getCaseReference());
     }
 
     @Test
-    @DisplayName("跨路径幂等：案例已存在（如已被 Why 召回入库）→ 静默跳过且视为成功")
-    void shouldSkipSilentlyWhenCaseAlreadyExists() {
-        when(pgvectorClient.exists("alert-idx-dup")).thenReturn(true);
+    void alreadyIndexedEventIsReusedWithoutReadingRevisedKlines() {
+        when(repository.findAnchor(event.getCaseReference())).thenReturn(Optional.of(anchor));
+        assertTrue(service.indexEvent(event));
+        verify(repository, never()).saveIfAbsent(any());
+        verifyNoInteractions(klines, vectorizer);
+    }
 
-        assertTrue(service.indexEvent(trigger("alert-idx-dup")));
-
-        verify(pgvectorClient, never()).save(any());
-        verifyNoInteractions(klineSource, featureVectorizer);
+    @ParameterizedTest
+    @CsvSource({"0,1,0", "30,10,1", "59,1,1000"})
+    void missingFinalCompleteMinuteCannotBeSavedOrReportedAsZeroMatches(int second, int missingMinutes, long closeOffsetMillis) {
+        MarketEvent trigger = MarketEvent.builder().eventId(event.getEventId()).symbol(event.getSymbol())
+                .eventType(event.getEventType()).triggerTime(event.getTriggerTime().plusSeconds(second))
+                .caseReference(event.getCaseReference()).caseOwnerId(7L).caseReader(reader).build();
+        List<KlineData> incomplete = new ArrayList<>();
+        for (int index = 0; index < 60 - missingMinutes; index++) {
+            LocalDateTime open = event.getTriggerTime().minusMinutes(60).plusMinutes(index);
+            incomplete.add(KlineData.builder().openTime(open)
+                    .closeTime(open.plusMinutes(1).minusNanos(closeOffsetMillis * 1_000_000)).build());
+        }
+        when(repository.findAnchor(trigger.getCaseReference())).thenReturn(Optional.empty());
+        when(klines.windowAround(trigger, 60, 0)).thenReturn(List.copyOf(incomplete));
+        assertFalse(service.indexEvent(trigger));
+        assertEquals(CaseRecall.UNAVAILABLE_ERROR,
+                assertThrows(IllegalStateException.class, () -> service.recallTop(trigger, 5)).getMessage());
+        verify(repository, never()).saveIfAbsent(any());
+        verify(repository, never()).findSimilarForCase(any(), any(), anyInt());
+        verifyNoInteractions(vectorizer);
     }
 
     @Test
-    @DisplayName("跨路径幂等反向顺序：先 resolve 建档、后 Why 召回时不得重复 INSERT")
-    void recallShouldReuseCaseIndexedByResolvePath() {
-        MarketEvent trigger = trigger("alert-idx-resolve-first");
-        List<KlineData> klines = List.of(new KlineData());
-        double[] featureVector = new double[30];
-        when(pgvectorClient.exists("alert-idx-resolve-first")).thenReturn(true);
-        when(klineSource.windowAround(trigger, 60, 0)).thenReturn(klines);
-        when(featureVectorizer.vectorize(klines)).thenReturn(featureVector);
-        when(pgvectorClient.findSimilar(featureVector, 5, "alert-idx-resolve-first")).thenReturn(List.of());
-
-        assertTrue(service.recallTop(trigger, 5).isEmpty());
-
-        verify(pgvectorClient, never()).save(any());
-        verify(pgvectorClient).findSimilar(featureVector, 5, "alert-idx-resolve-first");
+    void recallAfterResolveAndRepeatedRecallUseTheSavedAnchor() {
+        when(repository.findAnchor(event.getCaseReference())).thenReturn(Optional.of(anchor));
+        when(repository.findSimilarForCase(event.getCaseReference(), reader, 5)).thenReturn(Optional.of(List.of()));
+        assertTrue(service.recallTop(event, 5).isEmpty());
+        assertTrue(service.recallTop(event, 5).isEmpty());
+        verify(repository, times(2)).findSimilarForCase(event.getCaseReference(), reader, 5);
+        verify(repository, never()).saveIfAbsent(any());
+        verifyNoInteractions(klines, vectorizer);
     }
 
     @Test
-    @DisplayName("案例库开关关闭时不做任何事")
-    void shouldDoNothingWhenDisabled() {
-        cognitionProperties.getCaselib().setEnabled(false);
-
-        assertFalse(service.indexEvent(trigger("alert-idx-off")));
-
-        verifyNoInteractions(pgvectorClient, klineSource, featureVectorizer);
+    void disabledLibraryNeverReadsOrIndexes() {
+        properties.getCaselib().setEnabled(false);
+        assertFalse(service.indexEvent(event));
+        assertThrows(IllegalStateException.class, () -> service.recallSaved(event.getEventId(), 1, reader, 5));
+        verifyNoInteractions(repository, klines, vectorizer);
     }
 
     @Test
-    @DisplayName("入参不完整（无 eventId / 无 triggerTime）直接拒绝")
-    void shouldRejectIncompleteTrigger() {
+    void incompleteTriggerNeverReachesStorage() {
         assertFalse(service.indexEvent(null));
         assertFalse(service.indexEvent(MarketEvent.builder().eventId(" ").build()));
         assertFalse(service.indexEvent(MarketEvent.builder().eventId("x").build()));
-        verifyNoInteractions(pgvectorClient);
+        assertThrows(IllegalArgumentException.class, () -> service.recallTop(null, 5));
+        verifyNoInteractions(repository, klines, vectorizer);
     }
 
     @Test
-    @DisplayName("入库失败如实返回 false（不抛异常）")
-    void shouldReturnFalseWhenSaveFails() {
-        when(pgvectorClient.exists("alert-idx-fail")).thenReturn(false);
-        when(klineSource.windowAround(any(), anyInt(), anyInt())).thenReturn(List.of());
-        when(featureVectorizer.vectorize(any())).thenReturn(new double[30]);
-        when(pgvectorClient.save(any(CaseRecord.class))).thenReturn(false);
-
-        assertFalse(service.indexEvent(trigger("alert-idx-fail")));
+    void saveFailureCannotContinueAsSuccessfulEmptyRecall() {
+        when(repository.findAnchor(event.getCaseReference())).thenReturn(Optional.empty());
+        when(klines.windowAround(event, 60, 0)).thenReturn(List.of(closedBar()));
+        when(vectorizer.vectorize(any())).thenReturn(new double[30]);
+        doThrow(new DataAccessResourceFailureException("synthetic write outage"))
+                .when(repository).saveIfAbsent(any());
+        assertFalse(service.indexEvent(event));
+        assertThrows(DataAccessResourceFailureException.class, () -> service.recallTop(event, 5));
+        verify(repository, never()).findSimilarForCase(any(), any(), anyInt());
     }
 
-    private MarketEvent trigger(String eventId) {
-        return MarketEvent.builder()
-                .eventId(eventId)
-                .eventType("PRICE_SURGE")
-                .symbol("BTC-USDT")
-                .triggerTime(LocalDateTime.of(2026, 7, 26, 12, 0))
-                .message("BTC price surge 5%")
-                .build();
+    @Test
+    void readFailureCannotBeTreatedAsAnAbsentAnchor() {
+        when(repository.findAnchor(event.getCaseReference())).thenThrow(new DataAccessResourceFailureException("synthetic read outage"));
+        assertFalse(service.indexEvent(event));
+        assertThrows(DataAccessResourceFailureException.class, () -> service.recallTop(event, 5));
+        verify(repository, never()).saveIfAbsent(any());
+        verifyNoInteractions(klines, vectorizer);
+    }
+
+    @Test
+    void missingConfirmationAndIncompatibleIdentityCannotMasqueradeAsIndexed() {
+        when(repository.findAnchor(event.getCaseReference())).thenReturn(Optional.empty());
+        when(klines.windowAround(event, 60, 0)).thenReturn(List.of(closedBar()));
+        when(vectorizer.vectorize(any())).thenReturn(new double[30]);
+        assertFalse(service.indexEvent(event));
+        when(repository.findAnchor(event.getCaseReference())).thenReturn(Optional.of(new CaseAnchor(event.getCaseReference(), 7L, "ETH-USDT", event.getTriggerTime(), event.getEventType(), event.getMessage(), true)));
+        assertThrows(IllegalStateException.class, () -> service.recallTop(event, 5));
+        verify(repository, never()).findSimilarForCase(any(), any(), anyInt());
+    }
+
+    @Test
+    void missingRepresentationDiffersFromZeroMatchesAndStorageFailure() {
+        when(repository.findSimilarForCase(event.getCaseReference(), reader, 5)).thenReturn(Optional.empty(), Optional.of(List.of()));
+        assertFalse(service.recallSaved(event.getEventId(), 1, reader, 5).available());
+        assertTrue(service.recallSaved(event.getEventId(), 1, reader, 5).available());
+        when(repository.findSimilarForCase(event.getCaseReference(), reader, 5))
+                .thenThrow(new DataAccessResourceFailureException("synthetic recall outage"));
+        assertThrows(DataAccessResourceFailureException.class, () -> service.recallSaved(event.getEventId(), 1, reader, 5));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 30_000, 59_999})
+    void descendingWindowIsCopiedAndTheTriggerMinuteCannotEnterItsOwnRepresentation(int milliseconds) {
+        LocalDateTime minute = event.getTriggerTime();
+        MarketEvent trigger = MarketEvent.builder().eventId(event.getEventId()).symbol(event.getSymbol())
+                .eventType(event.getEventType()).triggerTime(minute.plusNanos(milliseconds * 1_000_000L))
+                .caseReference(event.getCaseReference()).caseOwnerId(7L).caseReader(reader).build();
+        var closed = new ArrayList<KlineData>();
+        var returned = new ArrayList<KlineData>();
+        for (int index = milliseconds == 0 ? 0 : 1; index <= 60; index++) {
+            LocalDateTime open = minute.minusMinutes(60L - index);
+            BigDecimal price = BigDecimal.valueOf(index == 60 ? 10_000 : 100 + index);
+            var bar = KlineData.builder().symbol(trigger.getSymbol()).interval("1m")
+                    .openTime(open).closeTime(open.plusMinutes(1).minusNanos(1_000_000))
+                    .open(price).high(price).low(price).close(price)
+                    .volume(BigDecimal.TEN).trades(5).build();
+            returned.add(bar);
+            if (index < 60) closed.add(bar);
+        }
+        Collections.reverse(returned);
+        when(klines.windowAround(trigger, 60, 0)).thenReturn(List.copyOf(returned));
+        when(repository.findAnchor(trigger.getCaseReference())).thenReturn(Optional.empty(), Optional.of(
+                new CaseAnchor(trigger.getCaseReference(), 7L, trigger.getSymbol(), trigger.getTriggerTime(), trigger.getEventType(), trigger.getMessage(), true)));
+        var vectorizer = new FeatureVectorizer();
+        var realService = new CaseLibraryService(repository, vectorizer, klines, properties, (task, action) -> false);
+        assertTrue(realService.indexEvent(trigger));
+        var saved = ArgumentCaptor.forClass(CaseRecord.class);
+        verify(repository).saveIfAbsent(saved.capture());
+        assertArrayEquals(vectorizer.vectorize(closed), saved.getValue().getFeatureVector(), 1e-12);
+        assertEquals(Math.tanh((1d / 158) / 0.20), saved.getValue().getFeatureVector()[0], 1e-12);
+        assertEquals(0d, saved.getValue().getFeatureVector()[6], 1e-12);
+    }
+
+    @Test
+    void aNewFactRevisionAppendsAnAnchorWhileRetriesKeepBothSavedRepresentations() {
+        var revised = MarketEvent.builder().eventId(event.getEventId()).symbol(event.getSymbol())
+                .eventType(event.getEventType()).message("revised alert facts")
+                .triggerTime(event.getTriggerTime().plusMinutes(2))
+                .caseReference(new CaseReference(reader.tenantId(), event.getEventId(), 2))
+                .caseOwnerId(7L).caseReader(reader).build();
+        var revisedAnchor = new CaseAnchor(revised.getCaseReference(), 7L, revised.getSymbol(), revised.getTriggerTime(),
+                revised.getEventType(), revised.getMessage(), true);
+        when(repository.findAnchor(event.getCaseReference())).thenReturn(Optional.empty(), Optional.of(anchor));
+        when(repository.findAnchor(revised.getCaseReference())).thenReturn(Optional.empty(), Optional.of(revisedAnchor));
+        when(repository.findSimilarForCase(event.getCaseReference(), reader, 5)).thenReturn(Optional.of(List.of()));
+        when(repository.findSimilarForCase(revised.getCaseReference(), reader, 5)).thenReturn(Optional.of(List.of()));
+        when(klines.windowAround(any(), eq(60), eq(0))).thenAnswer(call -> {
+            MarketEvent trigger = call.getArgument(0);
+            return List.of(KlineData.builder().openTime(trigger.getTriggerTime().minusMinutes(1))
+                    .closeTime(trigger.getTriggerTime()).build());
+        });
+        double[] first = new double[30]; first[0] = 0.1;
+        double[] second = new double[30]; second[0] = 0.2;
+        when(vectorizer.vectorize(any())).thenReturn(first, second);
+        assertTrue(service.recallTop(event, 5).isEmpty());
+        assertTrue(service.recallTop(revised, 5).isEmpty());
+        assertTrue(service.recallTop(event, 5).isEmpty());
+        assertTrue(service.recallSaved(event.getEventId(), 1, reader, 5).available());
+        assertTrue(service.recallSaved(event.getEventId(), 2, reader, 5).available());
+        var saved = ArgumentCaptor.forClass(CaseRecord.class);
+        verify(repository, times(2)).saveIfAbsent(saved.capture());
+        assertEquals(event.getCaseReference().caseId(), saved.getAllValues().get(0).getCaseId());
+        assertEquals(revised.getCaseReference().caseId(), saved.getAllValues().get(1).getCaseId());
+        assertNotEquals(saved.getAllValues().get(0).getCaseId(), saved.getAllValues().get(1).getCaseId());
+        assertArrayEquals(first, saved.getAllValues().get(0).getFeatureVector());
+        assertArrayEquals(second, saved.getAllValues().get(1).getFeatureVector());
+        verify(vectorizer, times(2)).vectorize(any());
+    }
+
+    private KlineData closedBar() {
+        return KlineData.builder().openTime(event.getTriggerTime().minusMinutes(1))
+                .closeTime(event.getTriggerTime()).build();
     }
 }

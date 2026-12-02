@@ -18,6 +18,7 @@ import com.crypto.api.repository.UserRoleMapper;
 import com.crypto.api.security.JwtRevocationService;
 import com.crypto.api.security.JwtTokenProvider;
 import com.crypto.api.security.RevocationStoreUnavailableException;
+import com.crypto.api.security.RoleCodes;
 import com.crypto.common.utils.DateTimeUtil;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -390,18 +391,8 @@ public class AuthService {
     private List<String> loadRoles(Long userId) {
         return roleMapper.selectRolesByUserId(userId).stream()
                 .map(Role::getRoleCode)
-                .map(this::normalizeRole)
+                .map(RoleCodes::normalize)
                 .toList();
-    }
-
-    private String normalizeRole(String roleCode) {
-        if (roleCode == null || roleCode.isBlank()) {
-            return "ROLE_USER";
-        }
-        if (roleCode.startsWith("ROLE_")) {
-            return roleCode;
-        }
-        return "ROLE_" + roleCode.toUpperCase();
     }
 
     private AuthUserProfile toProfile(User user, List<String> roles) {

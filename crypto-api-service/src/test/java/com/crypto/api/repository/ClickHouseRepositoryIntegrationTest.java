@@ -1,15 +1,30 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.cognition.impl.KlineSourceImpl;
+import com.crypto.api.cognition.outbound.JdbcNarrativeReportStore;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.ModelSignalOutcomeRecord;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.LiveFeaturePolicy;
+import com.crypto.cognition.caselib.CaseLibraryService;
+import com.crypto.cognition.caselib.FeatureVectorizer;
+import com.crypto.cognition.caselib.PgvectorClient;
+import com.crypto.cognition.caselib.model.CaseAnchor;
+import com.crypto.cognition.caselib.model.CaseRecord;
+import com.crypto.cognition.caselib.model.CaseOutcome;
+import com.crypto.cognition.config.CognitionProperties;
+import com.crypto.cognition.evidence.model.CaseReader;
+import com.crypto.cognition.evidence.model.CaseReference;
+import com.crypto.cognition.evidence.model.MarketEvent;
+import com.crypto.cognition.report.NarrativeReportResult;
+import com.crypto.cognition.report.NarrativeReportType;
 import com.crypto.common.analytics.TechnicalFeatureSnapshot;
 import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
@@ -20,6 +35,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.GenericContainer;
@@ -37,9 +53,15 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * ClickHouseRepository 集成测试
@@ -130,6 +152,32 @@ class ClickHouseRepositoryIntegrationTest {
     @AfterEach
     void closeDataSource() {
         if (dataSource != null) dataSource.close();
+    }
+
+    @Test
+    void narrativeReportStorageKeepsAudienceWindowCoverageAndAggregationQualification() {
+        new com.crypto.api.service.ClickHouseSchemaInitializer(jdbcTemplate).validateSchema();
+        var store = new JdbcNarrativeReportStore(mock(JdbcTemplate.class), jdbcTemplate,
+                mock(AlertRecordMapper.class), new ObjectMapper());
+        var end = DateTimeUtil.nowUtc().withNano(123_000_000);
+        var report = NarrativeReportResult.builder().reportId("synthetic-scoped-report")
+                .reader(new CaseReader(3, 7, true)).reportType(NarrativeReportType.DAILY)
+                .windowStart(end.minusDays(1)).windowEnd(end).generatedAt(end)
+                .alertCount(200).truncated(true).aggregationMode(NarrativeReportResult.AggregationMode.DETERMINISTIC_FALLBACK)
+                .title("Scoped report").content("Only visible synthetic facts").summary("Aggregation unavailable")
+                .severityDistributionJson("{\"CRITICAL\":0,\"HIGH\":200}").build();
+        store.save(report);
+        var stored = jdbcTemplate.queryForMap("SELECT tenant_id,user_id,tenant_admin,alert_count,truncated,aggregation_mode, "
+                + "toString(window_start,'UTC') AS window_start,toString(window_end,'UTC') AS window_end "
+                + "FROM cog_narrative_reports WHERE report_id=?", report.getReportId());
+        assertEquals(3, ((Number) stored.get("tenant_id")).longValue());
+        assertEquals(7, ((Number) stored.get("user_id")).longValue());
+        assertEquals(1, ((Number) stored.get("tenant_admin")).intValue());
+        assertEquals(200, ((Number) stored.get("alert_count")).intValue());
+        assertEquals(1, ((Number) stored.get("truncated")).intValue());
+        assertEquals("DETERMINISTIC_FALLBACK", stored.get("aggregation_mode"));
+        assertEquals(end.minusDays(1).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")), stored.get("window_start"));
+        assertEquals(end.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")), stored.get("window_end"));
     }
 
     private void insertKline(String symbol, String interval,
@@ -739,6 +787,87 @@ class ClickHouseRepositoryIntegrationTest {
     }
 
     @Test
+    void caseIndexUsesAscendingClosedBarsFromTheRealCanonicalReader() {
+        LocalDateTime triggerTime = fixtureMidnight.plusHours(12);
+        String symbol = "CASE-USDT";
+        var closed = new java.util.ArrayList<KlineData>();
+        for (int index = 0; index <= 60; index++) {
+            LocalDateTime open = triggerTime.minusMinutes(60L - index);
+            BigDecimal price = BigDecimal.valueOf(index == 60 ? 10_000 : 100 + index);
+            var bar = KlineData.builder().symbol(symbol).interval("1m").sourceVersion(index + 1L)
+                    .openTime(open).closeTime(open.plusMinutes(1).minusNanos(1_000_000))
+                    .open(price).high(price).low(price).close(price)
+                    .volume(BigDecimal.TEN).quoteVolume(price.multiply(BigDecimal.TEN)).trades(5).build();
+            jdbcTemplate.update(com.crypto.common.lineage.MarketDataJdbc.dwsInsert("dws_kline_1m"),
+                    statement -> com.crypto.common.lineage.MarketDataJdbc.bindDws(statement, bar));
+            if (index < 60) closed.add(bar);
+        }
+        var source = new KlineSourceImpl(repository);
+        var vectorizer = new FeatureVectorizer();
+        for (int milliseconds : List.of(0, 59_999)) {
+            var event = MarketEvent.builder().eventId("case-order-fixture-" + milliseconds).eventType("PRICE_SURGE")
+                    .caseReference(new CaseReference(1, "case-order-fixture-" + milliseconds, 1))
+                    .caseOwnerId(7L).caseReader(new CaseReader(1, 7, false))
+                    .symbol(symbol).triggerTime(triggerTime.plusNanos(milliseconds * 1_000_000L)).build();
+            var returned = source.windowAround(event, 60, 0);
+            assertEquals(milliseconds == 0 ? 61 : 60, returned.size());
+            assertEquals(triggerTime, returned.getFirst().getOpenTime());
+            assertEquals(triggerTime.minusMinutes(milliseconds == 0 ? 60 : 59), returned.getLast().getOpenTime());
+            var cases = mock(PgvectorClient.class);
+            when(cases.findAnchor(event.getCaseReference())).thenReturn(Optional.empty(),
+                    Optional.of(new CaseAnchor(event.getCaseReference(), 7L, symbol, event.getTriggerTime(), event.getEventType(), event.getMessage(), true)));
+            when(cases.findSimilarForCase(event.getCaseReference(), event.getCaseReader(), 5)).thenReturn(Optional.of(List.of()));
+            assertTrue(caseLibrary(cases).recallTop(event, 5).isEmpty());
+            var saved = ArgumentCaptor.forClass(CaseRecord.class);
+            verify(cases).saveIfAbsent(saved.capture());
+            assertArrayEquals(vectorizer.vectorize(closed.subList(milliseconds == 0 ? 0 : 1, closed.size())),
+                    saved.getValue().getFeatureVector(), 1e-12);
+            assertEquals(Math.tanh((1d / 158) / 0.20), saved.getValue().getFeatureVector()[0], 1e-12);
+            assertEquals(0d, saved.getValue().getFeatureVector()[6], 1e-12);
+        }
+    }
+
+    @Test
+    void caseOutcomesUseTheSame120BarsWithTheStoredInclusiveClose() {
+        LocalDateTime trigger = fixtureMidnight.plusHours(3);
+        String symbol = "OUTCOME-USDT";
+        for (int index = 0; index <= 120; index++) {
+            LocalDateTime open = trigger.plusMinutes(index);
+            int close = index == 29 ? 95 : index == 119 ? 110 : index == 120 ? 10_000 : 100;
+            int high = index == 119 ? 120 : Math.max(100, close);
+            int low = index == 20 ? 90 : index == 119 ? 85 : Math.min(100, close);
+            var bar = KlineData.builder().symbol(symbol).interval("1m").sourceVersion(index + 1L)
+                    .openTime(open).closeTime(open.plusMinutes(1).minusNanos(1_000_000))
+                    .open(BigDecimal.valueOf(100)).high(BigDecimal.valueOf(high)).low(BigDecimal.valueOf(low))
+                    .close(BigDecimal.valueOf(close)).volume(BigDecimal.TEN)
+                    .quoteVolume(BigDecimal.valueOf(close * 10L)).trades(5).build();
+            jdbcTemplate.update(com.crypto.common.lineage.MarketDataJdbc.dwsInsert("dws_kline_1m"),
+                    statement -> com.crypto.common.lineage.MarketDataJdbc.bindDws(statement, bar));
+        }
+        var cases = mock(PgvectorClient.class);
+        when(cases.findPendingCases(any())).thenReturn(List.of(CaseRecord.builder()
+                .caseId("case-outcome-fixture").symbol(symbol).triggerTime(trigger).status("PENDING").build()));
+        when(cases.completeOutcome(eq("case-outcome-fixture"), any()))
+                .thenReturn(true);
+        caseLibrary(cases).backfillPendingCases();
+        var values = ArgumentCaptor.forClass(CaseOutcome.class);
+        verify(cases).completeOutcome(eq("case-outcome-fixture"), values.capture());
+        assertEquals(-0.05, values.getValue().return30m(), 1e-12);
+        assertEquals(0.10, values.getValue().return2h(), 1e-12);
+        assertEquals(0.10, values.getValue().maxDrawdown30m(), 1e-12);
+        assertEquals(35d / 120, values.getValue().maxDrawdown2h(), 1e-12);
+        assertEquals(trigger.plusHours(2), values.getValue().windowEnd());
+    }
+
+    private CaseLibraryService caseLibrary(PgvectorClient cases) {
+        var properties = new CognitionProperties();
+        properties.setEnabled(true);
+        properties.getCaselib().setEnabled(true);
+        return new CaseLibraryService(cases, new FeatureVectorizer(), new KlineSourceImpl(repository), properties,
+                (task, action) -> { action.run(); return true; });
+    }
+
+    @Test
     void explicitEvidenceWindowsDoNotRoundTheirLowerBoundaryDown() {
         LocalDateTime base = fixtureMidnight.plusHours(3);
         for (int index = 0; index < 2; index++) {
@@ -870,7 +999,7 @@ class ClickHouseRepositoryIntegrationTest {
     private com.crypto.api.cognition.sidecar.InternalDataController internalDataController() {
         var models = new FeatureModelRepository(jdbcTemplate);
         return new com.crypto.api.cognition.sidecar.InternalDataController(
-                repository, mock(JdbcTemplate.class), mock(AlertService.class),
+                repository, mock(com.crypto.cognition.caselib.CaseLibraryService.class), mock(AlertService.class),
                 mock(com.crypto.api.repository.AlertRecordMapper.class),
                 mock(com.crypto.api.service.ReleaseGateService.class),
                 mock(com.crypto.api.service.DataFlowMonitorService.class),

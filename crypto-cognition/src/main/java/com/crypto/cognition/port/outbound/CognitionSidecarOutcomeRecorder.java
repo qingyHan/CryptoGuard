@@ -18,7 +18,8 @@ public interface CognitionSidecarOutcomeRecorder {
         CEP_COMPILE("cep_compile"),
         DQ_DIAGNOSE("dq_diagnose"),
         OPS_DIAGNOSE("ops_diagnose"),
-        MONTHLY_REVIEW("monthly_review");
+        MONTHLY_REVIEW("monthly_review"),
+        REPORT_AGGREGATE("report_aggregate");
 
         private final String tagValue;
 

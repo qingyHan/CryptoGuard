@@ -1,9 +1,11 @@
 package com.crypto.cognition.caselib;
 
+import com.crypto.cognition.caselib.model.CaseAnchor;
 import com.crypto.cognition.caselib.model.CaseRecord;
-import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.cognition.caselib.model.CaseOutcome;
+import com.crypto.cognition.evidence.model.CaseReader;
+import com.crypto.cognition.evidence.model.CaseReference;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,26 +14,22 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
-/**
- * pgvector 向量数据库客户端接口实现类 (PgvectorClient)。
- * <p>
- * 基于 Spring {@link JdbcTemplate} 封装了与 PostgreSQL (含 pgvector 扩展) 的交互逻辑。
- * 规避引入不稳定的第三方向量数据库 ORM 包，直接使用 JDBC 标准占位符配合 SQL 显式类型转换 `?::vector`，
- * 提供超高稳定性、纳秒级解析速度和极低的 JVM 堆开销。
- * </p>
- */
-@Slf4j
+/** 原始告警案例的 JDBC 边界；锚点与候选均继承原告警的租户及所有者可见性。 */
 @Repository
 public class PgvectorClient {
 
     public static final String REPRESENTATION_VERSION = "case-technical-30d-l2-normalized-v2-2026-08";
-    public static final String OUTCOME_VERSION = "case-minute-complete-v1";
+    public static final String OUTCOME_VERSION = "case-minute-closed-30-120-v2";
     public static final String REPRESENTATION_DIGEST = "bbf01139be62fd397d41b27d390c915d2e92ff0c0008513e2620d132968bfdae";
+    private static final Set<String> NON_COMPLETED_STATUSES = Set.of("WAITING_DATA", "DATA_UNAVAILABLE", "FAILED");
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -40,103 +38,78 @@ public class PgvectorClient {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    /**
-     * 判断某案例是否已入库（case_id 为主键）。
-     * <p>用于自动索引路径的静默幂等：同一告警"先问 Why 再解决"（或反序）只入库一次，
-     * 且不制造重复 INSERT 的错误日志。查询失败按不存在处理（后续 INSERT 仍受主键保护）。</p>
-     */
-    public boolean exists(String caseId) {
-        try {
-            Integer count = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(1) FROM cog_case_library WHERE case_id = ?", Integer.class, caseId);
-            return count != null && count > 0;
-        } catch (Exception e) {
-            log.warn("查询案例是否已存在失败，按不存在处理: caseId={}, error={}",
-                    caseId, e.getClass().getSimpleName());
-            return false;
-        }
+    public Optional<CaseAnchor> findAnchor(CaseReference reference) {
+        String sql = "SELECT tenant_id, owner_id, event_id, event_revision, symbol, trigger_time, event_type, message, "
+                + "(representation_version = ? AND representation_digest = ? "
+                + "AND representation_vector IS NOT NULL) AS representation_ready "
+                + "FROM cog_case_library WHERE case_id = ?";
+        return jdbcTemplate.query(sql, (rs, rowNum) -> new CaseAnchor(referenceOf(rs), rs.getObject("owner_id", Long.class),
+                rs.getString("symbol"), rs.getObject("trigger_time", LocalDateTime.class), rs.getString("event_type"),
+                rs.getString("message"), rs.getBoolean("representation_ready")),
+                REPRESENTATION_VERSION, REPRESENTATION_DIGEST, reference.caseId()).stream().findFirst();
     }
 
-    /**
-     * 向 pgvector 案例库中写入一条新的案例快照。
-     *
-     * @param record 待持久化的案例记录
-     * @return 写入是否成功
-     */
-    public boolean save(CaseRecord record) {
-        String sql = "INSERT INTO cog_case_library " +
-                "(case_id, symbol, trigger_time, event_type, message, feature_vector, " +
-                "representation_version, representation_digest, representation_vector, status, created_at, updated_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?::vector, ?, ?, ?::vector, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
-        
-        try {
-            String vectorStr = toPgVectorString(record.getFeatureVector());
-            int rows = jdbcTemplate.update(sql,
-                    record.getCaseId(),
-                    record.getSymbol(),
-                    DateTimeUtil.toUtcTimestamp(record.getTriggerTime()),
-                    record.getEventType(),
-                    record.getMessage(),
-                    vectorStr,
-                    REPRESENTATION_VERSION,
-                    REPRESENTATION_DIGEST,
-                    vectorStr,
-                    record.getStatus()
-            );
-            log.info("成功持久化案例到 pgvector: caseId={}, symbol={}", record.getCaseId(), record.getSymbol());
-            return rows > 0;
-        } catch (Exception e) {
-            log.error("写入 pgvector 案例库失败: caseId={}, error={}", record.getCaseId(), e.getMessage(), e);
-            return false;
+    /** 原子认领事件身份；并发重复不会改写已保存向量，异常必须传播。 */
+    public void saveIfAbsent(CaseRecord record) {
+        CaseReference reference = record.getReference();
+        if (reference == null || !reference.caseId().equals(record.getCaseId())
+                || record.getOwnerId() != null && record.getOwnerId() <= 0 || !"PENDING".equals(record.getStatus())) {
+            throw new IllegalArgumentException("case_pending_fact_required");
         }
+        double[] vector = record.getFeatureVector();
+        if (vector == null || vector.length != 30 || Arrays.stream(vector).anyMatch(value -> !Double.isFinite(value))) {
+            throw new IllegalArgumentException("Case representation must contain 30 finite values");
+        }
+        String vectorText = Arrays.toString(vector);
+        String sql = "INSERT INTO cog_case_library "
+                + "(case_id, tenant_id, owner_id, event_id, event_revision, symbol, trigger_time, event_type, message, "
+                + "representation_version, representation_digest, representation_vector, status, created_at, updated_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, "
+                + "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')) "
+                + "ON CONFLICT (case_id) DO NOTHING";
+        // PostgreSQL TIMESTAMP 不含时区；直接绑定 UTC 墙钟值，不经 JVM 时区解释 Timestamp。
+        jdbcTemplate.update(sql, record.getCaseId(), reference.tenantId(), record.getOwnerId(),
+                reference.eventId(), reference.eventRevision(), record.getSymbol(),
+                record.getTriggerTime().truncatedTo(ChronoUnit.MICROS), record.getEventType(), record.getMessage(),
+                REPRESENTATION_VERSION, REPRESENTATION_DIGEST, vectorText, record.getStatus());
     }
 
-    /**
-     * 根据输入特征向量，使用同一表征摘要下的 L2 距离召回 Top-K 个已回标案例。
-     * 相似度展示为 {@code 1 / (1 + distance)}，只用于排序和解释，不与旧 cosine 分数混用。
-     *
-     * @param queryVector 30 维查询特征向量
-     * @param k           召回数量
-     * @return 相似案例实体列表（按相似度降序排列）
-     */
-    public List<CaseRecord> findSimilar(double[] queryVector, int k) {
-        return findSimilar(queryVector, k, null);
-    }
-
-    /**
-     * 召回已完成案例并排除当前正在索引的事件。
-     * 排除条件在 SQL 中执行，即使当前待处理行已先提交，也不会被作为自身相似案例返回。
-     */
-    public List<CaseRecord> findSimilar(double[] queryVector, int k, String excludeCaseId) {
-        int safeK = Math.max(1, Math.min(k, 100));
-        String exclusion = excludeCaseId == null || excludeCaseId.isBlank()
-                ? "" : " AND case_id <> ?";
-        String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
-                "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
-                "status, created_at, updated_at, " +
-                "1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity " +
-                "FROM cog_case_library " +
-                "WHERE status = 'COMPLETED' AND representation_vector IS NOT NULL " +
-                "AND outcome_version = '" + OUTCOME_VERSION + "' " +
-                "AND representation_digest = ? " +
-                exclusion +
-                "ORDER BY representation_vector <-> ?::vector " +
-                "LIMIT ?";
-
-        long startTime = System.currentTimeMillis();
-        try {
-            String vectorStr = toPgVectorString(queryVector);
-            Object[] args = exclusion.isEmpty()
-                    ? new Object[]{vectorStr, REPRESENTATION_DIGEST, vectorStr, safeK}
-                    : new Object[]{vectorStr, REPRESENTATION_DIGEST, excludeCaseId, vectorStr, safeK};
-            List<CaseRecord> results = jdbcTemplate.query(sql, new CaseRecordRowMapper(), args);
-            long cost = System.currentTimeMillis() - startTime;
-            log.info("pgvector L2 距离查询完成: 召回数量={}, 耗时={}ms", results.size(), cost);
-            return results;
-        } catch (Exception e) {
-            // 上层收集器必须区分查询失败与真实的零匹配，不向展示层透传数据库细节。
-            throw new IllegalStateException("case_recall_unavailable", e);
-        }
+    /** 同一条语句读取已保存的锚点及其匹配；Optional.empty 表示锚点缺失或无资格。 */
+    public Optional<List<CaseRecord>> findSimilarForCase(CaseReference reference, CaseReader reader, int k) {
+        if (reference.tenantId() != reader.tenantId()) throw new IllegalArgumentException("case_reader_scope_mismatch");
+        String sql = "SELECT matches.* FROM cog_case_library anchor LEFT JOIN LATERAL ("
+                + "SELECT candidate.case_id, candidate.tenant_id, candidate.owner_id, candidate.event_id, candidate.event_revision, "
+                + "candidate.symbol, candidate.trigger_time, candidate.event_type, candidate.message, "
+                + "candidate.post_return_30m, candidate.post_return_2h, candidate.max_drawdown_30m, candidate.max_drawdown_2h, "
+                + "candidate.status, candidate.created_at, candidate.updated_at, candidate.outcome_window_end, "
+                + "candidate.outcome_available_at, anchor.trigger_time AS knowledge_cutoff, "
+                + "1.0 / (1.0 + (candidate.representation_vector <-> anchor.representation_vector)) AS similarity "
+                + "FROM cog_case_library candidate WHERE candidate.status = 'COMPLETED' AND candidate.outcome_version = ? "
+                + "AND candidate.representation_version = ? AND candidate.representation_digest = ? "
+                + "AND candidate.representation_vector IS NOT NULL "
+                + "AND candidate.tenant_id = anchor.tenant_id "
+                + "AND candidate.trigger_time < anchor.trigger_time "
+                + "AND candidate.created_at <= anchor.trigger_time "
+                + "AND candidate.outcome_window_end <= anchor.trigger_time "
+                + "AND candidate.outcome_available_at <= anchor.trigger_time "
+                + "AND (candidate.owner_id IS NULL OR candidate.owner_id = ? OR ?) "
+                + "AND NOT (candidate.tenant_id = anchor.tenant_id AND candidate.event_id = anchor.event_id) "
+                + "ORDER BY candidate.representation_vector <-> anchor.representation_vector, candidate.case_id LIMIT ?"
+                + ") matches ON true WHERE anchor.case_id = ? AND anchor.representation_version = ? "
+                + "AND anchor.representation_digest = ? AND anchor.representation_vector IS NOT NULL "
+                + "AND anchor.tenant_id = ? AND anchor.event_id = ? AND anchor.event_revision = ? "
+                + "AND (anchor.owner_id IS NULL OR anchor.owner_id = ? OR ?)";
+        return jdbcTemplate.query(sql, (org.springframework.jdbc.core.ResultSetExtractor<Optional<List<CaseRecord>>>) rs -> {
+            if (!rs.next()) return Optional.empty();
+            List<CaseRecord> records = new ArrayList<>();
+            CaseRecordRowMapper mapper = new CaseRecordRowMapper();
+            do {
+                if (rs.getString("case_id") != null) records.add(mapper.mapRow(rs, records.size()));
+            } while (rs.next());
+            return Optional.of(List.copyOf(records));
+        }, OUTCOME_VERSION, REPRESENTATION_VERSION, REPRESENTATION_DIGEST, reader.userId(), reader.admin(), Math.max(1, Math.min(k, 100)),
+                reference.caseId(), REPRESENTATION_VERSION, REPRESENTATION_DIGEST, reader.tenantId(),
+                reference.eventId(), reference.eventRevision(), reader.userId(), reader.admin());
     }
 
     /**
@@ -146,58 +119,37 @@ public class PgvectorClient {
      * @return 待回标案例列表
      */
     public List<CaseRecord> findPendingCases(LocalDateTime beforeTime) {
-        String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
+        String sql = "SELECT case_id, tenant_id, owner_id, event_id, event_revision, symbol, trigger_time, event_type, message, " +
                 "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
-                "status, created_at, updated_at, 1.0 AS similarity " +
+                "status, created_at, updated_at, outcome_window_end, outcome_available_at, " +
+                "CAST(NULL AS timestamp) AS knowledge_cutoff, 1.0 AS similarity " +
                 "FROM cog_case_library " +
                 "WHERE status IN ('PENDING', 'WAITING_DATA') AND trigger_time <= ? " +
                 "ORDER BY trigger_time ASC";
         
-        try {
-            return jdbcTemplate.query(sql, new CaseRecordRowMapper(), DateTimeUtil.toUtcTimestamp(beforeTime));
-        } catch (Exception e) {
-            log.error("查询待回标 PENDING 案例列表失败, error={}", e.getMessage(), e);
-            return List.of();
-        }
+        return jdbcTemplate.query(sql, new CaseRecordRowMapper(), beforeTime.truncatedTo(ChronoUnit.MICROS));
     }
 
-    /**
-     * 更新案例的回标收益率与回撤数据，并切换状态为 `COMPLETED` 或 `FAILED`。
-     *
-     * @param caseId         案例 ID
-     * @param status         更新后的状态
-     * @param return30m      30 分钟实际收益率
-     * @param return2h       2 小时实际收益率
-     * @param drawdown30m    30 分钟内最大回撤比例
-     * @param drawdown2h     2 小时内最大回撤比例
-     * @param errorMessage   错误描述（回标失败时提供）
-     * @return 更新是否成功
-     */
-    public boolean updateStatus(String caseId, String status, Double return30m, Double return2h, 
-                                Double drawdown30m, Double drawdown2h, String errorMessage) {
-        String sql = "UPDATE cog_case_library " +
-                "SET status = ?, post_return_30m = ?, post_return_2h = ?, " +
-                "max_drawdown_30m = ?, max_drawdown_2h = ?, error_message = ?, updated_at = CURRENT_TIMESTAMP, " +
-                "outcome_version = " + ("COMPLETED".equals(status) ? "'" + OUTCOME_VERSION + "'" : "NULL") + " " +
-                "WHERE case_id = ?";
-        
-        try {
-            int rows = jdbcTemplate.update(sql, status, return30m, return2h, drawdown30m, drawdown2h, errorMessage, caseId);
-            return rows > 0;
-        } catch (Exception e) {
-            log.error("更新案例回标状态失败: caseId={}, error={}", caseId, e.getMessage(), e);
-            return false;
-        }
+    /** 只有完整计算结果才能提交完成；窗口终点与首次记录后验的数据库时间一同保存。 */
+    public boolean completeOutcome(String caseId, CaseOutcome outcome) {
+        if (outcome == null) throw new IllegalArgumentException("case_outcome_required");
+        String sql = "UPDATE cog_case_library SET status = 'COMPLETED', post_return_30m = ?, post_return_2h = ?, "
+                + "max_drawdown_30m = ?, max_drawdown_2h = ?, error_message = NULL, outcome_version = ?, "
+                + "outcome_window_end = ?, outcome_available_at = (clock_timestamp() AT TIME ZONE 'UTC'), "
+                + "updated_at = (clock_timestamp() AT TIME ZONE 'UTC') "
+                + "WHERE case_id = ? AND status IN ('PENDING', 'WAITING_DATA')";
+        return jdbcTemplate.update(sql, outcome.return30m(), outcome.return2h(), outcome.maxDrawdown30m(),
+                outcome.maxDrawdown2h(), OUTCOME_VERSION, outcome.windowEnd().truncatedTo(ChronoUnit.MICROS), caseId) > 0;
     }
 
-    /**
-     * 辅助工具方法：将 double 数组转换为 pgvector 所需的 "[0.12,0.34,...]" 字符串形式。
-     */
-    private String toPgVectorString(double[] vector) {
-        if (vector == null) {
-            return "[]";
-        }
-        return Arrays.toString(vector);
+    /** 未完成或失败状态不携带后验；终态不接受迟到任务覆盖。 */
+    public boolean updateStatus(String caseId, String status, String errorMessage) {
+        if (status == null || !NON_COMPLETED_STATUSES.contains(status)) throw new IllegalArgumentException("case_status_invalid");
+        String sql = "UPDATE cog_case_library SET status = ?, post_return_30m = NULL, post_return_2h = NULL, "
+                + "max_drawdown_30m = NULL, max_drawdown_2h = NULL, error_message = ?, outcome_version = NULL, "
+                + "outcome_window_end = NULL, outcome_available_at = NULL, updated_at = (clock_timestamp() AT TIME ZONE 'UTC') "
+                + "WHERE case_id = ? AND status IN ('PENDING', 'WAITING_DATA')";
+        return jdbcTemplate.update(sql, status, errorMessage, caseId) > 0;
     }
 
     /**
@@ -208,9 +160,10 @@ public class PgvectorClient {
         public CaseRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
             CaseRecord record = new CaseRecord();
             record.setCaseId(rs.getString("case_id"));
+            record.setReference(referenceOf(rs));
+            record.setOwnerId(rs.getObject("owner_id", Long.class));
             record.setSymbol(rs.getString("symbol"));
-            record.setTriggerTime(DateTimeUtil
-                    .dateToUtcDateTime(rs.getTimestamp("trigger_time")));
+            record.setTriggerTime(rs.getObject("trigger_time", LocalDateTime.class));
             record.setEventType(rs.getString("event_type"));
             record.setMessage(rs.getString("message"));
             
@@ -229,17 +182,18 @@ public class PgvectorClient {
 
             record.setStatus(rs.getString("status"));
             
-            Timestamp createdAt = rs.getTimestamp("created_at");
-            if (createdAt != null) {
-                record.setCreatedAt(createdAt.toLocalDateTime());
-            }
-            Timestamp updatedAt = rs.getTimestamp("updated_at");
-            if (updatedAt != null) {
-                record.setUpdatedAt(updatedAt.toLocalDateTime());
-            }
-            
+            record.setCreatedAt(rs.getObject("created_at", LocalDateTime.class));
+            record.setUpdatedAt(rs.getObject("updated_at", LocalDateTime.class));
+            record.setOutcomeWindowEnd(rs.getObject("outcome_window_end", LocalDateTime.class));
+            record.setOutcomeAvailableAt(rs.getObject("outcome_available_at", LocalDateTime.class));
+            record.setKnowledgeCutoff(rs.getObject("knowledge_cutoff", LocalDateTime.class));
+
             record.setSimilarity(rs.getDouble("similarity"));
             return record;
         }
+    }
+
+    private static CaseReference referenceOf(ResultSet rs) throws SQLException {
+        return new CaseReference(rs.getLong("tenant_id"), rs.getString("event_id"), rs.getLong("event_revision"));
     }
 }

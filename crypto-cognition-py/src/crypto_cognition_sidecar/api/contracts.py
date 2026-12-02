@@ -138,14 +138,31 @@ class MonthlyReviewResponse(BaseSchema):
 
 # 叙事报告聚合契约
 class ReportAggregateRequest(BaseSchema):
-    report_type: str = Field(min_length=1, max_length=64)
-    analyses: list[WhyResponse] = Field(max_length=100)
+    contract_version: Literal["narrative-report-v2"]
+    report_type: Literal["DAILY", "WEEKLY"]
+    analyses: list[WhyResponse] = Field(min_length=1, max_length=200)
     severity_distribution_json: str = Field(max_length=8_000)
+    window_start: datetime
+    window_end: datetime
+    truncated: bool
+
+    @field_validator("window_start", "window_end")
+    @classmethod
+    def require_aware_window(cls, value: datetime) -> datetime:
+        return normalize_utc(value)
+
+    @model_validator(mode="after")
+    def require_ordered_window(self) -> "ReportAggregateRequest":
+        if self.window_start >= self.window_end:
+            raise ValueError("report window must be ordered")
+        return self
 
 
 class ReportAggregateResponse(BaseSchema):
-    markdown_content: str
-    executive_summary: str
+    contract_version: Literal["narrative-report-v2"]
+    markdown_content: str = Field(min_length=1)
+    executive_summary: str = Field(min_length=1)
+    aggregation_mode: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"]
 
 
 # 数据质量诊断契约

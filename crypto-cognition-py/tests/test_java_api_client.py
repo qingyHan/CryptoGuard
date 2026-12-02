@@ -42,6 +42,89 @@ def feature_envelope():
 
 
 @pytest.fixture
+def saved_case_envelope():
+    path = Path(__file__).resolve().parents[2] / "tests/fixtures/case-recall.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.asyncio
+async def test_saved_case_contract_reaches_the_tool_without_recomputing_its_facts(
+    monkeypatch, saved_case_envelope
+):
+    def respond(request):
+        assert request.method == "POST"
+        assert request.url.path == "/api/internal/cases/recall"
+        assert json.loads(request.content) == {"eventId": "anchor-1", "eventRevision": 1, "k": 5}
+        return httpx.Response(200, json=saved_case_envelope)
+
+    client = JavaApiClient()
+    client._client = httpx.AsyncClient(
+        base_url="http://java.test", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.agent.tools.recall_cases.get_java_client", lambda: client
+    )
+    try:
+        observation = await ToolRegistry().dispatch(
+            "recall_similar_cases", {"event_id": "anchor-1", "event_revision": 1, "k": 5}
+        )
+        assert observation.success, observation.error
+        assert observation.result == saved_case_envelope
+        assert (
+            AgentOrchestrator._observation_payload(observation)["cases"]
+            == saved_case_envelope["cases"]
+        )
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mismatch",
+    [
+        "legacy",
+        "contract",
+        "without_event_time_qualification",
+        "event",
+        "revision",
+        "boolean_revision",
+        "not_object",
+    ],
+)
+async def test_case_recall_rejects_a_downgraded_or_different_query_reference(
+    saved_case_envelope, mismatch
+):
+    payload = dict(saved_case_envelope)
+    if mismatch == "legacy":
+        for key in ("contract_version", "event_id", "event_revision"):
+            payload.pop(key)
+    elif mismatch == "contract":
+        payload["contract_version"] = "case-recall-v1"
+    elif mismatch == "without_event_time_qualification":
+        payload["contract_version"] = "case-recall-v2"
+    elif mismatch == "event":
+        payload["event_id"] = "another-event"
+    elif mismatch == "revision":
+        payload["event_revision"] = 2
+    elif mismatch == "boolean_revision":
+        payload["event_revision"] = True
+    else:
+        payload = []
+    client = JavaApiClient()
+    client._client = httpx.AsyncClient(
+        base_url="http://java.test",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload)),
+    )
+    try:
+        with pytest.raises(JavaApiError) as rejected:
+            await client.recall_similar_cases("anchor-1", 1)
+        assert rejected.value.status == 502
+        assert "case_reference_mismatch" in str(rejected.value)
+    finally:
+        await client.close()
+
+
+@pytest.fixture
 def market_window_envelopes():
     fixture = (
         Path(__file__).resolve().parents[2]
@@ -187,7 +270,9 @@ async def test_java_transport_has_one_failure_contract_and_keeps_its_retry_budge
             if method == "GET":
                 await client._get("/api/internal/kline")
             else:
-                await client._post("/api/internal/cases/recall", {"eventId": "event-1", "k": 1})
+                await client._post(
+                    "/api/internal/cases/recall", {"eventId": "event-1", "eventRevision": 1, "k": 1}
+                )
         assert called == attempts
         assert rejected.value.status == 0
         assert rejected.value.detail == "transport_unavailable"
@@ -352,7 +437,12 @@ async def test_history_statistics_http_boundary_preserves_qualification(
             {"symbol": "BTC-USDT", "ts": "2026-09-17T00:00:00Z"},
             "events",
         ),
-        ("recall_cases", "recall_similar_cases", {"event_id": "case-1"}, "cases"),
+        (
+            "recall_cases",
+            "recall_similar_cases",
+            {"event_id": "case-1", "event_revision": 1},
+            "cases",
+        ),
     ],
 )
 async def test_collection_tools_preserve_the_http_evidence_envelope(
@@ -368,6 +458,12 @@ async def test_collection_tools_preserve_the_http_evidence_envelope(
         "quality": "NOT_ASSESSED",
         "representation": "source-owned-v1",
     }
+    if module == "recall_cases":
+        envelope.update(
+            contract_version="case-recall-v3",
+            event_id=args["event_id"],
+            event_revision=args["event_revision"],
+        )
     client = JavaApiClient()
     client._client = httpx.AsyncClient(
         base_url="http://java.test",

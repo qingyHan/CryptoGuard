@@ -67,12 +67,15 @@ public class ClickHouseSchemaInitializer {
             Map.entry("dwd_trade_norm", List.of("ingest_time", "event_id", "trade_id")),
             Map.entry("ads_dq_diagnosis", List.of("cause", "confidence", "suggested_action", "execution_path", "degraded_reason")),
             Map.entry("cog_ops_diagnosis_records", List.of("cpu_usage", "memory_usage", "jvm_heap_usage", "runtime_evidence")),
+            Map.entry("cog_narrative_reports", List.of("report_id", "tenant_id", "user_id", "tenant_admin",
+                    "report_type", "window_start", "window_end", "alert_count", "truncated", "aggregation_mode",
+                    "title", "content", "summary", "severity_distribution", "generated_at")),
             Map.entry("ads_signal_outcome_eval_1m", List.of(
                     "max_adverse_excursion_bps", "model_version", "feature_version", "decision_id", "decided_at", "evaluation_ts")));
 
-    private static final Set<String> APPEND_ONLY_MARKET_TABLES = Set.of(
+    private static final Set<String> APPEND_ONLY_TABLES = Set.of(
             "dws_kline_5m", "dws_kline_15m", "dws_kline_1h", MarketDataTables.FEATURE_FACTS,
-            MarketDataTables.FEATURE_PUBLICATIONS, MarketDataTables.SOURCE_BINDING);
+            MarketDataTables.FEATURE_PUBLICATIONS, MarketDataTables.SOURCE_BINDING, "cog_narrative_reports");
 
     private final JdbcTemplate jdbc;
     private final List<Resource> sharedSchemas;
@@ -81,6 +84,7 @@ public class ClickHouseSchemaInitializer {
     public ClickHouseSchemaInitializer(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate jdbc) {
         this(jdbc, new ClassPathResource(SHARED_SCHEMA_RESOURCE_PATH),
                 new ClassPathResource("db/clickhouse/schema-02-ops-diagnosis.sql"),
+                new ClassPathResource("db/clickhouse/schema-03-narrative-reports.sql"),
                 new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"),
                 new ClassPathResource("db/clickhouse/schema-v202612010001-market-data-revisions.sql"));
     }
@@ -111,6 +115,12 @@ public class ClickHouseSchemaInitializer {
                     .put(rs.getString("name"), rs.getString("type"));
         });
         List<String> problems = new ArrayList<>();
+        if (expectedObjects.containsKey("cog_narrative_reports")) {
+            checkTypes("cog_narrative_reports", Map.of("tenant_id", "UInt64", "user_id", "UInt64",
+                    "tenant_admin", "UInt8", "window_start", "DateTime64(3, 'UTC')",
+                    "window_end", "DateTime64(3, 'UTC')", "generated_at", "DateTime64(3, 'UTC')",
+                    "alert_count", "UInt32", "truncated", "UInt8"), columnTypes, problems);
+        }
         if (expectedObjects.containsKey("cog_ops_diagnosis_records")) {
             checkTypes("cog_ops_diagnosis_records", Map.of("cpu_usage", "Nullable(Float32)",
                     "memory_usage", "Nullable(Float32)", "jvm_heap_usage", "Nullable(Float32)"), columnTypes, problems);
@@ -131,7 +141,7 @@ public class ClickHouseSchemaInitializer {
             } else if (isView != "View".equals(engine)) {
                 problems.add(name + " unexpected engine " + engine);
             } else if (REQUIRED_TABLE_COLUMNS.containsKey(name)) {
-                String requiredEngine = APPEND_ONLY_MARKET_TABLES.contains(name) ? "MergeTree" : "ReplacingMergeTree";
+                String requiredEngine = APPEND_ONLY_TABLES.contains(name) ? "MergeTree" : "ReplacingMergeTree";
                 if (!engine.equals(requiredEngine) && !engine.equals("Replicated" + requiredEngine)) {
                     problems.add(name + " requires " + requiredEngine + ", found " + engine);
                 }

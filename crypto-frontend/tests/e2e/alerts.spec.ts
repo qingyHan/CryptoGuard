@@ -195,16 +195,64 @@ test.describe('alerts', () => {
     })
   }
 
-  test('shows the Why report on a phone without anything running off its side [C-C7-85→M58]', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
-    await serve(page)
-    await page.goto('/alerts?alert=15&view=why')
+  for (const theme of ['dark', 'light'] as const) {
+    test(`shows complete case identities on a phone without overflow in ${theme} mode [C-C7-85→M58]`, async ({
+      page,
+    }, testInfo) => {
+      const caseId = 'a'.repeat(64)
+      const unknownId = 'b'.repeat(64)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await serve(page)
+      await page.route('**/api/cognition/why/*', (route) =>
+        route.fulfill({
+          status: 200,
+          json: {
+            code: 200,
+            source: 'SIDECAR',
+            data: {
+              summary: `参考历史案例[${caseId}]，另一个引用暂不可用[${unknownId}]。`,
+              drivers: [{ claim: '历史形态供核对', evidence_ids: [caseId] }],
+              analogies: [{ case_id: caseId, similarity: 0.23, post_outcome_pct: 0, outcome_status: 'MATURED' }],
+              nodes: [
+                {
+                  graphId: 'graph-phone-case',
+                  nodeId: caseId,
+                  nodeType: 'CASE_HISTORY',
+                  provenance: 'DERIVED',
+                  payload: JSON.stringify({
+                    case_id: caseId,
+                    symbol: 'SOL-USDT',
+                    trigger_time: '2026-10-01T03:35:00Z',
+                    status: 'COMPLETED',
+                    post_return_30m: 0,
+                    similarity: 0.23,
+                  }),
+                },
+              ],
+              collection_status: { CASE_HISTORY: 'RETURNED' },
+            },
+          },
+        }),
+      )
+      await gotoWithTheme(page, '/alerts?alert=15&view=why', theme)
 
-    const report = page.getByRole('article', { name: '预警 alert-1792491908099-27847aba 的追因报告' })
-    await expect(report.getByRole('region', { name: '证据' })).toBeVisible()
-    expect(await report.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
-  })
+      const report = page.getByRole('article', { name: '预警 alert-1792491908099-27847aba 的追因报告' })
+      await expect(report.getByRole('region', { name: '证据', exact: true })).toBeVisible()
+      await expect(report.getByRole('region', { name: '相似案例' }).getByText(caseId, { exact: true })).toBeVisible()
+      await report.getByRole('button', { name: `[${caseId}]`, exact: true }).click()
+      expect(await report.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+      await page.screenshot({ path: testInfo.outputPath('why-case-report-phone.png'), fullPage: true })
+
+      await report.getByRole('button', { name: '证据业务时间', exact: true }).click()
+      await expect(
+        report.getByRole('region', { name: '证据业务时间' }).getByText(caseId, { exact: true }),
+      ).toBeVisible()
+      expect(await report.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+      await page.screenshot({ path: testInfo.outputPath('why-case-timeline-phone.png'), fullPage: true })
+    })
+  }
 
   test('fits a phone without scrolling sideways, listing the alerts as cards', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })

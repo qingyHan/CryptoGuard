@@ -4,7 +4,7 @@
 从 Java 业务系统拉取数据（K线、告警、链上、模型预测、特征快照等）。
 
 通讯：HTTP/JSON
-认证：可选的 X-Internal-Token header（防止外部直接访问 internal endpoint）
+认证：X-Internal-Token 服务令牌；用户资源另需当前会话的签名 principal
 重试：tenacity 指数退避，失败抛出 JavaApiError
 """
 
@@ -30,6 +30,7 @@ from crypto_cognition_sidecar.integrations.java_api.context import get_principal
 from crypto_cognition_sidecar.integrations.java_api.outcomes import HistoricalOutcomeStatistics
 
 logger = logging.getLogger(__name__)
+CASE_RECALL_CONTRACT_VERSION = "case-recall-v3"
 
 
 class JavaApiError(Exception):
@@ -53,7 +54,7 @@ class JavaApiClient:
         GET  /api/internal/model/prediction?symbol=BTC&ts=...
         GET  /api/internal/feature/snapshot?symbol=BTC&ts=...
         GET  /api/internal/orderbook?symbol=BTC
-        POST /api/internal/cases/recall {eventId, k}
+        POST /api/internal/cases/recall {eventId, eventRevision, k}
         GET  /api/internal/alert/{alertId}
         GET  /api/internal/suspect?symbol=BTC&start=...&end=...
         GET  /api/internal/ops/runtime
@@ -258,8 +259,21 @@ class JavaApiClient:
                 return None
             raise
 
-    async def recall_similar_cases(self, event_id: str, k: int = 5) -> dict[str, Any]:
-        data = await self._post("/api/internal/cases/recall", {"eventId": event_id, "k": k})
+    async def recall_similar_cases(
+        self, event_id: str, event_revision: int, k: int = 5
+    ) -> dict[str, Any]:
+        data = await self._post(
+            "/api/internal/cases/recall",
+            {"eventId": event_id, "eventRevision": event_revision, "k": k},
+        )
+        if (
+            not isinstance(data, dict)
+            or data.get("contract_version") != CASE_RECALL_CONTRACT_VERSION
+            or data.get("event_id") != event_id
+            or type(data.get("event_revision")) is not int
+            or data["event_revision"] != event_revision
+        ):
+            raise JavaApiError("/api/internal/cases/recall", 502, "case_reference_mismatch")
         return data
 
     async def get_suspect_events(

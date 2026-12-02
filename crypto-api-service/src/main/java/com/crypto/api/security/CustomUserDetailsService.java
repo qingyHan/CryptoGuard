@@ -1,10 +1,11 @@
 package com.crypto.api.security;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.entity.Role;
 import com.crypto.api.entity.User;
 import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.UserMapper;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -41,7 +42,7 @@ public class CustomUserDetailsService implements UserDetailsService {
         List<Role> roles = roleMapper.selectRolesByUserId(user.getId());
         Collection<? extends GrantedAuthority> authorities = roles.stream()
                 .map(Role::getRoleCode)
-                .map(this::normalizeRole)
+                .map(RoleCodes::normalize)
                 .map(SimpleGrantedAuthority::new)
                 .toList();
 
@@ -53,14 +54,4 @@ public class CustomUserDetailsService implements UserDetailsService {
                 .build();
     }
 
-    private String normalizeRole(String roleCode) {
-        if (roleCode == null || roleCode.isBlank()) {
-            return "ROLE_USER";
-        }
-        if (roleCode.startsWith("ROLE_")) {
-            return roleCode;
-        }
-        return "ROLE_" + roleCode.toUpperCase();
-    }
 }
-

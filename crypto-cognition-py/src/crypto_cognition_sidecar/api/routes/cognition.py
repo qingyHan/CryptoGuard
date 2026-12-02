@@ -82,6 +82,9 @@ async def aggregate_report(request: ReportAggregateRequest) -> ReportAggregateRe
         report_type=request.report_type,
         analyses=request.analyses,
         severity_distribution_json=request.severity_distribution_json,
+        window_start=request.window_start,
+        window_end=request.window_end,
+        truncated=request.truncated,
     )
     return ReportAggregateResponse.model_validate(result)
 

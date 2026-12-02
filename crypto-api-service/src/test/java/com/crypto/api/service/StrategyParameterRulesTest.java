@@ -1,10 +1,16 @@
 package com.crypto.api.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +23,30 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DisplayName("策略参数规则（FR-10 / FR-39 / FR-09）")
 class StrategyParameterRulesTest {
+
+    @Test
+    void sharedParameterCasesFixBackendValidationAndTheValuesReadByTheEngine() throws Exception {
+        var mapper = new ObjectMapper();
+        var fixture = mapper.readTree(Files.readString(Path.of("..", "tests", "fixtures", "strategy-parameter-cases.json")));
+        assertThat(fixture.get("contractVersion").asText()).isEqualTo("strategy-parameters-v1");
+        for (var row : fixture.get("cases")) {
+            Map<String, Object> parameters = mapper.convertValue(row.get("parameters"), new TypeReference<>() { });
+            var actual = StrategyParameterRules.check(row.get("type").asText(), parameters);
+            List<String> expected = new ArrayList<>();
+            for (var problem : row.get("errors")) {
+                expected.add(problem.get("field").asText() + ":" + problem.get("code").asText());
+            }
+            assertThat(codes(actual)).as(row.get("id").asText()).containsExactlyElementsOf(expected);
+            var values = StrategyParameterRules.values(row.get("type").asText(), parameters);
+            assertThat(values.isPresent()).isEqualTo(expected.isEmpty());
+            if (values.isPresent()) {
+                for (var entry : parameters.entrySet()) {
+                    assertThat(values.get().decimal(entry.getKey()))
+                            .isEqualTo(new BigDecimal(entry.getValue().toString()).doubleValue());
+                }
+            }
+        }
+    }
 
     private static List<String> codes(List<StrategyParameterRules.Problem> problems) {
         return problems.stream().map(problem -> problem.field() + ":" + problem.code()).toList();

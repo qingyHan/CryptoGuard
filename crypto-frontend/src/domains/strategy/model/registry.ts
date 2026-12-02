@@ -1,24 +1,19 @@
 /**
- * The strategy types and their parameters, in one place: the form, the summary and the checks are all
- * read from here. The backend accepts eight types but checks only that some parameter is present, so
- * the ranges here are the only ones a value meets before it reaches the engine. The four
- * types the baseline could create are offered for new strategies; the other four come from older
- * records. Two of those the engine runs as their newer twin (volume and whale alerts), so their
- * parameters are that twin's and are edited the same way; the other two it never runs, so they are
- * kept as they are and cannot be switched on.
+ * 表单和摘要共用参数描述；数值范围与整数要求来自 API 拥有的同一构建期合同。
+ * 可新建类型、旧别名的编辑方式及标签由界面负责，不把展示精度当成业务限制。
  */
+import contract from '../../../../../crypto-api-service/src/main/resources/contracts/strategy-parameters.json' with { type: 'json' }
+
 import { numberIn } from '@/shared/lib/fields'
 
 export interface ParameterSpec {
-  key: string
+  key: keyof typeof contract.parameters
   label: string
   /** Written after the value: 「%」「分钟」. */
   unit: string
   min: number
   max: number
-  step: number
-  /** Decimals shown and accepted. */
-  digits: number
+  integer: boolean
   defaultValue: number
   description: string
 }
@@ -39,12 +34,9 @@ export interface StrategyType {
 
 const threshold = (label: string): ParameterSpec => ({
   key: 'threshold',
+  ...contract.parameters.threshold,
   label,
   unit: '%',
-  min: 0.1,
-  max: 50,
-  step: 0.1,
-  digits: 1,
   defaultValue: 5,
   description: '在时间窗口内的价格变动幅度达到该百分比时触发',
 })
@@ -53,12 +45,9 @@ const current = { creatable: true, editable: true } as const
 
 const timeWindow: ParameterSpec = {
   key: 'timeWindow',
+  ...contract.parameters.timeWindow,
   label: '时间窗口',
   unit: '分钟',
-  min: 1,
-  max: 1440,
-  step: 1,
-  digits: 0,
   defaultValue: 60,
   description: '计算价格变动的回看时长',
 }
@@ -66,23 +55,17 @@ const timeWindow: ParameterSpec = {
 const volume: readonly ParameterSpec[] = [
   {
     key: 'multiplier',
+    ...contract.parameters.multiplier,
     label: '倍数',
     unit: '倍',
-    min: 1,
-    max: 10,
-    step: 0.1,
-    digits: 1,
     defaultValue: 3,
     description: '当前成交量达到基准均值的该倍数时触发',
   },
   {
     key: 'baseWindow',
+    ...contract.parameters.baseWindow,
     label: '基准窗口',
     unit: '小时',
-    min: 1,
-    max: 168,
-    step: 1,
-    digits: 0,
     defaultValue: 24,
     description: '计算成交量基准均值的回看时长',
   },
@@ -91,12 +74,9 @@ const volume: readonly ParameterSpec[] = [
 const whale: readonly ParameterSpec[] = [
   {
     key: 'minAmount',
+    ...contract.parameters.minAmount,
     label: '最小金额',
     unit: 'USDT',
-    min: 10_000,
-    max: 10_000_000,
-    step: 10_000,
-    digits: 0,
     defaultValue: 100_000,
     description: '单笔成交额不低于该金额时触发',
   },
@@ -167,8 +147,7 @@ export function typeOf(name: string): StrategyType {
 export const defaultsOf = (type: StrategyType): Readonly<Record<string, number>> =>
   Object.fromEntries(type.parameters.map((spec) => [spec.key, spec.defaultValue]))
 
-const valueText = (value: number, spec: ParameterSpec): string =>
-  value.toLocaleString('en-US', { maximumFractionDigits: Math.max(spec.digits, 2) })
+const valueText = (value: number): string => value.toLocaleString('en-US', { maximumFractionDigits: 20 })
 
 /**
  * The parameters in words, each with its unit: 「上涨阈值 5%」「时间窗口 60 分钟」. A missing or
@@ -184,7 +163,7 @@ export function parameterSummary(typeName: string, parameters: Readonly<Record<s
     // The engine reads a number written as text the same way.
     const value = numberIn(parameters, spec.key)
     return value !== undefined
-      ? `${spec.label} ${valueText(value, spec)}${spec.unit === '%' ? '%' : ` ${spec.unit}`}`
+      ? `${spec.label} ${valueText(value)}${spec.unit === '%' ? '%' : ` ${spec.unit}`}`
       : `${spec.label} 未提供`
   })
 }
@@ -198,9 +177,6 @@ export function parameterProblem(spec: ParameterSpec, text: string): string | un
   if (text.trim() === '') return `请填写${spec.label}（${range}）`
   const value = Number(text)
   if (!Number.isFinite(value) || value < spec.min || value > spec.max) return `${spec.label}须在 ${range}之间`
-  const scaled = value * 10 ** spec.digits
-  if (Math.abs(scaled - Math.round(scaled)) > 1e-9) {
-    return spec.digits === 0 ? `${spec.label}须为整数` : `${spec.label}最多 ${String(spec.digits)} 位小数`
-  }
+  if (spec.integer && !Number.isInteger(value)) return `${spec.label}须为整数`
   return undefined
 }

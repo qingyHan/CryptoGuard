@@ -42,8 +42,10 @@ test.describe('strategies', () => {
   })
 
   for (const theme of ['dark', 'light'] as const) {
-    test(`meets WCAG 2.1 AA with the list and with the editor open in the ${theme} theme`, async ({ page }) => {
-      await serveStrategiesPage(page)
+    test(`meets WCAG 2.1 AA with the list and with the editor open in the ${theme} theme`, async ({
+      page,
+    }, testInfo) => {
+      const { writes } = await serveStrategiesPage(page)
       await gotoWithTheme(page, '/strategies', theme)
       await expect(page.getByRole('table', { name: '策略列表' }).getByRole('row')).toHaveCount(5)
       expect((await axe(page)).violations).toEqual([])
@@ -54,7 +56,29 @@ test.describe('strategies', () => {
       await drawer.getByRole('textbox', { name: /倍数/ }).fill('20')
       await drawer.getByRole('button', { name: '保存' }).click()
       await expect(drawer.getByText('倍数须在 1–10 倍之间')).toBeVisible()
+      expect(writes).toEqual([])
       expect((await axe(page)).violations).toEqual([])
+
+      await drawer.getByRole('textbox', { name: /倍数/ }).fill('1.25')
+      await drawer.getByRole('textbox', { name: /策略名称/ }).fill('BNB 合法小数')
+      await expect(drawer.getByText('倍数须在 1–10 倍之间')).toBeHidden()
+      const screenshot = testInfo.outputPath(`strategy-decimal-${theme}.png`)
+      await page.screenshot({ path: screenshot, fullPage: true })
+      await testInfo.attach(`strategy-decimal-${theme}`, { path: screenshot, contentType: 'image/png' })
+      const checked = page.waitForRequest((request) => request.url().endsWith('/api/strategies/validate'))
+      const saved = page.waitForRequest(
+        (request) => request.method() === 'PUT' && request.url().endsWith('/api/strategies/3'),
+      )
+      await drawer.getByRole('button', { name: '保存' }).click()
+      const expected = {
+        strategyName: 'BNB 合法小数',
+        strategyType: 'VOLUME_ANOMALY',
+        parameters: { multiplier: 1.25, baseWindow: 24 },
+      }
+      expect((await checked).postDataJSON()).toMatchObject(expected)
+      expect((await saved).postDataJSON()).toMatchObject(expected)
+      await expect(drawer).toBeHidden()
+      expect(writes).toEqual(['POST /api/strategies/validate', 'PUT /api/strategies/3'])
     })
   }
 
