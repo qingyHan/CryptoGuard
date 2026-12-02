@@ -1032,7 +1032,7 @@ class DqIncidentMonitorServiceTest {
         service.refreshInternal();
         DqIncidentMonitorService.DqIncidentSnapshot snapshot = service.getCurrentSnapshot();
         DqIncidentMonitorService.DqRemediationPlan plan = service.getCurrentRemediationPlan();
-        Map<String, Object> gapReport = service.getCurrentGapReport();
+        Map<String, Object> gapReport = DqIncidentGapReportPayloads.gapReport(snapshot, plan, System.currentTimeMillis());
 
         assertEquals("WATCH", snapshot.status());
         assertTrue(snapshot.escalated());

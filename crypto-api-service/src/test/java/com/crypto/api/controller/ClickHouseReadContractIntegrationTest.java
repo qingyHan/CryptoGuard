@@ -13,8 +13,10 @@ import com.crypto.api.service.LiveFeaturePolicy;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.DqAutonomyMonitorService;
+import com.crypto.api.service.DqAnalysisService;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
+import com.crypto.api.service.ModelTrainingGovernanceService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
 import com.crypto.api.service.ReleaseGateService;
@@ -117,10 +119,16 @@ class ClickHouseReadContractIntegrationTest {
         AnalysisService service = new AnalysisService(repository, new FeatureModelRepository(jdbc),
                 mock(AlertService.class), mock(RiskConfigService.class), new LiveFeaturePolicy(new ModelProperties()));
         AnalysisAdvancedController analysis = new AnalysisAdvancedController(
-                service, mock(BacktestRunStore.class),
-                mock(BacktestRunPersistenceService.class), repository, new OnChainAnalyticsRepository(jdbc), incident,
-                mock(ModelOutcomeRecommendationService.class), mock(ModelGateMonitorService.class), new ModelProperties());
-        return MockMvcBuilders.standaloneSetup(monitor, analysis, new AnalysisController(service))
+                service,
+                mock(BacktestRunStore.class),
+                mock(BacktestRunPersistenceService.class),
+                new OnChainAnalyticsRepository(jdbc),
+                mock(ModelOutcomeRecommendationService.class),
+                mock(ModelGateMonitorService.class),
+                new ModelProperties(),
+                mock(ModelTrainingGovernanceService.class));
+        DqAnalysisController dq = new DqAnalysisController(new DqAnalysisService(repository, incident));
+        return MockMvcBuilders.standaloneSetup(monitor, analysis, dq, new AnalysisController(service))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }
 

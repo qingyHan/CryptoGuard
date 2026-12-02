@@ -10,6 +10,7 @@ import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.DqAutonomyMonitorService;
+import com.crypto.api.service.DqAnalysisService;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.KafkaTopicMonitorService;
@@ -23,6 +24,8 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -54,13 +57,34 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = MonitorController.class)
+@WebMvcTest(controllers = { MonitorController.class, DqAnalysisController.class })
 @EnableConfigurationProperties(SourceHealthProperties.class)
 @Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, SourceHealthEvidenceService.class, io.micrometer.core.instrument.simple.SimpleMeterRegistry.class })
 class MonitorControllerIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private DqAnalysisService dqAnalysisService;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/analysis/quality-report", "/api/analysis/dq/quarantine"})
+    void dqAnalysisRequiresAuthentication(String path) throws Exception {
+        mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/analysis/quality-report", "/api/analysis/dq/quarantine"})
+    @WithMockUser(roles = "USER")
+    void dqAnalysisRemainsReadableForRegularUsers(String path) throws Exception {
+        when(dqAnalysisService.qualityReport(120, false)).thenReturn(Map.of());
+        when(dqAnalysisService.quarantine(null, null, null, 120, false)).thenReturn(Map.of());
+
+        mockMvc.perform(get(path))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+    }
 
     @MockitoBean
     private StringRedisTemplate stringRedisTemplate;

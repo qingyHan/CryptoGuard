@@ -4,11 +4,13 @@ import com.crypto.api.config.DeprecatedApiRegistry;
 import com.crypto.api.config.OpenApiConfig;
 import com.crypto.api.controller.AnalysisController;
 import com.crypto.api.controller.AnalysisAdvancedController;
+import com.crypto.api.controller.DqAnalysisController;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
+import com.crypto.api.service.DqAnalysisService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelTrainingGovernanceService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
@@ -174,6 +176,8 @@ class AnalysisOpenApiContractTest {
     @Import({
             AnalysisController.class,
             AnalysisAdvancedController.class,
+            DqAnalysisController.class,
+            DqAnalysisService.class,
             OpenApiConfig.class,
             DeprecatedApiRegistry.class
     })

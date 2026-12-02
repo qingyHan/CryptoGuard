@@ -2,13 +2,11 @@ package com.crypto.api.controller;
 
 import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.config.SecurityConfig;
-import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
-import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelTrainingGovernanceService;
 import com.crypto.api.exception.BusinessException;
@@ -58,13 +56,7 @@ class ModelRegistrySecurityIntegrationTest {
     private BacktestRunPersistenceService persistenceService;
 
     @MockitoBean
-    private ClickHouseRepository clickHouseRepository;
-
-    @MockitoBean
     private OnChainAnalyticsRepository onChainAnalyticsRepository;
-
-    @MockitoBean
-    private DqIncidentMonitorService dqIncidentMonitorService;
 
     @MockitoBean
     private ModelOutcomeRecommendationService modelOutcomeRecommendationService;

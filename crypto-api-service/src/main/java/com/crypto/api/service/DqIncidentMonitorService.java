@@ -156,10 +156,6 @@ public class DqIncidentMonitorService {
         return auditHistoryStore.read(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, limit, dqIncidentLifecycleAuditLimit, "incident lifecycle");
     }
 
-    public Map<String, Object> getCurrentGapReport() {
-        return buildGapReport(getCurrentSnapshot(), getCurrentRemediationPlan());
-    }
-
     public DqManualOverrideSnapshot applyManualOverride(DqManualOverrideCommand command) {
         var result = applyManualOverrideWithResult(command);
         requireConfirmedCurrentState(result.currentStateResult());

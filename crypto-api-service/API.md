@@ -201,11 +201,16 @@ WebSocket broker 或外部提供方接受，不证明用户实际阅读。只有
 - 缺失或非有限价差为未知；空有效样本的平均、最大价差为null，事件计数仍可为0。存储查询失败返回错误，不以成功空列表代替（资源不可用503、超时504、其他查询失败500）。
 - 当前汇总仍可能混合毛/净口径，且基于有上限的读取样本；不得解释为全市场净收益统计。这两项限制仍在整改，未完成验收。
 
-### 分析 `AnalysisController` + `AnalysisAdvancedController`（base `/api/analysis`）
+### 分析 `AnalysisController` + `AnalysisAdvancedController` + `DqAnalysisController`（base `/api/analysis`）
 
 基础：`/trend/{symbol}`、`/indicators/{symbol}`、`/anomaly/{symbol}`、`/levels/{symbol}`、`/sentiment/{symbol}`、`/report/{symbol}`、`/overview`、`/volatility/{symbol}`、`/correlation`
 
 进阶：`/factors`、`/anomaly`、`/drift`、`/quality-report`、`/timeframe/confluence`、`/risk/decision`、`/onchain/exchange-flow`、`/dq/quarantine`、`/backtest/runs/recent`、`/attribution/{runId}`
+
+DQ 的 `/quality-report` 与 `/dq/quarantine` 由 `DqAnalysisController` / `DqAnalysisService` 提供。
+响应中的缺口报告复用同一次读取的事件与处置计划，不承诺跨存储的全局原子快照。
+审计历史只有实际空列表表示没有记录；读取故障或损坏记录使请求失败，不返回成功空历史。
+依赖不可用返回安全的 503，损坏记录返回安全的 500；操作人、备注与工单仍只对 ADMIN/OPS 可见。
 
 模型治理：`/model/signals` `/model/drift` `/model/outcomes` `/model/scorecard` `/model/gate` `/model/governance`，
 `POST /model/registry/{register|approve|promote|rollback}`（需 ADMIN/OPS）

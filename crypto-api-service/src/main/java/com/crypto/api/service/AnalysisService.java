@@ -895,14 +895,6 @@ public class AnalysisService {
     }
 
     /**
-     * 获取 DQ 隔离事件明细
-     */
-    public List<Map<String, Object>> getDqQuarantineEvents(String symbol, String exchange, String reasonCode, int limit) {
-        String dbSymbol = (symbol == null || symbol.isBlank()) ? null : SymbolUtils.normalizeSymbol(symbol);
-        return clickHouseRepository.queryDqQuarantineEvents(dbSymbol, exchange, reasonCode, limit);
-    }
-
-    /**
      * 计算皮尔逊相关系数
      */
     private CorrelationResult calculateCorrelation(List<PricePoint> prices1, List<PricePoint> prices2) {

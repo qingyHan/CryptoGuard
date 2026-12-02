@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -45,6 +46,31 @@ import static org.mockito.ArgumentMatchers.eq;
 @SuppressWarnings("resource")
 class DqRemediationRedisIntegrationTest {
     private enum FailedWrite { GAP_AFTER_CONTROL, CONTROL_REPLY_AFTER_APPLICATION }
+
+    @Test
+    void auditRoundTripDistinguishesNoRecordsFromCorruptStoredData() {
+        try (GenericContainer<?> container = newContainer()) {
+            container.start();
+            var factory = new LettuceConnectionFactory(container.getHost(), container.getMappedPort(6379));
+            try {
+                factory.afterPropertiesSet();
+                factory.start();
+                var redis = new StringRedisTemplate(factory);
+                var store = new DqIncidentAuditHistoryStore(redis);
+                String key = "monitor:dq:remediation:audit";
+                assertThat(store.read(key, 10, 50, "remediation")).isEmpty();
+                Map<String, Object> record = Map.of("changeType", "UPDATED", "active", true);
+                assertThat(store.append(key, record, 50, "remediation")).isTrue();
+                assertThat(store.read(key, 10, 50, "remediation")).containsExactly(record);
+
+                redis.opsForList().leftPush(key, "invalid-json");
+                assertThatThrownBy(() -> store.read(key, 10, 50, "remediation"))
+                        .isInstanceOf(DataRetrievalFailureException.class);
+            } finally {
+                factory.destroy();
+            }
+        }
+    }
 
     @Test
     void damagedOwnershipRecordsCannotReleaseOrRenewTheConfirmedExecutionPlan() throws Exception {

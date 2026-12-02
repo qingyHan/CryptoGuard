@@ -1,17 +1,15 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.Trade;
 import com.crypto.api.exception.BizCode;
-import com.crypto.api.config.ModelProperties;
 import com.crypto.api.exception.BusinessException;
-import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
-import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelTrainingGovernanceService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
@@ -19,7 +17,6 @@ import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -36,8 +34,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalDouble;
-import com.crypto.api.service.DqOperatorDetails;
-import java.time.format.DateTimeParseException;
 
 /**
  * 分析增强接口。统一使用无版本路径（接口已彻底移除 v1/v2 版本前缀）。
@@ -51,47 +47,29 @@ public class AnalysisAdvancedController {
     private final AnalysisService analysisService;
     private final BacktestRunStore backtestRunStore;
     private final BacktestRunPersistenceService persistenceService;
-    private final ClickHouseRepository clickHouseRepository;
     private final OnChainAnalyticsRepository onChainAnalyticsRepository;
-    private final DqIncidentMonitorService dqIncidentMonitorService;
     private final ModelOutcomeRecommendationService modelOutcomeRecommendationService;
     private final ModelGateMonitorService modelGateMonitorService;
     private final ModelProperties modelProperties;
 
-    @Autowired(required = false)
-    private ModelTrainingGovernanceService modelTrainingGovernanceService;
+    private final ModelTrainingGovernanceService modelTrainingGovernanceService;
 
-    @Autowired
     public AnalysisAdvancedController(AnalysisService analysisService,
             BacktestRunStore backtestRunStore,
             BacktestRunPersistenceService persistenceService,
-            ClickHouseRepository clickHouseRepository,
             OnChainAnalyticsRepository onChainAnalyticsRepository,
-            DqIncidentMonitorService dqIncidentMonitorService,
             ModelOutcomeRecommendationService modelOutcomeRecommendationService,
             ModelGateMonitorService modelGateMonitorService,
-            ModelProperties modelProperties) {
+            ModelProperties modelProperties,
+            ModelTrainingGovernanceService modelTrainingGovernanceService) {
         this.modelProperties = modelProperties;
         this.analysisService = analysisService;
         this.backtestRunStore = backtestRunStore;
         this.persistenceService = persistenceService;
-        this.clickHouseRepository = clickHouseRepository;
         this.onChainAnalyticsRepository = onChainAnalyticsRepository;
-        this.dqIncidentMonitorService = dqIncidentMonitorService;
         this.modelOutcomeRecommendationService = modelOutcomeRecommendationService;
         this.modelGateMonitorService = modelGateMonitorService;
-    }
-
-    public AnalysisAdvancedController(AnalysisService analysisService,
-            BacktestRunStore backtestRunStore,
-            BacktestRunPersistenceService persistenceService,
-            ClickHouseRepository clickHouseRepository,
-            DqIncidentMonitorService dqIncidentMonitorService,
-            ModelOutcomeRecommendationService modelOutcomeRecommendationService,
-            ModelGateMonitorService modelGateMonitorService) {
-        this(analysisService, backtestRunStore, persistenceService, clickHouseRepository, null,
-                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService,
-                new ModelProperties());
+        this.modelTrainingGovernanceService = modelTrainingGovernanceService;
     }
 
     @GetMapping("/factors")
@@ -249,48 +227,6 @@ public class AnalysisAdvancedController {
             @RequestParam(defaultValue = "BTC-USDT") String symbol,
             @RequestParam(defaultValue = "30") int window) {
         return ApiResponse.success(analysisService.detectAnomalies(symbol, window));
-    }
-
-    @GetMapping("/quality-report")
-    public ApiResponse<Map<String, Object>> qualityReport(@RequestParam(defaultValue = "120") int limit) {
-        int safeLimit = Math.max(10, Math.min(limit, 500));
-        List<Map<String, Object>> dqTrend = clickHouseRepository.queryDqMetrics(safeLimit);
-        List<Map<String, Object>> sourceTrend = clickHouseRepository.querySourceHealthMetrics(safeLimit);
-        Map<String, Object> quarantineSummary = clickHouseRepository.queryDqQuarantineSummary(24);
-        List<Map<String, Object>> quarantineReasons = clickHouseRepository.queryDqQuarantineReasonSummary(24, 5);
-
-        Double avgDqScore = averageNonNegativeOf(dqTrend, "avg_score");
-        Double avgMissingRate = averageNonNegativeOf(dqTrend, "missing_rate");
-        Double avgCoverage = averageNonNegativeOf(dqTrend, "coverage");
-        Double avgOutlierRate = averageNonNegativeOf(dqTrend, "outlier_rate");
-        Double avgSourceCoverage = averageNonNegativeOf(sourceTrend, "global_coverage");
-        Map<String, Object> latestDq = dqTrend.isEmpty() ? Map.of() : dqTrend.get(0);
-        Map<String, Object> latestSourceHealth = sourceTrend.isEmpty() ? Map.of() : sourceTrend.get(0);
-
-        Map<String, Object> data = new HashMap<>();
-        data.put("avgDqScore", avgDqScore);
-        data.put("avgMissingRate", avgMissingRate);
-        data.put("avgCoverage", avgCoverage);
-        data.put("avgOutlierRate", avgOutlierRate);
-        data.put("avgSourceCoverage", avgSourceCoverage);
-        data.put("latestDq", latestDq);
-        data.put("latestSourceHealth", latestSourceHealth);
-        data.put("dqTrend", dqTrend);
-        data.put("sourceTrend", sourceTrend);
-        data.put("quarantineSummary", quarantineSummary);
-        data.put("quarantineReasons", quarantineReasons);
-        data.put("incident", dqIncidentMonitorService.getCurrentSnapshot());
-        data.put("remediation", dqIncidentMonitorService.getCurrentRemediationPlan());
-        data.put("gapReport", dqIncidentMonitorService.getCurrentGapReport());
-        data.put("remediationHistory", dqIncidentMonitorService.getRecentRemediationAudits(10));
-        data.put("manualOverride", dqIncidentMonitorService.getCurrentManualOverride());
-        data.put("manualOverrideHistory", dqIncidentMonitorService.getRecentManualOverrideAudits(10));
-        data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
-        data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
-        data.put("lifecycleHistory", dqIncidentMonitorService.getRecentIncidentLifecycleAudits(10));
-        withoutOperatorDetailsUnlessOperator(data);
-        data.put("timestamp", System.currentTimeMillis());
-        return ApiResponse.success(data);
     }
 
     @GetMapping("/drift")
@@ -496,7 +432,7 @@ public class AnalysisAdvancedController {
     public ApiResponse<ModelTrainingGovernanceService.TrainingRunSnapshot> startControlledModelTraining(
             @RequestBody Map<String, Object> payload) {
         try {
-            return ApiResponse.success(trainingGovernance().startTraining(
+            return ApiResponse.success(modelTrainingGovernanceService.startTraining(
                     toTrainingRequest(payload), currentModelRegistryOperator()));
         } catch (ModelTrainingGovernanceService.TrainingLeaseLostException ex) {
             throw BusinessException.conflict("训练任务已失去执行权，请刷新后重试");
@@ -508,20 +444,20 @@ public class AnalysisAdvancedController {
     @GetMapping("/model/training/runs")
     public ApiResponse<List<ModelTrainingGovernanceService.TrainingRunSnapshot>> recentControlledModelTrainingRuns(
             @RequestParam(defaultValue = "20") int limit) {
-        return ApiResponse.success(trainingGovernance().recentTrainingRuns(limit));
+        return ApiResponse.success(modelTrainingGovernanceService.recentTrainingRuns(limit));
     }
 
     @PostMapping("/model/training/shadow-comparisons")
     public ApiResponse<ModelTrainingGovernanceService.ShadowComparisonSnapshot> executeModelShadowComparison(
             @RequestBody Map<String, Object> payload) {
-        return ApiResponse.success(trainingGovernance().executeReadOnlyShadowComparison(
+        return ApiResponse.success(modelTrainingGovernanceService.executeReadOnlyShadowComparison(
                 toShadowExecutionRequest(payload), currentModelRegistryOperator()));
     }
 
     @GetMapping("/model/training/shadow-comparisons")
     public ApiResponse<List<ModelTrainingGovernanceService.ShadowComparisonSnapshot>> recentModelShadowComparisons(
             @RequestParam(defaultValue = "20") int limit) {
-        return ApiResponse.success(trainingGovernance().recentShadowComparisons(limit));
+        return ApiResponse.success(modelTrainingGovernanceService.recentShadowComparisons(limit));
     }
 
     @PostMapping("/model/registry/register")
@@ -576,15 +512,9 @@ public class AnalysisAdvancedController {
             @RequestParam(defaultValue = "24") int limit) {
         int safeRecentHours = Math.max(1, Math.min(recentHours <= 0 ? 72 : recentHours, 24 * 30));
         int safeLimit = Math.max(1, Math.min(limit, 200));
-        Map<String, Object> summary = onChainAnalyticsRepository == null
-                ? Map.of("std_symbol", symbol, "recentHours", safeRecentHours, "status", "DISABLED")
-                : onChainAnalyticsRepository.queryExchangeFlowSummary(symbol, safeRecentHours);
-        List<Map<String, Object>> items = onChainAnalyticsRepository == null
-                ? List.of()
-                : onChainAnalyticsRepository.queryRecentExchangeFlows(symbol, safeRecentHours, safeLimit);
-        Map<String, Object> labelCoverage = onChainAnalyticsRepository == null
-                ? Map.of("std_symbol", symbol, "recentHours", safeRecentHours, "status", "DISABLED")
-                : onChainAnalyticsRepository.queryLabelCoverage(symbol, safeRecentHours);
+        Map<String, Object> summary = onChainAnalyticsRepository.queryExchangeFlowSummary(symbol, safeRecentHours);
+        List<Map<String, Object>> items = onChainAnalyticsRepository.queryRecentExchangeFlows(symbol, safeRecentHours, safeLimit);
+        Map<String, Object> labelCoverage = onChainAnalyticsRepository.queryLabelCoverage(symbol, safeRecentHours);
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", symbol == null ? "" : symbol);
         data.put("recentHours", safeRecentHours);
@@ -594,51 +524,6 @@ public class AnalysisAdvancedController {
         data.put("evidenceScore", buildOnChainEvidenceScore(summary, labelCoverage, items));
         data.put("evidenceSource", "ads_onchain_exchange_flow_1h");
         return ApiResponse.success(data);
-    }
-
-    @GetMapping("/dq/quarantine")
-    public ApiResponse<Map<String, Object>> dqQuarantine(
-            @RequestParam(required = false) String symbol,
-            @RequestParam(required = false) String exchange,
-            @RequestParam(required = false) String reasonCode,
-            @RequestParam(defaultValue = "120") int limit) {
-        int safeLimit = Math.max(10, Math.min(limit, 500));
-        List<Map<String, Object>> items = analysisService.getDqQuarantineEvents(symbol, exchange, reasonCode, safeLimit);
-        Map<String, Object> summary = clickHouseRepository.queryDqQuarantineSummary(24);
-        List<Map<String, Object>> reasons = clickHouseRepository.queryDqQuarantineReasonSummary(24, 5);
-
-        Map<String, Object> data = new HashMap<>();
-        data.put("symbol", symbol == null ? "" : symbol);
-        data.put("exchange", exchange == null ? "" : exchange);
-        data.put("reasonCode", reasonCode == null ? "" : reasonCode);
-        data.put("summary", summary);
-        data.put("topReasons", reasons);
-        data.put("incident", dqIncidentMonitorService.getCurrentSnapshot());
-        data.put("remediation", dqIncidentMonitorService.getCurrentRemediationPlan());
-        data.put("gapReport", dqIncidentMonitorService.getCurrentGapReport());
-        data.put("remediationHistory", dqIncidentMonitorService.getRecentRemediationAudits(10));
-        data.put("manualOverride", dqIncidentMonitorService.getCurrentManualOverride());
-        data.put("manualOverrideHistory", dqIncidentMonitorService.getRecentManualOverrideAudits(10));
-        data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
-        data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
-        data.put("lifecycleHistory", dqIncidentMonitorService.getRecentIncidentLifecycleAudits(10));
-        withoutOperatorDetailsUnlessOperator(data);
-        data.put("items", items);
-        return ApiResponse.success(data);
-    }
-
-    /**
-     * 运维信息（操作人、备注、工单）只给 ADMIN / OPS。隔离台汇总与质量报告给出同样 6 段运维记录，
-     * 两处都经这里剥离，不再各写一份。
-     */
-    private static void withoutOperatorDetailsUnlessOperator(Map<String, Object> data) {
-        if (CurrentUserContext.isAdmin() || CurrentUserContext.isOps()) {
-            return;
-        }
-        for (String section : List.of("remediationHistory", "manualOverride", "manualOverrideHistory",
-                "acknowledgement", "acknowledgementHistory", "lifecycleHistory")) {
-            data.put(section, DqOperatorDetails.withoutOperatorDetails(data.get(section)));
-        }
     }
 
     private Map<String, Object> buildOnChainEvidenceScore(
@@ -735,13 +620,6 @@ public class AnalysisAdvancedController {
         }
         Object recommended = recommendation == null ? null : recommendation.get("recommendedModel");
         return recommended == null ? "" : String.valueOf(recommended).trim();
-    }
-
-    private ModelTrainingGovernanceService trainingGovernance() {
-        if (modelTrainingGovernanceService == null) {
-            throw new IllegalStateException("controlled training governance service is unavailable");
-        }
-        return modelTrainingGovernanceService;
     }
 
     private ModelTrainingGovernanceService.TrainingRequest toTrainingRequest(Map<String, Object> payload) {
