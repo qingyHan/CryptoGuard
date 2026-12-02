@@ -17,7 +17,7 @@ def test_sidecar_uses_pyproject_as_single_dependency_source():
     assert not (SIDECAR / "requirements-dev.txt").exists()
     assert (SIDECAR / "uv.lock").is_file()
     assert "COPY pyproject.toml uv.lock README.md ./" in dockerfile
-    assert "uv sync --frozen --no-dev" in dockerfile
+    assert "uv sync --locked --no-dev" in dockerfile
     assert "pip install ." not in dockerfile
     assert "requirements" not in dockerfile
 

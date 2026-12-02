@@ -13,12 +13,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv
 
 WORKDIR /build
-RUN pip install --no-cache-dir --timeout 60 uv==0.12.3
+RUN pip install --no-cache-dir --timeout 60 uv==0.12.19
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 # 源码更新不重新下载构建工具；依赖缓存只用于构建，不进入运行镜像。
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --no-editable
+    uv sync --locked --no-dev --no-editable
 
 # ── Runtime ─────────────────────────────────────────────────────────────
 FROM python:3.12-slim

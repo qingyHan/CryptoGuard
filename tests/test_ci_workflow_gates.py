@@ -182,16 +182,18 @@ def test_ci_enforces_declared_frontend_and_python_static_quality_gates():
     # C-15 / N-19：重建后的 lint 脚本名为 lint（lint:check 已不存在，CI 原先在这一步失败）
     assert "npm run lint\n" in workflow
     assert "npm run format:check" in workflow
-    assert "python -m pip install uv==0.12.3" in workflow
-    assert "uv sync --frozen --extra dev" in workflow
+    assert "python -m pip install uv==0.12.19" in workflow
+    assert "uv sync --locked --extra dev" in workflow
     assert "crypto-cognition-py/pyproject.toml" in workflow
+    assert "uv audit --project crypto-cognition-py --locked" in workflow
+    assert "uv audit --project crypto-cognition-sdk --locked" in workflow
     assert "uv run --frozen --extra dev ruff check src tests promptfoo" in workflow
     assert (
         "uv run --frozen --extra dev ruff format --check src tests promptfoo"
         in workflow
     )
-    assert "python -m ruff check src tests examples" in workflow
-    assert "python -m ruff format --check src tests examples" in workflow
+    assert "uv run --frozen --extra dev ruff check src tests examples" in workflow
+    assert "uv run --frozen --extra dev ruff format --check src tests examples" in workflow
     assert "python tools/quality/source_conventions.py" in workflow
 
 
