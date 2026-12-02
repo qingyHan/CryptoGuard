@@ -29,16 +29,18 @@
         <build.revision>unknown</build.revision>
 
         <!-- Spring Boot -->
-        <spring-boot.version>3.5.11</spring-boot.version>
+        <spring-boot.version>3.5.16</spring-boot.version>
         <springdoc.version>2.8.17</springdoc.version>
+        <tomcat.version>10.1.62</tomcat.version>
+        <netty.version>4.1.141.Final</netty.version>
 
         <!-- Apache Flink 2.0 - 官方支持Java 21 -->
-        <flink.version>2.0.0</flink.version>
+        <flink.version>2.0.2</flink.version>
         <scala.binary.version>2.12</scala.binary.version>
         <flink-connector.version>4.0.0-2.0</flink-connector.version>
 
         <!-- Apache Kafka -->
-        <kafka.version>3.9.0</kafka.version>
+        <kafka.version>3.9.2</kafka.version>
 
         <!-- Mysql -->
         <mysql.version>8.4.0</mysql.version>
@@ -49,18 +51,18 @@
         <!-- Redis -->
         <jedis.version>5.2.0</jedis.version>
         <protobuf.version>3.25.5</protobuf.version>
-        <lz4-java.version>1.8.1</lz4-java.version>
+        <lz4-java.version>1.11.4</lz4-java.version>
         <stax2-api.version>4.2.1</stax2-api.version>
-        <commons-compress.version>1.26.2</commons-compress.version>
+        <commons-compress.version>1.27.1</commons-compress.version>
         <commons-io.version>2.16.1</commons-io.version>
-        <snappy-java.version>1.1.10.7</snappy-java.version>
+        <snappy-java.version>1.1.10.9</snappy-java.version>
         <avro.version>1.11.4</avro.version>
         <commons-logging.version>1.3.0</commons-logging.version>
         <zstd-jni.version>1.5.6-4</zstd-jni.version>
         <commons-text.version>1.11.0</commons-text.version>
 
         <!-- JSON -->
-        <jackson.version>2.18.2</jackson.version>
+        <jackson.version>2.21.7</jackson.version>
         <!-- 已移除 fastjson；保留版本号占位以避免历史子 pom 的 ${fastjson.version} 解析失败 -->
         <!-- <fastjson.version>2.0.53</fastjson.version> -->
 
@@ -68,12 +70,12 @@
         <!-- Utilities -->
         <lombok.version>1.18.36</lombok.version>
         <hutool.version>5.8.34</hutool.version>
-        <commons-lang3.version>3.17.0</commons-lang3.version>
-        <guava.version>33.3.1-jre</guava.version>
+        <commons-lang3.version>3.20.0</commons-lang3.version>
+        <guava.version>33.7.2-jre</guava.version>
 
         <!-- Logging -->
         <slf4j.version>2.0.16</slf4j.version>
-        <logback.version>1.5.21</logback.version>
+        <log4j2.version>2.25.6</log4j2.version>
 
         <!-- Testing — aligned with Spring Boot 3.5.x managed JUnit 5.12.x
                VS Code Test Runner needs junit-platform-engine >= 1.12.0 (OutputDirectoryCreator) -->
@@ -91,6 +93,29 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- Import targeted BOMs first so their versions take precedence over Spring Boot. -->
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-bom</artifactId>
+                <version>${netty.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.logging.log4j</groupId>
+                <artifactId>log4j-bom</artifactId>
+                <version>${log4j2.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
             <!-- Spring Boot BOM -->
             <dependency>
                 <groupId>org.springframework.boot</groupId>
@@ -98,6 +123,51 @@
                 <version>${spring-boot.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+
+            <!-- Embedded Tomcat -->
+            <dependency>
+                <groupId>org.apache.tomcat.embed</groupId>
+                <artifactId>tomcat-embed-core</artifactId>
+                <version>${tomcat.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.tomcat.embed</groupId>
+                <artifactId>tomcat-embed-el</artifactId>
+                <version>${tomcat.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.tomcat.embed</groupId>
+                <artifactId>tomcat-embed-websocket</artifactId>
+                <version>${tomcat.version}</version>
+            </dependency>
+
+            <!-- HttpClient 5 and its matching HttpCore 5 release -->
+            <dependency>
+                <groupId>org.apache.httpcomponents.client5</groupId>
+                <artifactId>httpclient5</artifactId>
+                <version>5.6.3</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.httpcomponents.core5</groupId>
+                <artifactId>httpcore5</artifactId>
+                <version>5.4.3</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.httpcomponents.core5</groupId>
+                <artifactId>httpcore5-h2</artifactId>
+                <version>5.4.3</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.postgresql</groupId>
+                <artifactId>postgresql</artifactId>
+                <version>42.7.12</version>
+            </dependency>
+            <dependency>
+                <groupId>org.json</groupId>
+                <artifactId>json</artifactId>
+                <version>20260719</version>
             </dependency>
 
             <!-- Flink Core -->
@@ -159,7 +229,7 @@
 
             <!-- LZ4 -->
             <dependency>
-                <groupId>org.lz4</groupId>
+                <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
                 <version>${lz4-java.version}</version>
             </dependency>
@@ -169,7 +239,6 @@
                 <groupId>com.clickhouse</groupId>
                 <artifactId>clickhouse-jdbc</artifactId>
                 <version>${clickhouse.version}</version>
-                <classifier>all</classifier>
             </dependency>
 
             <!-- MyBatis Plus for Spring Boot 3 -->
@@ -191,18 +260,6 @@
                 <groupId>redis.clients</groupId>
                 <artifactId>jedis</artifactId>
                 <version>${jedis.version}</version>
-            </dependency>
-
-            <!-- Jackson -->
-            <dependency>
-                <groupId>com.fasterxml.jackson.core</groupId>
-                <artifactId>jackson-databind</artifactId>
-                <version>${jackson.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.fasterxml.jackson.datatype</groupId>
-                <artifactId>jackson-datatype-jsr310</artifactId>
-                <version>${jackson.version}</version>
             </dependency>
 
             <!-- FastJSON 已移除：双 JSON 栈扩大攻击面，无任何代码引用 -->
@@ -305,16 +362,6 @@
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-text</artifactId>
                 <version>${commons-text.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>ch.qos.logback</groupId>
-                <artifactId>logback-classic</artifactId>
-                <version>${logback.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>ch.qos.logback</groupId>
-                <artifactId>logback-core</artifactId>
-                <version>${logback.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
