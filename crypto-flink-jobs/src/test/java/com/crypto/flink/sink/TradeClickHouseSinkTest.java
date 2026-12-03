@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -97,6 +98,22 @@ class TradeClickHouseSinkTest {
     void rejectsLatencyThatCannotBeStoredAsClickHouseUInt32() {
         TradeEvent event = validEvent(0x1_0000_0000L);
 
+        assertFalse(TradeClickHouseSink.isPersistable(event));
+    }
+
+    @Test
+    void acceptsTheLastDateTimeSecondAndRejectsOverflowInEitherStoredTimestamp() {
+        long lastMillis = Instant.parse("2106-02-07T06:28:15.999Z").toEpochMilli();
+        TradeEvent event = validEvent(120L);
+        event.setEventTime(lastMillis);
+        event.setIngestTime(lastMillis);
+        assertTrue(TradeClickHouseSink.isPersistable(event));
+
+        event.setIngestTime(lastMillis + 1);
+        assertFalse(TradeClickHouseSink.isPersistable(event));
+
+        event.setIngestTime(lastMillis);
+        event.setEventTime(lastMillis + 1);
         assertFalse(TradeClickHouseSink.isPersistable(event));
     }
 

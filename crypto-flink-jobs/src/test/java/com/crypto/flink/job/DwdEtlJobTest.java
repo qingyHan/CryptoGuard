@@ -1,7 +1,9 @@
 package com.crypto.flink.job;
 
+import com.crypto.common.dq.DqReasonCode;
 import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.utils.JsonUtil;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.metrics.SimpleCounter;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
@@ -15,6 +17,7 @@ import org.apache.flink.util.OutputTag;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -153,6 +156,48 @@ class DwdEtlJobTest {
 
         assertNotNull(rejected);
         assertEquals("INVALID_DECIMAL_RANGE", rejected.getReasonCode());
+    }
+
+    @Test
+    void temporalFieldsMustFitTheCanonicalTradeRangeBeforePublication() {
+        long firstSupported = Instant.parse("2000-01-01T00:00:00Z").toEpochMilli();
+        TradeEvent unsupportedEventTime = validTradeEvent().eventTime(firstSupported - 1).build();
+        TradeEvent unsupportedTradeTime = validTradeEvent().tradeTime(firstSupported - 1).build();
+
+        assertEquals(DqReasonCode.INVALID_EVENT_TIME.wireCode(),
+                DwdEtlJob.classifyForQuarantine(unsupportedEventTime).getReasonCode());
+        assertEquals(DqReasonCode.INVALID_TRADE_TIME.wireCode(),
+                DwdEtlJob.classifyForQuarantine(unsupportedTradeTime).getReasonCode());
+        assertNull(DwdEtlJob.classifyForQuarantine(
+                validTradeEvent().eventTime(firstSupported).tradeTime(firstSupported).build()));
+    }
+
+    @Test
+    void quarantinePreservesAnUnstorableSourceTimeInTheRawEvidence() {
+        long tooLate = Instant.parse("2106-02-07T06:28:16Z").toEpochMilli();
+        TradeEvent outOfRangeEvent = validTradeEvent().eventTime(tooLate).build();
+        TradeEvent outOfRangeIngest = validTradeEvent().ingestTime(tooLate).build();
+
+        DqRejectedTradeEvent rejectedEvent = DwdEtlJob.classifyForQuarantine(outOfRangeEvent);
+        assertEquals(DqReasonCode.INVALID_EVENT_TIME.wireCode(), rejectedEvent.getReasonCode());
+        assertEquals(rejectedEvent.getQuarantinedAt(), rejectedEvent.getEventTime());
+        TradeEvent raw = JsonUtil.fromJsonOrThrow(rejectedEvent.getRawEventJson(), TradeEvent.class);
+        assertEquals(tooLate, raw.getEventTime());
+
+        DqRejectedTradeEvent rejectedIngest = DwdEtlJob.classifyForQuarantine(outOfRangeIngest);
+        assertEquals(DqReasonCode.INVALID_EVENT_TIME.wireCode(), rejectedIngest.getReasonCode());
+        assertEquals(outOfRangeIngest.getEventTime(), rejectedIngest.getEventTime());
+    }
+
+    @Test
+    void quoteOverflowAfterRoundingMustBeQuarantinedBeforePublication() {
+        TradeEvent trade = validTradeEvent()
+                .price(new BigDecimal("2000000000"))
+                .quantity(new BigDecimal("499.999999995"))
+                .build();
+
+        assertEquals(DqReasonCode.INVALID_DECIMAL_RANGE.wireCode(),
+                DwdEtlJob.classifyForQuarantine(trade).getReasonCode());
     }
 
     @Test

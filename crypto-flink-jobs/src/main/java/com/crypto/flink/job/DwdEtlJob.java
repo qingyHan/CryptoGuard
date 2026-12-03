@@ -12,9 +12,11 @@ import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.schema.DecodedKafkaRecord;
 import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
 import com.crypto.flink.schema.KafkaDecodedSource;
+import com.crypto.flink.sink.ClickHouseDateTime;
 import com.crypto.flink.sink.DqRejectedTradeClickHouseSink;
 import com.crypto.flink.sink.DwdTradeClickHouseSink;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
+import com.crypto.flink.sink.TradeClickHouseSink;
 
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
@@ -163,7 +165,8 @@ public class DwdEtlJob {
                 source,
                 WatermarkStrategy.<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                         .withTimestampAssigner((event, ts) ->
-                                event == null || event.getEventTime() == null ? 0L : event.getEventTime())
+                                event == null || !isSupportedEventTime(event.getEventTime())
+                                        ? 0L : event.getEventTime())
                         .withIdleness(Duration.ofMinutes(1)),
                 "Kafka Trade Source (DWD)",
                 kafkaServers, "dwd-etl-job-malformed", TradeEvent.class);
@@ -219,9 +222,9 @@ public class DwdEtlJob {
         if (event == null) {
             return null;
         }
-        String invalidReasonCode = determineInvalidReasonCode(event);
+        DqReasonCode invalidReasonCode = determineInvalidReasonCode(event);
         if (invalidReasonCode != null) {
-            return buildRejectedEvent(event, invalidReasonCode, determineInvalidReasonDetail(invalidReasonCode));
+            return buildRejectedEvent(event, invalidReasonCode, determineInvalidReasonDetail(event, invalidReasonCode));
         }
         if (event.getDqScore() == null) {
             // 缺少采集侧分数（旁路、历史事件）：按补算分数与阈值判定，补算本身已更保守
@@ -229,7 +232,7 @@ public class DwdEtlJob {
             if (event.getDqScore().compareTo(DQ_SCORE_THRESHOLD) < 0) {
                 return buildRejectedEvent(
                         event,
-                        DqReasonCode.LOW_DQ_SCORE.wireCode(),
+                        DqReasonCode.LOW_DQ_SCORE,
                         "fallback dqScore=" + event.getDqScore() + " below threshold=" + DQ_SCORE_THRESHOLD);
             }
             return null;
@@ -239,7 +242,7 @@ public class DwdEtlJob {
         if (event.getDqScore().signum() <= 0) {
             return buildRejectedEvent(
                     event,
-                    DqReasonCode.LOW_DQ_SCORE.wireCode(),
+                    DqReasonCode.LOW_DQ_SCORE,
                     "dqScore=" + event.getDqScore() + " (stale or invalid at the collector)");
         }
         return null;
@@ -254,12 +257,17 @@ public class DwdEtlJob {
         return event.resolvedEventId();
     }
 
-    private static DqRejectedTradeEvent buildRejectedEvent(TradeEvent event, String reasonCode, String reasonDetail) {
+    private static DqRejectedTradeEvent buildRejectedEvent(
+            TradeEvent event, DqReasonCode reasonCode, String reasonDetail) {
         BigDecimal price = event.getPrice() == null ? BigDecimal.ZERO : event.getPrice();
         BigDecimal quantity = event.getQuantity() == null ? BigDecimal.ZERO : event.getQuantity();
+        long quarantinedAt = System.currentTimeMillis();
+        // 越界时间保留在原始证据中，隔离流和 DateTime 列使用入隔离的时间。
+        Long eventTime = isSupportedEventTime(event.getEventTime())
+                ? event.getEventTime() : quarantinedAt;
         return DqRejectedTradeEvent.builder()
-                .eventTime(event.getEventTime())
-                .quarantinedAt(System.currentTimeMillis())
+                .eventTime(eventTime)
+                .quarantinedAt(quarantinedAt)
                 .stdSymbol(event.getSymbol())
                 .sourceExchange(event.getSourceExchange())
                 .sourceSymbol(event.getSourceSymbol())
@@ -270,51 +278,51 @@ public class DwdEtlJob {
                 .quoteQty(safeQuoteQuantity(price, quantity))
                 .latencyMs(event.getLatencyMs())
                 .dqScore(event.getDqScore())
-                .reasonCode(reasonCode)
+                .reasonCode(reasonCode.wireCode())
                 .reasonDetail(reasonDetail)
                 .stage(DQ_STAGE_NAME)
                 .rawEventJson(JsonUtil.toJson(event))
                 .build();
     }
 
-    private static String determineInvalidReasonCode(TradeEvent event) {
+    private static DqReasonCode determineInvalidReasonCode(TradeEvent event) {
         if (event.getSourceExchange() == null || event.getSourceExchange().isBlank()
                 || event.getSourceSymbol() == null || event.getSourceSymbol().isBlank()) {
-            return DqReasonCode.INVALID_SOURCE_IDENTITY.wireCode();
+            return DqReasonCode.INVALID_SOURCE_IDENTITY;
         }
         if (event.getSymbol() == null || event.getSymbol().isBlank()) {
-            return DqReasonCode.INVALID_SYMBOL.wireCode();
+            return DqReasonCode.INVALID_SYMBOL;
         }
         if (event.getPrice() == null || event.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
-            return DqReasonCode.INVALID_PRICE.wireCode();
+            return DqReasonCode.INVALID_PRICE;
         }
         if (event.getQuantity() == null || event.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
-            return DqReasonCode.INVALID_QUANTITY.wireCode();
+            return DqReasonCode.INVALID_QUANTITY;
         }
-        if (event.getEventTime() == null || event.getEventTime() <= 0) {
-            return DqReasonCode.INVALID_EVENT_TIME.wireCode();
+        if (!isSupportedEventTime(event.getEventTime()) || !TradeClickHouseSink.timestampsFitStorage(event)) {
+            return DqReasonCode.INVALID_EVENT_TIME;
         }
-        if (event.getTradeTime() == null || event.getTradeTime() <= 0) {
-            return DqReasonCode.INVALID_TRADE_TIME.wireCode();
+        if (!TradeEvent.isSupportedEpochMillis(event.getTradeTime())) {
+            return DqReasonCode.INVALID_TRADE_TIME;
         }
         if (event.getLatencyMs() != null
                 && (event.getLatencyMs() < 0 || event.getLatencyMs() > MAX_UINT32)) {
-            return DqReasonCode.INVALID_LATENCY.wireCode();
+            return DqReasonCode.INVALID_LATENCY;
         }
         if (event.getDqScore() != null
                 && (event.getDqScore().compareTo(BigDecimal.ZERO) < 0
                 || event.getDqScore().compareTo(BigDecimal.ONE) > 0)) {
-            return DqReasonCode.INVALID_DQ_SCORE.wireCode();
+            return DqReasonCode.INVALID_DQ_SCORE;
         }
-        if (event.getPrice().compareTo(MAX_PRICE_OR_QUANTITY) > 0
-                || event.getQuantity().compareTo(MAX_PRICE_OR_QUANTITY) > 0) {
-            return DqReasonCode.INVALID_DECIMAL_RANGE.wireCode();
-        }
-        BigDecimal quoteQty = event.getPrice().multiply(event.getQuantity());
-        if (quoteQty.compareTo(MAX_QUOTE_QUANTITY) > 0) {
-            return DqReasonCode.INVALID_DECIMAL_RANGE.wireCode();
+        if (!TradeClickHouseSink.isPersistable(event)
+                || event.getPrice().multiply(event.getQuantity()).compareTo(MAX_QUOTE_QUANTITY) > 0) {
+            return DqReasonCode.INVALID_DECIMAL_RANGE;
         }
         return null;
+    }
+
+    private static boolean isSupportedEventTime(Long timestamp) {
+        return TradeEvent.isSupportedEpochMillis(timestamp) && ClickHouseDateTime.contains(timestamp);
     }
 
     private static BigDecimal safeQuoteQuantity(BigDecimal price, BigDecimal quantity) {
@@ -327,18 +335,19 @@ public class DwdEtlJob {
         return quote.compareTo(MAX_QUOTE_QUANTITY) > 0 ? BigDecimal.ZERO : quote;
     }
 
-    private static String determineInvalidReasonDetail(String reasonCode) {
+    private static String determineInvalidReasonDetail(TradeEvent event, DqReasonCode reasonCode) {
         return switch (reasonCode) {
-            case "INVALID_SOURCE_IDENTITY" -> "source exchange and source symbol are required and must be consistent";
-            case "INVALID_SYMBOL" -> "symbol is blank";
-            case "INVALID_PRICE" -> "price is null or <= 0";
-            case "INVALID_QUANTITY" -> "quantity is null or <= 0";
-            case "INVALID_EVENT_TIME" -> "eventTime is null or <= 0";
-            case "INVALID_TRADE_TIME" -> "tradeTime is null or <= 0";
-            case "INVALID_LATENCY" -> "latencyMs is negative or exceeds UInt32 range";
-            case "INVALID_DQ_SCORE" -> "dqScore must be within [0,1]";
-            case "INVALID_DECIMAL_RANGE" -> "price, quantity or quote quantity exceeds ClickHouse Decimal range";
-            case "INVALID_DECIMAL_SCALE" -> "value exceeds the configured storage precision";
+            case INVALID_SOURCE_IDENTITY -> "source exchange and source symbol are required";
+            case INVALID_SYMBOL -> "symbol is blank";
+            case INVALID_PRICE -> "price is null or <= 0";
+            case INVALID_QUANTITY -> "quantity is null or <= 0";
+            case INVALID_EVENT_TIME -> isSupportedEventTime(event.getEventTime())
+                    ? "ingestTime is outside the ClickHouse DateTime range"
+                    : "eventTime is outside the supported storage range";
+            case INVALID_TRADE_TIME -> "tradeTime is outside the supported epoch millisecond range";
+            case INVALID_LATENCY -> "latencyMs is negative or exceeds UInt32 range";
+            case INVALID_DQ_SCORE -> "dqScore must be within [0,1]";
+            case INVALID_DECIMAL_RANGE -> "price, quantity or quote quantity exceeds ClickHouse Decimal range";
             default -> "trade event failed the DWD quality contract";
         };
     }
@@ -658,7 +667,7 @@ public class DwdEtlJob {
                 Long timestamp) {
             byte[] key = stringSchema.serialize(event == null ? null : event.getStdSymbol());
             byte[] value = stringSchema.serialize(JsonUtil.toJson(event));
-            return new ProducerRecord<>(topic, null, timestamp, key, value);
+            return new ProducerRecord<>(topic, null, event == null ? timestamp : event.getQuarantinedAt(), key, value);
         }
     }
 

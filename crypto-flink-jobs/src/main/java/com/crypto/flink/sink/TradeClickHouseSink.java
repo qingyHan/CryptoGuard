@@ -33,9 +33,10 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
     private final String clickhouseUrl;
     private final String password;
 
-    /** 判断事件能否无损映射到 canonical ODS 的 Decimal/UInt32 列。 */
+    /** ODS 与 DWD 共用的存储范围，成交额按实际入库的舍入结果计算。 */
     public static boolean isPersistable(TradeEvent event) {
-        if (event == null || event.getPrice() == null || event.getQuantity() == null) {
+        if (event == null || event.getPrice() == null || event.getQuantity() == null
+                || !timestampsFitStorage(event)) {
             return false;
         }
         BigDecimal price = event.getPrice().abs();
@@ -52,6 +53,12 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
                 .setScale(TradeClickHouseSinkWriter.MAX_TRADE_DECIMAL_SCALE,
                         java.math.RoundingMode.HALF_UP)
                 .compareTo(TradeClickHouseSinkWriter.MAX_DECIMAL_20_8) <= 0;
+    }
+
+    public static boolean timestampsFitStorage(TradeEvent event) {
+        Long ingestTime = event.getIngestTime();
+        return ClickHouseDateTime.contains(event.getEventTime())
+                && (ingestTime == null || ingestTime <= 0 || ClickHouseDateTime.contains(ingestTime));
     }
 
     public TradeClickHouseSink(String clickhouseUrl, String password) {

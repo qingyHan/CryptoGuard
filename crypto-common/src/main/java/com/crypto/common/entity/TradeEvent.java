@@ -297,7 +297,8 @@ public class TradeEvent implements Serializable {
                 && dqScore.compareTo(BigDecimal.ONE) <= 0)); // 评分必须在 [0,1]
     }
 
-    private static boolean isSupportedEpochMillis(Long value) {
+    /** 实时成交和归档共用的毫秒时间戳范围。 */
+    public static boolean isSupportedEpochMillis(Long value) {
         return value != null && value >= MIN_SUPPORTED_EPOCH_MS && value < MAX_SUPPORTED_EPOCH_MS;
     }
 }

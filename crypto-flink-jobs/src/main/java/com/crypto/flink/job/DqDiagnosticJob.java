@@ -33,6 +33,7 @@ import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindo
 import org.apache.flink.streaming.api.windowing.windows.TimeWindow;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.ParameterTool;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 
 import java.io.Serializable;
 import java.net.URI;
@@ -88,6 +89,7 @@ public class DqDiagnosticJob {
                 .setTopics(params.get("trade.quarantine.topic", KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE))
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setProperty(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed")
                 .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(DqRejectedTradeEvent.class, "v1.dq-rejected-trade"))
                 .build();
 

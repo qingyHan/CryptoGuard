@@ -90,8 +90,9 @@ public class DqRejectedTradeClickHouseSink implements Sink<DqRejectedTradeEvent>
         }
 
         private static LocalDateTime toUtcDateTime(Long primaryTs, Long fallbackTs) {
-            Long timestamp = primaryTs != null && primaryTs > 0 ? primaryTs : fallbackTs;
-            if (timestamp == null || timestamp <= 0) {
+            Long timestamp = primaryTs != null && primaryTs > 0 && ClickHouseDateTime.contains(primaryTs)
+                    ? primaryTs : fallbackTs;
+            if (timestamp == null || timestamp <= 0 || !ClickHouseDateTime.contains(timestamp)) {
                 return java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
             }
             return DateTimeUtil.timestampToUtcDateTime(timestamp);
