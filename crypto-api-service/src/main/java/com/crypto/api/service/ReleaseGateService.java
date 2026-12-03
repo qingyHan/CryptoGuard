@@ -245,50 +245,65 @@ public class ReleaseGateService {
 
         Map<String, Object> flinkStats = flinkMonitorService.getJobStats();
         String flinkStatus = String.valueOf(flinkStats.getOrDefault("status", "UNKNOWN"));
-        long checkpointCount = MonitoringUtils.toLong(flinkStats.get("checkpointCount"));
-        long lastCheckpointTime = MonitoringUtils.toLong(flinkStats.get("lastCheckpointTime"));
-        long checkpointAgeMs = checkpointCount > 0L && lastCheckpointTime > 0L
-                ? Math.max(System.currentTimeMillis() - lastCheckpointTime, 0L)
-                : -1L;
+        long checkpointEvaluatedAt = System.currentTimeMillis();
+        Long checkpointCount = FlinkMonitorService.checkpointCount(flinkStats.get("checkpointCount"));
+        Long lastCheckpointTime = checkpointCount != null && checkpointCount > 0L
+                ? FlinkMonitorService.checkpointTime(flinkStats.get("lastCheckpointTime"), checkpointEvaluatedAt) : null;
+        Long checkpointAgeMs = lastCheckpointTime == null ? null : checkpointEvaluatedAt - lastCheckpointTime;
         Set<String> requiredJobs = toStringSet(flinkStats.get("requiredJobs"));
         Set<String> runningRequiredJobs = toStringSet(flinkStats.get("runningRequiredJobs"));
-        Map<String, Long> requiredJobCheckpointCounts = toLongMap(flinkStats.get("requiredJobCheckpointCounts"));
-        Map<String, Long> requiredJobLastCheckpointTimes = toLongMap(flinkStats.get("requiredJobLastCheckpointTimes"));
-        List<String> missingRequiredJobs = requiredJobs.stream()
-                .filter(job -> !runningRequiredJobs.contains(job))
-                .sorted()
-                .toList();
-        List<String> checkpointMissingJobs = requiredJobs.stream()
-                .filter(job -> MonitoringUtils.toLong(requiredJobCheckpointCounts.get(job)) <= 0L)
-                .sorted()
-                .toList();
-        List<String> checkpointStaleJobs = requiredJobs.stream()
-                .filter(job -> {
-                    long ts = MonitoringUtils.toLong(requiredJobLastCheckpointTimes.get(job));
-                    if (ts <= 0L) {
-                        return true;
-                    }
-                    long age = Math.max(System.currentTimeMillis() - ts, 0L);
-                    return age > MAX_CHECKPOINT_AGE_MS;
-                })
-                .sorted()
-                .toList();
+        Map<?, ?> requiredJobCheckpointCounts = flinkStats.get("requiredJobCheckpointCounts") instanceof Map<?, ?> counts
+                ? counts : Map.of();
+        Map<?, ?> requiredJobLastCheckpointTimes = flinkStats.get("requiredJobLastCheckpointTimes") instanceof Map<?, ?> times
+                ? times : Map.of();
+        List<String> missingRequiredJobs = new ArrayList<>();
+        List<String> checkpointCountUnknownJobs = new ArrayList<>();
+        List<String> checkpointMissingJobs = new ArrayList<>();
+        List<String> checkpointTimeUnknownJobs = new ArrayList<>();
+        List<String> checkpointStaleJobs = new ArrayList<>();
+        for (String job : requiredJobs.stream().sorted().toList()) {
+            if (!runningRequiredJobs.contains(job)) {
+                missingRequiredJobs.add(job);
+            } else {
+                Long count = FlinkMonitorService.checkpointCount(requiredJobCheckpointCounts.get(job));
+                Long completedAt = FlinkMonitorService.checkpointTime(
+                        requiredJobLastCheckpointTimes.get(job), checkpointEvaluatedAt);
+                if (count == null) {
+                    checkpointCountUnknownJobs.add(job);
+                } else if (count == 0L) {
+                    checkpointMissingJobs.add(job);
+                } else if (completedAt == null) {
+                    checkpointTimeUnknownJobs.add(job);
+                } else if (checkpointEvaluatedAt - completedAt > MAX_CHECKPOINT_AGE_MS) {
+                    checkpointStaleJobs.add(job);
+                }
+            }
+        }
 
         List<String> flinkReasons = new ArrayList<>();
         if (!"RUNNING".equalsIgnoreCase(flinkStatus)) {
             flinkReasons.add("status=" + flinkStatus);
         }
-        if (checkpointCount <= 0L) {
+        if (checkpointCount == null) {
+            flinkReasons.add("checkpointCount=UNKNOWN");
+        } else if (checkpointCount == 0L) {
             flinkReasons.add("checkpointCount=0");
-        }
-        if (checkpointAgeMs < 0L || checkpointAgeMs > MAX_CHECKPOINT_AGE_MS) {
+        } else if (checkpointAgeMs == null) {
+            flinkReasons.add("checkpointTime=UNKNOWN");
+        } else if (checkpointAgeMs > MAX_CHECKPOINT_AGE_MS) {
             flinkReasons.add("checkpointAgeMs=" + checkpointAgeMs);
         }
         if (!missingRequiredJobs.isEmpty()) {
             flinkReasons.add("missingRequiredJobs=" + String.join(",", missingRequiredJobs));
         }
+        if (!checkpointCountUnknownJobs.isEmpty()) {
+            flinkReasons.add("requiredJobsWithoutCheckpointCountEvidence=" + String.join(",", checkpointCountUnknownJobs));
+        }
         if (!checkpointMissingJobs.isEmpty()) {
             flinkReasons.add("requiredJobsWithoutCheckpoint=" + String.join(",", checkpointMissingJobs));
+        }
+        if (!checkpointTimeUnknownJobs.isEmpty()) {
+            flinkReasons.add("requiredJobsWithoutCheckpointTimeEvidence=" + String.join(",", checkpointTimeUnknownJobs));
         }
         if (!checkpointStaleJobs.isEmpty()) {
             flinkReasons.add("requiredJobsWithStaleCheckpoint=" + String.join(",", checkpointStaleJobs));
@@ -875,20 +890,6 @@ public class ReleaseGateService {
         return value == null || value.trim().isEmpty();
     }
 
-    private Map<String, Long> toLongMap(Object value) {
-        if (!(value instanceof Map<?, ?> rawMap)) {
-            return Map.of();
-        }
-        Map<String, Long> result = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
-            if (entry.getKey() == null) {
-                continue;
-            }
-            result.put(String.valueOf(entry.getKey()), MonitoringUtils.toLong(entry.getValue()));
-        }
-        return Map.copyOf(result);
-    }
-
     public record ReleaseGateSnapshot(
             String status,
             boolean ready,
@@ -940,9 +941,9 @@ public class ReleaseGateService {
             boolean ready,
             String status,
             String flinkStatus,
-            long checkpointCount,
-            long lastCheckpointTime,
-            long checkpointAgeMs,
+            Long checkpointCount,
+            Long lastCheckpointTime,
+            Long checkpointAgeMs,
             List<String> requiredJobs,
             List<String> runningRequiredJobs,
             List<String> missingRequiredJobs,

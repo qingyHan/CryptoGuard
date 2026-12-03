@@ -50,6 +50,36 @@ class ReleaseGateServiceTest {
     }
 
     @Test
+    void checkpointGateKeepsUnknownCountsDistinctFromMeasuredZeroAndUnknownTime() {
+        var fixture = healthyReleaseGate(Map.of());
+        long now = System.currentTimeMillis();
+        Set<String> jobs = Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job", "Feature Snapshot Job");
+        when(fixture.flinkMonitorService().getJobStats()).thenReturn(Map.of(
+                "status", "RUNNING",
+                "requiredJobs", jobs,
+                "runningRequiredJobs", jobs,
+                "requiredJobCheckpointCounts", Map.of(
+                        "Trade Ingest Job", 0L, "DWD ETL Job", 2L, "Feature Snapshot Job", 3L),
+                "requiredJobLastCheckpointTimes", Map.of(
+                        "DWD ETL Job", Long.MAX_VALUE,
+                        "Feature Snapshot Job", now - ReleaseGateService.MAX_CHECKPOINT_AGE_MS - 5_000L)));
+
+        var snapshot = fixture.service().evaluate();
+        var flink = snapshot.flinkCheckpoint();
+
+        assertFalse(snapshot.ready());
+        assertTrue(snapshot.failures().contains("flink.checkpoint"));
+        assertFalse(flink.ready());
+        assertNull(flink.checkpointCount());
+        assertEquals(List.of(
+                "checkpointCount=UNKNOWN",
+                "requiredJobsWithoutCheckpointCountEvidence=Kline Aggregation Job",
+                "requiredJobsWithoutCheckpoint=Trade Ingest Job",
+                "requiredJobsWithoutCheckpointTimeEvidence=DWD ETL Job",
+                "requiredJobsWithStaleCheckpoint=Feature Snapshot Job"), flink.reasons());
+    }
+
+    @Test
     void evaluateShouldPassWhenSchemaBacktestAndFlinkAreHealthy() {
         StorageStatsRepository repository = mock(StorageStatsRepository.class);
         BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
@@ -395,18 +425,11 @@ class ReleaseGateServiceTest {
         long now = System.currentTimeMillis();
         Map<String, Object> flinkStats = new LinkedHashMap<>();
         flinkStats.put("status", "DEGRADED");
-        flinkStats.put("checkpointCount", 1L);
-        flinkStats.put("lastCheckpointTime", now - (ReleaseGateService.MAX_CHECKPOINT_AGE_MS + 5_000L));
         flinkStats.put("requiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job"));
-        flinkStats.put("runningRequiredJobs", Set.of("Kline Aggregation Job"));
-        flinkStats.put("requiredJobCheckpointCounts", Map.of(
-                "Kline Aggregation Job", 1L,
-                "Trade Ingest Job", 0L,
-                "DWD ETL Job", 0L));
+        flinkStats.put("runningRequiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job"));
+        flinkStats.put("requiredJobCheckpointCounts", Map.of("Kline Aggregation Job", 1L, "Trade Ingest Job", 0L));
         flinkStats.put("requiredJobLastCheckpointTimes", Map.of(
-                "Kline Aggregation Job", now - (ReleaseGateService.MAX_CHECKPOINT_AGE_MS + 5_000L),
-                "Trade Ingest Job", 0L,
-                "DWD ETL Job", 0L));
+                "Kline Aggregation Job", now - (ReleaseGateService.MAX_CHECKPOINT_AGE_MS + 5_000L)));
         when(flinkMonitorService.getJobStats()).thenReturn(flinkStats);
         when(latencyMonitorService.getLatencySnapshots()).thenReturn(Map.of(
                 "trade_details", new LatencyMonitorService.LatencySnapshot(
@@ -445,7 +468,7 @@ class ReleaseGateServiceTest {
         assertFalse(snapshot.kafkaTopics().ready());
         assertFalse(snapshot.schedulerCoordinator().ready());
         assertTrue(snapshot.flinkCheckpoint().reasons().stream().anyMatch(reason -> reason.contains("missingRequiredJobs")));
-        assertTrue(snapshot.flinkCheckpoint().reasons().stream().anyMatch(reason -> reason.contains("requiredJobsWithoutCheckpoint")));
+        assertTrue(snapshot.flinkCheckpoint().reasons().contains("requiredJobsWithoutCheckpoint=Trade Ingest Job"));
         assertTrue(snapshot.failures().contains("schema:dws_kline_1m"));
         assertTrue(snapshot.failures().contains("schema:ads_feature_snapshot_1m"));
         assertTrue(snapshot.failures().contains("backtest_runs.result_json"));
@@ -889,7 +912,7 @@ class ReleaseGateServiceTest {
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
         stubCollectorStatus(restTemplate, collectorStatus);
-        return new ReleaseGateFixture(service, repository, restTemplate);
+        return new ReleaseGateFixture(service, repository, restTemplate, flinkMonitorService);
     }
 
     @Test
@@ -991,7 +1014,8 @@ class ReleaseGateServiceTest {
     }
 
     private record ReleaseGateFixture(
-            ReleaseGateService service, StorageStatsRepository repository, RestTemplate restTemplate) {}
+            ReleaseGateService service, StorageStatsRepository repository, RestTemplate restTemplate,
+            FlinkMonitorService flinkMonitorService) {}
 
     private KafkaTopicMonitorService.TopicHealthSnapshot healthyKafkaTopics() {
         long now = System.currentTimeMillis();

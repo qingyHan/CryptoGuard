@@ -107,6 +107,36 @@ class RuntimeLineageServiceTest {
         assertTrue(((Map<?, ?>) graph.summary().get("statusCounts")).containsKey("DEGRADED"));
     }
 
+    @Test
+    void requiredFlinkNodesAreDegradedWhenCheckpointEvidenceIsMissingOrZero() {
+        RuntimeLineageService service = new RuntimeLineageService(
+                kafkaTopicMonitorService, flinkMonitorService, latencyMonitorService, storageStatsRepository);
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(topicHealthSnapshot());
+        List<String> jobNames = List.of("Trade Ingest Job", "DWD ETL Job", "Kline Aggregation Job",
+                "Cross-Exchange Arbitrage Job");
+        when(flinkMonitorService.getJobStats()).thenReturn(Map.of(
+                "jobs", jobNames.stream().map(name -> Map.of("name", name, "status", "RUNNING")).toList(),
+                "requiredJobs", jobNames,
+                "runningRequiredJobs", jobNames,
+                "requiredJobCheckpointCounts", Map.of("DWD ETL Job", 0L, "Kline Aggregation Job", 3L),
+                "requiredJobLastCheckpointTimes", Map.of("Kline Aggregation Job", Long.MAX_VALUE)));
+
+        var nodes = service.describe().nodes();
+        Map<String, String> expectedReasons = Map.of(
+                "TradeIngestJob", "checkpointCount=UNKNOWN",
+                "DwdEtlJob", "checkpointCount=0",
+                "KlineAggregationJob", "checkpointTime=UNKNOWN",
+                "CrossExchangeArbitrageJob", "checkpointCount=UNKNOWN");
+        expectedReasons.forEach((name, reason) -> {
+            var node = nodes.stream().filter(candidate -> name.equals(candidate.get("name"))).findFirst().orElseThrow();
+            assertEquals(true, node.get("required"));
+            assertEquals(false, node.get("healthy"));
+            assertEquals("DEGRADED", node.get("status"));
+            assertEquals(reason, node.get("reason"));
+            assertFalse(node.containsKey("lastSeenTime"));
+        });
+    }
+
     private KafkaTopicMonitorService.TopicHealthSnapshot topicHealthSnapshot() {
         return new KafkaTopicMonitorService.TopicHealthSnapshot(
                 "FAIL",

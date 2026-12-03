@@ -52,11 +52,14 @@ Java 仅输出白名单字段，密钥、端点与模型原文不返回。Sideca
 
 `consumerLag` 与 `lag` 是同一组 broker 位移差。`OBSERVED` 仅覆盖存在提交位移且可比较的组分区，`NO_OFFSETS` 表示尚无提交位移，`UNAVAILABLE` 表示查询失败或无法比较。后两种状态省略积压值，Redis 生产观测故障期间仍可返回独立测得的积压。
 
-### Flink 检查点时间
+### Flink 检查点证据
 
 `GET /api/monitor/flink/jobs` 及总览中的 `flink.lastCheckpointTime` 仅在所有必需作业均有有效完成时间时给出最旧完成时间。
 无检查点、查询失败、缺少必需作业或未来完成时间时为未知，不补当前时间；`checkpointTimeStatus` 为 `OBSERVED`/`UNKNOWN`。
-逐作业 `requiredJobLastCheckpointTimes` 的未知值也不表示为零时刻。作业 RUNNING 只证明运行状态，不能证明检查点完整；发布门禁仍独立检查计数、必需作业和检查点年龄。
+逐作业 `requiredJobLastCheckpointTimes` 的未知值不表示为零时刻。
+`checkpointCount` 是所有必需作业已完成检查点计数的最小值。只有全部必需作业都提供有效整数计数时才标记 `checkpointCountStatus=OBSERVED`，其中 `0` 表示实测为零。
+作业缺席、查询失败或计数无效时汇总为 `checkpointCountStatus=UNKNOWN`，JSON 中省略汇总计数，`requiredJobCheckpointCounts` 仍保留成功取得的读数。
+发布门禁 `flinkCheckpoint` 在汇总计数未知时同样省略 `checkpointCount` 并拒绝放行。缺少有效完成时间时省略 `lastCheckpointTime` 和 `checkpointAgeMs`。门禁和作业血缘分别报告计数未知、实测为零、完成时间未知和检查点过期。
 
 ### Flink 一分钟 K 线输出观测
 

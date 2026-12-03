@@ -177,7 +177,12 @@ public class RuntimeLineageService {
         List<Map<String, Object>> nodes = new ArrayList<>(NODE_REGISTRY.size() + 16);
         Map<String, NodeRuntime> nodeRuntimeByName = new LinkedHashMap<>();
         Map<String, String> nodeNameByRuntimeRef = new LinkedHashMap<>();
-        for (NodeDefinition definition : NODE_REGISTRY) {
+        List<String> requiredFlinkJobs = context.requiredFlinkJobs();
+        for (NodeDefinition registered : NODE_REGISTRY) {
+            NodeDefinition definition = "JOB".equals(registered.kind()) && !registered.required()
+                    && requiredFlinkJobs.contains(registered.runtimeRef())
+                    ? jobNode(registered.name(), registered.runtimeRef(), true, registered.description())
+                    : registered;
             NodeRuntime runtime = evaluateNode(definition, context);
             nodeRuntimeByName.put(definition.name(), runtime);
             if (definition.runtimeRef() != null && !definition.runtimeRef().isBlank()) {
@@ -418,8 +423,8 @@ public class RuntimeLineageService {
                 .orElse(null);
 
         List<String> runningRequiredJobs = toStringList(context.flinkStats().get("runningRequiredJobs"));
-        Map<String, Long> checkpointTimes = toLongMap(context.flinkStats().get("requiredJobLastCheckpointTimes"));
-        Map<String, Long> checkpointCounts = toLongMap(context.flinkStats().get("requiredJobCheckpointCounts"));
+        Object checkpointTimes = context.flinkStats().get("requiredJobLastCheckpointTimes");
+        Object checkpointCounts = context.flinkStats().get("requiredJobCheckpointCounts");
 
         if (matchedJob == null) {
             String status = definition.required() ? "MISSING" : "STOPPED";
@@ -431,17 +436,26 @@ public class RuntimeLineageService {
 
         String rawStatus = String.valueOf(matchedJob.getOrDefault("status", "UNKNOWN")).toUpperCase(Locale.ROOT);
         String status = mapFlinkState(rawStatus);
-        long checkpointTime = MonitoringUtils.toLong(checkpointTimes.get(definition.runtimeRef()));
-        long checkpointAge = checkpointTime > 0L ? Math.max(context.now() - checkpointTime, 0L) : -1L;
-        long checkpointCount = MonitoringUtils.toLong(checkpointCounts.get(definition.runtimeRef()));
+        Long checkpointCount = checkpointCounts instanceof Map<?, ?> counts
+                ? FlinkMonitorService.checkpointCount(counts.get(definition.runtimeRef())) : null;
+        long checkpointEvaluatedAt = System.currentTimeMillis();
+        Long checkpointTime = checkpointCount != null && checkpointCount > 0L && checkpointTimes instanceof Map<?, ?> times
+                ? FlinkMonitorService.checkpointTime(times.get(definition.runtimeRef()), checkpointEvaluatedAt) : null;
+        long checkpointAge = checkpointTime == null ? -1L : checkpointEvaluatedAt - checkpointTime;
         String reason = "jobStatus=" + rawStatus;
 
         if (definition.required() && !runningRequiredJobs.contains(definition.runtimeRef())) {
             status = "MISSING";
             reason = "required flink job missing";
-        } else if (definition.required() && checkpointCount <= 0L) {
+        } else if (definition.required() && checkpointCount == null) {
+            status = "DEGRADED";
+            reason = "checkpointCount=UNKNOWN";
+        } else if (definition.required() && checkpointCount == 0L) {
             status = "DEGRADED";
             reason = "checkpointCount=0";
+        } else if (definition.required() && checkpointTime == null) {
+            status = "DEGRADED";
+            reason = "checkpointTime=UNKNOWN";
         } else if (definition.required() && checkpointAge > ReleaseGateService.MAX_CHECKPOINT_AGE_MS) {
             status = "DEGRADED";
             reason = "checkpoint stale: " + checkpointAge + "ms";
@@ -452,7 +466,7 @@ public class RuntimeLineageService {
                 isHealthyStatus(status),
                 reason,
                 checkpointTime,
-                checkpointAge,
+                checkpointTime == null ? null : checkpointAge,
                 null,
                 -1L,
                 "flink-monitor"
@@ -683,19 +697,6 @@ public class RuntimeLineageService {
             }
         }
         return results;
-    }
-
-    private Map<String, Long> toLongMap(Object value) {
-        if (!(value instanceof Map<?, ?> rawMap)) {
-            return Map.of();
-        }
-        Map<String, Long> result = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
-            if (entry.getKey() != null) {
-                result.put(String.valueOf(entry.getKey()), MonitoringUtils.toLong(entry.getValue()));
-            }
-        }
-        return result;
     }
 
     private static NodeDefinition sourceNode(String name, String description) {

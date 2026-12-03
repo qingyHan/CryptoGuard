@@ -8,6 +8,8 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.*;
@@ -60,7 +62,7 @@ public class FlinkMonitorService {
             String status = "STARTING";
             int runningTasks = 0;
             int parallelism = 0;
-            long checkpointCount = 0L;
+            Long checkpointCount = null;
             long lastCheckpointTime = 0L;
             String jobId = null;
             List<Map<String, Object>> jobList = new ArrayList<>();
@@ -167,25 +169,25 @@ public class FlinkMonitorService {
                 parallelism = fetchParallelism(jobId);
             }
             if (!"DISCONNECTED".equals(status) && !runningRequiredJobIds.isEmpty()) {
-                long minCheckpointCount = Long.MAX_VALUE;
                 long oldestCheckpointTime = Long.MAX_VALUE;
                 boolean allCheckpointTimesKnown = runningRequiredJobIds.keySet().containsAll(requiredJobNames);
 
                 for (Map.Entry<String, String> entry : runningRequiredJobIds.entrySet()) {
-                    Map<String, Object> ckStats = fetchCheckpointStats(entry.getValue());
-                    long jobCheckpointCount = MonitoringUtils.toLong(ckStats.get("checkpointCount"));
-                    long jobLastCheckpointTime = MonitoringUtils.toLong(ckStats.get("lastCheckpointTime"));
-                    requiredJobCheckpointCounts.put(entry.getKey(), jobCheckpointCount);
-                    requiredJobLastCheckpointTimes.put(entry.getKey(), jobLastCheckpointTime > 0 ? jobLastCheckpointTime : null);
-                    minCheckpointCount = Math.min(minCheckpointCount, jobCheckpointCount);
-                    if (jobLastCheckpointTime > 0L) {
-                        oldestCheckpointTime = Math.min(oldestCheckpointTime, jobLastCheckpointTime);
+                    CheckpointStats checkpoint = fetchCheckpointStats(entry.getValue());
+                    if (checkpoint.completed() != null) {
+                        requiredJobCheckpointCounts.put(entry.getKey(), checkpoint.completed());
+                    }
+                    requiredJobLastCheckpointTimes.put(entry.getKey(), checkpoint.lastCompletedAt());
+                    if (checkpoint.lastCompletedAt() != null) {
+                        oldestCheckpointTime = Math.min(oldestCheckpointTime, checkpoint.lastCompletedAt());
                     } else {
                         allCheckpointTimesKnown = false;
                     }
                 }
 
-                checkpointCount = minCheckpointCount == Long.MAX_VALUE ? 0L : minCheckpointCount;
+                if (requiredJobCheckpointCounts.size() == requiredJobNames.size()) {
+                    checkpointCount = Collections.min(requiredJobCheckpointCounts.values());
+                }
                 lastCheckpointTime = allCheckpointTimesKnown && oldestCheckpointTime != Long.MAX_VALUE
                         ? oldestCheckpointTime
                         : 0L;
@@ -195,6 +197,7 @@ public class FlinkMonitorService {
             // 已删除：Flink 断连时返回虚假并行度会误导运维对集群健康状态的判断。
 
             stats.put("checkpointCount", checkpointCount);
+            stats.put("checkpointCountStatus", checkpointCount != null ? "OBSERVED" : "UNKNOWN");
             // 作业状态与检查点证据独立；未知时间不补为本次查询时间。
             stats.put("lastCheckpointTime", lastCheckpointTime > 0 ? lastCheckpointTime : null);
             stats.put("checkpointTimeStatus", lastCheckpointTime > 0 ? "OBSERVED" : "UNKNOWN");
@@ -214,6 +217,7 @@ public class FlinkMonitorService {
         } catch (Exception e) {
             log.error("获取Flink作业统计信息失败：{}", e.getMessage(), e);
             stats.put("status", "ERROR");
+            stats.put("checkpointCountStatus", "UNKNOWN");
             stats.put("jobs", List.of());
             stats.put("error", "Flink 作业统计获取失败");
         }
@@ -242,34 +246,50 @@ public class FlinkMonitorService {
         return 0;
     }
 
-    private Map<String, Object> fetchCheckpointStats(String jobId) {
-        Map<String, Object> result = new HashMap<>();
+    private CheckpointStats fetchCheckpointStats(String jobId) {
         try {
-            String url = flinkBaseUrl + "/jobs/" + jobId + "/checkpoints";
-            ResponseEntity<Map<String, Object>> response = getFlinkMap(url);
-            Map<String, Object> body = response.getBody();
-            if (!response.getStatusCode().is2xxSuccessful() || body == null) return result;
-            Map<?, ?> counts = body.get("counts") instanceof Map<?, ?> map ? map : Map.of();
-            long completed = MonitoringUtils.toLong(counts.get("completed"));
-            result.put("checkpointCount", completed);
-
-            long lastCkTime = 0L;
-            Object latestObj = body.get("latest");
-            if (latestObj instanceof Map<?, ?> latest) {
-                Object completedObj = latest.get("completed");
-                if (completedObj instanceof Map<?, ?> completedMap) {
-                    lastCkTime = MonitoringUtils.toLong(completedMap.get("latest_ack_timestamp"));
-                    if (lastCkTime <= 0) lastCkTime = MonitoringUtils.toLong(completedMap.get("ack_timestamp"));
-                    if (lastCkTime <= 0) lastCkTime = MonitoringUtils.toLong(completedMap.get("timestamp"));
-                }
+            ResponseEntity<Map<String, Object>> response = getFlinkMap(flinkBaseUrl + "/jobs/" + jobId + "/checkpoints");
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                log.warn("读取 Flink 检查点失败，jobId={}，HTTP {}", jobId, response.getStatusCode().value());
+                return CheckpointStats.UNKNOWN;
             }
-            // 未来完成时点或没有已完成检查点计数都不能作为恢复证据。
-            result.put("lastCheckpointTime", completed > 0 && lastCkTime > 0
-                    && lastCkTime <= System.currentTimeMillis() ? lastCkTime : 0L);
-        } catch (Exception ex) {
-            log.warn("获取Flink checkpoint信息失败: {}", ex.getMessage());
+
+            Map<String, Object> body = response.getBody();
+            Long completed = body != null && body.get("counts") instanceof Map<?, ?> counts
+                    ? checkpointCount(counts.get("completed"))
+                    : null;
+            if (completed == null) {
+                log.warn("Flink 检查点计数缺失或无效，jobId={}", jobId);
+                return CheckpointStats.UNKNOWN;
+            }
+
+            Long lastCompletedAt = null;
+            if (completed > 0 && body.get("latest") instanceof Map<?, ?> latest
+                    && latest.get("completed") instanceof Map<?, ?> latestCompleted) {
+                lastCompletedAt = checkpointTime(latestCompleted.get("latest_ack_timestamp"),
+                        System.currentTimeMillis());
+            }
+            return new CheckpointStats(completed, lastCompletedAt);
+        } catch (RestClientResponseException ex) {
+            log.warn("读取 Flink 检查点失败，jobId={}，HTTP {}", jobId, ex.getStatusCode().value());
+        } catch (RestClientException ex) {
+            log.warn("读取 Flink 检查点失败，jobId={}，异常={}", jobId, ex.getClass().getSimpleName());
         }
-        return result;
+        return CheckpointStats.UNKNOWN;
+    }
+
+    static Long checkpointCount(Object value) {
+        Long number = value instanceof Number ? MonitoringUtils.toNullableLong(value) : null;
+        return number != null && number >= 0L ? number : null;
+    }
+
+    static Long checkpointTime(Object value, long now) {
+        Long timestamp = checkpointCount(value);
+        return timestamp != null && timestamp > 0L && timestamp <= now ? timestamp : null;
+    }
+
+    private record CheckpointStats(Long completed, Long lastCompletedAt) {
+        private static final CheckpointStats UNKNOWN = new CheckpointStats(null, null);
     }
 
     private ResponseEntity<Map<String, Object>> getFlinkMap(String url) {

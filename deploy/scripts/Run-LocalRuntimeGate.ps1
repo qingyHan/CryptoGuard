@@ -346,8 +346,11 @@ if ($null -ne $releaseGate) {
     $lines += "### Flink Checkpoint"
     $lines += "- status: $($releaseGate.flinkCheckpoint.status)"
     $lines += "- flinkStatus: $($releaseGate.flinkCheckpoint.flinkStatus)"
-    $lines += "- checkpointCount: $($releaseGate.flinkCheckpoint.checkpointCount)"
-    $lines += "- checkpointAgeMs: $($releaseGate.flinkCheckpoint.checkpointAgeMs)"
+    foreach ($field in @("checkpointCount", "checkpointAgeMs")) {
+        $property = $releaseGate.flinkCheckpoint.PSObject.Properties[$field]
+        $value = if ($null -eq $property -or $null -eq $property.Value) { "UNKNOWN" } else { $property.Value }
+        $lines += ("- {0}: {1}" -f $field, $value)
+    }
     $lines += "- missingRequiredJobs: $([string]::Join(', ', @($releaseGate.flinkCheckpoint.missingRequiredJobs)))"
     $lines += "- reasons: $([string]::Join(', ', @($releaseGate.flinkCheckpoint.reasons)))"
     $lines += ""
