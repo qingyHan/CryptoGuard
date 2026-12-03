@@ -4,11 +4,13 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.entity.ModelRegistryAudit;
 import com.crypto.api.entity.ModelRegistryEntryEntity;
 import com.crypto.api.repository.ModelRegistryAuditMapper;
 import com.crypto.api.repository.ModelRegistryEntryMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.lang.reflect.Method;
@@ -116,10 +118,35 @@ class ModelVersionRegistryTest {
 
         assertTrue(snapshot.physicalRegistryEnabled());
         assertTrue(snapshot.ready());
+        assertEquals(AuditHistory.Status.AVAILABLE, snapshot.auditStatus());
         assertEquals("PASS", snapshot.status());
         assertEquals(2, snapshot.entries().size());
         assertEquals(1, snapshot.audits().size());
         assertTrue(snapshot.reasons().isEmpty());
+    }
+
+    @Test
+    void physicalRegistrySnapshotKeepsReadyEntriesWhenOnlyAuditReadFails() {
+        ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
+        LocalDateTime now = LocalDateTime.now();
+        when(entryMapper.selectList(any())).thenReturn(List.of(
+                registryEntry("baseline", "stat-v1", "stat-v1.active", "ACTIVE", now),
+                registryEntry("canary", "dl-v1", "dl-v1.registered", "REGISTERED", now)));
+        when(auditMapper.selectList(any())).thenReturn(List.of())
+                .thenThrow(new DataAccessResourceFailureException("private MySQL detail"));
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
+
+        ModelVersionRegistry.PhysicalRegistrySnapshot empty = registry.physicalRegistrySnapshot(10);
+        ModelVersionRegistry.PhysicalRegistrySnapshot failed = registry.physicalRegistrySnapshot(10);
+
+        assertEquals("PASS", empty.status());
+        assertEquals("PASS", failed.status());
+        assertEquals(empty.entries(), failed.entries());
+        assertEquals(AuditHistory.Status.EMPTY, empty.auditStatus());
+        assertEquals(AuditHistory.Status.UNAVAILABLE, failed.auditStatus());
+        assertTrue(empty.audits().isEmpty());
+        assertTrue(failed.audits().isEmpty());
     }
 
     @Test

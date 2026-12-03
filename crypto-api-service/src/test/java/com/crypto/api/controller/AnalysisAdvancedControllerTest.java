@@ -2,6 +2,7 @@ package com.crypto.api.controller;
 
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.ApiResponse;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.service.AnalysisService;
@@ -107,7 +108,7 @@ class AnalysisAdvancedControllerTest {
                         "BTC-USDT", 24, "stat-v1", "dl-v1", "NO_DATA", "", "stat-v1",
                         "NO_DATA", "HOLD_BASELINE", false, 0L, null, null,
                         List.of("no-scorecard-data"), Map.of(), 1_713_600_000_000L));
-        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of());
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(AuditHistory.observed(List.of()));
 
         Map<String, Object> data = controller.modelOutcomes("BTC-USDT", "nope", null, 120).getData();
 
@@ -148,7 +149,7 @@ class AnalysisAdvancedControllerTest {
                         "BTC-USDT", 24, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
                         "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
                         List.of("baseline-still-best"), Map.of(), 1_713_600_000_000L));
-        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of());
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(AuditHistory.observed(List.of()));
 
         ApiResponse<Map<String, Object>> response = controller.modelOutcomes("BTC-USDT", "stat-v1", 15, 120);
 
@@ -196,7 +197,7 @@ class AnalysisAdvancedControllerTest {
                         "BTC-USDT", 24, "stat-v1", "dl-v1", "PROMOTE_CANARY", "dl-v1", "dl-v1",
                         "CANARY_PROMOTED", "SWITCH_TO_CANARY", true, 32L, 70.0d, 15.2d,
                         List.of("canary-outperforms-baseline"), Map.of(), 1_713_600_000_000L));
-        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of());
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(AuditHistory.observed(List.of()));
         when(analysisService.getActiveModelSignalOutcomes("BTC-USDT", 15, 120)).thenReturn(List.of(
                 Map.of("outcome", "HIT", "return_bps", 18.0d, "aligned_return_bps", 18.0d,
                         "gate_status", "CANARY_PROMOTED")));
@@ -237,7 +238,7 @@ class AnalysisAdvancedControllerTest {
                         "BTC-USDT", 72, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
                         "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
                         List.of("baseline-still-best"), Map.of(), 1_713_600_000_000L));
-        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of());
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(AuditHistory.observed(List.of()));
         when(analysisService.getActiveModelSignals("BTC-USDT", "1m", 120)).thenReturn(List.of(
                 Map.of("model_name", "stat-v1", "signal", "BUY", "gate_status", "BASELINE_LOCKED")));
 
@@ -294,6 +295,9 @@ class AnalysisAdvancedControllerTest {
                         "BTC-USDT", 72, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
                         "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
                         List.of(), Map.of(), 1_713_600_000_000L));
+
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5))
+                .thenReturn(AuditHistory.observed(List.of()));
 
         Map<String, Object> data = controller.modelDrift("BTC-USDT", null, 48).getData();
 
@@ -356,8 +360,8 @@ class AnalysisAdvancedControllerTest {
                         "BTC-USDT", 72, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
                         "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
                         List.of("baseline-still-best"), Map.of(), 1_713_600_000_000L));
-        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of(
-                Map.of("changeType", "STATUS_CHANGED", "selectedModel", "stat-v1")));
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(AuditHistory.observed(List.of(
+                Map.of("changeType", "STATUS_CHANGED", "selectedModel", "stat-v1"))));
 
         ApiResponse<Map<String, Object>> response = controller.modelOutcomeScorecard("BTC-USDT", "", null, 12);
 
@@ -417,8 +421,8 @@ class AnalysisAdvancedControllerTest {
                         "CANARY_PROMOTED", "SWITCH_TO_CANARY", true, 36L, 68.0d, 15.2d,
                         List.of("canary-outperforms-baseline"), Map.of("model_name", "dl-v1"),
                         1_713_600_000_000L));
-        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 10)).thenReturn(List.of(
-                Map.of("changeType", "MODEL_SWITCHED", "selectedModel", "dl-v1")));
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 10)).thenReturn(AuditHistory.observed(List.of(
+                Map.of("changeType", "MODEL_SWITCHED", "selectedModel", "dl-v1"))));
 
         ApiResponse<Map<String, Object>> response = controller.modelGate("BTC-USDT", 72);
 
@@ -497,10 +501,11 @@ class AnalysisAdvancedControllerTest {
                                 "sha256-stat-v1", "clickhouse://ads_feature_snapshot_1m/bootstrap-rule-calibration",
                                 "{}", "ACTIVE", "mlops", null, null, null)),
                         List.of(),
+                        AuditHistory.Status.EMPTY,
                         List.of(),
                         1_713_600_000_000L));
-        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 10)).thenReturn(List.of(
-                Map.of("changeType", "MODEL_SWITCHED", "selectedModel", "dl-v1")));
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 10)).thenReturn(AuditHistory.observed(List.of(
+                Map.of("changeType", "MODEL_SWITCHED", "selectedModel", "dl-v1"))));
 
         ApiResponse<Map<String, Object>> response = controller.modelGovernance("BTC-USDT", 72);
 
@@ -518,6 +523,18 @@ class AnalysisAdvancedControllerTest {
         assertEquals("dl-v1", actual.decision().effectiveChampionModel());
         assertEquals("challenger", actual.challenger().role());
         assertEquals("PASS", registry.status());
+        assertEquals(AuditHistory.Status.EMPTY, registry.auditStatus());
+        assertEquals(AuditHistory.Status.AVAILABLE, data.get("historyStatus"));
+
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 10))
+                .thenReturn(AuditHistory.unavailable());
+        ApiResponse<Map<String, Object>> degraded = controller.modelGovernance("BTC-USDT", 72);
+        assertEquals(200, degraded.getCode());
+        assertNotNull(degraded.getData());
+        assertEquals(AuditHistory.Status.UNAVAILABLE, degraded.getData().get("historyStatus"));
+        assertEquals(List.of(), degraded.getData().get("history"));
+        assertEquals(governance, degraded.getData().get("governance"));
+        assertEquals(registry, degraded.getData().get("physicalRegistry"));
     }
 
     @Test

@@ -76,6 +76,30 @@ describe('model governance', () => {
     const times = governance.history.map((change) => change.updatedAt ?? 0)
     expect(times).toEqual(times.toSorted((a, b) => b - a))
     expect(governance.history[0]?.change).toBe('ACTIVATED')
+    expect(governance.historyStatus).toBe('UNREPORTED')
+    expect(governance.registry.auditStatus).toBe('UNREPORTED')
+  })
+
+  it.each([
+    ['AVAILABLE', [{ changeType: 'BOOTSTRAPPED' }], 'AVAILABLE'],
+    ['PARTIAL', [{ changeType: 'BOOTSTRAPPED' }], 'PARTIAL'],
+    ['EMPTY', [], 'EMPTY'],
+    ['UNAVAILABLE', [], 'UNAVAILABLE'],
+    ['NOT_APPLICABLE', [], 'NOT_APPLICABLE'],
+    ['EMPTY', undefined, 'UNREPORTED'],
+    ['EMPTY', [{ changeType: 'BOOTSTRAPPED' }], 'UNREPORTED'],
+    ['AVAILABLE', [], 'UNREPORTED'],
+    ['PARTIAL', 'not an array', 'UNREPORTED'],
+    ['unrecognized', [], 'UNREPORTED'],
+  ])('qualifies audit history when the backend reports %s and supplies %j', (status, rows, expected) => {
+    const governance = governanceFrom({
+      historyStatus: status,
+      history: rows,
+      physicalRegistry: { auditStatus: status, audits: rows },
+    })
+
+    expect(governance.historyStatus).toBe(expected)
+    expect(governance.registry.auditStatus).toBe(expected)
   })
 
   it('reads the scorecards with hit rates as shares and refuses a response that is not an object', () => {

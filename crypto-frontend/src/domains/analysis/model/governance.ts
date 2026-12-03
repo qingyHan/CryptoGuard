@@ -72,6 +72,8 @@ interface RegistryAudit {
   reason: string | undefined
 }
 
+type AuditHistoryStatus = 'AVAILABLE' | 'PARTIAL' | 'EMPTY' | 'UNAVAILABLE' | 'NOT_APPLICABLE' | 'UNREPORTED'
+
 export interface Governance {
   recentHours: number | undefined
   ready: boolean | undefined
@@ -87,6 +89,7 @@ export interface Governance {
   }
   gate: Gate
   registry: {
+    reported: boolean
     /** The registry is backed by the database (otherwise the configuration stands in for it). */
     physical: boolean | undefined
     ready: boolean | undefined
@@ -95,7 +98,9 @@ export interface Governance {
     entries: readonly RegistryEntry[]
     /** Newest first. */
     audits: readonly RegistryAudit[]
+    auditStatus: AuditHistoryStatus
   }
+  historyStatus: AuditHistoryStatus
   /** Newest first. */
   history: readonly GateChange[]
 }
@@ -171,6 +176,22 @@ const newestFirst = <T extends { at?: number | undefined; updatedAt?: number | u
 
 const gateChangeOf = (row: Fields): GateChange => Object.assign(gateOf(row), { change: textIn(row, 'changeType') })
 
+function auditStatusOf(status: string | undefined, rows: unknown): AuditHistoryStatus {
+  switch (status) {
+    case 'AVAILABLE':
+    case 'PARTIAL':
+      return Array.isArray(rows) && rows.some(isRecord) ? status : 'UNREPORTED'
+    case 'EMPTY':
+      return Array.isArray(rows) && rows.length === 0 ? status : 'UNREPORTED'
+    case 'UNAVAILABLE':
+    case 'NOT_APPLICABLE':
+      return status
+    case undefined:
+    default:
+      return 'UNREPORTED'
+  }
+}
+
 /** GET /analysis/model/governance, whole. */
 export function governanceFrom(data: unknown): Governance {
   if (!isRecord(data)) throw new TypeError('The governance response is not an object.')
@@ -193,13 +214,16 @@ export function governanceFrom(data: unknown): Governance {
     },
     gate: gateOf(recordAt(governance, 'gate')),
     registry: {
+      reported: isRecord(data['physicalRegistry']),
       physical: booleanIn(physical, 'physicalRegistryEnabled'),
       ready: booleanIn(physical, 'ready') ?? booleanIn(readiness, 'ready'),
       status: textIn(physical, 'status') ?? textIn(readiness, 'status'),
       reasons: [...textsIn(physical, 'reasons'), ...textsIn(readiness, 'reasons')],
       entries: recordsIn(physical, 'entries').flatMap(entryOf),
       audits: newestFirst(recordsIn(physical, 'audits').map(auditOf)),
+      auditStatus: auditStatusOf(textIn(physical, 'auditStatus'), physical['audits']),
     },
+    historyStatus: auditStatusOf(textIn(data, 'historyStatus'), data['history']),
     history: newestFirst(recordsIn(data, 'history').map(gateChangeOf)),
   }
 }

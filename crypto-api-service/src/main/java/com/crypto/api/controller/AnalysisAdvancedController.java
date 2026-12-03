@@ -2,6 +2,7 @@ package com.crypto.api.controller;
 
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.ApiResponse;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.Trade;
 import com.crypto.api.exception.BizCode;
@@ -269,7 +270,7 @@ public class AnalysisAdvancedController {
         data.put("activeWritePath", activeWritePath);
         data.put("recommendation", recommendation);
         data.put("gate", gate);
-        data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
+        putGateAudits(data, "gateHistory", symbol, 5);
         data.put("items", activeWritePath
                 ? analysisService.getActiveModelSignals(symbol, effectiveTimeframe, limit)
                 : analysisService.getModelSignals(symbol, effectiveModel, effectiveTimeframe, limit));
@@ -291,7 +292,7 @@ public class AnalysisAdvancedController {
         data.put("effectiveModel", effectiveModel);
         data.put("recommendation", recommendation);
         data.put("gate", gate);
-        data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
+        putGateAudits(data, "gateHistory", symbol, 5);
         data.put("items", analysisService.getModelDrift(symbol, effectiveModel, limit));
         // 判定 STABLE / WARNING / ALERT 的阈值，与 RuleBasedSignalScheduler 读同一份配置
         ModelProperties.DriftThreshold drift = modelProperties.getDrift();
@@ -342,7 +343,7 @@ public class AnalysisAdvancedController {
         data.put("pathType", activePath ? "ACTIVE" : "COMPARE");
         data.put("recommendation", recommendation);
         data.put("gate", gate);
-        data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
+        putGateAudits(data, "gateHistory", symbol, 5);
         data.put("horizonMinutes", horizonMinutes);
         data.put("hitCount", hitCount);
         data.put("missCount", missCount);
@@ -391,7 +392,7 @@ public class AnalysisAdvancedController {
         data.put("activePathType", "ACTIVE");
         data.put("recommendation", modelOutcomeRecommendationService.recommend(symbol, safeRecentHours, items));
         data.put("gate", gate);
-        data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
+        putGateAudits(data, "gateHistory", symbol, 5);
         data.put("items", items);
         data.put("activeItems", activeItems);
         return ApiResponse.success(data);
@@ -407,8 +408,14 @@ public class AnalysisAdvancedController {
         data.put("symbol", symbol);
         data.put("recentHours", safeRecentHours);
         data.put("gate", gate);
-        data.put("history", modelGateMonitorService.getRecentGateAudits(symbol, 10));
+        putGateAudits(data, "history", symbol, 10);
         return ApiResponse.success(data);
+    }
+
+    private void putGateAudits(Map<String, Object> data, String key, String symbol, int limit) {
+        AuditHistory<Map<String, Object>> audit = modelGateMonitorService.getRecentGateAudits(symbol, limit);
+        data.put(key, audit.items());
+        data.put(key + "Status", audit.status());
     }
 
     @GetMapping("/model/governance")
@@ -424,7 +431,7 @@ public class AnalysisAdvancedController {
         data.put("recentHours", safeRecentHours);
         data.put("governance", governance);
         data.put("physicalRegistry", modelGateMonitorService.getPhysicalRegistrySnapshot(20));
-        data.put("history", modelGateMonitorService.getRecentGateAudits(symbol, 10));
+        putGateAudits(data, "history", symbol, 10);
         return ApiResponse.success(data);
     }
 

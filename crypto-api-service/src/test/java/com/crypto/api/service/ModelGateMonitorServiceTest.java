@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.utils.JsonUtil;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -108,15 +110,38 @@ class ModelGateMonitorServiceTest {
     void recentAuditsFilterBySymbol() {
         ModelProperties properties = properties();
         when(redisTemplate.opsForList()).thenReturn(listOperations);
-        when(listOperations.range("monitor:model:gate:audit", 0, 20L)).thenReturn(List.of(
+        String otherSymbol = JsonUtil.toJson(Map.of("symbol", "ETH-USDT", "gateStatus", "BASELINE_LOCKED"));
+        when(listOperations.range("monitor:model:gate:audit", 0, 49L)).thenReturn(List.of(
+                otherSymbol, otherSymbol, otherSymbol, otherSymbol, otherSymbol, otherSymbol,
                 JsonUtil.toJson(Map.of("symbol", "BTC-USDT", "gateStatus", "CANARY_OBSERVE")),
-                JsonUtil.toJson(Map.of("symbol", "ETH-USDT", "gateStatus", "BASELINE_LOCKED"))));
+                JsonUtil.toJson(Map.of("symbol", "BTC-USDT", "gateStatus", "BASELINE_LOCKED"))));
 
         ModelGateMonitorService service = newService(properties);
-        List<Map<String, Object>> results = service.getRecentGateAudits("BTC-USDT", 5);
+        AuditHistory<Map<String, Object>> history = service.getRecentGateAudits("BTC-USDT", 1);
+        assertEquals(AuditHistory.Status.AVAILABLE, history.status());
+        List<Map<String, Object>> results = history.items();
 
         assertEquals(1, results.size());
         assertEquals("CANARY_OBSERVE", results.getFirst().get("gateStatus"));
+    }
+
+    @Test
+    void recentAuditsDistinguishEmptyRedisHistoryFromUnavailableHistory() {
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        Map<String, Object> matching = Map.of("symbol", "BTC-USDT", "gateStatus", "CANARY_OBSERVE");
+        when(listOperations.range("monitor:model:gate:audit", 0, 49L))
+                .thenReturn(List.of())
+                .thenThrow(new RedisConnectionFailureException("private Redis detail"))
+                .thenReturn(List.of("{invalid audit"))
+                .thenReturn(List.of("{invalid audit", JsonUtil.toJson(matching), "{}"));
+        ModelGateMonitorService service = newService(properties());
+
+        assertEquals(AuditHistory.observed(List.of()), service.getRecentGateAudits("BTC-USDT", 5));
+        assertEquals(AuditHistory.unavailable(), service.getRecentGateAudits("BTC-USDT", 5));
+        assertEquals(AuditHistory.unavailable(), service.getRecentGateAudits("BTC-USDT", 5));
+        AuditHistory<Map<String, Object>> partial = service.getRecentGateAudits("BTC-USDT", 1);
+        assertEquals(AuditHistory.Status.PARTIAL, partial.status());
+        assertEquals(List.of(matching), partial.items());
     }
 
     @Test

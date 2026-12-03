@@ -74,7 +74,7 @@ const CANDIDATE = {
 }
 
 /** The workspace and the governance reads; records registry writes and governance reads. */
-function serveModels(options: { admin?: boolean; withCandidate?: boolean } = {}) {
+function serveModels(options: { admin?: boolean; withCandidate?: boolean; governance?: unknown } = {}) {
   const writes: { action: string; body: unknown }[] = []
   let governanceReads = 0
   let governance = governanceWith()
@@ -91,7 +91,7 @@ function serveModels(options: { admin?: boolean; withCandidate?: boolean } = {})
     http.post('/api/auth/refresh', () => respondWith(options.admin === true ? 'auth/refresh.ops' : 'auth/refresh.ok')),
     http.get('/api/analysis/model/governance', () => {
       governanceReads += 1
-      return ok(governance)
+      return ok(options.governance ?? governance)
     }),
     http.get('/api/analysis/model/scorecard', () => ok(analysisCapture('scorecard'))),
     http.post('/api/analysis/model/registry/:action', async ({ request, params }) => {
@@ -132,6 +132,7 @@ describe('model governance page', () => {
     const blocked = within(gate).getByText('挑战者被阻断')
     expect(blocked.className).toContain('bg-critical')
     expect(within(gate).getByRole('list', { name: '门控变更历史' })).toBeInTheDocument()
+    expect(gate).toHaveTextContent('门控变更历史的读取状态未提供')
   })
 
   it('shows the registry with its readiness, versions and audit, read-only for a plain user [D-A7-18]', async () => {
@@ -140,6 +141,7 @@ describe('model governance page', () => {
     const registry = await screen.findByRole('region', { name: '模型 Registry' })
     await within(registry).findByText('Registry PASS')
     expect(registry).toHaveTextContent('物理 Registry · 2 个模型条目 / 1 条审计')
+    expect(registry).toHaveTextContent('读取状态未提供')
     expect(within(registry).getAllByText('stat-v1.physical-v2').length).toBeGreaterThan(0)
     expect(within(registry).getByText('BOOTSTRAPPED')).toBeInTheDocument()
     expect(
@@ -148,6 +150,108 @@ describe('model governance page', () => {
     expect(within(registry).queryByRole('button', { name: '审批' })).not.toBeInTheDocument()
     expect(registry).toHaveTextContent('审批、晋升与回滚仅 ADMIN / OPS 可用。')
     expect(served.writes).toEqual([])
+  })
+
+  it('keeps registry entries and usable gate history when the audit history cannot be read', async () => {
+    const governance = governanceWith()
+    serveModels({
+      governance: {
+        ...governance,
+        historyStatus: 'PARTIAL',
+        physicalRegistry: { ...governance.physicalRegistry, auditStatus: 'UNAVAILABLE', audits: [] },
+      },
+    })
+    await renderModels()
+    const gate = await screen.findByRole('region', { name: '门控' })
+    expect(await within(gate).findByText('门控变更历史仅部分可读取')).toBeInTheDocument()
+    expect(within(gate).getByRole('list', { name: '门控变更历史' })).toBeInTheDocument()
+    const registry = screen.getByRole('region', { name: '模型 Registry' })
+    expect(registry).toHaveTextContent('Registry PASS')
+    expect(registry).toHaveTextContent('1 个模型条目 / 审计记录暂不可用')
+    expect(registry).not.toHaveTextContent('0 条审计')
+  })
+
+  it('keeps registry audits and the gate decision when the gate history cannot be read', async () => {
+    const governance = governanceWith()
+    serveModels({
+      governance: {
+        ...governance,
+        history: [],
+        historyStatus: 'UNAVAILABLE',
+        physicalRegistry: { ...governance.physicalRegistry, auditStatus: 'AVAILABLE' },
+      },
+    })
+    await renderModels()
+    const gate = await screen.findByRole('region', { name: '门控' })
+    expect(await within(gate).findByText('门控变更历史暂不可用')).toBeInTheDocument()
+    expect(gate).toHaveTextContent('挑战者被阻断')
+    const registry = screen.getByRole('region', { name: '模型 Registry' })
+    expect(registry).toHaveTextContent('1 个模型条目 / 1 条审计')
+    expect(within(registry).getByText('BOOTSTRAPPED')).toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      status: 'EMPTY',
+      gateText: '暂无门控变更记录',
+      auditText: '0 条审计',
+    },
+    {
+      status: undefined,
+      gateText: '门控变更历史的读取状态未提供',
+      auditText: '审计记录的读取状态未提供',
+    },
+  ])('reports the status of an empty history with $status qualification', async ({ status, gateText, auditText }) => {
+    const governance = governanceWith()
+    serveModels({
+      governance: {
+        ...governance,
+        history: [],
+        historyStatus: status,
+        physicalRegistry: { ...governance.physicalRegistry, auditStatus: status, audits: [] },
+      },
+    })
+    await renderModels()
+    const gate = await screen.findByRole('region', { name: '门控' })
+    expect(await within(gate).findByText(gateText)).toBeInTheDocument()
+    const registry = screen.getByRole('region', { name: '模型 Registry' })
+    expect(registry).toHaveTextContent(` / ${auditText}`)
+    expect(registry.textContent?.includes('0 条审计')).toBe(status === 'EMPTY')
+  })
+
+  it('does not count physical audit records when the registry comes from configuration', async () => {
+    const governance = governanceWith()
+    serveModels({
+      governance: {
+        ...governance,
+        historyStatus: 'AVAILABLE',
+        physicalRegistry: {
+          ...governance.physicalRegistry,
+          physicalRegistryEnabled: false,
+          status: 'CONFIG_ONLY',
+          auditStatus: 'NOT_APPLICABLE',
+          audits: [],
+        },
+      },
+    })
+    await renderModels()
+    const registry = await screen.findByRole('region', { name: '模型 Registry' })
+    await within(registry).findByText('Registry CONFIG_ONLY')
+    expect(registry).toHaveTextContent('使用配置兜底（未启用物理 Registry）')
+    expect(registry).toHaveTextContent('当前没有适用的物理审计记录')
+    expect(registry).not.toHaveTextContent('0 条审计')
+    expect(await screen.findByRole('list', { name: '门控变更历史' })).toBeInTheDocument()
+  })
+
+  it('leaves the governance, gate history and scorecards available when the physical registry is absent', async () => {
+    serveModels({ governance: { ...governanceWith(), historyStatus: 'AVAILABLE', physicalRegistry: undefined } })
+    await renderModels()
+    const registry = await screen.findByRole('region', { name: '模型 Registry' })
+    expect(await within(registry).findByText('模型 Registry 暂不可用')).toBeInTheDocument()
+    expect(within(registry).queryByRole('table')).not.toBeInTheDocument()
+    expect(await screen.findByRole('list', { name: '门控变更历史' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '治理决策' })).toHaveTextContent('回滚到冠军模型')
+    expect(await screen.findByRole('table', { name: '模型对比评分卡' })).toBeInTheDocument()
   })
 
   it('lets OPS approve a candidate: states what it acts on, requires a reason, sends it as it is and names the server’s operator', async () => {

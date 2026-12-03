@@ -237,6 +237,14 @@ DQ 的 `/quality-report` 与 `/dq/quarantine` 由 `DqAnalysisController` / `DqAn
 模型治理：`/model/signals` `/model/drift` `/model/outcomes` `/model/scorecard` `/model/gate` `/model/governance`，
 `POST /model/registry/{register|approve|promote|rollback}`（需 ADMIN/OPS）
 
+门控变更记录仍由 `history` 或 `gateHistory` 数组返回，旁边分别提供 `historyStatus` 或 `gateHistoryStatus`。
+治理响应的 MySQL 注册表保留 `physicalRegistry.audits` 数组，并提供 `physicalRegistry.auditStatus`。
+`AVAILABLE` 表示已读到记录，`EMPTY` 表示在本次查询范围内确认无记录，`UNAVAILABLE` 表示该部分读不到。
+Redis 门控历史先检查全局保留窗口，再按交易对筛选并限制返回条数。窗口中存在损坏记录且仍读到目标交易对的有效记录时，
+以 `PARTIAL` 返回可用记录；无法确认任何有效匹配时返回 `UNAVAILABLE`。
+仅配置模式下，物理注册表审计为 `NOT_APPLICABLE`。`EMPTY`、`UNAVAILABLE` 和 `NOT_APPLICABLE` 的数组为空，消费方应以资格字段判断是否能显示为零。
+审计读数独立于门控决策及注册表条目状态，单侧读取失败时仍返回有效的其余部分。旧服务省略资格字段，旧响应有记录时可继续展示。
+
 受控训练与只读影子验证（均需 `ADMIN`/`OPS`）：
 
 - `POST /api/analysis/model/training/runs`：人工显式发起固定入口的 ClickHouse 真实标签训练。该请求在受控 lifecycle deadline 内同步返回终态；候选注册事务失败会显式收口为 `FAILED/TRAINING_REGISTRATION_FAILED` 并清理该 run 的部分产物，不会遗留可复用候选。首个可部署模型契约固定为 `timeframe=1m`、`horizonMinutes=30`；其他周期或标签窗口必须先建立新的特征/模型规范并单独版本化，不能由本入口生成不兼容工件。请求仅可给出

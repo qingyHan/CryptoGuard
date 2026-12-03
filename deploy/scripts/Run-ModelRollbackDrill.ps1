@@ -101,6 +101,32 @@ function Invoke-ModelGovernanceApi {
         -Headers $headers
 }
 
+function Read-AuditEvidence {
+    param([object]$Response)
+    $registry = $Response
+    foreach ($field in @("data", "physicalRegistry")) {
+        if ($null -eq $registry) { break }
+        $property = $registry.PSObject.Properties[$field]
+        $registry = if ($null -ne $property) { $property.Value } else { $null }
+    }
+    if ($null -eq $registry) {
+        return @{ status = "UNREPORTED"; records = @() }
+    }
+    $statusProperty = $registry.PSObject.Properties["auditStatus"]
+    $auditProperty = $registry.PSObject.Properties["audits"]
+    $status = if ($null -ne $statusProperty) { [string]$statusProperty.Value } else { "UNREPORTED" }
+    $records = @()
+    if ($null -ne $auditProperty -and $auditProperty.Value -is [array]) {
+        $records = $auditProperty.Value
+    }
+    if ($status -notin @("AVAILABLE", "PARTIAL", "EMPTY", "UNAVAILABLE", "NOT_APPLICABLE") -or
+        ($status -eq "EMPTY" -and ($null -eq $auditProperty -or $auditProperty.Value -isnot [array] -or $records.Count -ne 0)) -or
+        ($status -in @("AVAILABLE", "PARTIAL") -and $records.Count -eq 0)) {
+        $status = "UNREPORTED"
+    }
+    return @{ status = $status; records = $records }
+}
+
 $apiBaseUrl = Resolve-ApiBaseUrl -Value $BaseUrl
 $steps = @()
 $success = $true
@@ -151,7 +177,7 @@ $lines += "# Model Rollback Drill Report"
 $lines += ""
 $lines += "- Generated At: $($completedAt.ToString("o"))"
 $lines += "- Started At: $($startedAt.ToString("o"))"
-$lines += "- Success: $success"
+$lines += "- Request sequence successful: $success"
 $lines += "- DryRun: $([bool]$DryRun)"
 $lines += "- BaseUrl: $apiBaseUrl"
 $lines += "- Symbol: $Symbol"
@@ -175,20 +201,25 @@ $lines += ""
 $lines += "## Audit Evidence"
 $lines += ""
 if ($DryRun) {
-    $lines += "Dry-run mode records the planned command sequence only. Run without `-DryRun` against an authenticated API to capture registry audit records."
-} elseif ($governance -and $governance.data -and $governance.data.physicalRegistry) {
-    $audits = $governance.data.physicalRegistry.audits
-    if ($audits) {
+    $lines += 'Dry-run mode records the planned command sequence only. Run without `-DryRun` against an authenticated API to capture registry audit records.'
+} else {
+    $auditEvidence = Read-AuditEvidence -Response $governance
+    $lines += "- Registry audit read: $($auditEvidence.status)"
+    $lines += ""
+    switch ($auditEvidence.status) {
+        "EMPTY" { $lines += "The governance endpoint confirmed an empty audit history." }
+        "PARTIAL" { $lines += "Only part of the audit history is available." }
+        "UNAVAILABLE" { $lines += "The governance endpoint could not read audit history." }
+        "NOT_APPLICABLE" { $lines += "Physical registry auditing does not apply to the current configuration." }
+        "UNREPORTED" { $lines += "The governance endpoint did not provide a qualified audit read status." }
+    }
+    if ($auditEvidence.records.Count -gt 0) {
         $lines += "| Change Type | Status | Model | Version | Operator | Reason |"
         $lines += "| --- | --- | --- | --- | --- | --- |"
-        foreach ($audit in $audits) {
+        foreach ($audit in $auditEvidence.records) {
             $lines += "| $($audit.changeType) | $($audit.status) | $($audit.modelName) | $($audit.modelVersion) | $($audit.operator) | $($audit.reason) |"
         }
-    } else {
-        $lines += "No audit records were returned by the governance endpoint."
     }
-} else {
-    $lines += "Governance endpoint response did not contain physical registry audit data."
 }
 
 $lines -join [Environment]::NewLine | Out-File -FilePath $resolvedReportPath -Encoding utf8

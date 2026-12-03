@@ -1,11 +1,14 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.JsonUtil;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -135,34 +138,45 @@ public class ModelGateMonitorService {
                 .equals(stringValue(best.get("feature_version")));
     }
 
-    public List<Map<String, Object>> getRecentGateAudits(String symbol, int limit) {
-        int safeLimit = Math.max(1, Math.min(limit, gate.getAuditLimit()));
+    public AuditHistory<Map<String, Object>> getRecentGateAudits(String symbol, int limit) {
+        int retainedLimit = gate.getAuditLimit();
+        int safeLimit = Math.max(1, Math.min(limit, retainedLimit));
         String safeSymbol = symbol == null ? "" : symbol.trim();
+        List<String> rows;
         try {
-            ListOperations<String, String> listOperations = redisTemplate.opsForList();
-            List<String> rows = listOperations.range(RedisKeys.MODEL_GATE_AUDIT, 0, safeLimit * 4L);
-            if (rows == null || rows.isEmpty()) {
-                return List.of();
+            rows = redisTemplate.opsForList().range(RedisKeys.MODEL_GATE_AUDIT, 0, retainedLimit - 1L);
+        } catch (DataAccessException ex) {
+            log.warn("Read model gate audit history failed: type={}", ex.getClass().getSimpleName());
+            return AuditHistory.unavailable();
+        }
+        if (rows == null) {
+            return AuditHistory.unavailable();
+        }
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        int malformedRows = 0;
+        for (String row : rows) {
+            Map<String, Object> audit = decodeGateAudit(row);
+            if (audit == null || !(audit.get("symbol") instanceof String rowSymbol) || rowSymbol.isBlank()) {
+                malformedRows++;
+                continue;
             }
-            List<Map<String, Object>> results = new ArrayList<>();
-            for (String row : rows) {
-                Map<String, Object> map = toMap(row);
-                if (map.isEmpty()) {
-                    continue;
-                }
-                String rowSymbol = stringValue(map.get("symbol"));
-                if (!safeSymbol.isBlank() && !safeSymbol.equalsIgnoreCase(rowSymbol)) {
-                    continue;
-                }
-                results.add(map);
-                if (results.size() >= safeLimit) {
-                    break;
-                }
+            if (results.size() < safeLimit && (safeSymbol.isBlank() || safeSymbol.equalsIgnoreCase(rowSymbol.trim()))) {
+                results.add(audit);
             }
-            return results;
-        } catch (Exception ex) {
-            log.warn("Read model gate audit history failed: {}", ex.getMessage());
-            return List.of();
+        }
+        if (malformedRows > 0) {
+            log.warn("Read model gate audit history with {} malformed rows", malformedRows);
+            return AuditHistory.incomplete(results);
+        }
+        return AuditHistory.observed(results);
+    }
+
+    private static Map<String, Object> decodeGateAudit(String json) {
+        try {
+            return JsonUtil.fromJsonOrThrow(json, new TypeReference<>() {});
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
     }
 

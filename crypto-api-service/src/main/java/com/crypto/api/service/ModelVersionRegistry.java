@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.entity.ModelRegistryAudit;
 import com.crypto.api.entity.ModelRegistryEntryEntity;
 import com.crypto.api.exception.BizCode;
@@ -14,6 +15,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -247,6 +249,7 @@ public class ModelVersionRegistry {
                     "CONFIG_ONLY",
                     configPhysicalEntries(),
                     List.of(),
+                    AuditHistory.Status.NOT_APPLICABLE,
                     List.of("physical-registry-mapper-unavailable"),
                     evaluatedAt);
         }
@@ -256,7 +259,7 @@ public class ModelVersionRegistry {
             List<PhysicalModelRegistryEntry> entries = rows.stream()
                     .map(this::toPhysicalEntry)
                     .toList();
-            List<ModelRegistryAuditRecord> audits = recentAudits(auditLimit);
+            AuditHistory<ModelRegistryAuditRecord> audits = recentAudits(auditLimit);
             List<String> reasons = new ArrayList<>();
             if (!isBlank(physicalRead.failureReason())) {
                 reasons.add(physicalRead.failureReason());
@@ -268,7 +271,8 @@ public class ModelVersionRegistry {
                     ready,
                     ready ? "PASS" : "FAIL",
                     entries,
-                    audits,
+                    audits.items(),
+                    audits.status(),
                     reasons,
                     evaluatedAt);
         } catch (Exception ex) {
@@ -280,6 +284,7 @@ public class ModelVersionRegistry {
                     "CONFIG_FALLBACK",
                     configPhysicalEntries(),
                     List.of(),
+                    AuditHistory.Status.UNAVAILABLE,
                     List.of(PHYSICAL_REGISTRY_READ_FAILED_REASON),
                     evaluatedAt);
         }
@@ -702,9 +707,9 @@ public class ModelVersionRegistry {
                 entry.getUpdatedAt());
     }
 
-    private List<ModelRegistryAuditRecord> recentAudits(int limit) {
+    private AuditHistory<ModelRegistryAuditRecord> recentAudits(int limit) {
         if (registryAuditMapper == null) {
-            return List.of();
+            return AuditHistory.unavailable();
         }
         int safeLimit = Math.max(1, Math.min(limit <= 0 ? 20 : limit, 100));
         try {
@@ -713,9 +718,9 @@ public class ModelVersionRegistry {
                             .orderByDesc("created_at")
                             .last("LIMIT " + safeLimit));
             if (rows == null) {
-                return List.of();
+                return AuditHistory.unavailable();
             }
-            return rows.stream()
+            return AuditHistory.observed(rows.stream()
                     .map(row -> new ModelRegistryAuditRecord(
                             row.getModelName(),
                             row.getModelVersion(),
@@ -726,10 +731,10 @@ public class ModelVersionRegistry {
                             row.getReason(),
                             row.getOperator(),
                             row.getCreatedAt()))
-                    .toList();
-        } catch (Exception ex) {
-            log.warn("Read model registry audits failed: {}", ex.getMessage());
-            return List.of();
+                    .toList());
+        } catch (DataAccessException ex) {
+            log.warn("Read model registry audits failed: type={}", ex.getClass().getSimpleName());
+            return AuditHistory.unavailable();
         }
     }
 
@@ -884,6 +889,7 @@ public class ModelVersionRegistry {
             String status,
             List<PhysicalModelRegistryEntry> entries,
             List<ModelRegistryAuditRecord> audits,
+            AuditHistory.Status auditStatus,
             List<String> reasons,
             long evaluatedAt
     ) {}
