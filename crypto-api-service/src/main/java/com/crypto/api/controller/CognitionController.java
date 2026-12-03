@@ -7,6 +7,7 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
+import com.crypto.api.dto.cognition.WhyAnalysisView;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.security.CurrentUserContext;
@@ -161,7 +162,7 @@ public class CognitionController {
      * 对指定预警记录执行 Why-Engine 深度追因分析并返回结构化因果叙事结果。
      */
     @GetMapping("/why/{alertId}")
-    public ApiResponse<WhyResponse> getWhyAnalysis(@PathVariable("alertId") String alertId) {
+    public ApiResponse<WhyAnalysisView> getWhyAnalysis(@PathVariable("alertId") String alertId) {
         log.info("接收到 Why-Engine 追因分析请求，alertId={}", alertId);
 
         AlertRecord alert = requireAccessibleAlert(alertId);
@@ -188,9 +189,9 @@ public class CognitionController {
             }
         }
 
-        ApiResponse<WhyResponse> response = ApiResponse.success(whyResponse);
+        ApiResponse<WhyAnalysisView> response = ApiResponse.success(
+                whyResponse == null ? null : WhyAnalysisView.from(whyResponse));
         if (whyResponse != null && whyResponse.getExecutionPath() != null) {
-            // 降级口径统一在信封；data 内的 execution_path / degraded_reason 保留一个版本
             boolean fallback = SOURCE_FALLBACK.equals(whyResponse.getExecutionPath());
             response.withFallbackMetadata(whyResponse.getExecutionPath(),
                     fallback ? whyResponse.getDegradedReason() : null);

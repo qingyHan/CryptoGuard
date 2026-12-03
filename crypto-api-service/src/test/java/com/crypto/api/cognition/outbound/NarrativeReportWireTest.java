@@ -68,6 +68,13 @@ class NarrativeReportWireTest {
             var field = analysisFields.next();
             assertEquals(field.getValue(), wire.get("analyses").get(0).get(field.getKey()), field.getKey());
         }
+
+        analysis.setExecutionPath("DETERMINISTIC_FALLBACK");
+        analysis.setDegradedReason("synthetic_reason");
+        var sidecarAnalysis = gateway.wireObjectMapper().valueToTree(request).path("analyses").get(0);
+        assertEquals("DETERMINISTIC_FALLBACK", sidecarAnalysis.path("execution_path").asText());
+        assertEquals("synthetic_reason", sidecarAnalysis.path("degraded_reason").asText());
+
         var response = mapper.treeToValue(fixture.get("response"), NarrativeReportService.ReportAggregateResponseDto.class);
         assertEquals(NarrativeReportResult.CONTRACT_VERSION, response.contractVersion());
         assertEquals(NarrativeReportResult.AggregationMode.SIDECAR, response.aggregationMode());

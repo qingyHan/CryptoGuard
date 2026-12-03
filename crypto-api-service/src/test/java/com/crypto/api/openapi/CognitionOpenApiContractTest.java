@@ -142,6 +142,12 @@ class CognitionOpenApiContractTest {
                     "target path must not be deprecated: " + spec.targetPath());
             assertFalse(paths.has(spec.legacyPath()), "legacy path must be retired: " + spec.legacyPath());
         }
+        JsonNode schemas = OBJECT_MAPPER.readTree(content).path("components").path("schemas");
+        JsonNode whyProperties = schemas.path("WhyResponse").path("properties");
+        assertTrue(whyProperties.has("collection_status"));
+        assertFalse(whyProperties.has("execution_path"));
+        assertFalse(whyProperties.has("degraded_reason"));
+
         JsonNode stream = paths.path("/api/cognition/chat/stream").path("post");
         assertTrue(stream.path("requestBody").path("content").has("application/json"),
                 "stream endpoint must retain the ChatRequest JSON request contract");
@@ -158,8 +164,7 @@ class CognitionOpenApiContractTest {
                 "stream endpoint must document per-user admission rejection");
         assertTrue(stream.path("responses").has("503"),
                 "stream endpoint must document Sidecar transport failure");
-        JsonNode chatRequestSchema = OBJECT_MAPPER.readTree(content)
-                .path("components").path("schemas").path("ChatRequest");
+        JsonNode chatRequestSchema = schemas.path("ChatRequest");
         assertTrue(chatRequestSchema.path("properties").has("requestId"),
                 "ChatRequest must expose the idempotency requestId field");
         JsonNode requestIdSchema = chatRequestSchema.path("properties").path("requestId");

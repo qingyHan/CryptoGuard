@@ -4,6 +4,7 @@ import com.crypto.api.config.GlobalExceptionHandler;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
+import com.crypto.api.dto.cognition.WhyAnalysisView;
 import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.KpiEventService;
@@ -77,6 +78,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -599,13 +601,13 @@ class CognitionControllerTest {
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
 
         // When
-        ApiResponse<WhyResponse> response = controller.getWhyAnalysis("123");
+        ApiResponse<WhyAnalysisView> response = controller.getWhyAnalysis("123");
 
         // Then
         assertEquals(200, response.getCode());
         assertEquals("Success", response.getMessage());
         assertNotNull(response.getData());
-        assertEquals(whyResponse.getSummary(), response.getData().getSummary());
+        assertEquals(whyResponse.getSummary(), response.getData().summary());
         assertNoFallbackMetadata(response);
 
         ArgumentCaptor<MarketEvent> triggerCaptor = ArgumentCaptor.forClass(MarketEvent.class);
@@ -645,12 +647,12 @@ class CognitionControllerTest {
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
 
         // When
-        ApiResponse<WhyResponse> response = controller.getWhyAnalysis(uuid);
+        ApiResponse<WhyAnalysisView> response = controller.getWhyAnalysis(uuid);
 
         // Then
         assertEquals(200, response.getCode());
         assertNotNull(response.getData());
-        assertEquals(whyResponse.getSummary(), response.getData().getSummary());
+        assertEquals(whyResponse.getSummary(), response.getData().summary());
         assertNoFallbackMetadata(response);
 
         verify(alertService).updateAlertExplanation(789L, whyResponse.getSummary());
@@ -673,29 +675,34 @@ class CognitionControllerTest {
         verifyNoInteractions(whyEngineService);
     }
 
-    private ApiResponse<WhyResponse> whyFor(WhyResponse whyResponse) {
+    private void stubWhy(WhyResponse whyResponse) {
         AlertRecord record = AlertRecord.builder().id(321L).alertId("alert-321").tenantId(1L).userId(1001L).dedupCount(3).alertType(AlertType.PRICE_SPIKE)
                 .symbol("BTC-USDT").triggerTime(LocalDateTime.now()).message("m").metadata(new HashMap<>()).build();
         when(alertService.getAlertById(321L)).thenReturn(record);
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
-        return controller.getWhyAnalysis("321");
     }
 
     @Test
-    void whyFallbackIsNamedOnTheEnvelope() {
-        // FR-37：此前降级只写在 data 的蛇形字段 execution_path / degraded_reason，信封 source 恒空
-        ApiResponse<WhyResponse> response = whyFor(WhyResponse.builder().summary("模板总结")
+    void whyFallbackIsNamedOnlyOnTheEnvelope() throws Exception {
+        stubWhy(WhyResponse.builder().summary("模板总结").correlationId("why-321")
+                .collectionStatus(Map.of("klines", "UNAVAILABLE"))
                 .executionPath("DETERMINISTIC_FALLBACK").degradedReason("Python sidecar returned invalid response").build());
 
-        assertEquals("DETERMINISTIC_FALLBACK", response.getSource());
-        assertEquals("Python sidecar returned invalid response", response.getFallbackReason());
-        assertEquals("DETERMINISTIC_FALLBACK", response.getData().getExecutionPath(), "data 内的原字段保留一个版本");
+        cognitionHttp().perform(get("/api/cognition/why/321"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("DETERMINISTIC_FALLBACK"))
+                .andExpect(jsonPath("$.fallbackReason").value("Python sidecar returned invalid response"))
+                .andExpect(jsonPath("$.data.summary").value("模板总结"))
+                .andExpect(jsonPath("$.data.correlation_id").value("why-321"))
+                .andExpect(jsonPath("$.data.collection_status.klines").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.execution_path").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.degraded_reason").doesNotHaveJsonPath());
     }
 
     @Test
     void whyFromTheSidecarSaysSoWithoutAReason() {
-        ApiResponse<WhyResponse> response = whyFor(WhyResponse.builder().summary("模型总结")
-                .executionPath("SIDECAR").build());
+        stubWhy(WhyResponse.builder().summary("模型总结").executionPath("SIDECAR").build());
+        ApiResponse<WhyAnalysisView> response = controller.getWhyAnalysis("321");
 
         assertEquals("SIDECAR", response.getSource());
         assertNull(response.getFallbackReason());
