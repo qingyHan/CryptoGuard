@@ -17,6 +17,7 @@ def kline_step(**overrides):
         "klines": [
             {
                 "symbol": "BTC-USDT",
+                "interval": "1m",
                 "open_time": "2026-09-17T00:00:00",
                 "open": 99,
                 "high": 101,
@@ -223,6 +224,9 @@ def test_runtime_envelope_with_malformed_availability_cannot_expose_healthy_chil
         {"open_time": "2026-02-30T00:00:00"},
         {"open_time": "2026-09-18T00:00:00"},
         {"open_time": "2026-09-17"},
+        {"interval": None},
+        {"interval": "4h"},
+        {"interval": ["1m"]},
     ],
 )
 def test_invalid_kline_cannot_ground_render_or_reach_model(changes):
@@ -270,6 +274,36 @@ def test_missing_or_ambiguous_read_time_cannot_qualify_kline(retrieved):
     assert not AgentOrchestrator._has_project_evidence(
         [kline_step(retrievedAt=retrieved)], "BTC-USDT"
     )
+
+
+@pytest.mark.parametrize(
+    ("interval", "stored_close", "just_before_end", "bucket_end"),
+    [
+        ("1m", "00:00:59", "00:00:59.999", "00:01:00"),
+        ("5m", "00:04:59", "00:04:59.999", "00:05:00"),
+    ],
+)
+def test_kline_requires_the_exclusive_bucket_end_at_retrieval(
+    interval, stored_close, just_before_end, bucket_end
+):
+    step = kline_step()
+    row = step.observation["klines"][0]
+    row.update(interval=interval, close_time=f"2026-09-17T{stored_close}")
+    for too_early in (stored_close, just_before_end):
+        step.observation["retrievedAt"] = f"2026-09-17T{too_early}Z"
+        rejected = AgentOrchestrator._observation_payload(
+            Observation(tool_name="query_kline", success=True, result=step.observation)
+        )
+        assert rejected["reason"] == "unqualified_time"
+        assert "klines" not in rejected
+    step.observation["retrievedAt"] = f"2026-09-17T{bucket_end}Z"
+    assert AgentOrchestrator._has_project_evidence([step], "BTC-USDT")
+
+
+def test_kline_without_interval_cannot_be_qualified():
+    step = kline_step()
+    del step.observation["klines"][0]["interval"]
+    assert not AgentOrchestrator._has_project_evidence([step], "BTC-USDT")
 
 
 def test_unqualified_data_is_not_presented_as_observed_facts():

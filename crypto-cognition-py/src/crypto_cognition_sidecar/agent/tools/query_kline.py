@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from crypto_cognition_sidecar.agent.evidence import KLINE_INTERVAL_MINUTES
 from crypto_cognition_sidecar.agent.tools.base import (
     AbstractTool,
     ToolSchema,
@@ -23,7 +24,7 @@ class QueryKlineTool(AbstractTool):
                     "symbol": {"type": "string", "description": "e.g. BTC-USDT"},
                     "timeframe": {
                         "type": "string",
-                        "enum": ["1m", "5m", "15m", "1h"],
+                        "enum": list(KLINE_INTERVAL_MINUTES),
                         "description": "candle granularity",
                     },
                     "start_ts": {"type": "string", "description": "ISO8601 inclusive"},

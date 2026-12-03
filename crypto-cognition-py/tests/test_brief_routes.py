@@ -175,6 +175,7 @@ async def test_generate_brief_emits_stable_evidence_nodes_with_provenance_detail
                     "freshnessMs": 250,
                     "klines": [
                         {
+                            "interval": "1m",
                             "open_time": "2026-06-12T17:30:00",
                             "open": 63580,
                             "high": 63600,
@@ -183,6 +184,7 @@ async def test_generate_brief_emits_stable_evidence_nodes_with_provenance_detail
                             "volume": 1,
                         },
                         {
+                            "interval": "1m",
                             "open_time": "2026-06-12T17:31:00",
                             "open": 63586.6,
                             "high": 63600,

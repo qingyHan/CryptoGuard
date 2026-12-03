@@ -148,6 +148,7 @@ class FakeRegistry:
             "query_kline": {
                 "klines": [
                     {
+                        "interval": args.get("timeframe", "1m"),
                         "open_time": "2026-06-18T00:00:00",
                         "open": 99,
                         "high": 101,
@@ -793,6 +794,7 @@ def test_synthesize_view_spec_from_kline_evidence():
             observation={
                 "klines": [
                     {
+                        "interval": "5m",
                         "open_time": "2026-06-18T00:00:00",
                         "open": 1,
                         "high": 2,
@@ -801,6 +803,7 @@ def test_synthesize_view_spec_from_kline_evidence():
                         "volume": 0,
                     },
                     {
+                        "interval": "5m",
                         "open_time": "2026-06-18T00:05:00",
                         "open": 1,
                         "high": 2,
@@ -901,6 +904,7 @@ def test_grounding_gate_requires_query_specific_evidence():
             "symbol": "BTC-USDT",
             "klines": [
                 {
+                    "interval": "1m",
                     "open_time": "2026-06-18T00:00:00",
                     "open": 60_000,
                     "high": 60_001,

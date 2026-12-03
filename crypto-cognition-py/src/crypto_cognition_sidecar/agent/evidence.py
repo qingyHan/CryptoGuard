@@ -15,6 +15,7 @@ _COLLECTIONS = {
     "fetch_onchain_near": "events",
     "recall_similar_cases": "cases",
 }
+KLINE_INTERVAL_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60}
 RUNTIME_SIGNALS = ("releaseGate", "pipeline", "scheduler", "freshness", "sourceHealth")
 
 
@@ -115,11 +116,14 @@ def _record_has_fact(tool: str, row: Any) -> bool:
                 return False
         opened, high, low, closed = prices
         volume = row.get("volume")
+        interval = row.get("interval")
         return (
             low <= min(opened, closed) <= max(opened, closed) <= high
             and finite_number(volume)
             and float(volume) >= 0
             and _kline_open_ms(row.get("open_time")) is not None
+            and isinstance(interval, str)
+            and interval in KLINE_INTERVAL_MINUTES
         )
     if tool in {"query_alerts", "get_event_evidence"}:
         return _has_text(row, "alertType", "alert_type", "type", "eventType", "event_type")
@@ -167,9 +171,17 @@ def qualification_reason(tool: str, payload: Any, symbol: str | None = None) -> 
             return "invalid_records"
         if tool == "query_kline":
             retrieved = _epoch_ms(payload.get("retrievedAt"))
-            times = [_kline_open_ms(row.get("open_time")) for row in rows]
-            if retrieved is None or any(time is None or time > retrieved for time in times):
+            if retrieved is None:
                 return "unqualified_time"
+            times = []
+            for row in rows:
+                opened = _kline_open_ms(row.get("open_time"))
+                # Flink records an inclusive close, truncated to seconds in ClickHouse.
+                # The first eligible instant is the bucket end implied by open and interval.
+                duration_ms = KLINE_INTERVAL_MINUTES[row["interval"]] * 60_000
+                if opened is None or opened + duration_ms > retrieved:
+                    return "unqualified_time"
+                times.append(opened)
             if len(set(times)) != len(times):
                 return "duplicate_kline_time"
         return None
