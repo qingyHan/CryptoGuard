@@ -4,6 +4,7 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.common.exception.DataValidationException;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.cognition.cep.CepCompilationException;
 import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import lombok.extern.slf4j.Slf4j;
@@ -245,10 +246,10 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 未声明为公开错误的参数异常仅返回通用提示。
+     * 调用入口已确认的无效参数返回统一公开提示。
      */
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ApiResponse<Void>> handleIllegalArgument(IllegalArgumentException e) {
+    @ExceptionHandler(InvalidRequestParameterException.class)
+    public ResponseEntity<ApiResponse<Void>> handleInvalidRequestParameter(InvalidRequestParameterException e) {
         log.warn("参数错误: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.badRequest("请求参数不合法"));

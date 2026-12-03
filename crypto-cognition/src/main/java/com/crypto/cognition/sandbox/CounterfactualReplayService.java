@@ -1,5 +1,6 @@
 package com.crypto.cognition.sandbox;
 
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.Builder;
@@ -11,6 +12,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -77,15 +79,21 @@ public class CounterfactualReplayService {
                 symbol, targetTimeStr, excludeWhaleTxHash != null && !excludeWhaleTxHash.isBlank(),
                 excludeWhaleTxHash == null ? 0 : excludeWhaleTxHash.length());
 
+        LocalDateTime targetTime;
         try {
-            LocalDateTime targetTime = DateTimeUtil.parseUtcDateTimeFlexible(targetTimeStr);
-            if (targetTime == null) {
-                throw new IllegalArgumentException("targetTime is required");
-            }
+            targetTime = DateTimeUtil.parseUtcDateTimeFlexible(targetTimeStr);
+        } catch (DateTimeException e) {
+            throw new InvalidRequestParameterException("回放目标时间格式错误");
+        }
+        if (targetTime == null) {
+            throw new InvalidRequestParameterException("回放目标时间不能为空");
+        }
+
+        try {
             DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
             String canonicalSymbol = SymbolUtils.normalizeSymbol(symbol);
             if (canonicalSymbol == null || !canonicalSymbol.matches("^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}$")) {
-                throw new IllegalArgumentException("symbol must use BASE-QUOTE format");
+                throw new InvalidRequestParameterException("symbol must use BASE-QUOTE format");
             }
 
             // 1. 确定查询区间：目标时间前后各 30 分钟
@@ -94,7 +102,7 @@ public class CounterfactualReplayService {
 
             // 2. 查询用户指定转账的观测金额。证据缺失时 fail-closed，禁止生成默认“鲸鱼大单”。
             if (excludeWhaleTxHash == null || excludeWhaleTxHash.isBlank()) {
-                throw new IllegalArgumentException("excludeWhaleTxHash is required");
+                throw new InvalidRequestParameterException("excludeWhaleTxHash is required");
             }
             String queryTxSql = "SELECT amount_usd FROM dwd_onchain_transfer_norm FINAL " +
                     "WHERE tx_hash = ? AND std_symbol = ? AND block_time >= toDateTime(?, 'UTC') AND block_time <= toDateTime(?, 'UTC') " +
@@ -114,7 +122,7 @@ public class CounterfactualReplayService {
             // 指定的转账在目标时间窗口内不存在是调用方输入问题，与查询失败区分开。
             if (valList.isEmpty() || valList.getFirst() == null
                     || !Double.isFinite(valList.getFirst()) || valList.getFirst() <= 0) {
-                throw new IllegalArgumentException(
+                throw new InvalidRequestParameterException(
                         "excluded transfer not found within 30 minutes of targetTime for this symbol");
             }
             double excludedVolumeUsd = valList.getFirst();
@@ -138,7 +146,7 @@ public class CounterfactualReplayService {
                     || !Double.isFinite(point.getPrice()) || point.getPrice() <= 0
                     || !Double.isFinite(point.getVolume()) || point.getVolume() < 0);
             if (rawPoints.isEmpty()) {
-                throw new IllegalArgumentException("No dws_kline_1m data found for replay window: symbol="
+                throw new InvalidRequestParameterException("No dws_kline_1m data found for replay window: symbol="
                         + canonicalSymbol + ", start=" + startTime + ", end=" + endTime);
             }
 

@@ -30,6 +30,7 @@ import com.crypto.cognition.evidence.source.FeatureSource;
 import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.OnChainTransferEvent;
+import com.crypto.common.exception.InvalidRequestParameterException;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -176,6 +177,7 @@ class InternalDataControllerTest {
     @Test
     void collectionSourcesAreDeclaredAtTheFactBoundaryEvenWhenEmpty() {
         authenticateAlertReader(List.of("ROLE_USER"));
+        when(clickHouseRepository.supportsCanonicalKlineInterval("1m")).thenReturn(true);
         when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
                 .thenReturn(List.of());
         when(alertRecordMapper.selectList(anyAlertQuery())).thenReturn(List.of());
@@ -391,7 +393,7 @@ class InternalDataControllerTest {
 
     @Test
     void invalidHorizonCannotSilentlyBecomeThirtyMinutes() {
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(InvalidRequestParameterException.class,
                 () -> newController().getModelOutcomeHitRate("BTC-USDT", "BUY", 0));
         verifyNoInteractions(clickHouseJdbcTemplate);
     }
@@ -424,6 +426,7 @@ class InternalDataControllerTest {
     @Test
     void getKlineShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
+        when(clickHouseRepository.supportsCanonicalKlineInterval("1m")).thenReturn(true);
         when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
                 .thenThrow(sensitiveFailure("kline_data"));
 
@@ -441,14 +444,30 @@ class InternalDataControllerTest {
     void getKlineShouldRejectMalformedTimestampInsteadOfUsingCurrentTime() {
         InternalDataController controller = newController();
 
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(InvalidRequestParameterException.class,
                 () -> controller.getKline("BTC-USDT", "1m", "not-a-timestamp", null, 200));
         verifyNoInteractions(clickHouseRepository);
     }
 
     @Test
+    void getKlineDistinguishesUnsupportedIntervalFromAnInternalFailure() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(newController())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/internal/kline")
+                .param("symbol", "BTC-USDT").param("tf", "2m"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(400));
+        when(clickHouseRepository.supportsCanonicalKlineInterval("1m")).thenReturn(true);
+        when(clickHouseRepository.queryCanonicalKlineData("BTC-USDT", "1m", null, null, 200))
+                .thenThrow(new IllegalArgumentException("invalid internal row"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/internal/kline")
+                .param("symbol", "BTC-USDT").param("tf", "1m"))
+                .andExpect(status().isInternalServerError()).andExpect(jsonPath("$.code").value(500));
+    }
+
+    @Test
     void getKlineShouldNormalizeOffsetTimestampToUtc() {
         InternalDataController controller = newController();
+        when(clickHouseRepository.supportsCanonicalKlineInterval("1m")).thenReturn(true);
         when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
                 .thenReturn(List.of());
 

@@ -1,6 +1,7 @@
 package com.crypto.cognition.sandbox;
 
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,19 @@ public class ReplayShareServiceTest {
         mysqlJdbcTemplate = mock(JdbcTemplate.class);
         objectMapper = new ObjectMapper();
         replayShareService = new ReplayShareService(mysqlJdbcTemplate, objectMapper);
+    }
+
+    @Test
+    void rejectsInvalidShareTitleAndSymbolBeforeStorage() {
+        var eventTime = LocalDateTime.of(2026, 5, 23, 12, 0);
+
+        assertThrows(InvalidRequestParameterException.class,
+                () -> replayShareService.shareReplay(null, null, "BTC-USDT", eventTime, null, null));
+        assertThrows(InvalidRequestParameterException.class,
+                () -> replayShareService.shareReplay("x".repeat(129), null, "BTC-USDT", eventTime, null, null));
+        assertThrows(InvalidRequestParameterException.class,
+                () -> replayShareService.shareReplay("回放", null, "invalid symbol", eventTime, null, null));
+        verifyNoInteractions(mysqlJdbcTemplate);
     }
 
     @Test

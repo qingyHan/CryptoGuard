@@ -7,6 +7,7 @@ import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway.SidecarCallException;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder.ExecutionPath;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -75,7 +76,7 @@ public class MonthlyReviewService {
      */
     public String generateMonthlyReport(DecisionPrincipal principal, int year, int month) {
         if (year < 2000 || year > 2200 || month < 1 || month > 12) {
-            throw new IllegalArgumentException("year/month is out of range");
+            throw new InvalidRequestParameterException("year/month is out of range");
         }
         YearMonth period = YearMonth.of(year, month);
         log.info("开始生成月度认知报告: tenantId={}, userId={}, period={}",

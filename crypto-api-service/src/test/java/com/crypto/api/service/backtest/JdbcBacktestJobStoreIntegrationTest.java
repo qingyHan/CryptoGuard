@@ -1,5 +1,8 @@
 package com.crypto.api.service.backtest;
 
+import com.crypto.api.config.BacktestJobProperties;
+import com.crypto.api.config.GlobalExceptionHandler;
+import com.crypto.api.controller.BacktestJobController;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.port.outbound.BuildIdentityProvider;
@@ -16,10 +19,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.nio.file.Path;
 import java.math.BigDecimal;
@@ -37,6 +44,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * FR-13：{@link JdbcBacktestJobStore} 在真实 MySQL 上、按仓库迁移脚本建表后的条件更新语义。
@@ -87,6 +97,36 @@ class JdbcBacktestJobStoreIntegrationTest {
         BacktestJob read = store.find(job.jobId()).orElseThrow();
         assertThat(read).isEqualTo(job);
         assertThat(store.find("00000000000000000000000000000000")).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"FUTURE_VALUE, QUEUED", "QUEUED, FUTURE_VALUE"})
+    @DisplayName("未知的持久化状态或阶段返回通用 HTTP 500")
+    void invalidPersistedJobStateReturnsInternalServerError(String storedStatus, String storedPhase) throws Exception {
+        BacktestJob job = queued(7L, T0);
+        store.insert(job);
+        jdbc.update("UPDATE backtest_jobs SET status = ?, phase = ? WHERE job_id = ?",
+                storedStatus, storedPhase, job.jobId());
+        var service = new BacktestJobService(store, mock(BacktestRunExecutor.class), new BacktestJobProperties(),
+                new ObjectMapper());
+
+        login();
+        try {
+            MockMvcBuilders.standaloneSetup(new BacktestJobController(service))
+                    .setControllerAdvice(new GlobalExceptionHandler()).build()
+                    .perform(get("/api/backtests/jobs/{jobId}", job.jobId()))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.code").value(500))
+                    .andExpect(jsonPath("$.message").value("服务器内部错误，请稍后重试"))
+                    .andExpect(result -> assertThat(result.getResolvedException())
+                            .isInstanceOf(DataRetrievalFailureException.class)
+                            .hasMessageNotContaining("FUTURE_VALUE")
+                            .hasNoCause());
+        } finally {
+            SecurityContextHolder.clearContext();
+            service.shutdown();
+            jdbc.update("DELETE FROM backtest_jobs WHERE job_id = ?", job.jobId());
+        }
     }
 
     @Test

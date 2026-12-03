@@ -4,6 +4,7 @@ import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,16 @@ class MonthlyReviewServiceTest {
                 objectMapper,
                 outcomeRecorder
         );
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1999, 1", "2201, 1", "2026, 0", "2026, 13"})
+    void invalidReportPeriodFailsBeforeReadingData(int year, int month) {
+        var principal = new DecisionPrincipal(TENANT_ID, 42L);
+
+        assertThrows(InvalidRequestParameterException.class,
+                () -> monthlyReviewService.generateMonthlyReport(principal, year, month));
+        verifyNoInteractions(mysqlJdbcTemplate, clickHouseJdbcTemplate, sidecarGateway, outcomeRecorder);
     }
 
     @Test

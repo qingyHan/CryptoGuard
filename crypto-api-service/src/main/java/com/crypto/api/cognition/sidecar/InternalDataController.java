@@ -24,6 +24,7 @@ import com.crypto.cognition.evidence.source.ModelPredictionSource;
 import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.common.utils.DateTimeUtil;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -32,6 +33,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.math.BigDecimal;
 import java.util.*;
@@ -141,6 +143,9 @@ public class InternalDataController {
         try {
             LocalDateTime startTime = start == null || start.isBlank() ? null : parseTs(start);
             LocalDateTime endTime = end == null || end.isBlank() ? null : parseTs(end);
+            if (!clickHouseRepository.supportsCanonicalKlineInterval(tf)) {
+                throw new InvalidRequestParameterException("不支持请求的 K 线周期");
+            }
             CognitionRequestBudget.requireCurrentTime();
             List<Map<String, Object>> rows = clickHouseRepository.queryCanonicalKlineData(
                     symbol, tf, startTime, endTime, Math.max(1, Math.min(limit, 5000))).stream()
@@ -149,7 +154,7 @@ public class InternalDataController {
             return Map.of("klines", rows, "count", rows.size(),
                     "source", "canonical-kline", "provenance", "DERIVED");
         } catch (Exception e) {
-            rethrowInvalidParameter(e);
+            rethrowArgumentFailure(e);
             log.warn("internal/kline failed: reason={}", failureReason(e));
             return ResponseEntity.status(503).body(Map.of(
                     "klines", List.of(),
@@ -207,7 +212,7 @@ public class InternalDataController {
             return Map.of("alerts", rows.stream().map(AlertRecordPO::toDTO).toList(), "count", rows.size(),
                     "source", "mysql/alert_record", "provenance", "DERIVED");
         } catch (Exception e) {
-            rethrowInvalidParameter(e);
+            rethrowArgumentFailure(e);
             log.warn("internal/alerts failed: reason={}", failureReason(e));
             return ResponseEntity.status(503).body(Map.of(
                     "alerts", List.of(),
@@ -264,7 +269,7 @@ public class InternalDataController {
             return Map.of("events", rows, "count", rows.size(),
                     "source", "clickhouse/ads_arbitrage_alerts", "provenance", "DERIVED");
         } catch (Exception e) {
-            rethrowInvalidParameter(e);
+            rethrowArgumentFailure(e);
             log.warn("internal/arbitrage failed: reason={}", failureReason(e));
             return ResponseEntity.status(503).body(Map.of(
                     "events", List.of(),
@@ -307,7 +312,7 @@ public class InternalDataController {
             return Map.of("events", rows, "count", rows.size(),
                     "source", "clickhouse/dwd_onchain_transfer_norm", "provenance", "DERIVED");
         } catch (Exception e) {
-            rethrowInvalidParameter(e);
+            rethrowArgumentFailure(e);
             log.warn("internal/onchain failed: reason={}", failureReason(e));
             return ResponseEntity.status(503).body(Map.of(
                     "events", List.of(),
@@ -337,7 +342,7 @@ public class InternalDataController {
             response.put("label", prediction.get("signal"));
             return response;
         } catch (Exception e) {
-            rethrowInvalidParameter(e);
+            rethrowArgumentFailure(e);
             log.warn("internal/model/prediction failed: reason={}", failureReason(e));
             return ResponseEntity.status(503).body(Map.of(
                     "error", "internal_data_unavailable",
@@ -351,7 +356,7 @@ public class InternalDataController {
             @RequestParam(required = false) String signal,
             @RequestParam(defaultValue = "30") int horizonMinutes) {
         if (horizonMinutes <= 0) {
-            throw new IllegalArgumentException("后验期限必须为正整数");
+            throw new InvalidRequestParameterException("后验期限必须为正整数");
         }
         Map<String, Object> response = new LinkedHashMap<>();
         String normalizedSignal = normalizeDirectionSignal(signal);
@@ -400,7 +405,7 @@ public class InternalDataController {
             response.put("source", "clickhouse/ads_feature_snapshot_1m");
             return response;
         } catch (Exception e) {
-            rethrowInvalidParameter(e);
+            rethrowArgumentFailure(e);
             log.warn("internal/feature/snapshot failed: reason={}", failureReason(e));
             return ResponseEntity.status(503).body(Map.of(
                     "error", "internal_data_unavailable",
@@ -458,7 +463,7 @@ public class InternalDataController {
             return Map.of("events", rows, "count", rows.size(),
                     "source", "clickhouse/ads_dq_suspect_events", "provenance", "DERIVED");
         } catch (Exception e) {
-            rethrowInvalidParameter(e);
+            rethrowArgumentFailure(e);
             log.warn("internal/suspect failed: reason={}", failureReason(e));
             return ResponseEntity.status(503).body(Map.of(
                     "events", List.of(),
@@ -572,20 +577,21 @@ public class InternalDataController {
     }
 
     private static LocalDateTime parseTs(String s) {
+        LocalDateTime parsed;
         try {
-            LocalDateTime parsed = DateTimeUtil.parseUtcDateTimeFlexible(s);
-            if (parsed == null) {
-                throw new IllegalArgumentException("时间参数不能为空");
-            }
-            return parsed;
-        } catch (Exception e) {
-            throw new IllegalArgumentException("时间参数格式错误", e);
+            parsed = DateTimeUtil.parseUtcDateTimeFlexible(s);
+        } catch (DateTimeException e) {
+            throw new InvalidRequestParameterException("时间参数格式错误");
         }
+        if (parsed == null) {
+            throw new InvalidRequestParameterException("时间参数不能为空");
+        }
+        return parsed;
     }
 
-    private static void rethrowInvalidParameter(Exception e) {
-        if (e instanceof IllegalArgumentException invalidParameter) {
-            throw invalidParameter;
+    private static void rethrowArgumentFailure(Exception e) {
+        if (e instanceof IllegalArgumentException argumentFailure) {
+            throw argumentFailure;
         }
     }
 

@@ -4,6 +4,7 @@ import com.crypto.api.dto.AlertQueryDTO;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.api.repository.AlertIngestionReceiptMapper;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.security.CurrentUserContext;
@@ -98,16 +99,16 @@ public class AlertServiceImpl implements AlertService {
      *
      * @param queryDTO 查询条件对象，包含所有查询参数 and 分页信息
      * @return 分页结果，包含预警列表 and 分页信息
-     * @throws IllegalArgumentException 如果时间范围无效
+     * @throws InvalidRequestParameterException 如果时间范围无效
      */
     @Override
     public PageResult<AlertRecord> queryAlerts(AlertQueryDTO queryDTO) {
         // 初始化默认值（分页参数、排序参数等）
         queryDTO.initDefaults();
 
-        // 验证时间范围：开始时间必须早于结束时间
+        // 时间范围允许同一时点。
         if (!queryDTO.isValidTimeRange()) {
-            throw new IllegalArgumentException("Invalid time range: startTime must be before endTime");
+            throw new InvalidRequestParameterException("开始时间不能晚于结束时间");
         }
 
         // 构建MyBatis Plus查询条件

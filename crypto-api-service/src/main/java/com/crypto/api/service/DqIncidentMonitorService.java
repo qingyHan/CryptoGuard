@@ -4,6 +4,7 @@ import com.crypto.common.control.DqRemediationControl;
 import com.crypto.common.control.DqRemediationMeasure;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.common.exception.InvalidRequestParameterException;
 
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
@@ -191,11 +192,10 @@ public class DqIncidentMonitorService {
         boolean pauseExchange = command.pauseExchange();
         boolean forceLoadShedding = pauseExchange || command.forceLoadShedding();
         if (pauseExchange && exchange.isBlank()) {
-            throw new IllegalArgumentException("exchange is required to pause an exchange");
+            throw new InvalidRequestParameterException("暂停采集需要指定交易所");
         }
         if (!pauseExchange && !forceLoadShedding && suppressedSymbols.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "manual override must pause an exchange, shed load or suppress at least one symbol");
+            throw new InvalidRequestParameterException("人工处置需要暂停交易所、降载或抑制至少一个交易对");
         }
         String action = pauseExchange
                 ? "PAUSE_EXCHANGE_AND_REDUCE_LOAD"

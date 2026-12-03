@@ -1,5 +1,6 @@
 package com.crypto.cognition.sandbox;
 
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -68,15 +69,15 @@ public class ReplayShareService {
     public String shareReplay(String title, String description, String symbol,
                               LocalDateTime eventTime, String rawMutationSpec, String postOutcomeAnalysis) {
         if (title == null || title.isBlank() || title.length() > 128) {
-            throw new IllegalArgumentException("分享标题必须为 1–128 个字符");
+            throw new InvalidRequestParameterException("分享标题必须为 1–128 个字符");
         }
         String canonicalSymbol = SymbolUtils.normalizeSymbol(symbol);
         if (canonicalSymbol == null || canonicalSymbol.isBlank() || canonicalSymbol.length() > 16
                 || !canonicalSymbol.matches("^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}$")) {
-            throw new IllegalArgumentException("交易对必须为 1–16 个字符");
+            throw new InvalidRequestParameterException("交易对必须为 1–16 个字符");
         }
         if (eventTime == null) {
-            throw new IllegalArgumentException("事件时间不能为空");
+            throw new InvalidRequestParameterException("事件时间不能为空");
         }
         log.info("启动反事实回跑脱敏分享: symbol={}, titleLength={}", canonicalSymbol,
                 title.length());

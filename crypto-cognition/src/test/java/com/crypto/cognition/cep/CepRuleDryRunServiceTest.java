@@ -3,6 +3,7 @@ package com.crypto.cognition.cep;
 import com.crypto.cognition.port.outbound.CepHistoryReader;
 import com.crypto.common.cep.CepMetricObservation;
 import com.crypto.common.cep.CepMetricSeries;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -108,10 +109,19 @@ class CepRuleDryRunServiceTest {
 
     @Test
     void invalidRulesNeverReachStorageAndFormingReaderRowsAreNotAccepted() {
-        assertThrows(IllegalArgumentException.class,()->service.dryRun("{}"));
+        assertThrows(InvalidRequestParameterException.class, () -> service.dryRun("{}"));
         verifyNoInteractions(reader);
         when(reader.read(any(),any(),any())).thenReturn(List.of(bar(10,"100","101","1")));
         assertThrows(IllegalStateException.class,()->service.dryRun(rule(step("price",metric("PRICE_ABOVE","100",null)),null)));
+    }
+
+    @Test
+    void historyReaderArgumentFailurePropagatesUnchanged() {
+        var failure = new IllegalArgumentException("invalid stored history");
+        when(reader.read(any(), any(), any())).thenThrow(failure);
+        var rule = rule(step("price", metric("PRICE_ABOVE", "100", null)), null);
+
+        assertSame(failure, assertThrows(IllegalArgumentException.class, () -> service.dryRun(rule)));
     }
 
     private static String rule(String steps, Integer sequence) {

@@ -9,6 +9,7 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.exception.DataValidationException;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.cognition.cep.CepCompilationException;
 import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -294,10 +295,10 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @DisplayName("IllegalArgumentException → 400")
-    void handleIllegalArgument_returnsBadRequest() {
+    @DisplayName("已确认的无效参数返回通用 400")
+    void handleInvalidRequestParameterReturnsBadRequest() {
         ResponseEntity<ApiResponse<Void>> response =
-                handler.handleIllegalArgument(new IllegalArgumentException("参数不合法"));
+                handler.handleInvalidRequestParameter(new InvalidRequestParameterException("内部校验原因"));
 
         assertEquals(400, response.getStatusCode().value());
         assertEquals(400, Objects.requireNonNull(response.getBody()).getCode());
@@ -305,14 +306,15 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void handleIllegalArgumentDoesNotExposeSensitiveMessageInLogsOrResponse() {
+    void unknownIllegalArgumentExceptionDoesNotExposeSensitiveMessageInLogsOrResponse() {
         String message = "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'";
         AtomicReference<ResponseEntity<ApiResponse<Void>>> responseRef = new AtomicReference<>();
 
         String logText = captureGlobalExceptionHandlerLogs(() ->
-                responseRef.set(handler.handleIllegalArgument(new IllegalArgumentException(message))));
+                responseRef.set(handler.handleException(new IllegalArgumentException(message))));
 
-        assertEquals("请求参数不合法", Objects.requireNonNull(responseRef.get().getBody()).getMessage());
+        assertEquals(500, responseRef.get().getStatusCode().value());
+        assertEquals("服务器内部错误，请稍后重试", Objects.requireNonNull(responseRef.get().getBody()).getMessage());
         assertNoSensitivePayloadLogged(logText);
         assertTrue(logText.contains("IllegalArgumentException"));
     }
@@ -397,7 +399,7 @@ class GlobalExceptionHandlerTest {
     @Test
     @DisplayName("所有 handler 均返回 ApiResponse 统一格式（含 timestamp）")
     void allHandlers_returnApiResponseWithTimestamp() {
-        var r1 = handler.handleIllegalArgument(new IllegalArgumentException("x"));
+        var r1 = handler.handleInvalidRequestParameter(new InvalidRequestParameterException("x"));
         var r2 = handler.handleNullPointer(new NullPointerException("x"));
         var r3 = handler.handleException(new Exception("x"));
 
