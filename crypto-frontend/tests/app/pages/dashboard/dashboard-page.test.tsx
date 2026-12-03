@@ -429,6 +429,7 @@ describe('dashboard · reading and refreshing', () => {
     const pipeline = region('数据管道')
     const flink = await within(pipeline).findByTitle(/项未运行$/)
     expect(flink).toHaveAccessibleName(/^\d+ 项未运行$/)
+    expect(within(pipeline).getByText('1m K 线输出 4.2 条/秒')).toBeVisible()
     // Folded: the names are there for the asking, not on the station's line.
     const more = flink.closest('details')
     expect(more).not.toHaveAttribute('open')
@@ -451,6 +452,18 @@ describe('dashboard · reading and refreshing', () => {
     const exchanges = within(within(pipeline).getByRole('list', { name: '交易所' })).getAllByRole('listitem')
     expect(exchanges.map((item) => item.textContent)).toEqual(['Binance：在线', 'Bybit：在线', 'OKX：在线'])
     expect(within(pipeline).getByText(/个交易对来源充足$/)).toBeVisible()
+  })
+
+  it.each([
+    [undefined, 5, '1m K 线输出速率未知'],
+    ['FLINK_KLINE_1M_OUTPUT_OBSERVATIONS', 0, '1m K 线输出 0.0 条/秒'],
+  ])('shows the Flink output rate for scope %s and value %s', async (observationScope, recordsPerSecond, text) => {
+    serveDashboard({
+      overview: () => HttpResponse.json({ flink: { status: 'RUNNING', observationScope, recordsPerSecond } }),
+    })
+    await renderDashboard()
+
+    expect(await within(region('数据管道')).findByText(text)).toBeVisible()
   })
 
   it('says a pipeline stage it cannot read is unknown, not failed [B-D7-13→M39]', async () => {

@@ -119,16 +119,10 @@ class RedisKeysTest {
     void buildCrossModuleMonitorKeys_normal() {
         assertEquals("kafka:producer-observation:v1:crypto-trades",
                 RedisKeys.buildKafkaTopicObservationKey("crypto-trades"));
-        assertEquals("monitor:flink:subtask:2:last_update",
-                RedisKeys.buildFlinkSubtaskMetricKey(2, "last_update"));
         assertEquals("monitor:clickhouse:subtask:3:writes_per_second",
                 RedisKeys.buildClickHouseSubtaskMetricKey(3, "writes_per_second"));
-        assertEquals("monitor:throughput:subtask:1:latest",
-                RedisKeys.buildThroughputSubtaskLatestKey(1));
-        assertEquals("monitor:throughput:subtask:1:1700000000",
-                RedisKeys.buildThroughputSubtaskHistoryKey(1, 1_700_000_000L));
         assertThrows(IllegalArgumentException.class,
-                () -> RedisKeys.buildFlinkSubtaskMetricKey(-1, "last_update"));
+                () -> RedisKeys.buildClickHouseSubtaskMetricKey(-1, "last_update"));
         assertThrows(IllegalArgumentException.class,
                 () -> RedisKeys.buildKafkaTopicObservationKey("bad:topic"));
         assertEquals("okx:ticker:BTC-USDT", RedisKeys.buildOkxTickerKey("BTC-USDT"));

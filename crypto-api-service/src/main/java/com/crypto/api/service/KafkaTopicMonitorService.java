@@ -4,6 +4,7 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.monitoring.KafkaTopicObservation;
 import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -15,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,9 +29,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * 供监控接口和 release gate 统一复用。</p>
  */
 @Service
+@Slf4j
 public class KafkaTopicMonitorService {
 
     static final String RAW_TRADE_PRODUCER_ACKS = "RAW_TRADE_PRODUCER_ACKS";
+    static final String FLINK_KLINE_1M_OUTPUT_OBSERVATIONS = "FLINK_KLINE_1M_OUTPUT_OBSERVATIONS";
+    private static final List<Object> TOPIC_FIELDS = List.of(KafkaTopicObservation.COUNT,
+            KafkaTopicObservation.LAST_ACTIVITY_AT, KafkaTopicObservation.PRODUCER, KafkaTopicObservation.SERIES);
 
     private final StringRedisTemplate redisTemplate;
     private final Clock clock;
@@ -132,25 +138,80 @@ public class KafkaTopicMonitorService {
         );
     }
 
+    TopicSnapshot getKlineOutputObservation() {
+        return buildTopicSnapshot(KafkaTopics.CRYPTO_KLINE, false, true);
+    }
+
+    Map<String, Object> getKlineOutputHistory() {
+        long endSecond = clock.millis() / 1000L - 1L;
+        int seconds = KafkaTopicObservation.HISTORY_WINDOW_SECONDS;
+        long startSecond = endSecond - seconds + 1L;
+        List<Object> keys = new ArrayList<>(seconds);
+        for (long second = startSecond; second <= endSecond; second++) {
+            keys.add(KafkaTopicObservation.historyField(second));
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("observationScope", FLINK_KLINE_1M_OUTPUT_OBSERVATIONS);
+        data.put("observationTopic", KafkaTopics.CRYPTO_KLINE);
+        data.put("currentTimestamp", endSecond * 1000L);
+
+        List<Object> values = null;
+        try {
+            values = readFields(KafkaTopics.CRYPTO_KLINE, keys);
+        } catch (RuntimeException failure) {
+            log.warn("读取 Flink K 线输出历史失败: {}", failure.getClass().getSimpleName());
+        }
+
+        List<Map<String, Object>> history = new ArrayList<>(seconds);
+        int observedBuckets = 0;
+        for (int index = 0; index < seconds; index++) {
+            long second = startSecond + index;
+            Map<String, Object> point = new LinkedHashMap<>();
+            point.put("timestamp", second * 1000L);
+            if (values != null && values.get(index) instanceof String value) {
+                Long count = KafkaTopicObservation.historyCount(second, value);
+                if (count != null) {
+                    point.put("value", count);
+                    observedBuckets++;
+                    if (second == endSecond) {
+                        data.put("current", count);
+                    }
+                }
+            }
+            history.add(point);
+        }
+        data.put("history", history);
+        if (values == null) {
+            data.put("status", "UNAVAILABLE");
+            data.put("error", "吞吐量数据获取失败");
+        } else {
+            data.put("status", observedBuckets == 0 ? "UNOBSERVED" : "OBSERVED");
+            data.put("metricBucketCount", observedBuckets);
+        }
+        return data;
+    }
+
     private TopicSnapshot buildTopicSnapshot(String topic, boolean required, boolean observed) {
         long order = observationOrder.incrementAndGet();
-        Map<Object, Object> fields;
+        List<Object> fields;
         try {
-            fields = redisTemplate.opsForHash().entries(KafkaTopicObservation.key(topic));
+            fields = readFields(topic, TOPIC_FIELDS);
         } catch (RuntimeException failure) {
             observeRate(topic, order, null);
             throw failure;
         }
 
         long now = clock.millis();
-        Long count = MonitoringUtils.toNullableLong(fields.get(KafkaTopicObservation.COUNT));
-        Long lastActivity = MonitoringUtils.toNullableLong(fields.get(KafkaTopicObservation.LAST_ACTIVITY_AT));
-        String producer = fields.get(KafkaTopicObservation.PRODUCER) instanceof String value ? value.trim() : "";
-        UUID series = seriesId(fields.get(KafkaTopicObservation.SERIES));
+        Long count = MonitoringUtils.toNullableLong(fields.get(0));
+        Long lastActivity = MonitoringUtils.toNullableLong(fields.get(1));
+        String producer = fields.get(2) instanceof String value ? value.trim() : "";
+        UUID series = seriesId(fields.get(3));
         if (count == null || count <= 0L || lastActivity == null || lastActivity <= 0L || lastActivity > now
                 || producer.isEmpty() || series == null) {
             observeRate(topic, order, null);
-            String status = fields.isEmpty() ? (required ? "MISSING" : "UNOBSERVED") : "ERROR";
+            String status = fields.stream().allMatch(Objects::isNull)
+                    ? (required ? "MISSING" : "UNOBSERVED") : "ERROR";
             return new TopicSnapshot(topic, required, observed, false, null, null, null, null, status, "");
         }
 
@@ -159,6 +220,14 @@ public class KafkaTopicMonitorService {
         Double rate = observeRate(topic, order, fresh ? new Observation(now, count, lastActivity, series) : null);
         return new TopicSnapshot(topic, required, observed, fresh, count, rate, lastActivity, ageMs,
                 fresh ? "RUNNING" : "STALE", producer);
+    }
+
+    private List<Object> readFields(String topic, List<Object> fields) {
+        List<Object> values = redisTemplate.opsForHash().multiGet(KafkaTopicObservation.key(topic), fields);
+        if (values == null || values.size() != fields.size()) {
+            throw new IllegalStateException("Incomplete Redis topic observation reply");
+        }
+        return values;
     }
 
     private UUID seriesId(Object value) {
@@ -262,7 +331,11 @@ public class KafkaTopicMonitorService {
     ) {
         @JsonProperty("observationScope")
         public String observationScope() {
-            return KafkaTopics.CRYPTO_TRADES.equals(topic) ? RAW_TRADE_PRODUCER_ACKS : "FLINK_OUTPUT_OBSERVATIONS";
+            return switch (topic) {
+                case KafkaTopics.CRYPTO_TRADES -> RAW_TRADE_PRODUCER_ACKS;
+                case KafkaTopics.CRYPTO_KLINE -> FLINK_KLINE_1M_OUTPUT_OBSERVATIONS;
+                default -> "FLINK_OUTPUT_OBSERVATIONS";
+            };
         }
     }
 }

@@ -1,6 +1,5 @@
 package com.crypto.api.service;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -9,10 +8,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.data.redis.core.Cursor;
-import org.springframework.data.redis.core.ScanOptions;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -27,7 +22,6 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import org.mockito.quality.Strictness;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -35,7 +29,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 /**
  * 单元测试：FlinkMonitorService
  *
- * <p>使用 Mockito Mock RestTemplate 与 RedisTemplate，隔离 Flink REST API 和 Redis 依赖。</p>
+ * <p>使用替身隔离 Flink REST API。</p>
  */
 @DisplayName("FlinkMonitorService")
 @ExtendWith(MockitoExtension.class)
@@ -45,25 +39,13 @@ class FlinkMonitorServiceTest {
     @Mock
     private RestTemplate flinkRestTemplate;
 
-    @Mock
-    private StringRedisTemplate redisTemplate;
-
-    @Mock
-    private ValueOperations<String, String> valueOps;
-
     @InjectMocks
     private FlinkMonitorService flinkMonitorService;
-
-    @BeforeEach
-    void setUp() {
-        when(redisTemplate.opsForValue()).thenReturn(valueOps);
-        when(valueOps.get(anyString())).thenReturn(null);
-    }
 
     // ─── getJobStats ────────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("getJobStats: Flink REST 不可达 → status=DISCONNECTED, jobs 非空")
+    @DisplayName("getJobStats: Flink REST 不可达 → status=DISCONNECTED, jobs 为空")
     void getJobStats_flinkUnreachable_returnsDisconnected() {
         when(flinkRestTemplate.exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType()))
                 .thenThrow(new RestClientException("Connection refused"));
@@ -73,7 +55,7 @@ class FlinkMonitorServiceTest {
         assertThat(stats.get("status")).isEqualTo("DISCONNECTED");
         assertThat(stats.get("lastCheckpointTime")).isNull();
         assertThat(stats.get("checkpointTimeStatus")).isEqualTo("UNKNOWN");
-        assertThat(stats.get("jobs")).isNotNull();
+        assertThat(stats.get("jobs")).isEqualTo(List.of());
     }
 
     @Test
@@ -282,15 +264,16 @@ class FlinkMonitorServiceTest {
     }
 
     @Test
-    @DisplayName("getJobStats: 作业列表为空 → 返回兜底作业条目")
-    void getJobStats_emptyJobs_returnsFallbackEntry() {
+    @DisplayName("getJobStats: 作业列表为空 → 保留空列表")
+    void emptyJobInventoryDoesNotInventAJob() {
         Map<String, Object> body = Map.of("jobs", List.of());
         mockFlinkResponse(body);
 
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
         List<?> jobs = (List<?>) stats.get("jobs");
-        assertThat(jobs).isNotEmpty();
+        assertThat(jobs).isEmpty();
+        assertThat(stats).containsEntry("status", "STARTING");
     }
 
     @Test
@@ -310,33 +293,18 @@ class FlinkMonitorServiceTest {
     }
 
     @Test
-    @DisplayName("getJobStats: 聚合新鲜 subtask 的 recordsPerSecond")
-    void getJobStats_redisHasFreshSubtaskRps_rpsPopulated() {
-        mockSubtaskMetrics(System.currentTimeMillis() - 5_000L, "1234.5");
-        when(flinkRestTemplate.exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType()))
-                .thenThrow(new RestClientException("no flink"));
-
-        Map<String, Object> stats = flinkMonitorService.getJobStats();
-
-        assertThat(((Number) stats.get("recordsPerSecond")).doubleValue()).isEqualTo(1234.5);
-    }
-
-    @Test
-    @DisplayName("getJobStats: Redis 指标失败不应覆盖 Flink REST 作业状态")
-    void getJobStats_redisMetricsFail_restStatusStillAvailable() {
-        when(redisTemplate.scan(ArgumentMatchers.any(ScanOptions.class)))
-                .thenThrow(new RuntimeException("Redis connection failed"));
+    @DisplayName("getJobStats: REST 作业列表不带推测的吞吐量")
+    void jobStatsDoNotInventPerJobThroughput() {
         mockFlinkResponse(Map.of("jobs", List.of(
                 job("Kline Aggregation Job", "RUNNING", "job-001"),
-                job("Trade Ingest Job", "RUNNING", "job-002"),
-                job("DWD ETL Job", "RUNNING", "job-003"),
-                job("Feature Snapshot Job", "RUNNING", "job-004"))));
+                job("DWD ETL Job", "RUNNING", "job-002"))));
 
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
-        assertThat(stats.get("status")).isEqualTo("RUNNING");
-        assertThat(stats.get("recordsPerSecond")).isEqualTo(0.0d);
-        assertThat(stats.get("metricActiveSubtasks")).isEqualTo(0);
+        assertThat(stats).doesNotContainKeys("observationScope", "recordsProcessed", "recordsPerSecond");
+        assertThat((List<?>) stats.get("jobs")).hasSize(2).allSatisfy(job ->
+                assertThat(((Map<?, ?>) job).keySet().stream().map(String::valueOf).toList())
+                        .doesNotContain("recordsProcessed", "recordsPerSecond", "throughput", "totalProcessed"));
     }
 
     @Test
@@ -348,56 +316,7 @@ class FlinkMonitorServiceTest {
 
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
-        // 非 2xx → jobs 为空 → 兜底条目
-        List<?> jobs = (List<?>) stats.get("jobs");
-        assertThat(jobs).isNotEmpty(); // 兜底
-    }
-
-    // ─── isAvailable ────────────────────────────────────────────────────────
-
-    @Test
-    @DisplayName("isAvailable: Redis 有最近 subtask 时间戳 → true")
-    void isAvailable_recentTimestamp_returnsTrue() {
-        mockSubtaskMetrics(System.currentTimeMillis() - 30_000L, "1.0");
-
-        assertThat(flinkMonitorService.isAvailable()).isTrue();
-    }
-
-    @Test
-    @DisplayName("isAvailable: subtask 时间戳超过 120s → false")
-    void isAvailable_staleTimestamp_returnsFalse() {
-        mockSubtaskMetrics(System.currentTimeMillis() - 180_000L, "1.0");
-
-        assertThat(flinkMonitorService.isAvailable()).isFalse();
-    }
-
-    @Test
-    @DisplayName("isAvailable: Redis 无 subtask 时间戳 → false")
-    void isAvailable_nullTimestamp_returnsFalse() {
-        assertThat(flinkMonitorService.isAvailable()).isFalse();
-    }
-
-    @Test
-    @DisplayName("isAvailable: Redis 抛出异常 → false（不传播异常）")
-    void isAvailable_redisThrows_returnsFalse() {
-        when(redisTemplate.scan(ArgumentMatchers.any(ScanOptions.class)))
-                .thenThrow(new RuntimeException("Redis connection failed"));
-
-        assertThat(flinkMonitorService.isAvailable()).isFalse();
-    }
-
-    // ─── helpers ────────────────────────────────────────────────────────────
-
-    private void mockSubtaskMetrics(long lastUpdate, String recordsPerSecond) {
-        String lastUpdateKey = "monitor:flink:subtask:0:last_update";
-        String rpsKey = "monitor:flink:subtask:0:records_per_second";
-        @SuppressWarnings("unchecked")
-        Cursor<String> cursor = mock(Cursor.class);
-        when(redisTemplate.scan(ArgumentMatchers.any(ScanOptions.class))).thenReturn(cursor);
-        when(cursor.hasNext()).thenReturn(true, false);
-        when(cursor.next()).thenReturn(lastUpdateKey);
-        when(valueOps.multiGet(List.of(lastUpdateKey))).thenReturn(List.of(String.valueOf(lastUpdate)));
-        when(valueOps.multiGet(List.of(rpsKey))).thenReturn(List.of(recordsPerSecond));
+        assertThat(stats).containsEntry("status", "DISCONNECTED").containsEntry("jobs", List.of());
     }
 
     private void mockFlinkResponse(Map<String, Object> body) {

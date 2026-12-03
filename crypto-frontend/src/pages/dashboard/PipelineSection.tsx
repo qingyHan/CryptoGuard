@@ -208,8 +208,7 @@ function WriteObservationScope({ tables }: { tables: readonly string[] }): React
 
 /**
  * The data pipeline as it runs: the exchanges feed Kafka, Flink derives from it, ClickHouse stores the
- * results and alerts come out the end. Every station gives the same kind of figure, a rate per second
- * plus how fresh it is, and says when it cannot be read.
+ * results and alerts come out the end. Each station shows the figures and freshness it observes.
  */
 export function PipelineSection({
   pipeline,
@@ -297,7 +296,8 @@ export function PipelineSection({
               },
               { figures: [ago(kafka.lastMessageAt, '最近消息')] },
             ],
-      outflow: flink?.ratePerSecond,
+      // Kafka consumption by Flink has no edge-specific rate in the overview.
+      outflow: undefined,
     },
     {
       key: 'flink',
@@ -312,7 +312,9 @@ export function PipelineSection({
               {
                 figures: [
                   `作业 ${String(flink.runningRequiredJobs.length)} / ${String(flink.requiredJobs.length)}`,
-                  rate(flink.ratePerSecond, '条/秒'),
+                  flink.klineOutputRatePerSecond === undefined
+                    ? '1m K 线输出速率未知'
+                    : `1m K 线输出 ${rate(flink.klineOutputRatePerSecond, '条/秒')}`,
                 ],
                 extra:
                   missing.length === 0 ? undefined : (

@@ -27,9 +27,11 @@ function kafkaOf(value: unknown): KafkaStage | undefined {
 
 function flinkOf(value: unknown): FlinkStage | undefined {
   if (!isRecord(value)) return undefined
+  const rate =
+    value['observationScope'] === 'FLINK_KLINE_1M_OUTPUT_OBSERVATIONS' ? numberAt(value, 'recordsPerSecond') : undefined
   return {
     health: stageHealthOf(stringAt(value, 'status')),
-    ratePerSecond: numberAt(value, 'recordsPerSecond'),
+    klineOutputRatePerSecond: rate !== undefined && rate >= 0 ? rate : undefined,
     requiredJobs: stringsAt(value, 'requiredJobs'),
     runningRequiredJobs: stringsAt(value, 'runningRequiredJobs'),
     failedJobs: countAt(value, 'failedJobCount'),

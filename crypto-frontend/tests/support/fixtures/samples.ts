@@ -286,6 +286,7 @@ const analyst = {
 
 const MONITOR_CAPTURE =
   'capture: crypto-api-service DataFlowMonitorController / MonitorController on the local compose stack, 2026-10-20 (trimmed to the fields read, plus some that must be ignored)'
+const MONITOR_OVERVIEW_SOURCE = `${MONITOR_CAPTURE}; Flink output evidence adapted to the REV-98 scope contract`
 const ALERT_CAPTURE = 'capture: crypto-api-service AlertController on the local compose stack, 2026-10-20 (trimmed)'
 const WORKSPACE_CAPTURE =
   'capture: crypto-api-service AlertController / AlertNotificationController on the local compose stack, 2026-10-21 (trimmed)'
@@ -310,6 +311,7 @@ function flinkOf(running: number) {
   ]
   return {
     status: running === required.length ? 'RUNNING' : 'DEGRADED',
+    observationScope: 'FLINK_KLINE_1M_OUTPUT_OBSERVATIONS',
     recordsPerSecond: 4.15,
     recordsProcessed: 112,
     requiredJobs: required,
@@ -320,7 +322,7 @@ function flinkOf(running: number) {
     lastCheckpointTime: 1_760_753_040_000,
     checkpointTimeStatus: 'OBSERVED',
     hasDuplicateActiveJobs: false,
-    jobs: [{ jobId: '90ed714c', name: 'Feature Snapshot Job', status: 'RUNNING', recordsPerSecond: 4.15 }],
+    jobs: [{ jobId: '90ed714c', name: 'Feature Snapshot Job', status: 'RUNNING' }],
   }
 }
 
@@ -817,7 +819,7 @@ const SAMPLES = {
     body: { code: 403, message: '权限不足，拒绝访问', timestamp: '2026-10-18T02:05:00Z' },
   },
   'monitor/overview.ok': {
-    source: MONITOR_CAPTURE,
+    source: MONITOR_OVERVIEW_SOURCE,
     status: 200,
     headers: traced('trace-overview'),
     body: pipelineOverview(7),
@@ -857,7 +859,7 @@ const SAMPLES = {
     },
   },
   'monitor/overview.flink-short': {
-    source: MONITOR_CAPTURE,
+    source: MONITOR_OVERVIEW_SOURCE,
     status: 200,
     headers: traced('trace-overview-short'),
     body: pipelineOverview(5),

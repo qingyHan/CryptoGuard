@@ -1,17 +1,14 @@
 package com.crypto.api.service;
 
 import com.crypto.api.repository.StorageStatsRepository;
-import com.crypto.api.service.support.RedisScanSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.constants.KafkaTopics;
-import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -133,12 +130,37 @@ public class DataFlowMonitorService {
     }
 
     /**
-     * 获取Flink作业统计 — 委托给 {@link FlinkMonitorService}。
+     * 获取 Flink REST 作业统计和独立的 1 分钟 K 线输出观测。
      *
      * @return Flink作业统计信息
      */
     public Map<String, Object> getFlinkJobStats() {
-        return flinkMonitorService.getJobStats();
+        Map<String, Object> stats = new HashMap<>(flinkMonitorService.getJobStats());
+        stats.put("observationScope", KafkaTopicMonitorService.FLINK_KLINE_1M_OUTPUT_OBSERVATIONS);
+        stats.put("observationTopic", KafkaTopics.CRYPTO_KLINE);
+        KafkaTopicMonitorService.TopicSnapshot observation;
+        try {
+            observation = kafkaTopicMonitorService.getKlineOutputObservation();
+        } catch (RuntimeException failure) {
+            log.warn("读取 Flink K 线输出观测失败: {}", failure.getClass().getSimpleName());
+            stats.put("observationStatus", "UNAVAILABLE");
+            return stats;
+        }
+        String observationStatus = switch (observation.status()) {
+            case "RUNNING" -> "OBSERVED";
+            case "STALE" -> "STALE";
+            case "ERROR" -> "UNAVAILABLE";
+            default -> "UNOBSERVED";
+        };
+        stats.put("observationStatus", observationStatus);
+        if (observation.messagesReceived() != null) {
+            stats.put("recordsProcessed", observation.messagesReceived());
+            stats.put("lastMetricUpdate", observation.lastMessageTime());
+        }
+        if (observation.messagesPerSecond() != null) {
+            stats.put("recordsPerSecond", observation.messagesPerSecond());
+        }
+        return stats;
     }
 
     /**
@@ -328,67 +350,16 @@ public class DataFlowMonitorService {
     /**
      * 获取实时吞吐量数据
      * <p>
-     * 获取最近60秒的吞吐量历史数据，用于前端绘制实时吞吐量图表。
+     * 获取最近 60 个已结束的秒中的 Flink 1 分钟 K 线输出观测。
      * <p>
-     * 数据来源：聚合 Redis 中每个 Flink subtask 的秒级分桶，避免多并行实例互相覆盖。
+     * 只返回实际写入生产侧观测的计数。
      * <p>
      * 示例请求：{@code GET /api/monitor/throughput}
      *
      * @return 吞吐量数据Map，包含历史数据数组和当前值
      */
     public Map<String, Object> getThroughputData() {
-        Map<String, Object> data = new HashMap<>();
-
-        try {
-            long now = System.currentTimeMillis();
-            long nowSecond = now / 1000L;
-            long firstSecond = nowSecond - 59L;
-            Map<Long, Double> totalsBySecond = new HashMap<>();
-            Map<String, String> buckets = RedisScanSupport.scanValues(
-                    redisTemplate,
-                    RedisKeys.THROUGHPUT_SUBTASK_PREFIX + "*:*",
-                    10_000);
-            for (Map.Entry<String, String> entry : buckets.entrySet()) {
-                String key = entry.getKey();
-                int separator = key.lastIndexOf(':');
-                if (separator < 0 || separator == key.length() - 1) {
-                    continue;
-                }
-                try {
-                    long epochSecond = Long.parseLong(key.substring(separator + 1));
-                    if (epochSecond >= firstSecond && epochSecond <= nowSecond) {
-                        totalsBySecond.merge(
-                                epochSecond,
-                                MonitoringUtils.toDouble(entry.getValue()),
-                                Double::sum);
-                    }
-                } catch (NumberFormatException ignored) {
-                    // latest、last_update 等非历史分桶不参与秒级聚合。
-                }
-            }
-
-            for (int i = 59; i >= 0; i--) {
-                totalsBySecond.putIfAbsent(nowSecond - i, 0.0d);
-            }
-
-            List<Map<String, Object>> throughputHistory = new ArrayList<>(60);
-            for (long second = firstSecond; second <= nowSecond; second++) {
-                Map<String, Object> point = new HashMap<>();
-                point.put("timestamp", second * 1000L);
-                point.put("value", totalsBySecond.getOrDefault(second, 0.0d));
-                throughputHistory.add(point);
-            }
-
-            data.put("history", throughputHistory);
-            data.put("current", totalsBySecond.getOrDefault(nowSecond, 0.0d));
-            data.put("metricBucketCount", buckets.size());
-
-        } catch (Exception e) {
-            log.error("获取吞吐量数据失败：{}", e.getMessage(), e);
-            data.put("error", "吞吐量数据获取失败");
-        }
-
-        return data;
+        return kafkaTopicMonitorService.getKlineOutputHistory();
     }
 
     /**

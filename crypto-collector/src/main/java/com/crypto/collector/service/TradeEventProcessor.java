@@ -3,14 +3,11 @@ package com.crypto.collector.service;
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.entity.TradeDlqEnvelope;
-import com.crypto.common.monitoring.KafkaTopicObservation;
 import com.crypto.common.utils.JsonUtil;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -20,7 +17,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingDeque;
@@ -56,11 +52,9 @@ import org.springframework.messaging.support.MessageBuilder;
 public class TradeEventProcessor {
 
     private static final int DEFAULT_HOT_KEY_SNAPSHOT_LIMIT = 5;
-    private static final DefaultRedisScript<Long> PUBLISH_KAFKA_OBSERVATION =
-            new DefaultRedisScript<>(KafkaTopicObservation.UPDATE_SCRIPT, Long.class);
 
     private final KafkaTemplate<String, String>     kafkaTemplate;
-    private final StringRedisTemplate              redisTemplate;
+    private final KafkaAckObservationPublisher     kafkaAckObservationPublisher;
     private final SourceMarketStateWriter          sourceMarketStateWriter;
     private final LakehouseArchiveService           lakehouseArchiveService;
     private final LakehouseParquetArchiveService    lakehouseParquetArchiveService;
@@ -191,9 +185,9 @@ public class TradeEventProcessor {
             LakehouseArchiveService lakehouseArchiveService,
             LakehouseParquetArchiveService lakehouseParquetArchiveService,
             TradeEventEnricher tradeEventEnricher,
-            StringRedisTemplate redisTemplate) {
+            KafkaAckObservationPublisher kafkaAckObservationPublisher) {
         this.kafkaTemplate               = kafkaTemplate;
-        this.redisTemplate               = redisTemplate;
+        this.kafkaAckObservationPublisher = kafkaAckObservationPublisher;
         this.sourceMarketStateWriter     = sourceMarketStateWriter;
         this.lakehouseArchiveService     = lakehouseArchiveService;
         this.lakehouseParquetArchiveService = lakehouseParquetArchiveService;
@@ -592,13 +586,7 @@ public class TradeEventProcessor {
             pendingKafkaAcks = 0;
             pendingLastKafkaAckAtMs = 0;
         }
-        try {
-            redisTemplate.execute(PUBLISH_KAFKA_OBSERVATION, List.of(KafkaTopicObservation.key(KafkaTopics.CRYPTO_TRADES)),
-                    Long.toString(count), Long.toString(lastAckAt), "CollectorService", UUID.randomUUID().toString());
-        } catch (RuntimeException ex) {
-            // The update may have reached Redis before the connection failed. Retrying could count it twice.
-            log.warn("Kafka ACK observation write failed: batchSize={}", count, ex);
-        }
+        kafkaAckObservationPublisher.publish(count, lastAckAt);
     }
 
     public long getLastKafkaAckAtMs(long generation) {

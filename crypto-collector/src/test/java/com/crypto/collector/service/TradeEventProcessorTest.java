@@ -440,7 +440,7 @@ class TradeEventProcessorTest {
                 lakehouseArchiveService,
                 lakehouseParquetArchiveService,
                 tradeEventEnricher,
-                redisTemplate);
+                new KafkaAckObservationPublisher(redisTemplate));
 
         ReflectionTestUtils.setField(tradeEventProcessor, "redisErrorLogIntervalMs", 30_000L);
         ReflectionTestUtils.setField(tradeEventProcessor, "ingressPressureThresholdRatio", 0.95d);

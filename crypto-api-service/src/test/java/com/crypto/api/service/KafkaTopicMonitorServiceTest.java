@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.monitoring.KafkaTopicObservation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,10 +14,12 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
@@ -42,11 +45,14 @@ class KafkaTopicMonitorServiceTest {
     @BeforeEach
     void setUp() {
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.entries(anyString())).thenAnswer(invocation -> {
+        when(hashOperations.multiGet(anyString(), anyList())).thenAnswer(invocation -> {
             if (redisUnavailable) {
                 throw new RedisConnectionFailureException("offline");
             }
-            return observations.getOrDefault(invocation.getArgument(0), Map.of());
+            Map<Object, Object> fields = observations.get(invocation.getArgument(0));
+            return invocation.<List<Object>>getArgument(1).stream()
+                    .map(key -> fields == null ? null : fields.get(key))
+                    .toList();
         });
         when(clock.millis()).thenAnswer(invocation -> now);
         service = new KafkaTopicMonitorService(redisTemplate, clock);
@@ -188,6 +194,57 @@ class KafkaTopicMonitorServiceTest {
 
         now -= 1_000L;
         assertThat(rawSnapshot().messagesPerSecond()).isNull();
+    }
+
+    @Test
+    void klineOutputLookupIsIndependentOfGateTopics() {
+        mockTopic(KafkaTopics.CRYPTO_KLINE, 42L, now, "KlineAggregationJob");
+
+        assertThat(service.evaluate().topics()).doesNotContainKey(KafkaTopics.CRYPTO_KLINE);
+        KafkaTopicMonitorService.TopicSnapshot snapshot = service.getKlineOutputObservation();
+        assertThat(snapshot.messagesReceived()).isEqualTo(42L);
+        assertThat(snapshot.observationScope()).isEqualTo("FLINK_KLINE_1M_OUTPUT_OBSERVATIONS");
+    }
+
+    @Test
+    void historyShowsOnlyValidatedCompleteSecondCounts() {
+        long thisSecond = now / 1000L;
+        String key = KafkaTopicObservation.key(KafkaTopics.CRYPTO_KLINE);
+        Map<Object, Object> fields = new HashMap<>(Map.of(
+                KafkaTopicObservation.historyField(thisSecond), thisSecond + ":100",
+                KafkaTopicObservation.historyField(thisSecond - 2), (thisSecond - 2) + ":12",
+                KafkaTopicObservation.historyField(thisSecond - 4), (thisSecond - 4) + ":0",
+                KafkaTopicObservation.historyField(thisSecond - 5), (thisSecond - 65) + ":7"));
+        observations.put(key, fields);
+
+        Map<String, Object> result = service.getKlineOutputHistory();
+
+        assertThat(result).containsEntry("status", "OBSERVED")
+                .containsEntry("observationScope", "FLINK_KLINE_1M_OUTPUT_OBSERVATIONS")
+                .containsEntry("observationTopic", "crypto-kline")
+                .containsEntry("metricBucketCount", 1)
+                .containsEntry("currentTimestamp", (thisSecond - 1) * 1000L)
+                .doesNotContainKey("current");
+        List<?> history = (List<?>) result.get("history");
+        assertThat(history).hasSize(60);
+        assertThat(history.getFirst()).isEqualTo(Map.of("timestamp", (thisSecond - 60) * 1000L));
+        assertThat(history.get(58)).isEqualTo(Map.of("timestamp", (thisSecond - 2) * 1000L, "value", 12L));
+        assertThat(history.get(56)).isEqualTo(Map.of("timestamp", (thisSecond - 4) * 1000L));
+        assertThat(history.get(55)).isEqualTo(Map.of("timestamp", (thisSecond - 5) * 1000L));
+        assertThat(history.getLast()).isEqualTo(Map.of("timestamp", (thisSecond - 1) * 1000L));
+
+        fields.put(KafkaTopicObservation.historyField(thisSecond - 1), (thisSecond - 1) + ":8");
+        assertThat(service.getKlineOutputHistory()).containsEntry("current", 8L);
+    }
+
+    @Test
+    void historyDistinguishesEmptyReadFromRedisFailure() {
+        assertThat(service.getKlineOutputHistory()).containsEntry("status", "UNOBSERVED")
+                .containsEntry("metricBucketCount", 0).doesNotContainKeys("current", "error");
+
+        redisUnavailable = true;
+        assertThat(service.getKlineOutputHistory()).containsEntry("status", "UNAVAILABLE")
+                .containsEntry("error", "吞吐量数据获取失败").doesNotContainKeys("current", "metricBucketCount");
     }
 
     private KafkaTopicMonitorService.TopicSnapshot rawSnapshot() {

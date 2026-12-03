@@ -69,8 +69,10 @@ class RuntimeLineageServiceTest {
         assertEquals(0.0d, nodes.get("OKX WS").get("throughputPerSecond"));
         assertFalse(nodes.get("crypto-trades-dwd (cleaned)").containsKey("throughputPerSecond"));
         assertEquals("RUNNING", nodes.get("crypto-kline (Kafka)").get("status"));
+        assertEquals(20.0d, nodes.get("crypto-kline (Kafka)").get("throughputPerSecond"));
         assertEquals("DEGRADED", nodes.get("dws_kline_1m").get("status"));
         assertEquals("RUNNING", nodes.get("FeatureSnapshotJob").get("status"));
+        assertFalse(nodes.get("FeatureSnapshotJob").containsKey("throughputPerSecond"));
         assertEquals("STOPPED", nodes.get("CrossExchangeArbitrageJob").get("status"));
         assertEquals("STALE", nodes.get("WebSocket Push").get("status"));
         assertFalse(nodes.get("WebSocket Push").containsKey("throughputPerSecond"));

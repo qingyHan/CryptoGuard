@@ -11,7 +11,7 @@ const pipeline = (flink: PipelineOverview['health']): PipelineOverview => ({
   kafka: { health: 'ok', ratePerSecond: 228.8, lag: 0, lastMessageAt: 1 },
   flink: {
     health: flink,
-    ratePerSecond: 40,
+    klineOutputRatePerSecond: undefined,
     requiredJobs: ['Trade Ingest Job'],
     runningRequiredJobs: ['Trade Ingest Job'],
     failedJobs: 0,

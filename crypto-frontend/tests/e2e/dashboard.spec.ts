@@ -16,7 +16,13 @@ test.describe('dashboard [B-D7-18]', () => {
     await expect(page.getByRole('heading', { name: '有问题需要立即处理', level: 2 })).toBeVisible()
     const bitcoin = page.getByRole('article', { name: 'BTC 融合行情' })
     await expect(bitcoin.getByText('67,412.50')).toBeVisible()
-    await expect(page.getByRole('region', { name: '数据管道' }).getByText('作业 7 / 7')).toBeVisible()
+    const pipeline = page.getByRole('region', { name: '数据管道' })
+    await expect(pipeline.getByText('作业 7 / 7')).toBeVisible()
+    await expect(pipeline.getByText('1m K 线输出 4.2 条/秒')).toBeVisible()
+    await expect(pipeline.getByRole('listitem').filter({ hasText: 'Kafka' }).locator('line')).toHaveAttribute(
+      'stroke-dasharray',
+      '4 6',
+    )
     const scope = page.getByTitle('ClickHouse 写入观测范围')
     await scope.focus()
     await page.keyboard.press('Enter')

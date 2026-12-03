@@ -35,6 +35,7 @@ describe('pipeline overview', () => {
       lastMessageAt: 1_760_753_099_000,
     })
     expect(overview.flink?.runningRequiredJobs).toHaveLength(7)
+    expect(overview.flink?.klineOutputRatePerSecond).toBe(4.15)
     expect(overview.flink?.lastCheckpointAt).toBe(1_760_753_040_000)
     expect(overview.clickhouse).toEqual({
       health: 'ok',
@@ -52,6 +53,17 @@ describe('pipeline overview', () => {
       'Dq Diagnostic & Self-Healing Job',
       'Cross Source Validator — Multi-Exchange Price Verification',
     ])
+  })
+
+  it.each([
+    [undefined, 5, undefined],
+    ['OTHER_SCOPE', 5, undefined],
+    ['FLINK_KLINE_1M_OUTPUT_OBSERVATIONS', null, undefined],
+    ['FLINK_KLINE_1M_OUTPUT_OBSERVATIONS', -1, undefined],
+    ['FLINK_KLINE_1M_OUTPUT_OBSERVATIONS', 0, 0],
+  ])('reads the Flink K-line rate for scope %s and value %s', (observationScope, recordsPerSecond, expected) => {
+    const overview = pipelineOverviewOf({ flink: { status: 'RUNNING', observationScope, recordsPerSecond } })
+    expect(overview.flink).toMatchObject({ health: 'ok', klineOutputRatePerSecond: expected })
   })
 
   it('keeps a missing or malformed ClickHouse write scope unknown instead of inventing monitored tables', () => {

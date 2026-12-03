@@ -45,7 +45,8 @@ export interface KafkaStage {
 
 export interface FlinkStage {
   health: StageHealth
-  ratePerSecond: number | undefined
+  /** Observed output rate for the one-minute K-line topic. */
+  klineOutputRatePerSecond: number | undefined
   /** The jobs the platform needs, and which of them are running. */
   requiredJobs: readonly string[]
   runningRequiredJobs: readonly string[]

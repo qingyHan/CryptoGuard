@@ -551,6 +551,7 @@ def test_cross_module_redis_market_and_health_keys_use_common_contract():
         '"monitor:kafka:messages_per_second"',
         '"monitor:kafka:last_message_time"',
         '"monitor:kafka:topic:',
+        '"kafka:producer-observation:',
         '"monitor:flink:records_processed"',
         '"monitor:flink:subtask:',
         '"monitor:clickhouse:records_written"',
@@ -619,15 +620,14 @@ def test_cross_module_redis_market_values_use_explicit_string_contract():
     collector_monitor = read(
         "crypto-collector/src/main/java/com/crypto/collector/service/CollectorMonitorDaemon.java"
     )
-    flink_monitor = read(
-        "crypto-api-service/src/main/java/com/crypto/api/service/FlinkMonitorService.java"
+    kafka_observer = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/KafkaTopicMonitorService.java"
     )
     assert "RedisTemplate<String, Object>" not in collector_service
     assert "RedisTemplate<String, Object>" not in collector_monitor
     assert "StringRedisTemplate" in collector_service
     assert "StringRedisTemplate" in collector_monitor
-    assert "RedisScanSupport.scanValues" in flink_monitor
-    assert 'FLINK_SUBTASK_MONITOR_PREFIX + "*:last_update"' in flink_monitor
+    assert "StringRedisTemplate" in kafka_observer
 
     source_roots = [
         ROOT / "crypto-api-service" / "src" / "main" / "java",

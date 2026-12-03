@@ -58,6 +58,12 @@ Java 仅输出白名单字段，密钥、端点与模型原文不返回。Sideca
 无检查点、查询失败、缺少必需作业或未来完成时间时为未知，不补当前时间；`checkpointTimeStatus` 为 `OBSERVED`/`UNKNOWN`。
 逐作业 `requiredJobLastCheckpointTimes` 的未知值也不表示为零时刻。作业 RUNNING 只证明运行状态，不能证明检查点完整；发布门禁仍独立检查计数、必需作业和检查点年龄。
 
+### Flink 一分钟 K 线输出观测
+
+`GET /api/monitor/flink/jobs` 与运行总览的 `flink` 在有证据时提供 `recordsProcessed`、`recordsPerSecond` 和 `lastMetricUpdate`。`observationScope=FLINK_KLINE_1M_OUTPUT_OBSERVATIONS` 及 `observationTopic=crypto-kline` 指明读数来自该主题输出旁路。累计数从 Redis 观测序列建立起计算，可包含重放。速率缺测时省略。作业列表保留 Flink REST 提供的身份、状态等证据，作业血缘只在具有相应数据来源的节点显示吞吐。
+
+`GET /api/monitor/throughput` 返回同一观测范围内最近 60 个完整秒。`history` 每项都带 `timestamp`，成功记录的秒才带 `value`。`currentTimestamp` 是最后一个完整秒，`current` 仅在该秒有观测时给出。`metricBucketCount` 计有效分桶。`status` 为 `OBSERVED`、`UNOBSERVED` 或 `UNAVAILABLE`，Redis 读取失败时省略计数和分桶值。一次批写可补入仍保留的原观测秒。各值表示记录到的输出次数，Kafka 事务和 K 线缓存各有独立确认路径。
+
 ### 源健康快照时点资格
 
 `GET /api/monitor/sources` 的 `updatedAt` 只保留 Collector 生产时间（毫秒），缺失时不补当前时间。

@@ -106,18 +106,10 @@ public final class RedisKeys {
     /** Kafka 生产侧观测哈希前缀。 */
     private static final String KAFKA_TOPIC_OBSERVATION_PREFIX = "kafka:producer-observation:v1:";
 
-    /** Flink Redis sink 已处理记录总数。 */
-    public static final String FLINK_RECORDS_PROCESSED = "monitor:flink:records_processed";
-    /** Flink subtask 监控前缀：monitor:flink:subtask:{index}:{metric}。 */
-    public static final String FLINK_SUBTASK_MONITOR_PREFIX = "monitor:flink:subtask:";
-
     /** ClickHouse sink 已写入记录总数。 */
     public static final String CLICKHOUSE_RECORDS_WRITTEN = "monitor:clickhouse:records_written";
     /** ClickHouse subtask 监控前缀：monitor:clickhouse:subtask:{index}:{metric}。 */
     public static final String CLICKHOUSE_SUBTASK_MONITOR_PREFIX = "monitor:clickhouse:subtask:";
-
-    /** Flink 吞吐历史前缀：monitor:throughput:subtask:{index}:{second}。 */
-    public static final String THROUGHPUT_SUBTASK_PREFIX = "monitor:throughput:subtask:";
 
     /** API 的 OKX ticker 短期回退缓存。 */
     public static final String OKX_TICKER_PREFIX = "okx:ticker:";
@@ -255,27 +247,8 @@ public final class RedisKeys {
         return KAFKA_TOPIC_OBSERVATION_PREFIX + validatePathSegment(topic, "topic");
     }
 
-    public static String buildFlinkSubtaskMetricKey(int subtaskIndex, String metric) {
-        return buildIndexedMetricKey(FLINK_SUBTASK_MONITOR_PREFIX, subtaskIndex, metric);
-    }
-
     public static String buildClickHouseSubtaskMetricKey(int subtaskIndex, String metric) {
         return buildIndexedMetricKey(CLICKHOUSE_SUBTASK_MONITOR_PREFIX, subtaskIndex, metric);
-    }
-
-    public static String buildThroughputSubtaskLatestKey(int subtaskIndex) {
-        return buildIndexedMetricKey(THROUGHPUT_SUBTASK_PREFIX, subtaskIndex, "latest");
-    }
-
-    public static String buildThroughputSubtaskLastUpdateKey(int subtaskIndex) {
-        return buildIndexedMetricKey(THROUGHPUT_SUBTASK_PREFIX, subtaskIndex, "last_update");
-    }
-
-    public static String buildThroughputSubtaskHistoryKey(int subtaskIndex, long epochSecond) {
-        if (epochSecond < 0L) {
-            throw new IllegalArgumentException("epochSecond must not be negative");
-        }
-        return THROUGHPUT_SUBTASK_PREFIX + validateSubtaskIndex(subtaskIndex) + ":" + epochSecond;
     }
 
     public static String buildOkxTickerKey(String instrumentId) {

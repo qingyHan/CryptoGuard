@@ -280,7 +280,7 @@ public class KlineAggregationJob {
                 .sinkTo(klineKafkaSink)
                 .name("Kline Kafka Sink");
         enrichedKlineStream
-                .sinkTo(new KafkaTopicMonitorRedisSink<>(
+                .sinkTo(KafkaTopicMonitorRedisSink.withHistory(
                         KafkaTopics.CRYPTO_KLINE,
                         "KlineAggregationJob",
                         redisHost,

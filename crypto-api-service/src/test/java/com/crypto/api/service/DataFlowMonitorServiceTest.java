@@ -14,9 +14,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisServerCommands;
-import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisCallback;
-import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
@@ -112,6 +110,53 @@ class DataFlowMonitorServiceTest {
     }
 
     @Test
+    void flinkFacadeKeepsTheKlineRateSeparateFromJobsAndRestFailure() {
+        List<Map<String, String>> jobs = List.of(Map.of("name", "Kline Aggregation Job"), Map.of("name", "DWD ETL Job"));
+        when(flinkMonitorService.getJobStats())
+                .thenReturn(Map.of("status", "RUNNING", "jobs", jobs), Map.of("status", "DISCONNECTED", "jobs", List.of()));
+        when(kafkaTopicMonitorService.getKlineOutputObservation())
+                .thenReturn(klineObservation("RUNNING", 0.0d));
+
+        assertThat(service.getFlinkJobStats()).containsEntry("status", "RUNNING")
+                .containsEntry("jobs", jobs)
+                .containsEntry("observationScope", "FLINK_KLINE_1M_OUTPUT_OBSERVATIONS")
+                .containsEntry("observationTopic", "crypto-kline")
+                .containsEntry("observationStatus", "OBSERVED")
+                .containsEntry("recordsProcessed", 42L)
+                .containsEntry("recordsPerSecond", 0.0d);
+        assertThat(service.getFlinkJobStats()).containsEntry("status", "DISCONNECTED")
+                .containsEntry("observationStatus", "OBSERVED")
+                .containsEntry("recordsPerSecond", 0.0d);
+    }
+
+    @Test
+    void flinkRestStatusAndCheckpointsRemainAvailableWhenKlineObservationFails() {
+        when(flinkMonitorService.getJobStats()).thenReturn(Map.of("status", "RUNNING", "checkpointCount", 3L));
+        when(kafkaTopicMonitorService.getKlineOutputObservation())
+                .thenThrow(new RedisConnectionFailureException("Redis connection failed"));
+
+        assertThat(service.getFlinkJobStats()).containsEntry("status", "RUNNING")
+                .containsEntry("checkpointCount", 3L)
+                .containsEntry("observationStatus", "UNAVAILABLE")
+                .doesNotContainKeys("recordsPerSecond", "recordsProcessed", "lastMetricUpdate");
+    }
+
+    @Test
+    void staleKlineObservationKeepsTheCountButHasNoRate() {
+        when(flinkMonitorService.getJobStats()).thenReturn(Map.of("status", "RUNNING"));
+        when(kafkaTopicMonitorService.getKlineOutputObservation()).thenReturn(klineObservation("STALE", null));
+
+        assertThat(service.getFlinkJobStats()).containsEntry("status", "RUNNING")
+                .containsEntry("observationStatus", "STALE").containsEntry("recordsProcessed", 42L)
+                .doesNotContainKey("recordsPerSecond");
+    }
+
+    private KafkaTopicMonitorService.TopicSnapshot klineObservation(String status, Double rate) {
+        return new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_KLINE, false, true,
+                "RUNNING".equals(status), 42L, rate, 1_780_000_000_000L, 5_000L, status, "KlineAggregationJob");
+    }
+
+    @Test
     void kafkaLagComesFromBrokerOffsetsAndIsUnknownWhenUnavailable() {
         mockRawTopic("UNOBSERVED", null, null, null);
         when(kafkaConsumerLagService.current()).thenReturn(
@@ -151,29 +196,14 @@ class DataFlowMonitorServiceTest {
     }
 
     @Test
-    void throughputShouldSumSameSecondAcrossSubtasksAndIgnoreMetadataKeys() {
-        long targetSecond = System.currentTimeMillis() / 1000L - 2L;
-        String firstBucket = "monitor:throughput:subtask:0:" + targetSecond;
-        String secondBucket = "monitor:throughput:subtask:1:" + targetSecond;
-        String metadataKey = "monitor:throughput:subtask:0:latest";
-        List<String> keys = List.of(firstBucket, secondBucket, metadataKey);
+    void throughputUsesScopedKlineHistoryWithoutAddingValues() {
+        long now = 1_780_000_000_000L;
+        Map<String, Object> measured = Map.of("status", "OBSERVED", "observationTopic", "crypto-kline",
+                "history", List.of(Map.of("timestamp", now - 1_000L, "value", 12L), Map.of("timestamp", now)));
+        when(kafkaTopicMonitorService.getKlineOutputHistory()).thenReturn(measured);
 
-        @SuppressWarnings("unchecked")
-        Cursor<String> cursor = mock(Cursor.class);
-        when(redisTemplate.scan(any(ScanOptions.class))).thenReturn(cursor);
-        when(cursor.hasNext()).thenReturn(true, true, true, false);
-        when(cursor.next()).thenReturn(firstBucket, secondBucket, metadataKey);
-        when(valueOperations.multiGet(keys)).thenReturn(List.of("10.0", "5.5", "99.0"));
-
-        Map<String, Object> result = service.getThroughputData();
-
-        Map<?, ?> targetPoint = ((List<?>) result.get("history")).stream()
-                .map(Map.class::cast)
-                .filter(point -> Long.valueOf(targetSecond * 1000L).equals(point.get("timestamp")))
-                .findFirst()
-                .orElseThrow();
-        assertThat(((Number) targetPoint.get("value")).doubleValue()).isEqualTo(15.5d);
-        assertThat(result.get("metricBucketCount")).isEqualTo(3);
+        assertThat(service.getThroughputData()).isEqualTo(measured);
+        verifyNoInteractions(valueOperations);
     }
 
     @Test

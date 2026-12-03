@@ -434,7 +434,6 @@ public class RuntimeLineageService {
         long checkpointTime = MonitoringUtils.toLong(checkpointTimes.get(definition.runtimeRef()));
         long checkpointAge = checkpointTime > 0L ? Math.max(context.now() - checkpointTime, 0L) : -1L;
         long checkpointCount = MonitoringUtils.toLong(checkpointCounts.get(definition.runtimeRef()));
-        double throughput = MonitoringUtils.toDouble(matchedJob.get("recordsPerSecond"));
         String reason = "jobStatus=" + rawStatus;
 
         if (definition.required() && !runningRequiredJobs.contains(definition.runtimeRef())) {
@@ -454,7 +453,7 @@ public class RuntimeLineageService {
                 reason,
                 checkpointTime,
                 checkpointAge,
-                throughput > 0.0d ? throughput : null,
+                null,
                 -1L,
                 "flink-monitor"
         );
