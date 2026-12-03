@@ -88,11 +88,19 @@ The migration image explicitly selects Oracle Connector/J for the production `ss
 contract. It verifies the JDBC driver archive at build time and uses the same connector version as the
 Maven reactor. A missing driver makes the migration fail before opening a database connection.
 
-CI builds the migration image from the multi-platform `flyway/flyway:13.13.0-alpine` OCI index,
-runs its real `migrate` and `validate` entrypoints against pinned `mysql:8.0.46` through a dedicated
+The migration image builds a fresh runtime filesystem from the pinned Flyway distribution and
+Temurin JRE. Alpine updates and the removal of the Databricks, Couchbase and Google Cloud database
+plugins and their drivers happen in the build stage. The final image copies the prepared filesystem,
+so replaced package bytes and excluded drivers are absent from its layer history.
+
+CI runs the real `migrate` and `validate` entrypoints against pinned `mysql:8.0.46` through a dedicated
 schema-scoped DDL principal (not MySQL root), under UID/GID 10001, read-only root, bounded `/tmp`,
-dropped capabilities, and `no-new-privileges`, and separately builds an OCI layout containing exactly
-`linux/amd64` and `linux/arm64`. Integration tests pin the same MySQL image index digest, freeze the
+dropped capabilities, and `no-new-privileges`. The OCI audit checks `linux/amd64` and `linux/arm64`
+in the merged filesystem and in all shipped layers with the same verified vulnerability database.
+Critical, High and Unknown severity matches block CI. An exact direct or indirect match with an
+available fix also blocks CI. The gate retains all matches and the SBOMs as workflow artifacts.
+
+Integration tests pin the same MySQL image index digest, freeze the
 SHA-256 bytes of the cutover baseline and every released pre-cutover `V` migration, reject any new `V`
 migration at or below the `20260810.99` cutover, and compare tables, columns, indexes, views (including
 `DEFINER`), constraints, foreign-key rules, checks, triggers/events (including `DEFINER`), routines

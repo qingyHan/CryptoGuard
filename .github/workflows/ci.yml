@@ -163,38 +163,33 @@ jobs:
             "-Dtest.alert.mysql.url=jdbc:mysql://127.0.0.1:${port}/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true" \
             -Dtest.alert.mysql.user=root -Dtest.alert.mysql.password=migration-test-password test
 
-      - name: MySQL migrator multi-architecture OCI layout
+      - name: MySQL migrator multi-architecture OCI audit
         run: |
           set -euo pipefail
+          evidence="$RUNNER_TEMP/mysql-migrator-audit"
+          mkdir -p "$evidence"
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
+            --provenance=mode=min \
             --file docker/mysql/Dockerfile.migrator \
             --output type=oci,dest="$RUNNER_TEMP/mysql-migrator.oci.tar" \
             .
-          python3 - <<'PY'
-          import json
-          import os
-          import tarfile
+          scanner="$RUNNER_TEMP/grype_0.122.1_linux_amd64.tar.gz"
+          curl --fail --show-error --silent --location --max-time 120 --retry 3 \
+            --output "$scanner" \
+            https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz
+          printf '%s  %s\n' 'f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538' "$scanner" \
+            | sha256sum --check
+          tar -xzf "$scanner" -C "$RUNNER_TEMP" grype
+          python3 tools/quality/verify_mysql_migrator_oci.py \
+            "$RUNNER_TEMP/mysql-migrator.oci.tar" "$evidence" "$RUNNER_TEMP/grype"
 
-          archive = os.path.join(os.environ["RUNNER_TEMP"], "mysql-migrator.oci.tar")
-          with tarfile.open(archive) as tar:
-              index = json.load(tar.extractfile("index.json"))
-
-              def collect_platforms(descriptors):
-                  platforms = set()
-                  for descriptor in descriptors:
-                      platform = descriptor.get("platform", {})
-                      if platform.get("os") == "linux" and platform.get("architecture"):
-                          platforms.add((platform["os"], platform["architecture"]))
-                          continue
-                      digest = descriptor["digest"].removeprefix("sha256:")
-                      child = json.load(tar.extractfile(f"blobs/sha256/{digest}"))
-                      platforms.update(collect_platforms(child.get("manifests", [])))
-                  return platforms
-
-              platforms = collect_platforms(index["manifests"])
-          assert platforms == {("linux", "amd64"), ("linux", "arm64")}, platforms
-          PY
+      - name: Preserve MySQL migrator OCI audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mysql-migrator-audit
+          path: ${{ runner.temp }}/mysql-migrator-audit
 
       - uses: actions/setup-python@v5
         with:

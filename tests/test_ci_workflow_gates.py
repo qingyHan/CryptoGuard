@@ -80,6 +80,8 @@ def test_ci_qualifies_mysql_migrations_with_dedicated_principal_and_multiarch_ba
     assert "-e FLYWAY_USER=migration_runner" in workflow
     assert "-e FLYWAY_USER=root" not in workflow
     assert "--platform linux/amd64,linux/arm64" in workflow
+    assert "python3 tools/quality/verify_mysql_migrator_oci.py" in workflow
+    assert "path: ${{ runner.temp }}/mysql-migrator-audit" in workflow
     assert (
         "flyway/flyway:13.13.0-alpine@"
         "sha256:ebea270d71794bf0fd2bd4d0282dd12be324d0efc0a55a81c0f654180591c124"
