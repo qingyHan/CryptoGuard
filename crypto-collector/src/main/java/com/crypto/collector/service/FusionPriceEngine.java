@@ -188,9 +188,22 @@ public class FusionPriceEngine {
         // 按交易对写入 hash；逐 symbol 调度不能再用单一字符串键互相覆盖。
         redisTemplate.opsForHash().put(RedisKeys.DQ_AVG_SCORE, symbol, avgDq.toPlainString());
         redisTemplate.expire(RedisKeys.DQ_AVG_SCORE, 2, TimeUnit.MINUTES);
-        fusedTickerClickHouseWriter.write(new FusedTickerClickHouseWriter.FusedTickerSnapshot(
-                symbol, fusedPrice, sourcePrices, sourceWeights, confidence, timestamp));
-        publishFusedSnapshot(symbol, fusedPrice, fusedPayload);
+        var snapshot = new FusedTickerClickHouseWriter.FusedTickerSnapshot(
+                symbol, fusedPrice, sourcePrices, sourceWeights, confidence, timestamp);
+        // 通知和归档各自执行。归档异常不可覆盖本轮实时通知的失败原因。
+        try {
+            publishFusedSnapshot(symbol, fusedPrice, fusedPayload);
+        } catch (RuntimeException notificationFailure) {
+            try {
+                fusedTickerClickHouseWriter.write(snapshot);
+            } catch (RuntimeException archiveFailure) {
+                if (archiveFailure != notificationFailure) {
+                    notificationFailure.addSuppressed(archiveFailure);
+                }
+            }
+            throw notificationFailure;
+        }
+        fusedTickerClickHouseWriter.write(snapshot);
         return quotes.size();
     }
 

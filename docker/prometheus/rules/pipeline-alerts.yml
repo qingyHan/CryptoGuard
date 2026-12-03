@@ -76,6 +76,15 @@ groups:
           summary: "crypto-collector Prometheus target is down"
           description: "Prometheus cannot scrape crypto-collector /actuator/prometheus."
 
+      - alert: FusedQuoteArchiveWriteFailed
+        expr: sum(increase(collector_fusion_archive_write_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "融合报价快照归档失败"
+          description: "近五分钟有融合报价快照未写入 ClickHouse。请检查采集器的归档日志、连接和历史表。实时发布有独立结果。"
+
       - alert: FlinkPrometheusTargetDown
         expr: up{job=~"flink-jobmanager|flink-taskmanager"} == 0
         for: 2m

@@ -12,9 +12,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.HashOperations;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -24,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static com.crypto.common.constants.SourceConstants.SOURCE_BASE_WEIGHTS;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -534,6 +537,53 @@ class FusionPriceEngineTest {
         verify(fusedTickerClickHouseWriter).write(argThat(snapshot ->
                 "BTC-USDT".equals(snapshot.stdSymbol())
                         && new BigDecimal("100").compareTo(snapshot.fusedPrice()) == 0));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "true,true"})
+    void triesClickHouseArchiveAfterRealtimeNotification(boolean notificationFails, boolean unexpectedArchiveError) {
+        long now = System.currentTimeMillis();
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(JsonUtil.toJson(Map.of(
+                "price", 100, "dqScore", 1, "eventTime", now)));
+        when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(1);
+        when(sourceHealthService.coverageRatio(1, 1)).thenReturn(BigDecimal.ONE);
+        var jdbc = mock(JdbcTemplate.class);
+        RuntimeException archiveFailure = unexpectedArchiveError
+                ? new IllegalStateException("归档内部状态错误")
+                : new DataAccessResourceFailureException("归档连接失败");
+        when(jdbc.update(contains("INSERT INTO dws_fused_ticker_1s")))
+                .thenThrow(archiveFailure);
+        var notifyFailure = new DataAccessResourceFailureException("Redis 通知连接失败");
+        if (notificationFails) {
+            doThrow(notifyFailure).when(redisTemplate).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), anyString());
+        }
+
+        var metrics = new SimpleMeterRegistry();
+        try {
+            var publisher = new FusionPriceEngine(redisTemplate, sourceHealthService,
+                    new ClickHouseFusedTickerWriter(jdbc, metrics, 60_000L),
+                    new MarketQuotePolicy(120_000, 10_000), metrics);
+
+            if (notificationFails) {
+                assertSame(notifyFailure, assertThrows(DataAccessResourceFailureException.class,
+                        () -> publisher.updateFusedMarketState("BTC-USDT")));
+                if (unexpectedArchiveError) {
+                    assertEquals(List.of(archiveFailure), List.of(notifyFailure.getSuppressed()));
+                }
+            } else {
+                assertEquals(1, publisher.updateFusedMarketState("BTC-USDT"));
+            }
+
+            var payload = ArgumentCaptor.forClass(String.class);
+            var order = inOrder(redisTemplate, jdbc);
+            order.verify(redisTemplate).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), payload.capture());
+            order.verify(jdbc).update(contains("INSERT INTO dws_fused_ticker_1s"));
+            assertEquals("AVAILABLE", JsonUtil.fromJsonToMap(payload.getValue()).get("availability"));
+            assertEquals(unexpectedArchiveError ? 0.0 : 1.0,
+                    metrics.get("collector.fusion.archive.write.failures").counter().count());
+        } finally {
+            metrics.close();
+        }
     }
 
     @Test
