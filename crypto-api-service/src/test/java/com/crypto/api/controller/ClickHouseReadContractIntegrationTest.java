@@ -8,6 +8,7 @@ import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
+import com.crypto.api.repository.QuoteReferenceRepository;
 import com.crypto.api.repository.SymbolConfigMapper;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.risk.RiskConfigService;
@@ -176,7 +177,7 @@ class ClickHouseReadContractIntegrationTest {
         ClickHouseRepository repository = new ClickHouseRepository(jdbc);
         MarketDataServiceImpl service = new MarketDataServiceImpl(repository, symbolMapper, emptyRedis,
                 mock(OkxApiFallbackService.class), new KlineAggregationService(repository), new ObjectMapper(),
-                new SimpleMeterRegistry());
+                new SimpleMeterRegistry(), mock(QuoteReferenceRepository.class));
         return MockMvcBuilders.standaloneSetup(new MarketDataController(service))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }

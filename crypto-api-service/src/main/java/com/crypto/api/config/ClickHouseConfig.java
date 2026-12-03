@@ -1,5 +1,6 @@
 package com.crypto.api.config;
 
+import com.crypto.api.repository.QuoteReferenceRepository;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import lombok.Getter;
@@ -26,11 +27,16 @@ import javax.sql.DataSource;
 @ConfigurationProperties(prefix = "clickhouse-config")
 public class ClickHouseConfig {
 
+    private static final int MIN_QUOTE_REFERENCE_TIMEOUT_MS = 250; // Hikari 最短连接获取时间。
+    private static final int MAX_QUOTE_REFERENCE_TIMEOUT_MS = 1_000;
+    private static final int MAX_QUOTE_REFERENCE_CONCURRENCY = 2;
+
     private String url = "jdbc:clickhouse://localhost:8123/crypto_db?serverTimezone=UTC";
     private String username = "default";
     private String password = "";
     private String driverClassName = "com.clickhouse.jdbc.ClickHouseDriver";
     private PoolConfig pool = new PoolConfig();
+    private QuoteReferenceConfig quoteReference = new QuoteReferenceConfig();
 
     @Getter
     @Setter
@@ -40,6 +46,13 @@ public class ClickHouseConfig {
         private long connectionTimeout = 30000L;
         private long idleTimeout = 600000L;
         private long maxLifetime = 1800000L;
+    }
+
+    @Getter
+    @Setter
+    public static class QuoteReferenceConfig {
+        private int timeoutMs = 750;
+        private int maxConcurrency = MAX_QUOTE_REFERENCE_CONCURRENCY;
     }
 
     /**
@@ -52,11 +65,7 @@ public class ClickHouseConfig {
      */
     @Bean(name = "clickHouseDataSource")
     public DataSource clickHouseDataSource() {
-        HikariConfig config = new HikariConfig();
-        config.setJdbcUrl(url);
-        config.setUsername(username);
-        config.setPassword(password);
-        config.setDriverClassName(driverClassName);
+        HikariConfig config = connectionConfig();
 
         // 连接池配置
         config.setMaximumPoolSize(pool.getMaximumPoolSize());
@@ -97,5 +106,38 @@ public class ClickHouseConfig {
         jdbcTemplate.setFetchSize(1000);
         log.info("ClickHouse JdbcTemplate配置完成 (queryTimeout=30s, fetchSize=1000)");
         return jdbcTemplate;
+    }
+
+    @Bean
+    public QuoteReferenceRepository quoteReferenceRepository() {
+        int timeoutMs = quoteReference.getTimeoutMs();
+        int concurrency = quoteReference.getMaxConcurrency();
+        if (timeoutMs < MIN_QUOTE_REFERENCE_TIMEOUT_MS || timeoutMs > MAX_QUOTE_REFERENCE_TIMEOUT_MS) {
+            throw new IllegalArgumentException("clickhouse-config.quote-reference.timeout-ms 必须为 250–1000");
+        }
+        if (concurrency < 1 || concurrency > MAX_QUOTE_REFERENCE_CONCURRENCY) {
+            throw new IllegalArgumentException("clickhouse-config.quote-reference.max-concurrency 必须为 1–2");
+        }
+        HikariConfig config = connectionConfig();
+        config.setPoolName("ClickHouseQuoteReferencePool");
+        config.setMaximumPoolSize(concurrency);
+        config.setMinimumIdle(0);
+        config.setInitializationFailTimeout(-1L);
+        config.setConnectionTimeout(timeoutMs);
+        config.setValidationTimeout(timeoutMs);
+        config.addDataSourceProperty("connect_timeout", timeoutMs);
+        config.addDataSourceProperty("socket_timeout", timeoutMs);
+        config.addDataSourceProperty("retry", 0);
+        config.addDataSourceProperty("failover", 0);
+        return new QuoteReferenceRepository(config, timeoutMs);
+    }
+
+    private HikariConfig connectionConfig() {
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(url);
+        config.setUsername(username);
+        config.setPassword(password);
+        config.setDriverClassName(driverClassName);
+        return config;
     }
 }

@@ -7,6 +7,7 @@ import com.crypto.api.dto.PaperTradingRealtimeFeedRequest;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.port.outbound.MarketDataQueryPort;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.QuoteReferenceRepository;
 import com.crypto.api.service.impl.MarketDataServiceImpl;
 import com.crypto.api.service.strategy.MacdStrategy;
 import com.crypto.api.service.strategy.StrategyLatestSignalParityTest;
@@ -166,7 +167,8 @@ class PaperTradingFeedPlannerTest {
         var meters = new SimpleMeterRegistry();
         try {
             var actualMarket = new MarketDataServiceImpl(repository, null, null, null,
-                    new KlineAggregationService(repository), new ObjectMapper(), meters);
+                    new KlineAggregationService(repository), new ObjectMapper(), meters,
+                    mock(QuoteReferenceRepository.class));
             var planner = new PaperTradingFeedPlanner(actualMarket, strategies, properties,
                     Clock.fixed(Instant.ofEpochMilli(at(60)), ZoneOffset.UTC));
             var plan = planner.plan(base, null);

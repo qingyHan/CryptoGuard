@@ -457,7 +457,6 @@ class ClickHouseKlineRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
-            log.warn("Canonical Kline query failed: operation={}, type={}", "canonical.kline.openBefore", failureReason(e));
             throw new ClickHouseQueryException("canonical.kline.openBefore", e);
         }
     }
