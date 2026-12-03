@@ -23,6 +23,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import org.mockito.quality.Strictness;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -59,6 +60,10 @@ class FlinkMonitorServiceTest {
         assertThat(stats.get("lastCheckpointTime")).isNull();
         assertThat(stats.get("checkpointTimeStatus")).isEqualTo("UNKNOWN");
         assertThat(stats.get("jobs")).isEqualTo(List.of());
+        assertThat(stats).containsEntry("runningTasks", null)
+                .containsEntry("runningJobCount", null)
+                .containsEntry("restartingJobCount", null)
+                .containsEntry("failedJobCount", null);
     }
 
     @Test
@@ -76,6 +81,7 @@ class FlinkMonitorServiceTest {
 
         assertThat(stats.get("status")).isEqualTo("RUNNING");
         assertThat(stats.get("runningJobCount")).isEqualTo(4);
+        assertThat(stats.get("runningTasks")).isEqualTo(16);
         assertThat(stats.get("lastCheckpointTime")).isNull();
     }
 
@@ -346,7 +352,86 @@ class FlinkMonitorServiceTest {
 
         List<?> jobs = (List<?>) stats.get("jobs");
         assertThat(jobs).isEmpty();
-        assertThat(stats).containsEntry("status", "STARTING");
+        assertThat(stats).containsEntry("status", "STARTING")
+                .containsEntry("runningTasks", 0)
+                .containsEntry("runningJobCount", 0)
+                .containsEntry("restartingJobCount", 0)
+                .containsEntry("failedJobCount", 0);
+    }
+
+    @Test
+    void missingOrInvalidInventoryDoesNotPublishZeroCounts() {
+        for (Map<String, Object> body : List.<Map<String, Object>>of(Map.of(), Map.of("jobs", "invalid"))) {
+            mockFlinkResponse(body);
+
+            assertThat(flinkMonitorService.getJobStats()).containsEntry("status", "STARTING")
+                    .containsEntry("jobs", List.of())
+                    .containsEntry("runningTasks", null)
+                    .containsEntry("runningJobCount", null)
+                    .containsEntry("restartingJobCount", null)
+                    .containsEntry("failedJobCount", null);
+        }
+    }
+
+    @Test
+    void malformedInventoryDoesNotPublishPartialCounts() {
+        Map<String, Object> knownJob = job("Trade Ingest Job", "RUNNING", "job-001");
+        for (Object malformed : List.of("invalid", Map.of(), Map.of("name", "a", "state", "bad", "jid", "j"),
+                job("Repeated identity", "RUNNING", "job-001"))) {
+            mockFlinkResponse(Map.of("jobs", List.of(knownJob, malformed)));
+
+            assertThat(flinkMonitorService.getJobStats()).containsEntry("status", "DEGRADED")
+                    .containsEntry("runningTasks", null)
+                    .containsEntry("runningJobCount", null)
+                    .containsEntry("restartingJobCount", null)
+                    .containsEntry("failedJobCount", null)
+                    .doesNotContainKey("activeJobNameCount");
+        }
+    }
+
+    @Test
+    void realZeroAndUnknownJobMeasurementsStayDistinct() {
+        Map<String, Object> zero = Map.of(
+                "name", "Zero", "state", "RUNNING", "jid", "job-001", "duration", 0L, "tasks", Map.of("running", 0));
+        Map<String, Object> missing = Map.of("name", "Missing", "state", "RUNNING", "jid", "job-002");
+        Map<String, Object> invalid = Map.of("name", "Invalid", "state", "RUNNING", "jid", "job-003",
+                "duration", -1, "tasks", Map.of("running", 1.5));
+
+        mockFlinkResponse(Map.of("jobs", List.of(zero)));
+        Map<String, Object> observed = flinkMonitorService.getJobStats();
+        assertThat(observed).containsEntry("runningTasks", 0);
+        assertJobMeasurements(observed, 0, "0s", 0);
+
+        mockFlinkResponse(Map.of("jobs", List.of(zero, missing, invalid)));
+        Map<String, Object> partial = flinkMonitorService.getJobStats();
+        assertThat(partial).containsEntry("runningTasks", null).containsEntry("runningJobCount", 3);
+        assertJobMeasurements(partial, 0, "0s", 0);
+        assertJobMeasurements(partial, 1, null, null);
+        assertJobMeasurements(partial, 2, null, null);
+    }
+
+    @Test
+    void rejectsTaskCountBeyondIntegerRangeAndSumOverflow() {
+        Map<String, Object> max = Map.of(
+                "name", "Maximum", "state", "RUNNING", "jid", "job-max",
+                "duration", 60_000L, "tasks", Map.of("running", Integer.MAX_VALUE));
+        Map<String, Object> one = Map.of(
+                "name", "One", "state", "RUNNING", "jid", "job-one",
+                "duration", 60_000L, "tasks", Map.of("running", 1));
+        Map<String, Object> beyond = Map.of(
+                "name", "Beyond", "state", "RUNNING", "jid", "job-beyond",
+                "duration", 60_000L, "tasks", Map.of("running", Integer.MAX_VALUE + 1L));
+
+        mockFlinkResponse(Map.of("jobs", List.of(max, one)));
+        Map<String, Object> overflow = flinkMonitorService.getJobStats();
+        assertThat(overflow).containsEntry("runningTasks", null);
+        assertJobMeasurements(overflow, 0, "1m 0s", Integer.MAX_VALUE);
+        assertJobMeasurements(overflow, 1, "1m 0s", 1);
+
+        mockFlinkResponse(Map.of("jobs", List.of(beyond)));
+        Map<String, Object> invalid = flinkMonitorService.getJobStats();
+        assertThat(invalid).containsEntry("runningTasks", null);
+        assertJobMeasurements(invalid, 0, "1m 0s", null);
     }
 
     @Test
@@ -392,27 +477,21 @@ class FlinkMonitorServiceTest {
         assertThat(stats).containsEntry("status", "DISCONNECTED").containsEntry("jobs", List.of());
     }
 
+    private void assertJobMeasurements(Map<String, Object> stats, int index, String uptime, Integer runningTasks) {
+        Map<?, ?> job = (Map<?, ?>) ((List<?>) stats.get("jobs")).get(index);
+        assertThat(job.get("uptime")).isEqualTo(uptime);
+        assertThat(job.get("runningTasks")).isEqualTo(runningTasks);
+    }
+
     private void mockFlinkResponse(Map<String, Object> body) {
         ResponseEntity<Map<String, Object>> resp = new ResponseEntity<>(body, HttpStatus.OK);
-        when(flinkRestTemplate.exchange(
-                eq("http://flink-jobmanager:8081/jobs/overview"),
-                eq(HttpMethod.GET),
-                ArgumentMatchers.isNull(),
-                anyFlinkMapType()))
-                .thenReturn(resp);
-        // Checkpoint/config endpoints throw (not needed for basic tests)
-        when(flinkRestTemplate.exchange(
-                anyString(),
-                eq(HttpMethod.GET),
-                ArgumentMatchers.isNull(),
-                anyFlinkMapType()))
-                .thenAnswer(inv -> {
-                    String url = inv.getArgument(0);
-                    if (url.contains("/jobs/overview")) {
-                        return resp;
-                    }
-                    throw new RestClientException("not mocked: " + url);
-                });
+        doAnswer(inv -> {
+            String url = inv.getArgument(0);
+            if ("http://flink-jobmanager:8081/jobs/overview".equals(url)) {
+                return resp;
+            }
+            throw new RestClientException("not mocked: " + url);
+        }).when(flinkRestTemplate).exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType());
     }
 
     private Map<String, Object> job(String name, String state, String jid) {

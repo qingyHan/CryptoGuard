@@ -61,6 +61,12 @@ Java 仅输出白名单字段，密钥、端点与模型原文不返回。Sideca
 作业缺席、查询失败或计数无效时汇总为 `checkpointCountStatus=UNKNOWN`，JSON 中省略汇总计数，`requiredJobCheckpointCounts` 仍保留成功取得的读数。
 发布门禁 `flinkCheckpoint` 在汇总计数未知时同样省略 `checkpointCount` 并拒绝放行。缺少有效完成时间时省略 `lastCheckpointTime` 和 `checkpointAgeMs`。门禁和作业血缘分别报告计数未知、实测为零、完成时间未知和检查点过期。
 
+### Flink REST 作业读数
+
+覆盖 `GET /api/monitor/flink/jobs` 与监控总览中的 `flink`。REST 明确返回空 `jobs` 数组时，作业计数和 `runningTasks` 均为零；列表缺失、无效或含无效作业条目时，汇总计数未知。已读取的有效作业仍可展示，原有状态判定保持不变。
+
+逐作业 `uptime` 和 `runningTasks` 分别来自非负整数 `duration` 和 `tasks.running`。有任一作业的运行任务数缺失、无效或无法用有符号 32 位整数表示时，或全部运行任务数之和超出该范围时，汇总 `runningTasks` 未知。零值仅由有效读数或已确认的空列表得出。未知读数在服务结果中为 `null`，可随 JSON 序列化配置省略。
+
 ### Flink 一分钟 K 线输出观测
 
 `GET /api/monitor/flink/jobs` 与运行总览的 `flink` 在有证据时提供 `recordsProcessed`、`recordsPerSecond` 和 `lastMetricUpdate`。`observationScope=FLINK_KLINE_1M_OUTPUT_OBSERVATIONS` 及 `observationTopic=crypto-kline` 指明读数来自该主题输出旁路。累计数从 Redis 观测序列建立起计算，可包含重放。速率缺测时省略。作业列表保留 Flink REST 提供的身份、状态等证据，作业血缘只在具有相应数据来源的节点显示吞吐。
@@ -183,6 +189,10 @@ collector 用一次 Redis MGET 读取评分与窗口时间，正数配置 `TRUST
 | GET | `/api/market/24h/{symbol}` | 24h 统计 |
 | GET | `/api/market/funding-rates/{symbol}` | 资金费率与基差小时历史（`?hours=720&limit=720`）|
 | GET | `/api/market/symbols` `/statistics` `/data` | 符号 / 统计 / 数据集 |
+
+`GET /api/market/statistics` 和 `GET /api/market/overview` 共用行情聚合。每个交易对依次使用符合条件的 Redis 融合报价、
+Redis 缓存的历史报价和 ClickHouse 最新一分钟收盘价。确认没有可用价格的交易对跳过该次聚合。
+批量统计读取或实际需要的分钟收盘价读取失败时，返回既有错误信封。存储不可用返回 503，查询超时返回 504，其他查询故障返回 500。
 | GET | `/api/market/mappings` | 交易所符号映射（需鉴权）|
 
 资金费率接口的 `fundingRate`、`annualizedRate` 与 `basisRate` 均为小数比例：例如

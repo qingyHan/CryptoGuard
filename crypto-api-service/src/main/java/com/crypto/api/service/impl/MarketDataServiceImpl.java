@@ -235,13 +235,19 @@ public class MarketDataServiceImpl implements MarketDataService {
     @Nullable
     private MarketDataDTO.PriceData priceFromSnapshot(String symbol, Map<String, Object> snapshot,
             boolean fused, BigDecimal preferredBasePrice) {
+        BigDecimal observedPrice;
+        try {
+            observedPrice = toBigDecimal(snapshot.get(fused ? "fusedPrice" : "price"));
+        } catch (NumberFormatException invalidPrice) {
+            return null;
+        }
         MarketDataDTO.PriceData price = MarketDataDTO.PriceData.builder()
                 .symbol(symbol)
                 .quoteOrigin(fused ? MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT : MarketDataDTO.QuoteOrigin.SOURCE_SNAPSHOT)
                 .availability(QuoteAvailability.fromWire(snapshot.get("availability")))
                 .validUntil(toSnapshotInstant(snapshot.get("validUntil")))
                 .generatedAt(toSnapshotMillis(snapshot.get("generatedAt")))
-                .price(toBigDecimal(snapshot.get(fused ? "fusedPrice" : "price")))
+                .price(observedPrice)
                 .updateTime(toSnapshotInstant(snapshot.get(fused ? "timestamp" : "eventTime")))
                 .build();
         if (!price.isRealtimeAvailable(Instant.ofEpochMilli(clock.getAsLong()))) return null;
@@ -357,61 +363,61 @@ public class MarketDataServiceImpl implements MarketDataService {
 
         // 统计各个交易对的数据
         for (SymbolConfig config : enabledSymbols) {
-            try {
-                Map<String, Object> stats = statsBySymbol.getOrDefault(config.getSymbol(), Map.of());
-                if (stats == null || stats.isEmpty()) {
-                    continue;
-                }
-
-                MarketDataDTO.PriceData priceData = getRealtimePriceForAggregation(
-                        config.getSymbol(),
-                        getBigDecimalFromMap(stats, "open_24h"));
-                if (priceData == null) {
-                    continue;
-                }
-
-                BigDecimal changePercent = resolveChangePercent(
-                        priceData.getPrice(),
-                        getBigDecimalFromMap(stats, "open_24h"));
-
-                if (changePercent != null) {
-                    changeSamples++;
-                    totalChangePercent = totalChangePercent.add(changePercent);
-
-                    if (changePercent.compareTo(BigDecimal.ZERO) > 0) {
-                        risingCount++;
-                        if (changePercent.compareTo(maxGain) > 0) {
-                            maxGain = changePercent;
-                            topGainer = convertToSymbolInfoWithPrice(
-                                    config,
-                                    copyPriceDataWithChange(priceData, changePercent),
-                                    stats);
-                        }
-                    } else if (changePercent.compareTo(BigDecimal.ZERO) < 0) {
-                        fallingCount++;
-                        if (changePercent.compareTo(maxLoss) < 0) {
-                            maxLoss = changePercent;
-                            topLoser = convertToSymbolInfoWithPrice(
-                                    config,
-                                    copyPriceDataWithChange(priceData, changePercent),
-                                    stats);
-                        }
-                    } else {
-                        flatCount++;
-                    }
-                }
-
-                // 只汇总同一计价币种的成交额，不能将 BTC、ETH 等基础币数量直接相加。
-                BigDecimal quoteVolume = getBigDecimalFromMap(stats, "quote_volume_24h");
-                if (quoteVolume != null && config.getQuoteCurrency() != null && !config.getQuoteCurrency().isBlank()) {
-                    totalVolume = totalVolume.add(quoteVolume);
-                    volumeCurrencies.add(config.getQuoteCurrency().toUpperCase(Locale.ROOT));
-                    volumeSamples++;
-                }
-
-            } catch (Exception e) {
-                log.warn("获取统计数据失败：交易对={}，错误={}", config.getSymbol(), e.getMessage());
+            String symbol = config.getSymbol();
+            if (symbol == null || symbol.isBlank()) {
+                continue;
             }
+            Map<String, Object> stats = statsBySymbol.get(symbol);
+            if (stats == null || stats.isEmpty()) {
+                continue;
+            }
+
+            MarketDataDTO.PriceData priceData = getRealtimePriceForAggregation(
+                    symbol,
+                    getBigDecimalFromMap(stats, "open_24h"));
+            if (priceData == null) {
+                continue;
+            }
+
+            BigDecimal changePercent = resolveChangePercent(
+                    priceData.getPrice(),
+                    getBigDecimalFromMap(stats, "open_24h"));
+
+            if (changePercent != null) {
+                changeSamples++;
+                totalChangePercent = totalChangePercent.add(changePercent);
+
+                if (changePercent.compareTo(BigDecimal.ZERO) > 0) {
+                    risingCount++;
+                    if (changePercent.compareTo(maxGain) > 0) {
+                        maxGain = changePercent;
+                        topGainer = convertToSymbolInfoWithPrice(
+                                config,
+                                copyPriceDataWithChange(priceData, changePercent),
+                                stats);
+                    }
+                } else if (changePercent.compareTo(BigDecimal.ZERO) < 0) {
+                    fallingCount++;
+                    if (changePercent.compareTo(maxLoss) < 0) {
+                        maxLoss = changePercent;
+                        topLoser = convertToSymbolInfoWithPrice(
+                                config,
+                                copyPriceDataWithChange(priceData, changePercent),
+                                stats);
+                    }
+                } else {
+                    flatCount++;
+                }
+            }
+
+            // 只汇总同一计价币种的成交额，不能将 BTC、ETH 等基础币数量直接相加。
+            BigDecimal quoteVolume = getBigDecimalFromMap(stats, "quote_volume_24h");
+            if (quoteVolume != null && config.getQuoteCurrency() != null && !config.getQuoteCurrency().isBlank()) {
+                totalVolume = totalVolume.add(quoteVolume);
+                volumeCurrencies.add(config.getQuoteCurrency().toUpperCase(Locale.ROOT));
+                volumeSamples++;
+            }
+
         }
 
         // 计算平均涨跌幅

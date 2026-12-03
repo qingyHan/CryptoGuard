@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -401,6 +402,50 @@ class MarketDataServiceImplTest {
         assertNull(statistics.getTotalVolume24h());
         assertEquals(1, statistics.getRisingCount());
         assertEquals(0, statistics.getFlatCount());
+    }
+
+    @Test
+    void malformedActiveSymbolsAreSkippedWithoutMakingVolumeLookComplete() {
+        when(symbolConfigMapper.selectList(any())).thenReturn(List.of(
+                symbol(null, "BTC", "USDT"), symbol(" ", "ETH", "USDT"), symbol("BTC-USDT", "BTC", "USDT")));
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT"))).thenReturn(Map.of(
+                "BTC-USDT", stats("65000", "60000", "120", "7440000")));
+        when(stringValueOperations.get("market:fused:BTC-USDT"))
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000)));
+
+        MarketDataDTO.MarketStatistics statistics = marketDataService.getMarketStatistics();
+
+        assertEquals(3, statistics.getTotalSymbols());
+        assertEquals(1, statistics.getRisingCount());
+        assertNull(statistics.getTotalVolume24h());
+    }
+
+    @Test
+    void unusableNumericSnapshotPriceStillAllowsMinuteReference() {
+        when(symbolConfigMapper.selectList(any())).thenReturn(List.of(symbol("BTC-USDT", "BTC", "USDT")));
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT"))).thenReturn(Map.of(
+                "BTC-USDT", stats("65000", "60000", "120", "7440000")));
+        when(stringValueOperations.get("market:fused:BTC-USDT"))
+                .thenReturn(availableSnapshot(Map.of("fusedPrice", 63000)).replace(
+                        "\"fusedPrice\":63000", "\"fusedPrice\":1e309"));
+        when(clickHouseRepository.queryLatestCanonicalKline("BTC-USDT", "1m"))
+                .thenReturn(kline("BTC-USDT", "1m", "60000", "61000"));
+
+        MarketDataDTO.MarketStatistics statistics = marketDataService.getMarketStatistics();
+
+        assertEquals(1, statistics.getRisingCount());
+        assertEquals(0, new BigDecimal("61000").compareTo(statistics.getTopGainer().getLastPrice()));
+    }
+
+    @Test
+    void unexpectedAggregationFailureDoesNotReturnASuccessfulSummary() {
+        when(symbolConfigMapper.selectList(any())).thenReturn(List.of(symbol("BTC-USDT", "BTC", "USDT")));
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT"))).thenReturn(Map.of(
+                "BTC-USDT", stats("65000", "60000", "120", "7440000")));
+        when(stringValueOperations.get("market:fused:BTC-USDT"))
+                .thenThrow(new IllegalStateException("synthetic unexpected failure"));
+
+        assertThrows(IllegalStateException.class, () -> marketDataService.getMarketStatistics());
     }
 
     @Test
