@@ -40,6 +40,7 @@ import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.sandbox.ReplayShareService;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 
@@ -294,6 +295,61 @@ class CognitionControllerTest {
     }
 
     @Test
+    void exhaustedChatWaitHintShouldReturnCanonicalTimeoutWithoutSidecarCall() {
+        var request = new CognitionController.ChatRequest();
+        request.setSessionId("session-timeout");
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-timeout");
+        request.setMaxWaitMs(15_000L);
+
+        var chat = controller.runChatSession(request);
+        var stream = controller.streamChatSession(request);
+
+        assertEquals(504, chat.getStatusCode().value());
+        assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, chat.getBody().getMessage());
+        assertEquals(504, stream.getStatusCode().value());
+        assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE,
+                stream.getHeaders().getFirst("X-Cognition-Error"));
+        assertNull(stream.getBody());
+        verifyNoInteractions(cognitionPyClient);
+    }
+
+    @Test
+    void chatRoutesShouldBindHintMinusCleanupAndTransportReserve() {
+        var request = new CognitionController.ChatRequest();
+        request.setSessionId("session-budget");
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-budget");
+        request.setMaxWaitMs(20_000L);
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any()))
+                .thenAnswer(invocation -> {
+                    assertChatBudgetAndIdentity(invocation.getArgument(1));
+                    return objectMapper.createObjectNode();
+                });
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
+                .thenAnswer(invocation -> {
+                    assertChatBudgetAndIdentity(invocation.getArgument(1));
+                    throw new CognitionPyClient.CognitionPyException(
+                            "stream", 504, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, null);
+                });
+
+        assertEquals(200, controller.runChatSession(request).getStatusCode().value());
+        assertEquals(504, controller.streamChatSession(request).getStatusCode().value());
+        assertNull(CognitionRequestBudget.current());
+    }
+
+    private static void assertChatBudgetAndIdentity(Map<String, Object> payload) {
+        var budget = CognitionRequestBudget.current();
+        assertNotNull(budget);
+        long workMs = Long.parseLong(budget.wireValue()) - System.currentTimeMillis();
+        assertTrue(workMs > 0 && workMs <= 5_000);
+        assertEquals("session-budget", payload.get("sessionId"));
+        assertEquals("request-budget", payload.get("requestId"));
+        assertEquals(1001L, payload.get("userId"));
+        assertFalse(payload.containsKey("maxWaitMs"));
+    }
+
+    @Test
     void deleteSessionShouldPreserveSidecarRunningTurnConflict() {
         when(cognitionPyClient.delete(anyString()))
                 .thenThrow(new CognitionPyClient.CognitionPyException(
@@ -365,6 +421,27 @@ class CognitionControllerTest {
 
         assertEquals(503, response.getStatusCode().value());
         assertNull(response.getBody());
+    }
+
+    @Test
+    void streamChatShouldPreserveRecognizedDeadlineAndReleasePermit() {
+        var request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-stream-deadline");
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
+                .thenThrow(new CognitionPyClient.CognitionPyException(
+                        "stream", 504, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, null))
+                .thenThrow(new CognitionPyClient.CognitionPyException("stream", 504, "gateway_timeout", null))
+                .thenThrow(new CognitionPyClient.CognitionPyException(
+                        "stream", 504, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, null));
+
+        var response = controller.streamChatSession(request);
+        assertEquals(504, response.getStatusCode().value());
+        assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE,
+                response.getHeaders().getFirst("X-Cognition-Error"));
+        assertNull(response.getBody());
+        assertEquals(503, controller.streamChatSession(request).getStatusCode().value());
+        assertEquals(504, controller.streamChatSession(request).getStatusCode().value());
     }
 
     @Test

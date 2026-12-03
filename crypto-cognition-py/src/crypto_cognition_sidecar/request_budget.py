@@ -1,4 +1,4 @@
-"""已认证认知 JSON 调用的端到端请求预算。"""
+"""已认证认知调用的端到端请求预算。"""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ INVALID_DEADLINE_CODE = "invalid_cognition_deadline"
 MAX_TIMEOUT_MS = (2**63 - 1) // 1_000_000
 _DEADLINE_HEADER_BYTES = DEADLINE_HEADER.lower().encode("ascii")
 _DEADLINE_TEXT = re.compile(rb"[1-9][0-9]{0,18}")
+_CHAT_STREAM_PATH = "/api/cognition/agent/chat/stream"
 
 
 class RequestBudgetExpiredError(TimeoutError):
@@ -73,15 +74,18 @@ async def retry_sleep(delay: float, budget: RequestBudget | None = None) -> None
 
 
 class RequestBudgetMiddleware:
-    """限制已认证 JSON 请求的处理时间，连接断开时取消处理。"""
+    """限制已认证请求并在断开时取消。流式端点在响应头提交后自行处理超时。"""
 
-    def __init__(self, app: ASGIApp, local_max_ms: Callable[[], int]) -> None:
+    def __init__(
+        self, app: ASGIApp, local_max_ms: Callable[[], int], chat_turn_max_ms: Callable[[], int]
+    ) -> None:
         self._app = app
         self._local_max_ms = local_max_ms
+        self._chat_turn_max_ms = chat_turn_max_ms
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
-        if scope["type"] != "http" or path == "/api/cognition/agent/chat/stream":
+        if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
 
@@ -90,7 +94,9 @@ class RequestBudgetMiddleware:
             await self._app(scope, receive, send)
             return
         try:
-            budget = RequestBudget.start(headers, self._local_max_ms())
+            is_chat_stream = path == _CHAT_STREAM_PATH
+            max_ms = self._chat_turn_max_ms() if is_chat_stream else self._local_max_ms()
+            budget = RequestBudget.start(headers, max_ms)
         except ValueError:
             await JSONResponse({"detail": INVALID_DEADLINE_CODE}, status_code=400)(
                 scope, receive, send
@@ -103,6 +109,7 @@ class RequestBudgetMiddleware:
         inbox: asyncio.Queue[Message] = asyncio.Queue(maxsize=1)
         started = False
         stopped = False
+        timeout = asyncio.timeout_at(budget.monotonic_end)
 
         async def read_client() -> None:
             while True:
@@ -115,9 +122,15 @@ class RequestBudgetMiddleware:
             nonlocal started
             if stopped:
                 return
-            budget.remaining()
+            if not is_chat_stream or not started:
+                if timeout.expired():
+                    raise RequestBudgetExpiredError(DEADLINE_EXCEEDED_CODE)
+                budget.remaining()
             if message["type"] == "http.response.start":
                 started = True
+                if is_chat_stream:
+                    # 生产者沿用同一截止时间，并在清理后发送 SSE 终态。
+                    timeout.reschedule(None)
             await send(message)
 
         token = _current.set(budget)
@@ -125,7 +138,7 @@ class RequestBudgetMiddleware:
             work = asyncio.ensure_future(self._app(scope, inbox.get, send_response))
             reader = asyncio.create_task(read_client())
             try:
-                async with asyncio.timeout_at(budget.monotonic_end) as timeout:
+                async with timeout:
                     done, _ = await asyncio.wait(
                         (work, reader), return_when=asyncio.FIRST_COMPLETED
                     )

@@ -12,7 +12,8 @@ import asyncio
 import json
 import logging
 import uuid
-from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator, Awaitable
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -59,6 +60,42 @@ class TurnClaim:
     response: dict | None = None
     owner_token: str | None = None
     retry_after_seconds: int | None = None
+
+
+async def bounded_shielded_cleanup(awaitable: Awaitable[object], *, description: str) -> None:
+    cleanup = asyncio.ensure_future(awaitable)
+    deadline = asyncio.get_running_loop().time() + 10.0
+    try:
+        await asyncio.wait_for(asyncio.shield(cleanup), timeout=10.0)
+    except asyncio.CancelledError as cancellation:
+        # 重复取消也不能中断账本回收，且不得增加清理预算。
+        current = asyncio.current_task()
+        try:
+            while not cleanup.done():
+                if current is not None:
+                    while current.cancelling():
+                        current.uncancel()
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    raise TimeoutError
+                try:
+                    await asyncio.wait_for(asyncio.shield(cleanup), timeout=remaining)
+                except asyncio.CancelledError:
+                    continue
+            await cleanup
+        except TimeoutError:
+            cleanup.cancel()
+            await asyncio.gather(cleanup, return_exceptions=True)
+            logger.error("%s timed out during cancellation", description)
+        except Exception:
+            logger.exception("%s failed during cancellation", description)
+        raise cancellation
+    except TimeoutError:
+        cleanup.cancel()
+        await asyncio.gather(cleanup, return_exceptions=True)
+        logger.error("%s timed out", description)
+    except Exception:
+        logger.exception("%s failed", description)
 
 
 class ChatSessionStore:
@@ -634,7 +671,11 @@ class ChatSessionStore:
         """在会话行锁下认领、恢复或复用一个带 fencing token 的 turn。"""
         pool = await self._ensure()
         owner_token = str(uuid.uuid4())
-        async with pool.acquire() as conn, conn.transaction():
+        async with (
+            self._release_cancelled_claim(session_id, request_id, owner_token),
+            pool.acquire() as conn,
+            conn.transaction(),
+        ):
             owned = await conn.fetchval(
                 f"SELECT 1 FROM {_SESSION_TABLE} "
                 f"WHERE session_id = $1 AND user_id = $2 AND tenant_id = $3 FOR UPDATE",
@@ -737,6 +778,20 @@ class ChatSessionStore:
                 if status.split()[-1] != "1":
                     raise RuntimeError("chat_turn_claim_lost")
         return TurnClaim("CLAIMED", owner_token=owner_token)
+
+    @asynccontextmanager
+    async def _release_cancelled_claim(
+        self, session_id: str, request_id: str, owner_token: str
+    ) -> AsyncIterator[None]:
+        try:
+            yield
+        except asyncio.CancelledError:
+            # COMMIT 可能已经生效，但调用方尚未收到 fencing token。
+            await bounded_shielded_cleanup(
+                self.fail_turn(session_id, request_id, owner_token),
+                description="Cancelled agent turn claim cleanup",
+            )
+            raise
 
     async def renew_turn(self, session_id: str, request_id: str, owner_token: str) -> bool:
         """续租当前 attempt；过期或失主的 token 永远不能复活。"""

@@ -29,6 +29,7 @@ import com.crypto.cognition.logging.FeedbackRequest;
 import com.crypto.cognition.logging.RecordDecision;
 import com.crypto.cognition.ops.FlinkScalingAdvisor;
 import com.crypto.cognition.ops.OpsCopilotService;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.report.MonthlyReviewService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.sandbox.ReplayShareService;
@@ -48,6 +49,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -59,6 +61,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
@@ -69,6 +72,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Supplier;
 
 /**
  * 认知层因果推断与主动协作控制器
@@ -88,6 +92,8 @@ public class CognitionController {
     static final String SOURCE_FALLBACK = "DETERMINISTIC_FALLBACK";
 
     private static final int CHAT_MESSAGE_MAX_LENGTH = 8_000;
+    private static final long CHAT_WAIT_RESERVE_MS = 15_000;
+    private static final String COGNITION_ERROR_HEADER = "X-Cognition-Error";
     private static final int KPI_EVENT_EXTRA_MAX_LENGTH = 16_384;
 
     private static final java.util.regex.Pattern SESSION_ID_PATTERN =
@@ -360,6 +366,8 @@ public class CognitionController {
         @Size(min = 8, max = 64)
         @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
         private String requestId;
+        @Positive
+        private Long maxWaitMs;
         @Pattern(regexp = "^(agent|facts_only)$")
         private String mode = "agent";
         /** 从哪类页面发起（与侧车 ChatContext.kind 同一组取值）。 */
@@ -403,20 +411,12 @@ public class CognitionController {
             return ResponseEntity.badRequest().body(ApiResponse.error(400, "对话 requestId 不能为空"));
         }
         Long userId = requireAuthenticatedUserId();
-        Map<String, Object> payload = new HashMap<>(8);
-        payload.put("sessionId", request.getSessionId());
-        payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
-        payload.put("query", request.getMessage());
-        payload.put("requestId", request.getRequestId());
-        payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
-        putContext(payload, request);
-        // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
-        payload.put("userId", userId);
         CognitionPyClient.PrincipalContext principal = principalContext(
                 userId, request.getRequestId(), CognitionPrincipalScope.CHAT);
         ResponseEntity<ApiResponse<JsonNode>> response = forwardToPyPreservingConflict(
-                () -> postToPy(pythonPath("/api/cognition/chat"), payload, principal),
-                "对话");
+                () -> withChatWaitBudget(request.getMaxWaitMs(), () -> postToPy(
+                        pythonPath("/api/cognition/chat"), chatPayload(request, userId), principal)),
+                "对话", true);
         ApiResponse<JsonNode> body = response.getBody();
         JsonNode data = body == null ? null : body.getData();
         if (response.getStatusCode().is2xxSuccessful() && data != null) {
@@ -452,6 +452,11 @@ public class CognitionController {
                     responseCode = "429",
                     description = "当前用户活动流并发上限已满"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "504",
+                    description = "对话处理期限已耗尽",
+                    headers = @Header(name = COGNITION_ERROR_HEADER,
+                            description = "cognition_deadline_exceeded")),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "503",
                     description = "Sidecar 连接或服务失败")
     })
@@ -464,22 +469,34 @@ public class CognitionController {
         Long userId = requireAuthenticatedUserId();
         CognitionPyClient.PrincipalContext principal = principalContext(
                 userId, request.getRequestId(), CognitionPrincipalScope.CHAT);
+        try {
+            return withChatWaitBudget(request.getMaxWaitMs(), () -> openChatStream(request, userId, principal));
+        } catch (CognitionRequestBudget.Expired expired) {
+            return chatDeadlineExceeded().build();
+        } catch (CognitionPyClient.CognitionPyException exception) {
+            log.error("Python 认知 Sidecar [对话流] 调用失败: status={}, reason={}",
+                    exception.getStatusCode(), exceptionType(exception));
+            int status = isCognitionDeadlineExceeded(exception) ? 504 : safeStreamStatus(exception.getStatusCode());
+            ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+            if (exception.getReason() != null) {
+                response.header(COGNITION_ERROR_HEADER, exception.getReason());
+            }
+            if (exception.getRetryAfter() != null) {
+                response.header("Retry-After", exception.getRetryAfter());
+            }
+            return response.build();
+        }
+    }
+
+    private ResponseEntity<StreamingResponseBody> openChatStream(
+            ChatRequest request, Long userId, CognitionPyClient.PrincipalContext principal) {
         CognitionStreamAdmissionGuard.Permit permit = streamAdmissionGuard.tryAcquire(userId);
         if (permit == null) {
             return ResponseEntity.status(429).build();
         }
-        Map<String, Object> payload = new HashMap<>(8);
-        payload.put("sessionId", request.getSessionId());
-        payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
-        payload.put("query", request.getMessage());
-        payload.put("requestId", request.getRequestId());
-        payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
-        putContext(payload, request);
-        // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
-        payload.put("userId", userId);
         try {
             var upstream = postStreamToPy(
-                    pythonPath("/api/cognition/chat/stream"), payload, principal);
+                    pythonPath("/api/cognition/chat/stream"), chatPayload(request, userId), principal);
             StreamingResponseBody body = outputStream -> {
                 try (permit) {
                     cognitionPyClient.transferStream(upstream.body(), outputStream);
@@ -490,23 +507,49 @@ public class CognitionController {
                     .header("Cache-Control", "no-cache")
                     .header("X-Accel-Buffering", "no")
                     .body(body);
-        } catch (CognitionPyClient.CognitionPyException exception) {
-            permit.close();
-            log.error("Python 认知 Sidecar [对话流] 调用失败: status={}, reason={}",
-                    exception.getStatusCode(), exceptionType(exception));
-            ResponseEntity.BodyBuilder response = ResponseEntity
-                    .status(safeStreamStatus(exception.getStatusCode()));
-            if (exception.getReason() != null) {
-                response.header("X-Cognition-Error", exception.getReason());
-            }
-            if (exception.getRetryAfter() != null) {
-                response.header("Retry-After", exception.getRetryAfter());
-            }
-            return response.build();
         } catch (RuntimeException exception) {
             permit.close();
             throw exception;
         }
+    }
+
+    private static Map<String, Object> chatPayload(ChatRequest request, Long userId) {
+        Map<String, Object> payload = new HashMap<>(8);
+        payload.put("sessionId", request.getSessionId());
+        payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
+        payload.put("query", request.getMessage());
+        payload.put("requestId", request.getRequestId());
+        payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
+        putContext(payload, request);
+        // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
+        payload.put("userId", userId);
+        return payload;
+    }
+
+    private static <T> T withChatWaitBudget(Long maxWaitMs, Supplier<T> call) {
+        if (maxWaitMs == null) {
+            return call.get();
+        }
+        // 为 Python 清理保留 10 秒，为结果传输保留 5 秒。
+        if (maxWaitMs <= CHAT_WAIT_RESERVE_MS) {
+            throw new CognitionRequestBudget.Expired();
+        }
+        long workMs = Math.min(maxWaitMs - CHAT_WAIT_RESERVE_MS, Duration.ofNanos(Long.MAX_VALUE).toMillis());
+        return CognitionRequestBudget.forInvocation(Duration.ofMillis(workMs)).run(call);
+    }
+
+    private static boolean isCognitionDeadlineExceeded(CognitionPyClient.CognitionPyException exception) {
+        return exception.getStatusCode() == 504
+                && CognitionRequestBudget.DEADLINE_EXCEEDED_CODE.equals(exception.getReason());
+    }
+
+    private static ResponseEntity.BodyBuilder chatDeadlineExceeded() {
+        return ResponseEntity.status(504)
+                .header(COGNITION_ERROR_HEADER, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE);
+    }
+
+    private static ResponseEntity<ApiResponse<JsonNode>> chatDeadlineExceededJson() {
+        return chatDeadlineExceeded().body(ApiResponse.error(504, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE));
     }
 
     private static int safeStreamStatus(int upstreamStatus) {
@@ -553,7 +596,7 @@ public class CognitionController {
         return forwardToPyPreservingConflict(
                 () -> deleteFromPy(pythonPath("/api/cognition/chat/sessions/{sessionId}",
                         Map.of("sessionId", sessionId)), principal),
-                "删除会话");
+                "删除会话", false);
     }
 
     private static String pythonPath(String javaPath) {
@@ -603,12 +646,17 @@ public class CognitionController {
 
     /** 统一的 Python Sidecar 转发包装：保留安全客户端状态，其余异常收敛为 503。 */
     private ResponseEntity<ApiResponse<JsonNode>> forwardToPyPreservingConflict(
-            PyCall call, String action) {
+            PyCall call, String action, boolean preserveChatDeadline) {
         try {
             return ResponseEntity.ok(ApiResponse.success(call.execute()));
+        } catch (CognitionRequestBudget.Expired expired) {
+            return chatDeadlineExceededJson();
         } catch (CognitionPyClient.CognitionPyException e) {
             log.error("Python 认知 Sidecar [{}] 调用失败: status={}, reason={}",
                     action, e.getStatusCode(), exceptionType(e));
+            if (preserveChatDeadline && isCognitionDeadlineExceeded(e)) {
+                return chatDeadlineExceededJson();
+            }
             int status = safeStreamStatus(e.getStatusCode());
             ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
             if (e.getRetryAfter() != null) {

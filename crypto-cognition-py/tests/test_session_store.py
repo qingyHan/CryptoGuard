@@ -7,6 +7,7 @@ Java agent 退役后，对话持久化由 Python Sidecar 独占（session_store.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from typing import Any
@@ -258,6 +259,38 @@ async def test_begin_turn_atomically_claims_owned_turn():
     assert "INSERT INTO cog_chat_turn" in claim_sql
     assert claim_args[0:3] == ("sess-1", "request-0001", "fingerprint")
     assert "FOR UPDATE" in conn.fetchval_calls[0][0]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_begin_turn_releases_its_claim_after_commit():
+    conn = FakeConn()
+    conn.fetchval_results = [1, 1]
+    committed = asyncio.Event()
+
+    class PoolWithDelayedRelease(FakePool):
+        @asynccontextmanager
+        async def acquire(self):
+            yield self._conn
+            if not committed.is_set():
+                # 模拟 COMMIT 已完成，连接归还却被取消的窗口。
+                committed.set()
+                await asyncio.Event().wait()
+
+    store = ChatSessionStore()
+    store._pool = PoolWithDelayedRelease(conn)
+    async with asyncio.timeout(2):
+        task = asyncio.create_task(
+            store.begin_turn("sess-1", "request-0001", "fingerprint", ChatOwner(8, 42))
+        )
+        await committed.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    _, claim_args = conn.execute_calls[1]
+    failure_sql, failure_args = conn.fetchval_calls[1]
+    assert "AND owner_token = $3::uuid AND status = 'RUNNING'" in failure_sql
+    assert failure_args == ("sess-1", "request-0001", claim_args[3])
 
 
 @pytest.mark.asyncio

@@ -1134,6 +1134,23 @@ def test_documentation_has_no_deleted_mysql_init_schema_reference():
     )
 
 
+def test_chat_turn_budget_is_shared_by_api_and_sidecar():
+    key = "COGNITION_CHAT_TURN_TIMEOUT_MS"
+    data = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))["data"]
+    assert 0 < int(data[key]) <= 105_000
+
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    for service, deployment in (
+        ("crypto-api", "api-deployment.yaml"),
+        ("crypto-cognition-py", "cognition-py-deployment.yaml"),
+    ):
+        assert compose["services"][service]["environment"][key] == f"${{{key}:-{data[key]}}}"
+        resource = yaml.safe_load((K8S_BASE / deployment).read_text(encoding="utf-8"))
+        container = resource["spec"]["template"]["spec"]["containers"][0]
+        assert {"configMapRef": {"name": "crypto-config"}} in container["envFrom"]
+        assert key not in {entry["name"] for entry in container.get("env", [])}
+
+
 def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_networking():
     kustomization = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
     deployment = (K8S_BASE / "cognition-py-deployment.yaml").read_text(encoding="utf-8")

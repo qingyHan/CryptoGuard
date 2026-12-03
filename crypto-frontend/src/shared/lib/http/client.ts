@@ -147,6 +147,14 @@ const parsed = <T>(target: Endpoint, request: SendOptions<T>, delivery: Delivery
   }
 }
 
+function requestAborted(target: Endpoint): ApiError {
+  return new ApiError({ kind: 'aborted', endpoint: endpointName(target), message: 'The request was cancelled.' })
+}
+
+function requireActiveRequest(target: Endpoint, signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw requestAborted(target)
+}
+
 export function createHttpClient(options: HttpClientOptions): HttpClient {
   const { session } = options
   const baseUrl = options.baseUrl ?? '/api'
@@ -277,19 +285,43 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     }
   }
 
+  /** End this request's wait without cancelling the renewal shared by the rest of the session. */
+  const refreshForRequest = async (target: Endpoint, signal: AbortSignal | undefined): Promise<boolean> => {
+    if (signal === undefined) return session.refreshOnce()
+    requireActiveRequest(target, signal)
+    let rejectWait: (error: ApiError) => void
+    const cancelled = new Promise<never>((_, reject) => {
+      rejectWait = reject
+    })
+    const abort = (): void => rejectWait(requestAborted(target))
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      return await Promise.race([session.refreshOnce(), cancelled])
+    } finally {
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
   /**
    * After a 401 to a request sent with `dispatched` under `revision`: the token to replay it with once,
    * or undefined when there is none. Only while the session it was sent under is still the tab's session.
    */
-  const tokenToReplay = async (dispatched: string | undefined, revision: number): Promise<string | undefined> => {
+  const tokenToReplay = async (
+    target: Endpoint,
+    dispatched: string | undefined,
+    revision: number,
+    signal: AbortSignal | undefined,
+  ): Promise<string | undefined> => {
+    requireActiveRequest(target, signal)
     if (session.revision() !== revision) return undefined
     // Another request may already have renewed the token while this one was in flight.
     const alreadyRenewed = session.token() !== undefined && session.token() !== dispatched
-    if (!alreadyRenewed && !(await session.refreshOnce())) {
+    if (!alreadyRenewed && !(await refreshForRequest(target, signal))) {
       // The backend refused the token and no new one could be had: stop sending it.
       if (dispatched !== undefined) session.discard(dispatched, revision)
       return undefined
     }
+    requireActiveRequest(target, signal)
     const renewed = session.token()
     if (renewed === undefined || renewed === dispatched || session.revision() !== revision) return undefined
     return renewed
@@ -335,7 +367,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
         // A 401 is answered by renewing the token and replaying the request once.
         if (!(error instanceof ApiError && error.kind === 'unauthorized' && target.auth)) throw error
         if (paused(target)) throw error
-        const renewed = await tokenToReplay(dispatched, revision)
+        const renewed = await tokenToReplay(target, dispatched, revision, request.signal)
         if (renewed === undefined) throw error
         try {
           const delivered = parsed(target, request, await attempt(target, request, renewed))
@@ -359,7 +391,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       // The authentication layer refused the request before the endpoint saw it: renewing the token and
       // sending it again once cannot repeat anything the server did.
       await response.body?.cancel()
-      const renewed = paused(target) ? undefined : await tokenToReplay(dispatched, revision)
+      const renewed = paused(target) ? undefined : await tokenToReplay(target, dispatched, revision, request.signal)
       if (renewed === undefined) {
         throw new ApiError({
           kind: 'unauthorized',

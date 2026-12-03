@@ -28,6 +28,7 @@ class ServiceSettings(BaseSettings):
     workers: int = Field(default=1, ge=1, le=8)
     log_level: str = "info"
     cognition_py_timeout_ms: int = Field(default=60_000, ge=1, le=MAX_TIMEOUT_MS)
+    cognition_chat_turn_timeout_ms: int = Field(default=105_000, ge=1, le=MAX_TIMEOUT_MS)
     env: Literal["dev", "test", "prod"] = Field(
         default="dev",
         validation_alias=AliasChoices("COGNITION_ENV", "SERVICE_ENV", "ENV"),

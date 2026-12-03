@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
+import httpx
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
@@ -16,6 +18,8 @@ from crypto_cognition_sidecar.agent.session_store import (
     TurnClaim,
 )
 from crypto_cognition_sidecar.api.routes import agent as agent_router
+from crypto_cognition_sidecar.api.security import install_internal_auth_middleware
+from crypto_cognition_sidecar.request_budget import DEADLINE_HEADER, current_budget
 
 _CHAT_OWNER = ChatOwner(8, 7)
 
@@ -669,6 +673,100 @@ async def test_stream_disconnect_cancels_producer_even_when_queue_is_full(monkey
 
     assert producer_cancelled.is_set()
     assert store.turns[("session-full-queue", "request-full-queue-0001")] == "FAILED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("forwarded_deadline", [False, True])
+async def test_stream_deadline_cancels_turn_and_emits_ordered_failure(
+    monkeypatch, forwarded_deadline
+):
+    store = FakeStore()
+    cancelled = asyncio.Event()
+    request = agent_router.AgentChatRequest(
+        sessionId="session-stream-deadline",
+        query="synthetic stalled turn",
+        requestId="request-stream-deadline-0001",
+    )
+    key = (request.session_id, request.request_id)
+    headers = {"X-Internal-Token": "synthetic-sidecar-token"}
+    start = time.time_ns() // 1_000_000
+    if forwarded_deadline:
+        headers[DEADLINE_HEADER] = str(start + 400)
+
+    class StalledOrchestrator:
+        async def run(self, **kwargs):
+            budget = current_budget()
+            assert budget is not None
+            assert store.messages[0]["role"] == "user"
+            if forwarded_deadline:
+                assert budget.epoch_ms == int(headers[DEADLINE_HEADER])
+            else:
+                assert start + 400 <= budget.epoch_ms <= time.time_ns() // 1_000_000 + 400
+            try:
+                if forwarded_deadline:
+                    # 消费暂停在 accepted，直到写入因队列已满而等待并被取消。
+                    for index in range(64):
+                        await kwargs["on_event"]("step", {"stepIndex": index})
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    monkeypatch.setenv("COGNITION_PY_INTERNAL_TOKEN", headers["X-Internal-Token"])
+    monkeypatch.setenv("COGNITION_CHAT_TURN_TIMEOUT_MS", "2000" if forwarded_deadline else "400")
+    monkeypatch.setattr(agent_router, "get_session_store", lambda: store)
+    monkeypatch.setattr(agent_router, "get_agent_orchestrator", lambda: StalledOrchestrator())
+    monkeypatch.setattr(agent_router, "_SSE_HEARTBEAT_SECONDS", 0.02)
+    app = FastAPI()
+    install_internal_auth_middleware(app)
+    path = "/api/cognition/agent/chat/stream"
+
+    @app.post(path)
+    async def stream(req: agent_router.AgentChatRequest):
+        return await _stream_chat(req)
+
+    async def observe_stream(scope, receive, send):
+        async def observe_send(message):
+            body = message.get("body", b"")
+            if forwarded_deadline and body.startswith(b"event: accepted\n"):
+                await cancelled.wait()
+            if body.startswith(b"event: failed\n"):
+                assert store.turns[key] == "FAILED"
+                assert store.messages == []
+            await send(message)
+
+        await app(scope, receive, observe_send)
+
+    async with (
+        asyncio.timeout(3),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(observe_stream), base_url="http://sidecar"
+        ) as c,
+    ):
+        response = await c.post(path, headers=headers, json=request.model_dump(by_alias=True))
+
+    assert response.status_code == 200
+    assert cancelled.is_set()
+    assert store.responses == {}
+    if not forwarded_deadline:
+        assert ": heartbeat\n\n" in response.text
+    envelopes = [
+        json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
+    ]
+    assert [frame["sequence"] for frame in envelopes] == list(range(1, len(envelopes) + 1))
+    steps = ["step"] * 32 if forwarded_deadline else []
+    assert [frame["event"] for frame in envelopes] == [
+        "accepted",
+        *steps,
+        "failed",
+        "error",
+        "done",
+    ]
+    terminal = {"code": 504, "reason": "cognition_deadline_exceeded"}
+    assert [frame["payload"] for frame in envelopes[-3:]] == [
+        terminal,
+        terminal,
+        {"reason": "cognition_deadline_exceeded"},
+    ]
 
 
 @pytest.mark.asyncio

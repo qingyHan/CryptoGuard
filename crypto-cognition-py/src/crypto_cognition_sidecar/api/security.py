@@ -55,6 +55,7 @@ class InternalAuthMiddleware:
         self._authenticated = RequestBudgetMiddleware(
             self._with_principal,
             local_max_ms=lambda: get_settings().service.cognition_py_timeout_ms,
+            chat_turn_max_ms=lambda: get_settings().service.cognition_chat_turn_timeout_ms,
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

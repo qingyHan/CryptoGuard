@@ -310,8 +310,9 @@ crypto:
     basis-critical-rate: ${FUNDING_HISTORY_BASIS_CRITICAL_RATE:0.010}
 cognition:
   py:
-    # 普通 RPC 总预算、SSE 握手和 SSE 帧间空闲分别配置。
+    # 普通 RPC、SSE 处理、握手和帧间空闲分别配置。
     timeout-ms: ${COGNITION_PY_TIMEOUT_MS:60000}
+    chat-turn-timeout-ms: ${COGNITION_CHAT_TURN_TIMEOUT_MS:105000}
     stream-handshake-timeout-ms: ${COGNITION_PY_STREAM_HANDSHAKE_TIMEOUT_MS:${cognition.py.timeout-ms}}
     stream-idle-timeout-ms: ${COGNITION_PY_STREAM_IDLE_TIMEOUT_MS:180000}
     # 与 Python sidecar 共享的独立主体上下文签名密钥；生产必须显式配置并与内部令牌分离。

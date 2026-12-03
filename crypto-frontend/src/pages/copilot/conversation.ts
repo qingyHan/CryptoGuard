@@ -16,6 +16,7 @@ import {
   progressAfter,
   progressStart,
   refusalText,
+  TURN_DEADLINE_EXCEEDED,
   TurnFailure,
   utcSecondText,
   type AgentReply,
@@ -189,7 +190,10 @@ const NOTICES: Readonly<Record<TurnFailureKind, (failure: TurnFailure) => Notice
   }),
   failed: (failure) => ({
     tone: 'warning',
-    text: `研判服务报告这一轮失败（${failure.reason}），没有可确认的结论。`,
+    text:
+      failure.reason === TURN_DEADLINE_EXCEEDED
+        ? '本轮研判超过等待时限，没有可确认的结论。'
+        : `研判服务报告这一轮失败（${failure.reason}），没有可确认的结论。`,
     restoreDraft: false,
     review: false,
   }),

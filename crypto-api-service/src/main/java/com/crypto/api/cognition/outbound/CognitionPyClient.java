@@ -26,6 +26,7 @@ import java.io.OutputStream;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
@@ -72,12 +73,15 @@ public class CognitionPyClient implements CognitionSidecarGateway {
     };
     private static final String STREAM_LIFECYCLE_METRIC =
             "cognition.sidecar.stream.lifecycle";
+    private static final long DEFAULT_CHAT_TURN_TIMEOUT_MS = 105_000;
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final String baseUrl;
     private final boolean enabled;
     private final Duration timeout;
+    private final Duration chatTurnTimeout;
     private final Duration streamHandshakeTimeout;
     private final Duration streamIdleTimeout;
     private final String internalToken;
@@ -93,6 +97,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
             @Value("${cognition.py.base-url:http://crypto-cognition-py:8090}") String baseUrl,
             @Value("${cognition.py.enabled:true}") boolean enabled,
             @Value("${cognition.py.timeout-ms:60000}") long timeoutMs,
+            @Value("${cognition.py.chat-turn-timeout-ms:" + DEFAULT_CHAT_TURN_TIMEOUT_MS + "}") long chatTurnTimeoutMs,
             @Value("${cognition.py.stream-handshake-timeout-ms:${cognition.py.timeout-ms:60000}}") long streamHandshakeTimeoutMs,
             @Value("${cognition.py.stream-idle-timeout-ms:180000}") long streamIdleTimeoutMs,
             @Value("${cognition.py.outbound-token:}") String internalToken,
@@ -102,15 +107,23 @@ public class CognitionPyClient implements CognitionSidecarGateway {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.enabled = enabled;
         this.timeout = CognitionRequestBudget.configuredTimeout(timeoutMs);
+        this.chatTurnTimeout = CognitionRequestBudget.configuredTimeout(chatTurnTimeoutMs);
         this.streamHandshakeTimeout = CognitionRequestBudget.configuredTimeout(streamHandshakeTimeoutMs);
         this.streamIdleTimeout = CognitionRequestBudget.configuredTimeout(streamIdleTimeoutMs);
         this.internalToken = internalToken == null ? "" : internalToken;
         this.principalSigningSecret = principalSigningSecret == null ? "" : principalSigningSecret;
         this.meterRegistry = meterRegistry;
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(3))
+                .connectTimeout(CONNECT_TIMEOUT)
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
+    }
+
+    public CognitionPyClient(ObjectMapper objectMapper, String baseUrl, boolean enabled, long timeoutMs,
+            long streamHandshakeTimeoutMs, long streamIdleTimeoutMs, String internalToken,
+            String principalSigningSecret, MeterRegistry meterRegistry) {
+        this(objectMapper, baseUrl, enabled, timeoutMs, DEFAULT_CHAT_TURN_TIMEOUT_MS, streamHandshakeTimeoutMs,
+                streamIdleTimeoutMs, internalToken, principalSigningSecret, meterRegistry);
     }
 
     CognitionPyClient(ObjectMapper objectMapper, String baseUrl, boolean enabled, long timeoutMs,
@@ -218,25 +231,44 @@ public class CognitionPyClient implements CognitionSidecarGateway {
             throws CognitionPyException {
         ensureEnabled(path, "POST_STREAM");
         try {
+            CognitionRequestBudget budget = CognitionRequestBudget.forInvocation(chatTurnTimeout);
             String json = body == null ? "{}" : objectMapper.writeValueAsString(body);
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + path))
                     .header("Content-Type", "application/json")
                     .header("Accept", "text/event-stream")
                     .header("X-Internal-Caller", "crypto-api")
-                    .timeout(streamHandshakeTimeout)
                     .POST(HttpRequest.BodyPublishers.ofString(json));
+            if (!internalToken.isBlank()) {
+                reqBuilder.header(CognitionRequestBudget.HEADER, budget.wireValue());
+            }
             applyAuthenticationHeaders(reqBuilder, principalContext);
-            HttpResponse<InputStream> response = httpClient.send(
-                    reqBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            Duration remainingWork = Duration.ofNanos(budget.remainingNanos());
+            boolean workLimitsHandshake = remainingWork.compareTo(streamHandshakeTimeout) <= 0;
+            HttpResponse<InputStream> response;
+            try {
+                response = httpClient.send(reqBuilder
+                        .timeout(workLimitsHandshake ? remainingWork : streamHandshakeTimeout).build(),
+                        HttpResponse.BodyHandlers.ofInputStream());
+            } catch (HttpTimeoutException handshakeTimeout) {
+                if (workLimitsHandshake && (!(handshakeTimeout instanceof HttpConnectTimeoutException)
+                        || remainingWork.compareTo(CONNECT_TIMEOUT) <= 0)) {
+                    throw new CognitionRequestBudget.Expired(handshakeTimeout);
+                }
+                budget.requireTime();
+                throw handshakeTimeout;
+            }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 try (InputStream bodyStream = response.body()) {
-                    String responseBody = readErrorBodyBounded(bodyStream, 65_536);
+                    String responseBody = readErrorBodyBounded(bodyStream, 65_536, budget);
                     throw upstreamException(path, response.statusCode(), responseBody,
                             response.headers().firstValue("Retry-After").orElse(null));
                 }
             }
             record(path, "POST_STREAM", "accepted");
             return response;
+        } catch (CognitionRequestBudget.Expired expired) {
+            record(path, "POST_STREAM", "failure");
+            throw new CognitionPyException(path, 504, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, expired);
         } catch (CognitionPyException e) {
             record(path, "POST_STREAM", "failure");
             throw e;
@@ -309,18 +341,18 @@ public class CognitionPyClient implements CognitionSidecarGateway {
         }
     }
 
-    private String readErrorBodyBounded(InputStream inputStream, int maximumBytes) throws IOException {
+    private String readErrorBodyBounded(InputStream inputStream, int maximumBytes, CognitionRequestBudget budget)
+            throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream(Math.min(maximumBytes, 8192));
         byte[] buffer = new byte[4096];
-        long deadlineNanos = System.nanoTime() + timeout.toNanos();
+        long remainingWorkNanos = budget.remainingNanos();
+        boolean workLimitsRead = remainingWorkNanos <= timeout.toNanos();
+        long deadlineNanos = System.nanoTime() + Math.min(remainingWorkNanos, timeout.toNanos());
         try (ExecutorService reads = Executors.newVirtualThreadPerTaskExecutor()) {
             while (output.size() < maximumBytes) {
                 long remainingNanos = deadlineNanos - System.nanoTime();
                 if (remainingNanos <= 0L) {
-                    SocketTimeoutException timeoutException =
-                            new SocketTimeoutException("Python Sidecar error body total timeout");
-                    closeAfterStreamFailure(inputStream, timeoutException);
-                    throw timeoutException;
+                    throw errorBodyTimeout(inputStream, workLimitsRead, null);
                 }
                 Future<Integer> read = reads.submit(() -> inputStream.read(buffer));
                 final int count;
@@ -328,11 +360,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
                     count = read.get(remainingNanos, TimeUnit.NANOSECONDS);
                 } catch (TimeoutException exception) {
                     read.cancel(true);
-                    closeAfterStreamFailure(inputStream, exception);
-                    SocketTimeoutException timeoutException =
-                            new SocketTimeoutException("Python Sidecar error body total timeout");
-                    timeoutException.initCause(exception);
-                    throw timeoutException;
+                    throw errorBodyTimeout(inputStream, workLimitsRead, exception);
                 } catch (InterruptedException exception) {
                     read.cancel(true);
                     closeAfterStreamFailure(inputStream, exception);
@@ -352,6 +380,19 @@ public class CognitionPyClient implements CognitionSidecarGateway {
             }
         }
         return output.toString(StandardCharsets.UTF_8);
+    }
+
+    private static SocketTimeoutException errorBodyTimeout(
+            InputStream inputStream, boolean workLimitsRead, TimeoutException cause) {
+        if (workLimitsRead) {
+            var expired = new CognitionRequestBudget.Expired(cause);
+            closeAfterStreamFailure(inputStream, expired);
+            throw expired;
+        }
+        var timeoutException = new SocketTimeoutException("Python Sidecar error body total timeout");
+        timeoutException.initCause(cause);
+        closeAfterStreamFailure(inputStream, timeoutException);
+        return timeoutException;
     }
 
     private static void closeAfterStreamFailure(InputStream inputStream, Exception original) {

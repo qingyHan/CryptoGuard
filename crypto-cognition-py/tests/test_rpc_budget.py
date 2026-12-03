@@ -22,6 +22,7 @@ class Probe:
     entered: int = 0
     callback_attempts: int = 0
     entered_blocked: asyncio.Event = field(default_factory=asyncio.Event)
+    stream_deadline: int | None = None
 
 
 def deadline_after(milliseconds: int) -> str:
@@ -33,6 +34,7 @@ def api(monkeypatch):
     monkeypatch.setenv("COGNITION_PY_INTERNAL_TOKEN", "synthetic-sidecar-token")
     monkeypatch.setenv("JAVA_API_INTERNAL_TOKEN", "synthetic-callback-token")
     monkeypatch.setenv("COGNITION_PY_TIMEOUT_MS", "140")
+    monkeypatch.setenv("COGNITION_CHAT_TURN_TIMEOUT_MS", "400")
     get_settings.cache_clear()
     app = FastAPI()
     install_internal_auth_middleware(app)
@@ -63,7 +65,7 @@ def api(monkeypatch):
         def fail(request: httpx.Request):
             probe.callback_attempts += 1
             assert request.headers[DEADLINE_HEADER] == str(budget.epoch_ms)
-            assert request.extensions["timeout"]["read"] <= 0.14
+            assert request.extensions["timeout"]["read"] <= 0.14 + 1e-9
             raise httpx.ReadTimeout("synthetic stalled callback", request=request)
 
         client = JavaApiClient()
@@ -76,12 +78,19 @@ def api(monkeypatch):
             await client.close()
 
     @app.post("/api/cognition/agent/chat/stream")
-    async def stream():
-        assert current_budget() is None
+    async def stream(blocked: bool = False):
+        budget = current_budget()
+        assert budget is not None
+        probe.stream_deadline = budget.epoch_ms
+        if blocked:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                probe.cancelled = True
 
         async def events():
             yield b"data: first\n\n"
-            await asyncio.sleep(0.17)
+            await asyncio.sleep(0.35)
             yield b"data: last\n\n"
 
         return StreamingResponse(events(), media_type="text/event-stream")
@@ -182,11 +191,37 @@ async def test_callback_backoff_consumes_shared_budget_with_no_second_attempt(ap
     assert probe.callback_attempts == 1
 
 
-async def test_sse_body_can_outlive_json_budget(api, auth):
-    app, _ = api
+async def test_sse_budget_is_authenticated_and_bounds_response_headers(api, auth):
+    app, probe = api
+    path = "/api/cognition/agent/chat/stream"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://sidecar"
     ) as c:
-        response = await c.post("/api/cognition/agent/chat/stream", headers=auth)
+        assert (await c.post(path, headers={DEADLINE_HEADER: "bad"})).status_code == 401
+        assert (await c.post(path, headers={**auth, DEADLINE_HEADER: "bad"})).status_code == 400
+        expired = await c.post(path, headers={**auth, DEADLINE_HEADER: deadline_after(-1000)})
+        assert expired.status_code == 504
+        assert expired.json() == {"detail": "cognition_deadline_exceeded"}
+        assert probe.stream_deadline is None
+
+        deadline = deadline_after(250)
+        blocked = await c.post(f"{path}?blocked=true", headers={**auth, DEADLINE_HEADER: deadline})
+    assert blocked.status_code == 504
+    assert blocked.json() == {"detail": "cognition_deadline_exceeded"}
+    assert probe.stream_deadline == int(deadline)
+    assert probe.cancelled
+
+
+async def test_sse_deadline_after_headers_is_left_to_producer(api, auth):
+    app, probe = api
+    deadline = deadline_after(250)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://sidecar"
+    ) as c:
+        response = await c.post(
+            "/api/cognition/agent/chat/stream", headers={**auth, DEADLINE_HEADER: deadline}
+        )
     assert response.status_code == 200
     assert response.content == b"data: first\n\ndata: last\n\n"
+    assert probe.stream_deadline == int(deadline)
+    assert current_budget() is None
