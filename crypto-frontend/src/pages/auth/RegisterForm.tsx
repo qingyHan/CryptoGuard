@@ -22,6 +22,8 @@ const RULES: Readonly<Record<FieldName, (values: Values) => string | undefined>>
   password: ({ password }) => {
     if (password === '') return '请输入密码'
     if (password.length < 8 || password.length > 20) return '密码需为 8–20 个字符'
+    // Java's RegisterRequest pattern excludes these five line terminators.
+    if (/[\n\r\u0085\u2028\u2029]/.test(password)) return '密码不能包含换行字符'
     return /[A-Za-z]/.test(password) && /\d/.test(password) ? undefined : '密码需同时包含字母与数字'
   },
   confirm: ({ password, confirm }) => {

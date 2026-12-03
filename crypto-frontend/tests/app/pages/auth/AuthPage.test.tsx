@@ -756,15 +756,16 @@ describe('AuthPage · sign-up', () => {
     expect(within(signUp()).queryByText('用户名需为 3–20 个字符')).not.toBeInTheDocument()
   })
 
-  it('creates the account without an email, then offers sign-in with the new username filled in', async () => {
+  it('creates the account with a 20-character password and no email, then offers sign-in with the new username', async () => {
     const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
     await renderRoute({ history: ['/register'] })
     await signUpShown()
+    const password = 'Secret#1234-567890ab'
 
-    await fillSignUp({ username: ' analyst ', password: 'Secret#123', confirm: 'Secret#123' })
+    await fillSignUp({ username: ' analyst ', password, confirm: password })
 
     await formShown()
-    expect(bodies).toEqual([{ username: 'analyst', password: 'Secret#123', displayName: 'analyst' }])
+    expect(bodies).toEqual([{ username: 'analyst', password, displayName: 'analyst' }])
     expect(within(signIn()).getByRole('status')).toHaveTextContent('账号 analyst 已创建，请登录。')
     expect(usernameField()).toHaveValue('analyst')
   })
@@ -813,6 +814,34 @@ describe('AuthPage · sign-up', () => {
 })
 
 describe('AuthPage · sign-up · lengths, submitting and late results', () => {
+  it.each([
+    ['U+0085', 'Abc\u00851234'],
+    ['U+2028', 'Abc\u20281234'],
+    ['U+2029', 'Abc\u20291234'],
+  ])('explains why a password with a pasted %s line break cannot be submitted', async (_codePoint, value) => {
+    const user = userEvent.setup()
+    const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
+    await renderRoute({ history: ['/register'] })
+    await signUpShown()
+    const form = within(signUp())
+    const password = form.getByLabelText('密码')
+    const confirm = form.getByLabelText('确认密码')
+
+    await user.type(form.getByRole('textbox', { name: '用户名' }), 'analyst')
+    await user.click(password)
+    await user.paste(value)
+    await user.click(confirm)
+    await user.paste(value)
+    expect(password).toHaveValue(value)
+    expect(confirm).toHaveValue(value)
+    await user.click(form.getByRole('button', { name: '创建账号' }))
+
+    await settle()
+    expect(bodies).toEqual([])
+    expect(password).toHaveAccessibleDescription('密码不能包含换行字符')
+    expect(password).toHaveFocus()
+  })
+
   it('keeps a pasted password whole and refuses it when it is too long, sending nothing [A-S7-31→M69]', async () => {
     const user = userEvent.setup()
     const { bodies } = serveRegister(() => respondWith('auth/me.ok'))
