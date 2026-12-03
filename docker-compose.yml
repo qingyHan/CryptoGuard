@@ -287,7 +287,7 @@ services:
     build:
       context: ./docker/flink
       dockerfile: Dockerfile
-    image: crypto-flink-runtime:2.0.2-java21
+    image: crypto-flink-runtime:2.0.2-java21-log4j2.25.6
     container_name: crypto-flink-volume-init
     user: "0:0"
     entrypoint: ["/bin/sh", "-c"]
@@ -309,7 +309,7 @@ services:
     build:
       context: ./docker/flink
       dockerfile: Dockerfile
-    image: crypto-flink-runtime:2.0.2-java21
+    image: crypto-flink-runtime:2.0.2-java21-log4j2.25.6
     container_name: crypto-flink-jobmanager
     # machine 重启后自动恢复 Flink 流处理层，避免数据管道停摆
     restart: unless-stopped
@@ -352,7 +352,7 @@ services:
   # Flink TaskManager (Flink 2.0 + Java 21 官方镜像)
   # ========================================
   flink-taskmanager:
-    image: crypto-flink-runtime:2.0.2-java21
+    image: crypto-flink-runtime:2.0.2-java21-log4j2.25.6
     container_name: crypto-flink-taskmanager
     restart: unless-stopped
     command: taskmanager
@@ -385,7 +385,7 @@ services:
     logging: *default-logging
 
   flink-taskmanager-2:
-    image: crypto-flink-runtime:2.0.2-java21
+    image: crypto-flink-runtime:2.0.2-java21-log4j2.25.6
     container_name: crypto-flink-taskmanager-2
     # The second worker is an explicit scale-out option. Keeping it outside the
     # default profile prevents a low-memory workstation from starting two JVMs.
@@ -425,7 +425,7 @@ services:
   # 守护模式下周期检查 RUNNING 作业数，JobManager 重启/作业丢失后自动补提。
   # ========================================
   flink-job-submitter:
-    image: crypto-flink-runtime:2.0.2-java21
+    image: crypto-flink-runtime:2.0.2-java21-log4j2.25.6
     container_name: crypto-flink-job-submitter
     command: ["/bin/bash", "/opt/flink/scripts/submit-jobs.sh"]
     environment:

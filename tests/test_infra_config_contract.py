@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from xml.etree import ElementTree
 
 import yaml
 import pytest
@@ -310,6 +311,40 @@ def test_local_flink_runtime_is_safe_for_a_low_memory_java21_host():
     java_opts = config["env"]["java"]["opts"]["all"]
     assert "--add-opens=java.base/java.lang=ALL-UNNAMED" in java_opts
     assert "--add-opens=java.base/java.util=ALL-UNNAMED" in java_opts
+
+
+def test_flink_container_dependencies_match_the_maven_reactor():
+    pom = ElementTree.parse(ROOT / "pom.xml")
+    version = pom.findtext("{*}properties/{*}flink.version")
+    log4j_version = pom.findtext("{*}properties/{*}log4j2.version")
+    assert version and log4j_version
+
+    dockerfile = (ROOT / "docker/flink/Dockerfile").read_text(encoding="utf-8")
+    assert re.search(
+        rf"^FROM flink:{re.escape(version)}-scala_2[.]12-java21@sha256:[a-f0-9]{{64}}$",
+        dockerfile,
+        re.MULTILINE,
+    )
+    verified_archives = re.findall(
+        r"^ADD --checksum=sha256:[a-f0-9]{64} --chmod=0644 "
+        r"https://repo[.]maven[.]apache[.]org/maven2/org/apache/logging/log4j/"
+        r"(log4j-[a-z0-9.-]+)/([0-9.]+)/\1-\2[.]jar /log4j/\1-\2[.]jar$",
+        dockerfile,
+        re.MULTILINE,
+    )
+    assert sorted(verified_archives) == [
+        (component, log4j_version)
+        for component in ("log4j-1.2-api", "log4j-api", "log4j-core", "log4j-slf4j-impl")
+    ]
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    expected_image = f"crypto-flink-runtime:{version}-java21-log4j{log4j_version}"
+    assert all(
+        services[name]["image"] == expected_image
+        for name in (
+            "flink-volume-init", "flink-jobmanager", "flink-taskmanager",
+            "flink-taskmanager-2", "flink-job-submitter",
+        )
+    )
 
 
 def test_default_core_flink_parallelism_fits_the_default_worker():
