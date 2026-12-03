@@ -15,6 +15,7 @@ import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.control.DqRemediationControl;
 import com.crypto.common.control.DqRemediationMeasure;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -130,7 +131,8 @@ class DqReadContractIntegrationTest {
             when(lists.range(anyString(), anyLong(), anyLong())).thenReturn(List.of());
             var repository = mock(ClickHouseRepository.class);
             var incident = new DqIncidentMonitorService(repository, redis, mock(SourceHealthEvidenceService.class),
-                    mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class));
+                    mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class),
+                    new SimpleMeterRegistry());
             var monitor = new MonitorController(redis, mock(DataFlowMonitorService.class), repository,
                     mock(LatencyMonitorService.class), mock(ReleaseGateService.class), incident,
                     mock(DqAutonomyMonitorService.class), mock(SourceHealthEvidenceService.class));

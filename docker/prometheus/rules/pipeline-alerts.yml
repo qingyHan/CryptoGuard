@@ -37,6 +37,18 @@ groups:
           summary: "Table freshness read failed ({{ $labels.table }})"
           description: "A freshness measurement failed in the last five minutes. The API reports UNKNOWN instead of retaining an earlier healthy measurement."
 
+      - alert: DqIncidentEvidenceReadFailed
+        expr: sum by (stage) (increase(crypto_dq_incident_evidence_read_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DQ incident evidence read failed ({{ $labels.stage }})"
+          description: >-
+            {{ if eq $labels.stage "primary" }}Check ClickHouse quarantine summaries and their query errors. Incident evidence is unknown.
+            {{- else if eq $labels.stage "source" }}Check API source-health read errors and the Redis snapshot. Independently measured quarantine evidence can still be used.
+            {{- else }}Check the ClickHouse impacted-symbol summary and the currently applied measures. Global load reduction can still be eligible.{{ end }}
+
       - alert: CryptoScheduledExecutionFailed
         expr: sum by (executor) (increase(crypto_scheduled_failures_total[5m])) > 0
         for: 1m

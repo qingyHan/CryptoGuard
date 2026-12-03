@@ -10,6 +10,8 @@ import com.crypto.api.testsupport.RedisStringCommandStub;
 import org.springframework.data.redis.core.RedisCallback;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -21,8 +23,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,6 +47,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class DqIncidentMonitorServiceTest {
+    private final PrometheusMeterRegistry evidenceMetrics = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+
     @ParameterizedTest
     @ValueSource(strings = {"monitor:dq:incident:current", "control:collector:dq:remediation:current", "monitor:dq:gap-report:current"})
     void publicWritesCannotReportSuccessWhenAssociatedStateIsOnlyPartiallyPersisted(String failedKey) {
@@ -61,7 +67,7 @@ class DqIncidentMonitorServiceTest {
             var sources = mock(SourceHealthEvidenceService.class);
             when(sources.getSourceHealth(null)).thenReturn(Map.of("available", false));
             var service = new DqIncidentMonitorService(repository, redis.template(), sources,
-                    mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+                    mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class), evidenceMetrics);
             var failure = org.junit.jupiter.api.Assertions.assertThrows(com.crypto.api.exception.BusinessException.class, () -> {
                 switch (operation) {
                     case "apply" -> service.applyManualOverride(new DqIncidentMonitorService.DqManualOverrideCommand(
@@ -92,7 +98,7 @@ class DqIncidentMonitorServiceTest {
                         ? com.crypto.common.control.DqControlStateJson.write(DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("released").toMap())
                         : com.crypto.common.control.DqControlStateJson.write(DqIncidentMonitorService.DqIncidentAcknowledgement.inactive("released").toMap()));
         var service = new DqIncidentMonitorService(mock(ClickHouseRepository.class), redis,
-                mock(SourceHealthEvidenceService.class), mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+                mock(SourceHealthEvidenceService.class), mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class), evidenceMetrics);
         java.util.function.BooleanSupplier active = key.endsWith("manual")
                 ? () -> service.getCurrentManualOverride().active()
                 : () -> service.getCurrentAcknowledgement().active();
@@ -109,10 +115,11 @@ class DqIncidentMonitorServiceTest {
         SourceHealthEvidenceService sources = mock(SourceHealthEvidenceService.class);
         when(sources.getSourceHealth(null)).thenReturn(Map.of("available", true, "status", "STARTING"));
         var service = new DqIncidentMonitorService(repository, stringRedisTemplate(), sources,
-                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class), evidenceMetrics);
         var snapshot = service.evaluateCurrentIncident();
         assertEquals("WATCH", snapshot.status());
         assertEquals(0.0d, snapshot.minRejectedDqScore());
+        assertEvidenceReadFailures(0, 0, 0);
         assertTrue(snapshot.reasons().contains("lowDqScore=0.0"));
         assertNull(snapshot.sourceGlobalCoverage());
     }
@@ -122,7 +129,7 @@ class DqIncidentMonitorServiceTest {
         // FR-29/FR-46：服务端曾把空操作人、空原因回落为 manual-operator、manual-remediation-override
         DqIncidentMonitorService service = new DqIncidentMonitorService(
                 mock(ClickHouseRepository.class), stringRedisTemplate(), mock(SourceHealthEvidenceService.class),
-                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class), evidenceMetrics);
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.applyManualOverride(
                 new DqIncidentMonitorService.DqManualOverrideCommand(
                         " ", "containment", "INC-1", "OKX", List.of("BTC-USDT"), false, false, 60_000L)));
@@ -138,16 +145,20 @@ class DqIncidentMonitorServiceTest {
     @Test
     void unavailableSourceSnapshotCannotProduceStableIncident() {
         ClickHouseRepository repository = mock(ClickHouseRepository.class);
+        when(repository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of());
+        when(repository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of());
+        when(repository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of());
         SourceHealthEvidenceService sources = mock(SourceHealthEvidenceService.class);
         when(sources.getSourceHealth(null)).thenReturn(Map.of(
                 "available", false, "status", "UNKNOWN", "globalCoverage", 1.0,
                 "activeSymbols", 10, "degradedSymbols", 0));
         DqIncidentMonitorService service = new DqIncidentMonitorService(
                 repository, stringRedisTemplate(), sources, mock(WebSocketPushService.class),
-                mock(ScheduledJobCoordinator.class));
+                mock(ScheduledJobCoordinator.class), evidenceMetrics);
         var snapshot = service.evaluateCurrentIncident();
         assertEquals("UNKNOWN", snapshot.status());
         assertEquals("EVIDENCE_UNAVAILABLE", snapshot.topReasonCode());
+        assertEvidenceReadFailures(0, 0, 0);
     }
 
     @ParameterizedTest
@@ -161,7 +172,7 @@ class DqIncidentMonitorServiceTest {
                 "available", true, "status", "STARTING", "activeSymbols", 0,
                 "degradedSymbols", 0, "healthySymbols", 0, "minHealthyCoverage", 0.666d));
         DqIncidentMonitorService service = new DqIncidentMonitorService(repository, stringRedisTemplate(), sources,
-                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class), evidenceMetrics);
 
         var snapshot = service.evaluateCurrentIncident();
 
@@ -180,7 +191,7 @@ class DqIncidentMonitorServiceTest {
                 "recent_quarantined", 20L, "affected_symbols", 1L, "affected_sources", 1L));
         when(sources.getSourceHealth(null)).thenThrow(new IllegalStateException(SENSITIVE_FAILURE));
         DqIncidentMonitorService service = new DqIncidentMonitorService(repository, stringRedisTemplate(), sources,
-                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class));
+                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class), evidenceMetrics);
 
         var snapshot = service.evaluateCurrentIncident();
 
@@ -188,6 +199,7 @@ class DqIncidentMonitorServiceTest {
         assertEquals(20L, snapshot.recentQuarantinedEvents());
         assertNull(snapshot.sourceGlobalCoverage());
         assertTrue(snapshot.reasons().contains("sourceEvidence=unavailable"));
+        assertEvidenceReadFailures(0, 1, 0);
     }
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
@@ -204,7 +216,8 @@ class DqIncidentMonitorServiceTest {
         when(scheduledJobCoordinator.run(eq("dq-incident-monitor"), any(Runnable.class))).thenReturn(false);
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
 
         boolean executed = service.refresh();
 
@@ -245,7 +258,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "HEALTHY"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -295,7 +309,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -353,7 +368,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -411,7 +427,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -473,7 +490,8 @@ class DqIncidentMonitorServiceTest {
                 .set(eq("monitor:dq:incident:current"), anyString(), eq(10L), eq(TimeUnit.MINUTES));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -535,7 +553,8 @@ class DqIncidentMonitorServiceTest {
                 .set(eq("monitor:dq:incident:current"), anyString(), eq(10L), eq(TimeUnit.MINUTES));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -592,7 +611,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -670,7 +690,8 @@ class DqIncidentMonitorServiceTest {
                 .leftPush(eq("monitor:dq:incident:lifecycle:audit"), anyString());
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -725,7 +746,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -801,7 +823,8 @@ class DqIncidentMonitorServiceTest {
                 .leftPush(eq("monitor:dq:remediation:audit"), anyString());
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -853,7 +876,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "HEALTHY"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -905,7 +929,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -973,7 +998,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "HEALTHY"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1019,7 +1045,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "HEALTHY"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1055,7 +1082,8 @@ class DqIncidentMonitorServiceTest {
                 Map.of("std_symbol", "BTC-USDT", "rejected_count", 1L)));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
         ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
         ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
@@ -1129,7 +1157,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1151,10 +1180,12 @@ class DqIncidentMonitorServiceTest {
         assertEquals(List.of(), result.remediationPlan().impactedSymbols());
         assertEquals(DqRemediationEvidence.Targets.UNAVAILABLE, result.remediationPlan().evidence().targets());
         assertTrue(result.remediationPlan().evidence().pending());
+        assertEvidenceReadFailures(0, 0, 1);
     }
 
-    @Test
-    void refreshInternalShouldDegradeToUnknownWhenPrimaryEvidenceQueryFails() {
+    @ParameterizedTest
+    @ValueSource(strings = {"summary", "reasons", "exchanges"})
+    void refreshInternalShouldDegradeToUnknownWhenPrimaryEvidenceQueryFails(String read) {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
         SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
         StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
@@ -1164,11 +1195,20 @@ class DqIncidentMonitorServiceTest {
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
         when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
-        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15))
-                .thenThrow(new IllegalStateException(SENSITIVE_FAILURE));
+        var storageFailure = new IllegalStateException(SENSITIVE_FAILURE);
+        switch (read) {
+            case "summary" -> when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15))
+                    .thenThrow(storageFailure);
+            case "reasons" -> when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3))
+                    .thenThrow(storageFailure);
+            case "exchanges" -> when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3))
+                    .thenThrow(storageFailure);
+            default -> throw new IllegalArgumentException(read);
+        }
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1198,6 +1238,18 @@ class DqIncidentMonitorServiceTest {
         assertFalse(result.systemMessageBroadcasted());
         verify(clickHouseRepository).queryDqQuarantineSummaryByRecentMinutes(15);
         verifyNoInteractions(sourceHealthEvidenceService, webSocketPushService);
+        assertEvidenceReadFailures(1, 0, 0);
+    }
+
+    private void assertEvidenceReadFailures(double primary, double source, double impactedTargets) {
+        String counter = "crypto_dq_incident_evidence_read_failures_total";
+        assertEquals(Set.of(
+                counter + "{stage=\"primary\"} " + primary,
+                counter + "{stage=\"source\"} " + source,
+                counter + "{stage=\"impacted_targets\"} " + impactedTargets),
+                evidenceMetrics.scrape().lines()
+                        .filter(line -> line.startsWith(counter + "{"))
+                        .collect(Collectors.toSet()));
     }
 
     @Test
@@ -1231,7 +1283,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1312,7 +1365,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1394,7 +1448,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1459,7 +1514,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1533,7 +1589,8 @@ class DqIncidentMonitorServiceTest {
                 .leftPush(eq("monitor:dq:remediation:manual:audit"), anyString());
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1599,7 +1656,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -1672,7 +1730,8 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService,
+                scheduledJobCoordinator, evidenceMetrics);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);

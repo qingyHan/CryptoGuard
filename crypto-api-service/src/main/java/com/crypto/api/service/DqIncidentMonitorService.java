@@ -12,6 +12,8 @@ import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.SymbolUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -38,6 +40,7 @@ import java.util.Objects;
 public class DqIncidentMonitorService {
 
     private static final String JOB_NAME = "dq-incident-monitor";
+    private static final String EVIDENCE_READ_FAILURES = "crypto.dq.incident.evidence.read.failures";
     private static final String REMEDIATION_AUDIT_REDIS_KEY = "monitor:dq:remediation:audit";
     private static final String MANUAL_OVERRIDE_AUDIT_REDIS_KEY = "monitor:dq:remediation:manual:audit";
     private static final String INCIDENT_ACK_AUDIT_REDIS_KEY = "monitor:dq:incident:ack:audit";
@@ -51,6 +54,9 @@ public class DqIncidentMonitorService {
     private final DqIncidentStateSubmitter stateSubmitter;
     private final DqIncidentSupplementalAuditSubmitter supplementalAuditSubmitter;
     private final DqIncidentRuntimeState runtimeState;
+    private final Counter primaryEvidenceReadFailures;
+    private final Counter sourceEvidenceReadFailures;
+    private final Counter impactedTargetReadFailures;
 
     @Value("${crypto.monitor.dqIncidentWindowMinutes:15}")
     private int dqIncidentWindowMinutes = 15;
@@ -104,10 +110,14 @@ public class DqIncidentMonitorService {
             StringRedisTemplate stringRedisTemplate,
             SourceHealthEvidenceService sourceHealthEvidenceService,
             RealtimeEventPublisher webSocketPushService,
-            ScheduledJobCoordinator scheduledJobCoordinator) {
+            ScheduledJobCoordinator scheduledJobCoordinator,
+            MeterRegistry meterRegistry) {
         this.clickHouseRepository = clickHouseRepository;
         this.sourceHealthEvidenceService = sourceHealthEvidenceService;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
+        this.primaryEvidenceReadFailures = meterRegistry.counter(EVIDENCE_READ_FAILURES, "stage", "primary");
+        this.sourceEvidenceReadFailures = meterRegistry.counter(EVIDENCE_READ_FAILURES, "stage", "source");
+        this.impactedTargetReadFailures = meterRegistry.counter(EVIDENCE_READ_FAILURES, "stage", "impacted_targets");
         this.currentStateStore = new DqIncidentCurrentStateStore(stringRedisTemplate);
         this.auditHistoryStore = new DqIncidentAuditHistoryStore(stringRedisTemplate);
         this.stateSubmitter = new DqIncidentStateSubmitter(currentStateStore, auditHistoryStore, webSocketPushService);
@@ -317,6 +327,7 @@ public class DqIncidentMonitorService {
             topReasons = clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(safeWindowMinutes, 3);
             topExchanges = clickHouseRepository.queryDqQuarantineExchangeSummary(safeWindowMinutes, 3);
         } catch (RuntimeException ex) {
+            recordEvidenceReadFailure(primaryEvidenceReadFailures);
             log.warn("Failed to evaluate DQ incident primary evidence: windowMinutes={}, reason={}",
                     safeWindowMinutes, FailureDiagnostics.exceptionType(ex));
             return primaryEvidenceUnavailableSnapshot(safeWindowMinutes, safeWarningCount, safeAlertCount, ex);
@@ -324,6 +335,7 @@ public class DqIncidentMonitorService {
         try {
             sourceHealth = sourceHealthEvidenceService.getSourceHealth(null);
         } catch (RuntimeException ex) {
+            recordEvidenceReadFailure(sourceEvidenceReadFailures);
             log.warn("Failed to read DQ source evidence: reason={}", FailureDiagnostics.exceptionType(ex));
             sourceHealth = Map.of("available", false);
         }
@@ -573,6 +585,7 @@ public class DqIncidentMonitorService {
                         normalizeExchange(snapshot.topExchange()),
                         safeSymbolLimit);
             } catch (RuntimeException ex) {
+                recordEvidenceReadFailure(impactedTargetReadFailures);
                 impactedSymbolsAvailable = false;
                 log.warn("Failed to query DQ impacted symbols for remediation: exchange={}, windowMinutes={}, reason={}",
                         normalizeExchange(snapshot.topExchange()), snapshot.windowMinutes(),
@@ -588,6 +601,14 @@ public class DqIncidentMonitorService {
                 dqRemediationScoreSuppressionThreshold,
                 now,
                 impactedSymbolsAvailable);
+    }
+
+    private static void recordEvidenceReadFailure(Counter counter) {
+        try {
+            counter.increment();
+        } catch (RuntimeException failure) {
+            log.warn("Failed to record DQ evidence read failure: reason={}", FailureDiagnostics.exceptionType(failure));
+        }
     }
 
     private boolean shouldBroadcast(DqIncidentSnapshot snapshot) {

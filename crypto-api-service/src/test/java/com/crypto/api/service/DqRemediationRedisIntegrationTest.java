@@ -245,7 +245,8 @@ class DqRemediationRedisIntegrationTest {
                 var sources = mock(SourceHealthEvidenceService.class);
                 when(sources.getSourceHealth(null)).thenReturn(Map.of("available", false));
                 var service = new DqIncidentMonitorService(repository, redis, sources,
-                        mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class));
+                        mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class),
+                        new SimpleMeterRegistry());
                 assertThat(service.getCurrentRemediationPlan().active()).isFalse();
                 assertThat(service.refreshInternal().currentStatePersisted()).isFalse();
                 var applied = new DqIncidentCurrentStateStore(actualRedis).readRemediation();
@@ -321,7 +322,8 @@ class DqRemediationRedisIntegrationTest {
                 .thenThrow(new IllegalStateException("synthetic unavailable evidence"));
         return new DqIncidentMonitorService(repository, redis,
                 new SourceHealthEvidenceService(redis, new SourceHealthProperties(), new SimpleMeterRegistry()),
-                mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class));
+                mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class),
+                new SimpleMeterRegistry());
     }
 
     private static void assertDeadline(GenericContainer<?> redis, long deadline) throws Exception {

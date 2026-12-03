@@ -7,6 +7,7 @@ import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.api.testsupport.RedisStringCommandStub;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -45,7 +46,8 @@ class DqIncidentControlConcurrencyTest {
         when(repository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of("recent_quarantined", 20L));
         when(repository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(Map.of("exchange", "OKX", "rejected_count", 20L)));
         var service = new DqIncidentMonitorService(repository, redis.template(), mock(SourceHealthEvidenceService.class),
-                mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class));
+                mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class),
+                new SimpleMeterRegistry());
         assertThat(service.refreshInternal().currentStatePersisted()).isTrue();
         var original = service.getCurrentRemediationPlan();
         assertThat(service.getCurrentSnapshot().status()).isEqualTo("ALERT");
@@ -95,7 +97,8 @@ class DqIncidentControlConcurrencyTest {
         var sources = mock(SourceHealthEvidenceService.class);
         when(sources.getSourceHealth(null)).thenReturn(Map.of("available", false));
         var service = new DqIncidentMonitorService(repository, redis.template(), sources,
-                mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class));
+                mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class),
+                new SimpleMeterRegistry());
         assertThat(service.getCurrentRemediationPlan().active()).isFalse();
         assertThat(service.refreshInternal().currentStatePersisted()).isFalse();
         var applied = new DqIncidentCurrentStateStore(redis.template()).readRemediation();
@@ -116,7 +119,8 @@ class DqIncidentControlConcurrencyTest {
         var redis = RedisStringCommandStub.create();
         var values = redis.template().opsForValue();
         var service = new DqIncidentMonitorService(mock(ClickHouseRepository.class), redis.template(),
-                mock(SourceHealthEvidenceService.class), mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class));
+                mock(SourceHealthEvidenceService.class), mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class),
+                new SimpleMeterRegistry());
         java.util.function.BooleanSupplier active = manual ? () -> service.getCurrentManualOverride().active()
                 : () -> service.getCurrentAcknowledgement().active();
         assertThat(active.getAsBoolean()).isFalse();
@@ -165,7 +169,8 @@ class DqIncidentControlConcurrencyTest {
         when(repository.queryDqQuarantineSummaryByRecentMinutes(15))
                 .thenThrow(new IllegalStateException("synthetic unavailable evidence"));
         var service = new DqIncidentMonitorService(repository, redis.template(), mock(SourceHealthEvidenceService.class),
-                mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class));
+                mock(RealtimeEventPublisher.class), mock(ScheduledJobCoordinator.class),
+                new SimpleMeterRegistry());
         try (var executor = Executors.newFixedThreadPool(2)) {
             var refresh = executor.submit(service::refreshInternal);
             try {
