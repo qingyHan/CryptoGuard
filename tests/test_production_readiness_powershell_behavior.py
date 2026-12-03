@@ -35,7 +35,9 @@ kind: Deployment
 metadata:
   name: crypto-api
 spec:
-  replicas: 3
+  replicas: 1
+  strategy:
+    type: Recreate
   template:
     spec:
       containers:
@@ -102,8 +104,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: crypto-api
-  minReplicas: 3
-  maxReplicas: 6
+  minReplicas: 1
+  maxReplicas: 1
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -480,8 +482,8 @@ def test_readiness_rejects_missing_required_hpa(tmp_path: Path):
 
 def test_readiness_rejects_deployment_replicas_outside_hpa_bounds(tmp_path: Path):
     render = OVERLAY_RENDER.replace(
-        "name: crypto-api\nspec:\n  replicas: 3",
-        "name: crypto-api\nspec:\n  replicas: 2",
+        "name: crypto-frontend\nspec:\n  replicas: 3",
+        "name: crypto-frontend\nspec:\n  replicas: 2",
         1,
     )
     result, report, _ = _run(tmp_path, overlay_render=render)
@@ -489,6 +491,33 @@ def test_readiness_rejects_deployment_replicas_outside_hpa_bounds(tmp_path: Path
     assert result.returncode != 0
     assert report["success"] is False
     assert any("replicas must be within" in failure for failure in report["failures"])
+
+
+@pytest.mark.parametrize(
+    ("original", "changed", "message"),
+    [
+        ("    type: Recreate", "    type: RollingUpdate", "one replica and Recreate"),
+        (
+            "  replicas: 1\n  strategy:",
+            "  replicas: 2\n  strategy:",
+            "one replica and Recreate",
+        ),
+        (
+            "    name: crypto-api\n  minReplicas: 1\n  maxReplicas: 1",
+            "    name: crypto-api\n  minReplicas: 1\n  maxReplicas: 2",
+            "minReplicas and maxReplicas both equal to 1",
+        ),
+    ],
+)
+def test_readiness_rejects_overlapping_api_release(
+    tmp_path: Path, original: str, changed: str, message: str
+) -> None:
+    assert OVERLAY_RENDER.count(original) == 1
+    result, report, _ = _run(tmp_path, overlay_render=OVERLAY_RENDER.replace(original, changed))
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert any(message in failure for failure in report["failures"])
 
 
 def test_readiness_rejects_swapped_workload_digests(tmp_path: Path):

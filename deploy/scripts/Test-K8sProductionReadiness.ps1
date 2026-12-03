@@ -604,11 +604,19 @@ if ($failures.Count -eq 0) {
             -Name $deploymentName `
             -Failures $failures
         if ($null -ne $deploymentDocument) {
-            $replicas = $deploymentDocument["spec"]?["replicas"]
+            $deploymentSpec = $deploymentDocument["spec"]
+            $replicas = ${deploymentSpec}?["replicas"]
             if ($null -eq $replicas) {
                 Add-Failure -Failures $failures -Message "Deployment/$deploymentName missing replicas"
             } else {
                 $deploymentReplicas[$deploymentName] = [int]$replicas
+            }
+            if ($deploymentName -ceq "crypto-api") {
+                $strategy = ${deploymentSpec}?["strategy"]
+                if ($null -eq $replicas -or [int]$replicas -ne 1 -or
+                    ${strategy}?["type"] -cne "Recreate" -or $null -ne ${strategy}?["rollingUpdate"]) {
+                    Add-Failure -Failures $failures -Message "Deployment/crypto-api requires one replica and Recreate strategy"
+                }
             }
         }
     }
@@ -649,6 +657,8 @@ if ($failures.Count -eq 0) {
             Add-Failure -Failures $failures -Message "HPA $hpaName missing min/max replicas"
         } elseif ([int]$max -lt [int]$min) {
             Add-Failure -Failures $failures -Message "HPA $hpaName maxReplicas < minReplicas"
+        } elseif ($expectedTarget -ceq "crypto-api" -and ([int]$min -ne 1 -or [int]$max -ne 1)) {
+            Add-Failure -Failures $failures -Message "HPA $hpaName requires minReplicas and maxReplicas both equal to 1"
         } elseif ($deploymentReplicas.Contains($expectedTarget)) {
             $replicas = [int]$deploymentReplicas[$expectedTarget]
             if ($replicas -lt [int]$min -or $replicas -gt [int]$max) {

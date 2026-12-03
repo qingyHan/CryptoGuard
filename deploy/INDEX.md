@@ -48,6 +48,8 @@ StorageClass、Secret controller、admission 和镜像拉取仍必须另行验�
 
 ## 生产 GitOps 发布边界
 
+API 的 Kafka 消费组和进程内 STOMP broker 按单实例运行。API Deployment 使用单副本和 `Recreate`，API HPA 的上下限均为 1。从滚动更新切换时，清单同时清除旧的 `spec.strategy.rollingUpdate`。发布模板更新时，Kubernetes 先终止旧版本 Pod，再创建新实例。客户端按既有策略重连，断开期间的实时帧可能遗漏。日常发布及计划重启应更新 Deployment 的 Pod 模板，Pod 手动删除走不同的替换流程。 [Kubernetes Deployment 更新策略](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment)
+
 API 发布镜像从干净的源码提交构建。仓库 CI 对 `api-runtime` 和 `model-training-runtime` 执行同一校验。
 外部制品流水线应在登记 stage/prod API 镜像 digest 前，对每个要发布的镜像变体执行同一检查。例如在源码 checkout 根目录：
 
