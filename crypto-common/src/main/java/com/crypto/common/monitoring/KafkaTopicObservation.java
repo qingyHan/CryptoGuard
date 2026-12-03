@@ -3,8 +3,8 @@ package com.crypto.common.monitoring;
 import com.crypto.common.constants.RedisKeys;
 
 /**
- * Atomic Redis projection of producer-side activity. Count measures observations since the key
- * was created. The timestamp and producer identify the latest observation across all writers.
+ * 将生产端活动原子写入 Redis。计数从键创建时开始累计，
+ * 时间戳和生产者标识记录所有写入方中最近一次观测。
  */
 public final class KafkaTopicObservation {
 
@@ -17,9 +17,9 @@ public final class KafkaTopicObservation {
     private static final String HISTORY_FIELD_PREFIX = "h:";
 
     /**
-     * KEYS[1] is the topic hash. ARGV holds the positive count delta, observed epoch ms, producer
-     * and a new UUID for this write, retained as the series identifier only on hash creation.
-     * Optional pairs assign the batch count to UTC seconds observed by the writer.
+     * KEYS[1] 为主题哈希。ARGV 包含正计数增量、毫秒观测时间、生产者
+     * 和本次写入的 UUID。仅创建哈希时将该 UUID 保留为序列标识。
+     * 可选参数按写入方实际观测的 UTC 秒分配批次计数。
      */
     public static final String UPDATE_SCRIPT = """
             local observedAt = tonumber(ARGV[2])
@@ -94,7 +94,7 @@ public final class KafkaTopicObservation {
         return HISTORY_FIELD_PREFIX + Math.floorMod(epochSecond, HISTORY_SLOT_COUNT);
     }
 
-    /** Returns the persisted count for the requested second, if its slot still holds that second. */
+    /** 仅当槽位仍对应指定秒时返回已存储计数。 */
     public static Long historyCount(long epochSecond, String value) {
         String prefix = epochSecond + ":";
         if (value == null || !value.startsWith(prefix)) {

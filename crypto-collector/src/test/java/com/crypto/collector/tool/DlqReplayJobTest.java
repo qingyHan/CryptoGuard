@@ -58,7 +58,7 @@ class DlqReplayJobTest {
         var envelope = TradeDlqEnvelope.builder().schemaVersion(TradeDlqEnvelope.SCHEMA_ID)
                 .originalTopic("synthetic-raw").originalKey("synthetic-key").payload("{\"id\":\"event-1\"}").build();
         try (var consumer = new MockConsumer<String, String>(OffsetResetStrategy.EARLIEST);
-             var producer = new MockProducer<>(true, new StringSerializer(), new StringSerializer())) {
+             var producer = new MockProducer<>(true, null, new StringSerializer(), new StringSerializer())) {
             consumer.updateBeginningOffsets(Map.of(partition, 0L));
             consumer.scheduleNopPollTask();
             consumer.scheduleNopPollTask();
@@ -78,7 +78,7 @@ class DlqReplayJobTest {
     @Test
     void failsExplicitlyWhenGroupAssignmentTimesOut() {
         try (var consumer = new MockConsumer<String, String>(OffsetResetStrategy.EARLIEST);
-             var producer = new MockProducer<>(true, new StringSerializer(), new StringSerializer())) {
+             var producer = new MockProducer<>(true, null, new StringSerializer(), new StringSerializer())) {
             var failure = assertThrows(IllegalStateException.class,
                     () -> DlqReplayJob.replay(consumer, producer, "synthetic-dlq", "synthetic-raw", 1, Duration.ZERO));
             assertTrue(failure.getMessage().contains("DLQ partition assignment on synthetic-dlq"));

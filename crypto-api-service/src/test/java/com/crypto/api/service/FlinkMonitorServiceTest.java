@@ -383,7 +383,7 @@ class FlinkMonitorServiceTest {
     @Test
     @DisplayName("getJobStats: Flink API 返回 non-2xx → 使用兜底 DISCONNECTED")
     void getJobStats_nonSuccessResponse_returnsDisconnected() {
-        ResponseEntity<Map<String, Object>> resp = new ResponseEntity<>(null, HttpStatus.SERVICE_UNAVAILABLE);
+        ResponseEntity<Map<String, Object>> resp = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         when(flinkRestTemplate.exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType()))
                 .thenReturn(resp);
 

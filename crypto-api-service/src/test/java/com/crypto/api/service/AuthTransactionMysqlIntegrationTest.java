@@ -2,7 +2,7 @@ package com.crypto.api.service;
 
 import com.alibaba.druid.pool.DruidDataSource;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.crypto.api.dto.auth.AuthTokenResponse;
 import com.crypto.api.dto.auth.LoginRequest;
 import com.crypto.api.entity.RefreshToken;

@@ -28,7 +28,7 @@ public class KafkaAckObservationPublisher {
             redis.execute(UPDATE, KEYS, Long.toString(count), Long.toString(lastAckAt),
                     "CollectorService", UUID.randomUUID().toString());
         } catch (RuntimeException ex) {
-            // The update may have reached Redis before the connection failed. Retrying could count it twice.
+            // 连接断开前 Redis 可能已提交更新，重试会产生重复计数。
             log.warn("Kafka ACK observation write failed: batchSize={}", count, ex);
         }
     }

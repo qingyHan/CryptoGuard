@@ -1,10 +1,11 @@
 package com.crypto.collector.service;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
-@ConditionalOnMissingBean(FusedTickerClickHouseWriter.class)
+@ConditionalOnProperty(prefix = "collector.fusion.clickhouse", name = "enabled",
+        havingValue = "false", matchIfMissing = true)
 public class NoopFusedTickerClickHouseWriter implements FusedTickerClickHouseWriter {
 
     @Override

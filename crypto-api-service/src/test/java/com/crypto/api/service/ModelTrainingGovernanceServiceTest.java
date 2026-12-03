@@ -635,7 +635,7 @@ class ModelTrainingGovernanceServiceTest {
 
     private ModelShadowComparisonMapper successfulShadowMapper() {
         ModelShadowComparisonMapper mapper = mock(ModelShadowComparisonMapper.class);
-        when(mapper.insert(any())).thenReturn(1);
+        when(mapper.insert((ModelShadowComparisonEntity) any())).thenReturn(1);
         return mapper;
     }
 

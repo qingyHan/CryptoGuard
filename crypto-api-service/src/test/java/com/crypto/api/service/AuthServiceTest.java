@@ -102,7 +102,7 @@ class AuthServiceTest {
         when(jwtTokenProvider.createRefreshToken(any())).thenReturn("refresh-token");
         when(jwtTokenProvider.getExpiration(anyString())).thenReturn(LocalDateTime.now().plusDays(7));
         when(jwtTokenProvider.getAccessTokenTtlSeconds()).thenReturn(86400L);
-        when(refreshTokenMapper.insert(any())).thenReturn(1);
+        when(refreshTokenMapper.insert((RefreshToken) any())).thenReturn(1);
 
         AuthTokenResponse response = authService.login(req);
 
@@ -144,7 +144,7 @@ class AuthServiceTest {
         user.setPasswordHash("plaintext123");
         when(userMapper.selectOne(any())).thenReturn(user);
         assertThrows(BadCredentialsException.class, () -> authService.login(req));
-        verify(userMapper, never()).updateById(any());
+        verify(userMapper, never()).updateById((User) any());
     }
 
     @Test
@@ -225,7 +225,7 @@ class AuthServiceTest {
         when(jwtTokenProvider.createRefreshToken(any())).thenReturn(newToken);
         when(jwtTokenProvider.getExpiration(newToken)).thenReturn(LocalDateTime.now().plusDays(7));
         when(jwtTokenProvider.getAccessTokenTtlSeconds()).thenReturn(3600L);
-        when(refreshTokenMapper.insert(any())).thenReturn(1);
+        when(refreshTokenMapper.insert((RefreshToken) any())).thenReturn(1);
 
         AuthTokenResponse response = authService.refresh(oldToken);
 
@@ -269,7 +269,7 @@ class AuthServiceTest {
 
         assertThrows(RevocationStoreUnavailableException.class, () -> service.login(req));
         verify(jwtTokenProvider, never()).createAccessToken(any());
-        verify(refreshTokenMapper, never()).insert(any());
+        verify(refreshTokenMapper, never()).insert((RefreshToken) any());
     }
 
     @Test
@@ -366,7 +366,7 @@ class AuthServiceTest {
         prepareRefresh();
         when(refreshTokenMapper.update(isNull(), any())).thenReturn(0);
         assertThrows(BadCredentialsException.class, () -> authService.refresh("old"));
-        verify(refreshTokenMapper, never()).insert(any());
+        verify(refreshTokenMapper, never()).insert((RefreshToken) any());
         verify(transactionManager).rollback(any());
         verify(transactionManager, never()).commit(any());
     }
@@ -375,7 +375,7 @@ class AuthServiceTest {
     void refresh_replacementNotPersisted_rollsBackOldRevocation() {
         prepareRefresh();
         when(refreshTokenMapper.update(isNull(), any())).thenReturn(1);
-        when(refreshTokenMapper.insert(any())).thenReturn(0);
+        when(refreshTokenMapper.insert((RefreshToken) any())).thenReturn(0);
         assertThrows(IllegalStateException.class, () -> authService.refresh("old"));
         verify(transactionManager).rollback(any());
         verify(transactionManager, never()).commit(any());

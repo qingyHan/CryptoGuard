@@ -176,8 +176,8 @@ def qualification_reason(tool: str, payload: Any, symbol: str | None = None) -> 
             times = []
             for row in rows:
                 opened = _kline_open_ms(row.get("open_time"))
-                # Flink records an inclusive close, truncated to seconds in ClickHouse.
-                # The first eligible instant is the bucket end implied by open and interval.
+                # Flink 记录闭区间的最后一毫秒，ClickHouse 将其截为整秒。
+                # 按开盘时间和周期计算的区间结束时刻才具备证据资格。
                 duration_ms = KLINE_INTERVAL_MINUTES[row["interval"]] * 60_000
                 if opened is None or opened + duration_ms > retrieved:
                     return "unqualified_time"

@@ -9,7 +9,7 @@ import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -52,7 +52,7 @@ public class KafkaConsumerLagService {
 
     @Autowired
     public KafkaConsumerLagService(KafkaProperties kafkaProperties) {
-        Admin created = Admin.create(kafkaProperties.buildAdminProperties(null));
+        Admin created = Admin.create(kafkaProperties.buildAdminProperties());
         this.admin = created;
         this.reader = new AdminOffsetsReader(created);
         this.clock = System::currentTimeMillis;

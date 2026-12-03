@@ -103,7 +103,7 @@ public final class DlqReplayJob {
                 assignmentDeadline = System.nanoTime() + assignmentTimeout.toNanos();
             }
             if (records.isEmpty()) {
-                // Group joins and rebalances do not prove that the assigned partitions are idle.
+                // 加入消费组或再均衡期间，尚无法判断已分配分区是否为空。
                 idlePolls = !assignedBefore.isEmpty() && assignedBefore.equals(assignedAfter) ? idlePolls + 1 : 0;
                 continue;
             }

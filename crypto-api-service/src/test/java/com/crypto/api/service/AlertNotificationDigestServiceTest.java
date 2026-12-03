@@ -106,7 +106,7 @@ class AlertNotificationDigestServiceTest {
                 service(properties).deliverPreviousDayDigest();
 
         assertEquals(0, result.groups());
-        verify(deliveryMapper, never()).insert(any());
+        verify(deliveryMapper, never()).insert((AlertNotificationDelivery) any());
         verify(channelClient, never()).sendPayload(anyString(), any(), anyString());
     }
 

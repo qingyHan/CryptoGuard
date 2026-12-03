@@ -85,7 +85,7 @@ public class KafkaTopicMonitorService {
 
         LinkedHashSet<String> allTopics = new LinkedHashSet<>(observedTopics);
         allTopics.addAll(requiredTopics);
-        // The overview's legacy aggregate fields describe the raw producer's acknowledgements.
+        // 总览的既有汇总字段表示原始主题生产者收到的确认。
         allTopics.add(KafkaTopics.CRYPTO_TRADES);
 
         Map<String, TopicSnapshot> topics = new LinkedHashMap<>();
@@ -113,7 +113,7 @@ public class KafkaTopicMonitorService {
                     reasons.add("staleTopic=" + topic + ":" + snapshot.lastMessageAgeMs() + "ms");
                 }
                 case "RUNNING" -> {
-                    // healthy
+                    // 当前观测健康。
                 }
                 default -> {
                     inactiveRequiredTopics.add(topic + "=" + snapshot.status());
@@ -250,7 +250,7 @@ public class KafkaTopicMonitorService {
         if (previous != null && previous.order() > order) {
             return previous;
         }
-        // Retain the order when the observation is unavailable, so older requests cannot restore it.
+        // 观测不可用时仍保留顺序，防止较早请求恢复过时状态。
         if (current == null || previous == null || previous.latest() == null || !previous.latest().canPrecede(current)
                 || current.sampledAt() - previous.baseline().sampledAt() > topicFreshnessThresholdMs) {
             return new RateSample(order, current, current, null);

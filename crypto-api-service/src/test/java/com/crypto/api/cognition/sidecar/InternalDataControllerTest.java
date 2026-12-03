@@ -48,6 +48,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -126,6 +127,7 @@ class InternalDataControllerTest {
             return new FundingRateHistoryResponse("BTC-USDT", null, List.of(), 0, "UNAVAILABLE");
         });
         var mvc = MockMvcBuilders.standaloneSetup(new InternalFundingRateController(history))
+                .setMessageConverters(new MappingJackson2HttpMessageConverter())
                 .setControllerAdvice(new CognitionCallbackResponseAdvice(), new GlobalExceptionHandler()).build();
 
         try (var budget = mockStatic(CognitionRequestBudget.class)) {

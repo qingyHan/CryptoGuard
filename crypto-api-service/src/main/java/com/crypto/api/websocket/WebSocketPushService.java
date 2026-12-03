@@ -160,7 +160,7 @@ public class WebSocketPushService implements RealtimeEventPublisher {
             Map<String, Object> publicBrief = new java.util.LinkedHashMap<>(brief);
             publicBrief.remove("tenantId");
             publicBrief.remove("userId");
-            messagingTemplate.convertAndSend(alertScopeDestination(tenantId, userId, "alert-brief"), publicBrief);
+            messagingTemplate.convertAndSend(alertScopeDestination(tenantId, userId, "alert-brief"), (Object) publicBrief);
             log.debug("推送告警简报到WebSocket：alertId={}", brief.get("alertId"));
         } catch (Exception e) {
             // 与告警推送一致，记失败并上抛，由调用方决定如何记录（此前被吞掉）

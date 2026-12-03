@@ -71,7 +71,7 @@ def load_schemas(
     openapi_path: Path, crd_path: Path
 ) -> tuple[dict, dict[str, list[tuple[str, str, bool]]]]:
     openapi = json.loads(read_pinned_schema(openapi_path, OPENAPI_SHA256))
-    # This discovery server never performs server-side validation.
+    # 此发现服务不执行服务端校验。
     for path in openapi["paths"].values():
         if "patch" in path:
             path["patch"]["parameters"] = [
@@ -96,7 +96,7 @@ def load_schemas(
                 if entry["name"] == version and entry["served"]
             )
             schema = project_v2_fields(upstream_schema)
-            # CRDs declare a placeholder; the API server supplies ObjectMeta.
+            # CRD 声明占位字段，实际 ObjectMeta 由 API 服务端提供。
             schema["properties"]["metadata"] = {
                 "$ref": "#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta"
             }
@@ -114,7 +114,7 @@ def load_schemas(
 
 
 def project_v2_fields(schema: dict) -> dict:
-    # Kubectl's OpenAPI v2 client uses structure and cannot evaluate CRD CEL.
+    # kubectl 的 OpenAPI v2 客户端检查结构，无法执行 CRD 的 CEL 规则。
     result = {
         key: schema[key]
         for key in ("type", "format", "required", "x-kubernetes-preserve-unknown-fields")
@@ -139,7 +139,7 @@ def openapi_protobuf(schema: dict) -> bytes:
         path = Path(directory) / "schema.json"
         output = path.with_suffix(".pb")
         path.write_text(json.dumps(schema, separators=(",", ":")), encoding="utf-8")
-        # Gnostic interprets a Windows drive letter in the input path as a URL scheme.
+        # Gnostic 会将 Windows 文件路径中的盘符解析成 URL 协议。
         subprocess.run(
             ["gnostic", f"--pb-out={output.name}", path.name], cwd=directory, check=True
         )

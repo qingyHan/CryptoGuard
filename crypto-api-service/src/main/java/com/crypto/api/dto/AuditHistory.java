@@ -2,7 +2,7 @@ package com.crypto.api.dto;
 
 import java.util.List;
 
-/** Qualification for a bounded read of an audit history. */
+/** 有界审计历史查询的读取状态和记录。 */
 public record AuditHistory<T>(Status status, List<T> items) {
     public AuditHistory {
         items = List.copyOf(items);

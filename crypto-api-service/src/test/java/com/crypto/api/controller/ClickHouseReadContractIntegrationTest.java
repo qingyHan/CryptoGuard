@@ -2,6 +2,7 @@ package com.crypto.api.controller;
 
 import com.crypto.api.config.GlobalExceptionHandler;
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
@@ -118,13 +119,15 @@ class ClickHouseReadContractIntegrationTest {
                 mock(DqAutonomyMonitorService.class), mock(SourceHealthEvidenceService.class));
         AnalysisService service = new AnalysisService(repository, new FeatureModelRepository(jdbc),
                 mock(AlertService.class), mock(RiskConfigService.class), new LiveFeaturePolicy(new ModelProperties()));
+        ModelGateMonitorService gate = mock(ModelGateMonitorService.class);
+        when(gate.getRecentGateAudits("BTC-USDT", 5)).thenReturn(AuditHistory.observed(List.of()));
         AnalysisAdvancedController analysis = new AnalysisAdvancedController(
                 service,
                 mock(BacktestRunStore.class),
                 mock(BacktestRunPersistenceService.class),
                 new OnChainAnalyticsRepository(jdbc),
                 mock(ModelOutcomeRecommendationService.class),
-                mock(ModelGateMonitorService.class),
+                gate,
                 new ModelProperties(),
                 mock(ModelTrainingGovernanceService.class));
         DqAnalysisController dq = new DqAnalysisController(new DqAnalysisService(repository, incident));

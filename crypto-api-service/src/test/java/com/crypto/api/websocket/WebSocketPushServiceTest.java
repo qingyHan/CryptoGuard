@@ -38,7 +38,7 @@ class WebSocketPushServiceTest {
         when(message.getChannel()).thenReturn("crypto:price".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         when(message.getBody()).thenReturn(JsonUtil.toJson(payload).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         listener.onMessage(message, null);
-        verify(messagingTemplate).convertAndSend("/topic/price/BTC-USDT", payload);
+        verify(messagingTemplate).convertAndSend("/topic/price/BTC-USDT", (Object) payload);
     }
 
     @Test
@@ -61,9 +61,9 @@ class WebSocketPushServiceTest {
             when(message.getBody()).thenReturn(JsonUtil.toJson(payload).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             listener.onMessage(message, null);
         }
-        verify(messaging).convertAndSend("/topic/price/BTC-USDT", available);
-        verify(messaging).convertAndSend("/topic/price/BTC-USDT", withdrawn);
-        verify(messaging).convertAndSend("/topic/price/BTC-USDT", recovered);
+        verify(messaging).convertAndSend("/topic/price/BTC-USDT", (Object) available);
+        verify(messaging).convertAndSend("/topic/price/BTC-USDT", (Object) withdrawn);
+        verify(messaging).convertAndSend("/topic/price/BTC-USDT", (Object) recovered);
         verify(market, org.mockito.Mockito.times(2)).onRealtimeQuoteChanged("BTC-USDT", QuoteAvailability.AVAILABLE);
         verify(market).onRealtimeQuoteChanged("BTC-USDT", QuoteAvailability.UNAVAILABLE);
     }

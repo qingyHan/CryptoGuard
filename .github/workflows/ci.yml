@@ -298,6 +298,34 @@ jobs:
             --path-prefix /api/monitor \
             --fail-on-risky
 
+      - name: Java Maven dependency advisory gate
+        id: java-dependency-audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit_dir="$RUNNER_TEMP/java-dependency-audit"
+          scanner="$RUNNER_TEMP/osv-scanner-linux-amd64"
+          mkdir -p "$audit_dir"
+          curl --fail --location --silent --show-error --connect-timeout 15 --max-time 120 \
+            --output "$scanner" \
+            https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          echo 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  '"$scanner" | \
+            sha256sum --check | tee "$audit_dir/scanner-checksum.txt"
+          chmod +x "$scanner"
+          "$scanner" --version | tee "$audit_dir/scanner-version.txt"
+          mvn -B -ntp -T 1 org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree \
+            -DoutputType=json -DoutputEncoding=UTF-8 -DoutputFile=target/maven-audit-tree.json \
+            2>&1 | tee "$audit_dir/maven-tree.log"
+          python3 -B tools/quality/audit_java_dependencies.py --scanner "$scanner" --output "$audit_dir"
+
+      - name: Archive Java dependency audit evidence
+        if: always() && steps.java-dependency-audit.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-dependency-audit
+          path: ${{ runner.temp }}/java-dependency-audit
+          if-no-files-found: error
+
   frontend:
     name: Frontend quality and browser regression
     runs-on: ubuntu-latest

@@ -157,7 +157,7 @@ class StorageGovernanceServiceTest {
 
         service.captureSnapshotIfAbsent("auto", "periodic", bucketTs);
 
-        verify(storageUsageSnapshotMapper, never()).insert(any());
+        verify(storageUsageSnapshotMapper, never()).insert((StorageUsageSnapshot) any());
     }
 
     @Test

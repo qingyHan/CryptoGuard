@@ -153,7 +153,7 @@ public class KafkaTopicMonitorRedisSink<T> implements Sink<T> {
                 log.warn("Kafka topic monitor flush failed: topic={}, producer={}, pending={}, err={}",
                         topic, producerName, pendingProduced, e.getMessage());
             } finally {
-                // A lost Redis response can follow a successful increment. Discard instead of double counting.
+                // 响应丢失时 Redis 可能已完成增量更新，丢弃该批次以免重复计数。
                 pendingProduced = 0L;
                 latestObservationAt = 0L;
                 pendingBySecond.clear();

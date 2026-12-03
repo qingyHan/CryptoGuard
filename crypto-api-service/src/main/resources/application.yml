@@ -3,10 +3,6 @@ server:
   port: 8080
   servlet:
     context-path: /
-    encoding:
-      charset: UTF-8
-      enabled: true
-      force: true
   tomcat:
     threads:
       max: 200
@@ -29,8 +25,20 @@ spring:
       - optional:classpath:application-cognition.yml
       - optional:classpath:application-monitor.yml
 
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+  http:
+    converters:
+      preferred-json-mapper: jackson2
+  websocket:
+    messaging:
+      preferred-json-mapper: jackson2
+
   # JSON配置 - 确保JSON序列化使用UTF-8
-  jackson:
+  jackson2:
     default-property-inclusion: non_null
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: UTC
