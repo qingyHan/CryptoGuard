@@ -134,6 +134,7 @@ class MonthlyReviewRequest(BaseSchema):
 
 class MonthlyReviewResponse(BaseSchema):
     report_markdown: str
+    execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"]
 
 
 # 叙事报告聚合契约

@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from crypto_cognition_sidecar.api.contracts import (
     CepCompileRequest,
     MonthlyReviewRequest,
+    MonthlyReviewResponse,
     ReportAggregateRequest,
 )
 from crypto_cognition_sidecar.api.routes import cognition
@@ -117,7 +118,7 @@ async def test_monthly_review_preserves_truthful_feedback_metric_contract(monkey
                 "recommendation_acceptance_rate": 0.0,
                 "decision_history_json": "[]",
             }
-            return "# No-sample review"
+            return MonthlyReviewResponse(report_markdown="# No-sample review", execution_path="SIDECAR")
 
     monkeypatch.setattr(cognition, "_monthly_reviewer", FakeReviewer())
 
@@ -135,4 +136,6 @@ async def test_monthly_review_preserves_truthful_feedback_metric_contract(monkey
         )
     )
 
-    assert response.model_dump(by_alias=True) == {"reportMarkdown": "# No-sample review"}
+    assert response.model_dump(by_alias=True) == {
+        "reportMarkdown": "# No-sample review", "executionPath": "SIDECAR",
+    }

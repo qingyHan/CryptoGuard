@@ -367,6 +367,8 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 | POST | `/diagnose` ・ `/ops/diagnose` ・ `/scaling/suggestions` | 运维/模型诊断 |
 | POST | `/report/monthly` | 月度决策复盘；反馈指标仅为全局 ACCEPT 占比及样本状态，不是个人胜率/收益/认知评分 |
 
+月报的 Java 与 Python 内部响应包含 `reportMarkdown` 和 `executionPath`。侧车成功生成时为 `SIDECAR`，使用侧车模板时为 `DETERMINISTIC_FALLBACK`。旧版本侧车省略该字段，或返回未知值时，Java 记录回复无效并生成本地模板。对外仍返回 Markdown 字符串。
+
 > `CognitionController` 是公开门面；其中对话/会话类请求由它**转发到 Python 推理 Sidecar**（见 §7）。
 
 #### Agent 对话进度 SSE：`POST /api/cognition/chat/stream`

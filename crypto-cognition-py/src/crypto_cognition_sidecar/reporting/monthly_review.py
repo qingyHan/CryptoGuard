@@ -1,6 +1,7 @@
 import json
 import logging
 
+from crypto_cognition_sidecar.api.contracts import MonthlyReviewResponse
 from crypto_cognition_sidecar.llm.completion import complete_llm
 from crypto_cognition_sidecar.llm.schemas import LlmPurpose
 
@@ -17,7 +18,7 @@ class MonthlyReviewer:
         feedback_sample_count: int,
         recommendation_acceptance_rate: float,
         decision_history_json: str,
-    ) -> str:
+    ) -> MonthlyReviewResponse:
         logger.info("MonthlyReviewer 启动月度认知复盘分析: date=%s-%s", year, month)
 
         system_prompt = (
@@ -56,19 +57,22 @@ class MonthlyReviewer:
                 temperature=0.3,
                 purpose=LlmPurpose.REPORT_MONTHLY,
             )
-            return response.content
+            return MonthlyReviewResponse(report_markdown=response.content, execution_path="SIDECAR")
         except Exception as exc:
             logger.error(
                 "MonthlyReviewer 诊断大模型调用失败: type=%s",
                 type(exc).__name__,
             )
-            return (
+            markdown = (
                 f"# ⚠️ 月度认知复盘与诊断报告 (生成降级)\n\n"
                 f"由于大模型复盘诊断服务繁忙，本月（{year}年{month}月）报告进行策略性本地降级处理。\n\n"
                 f"### 📊 核心指标总结\n"
                 f"- **全局建议接受率**: `{metric_text}`\n\n"
                 "该指标不是个人收益或表现指标。当前降级报告不作心理诊断或因果判断；"
                 "请按原始决策记录逐条复盘，并等待真实 outcome 样本后再评价质量。"
+            )
+            return MonthlyReviewResponse(
+                report_markdown=markdown, execution_path="DETERMINISTIC_FALLBACK"
             )
 
 

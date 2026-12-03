@@ -4,7 +4,9 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway.SidecarCallException;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder.ExecutionPath;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -163,46 +165,42 @@ public class MonthlyReviewService {
             return generateLocalFallbackReport(userId, year, month, feedbackMetric);
         }
 
-        try {
-            MonthlyReviewRequestDto requestDto = MonthlyReviewRequestDto.builder()
-                    .userId(userId)
-                    .year(year)
-                    .month(month)
-                    .feedbackMetricStatus(feedbackMetric.status())
-                    .feedbackSampleCount(feedbackMetric.sampleCount())
-                    .recommendationAcceptanceRate(feedbackMetric.acceptanceRate())
-                    .decisionHistoryJson(historyJson)
-                    .build();
+        MonthlyReviewRequestDto requestDto = MonthlyReviewRequestDto.builder()
+                .userId(userId)
+                .year(year)
+                .month(month)
+                .feedbackMetricStatus(feedbackMetric.status())
+                .feedbackSampleCount(feedbackMetric.sampleCount())
+                .recommendationAcceptanceRate(feedbackMetric.acceptanceRate())
+                .decisionHistoryJson(historyJson)
+                .build();
 
-            MonthlyReviewResponseDto responseDto = sidecarGateway.post(
-                    "/api/cognition/review/monthly",
-                    requestDto,
+        MonthlyReviewResponseDto responseDto;
+        try {
+            responseDto = sidecarGateway.post("/api/cognition/review/monthly", requestDto,
                     MonthlyReviewResponseDto.class);
-            if (responseDto == null
-                    || responseDto.getReportMarkdown() == null
-                    || responseDto.getReportMarkdown().isBlank()) {
-                recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
-                return generateLocalFallbackReport(userId, year, month, feedbackMetric);
-            }
-            String markdown = responseDto.getReportMarkdown();
-            if (markdown.startsWith("# ⚠️ 月度认知复盘与诊断报告 (生成降级)")) {
-                recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
-                log.info("Python Sidecar 月度复盘返回确定性降级报告");
-                return markdown;
-            }
-            outcomeRecorder.record(
-                    CognitionSidecarOutcomeRecorder.Capability.MONTHLY_REVIEW,
-                    CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
-                    CognitionSidecarOutcomeRecorder.Reason.NONE);
-            log.info("Python Sidecar 月度认知复盘报告生成成功");
-            return markdown;
-        } catch (Exception e) {
+        } catch (SidecarCallException e) {
             recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
-            log.warn("Python Sidecar 月度复盘失败，自动触发本地降级: type={}",
-                    e.getClass().getSimpleName());
+            log.warn("Python Sidecar 月度复盘调用失败，使用 Java 模板：status={}", e.getStatusCode());
+            return generateLocalFallbackReport(userId, year, month, feedbackMetric);
         }
 
-        return generateLocalFallbackReport(userId, year, month, feedbackMetric);
+        if (responseDto == null || responseDto.getReportMarkdown() == null
+                || responseDto.getReportMarkdown().isBlank()) {
+            recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
+            return generateLocalFallbackReport(userId, year, month, feedbackMetric);
+        }
+        String path = responseDto.getExecutionPath();
+        if (ExecutionPath.DETERMINISTIC_FALLBACK.name().equals(path)) {
+            recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
+        } else if (ExecutionPath.SIDECAR.name().equals(path)) {
+            outcomeRecorder.record(CognitionSidecarOutcomeRecorder.Capability.MONTHLY_REVIEW,
+                    ExecutionPath.SIDECAR, CognitionSidecarOutcomeRecorder.Reason.NONE);
+        } else {
+            recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
+            return generateLocalFallbackReport(userId, year, month, feedbackMetric);
+        }
+        return responseDto.getReportMarkdown();
     }
 
     private void recordFallback(CognitionSidecarOutcomeRecorder.Reason reason) {
@@ -291,6 +289,9 @@ public class MonthlyReviewService {
     public static class MonthlyReviewResponseDto {
         @JsonProperty("reportMarkdown")
         private String reportMarkdown;
+
+        @JsonProperty("executionPath")
+        private String executionPath;
     }
 
     static record FeedbackMetric(String status, long sampleCount, float acceptanceRate) {

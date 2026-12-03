@@ -63,7 +63,7 @@ async def compile_cep(request: CepCompileRequest) -> CepCompileResponse:
 
 @router.post("/review/monthly", response_model=MonthlyReviewResponse)
 async def generate_monthly_review(request: MonthlyReviewRequest) -> MonthlyReviewResponse:
-    report_md = await _monthly_reviewer.generate_review(
+    return await _monthly_reviewer.generate_review(
         user_id=request.user_id,
         year=request.year,
         month=request.month,
@@ -72,7 +72,6 @@ async def generate_monthly_review(request: MonthlyReviewRequest) -> MonthlyRevie
         recommendation_acceptance_rate=request.recommendation_acceptance_rate,
         decision_history_json=request.decision_history_json,
     )
-    return MonthlyReviewResponse(report_markdown=report_md)
 
 
 @router.post("/report/aggregate", response_model=ReportAggregateResponse)
