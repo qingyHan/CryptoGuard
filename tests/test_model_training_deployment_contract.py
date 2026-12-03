@@ -98,9 +98,15 @@ def test_required_ci_builds_api_image_and_smokes_packaged_trainer() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
     assert "API image build and packaged trainer smoke" in workflow
+    assert 'mvn clean install "-Dbuild.revision=$revision"' in workflow
     assert "docker build --target api-runtime" in workflow
     assert "! command -v python3" in workflow
     assert "docker build --target model-training-runtime" in workflow
+    for image in ("runtime-ci", "model-training-ci"):
+        assert (
+            f'bash tools/quality/verify_api_image_revision.sh "$revision" crypto-api:{image}'
+            in workflow
+        )
     assert "docker run --rm --network none" in workflow
     assert "--source synthetic" in workflow
     assert "python3 /app/tools/model/verify_signal_model.py --strict" in workflow

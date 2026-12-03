@@ -2,6 +2,8 @@
 # The default/final target is intentionally Java-only. Model training is an
 # explicit opt-in target so the online API does not download Python/NVIDIA
 # packages when CRYPTO_MODEL_TRAINING_ENABLED=false.
+ARG BUILD_REVISION=unknown
+
 FROM eclipse-temurin:21-jre AS java-runtime
 
 FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS model-training-runtime
@@ -51,6 +53,9 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
     CMD wget -q --spider http://localhost:8080/actuator/health || exit 1
 
+ARG BUILD_REVISION
+LABEL org.opencontainers.image.revision=$BUILD_REVISION
+
 ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
 
 
@@ -77,5 +82,8 @@ EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
     CMD bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3; IFS= read -r status <&3; [[ "$status" == *" 200 "* ]]'
+
+ARG BUILD_REVISION
+LABEL org.opencontainers.image.revision=$BUILD_REVISION
 
 ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]

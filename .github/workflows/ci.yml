@@ -27,7 +27,9 @@ jobs:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
       - name: Java reactor tests, packages, coverage reports and ratcheted coverage floors
-        run: mvn clean install
+        run: |
+          revision=$(git rev-parse --verify HEAD)
+          mvn clean install "-Dbuild.revision=$revision"
 
       - name: Redis 7 quote projection integration gate
         run: python3 tools/quality/verify_market_quote_redis.py
@@ -219,9 +221,15 @@ jobs:
 
       - name: API image build and packaged trainer smoke
         run: |
-          docker build --target api-runtime -f crypto-api-service/Dockerfile -t crypto-api:runtime-ci .
+          set -euo pipefail
+          revision=$(git rev-parse --verify HEAD)
+          docker build --target api-runtime --build-arg "BUILD_REVISION=$revision" \
+            -f crypto-api-service/Dockerfile -t crypto-api:runtime-ci .
+          bash tools/quality/verify_api_image_revision.sh "$revision" crypto-api:runtime-ci
           docker run --rm --entrypoint sh crypto-api:runtime-ci -c '! command -v python3'
-          docker build --target model-training-runtime -f crypto-api-service/Dockerfile -t crypto-api:model-training-ci .
+          docker build --target model-training-runtime --build-arg "BUILD_REVISION=$revision" \
+            -f crypto-api-service/Dockerfile -t crypto-api:model-training-ci .
+          bash tools/quality/verify_api_image_revision.sh "$revision" crypto-api:model-training-ci
           docker run --rm --network none \
             --mount "type=bind,source=$PWD/tools/model/verify_signal_model.py,target=/app/tools/model/verify_signal_model.py,readonly" \
             -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 \

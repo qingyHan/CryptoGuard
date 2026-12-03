@@ -48,6 +48,21 @@ StorageClass、Secret controller、admission 和镜像拉取仍必须另行验�
 
 ## 生产 GitOps 发布边界
 
+API 发布镜像从干净的源码提交构建。仓库 CI 对 `api-runtime` 和 `model-training-runtime` 执行同一校验。
+外部制品流水线应在登记 stage/prod API 镜像 digest 前，对每个要发布的镜像变体执行同一检查。例如在源码 checkout 根目录：
+
+```bash
+revision=$(git rev-parse --verify HEAD)
+mvn clean package -pl crypto-api-service -am "-Dbuild.revision=$revision"
+docker build --target api-runtime --build-arg "BUILD_REVISION=$revision" \
+  -f crypto-api-service/Dockerfile -t "crypto-api:$revision" .
+bash tools/quality/verify_api_image_revision.sh "$revision" "crypto-api:$revision"
+```
+
+校验读取镜像的 `org.opencontainers.image.revision` 和镜像内 JAR 的 `build.revision`，并要求两者与源码提交的完整 SHA 一致。
+发布多架构镜像时逐一校验目标平台的镜像内容，记录 OCI digest 与源码 SHA 的对应关系。JAR 源码 SHA 与下述发布 bundle 的 Git tag 提交各自记录。
+未指定修订号的本地构建保留 `unknown` 元数据占位和原发行版本显示，无法通过发布修订校验。
+
 `deploy/k8s/overlays/prod` 是发布输入模板，不是 Argo CD 可以直接消费的部署源。生产镜像必须分别提供
 `sha256:<64 hex>` digest；不得以共享 tag、`latest` 或短 Git revision 代替。发布过程固定为：
 
