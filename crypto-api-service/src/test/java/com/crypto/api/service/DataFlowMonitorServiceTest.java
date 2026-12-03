@@ -2,16 +2,16 @@ package com.crypto.api.service;
 
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.common.constants.KafkaTopics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
-import com.crypto.common.constants.RedisKeys;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisServerCommands;
 import org.springframework.data.redis.core.Cursor;
@@ -113,10 +113,7 @@ class DataFlowMonitorServiceTest {
 
     @Test
     void kafkaLagComesFromBrokerOffsetsAndIsUnknownWhenUnavailable() {
-        mockKafkaRates();
-        when(valueOperations.get(RedisKeys.KAFKA_MESSAGES_RECEIVED)).thenReturn("0");
-        when(kafkaTopicMonitorService.evaluate()).thenReturn(new KafkaTopicMonitorService.TopicHealthSnapshot(
-                "RUNNING", true, "trades", Set.of(), Map.of(), List.of(), List.of(), List.of(), List.of()));
+        mockRawTopic("UNOBSERVED", null, null, null);
         when(kafkaConsumerLagService.current()).thenReturn(
                 new KafkaConsumerLagService.LagSnapshot("UNAVAILABLE", null, Map.of(), 1L));
 
@@ -125,6 +122,8 @@ class DataFlowMonitorServiceTest {
         // N-12：无写入方的 Redis 键曾让积压恒为 0
         assertThat(result).containsEntry("consumerLag", null);
         assertThat(result.get("consumerLagStatus")).isEqualTo("UNAVAILABLE");
+        assertThat(result).doesNotContainKeys("messagesReceived", "messagesPerSecond", "lastMessageTime");
+        verifyNoInteractions(valueOperations);
     }
 
     @Test
@@ -177,52 +176,65 @@ class DataFlowMonitorServiceTest {
         assertThat(result.get("metricBucketCount")).isEqualTo(3);
     }
 
-    @ParameterizedTest
-    @NullSource
-    @ValueSource(strings = {"0", "-1", "invalid", "9223372036854775807"})
-    void kafkaMissingOrFutureTimeMustNotBecomeFresh(String timestamp) {
-        mockKafkaRates();
-        when(valueOperations.get(RedisKeys.KAFKA_MESSAGES_RECEIVED)).thenReturn("100");
-        when(valueOperations.get(RedisKeys.KAFKA_LAST_MESSAGE_TIME)).thenReturn(timestamp);
-        when(kafkaTopicMonitorService.evaluate()).thenReturn(new KafkaTopicMonitorService.TopicHealthSnapshot(
-                "RUNNING", true, "trades", Set.of(), Map.of(), List.of(), List.of(), List.of(), List.of()));
+    @Test
+    void kafkaInvalidObservationHasNoMetricsAndRetainsObservedBrokerLag() {
+        mockObservedBrokerLag();
+        mockRawTopic("ERROR", null, null, null);
         Map<String, Object> result = service.getKafkaStats();
-        assertThat(result.get("status")).isEqualTo("DEGRADED");
-        assertThat(result.get("messageTimeStatus")).isEqualTo("UNKNOWN");
-        assertThat(result.get("lastMessageTime")).isNull();
-        assertThat(result.get("lastMessageAgeMs")).isNull();
-        assertThat(result.get("statusReason")).isEqualTo("message-time-unavailable");
+        assertThat(result).containsEntry("status", "ERROR")
+                .containsEntry("messageTimeStatus", "UNKNOWN")
+                .containsEntry("statusReason", "invalid-raw-topic-observation")
+                .containsEntry("consumerLagStatus", "OBSERVED")
+                .containsEntry("consumerLag", 0L)
+                .doesNotContainKeys("messagesReceived", "messagesPerSecond", "lastMessageTime", "lastMessageAgeMs");
     }
 
     @ParameterizedTest
     @ValueSource(longs = {1000, 60000})
     void kafkaObservedTimePreservesFreshAndStaleStates(long age) {
-        mockKafkaRates();
-        long timestamp = System.currentTimeMillis() - age;
-        when(valueOperations.get(RedisKeys.KAFKA_MESSAGES_RECEIVED)).thenReturn("100");
-        when(valueOperations.get(RedisKeys.KAFKA_LAST_MESSAGE_TIME)).thenReturn(Long.toString(timestamp));
-        when(kafkaTopicMonitorService.evaluate()).thenReturn(new KafkaTopicMonitorService.TopicHealthSnapshot(
-                "RUNNING", true, "trades", Set.of(), Map.of(), List.of(), List.of(), List.of(), List.of()));
+        mockObservedBrokerLag();
+        mockRawTopic("RUNNING", 100L, 0.0d, age);
         Map<String, Object> result = service.getKafkaStats();
-        assertThat(result.get("lastMessageTime")).isEqualTo(timestamp);
-        assertThat(result.get("status")).isEqualTo(age > 30000 ? "DEGRADED" : "RUNNING");
+        assertThat(result).containsEntry("lastMessageAgeMs", age)
+                .containsEntry("messagesReceived", 100L)
+                .containsEntry("observationScope", "RAW_TRADE_PRODUCER_ACKS")
+                .containsEntry("status", age > 30_000L ? "DEGRADED" : "RUNNING");
+        assertThat(result.get("messagesPerSecond")).isEqualTo(age > 30_000L ? null : 0.0d);
     }
 
     @Test
-    void kafkaStartupTimestampIsNotAnObservedMessage() {
-        mockKafkaRates();
-        when(valueOperations.get(RedisKeys.KAFKA_MESSAGES_RECEIVED)).thenReturn("0");
-        when(valueOperations.get(RedisKeys.KAFKA_LAST_MESSAGE_TIME)).thenReturn(Long.toString(System.currentTimeMillis()));
-        when(kafkaTopicMonitorService.evaluate()).thenReturn(new KafkaTopicMonitorService.TopicHealthSnapshot(
-                "RUNNING", true, "trades", Set.of(), Map.of(), List.of(), List.of(), List.of(), List.of()));
+    void kafkaReturnsStartingWithoutARecordedAcknowledgement() {
+        mockObservedBrokerLag();
+        mockRawTopic("MISSING", null, null, null);
         Map<String, Object> result = service.getKafkaStats();
-        assertThat(result.get("status")).isEqualTo("STARTING");
-        assertThat(result.get("lastMessageTime")).isNull();
+        assertThat(result).containsEntry("status", "STARTING")
+                .doesNotContainKeys("messagesReceived", "messagesPerSecond", "lastMessageTime");
     }
 
-    private void mockKafkaRates() {
-        when(valueOperations.get(RedisKeys.KAFKA_MESSAGES_PER_SECOND)).thenReturn("1.0");
-        org.mockito.Mockito.lenient().when(kafkaConsumerLagService.current()).thenReturn(
+    @Test
+    void kafkaRedisFailureLeavesBrokerLagIndependent() {
+        mockObservedBrokerLag();
+        when(kafkaTopicMonitorService.evaluate()).thenThrow(new RedisConnectionFailureException("offline"));
+
+        assertThat(service.getKafkaStats()).containsEntry("status", "ERROR")
+                .containsEntry("consumerLagStatus", "OBSERVED")
+                .containsEntry("lag", 0L)
+                .doesNotContainKeys("messagesReceived", "messagesPerSecond", "lastMessageTime");
+    }
+
+    private void mockObservedBrokerLag() {
+        when(kafkaConsumerLagService.current()).thenReturn(
                 new KafkaConsumerLagService.LagSnapshot("OBSERVED", 0L, Map.of(), 1L));
+    }
+
+    private void mockRawTopic(String status, Long count, Double rate, Long age) {
+        String topic = KafkaTopics.CRYPTO_TRADES;
+        KafkaTopicMonitorService.TopicSnapshot raw = new KafkaTopicMonitorService.TopicSnapshot(
+                topic, true, true, "RUNNING".equals(status), count, rate,
+                age == null ? null : 1_780_000_000_000L - age, age, status, "collector");
+        boolean ready = "RUNNING".equals(status);
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(new KafkaTopicMonitorService.TopicHealthSnapshot(
+                ready ? "PASS" : "FAIL", ready, topic, Set.of(topic), Map.of(topic, raw),
+                List.of(), List.of(), List.of(), List.of()));
     }
 }

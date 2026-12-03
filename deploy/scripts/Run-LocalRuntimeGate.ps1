@@ -393,7 +393,7 @@ if ($null -ne $releaseGate) {
     }
     $lines += ""
 
-    $lines += "### Kafka Topic Gate"
+    $lines += "### Kafka Producer Observation Gate"
     if (Has-Property -Object $releaseGate -Name "kafkaTopics") {
         $lines += "- status: $($releaseGate.kafkaTopics.status)"
         $lines += "- ready: $($releaseGate.kafkaTopics.ready)"
@@ -403,12 +403,12 @@ if ($null -ne $releaseGate) {
         $lines += "- inactiveRequiredTopics: $([string]::Join(', ', @($releaseGate.kafkaTopics.inactiveRequiredTopics)))"
         $lines += "- reasons: $([string]::Join(', ', @($releaseGate.kafkaTopics.reasons)))"
         if (Has-Property -Object $releaseGate.kafkaTopics -Name "topics") {
-            $lines += "| Topic | Required | Status | Age Ms | Producer |"
-            $lines += "| --- | --- | --- | --- | --- |"
+            $lines += "| Topic | Required | Status | Age Ms | Observation Scope | Producer |"
+            $lines += "| --- | --- | --- | --- | --- | --- |"
             foreach ($entry in $releaseGate.kafkaTopics.topics.PSObject.Properties) {
                 $topic = $entry.Name
                 $check = $entry.Value
-                $lines += "| $topic | $($check.required) | $($check.status) | $($check.lastMessageAgeMs) | $($check.producer) |"
+                $lines += "| $topic | $($check.required) | $($check.status) | $($check.lastMessageAgeMs) | $($check.observationScope) | $($check.producer) |"
             }
         }
     } else {

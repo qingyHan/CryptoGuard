@@ -35,11 +35,11 @@ export function stageHealthOf(status: string | undefined): StageHealth {
 
 export interface KafkaStage {
   health: StageHealth
-  /** Messages taken in per second, across the topics. */
+  /** Rate of recorded producer acknowledgements for raw trades. */
   ratePerSecond: number | undefined
   /** Messages waiting for a consumer. */
   lag: number | undefined
-  /** When the last message arrived (epoch ms). */
+  /** Time of the latest recorded raw-trade acknowledgement (epoch ms). */
   lastMessageAt: number | undefined
 }
 

@@ -271,8 +271,14 @@ class InternalApiAuthInterceptorTest {
         MockHttpServletRequest request = new MockHttpServletRequest(null, "/api/internal/ops/runtime");
         request.addHeader("X-Internal-Token", GENERATED_ROTATION);
         MockHttpServletResponse response = new MockHttpServletResponse();
+        Object handler = new Object();
 
-        assertTrue(productionInterceptor.preHandle(request, response, new Object()));
+        try {
+            assertTrue(productionInterceptor.preHandle(request, response, handler));
+        } finally {
+            productionInterceptor.afterCompletion(request, response, handler, null);
+        }
+        assertNull(CognitionRequestBudget.current());
     }
 
     private MockEnvironment productionEnvironment() {

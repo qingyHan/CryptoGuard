@@ -420,17 +420,33 @@ describe('service readings, the one health mapping the dashboard and the status 
     })
   })
 
-  it('shows no rate or backlog for a stage that reports failure, whose zeros the backend did not measure', () => {
+  it.each([
+    [{ status: 'STARTING' }, undefined, undefined, undefined],
+    [{ status: 'RUNNING', lag: 0, consumerLagStatus: 'NO_OFFSETS' }, undefined, undefined, undefined],
+    [
+      { status: 'RUNNING', messagesPerSecond: 0, consumerLag: 0, consumerLagStatus: 'OBSERVED' },
+      0,
+      0,
+      '0 条/秒 · 0 条积压',
+    ],
+    [{ status: 'ERROR', messagesPerSecond: 0, lag: 0 }, undefined, undefined, undefined],
+    [{ status: 'ERROR', consumerLag: 0, consumerLagStatus: 'OBSERVED' }, undefined, 0, '0 条积压'],
+  ])('uses only measured Kafka rates and backlog from %j', (kafka, ratePerSecond, lag, figure) => {
+    const overview = pipelineOverviewOf({ kafka })
+    expect(overview.kafka).toMatchObject({ ratePerSecond, lag })
+    const reading = serviceReadings(overview, undefined, upper).find((item) => item.id === 'kafka')
+    expect(reading?.figure).toBe(figure)
+  })
+
+  it('shows no unmeasured write rate for a failed ClickHouse stage', () => {
     const overview = pipelineOverviewOf(dataOf('monitor/overview.ok'))
-    const { kafka, clickhouse } = overview
-    if (kafka === undefined || clickhouse === undefined) throw new Error('stages expected')
+    const { clickhouse } = overview
+    if (clickhouse === undefined) throw new Error('ClickHouse stage expected')
     const failed = {
       ...overview,
-      kafka: { ...kafka, health: 'failed' as const, ratePerSecond: 0, lag: 0 },
       clickhouse: { ...clickhouse, health: 'failed' as const, writesPerSecond: 0 },
     }
     const readings = serviceReadings(failed, undefined, upper)
-    expect(readings.find((reading) => reading.id === 'kafka')).toMatchObject({ tone: 'critical', figure: undefined })
     expect(readings.find((reading) => reading.id === 'clickhouse')).toMatchObject({
       tone: 'critical',
       figure: undefined,

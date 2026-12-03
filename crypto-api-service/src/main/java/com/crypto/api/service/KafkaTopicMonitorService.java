@@ -1,20 +1,24 @@
 package com.crypto.api.service;
 
 import com.crypto.common.constants.KafkaTopics;
-import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.monitoring.KafkaTopicObservation;
 import com.crypto.common.utils.MonitoringUtils;
-import lombok.RequiredArgsConstructor;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Kafka topic 运行态监控服务。
@@ -23,10 +27,24 @@ import java.util.Set;
  * 供监控接口和 release gate 统一复用。</p>
  */
 @Service
-@RequiredArgsConstructor
 public class KafkaTopicMonitorService {
 
+    static final String RAW_TRADE_PRODUCER_ACKS = "RAW_TRADE_PRODUCER_ACKS";
+
     private final StringRedisTemplate redisTemplate;
+    private final Clock clock;
+    private final Map<String, RateSample> rateSamples = new ConcurrentHashMap<>();
+    private final AtomicLong observationOrder = new AtomicLong();
+
+    @Autowired
+    public KafkaTopicMonitorService(StringRedisTemplate redisTemplate) {
+        this(redisTemplate, Clock.systemUTC());
+    }
+
+    KafkaTopicMonitorService(StringRedisTemplate redisTemplate, Clock clock) {
+        this.redisTemplate = redisTemplate;
+        this.clock = clock;
+    }
 
     @Value("${crypto.monitor.kafka.required-topics:crypto-trades,crypto-trades-dwd}")
     private String requiredTopicsConfig;
@@ -43,8 +61,10 @@ public class KafkaTopicMonitorService {
     @Value("${crypto.monitor.kafka.topic-freshness-threshold-ms:120000}")
     private long topicFreshnessThresholdMs;
 
+    @Value("${crypto.monitor.kafka.rate-sample-interval-ms:5000}")
+    private long rateSampleIntervalMs;
+
     public TopicHealthSnapshot evaluate() {
-        long now = System.currentTimeMillis();
         LinkedHashSet<String> requiredTopics = new LinkedHashSet<>(parseTopicConfig(requiredTopicsConfig));
         LinkedHashSet<String> observedTopics = new LinkedHashSet<>(parseTopicConfig(observedTopicsConfig));
         String effectiveCurrentTradeSourceTopic = normalizeTopic(currentTradeSourceTopic);
@@ -59,6 +79,8 @@ public class KafkaTopicMonitorService {
 
         LinkedHashSet<String> allTopics = new LinkedHashSet<>(observedTopics);
         allTopics.addAll(requiredTopics);
+        // The overview's legacy aggregate fields describe the raw producer's acknowledgements.
+        allTopics.add(KafkaTopics.CRYPTO_TRADES);
 
         Map<String, TopicSnapshot> topics = new LinkedHashMap<>();
         List<String> missingRequiredTopics = new ArrayList<>();
@@ -69,7 +91,7 @@ public class KafkaTopicMonitorService {
         for (String topic : allTopics) {
             boolean required = requiredTopics.contains(topic);
             boolean observed = observedTopics.contains(topic);
-            TopicSnapshot snapshot = buildTopicSnapshot(topic, required, observed, now);
+            TopicSnapshot snapshot = buildTopicSnapshot(topic, required, observed);
             topics.put(topic, snapshot);
 
             if (!required) {
@@ -110,60 +132,79 @@ public class KafkaTopicMonitorService {
         );
     }
 
-    private TopicSnapshot buildTopicSnapshot(String topic, boolean required, boolean observed, long now) {
-        Object messagesReceived = redisTemplate.opsForValue().get(
-                RedisKeys.buildKafkaTopicMetricKey(topic, "messages_received"));
-        Object messagesPerSecond = redisTemplate.opsForValue().get(
-                RedisKeys.buildKafkaTopicMetricKey(topic, "messages_per_second"));
-        Object lastMessageTime = redisTemplate.opsForValue().get(
-                RedisKeys.buildKafkaTopicMetricKey(topic, "last_message_time"));
-        Object statusObj = redisTemplate.opsForValue().get(
-                RedisKeys.buildKafkaTopicMetricKey(topic, "status"));
-        Object producerObj = redisTemplate.opsForValue().get(
-                RedisKeys.buildKafkaTopicMetricKey(topic, "producer"));
-
-        long received = MonitoringUtils.toLong(messagesReceived);
-        double mps = MonitoringUtils.toDouble(messagesPerSecond);
-        long lastMessageTs = MonitoringUtils.toLong(lastMessageTime);
-        long ageMs = lastMessageTs > 0L ? Math.max(now - lastMessageTs, 0L) : -1L;
-        String explicitStatus = statusObj == null ? "" : String.valueOf(statusObj).trim().toUpperCase(Locale.ROOT);
-        String producer = producerObj == null ? "" : String.valueOf(producerObj).trim();
-        boolean hasObservation = lastMessageTs > 0L
-                || received > 0L
-                || mps > 0.0d
-                || !explicitStatus.isBlank()
-                || !producer.isBlank();
-
-        String status;
-        if (!hasObservation) {
-            status = required ? "MISSING" : "UNOBSERVED";
-        } else if ("ERROR".equals(explicitStatus) || "FAILED".equals(explicitStatus)) {
-            status = explicitStatus;
-        } else if ("STOPPED".equals(explicitStatus)) {
-            status = "STOPPED";
-        } else if ("STARTING".equals(explicitStatus) && received <= 0L) {
-            status = "STARTING";
-        } else if (lastMessageTs <= 0L) {
-            status = required ? "MISSING" : "UNOBSERVED";
-        } else if (ageMs > topicFreshnessThresholdMs) {
-            status = "STALE";
-        } else {
-            status = "RUNNING";
+    private TopicSnapshot buildTopicSnapshot(String topic, boolean required, boolean observed) {
+        long order = observationOrder.incrementAndGet();
+        Map<Object, Object> fields;
+        try {
+            fields = redisTemplate.opsForHash().entries(KafkaTopicObservation.key(topic));
+        } catch (RuntimeException failure) {
+            observeRate(topic, order, null);
+            throw failure;
         }
 
-        return new TopicSnapshot(
-                topic,
-                required,
-                observed,
-                "RUNNING".equals(status),
-                received,
-                mps,
-                lastMessageTs,
-                ageMs,
-                status,
-                producer
-        );
+        long now = clock.millis();
+        Long count = MonitoringUtils.toNullableLong(fields.get(KafkaTopicObservation.COUNT));
+        Long lastActivity = MonitoringUtils.toNullableLong(fields.get(KafkaTopicObservation.LAST_ACTIVITY_AT));
+        String producer = fields.get(KafkaTopicObservation.PRODUCER) instanceof String value ? value.trim() : "";
+        UUID series = seriesId(fields.get(KafkaTopicObservation.SERIES));
+        if (count == null || count <= 0L || lastActivity == null || lastActivity <= 0L || lastActivity > now
+                || producer.isEmpty() || series == null) {
+            observeRate(topic, order, null);
+            String status = fields.isEmpty() ? (required ? "MISSING" : "UNOBSERVED") : "ERROR";
+            return new TopicSnapshot(topic, required, observed, false, null, null, null, null, status, "");
+        }
+
+        long ageMs = now - lastActivity;
+        boolean fresh = ageMs <= topicFreshnessThresholdMs;
+        Double rate = observeRate(topic, order, fresh ? new Observation(now, count, lastActivity, series) : null);
+        return new TopicSnapshot(topic, required, observed, fresh, count, rate, lastActivity, ageMs,
+                fresh ? "RUNNING" : "STALE", producer);
     }
+
+    private UUID seriesId(Object value) {
+        if (!(value instanceof String text) || text.length() != 36) {
+            return null;
+        }
+        try {
+            return UUID.fromString(text);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    private Double observeRate(String topic, long order, Observation current) {
+        RateSample next = rateSamples.compute(topic, (key, previous) -> nextSample(order, current, previous));
+        return next.order() == order ? next.rate() : null;
+    }
+
+    private RateSample nextSample(long order, Observation current, RateSample previous) {
+        if (previous != null && previous.order() > order) {
+            return previous;
+        }
+        // Retain the order when the observation is unavailable, so older requests cannot restore it.
+        if (current == null || previous == null || previous.latest() == null || !previous.latest().canPrecede(current)
+                || current.sampledAt() - previous.baseline().sampledAt() > topicFreshnessThresholdMs) {
+            return new RateSample(order, current, current, null);
+        }
+
+        long elapsed = current.sampledAt() - previous.baseline().sampledAt();
+        if (elapsed < Math.max(1L, rateSampleIntervalMs)) {
+            return new RateSample(order, previous.baseline(), current, previous.rate());
+        }
+
+        double rate = (current.count() - previous.baseline().count()) * 1000.0d / elapsed;
+        return new RateSample(order, current, current, rate);
+    }
+
+    private record Observation(long sampledAt, long count, long lastActivityAt, UUID series) {
+        boolean canPrecede(Observation next) {
+            return next.sampledAt >= sampledAt && next.count >= count && next.lastActivityAt >= lastActivityAt
+                    && (next.count > count || next.lastActivityAt == lastActivityAt)
+                    && series.equals(next.series);
+        }
+    }
+
+    private record RateSample(long order, Observation baseline, Observation latest, Double rate) {}
 
     private List<String> parseTopicConfig(String config) {
         LinkedHashSet<String> topics = new LinkedHashSet<>();
@@ -212,11 +253,16 @@ public class KafkaTopicMonitorService {
             boolean required,
             boolean observed,
             boolean healthy,
-            long messagesReceived,
-            double messagesPerSecond,
-            long lastMessageTime,
-            long lastMessageAgeMs,
+            Long messagesReceived,
+            Double messagesPerSecond,
+            Long lastMessageTime,
+            Long lastMessageAgeMs,
             String status,
             String producer
-    ) {}
+    ) {
+        @JsonProperty("observationScope")
+        public String observationScope() {
+            return KafkaTopics.CRYPTO_TRADES.equals(topic) ? RAW_TRADE_PRODUCER_ACKS : "FLINK_OUTPUT_OBSERVATIONS";
+        }
+    }
 }

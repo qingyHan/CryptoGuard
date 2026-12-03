@@ -13,11 +13,15 @@ import { booleanAt, countAt, instantAt, numberAt, recordOf, shareAt, stringAt, s
 
 function kafkaOf(value: unknown): KafkaStage | undefined {
   if (!isRecord(value)) return undefined
+  const health = stageHealthOf(stringAt(value, 'status'))
+  const rate = numberAt(value, 'messagesPerSecond')
+  const lagStatus = stringAt(value, 'consumerLagStatus')
+  const lagObserved = lagStatus === 'OBSERVED' || (lagStatus === undefined && health !== 'failed')
   return {
-    health: stageHealthOf(stringAt(value, 'status')),
-    ratePerSecond: numberAt(value, 'messagesPerSecond'),
-    lag: countAt(value, 'consumerLag') ?? countAt(value, 'lag'),
-    lastMessageAt: instantAt(value, 'lastMessageTime'),
+    health,
+    ratePerSecond: health !== 'failed' && rate !== undefined && rate >= 0 ? rate : undefined,
+    lag: lagObserved ? (countAt(value, 'consumerLag') ?? countAt(value, 'lag')) : undefined,
+    lastMessageAt: health === 'failed' ? undefined : instantAt(value, 'lastMessageTime'),
   }
 }
 

@@ -291,11 +291,8 @@ export function PipelineSection({
           : [
               {
                 figures: [
-                  // A failed stage reports zeros it did not measure; they are not shown as figures.
-                  kafka.health === 'failed' ? '速率未知' : rate(kafka.ratePerSecond, '条/秒'),
-                  kafka.health === 'failed' || kafka.lag === undefined
-                    ? '积压未知'
-                    : `积压 ${formatNumber(kafka.lag, 0)}`,
+                  kafka.ratePerSecond === undefined ? '速率未知' : rate(kafka.ratePerSecond, '条/秒'),
+                  kafka.lag === undefined ? '积压未知' : `积压 ${formatNumber(kafka.lag, 0)}`,
                 ],
               },
               { figures: [ago(kafka.lastMessageAt, '最近消息')] },

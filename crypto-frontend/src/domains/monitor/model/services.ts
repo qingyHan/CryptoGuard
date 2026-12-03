@@ -184,10 +184,7 @@ export function serviceReadings(
       'kafka',
       'Kafka',
       kafka?.health,
-      // A failed stage reports zeros it did not measure (DataFlowMonitorService); they are not shown.
-      kafka?.health === 'failed'
-        ? undefined
-        : joined(count(kafka?.ratePerSecond, '条/秒'), count(kafka?.lag, '条积压')),
+      joined(count(kafka?.ratePerSecond, '条/秒'), count(kafka?.lag, '条积压')),
       undefined,
     ),
     stage(

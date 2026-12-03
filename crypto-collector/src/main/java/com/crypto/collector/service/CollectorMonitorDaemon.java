@@ -3,7 +3,6 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
-import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -23,26 +22,17 @@ import java.util.concurrent.atomic.AtomicLong;
  * <ol>
  * <li>检查所有交易所 WebSocket 客户端存活状态，按需重连；</li>
  * <li>刷新 Source-Coverage 基线；</li>
- * <li>将 Kafka 吞吐量统计写入 Redis。</li>
  * </ol>
  * 本类是 <em>非 Spring 管理</em> 的 POJO，由 {@link DataCollectorService}
  * 在 {@code @PostConstruct} 阶段通过 {@link #start()} 启动。
  * 重连回调通过 {@link ReconnectDelegate} 接口注入，避免循环依赖。
  * </p>
  *
-     * <h3>提取背景</h3>
- * 原 {@code startMonitoringThread()}、{@code isSourceStale()}、
- * {@code updateKafkaMonitoringStats()} 三段逻辑按 SRP 从
- * {@code DataCollectorService} 中提取。
- *
  */
 @Slf4j
 public class CollectorMonitorDaemon {
 
     private static final long RECONNECT_CHECK_INTERVAL_MS = 30_000L;
-    private static final long STATS_UPDATE_INTERVAL_MS    = 5_000L;
-    private static final long STATS_LOG_INTERVAL          = 100L;
-    private static final long STATS_LOG_MILESTONE         = 1_000L;
 
     /**
      * 重连操作委托接口，由 {@link DataCollectorService} 实现。
@@ -79,8 +69,6 @@ public class CollectorMonitorDaemon {
 
     // ── Mutable stats state ───────────────────────────────────────────────────
 
-    private final AtomicLong lastStatsUpdateTime   = new AtomicLong(System.currentTimeMillis());
-    private final AtomicLong lastStatsMessageCount = new AtomicLong(0);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile Thread monitorThread;
 
@@ -248,58 +236,6 @@ public class CollectorMonitorDaemon {
                 try { reconnectDelegate.reconnectBybit(); }
                 catch (Exception e) { log.error("Bybit reconnect failed: {}", e.getMessage()); }
             }
-        }
-    }
-
-    // ── Kafka stats ───────────────────────────────────────────────────────────
-
-    /**
-     * 在 Kafka 发送回调中调用，决定是否更新统计（按条数或时间间隔触发）。
-     */
-    public void onMessageSent(long count, long now) {
-        if (count % STATS_LOG_INTERVAL == 0 || (now - lastStatsUpdateTime.get()) > STATS_UPDATE_INTERVAL_MS) {
-            try {
-                updateKafkaMonitoringStats(count, now);
-            } catch (Exception e) {
-                log.warn("Failed to update Kafka monitoring stats: {}", e.getMessage());
-            }
-        }
-        if (count % STATS_LOG_MILESTONE == 0) {
-            log.info("Sent {} messages to Kafka", count);
-        }
-    }
-
-    void updateKafkaMonitoringStats(long totalCount, long currentTime) {
-        try {
-            long previousTime  = lastStatsUpdateTime.getAndSet(currentTime);
-            long previousCount = lastStatsMessageCount.getAndSet(totalCount);
-            double mps = DataCollectorService.computeMessagesPerSecond(
-                    previousCount, totalCount, previousTime, currentTime);
-
-            String total = String.valueOf(totalCount);
-            String rate = String.format("%.2f", mps);
-            String timestamp = String.valueOf(currentTime);
-            redisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_RECEIVED, total);
-            redisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_PER_SECOND, rate);
-            redisTemplate.opsForValue().set(RedisKeys.KAFKA_LAST_MESSAGE_TIME, timestamp);
-            redisTemplate.opsForValue().set(RedisKeys.KAFKA_STATUS, "RUNNING");
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_received"), total);
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_per_second"), rate);
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_message_time"), timestamp);
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_update_time"), timestamp);
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "status"), "RUNNING");
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "producer"), "CollectorService");
-
-            log.debug("Updated Kafka monitoring stats: total={}, rate={}/s",
-                    totalCount, String.format("%.2f", mps));
-        } catch (Exception e) {
-            log.warn("Failed to update Kafka monitoring stats: {}", e.getMessage());
         }
     }
 

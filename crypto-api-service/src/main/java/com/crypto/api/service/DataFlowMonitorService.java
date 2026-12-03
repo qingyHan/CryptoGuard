@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.RedisScanSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -64,11 +65,11 @@ public class DataFlowMonitorService {
     }
 
     /**
-     * 获取Kafka消费统计
+     * 获取 Kafka 原始成交生产观测和消费积压。
      * <p>
      * 获取Kafka消息消费的统计信息，包括消息接收数量、每秒消息数、消费延迟等。
      * <p>
-     * 数据来源：从Redis缓存获取，由Kafka消费者定期更新。
+     * 消息数量和速率来自原始成交生产确认，消费积压来自 broker 位移。
      * <p>
      * 示例请求：{@code GET /api/monitor/kafka/stats}
      *
@@ -76,69 +77,55 @@ public class DataFlowMonitorService {
      */
     public Map<String, Object> getKafkaStats() {
         Map<String, Object> stats = new HashMap<>();
+        stats.put("observationScope", KafkaTopicMonitorService.RAW_TRADE_PRODUCER_ACKS);
+        stats.put("messageTimeStatus", "UNKNOWN");
 
         try {
-            // 从Redis获取Kafka统计信息
-            Object messagesReceived = redisTemplate.opsForValue().get(RedisKeys.KAFKA_MESSAGES_RECEIVED);
-            Object messagesPerSecond = redisTemplate.opsForValue().get(RedisKeys.KAFKA_MESSAGES_PER_SECOND);
-            Object lastMessageTime = redisTemplate.opsForValue().get(RedisKeys.KAFKA_LAST_MESSAGE_TIME);
-            // 积压按 broker 位移计算；此前读取的 Redis 键没有写入方，恒为 0。
             KafkaConsumerLagService.LagSnapshot lagSnapshot = kafkaConsumerLagService.current();
-
-            // 转换数据类型（处理Redis返回的Object类型）
-            long received = messagesReceived != null
-                    ? (messagesReceived instanceof Number ? ((Number) messagesReceived).longValue()
-                            : Long.parseLong(messagesReceived.toString()))
-                    : 0L;
-            double mps = messagesPerSecond != null
-                    ? (messagesPerSecond instanceof Number ? ((Number) messagesPerSecond).doubleValue()
-                            : Double.parseDouble(messagesPerSecond.toString()))
-                    : 0.0;
-            long lastMessageTs = MonitoringUtils.toLong(lastMessageTime);
-            long observedAt = System.currentTimeMillis();
-            // 缺失或未来时间不能用读取时间代替，否则旧计数会被误判为新消息。
-            boolean validMessageTime = received > 0 && lastMessageTs > 0L && lastMessageTs <= observedAt;
-            Long lastMessageAgeMs = validMessageTime ? observedAt - lastMessageTs : null;
-            boolean stale = received > 0 && lastMessageAgeMs != null
-                    && lastMessageAgeMs > KAFKA_MESSAGE_STALE_THRESHOLD_MS;
-            KafkaTopicMonitorService.TopicHealthSnapshot topicHealth = kafkaTopicMonitorService.evaluate();
-
-            stats.put("messagesReceived", received);
-            stats.put("messagesPerSecond", mps);
-            stats.put("lastMessageTime", validMessageTime ? lastMessageTs : null);
-            stats.put("lastMessageAgeMs", lastMessageAgeMs);
-            stats.put("messageTimeStatus", validMessageTime ? "OBSERVED" : "UNKNOWN");
             stats.put("consumerLag", lagSnapshot.totalLag());
             stats.put("lag", lagSnapshot.totalLag()); // 别名
             stats.put("consumerLagStatus", lagSnapshot.status());
             stats.put("consumerLagByGroup", lagSnapshot.byGroup());
+
+            KafkaTopicMonitorService.TopicHealthSnapshot topicHealth = kafkaTopicMonitorService.evaluate();
             stats.put("topicStats", topicHealth.topics());
             stats.put("requiredTopics", topicHealth.requiredTopics());
             stats.put("currentTradeSourceTopic", topicHealth.currentTradeSourceTopic());
             stats.put("topicGateStatus", topicHealth.status());
             stats.put("topicGateReasons", topicHealth.reasons());
-            if (received > 0) {
-                stats.put("status", stale || !validMessageTime ? "DEGRADED" : "RUNNING");
-                if (!validMessageTime) {
-                    stats.put("statusReason", "message-time-unavailable");
-                } else if (stale) {
-                    stats.put("statusReason", "stale-no-new-messages");
-                }
-            } else {
-                stats.put("status", "STARTING");
-            }
             stats.put("topics", List.copyOf(topicHealth.topics().keySet()));
+
+            KafkaTopicMonitorService.TopicSnapshot raw = topicHealth.topics().get(KafkaTopics.CRYPTO_TRADES);
+            if (raw != null && "ERROR".equals(raw.status())) {
+                stats.put("status", "ERROR");
+                stats.put("statusReason", "invalid-raw-topic-observation");
+                return stats;
+            }
+
+            boolean observed = raw != null && raw.lastMessageAgeMs() != null;
+            boolean stale = observed && ("STALE".equals(raw.status())
+                    || raw.lastMessageAgeMs() > KAFKA_MESSAGE_STALE_THRESHOLD_MS);
+            if (observed) {
+                stats.put("messagesReceived", raw.messagesReceived());
+                if (!stale && raw.messagesPerSecond() != null) {
+                    stats.put("messagesPerSecond", raw.messagesPerSecond());
+                }
+                stats.put("lastMessageTime", raw.lastMessageTime());
+                stats.put("lastMessageAgeMs", raw.lastMessageAgeMs());
+                stats.put("messageTimeStatus", "OBSERVED");
+            }
+
+            stats.put("status", observed ? (stale ? "DEGRADED" : "RUNNING") : "STARTING");
             if (!topicHealth.ready()) {
-                stats.put("status", received > 0 ? "DEGRADED" : "STARTING");
+                stats.put("status", observed ? "DEGRADED" : "STARTING");
                 stats.put("statusReason", String.join(",", topicHealth.reasons()));
+            } else if (stale) {
+                stats.put("statusReason", "stale-no-new-messages");
             }
 
         } catch (Exception e) {
             log.error("获取Kafka统计信息失败：{}", e.getMessage(), e);
             stats.put("status", "ERROR");
-            stats.put("messagesReceived", 0L);
-            stats.put("messagesPerSecond", 0.0);
-            stats.put("consumerLag", 0L);
             stats.put("error", "Kafka 统计获取失败");
         }
 

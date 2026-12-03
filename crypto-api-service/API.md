@@ -42,12 +42,15 @@ Grafana/Prometheus 未接探针，返回 `status=UNKNOWN`、`checkScope=NOT_CHEC
 
 Java 仅输出白名单字段，密钥、端点与模型原文不返回。Sidecar 禁用为 HTTP 503 / `reason=SIDECAR_DISABLED`，失败或合同不合法为 HTTP 502 / `reason=CONFIGURATION_UNAVAILABLE`，错误体只含 `code/reason`。读取来自 Sidecar `/internal/configuration/llm`，不是配置保存或热更新协议。设置页只读接入及本地正常旅程已验证；当前配置版本、预算和模型标识尚未纳入此合同，其他验证范围见实施台账。
 
-### Kafka 监控消息时间
+### Kafka 生产侧观测与消费积压
 
-`GET /api/monitor/kafka/stats` 与 `/api/monitor/overview` 的 `kafka` 使用同一消息时间判定。
-只有消息计数大于 0，且时间为正整数毫秒、不晚于 API 当前读取时刻，才输出 `messageTimeStatus=OBSERVED`、`lastMessageTime` 与 `lastMessageAgeMs`。
-其余时间资格为 `UNKNOWN`，时间和年龄不补当前值（为 null 或被序列化配置省略）。已有消息但无有效时间时状态为 `DEGRADED`，零消息仍为 `STARTING`；有效消息年龄超过 30 秒为 `DEGRADED`。
-该时间反映 Collector 成功发送统计，不代表 Kafka 所有分区或下游处理均健康；主题门禁仍独立参与最终状态。
+`GET /api/monitor/kafka/stats` 和 `/api/monitor/overview` 的 `kafka` 汇总字段均使用 `RAW_TRADE_PRODUCER_ACKS`，即采集器对原始成交的 Kafka 写入确认。逐主题统计和 `/api/monitor/release-gate` 的 `kafkaTopics` 也携带 `observationScope`。Flink 主题的 `FLINK_OUTPUT_OBSERVATIONS` 来自作业输出旁路，可以包含重放，由独立的 Kafka sink 负责事务提交。主题门禁检查配置范围内的生产活动及其时效。检查点、存储入库、消息合同各有独立门禁。
+
+`messagesReceived` 是 Redis 观测序列创建后的累计记录数。有效记录才提供 `messageTimeStatus=OBSERVED`、`lastMessageTime` 和 `lastMessageAgeMs`。缺测时主题为 `MISSING` 或 `UNOBSERVED`，原始汇总为 `STARTING`。非法或超前于读取时刻的观测标为 `ERROR`。原始汇总超过 30 秒为 `DEGRADED`，逐主题新鲜度由 `KAFKA_TOPIC_FRESHNESS_THRESHOLD_MS` 控制，默认 120 秒。
+
+`messagesPerSecond` 由同一观测序列的两次可比较计数推得。最小采样间隔 `KAFKA_TOPIC_RATE_SAMPLE_INTERVAL_MS` 默认 5 秒，生产者批量写入使速率具有窗口估算性质。首读、序列重建、超龄和观测故障时速率缺省，只有两次可比较样本计数相同才产生 0。采集确认批写入间隔可通过 `collector.monitor.kafka-ack-flush-interval-ms` 调整，默认 5 秒。
+
+`consumerLag` 与 `lag` 是同一组 broker 位移差。`OBSERVED` 仅覆盖存在提交位移且可比较的组分区，`NO_OFFSETS` 表示尚无提交位移，`UNAVAILABLE` 表示查询失败或无法比较。后两种状态省略积压值，Redis 生产观测故障期间仍可返回独立测得的积压。
 
 ### Flink 检查点时间
 

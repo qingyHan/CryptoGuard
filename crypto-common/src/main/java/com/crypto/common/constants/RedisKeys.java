@@ -103,18 +103,8 @@ public final class RedisKeys {
     /** 当前平均 DQ 分。 */
     public static final String DQ_AVG_SCORE = "monitor:dq:avg_score";
 
-    /** Collector 已发送 Kafka 消息总数。 */
-    public static final String KAFKA_MESSAGES_RECEIVED = "monitor:kafka:messages_received";
-    /** Collector 当前 Kafka 发送速率。 */
-    public static final String KAFKA_MESSAGES_PER_SECOND = "monitor:kafka:messages_per_second";
-    /** Collector 最近一次 Kafka 消息时间。 */
-    public static final String KAFKA_LAST_MESSAGE_TIME = "monitor:kafka:last_message_time";
-    /** Collector Kafka 运行状态。 */
-    public static final String KAFKA_STATUS = "monitor:kafka:status";
-    /** Kafka consumer lag；由外部监控或受保护接口写入。 */
-    public static final String KAFKA_CONSUMER_LAG = "monitor:kafka:consumer_lag";
-    /** Kafka topic 监控前缀：monitor:kafka:topic:{topic}:{metric}。 */
-    public static final String KAFKA_TOPIC_MONITOR_PREFIX = "monitor:kafka:topic:";
+    /** Kafka 生产侧观测哈希前缀。 */
+    private static final String KAFKA_TOPIC_OBSERVATION_PREFIX = "kafka:producer-observation:v1:";
 
     /** Flink Redis sink 已处理记录总数。 */
     public static final String FLINK_RECORDS_PROCESSED = "monitor:flink:records_processed";
@@ -261,8 +251,8 @@ public final class RedisKeys {
         return SOURCE_DEGRADED_SYMBOL_PREFIX + symbol;
     }
 
-    public static String buildKafkaTopicMetricKey(String topic, String metric) {
-        return buildNamedMetricKey(KAFKA_TOPIC_MONITOR_PREFIX, topic, metric);
+    public static String buildKafkaTopicObservationKey(String topic) {
+        return KAFKA_TOPIC_OBSERVATION_PREFIX + validatePathSegment(topic, "topic");
     }
 
     public static String buildFlinkSubtaskMetricKey(int subtaskIndex, String metric) {
@@ -302,10 +292,6 @@ public final class RedisKeys {
     public static String buildModelGateCurrentKey(String symbol) {
         validateSymbol(symbol);
         return MODEL_GATE_CURRENT_PREFIX + symbol;
-    }
-
-    private static String buildNamedMetricKey(String prefix, String name, String metric) {
-        return prefix + validatePathSegment(name, "name") + ":" + validateMetric(metric);
     }
 
     private static String buildIndexedMetricKey(String prefix, int subtaskIndex, String metric) {

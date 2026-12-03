@@ -8,8 +8,6 @@ import com.crypto.collector.client.WebSocketErrorClassifier;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
-import com.crypto.common.constants.KafkaTopics;
-import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -399,9 +397,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         publishLoadProfileObservation();
         commitLoadProfile(new CollectorLoadProfileState(initialPlan.okxSymbols(), initialPlan.binanceSymbols(),
                 initialPlan.bybitSymbols(), initialPlan.loadSheddingActive(), initialPlan.ingressLoadSheddingActive()));
-        // 第一条成交现在可在连接初始化期间处理，监控初始化必须先于连接回调。
-        initKafkaMonitorStats();
-
         List<List<String>> okxGroups = buildOkxConnectionGroups(activeOkxSymbols);
         List<List<String>> binanceGroups = buildBinanceConnectionGroups(activeBinanceSymbols);
         log.info("Starting collector runtime: reason={}, okxSymbols={}, okxGroups={}, binanceSymbols={}, binanceGroups={}, bybitSymbols={}",
@@ -448,12 +443,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 sourceHealthService, symbolMappingClient, binanceEndpointManager,
                 stringRedisTemplate, this, tradeEventProcessor.getMessageCount(), sourceReconnectStaleMs);
         monitorDaemon = daemon;
-        tradeEventProcessor.setOnMessageSentCallback((count, now) -> {
-            CollectorMonitorDaemon currentDaemon = monitorDaemon;
-            if (currentDaemon != null) {
-                currentDaemon.onMessageSent(count, now);
-            }
-        });
         tradeEventProcessor.setOnBinanceFresh(binanceEndpointManager::markSymbolFresh);
         if (isCurrentLeadership(generation)) {
             daemon.start();
@@ -490,7 +479,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         recoveryModeSinceMs.set(0L);
         currentDqRemediation = DqRemediationCommand.inactive(reason == null ? "runtime-stopped" : reason);
         publishLoadProfileObservation();
-        tradeEventProcessor.setOnMessageSentCallback(null);
         tradeEventProcessor.setOnBinanceFresh(null);
     }
 
@@ -617,7 +605,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("dqRemediation", currentDqRemediation.toMap());
         status.putAll(observation);
         status.put("messagesProcessed", tradeEventProcessor.getMessageCount().get());
-        status.put("lastKafkaAckAt", tradeEventProcessor.getLastKafkaAckAtMs());
         status.put("kafkaSendFailures", tradeEventProcessor.getKafkaSendFailureCount());
         status.put("ingressQueueDepth", tradeEventProcessor.getIngressQueueDepth());
         status.put("ingressQueueCapacity", tradeEventProcessor.getIngressQueueCapacity());
@@ -632,10 +619,14 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("leadershipEnabled", leadershipEnabled && stringRedisTemplate != null);
         status.put("leadershipStatus", currentLeadershipStatus);
         status.put("leadershipReason", leadershipCoordinator.getLeadershipReason());
-        status.put("collectorRuntimeActive", isRuntimeReady());
-        status.put("isLeader", isRuntimeReady());
+        long statusGeneration = runtimeGeneration;
+        long lastKafkaAckAt = tradeEventProcessor.getLastKafkaAckAtMs(statusGeneration);
+        boolean runtimeReady = collectorRuntimeActive.get() && isCurrentLeadership(statusGeneration);
+        status.put("collectorRuntimeActive", runtimeReady);
+        status.put("isLeader", runtimeReady);
+        status.put("lastKafkaAckAt", runtimeReady ? lastKafkaAckAt : 0L);
         status.put("collectorRole", leadershipEnabled
-                ? (isRuntimeReady() ? "LEADER" : currentLeadershipStatus)
+                ? (runtimeReady ? "LEADER" : currentLeadershipStatus)
                 : "STANDALONE");
         status.put("leadershipInstanceId", leadershipInstanceId);
         status.put("leadershipRunId", leadershipCoordinator.getLeadershipRunId());
@@ -745,12 +736,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         } else {
             log.error("{} group connect failed {}: {}", exchange, group, e.getMessage(), e);
         }
-    }
-
-    static double computeMessagesPerSecond(long prevCount, long curCount, long prevMs, long curMs) {
-        long dCount = curCount - prevCount;
-        long dMs    = curMs    - prevMs;
-        return (dCount <= 0 || dMs <= 0) ? 0.0d : (dCount * 1000.0d) / dMs;
     }
 
     private List<String> resolveSymbols(String exchange, List<String> fallback) {
@@ -979,32 +964,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 .filter(org.java_websocket.client.WebSocketClient::isOpen)
                 .distinct()
                 .count();
-    }
-
-    private void initKafkaMonitorStats() {
-        try {
-            long now = System.currentTimeMillis();
-            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_RECEIVED, "0");
-            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_PER_SECOND, "0.0");
-            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_LAST_MESSAGE_TIME, String.valueOf(now));
-            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_STATUS, "STARTING");
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_received"), "0");
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_per_second"), "0.0");
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_message_time"),
-                    String.valueOf(now));
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_update_time"),
-                    String.valueOf(now));
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "status"), "STARTING");
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "producer"), "CollectorService");
-        } catch (Exception e) {
-            log.warn("Failed to init Kafka monitor stats: {}", e.getMessage());
-        }
     }
 
     private synchronized void reconcileLoadSheddingState() {

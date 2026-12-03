@@ -7,8 +7,10 @@ import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.FlinkMonitorService;
 import com.crypto.api.service.DataFlowMonitorService;
+import com.crypto.api.service.KafkaConsumerLagService;
 import com.crypto.api.service.KafkaTopicMonitorService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.common.constants.KafkaTopics;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
@@ -24,6 +26,9 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -49,7 +54,7 @@ class DataFlowMonitorControllerSecurityTest {
     private FlinkMonitorService flinkMonitorService;
 
     @MockitoBean
-    private com.crypto.api.service.KafkaConsumerLagService kafkaConsumerLagService;
+    private KafkaConsumerLagService kafkaConsumerLagService;
 
     @MockitoBean
     private KafkaTopicMonitorService kafkaTopicMonitorService;
@@ -161,5 +166,33 @@ class DataFlowMonitorControllerSecurityTest {
         // 运行总览普通用户在用（前端 monitor/overview），不在收紧范围
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/monitor/overview"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(roles = "OPS")
+    void kafkaStatsSerializeObservedZeroAndOmitUnobservedTopicMetrics() throws Exception {
+        String rawTopic = KafkaTopics.CRYPTO_TRADES;
+        String missingTopic = KafkaTopics.CRYPTO_TRADES_DWD;
+        KafkaTopicMonitorService.TopicSnapshot raw = new KafkaTopicMonitorService.TopicSnapshot(
+                rawTopic, true, true, true, 25L, 0.0d, 1_780_000_000_000L, 5_000L, "RUNNING", "collector");
+        KafkaTopicMonitorService.TopicSnapshot missing = new KafkaTopicMonitorService.TopicSnapshot(
+                missingTopic, true, true, false, null, null, null, null, "MISSING", "");
+        doReturn(new KafkaTopicMonitorService.TopicHealthSnapshot("FAIL", false, missingTopic,
+                Set.of(rawTopic, missingTopic), Map.of(rawTopic, raw, missingTopic, missing),
+                List.of(missingTopic), List.of(), List.of(), List.of("missingTopic=" + missingTopic)))
+                .when(kafkaTopicMonitorService).evaluate();
+        doReturn(new KafkaConsumerLagService.LagSnapshot("OBSERVED", 0L, Map.of(), 1L))
+                .when(kafkaConsumerLagService).current();
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/monitor/kafka/stats"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messagesReceived").value(25))
+                .andExpect(jsonPath("$.messagesPerSecond").value(0.0d))
+                .andExpect(jsonPath("$.consumerLag").value(0))
+                .andExpect(jsonPath("$.observationScope").value("RAW_TRADE_PRODUCER_ACKS"))
+                .andExpect(jsonPath("$.topicStats['crypto-trades'].messagesPerSecond").value(0.0d))
+                .andExpect(jsonPath("$.topicStats['crypto-trades-dwd'].observationScope").value("FLINK_OUTPUT_OBSERVATIONS"))
+                .andExpect(jsonPath("$.topicStats['crypto-trades-dwd'].messagesReceived").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.topicStats['crypto-trades-dwd'].messagesPerSecond").doesNotHaveJsonPath());
     }
 }

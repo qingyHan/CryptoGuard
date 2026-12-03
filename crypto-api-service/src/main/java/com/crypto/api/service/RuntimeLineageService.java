@@ -364,14 +364,14 @@ public class RuntimeLineageService {
             case "JOB" -> evaluateJobRuntime(definition, context);
             case "TABLE" -> evaluateTableRuntime(definition, context);
             case "API" -> evaluateApiRuntime(definition, context);
-            default -> new NodeRuntime("UNKNOWN", false, "Unsupported lineage node kind", 0L, -1L, 0.0d, -1L, "registry");
+            default -> new NodeRuntime("UNKNOWN", false, "Unsupported lineage node kind", 0L, -1L, null, -1L, "registry");
         };
     }
 
     private NodeRuntime inferSourceRuntime(NodeDefinition definition, RuntimeContext context) {
         KafkaTopicMonitorService.TopicSnapshot rawTopic = context.topicHealth().topics().get(KafkaTopics.CRYPTO_TRADES);
         if (rawTopic == null) {
-            return new NodeRuntime("MISSING", false, "raw topic snapshot missing", 0L, -1L, 0.0d, -1L, "topic-proxy");
+            return new NodeRuntime("MISSING", false, "raw topic snapshot missing", null, null, null, -1L, "topic-proxy");
         }
         String status = switch (rawTopic.status()) {
             case "RUNNING" -> "INFERRED";
@@ -395,7 +395,7 @@ public class RuntimeLineageService {
         KafkaTopicMonitorService.TopicSnapshot snapshot = context.topicHealth().topics().get(definition.runtimeRef());
         if (snapshot == null) {
             String status = definition.required() ? "MISSING" : "UNOBSERVED";
-            return new NodeRuntime(status, isHealthyStatus(status), "topic snapshot missing", 0L, -1L, 0.0d, -1L, "kafka-topic-monitor");
+            return new NodeRuntime(status, isHealthyStatus(status), "topic snapshot missing", null, null, null, -1L, "kafka-topic-monitor");
         }
         String reason = buildTopicReason(snapshot);
         return new NodeRuntime(
@@ -426,7 +426,7 @@ public class RuntimeLineageService {
             String reason = definition.required()
                     ? "required flink job not running"
                     : "optional flink job currently not running";
-            return new NodeRuntime(status, isHealthyStatus(status), reason, 0L, -1L, 0.0d, -1L, "flink-monitor");
+            return new NodeRuntime(status, isHealthyStatus(status), reason, 0L, -1L, null, -1L, "flink-monitor");
         }
 
         String rawStatus = String.valueOf(matchedJob.getOrDefault("status", "UNKNOWN")).toUpperCase(Locale.ROOT);
@@ -454,7 +454,7 @@ public class RuntimeLineageService {
                 reason,
                 checkpointTime,
                 checkpointAge,
-                throughput,
+                throughput > 0.0d ? throughput : null,
                 -1L,
                 "flink-monitor"
         );
@@ -471,7 +471,7 @@ public class RuntimeLineageService {
                     freshness.lagSeconds() == null ? "freshness=" + freshness.status() : "lagSeconds=" + lagSeconds,
                     freshness.lastDataTime() == null ? 0L : freshness.lastDataTime().toEpochMilli(),
                     lagSeconds >= 0 ? lagSeconds * 1000L : -1L,
-                    0.0d,
+                    null,
                     lagSeconds,
                     "latency-monitor"
             );
@@ -483,7 +483,7 @@ public class RuntimeLineageService {
             String reason = snapshot == null || snapshot.rows() <= 0L
                     ? "table has no data yet"
                     : "table freshness timestamp unavailable";
-            return new NodeRuntime(status, isHealthyStatus(status), reason, 0L, -1L, 0.0d, -1L, "storage-stats");
+            return new NodeRuntime(status, isHealthyStatus(status), reason, 0L, -1L, null, -1L, "storage-stats");
         }
 
         long lastSeen = MonitoringUtils.toEpochMillis(snapshot.lastWriteTime());
@@ -500,7 +500,7 @@ public class RuntimeLineageService {
                 "rows=" + snapshot.rows(),
                 lastSeen,
                 ageMs,
-                0.0d,
+                null,
                 -1L,
                 "storage-stats"
         );
@@ -510,7 +510,7 @@ public class RuntimeLineageService {
         if ("WebSocket Push".equals(definition.name())) {
             KafkaTopicMonitorService.TopicSnapshot alertTopic = context.topicHealth().topics().get(KafkaTopics.CRYPTO_ALERTS);
             if (alertTopic == null) {
-                return new NodeRuntime("DEGRADED", false, "alerts topic snapshot missing", 0L, -1L, 0.0d, -1L, "topic-proxy");
+                return new NodeRuntime("DEGRADED", false, "alerts topic snapshot missing", null, null, null, -1L, "topic-proxy");
             }
             String status = switch (alertTopic.status()) {
                 case "RUNNING" -> "INFERRED";
@@ -528,7 +528,7 @@ public class RuntimeLineageService {
                     "topic-proxy"
             );
         }
-        return new NodeRuntime("RUNNING", true, "lineage endpoint is served by current API process", context.now(), 0L, 0.0d, -1L, "api-process");
+        return new NodeRuntime("RUNNING", true, "lineage endpoint is served by current API process", context.now(), 0L, null, -1L, "api-process");
     }
 
     private Map<String, Object> toNodeView(NodeDefinition definition, NodeRuntime runtime) {
@@ -543,9 +543,13 @@ public class RuntimeLineageService {
         node.put("description", definition.description());
         node.put("runtimeSource", runtime.runtimeSource());
         node.put("reason", runtime.reason());
-        node.put("lastSeenTime", runtime.lastSeenTime());
-        node.put("lastSeenAgeMs", runtime.lastSeenAgeMs());
-        if (runtime.throughputPerSecond() > 0.0d) {
+        if (runtime.lastSeenTime() != null) {
+            node.put("lastSeenTime", runtime.lastSeenTime());
+        }
+        if (runtime.lastSeenAgeMs() != null) {
+            node.put("lastSeenAgeMs", runtime.lastSeenAgeMs());
+        }
+        if (runtime.throughputPerSecond() != null) {
             node.put("throughputPerSecond", runtime.throughputPerSecond());
         }
         if (runtime.lagSeconds() >= 0L) {
@@ -589,7 +593,7 @@ public class RuntimeLineageService {
         if (snapshot.producer() != null && !snapshot.producer().isBlank()) {
             return "producer=" + snapshot.producer();
         }
-        if (snapshot.lastMessageAgeMs() >= 0L) {
+        if (snapshot.lastMessageAgeMs() != null) {
             return "lastMessageAgeMs=" + snapshot.lastMessageAgeMs();
         }
         return "topic=" + snapshot.topic();
@@ -880,9 +884,9 @@ public class RuntimeLineageService {
             String status,
             boolean healthy,
             String reason,
-            long lastSeenTime,
-            long lastSeenAgeMs,
-            double throughputPerSecond,
+            Long lastSeenTime,
+            Long lastSeenAgeMs,
+            Double throughputPerSecond,
             long lagSeconds,
             String runtimeSource
     ) {}

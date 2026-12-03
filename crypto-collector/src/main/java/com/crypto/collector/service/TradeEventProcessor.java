@@ -1,29 +1,33 @@
 package com.crypto.collector.service;
 
+import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.entity.TradeDlqEnvelope;
+import com.crypto.common.monitoring.KafkaTopicObservation;
 import com.crypto.common.utils.JsonUtil;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import com.crypto.common.constants.KafkaTopics;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.BlockingDeque;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
-import java.util.function.ObjLongConsumer;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.function.LongSupplier;
@@ -41,7 +45,7 @@ import org.springframework.messaging.support.MessageBuilder;
  * <li>事件合法性校验与 DQ 分数计算；</li>
  * <li>标准化交易所来源标识；</li>
  * <li>Redis 实时市场状态写入（market:source:*）；</li>
- * <li>Kafka 异步发送及吞吐量统计；</li>
+ * <li>Kafka 异步发送及写入确认观测；</li>
  * <li>Redis 操作失败降级与限流日志。</li>
  * </ul>
  * </p>
@@ -52,8 +56,11 @@ import org.springframework.messaging.support.MessageBuilder;
 public class TradeEventProcessor {
 
     private static final int DEFAULT_HOT_KEY_SNAPSHOT_LIMIT = 5;
+    private static final DefaultRedisScript<Long> PUBLISH_KAFKA_OBSERVATION =
+            new DefaultRedisScript<>(KafkaTopicObservation.UPDATE_SCRIPT, Long.class);
 
     private final KafkaTemplate<String, String>     kafkaTemplate;
+    private final StringRedisTemplate              redisTemplate;
     private final SourceMarketStateWriter          sourceMarketStateWriter;
     private final LakehouseArchiveService           lakehouseArchiveService;
     private final LakehouseParquetArchiveService    lakehouseParquetArchiveService;
@@ -71,8 +78,11 @@ public class TradeEventProcessor {
     private final AtomicLong redisFailureCounter     = new AtomicLong(0);
     /** Kafka 生产失败累计；可由 CollectorMonitorDaemon 暴露到 Prometheus。 */
     private final AtomicLong kafkaSendFailureCount   = new AtomicLong(0);
-    /** 最近一次 Kafka broker 确认写入的时间（ms），0 表示从未成功；就绪探针据此判断采集是否真正落到 Kafka。 */
-    private final AtomicLong lastKafkaAckAtMs        = new AtomicLong(0);
+    private final Object kafkaAckLock = new Object();
+    private long lastKafkaAckGeneration = Long.MIN_VALUE;
+    private long lastKafkaAckAtMs;
+    private long pendingKafkaAcks;
+    private long pendingLastKafkaAckAtMs;
 
     /**
      * 采集出口事件时间滞后：Kafka 发送时刻 − 交易所事件时间。
@@ -139,12 +149,6 @@ public class TradeEventProcessor {
     @Value("${collector.kafka.dlq-topic:" + KafkaTopics.CRYPTO_TRADES_DLQ + "}")
     private String kafkaDlqTopic;
 
-    /**
-     * Kafka 消息发送回调（count, nowMs）——由 DataCollectorService 在构造 CollectorMonitorDaemon 后注入。
-     * 防止对 CollectorMonitorDaemon（POJO）的直接引用导致循环依赖。
-     */
-    private ObjLongConsumer<Long> onMessageSentCallback = (count, now) -> {};
-
     /** Binance 来源符号新鲜度回调（回指 BinanceEndpointManager）。*/
     private BiConsumer<String, String> onBinanceFresh = (src, std) -> {};
 
@@ -186,8 +190,10 @@ public class TradeEventProcessor {
             SourceMarketStateWriter sourceMarketStateWriter,
             LakehouseArchiveService lakehouseArchiveService,
             LakehouseParquetArchiveService lakehouseParquetArchiveService,
-            TradeEventEnricher tradeEventEnricher) {
+            TradeEventEnricher tradeEventEnricher,
+            StringRedisTemplate redisTemplate) {
         this.kafkaTemplate               = kafkaTemplate;
+        this.redisTemplate               = redisTemplate;
         this.sourceMarketStateWriter     = sourceMarketStateWriter;
         this.lakehouseArchiveService     = lakehouseArchiveService;
         this.lakehouseParquetArchiveService = lakehouseParquetArchiveService;
@@ -222,13 +228,7 @@ public class TradeEventProcessor {
                         ingressQueue == null ? 0 : ingressQueue.size());
             }
         }
-    }
-
-    /**
-     * 注入 Kafka 消息发送后回调（DataCollectorService 初始化 CollectorMonitorDaemon 后调用）。
-     */
-    public void setOnMessageSentCallback(ObjLongConsumer<Long> callback) {
-        this.onMessageSentCallback = (callback != null) ? callback : (c, n) -> {};
+        publishKafkaObservations();
     }
 
     /**
@@ -472,10 +472,7 @@ public class TradeEventProcessor {
                     if (ex != null) {
                         handleKafkaSendFailure(tradeEvent, json, ex);
                     } else {
-                        long count = messageCount.incrementAndGet();
-                        long now   = System.currentTimeMillis();
-                        lastKafkaAckAtMs.set(now);
-                        onMessageSentCallback.accept(count, now);
+                        recordKafkaAck(pending.generation(), System.currentTimeMillis());
                     }
                 });
             } catch (RuntimeException sendFailure) {
@@ -565,8 +562,49 @@ public class TradeEventProcessor {
         return message.length() <= 500 ? message : message.substring(0, 500);
     }
 
-    public long getLastKafkaAckAtMs() {
-        return lastKafkaAckAtMs.get();
+    private void recordKafkaAck(long generation, long now) {
+        synchronized (kafkaAckLock) {
+            pendingKafkaAcks++;
+            pendingLastKafkaAckAtMs = Math.max(pendingLastKafkaAckAtMs, now);
+            if (generation > lastKafkaAckGeneration) {
+                lastKafkaAckGeneration = generation;
+                lastKafkaAckAtMs = now;
+            } else if (generation == lastKafkaAckGeneration) {
+                lastKafkaAckAtMs = Math.max(lastKafkaAckAtMs, now);
+            }
+        }
+        long count = messageCount.incrementAndGet();
+        if (count % 1_000L == 0) {
+            log.info("Sent {} messages to Kafka", count);
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${collector.monitor.kafka-ack-flush-interval-ms:5000}")
+    void publishKafkaObservations() {
+        long count;
+        long lastAckAt;
+        synchronized (kafkaAckLock) {
+            if (pendingKafkaAcks == 0) {
+                return;
+            }
+            count = pendingKafkaAcks;
+            lastAckAt = pendingLastKafkaAckAtMs;
+            pendingKafkaAcks = 0;
+            pendingLastKafkaAckAtMs = 0;
+        }
+        try {
+            redisTemplate.execute(PUBLISH_KAFKA_OBSERVATION, List.of(KafkaTopicObservation.key(KafkaTopics.CRYPTO_TRADES)),
+                    Long.toString(count), Long.toString(lastAckAt), "CollectorService", UUID.randomUUID().toString());
+        } catch (RuntimeException ex) {
+            // The update may have reached Redis before the connection failed. Retrying could count it twice.
+            log.warn("Kafka ACK observation write failed: batchSize={}", count, ex);
+        }
+    }
+
+    public long getLastKafkaAckAtMs(long generation) {
+        synchronized (kafkaAckLock) {
+            return generation == lastKafkaAckGeneration ? lastKafkaAckAtMs : 0L;
+        }
     }
 
     public long getKafkaSendFailureCount() {
