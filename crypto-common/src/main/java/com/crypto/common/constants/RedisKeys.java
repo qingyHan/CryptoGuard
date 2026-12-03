@@ -94,12 +94,6 @@ public final class RedisKeys {
     /** 单交易对降级标记前缀。 */
     public static final String SOURCE_DEGRADED_SYMBOL_PREFIX = "monitor:source:degraded:symbol:";
 
-    /** DQ 事件总数。 */
-    public static final String DQ_TOTAL = "monitor:dq:total";
-    /** DQ 离群事件数。 */
-    public static final String DQ_OUTLIERS = "monitor:dq:outliers";
-    /** DQ 离群率。 */
-    public static final String DQ_OUTLIER_RATE = "monitor:dq:outlier_rate";
     /** 当前平均 DQ 分。 */
     public static final String DQ_AVG_SCORE = "monitor:dq:avg_score";
 

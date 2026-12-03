@@ -5,6 +5,7 @@ import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.monitoring.DqOutlierObservation;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -71,18 +72,15 @@ public final class DqMetricsScheduler {
                 .average();
         if (scoreAverage.isEmpty()) return;
         Double missingRate = sourceHealthEvidenceService.currentMissingRate();
-        Double outlierRate = MonitoringUtils.toNullableDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
+        var outlierObservation = DqOutlierObservation.fromFields(redisTemplate.opsForHash()
+                .multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS));
         // 没有评分或比率时本分钟未测量：不写行，趋势中留空，不能写入 avg_score=0、coverage=1。
-        if (missingRate == null || outlierRate == null) {
+        if (missingRate == null || outlierObservation == null) {
             log.debug("Skip DQ metrics persistence for {}: no measurement in Redis", bucketTs);
             return;
         }
         double avgScore = scoreAverage.getAsDouble();
-        Long totalEvents = MonitoringUtils.toNullableLong(redisTemplate.opsForValue().get(RedisKeys.DQ_TOTAL));
-        Long outliers = MonitoringUtils.toNullableLong(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIERS));
-        if (totalEvents == null || outliers == null) return;
-        if (avgScore < 0 || avgScore > 1 || missingRate < 0 || missingRate > 1
-                || outlierRate < 0 || outlierRate > 1 || totalEvents < 0 || outliers < 0) {
+        if (avgScore < 0 || avgScore > 1 || missingRate < 0 || missingRate > 1) {
             throw new DataRetrievalFailureException("DQ snapshot contains invalid measurements");
         }
         double coverage = Math.max(0.0, Math.min(1.0, 1.0 - missingRate));
@@ -94,10 +92,10 @@ public final class DqMetricsScheduler {
                 bucketTs,
                 avgScore,
                 missingRate,
-                outlierRate,
+                outlierObservation.rate(),
                 coverage,
-                totalEvents,
-                outliers);
+                outlierObservation.total(),
+                outlierObservation.outliers());
     }
 
     private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {

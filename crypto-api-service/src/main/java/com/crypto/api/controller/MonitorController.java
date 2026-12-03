@@ -12,6 +12,7 @@ import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.monitoring.DqOutlierObservation;
 import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.SymbolUtils;
 import jakarta.validation.Valid;
@@ -99,10 +100,12 @@ public class MonitorController {
     @GetMapping("/dq")
     public ApiResponse<Map<String, Object>> dq() {
         Map<String, Object> data = new HashMap<>();
-        // 采集端两分钟无评分时均值未知；缺失率/异常率键不存在时同样未知。均不以 0 代替。
+        // 均分、缺失率和离群率各自需要有效观测。
         Double avgScore = averageDqScore();
         Double missingRate = sourceHealthEvidenceService.currentMissingRate();
-        Double outlierRate = MonitoringUtils.toNullableDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
+        var outlierObservation = DqOutlierObservation.fromFields(redisTemplate.opsForHash()
+                .multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS));
+        Double outlierRate = outlierObservation == null ? null : outlierObservation.rate();
         Double coverage = missingRate == null ? null : Math.max(0.0, Math.min(1.0, 1.0 - missingRate));
         data.put("measured", avgScore != null);
         data.put("avgScore", avgScore);

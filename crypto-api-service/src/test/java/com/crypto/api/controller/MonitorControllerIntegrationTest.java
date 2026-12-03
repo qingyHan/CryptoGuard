@@ -2,6 +2,7 @@ package com.crypto.api.controller;
 
 import com.crypto.api.service.DqRemediationEvidence;
 import com.crypto.common.control.DqRemediationControl;
+import com.crypto.common.monitoring.DqOutlierObservation;
 import com.crypto.api.testsupport.DqMeasureFixtures;
 import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.config.SecurityConfig;
@@ -39,6 +40,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -200,6 +202,7 @@ class MonitorControllerIntegrationTest {
         HashOperations<String, Object, Object> hash = mock(HashOperations.class);
         when(stringRedisTemplate.opsForHash()).thenReturn(hash);
         when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of());
+        when(hash.multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS)).thenReturn(Arrays.asList(null, null));
 
         // FR-48：采集端两分钟无评分时，均值、缺失率、异常率、覆盖率都未知
         mockMvc.perform(get("/api/monitor/dq"))
@@ -222,7 +225,7 @@ class MonitorControllerIntegrationTest {
                 {"trackedSymbols":10,"activeSymbols":10,"healthySymbols":9,"degradedSymbols":1,
                  "globalCoverage":0.9,"minHealthyCoverage":0.666,"sourceActiveSymbols":{"okx":9,"binance":9,"bybit":9},"updatedAt":%d}
                 """.formatted(System.currentTimeMillis()));
-        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.DQ_OUTLIER_RATE)).thenReturn("0");
+        when(hash.multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS)).thenReturn(List.of("10", "0"));
 
         mockMvc.perform(get("/api/monitor/dq"))
                 .andExpect(status().isOk())
@@ -230,6 +233,24 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.avgScore").value(0.7))
                 .andExpect(jsonPath("$.data.outlierRate").value(0.0))
                 .andExpect(jsonPath("$.data.coverage").value(0.9));
+    }
+
+    @Test
+    @WithMockUser
+    @SuppressWarnings("unchecked")
+    void dqDoesNotPublishARateWhenTheOutlierObservationIsIncompleteOrInconsistent() throws Exception {
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(stringRedisTemplate.opsForHash()).thenReturn(hash);
+        when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of("a", "0.8"));
+        when(hash.multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS))
+                .thenReturn(Arrays.asList("10", null), List.of("10", "11"));
+
+        for (int sample = 0; sample < 2; sample++) {
+            mockMvc.perform(get("/api/monitor/dq"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.avgScore").value(0.8))
+                    .andExpect(jsonPath("$.data.outlierRate").doesNotExist());
+        }
     }
 
     @Test

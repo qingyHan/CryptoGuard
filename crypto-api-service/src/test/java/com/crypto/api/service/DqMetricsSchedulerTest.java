@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.monitoring.DqOutlierObservation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -11,10 +12,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -51,9 +53,6 @@ class DqMetricsSchedulerTest {
     private SourceHealthEvidenceService sourceHealthEvidenceService;
 
     @Mock
-    private ValueOperations<String, String> valueOperations;
-
-    @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
 
     @Mock
@@ -71,8 +70,8 @@ class DqMetricsSchedulerTest {
                 mock(HashOperations.class);
         when(redisTemplate.opsForHash()).thenReturn(hash);
         when(hash.entries(RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of("BTC-USDT", "0.9"));
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(valueOperations.get(RedisKeys.DQ_OUTLIER_RATE)).thenReturn("0");
+        when(hash.multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS)).thenReturn(List.of("10", "0"));
+        when(sourceHealthEvidenceService.currentMissingRate()).thenReturn(null);
         DqMetricsScheduler scheduler = new DqMetricsScheduler(redisTemplate, clickHouseJdbcTemplate,
                 storageStatsRepository, immediateCoordinator, sourceHealthEvidenceService, 60_000L);
 
@@ -89,11 +88,8 @@ class DqMetricsSchedulerTest {
                 mock(HashOperations.class);
         when(redisTemplate.opsForHash()).thenReturn(hash);
         when(hash.entries(RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of("BTC-USDT", "0"));
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(sourceHealthEvidenceService.currentMissingRate()).thenReturn(0.0d);
-        when(valueOperations.get(RedisKeys.DQ_OUTLIER_RATE)).thenReturn("0");
-        when(valueOperations.get(RedisKeys.DQ_TOTAL)).thenReturn("10");
-        when(valueOperations.get(RedisKeys.DQ_OUTLIERS)).thenReturn("0");
+        when(hash.multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS)).thenReturn(List.of("10", "0"));
         DqMetricsScheduler scheduler = new DqMetricsScheduler(redisTemplate, clickHouseJdbcTemplate,
                 storageStatsRepository, immediateCoordinator, sourceHealthEvidenceService, 60_000L);
 
@@ -103,7 +99,30 @@ class DqMetricsSchedulerTest {
         verify(clickHouseJdbcTemplate).update(any(String.class), values.capture());
         assertEquals(0.0d, values.getValue()[1]);
         assertEquals(0.0d, values.getValue()[2]);
+        assertEquals(0.0d, values.getValue()[3]);
         assertEquals(1.0d, values.getValue()[4]);
+        assertEquals(10L, values.getValue()[5]);
+        assertEquals(0L, values.getValue()[6]);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void absentOrInvalidCountsCannotBeArchivedAsMeasuredZero() {
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hash);
+        when(hash.entries(RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of("BTC-USDT", "0.9"));
+        when(sourceHealthEvidenceService.currentMissingRate()).thenReturn(0.1d);
+        when(hash.multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS))
+                .thenReturn(Arrays.asList(null, null), Arrays.asList("10", null), List.of("10", "garbage"),
+                        List.of("10", "-1"), List.of("10", "11"), List.of("9223372036854775808", "0"));
+        var scheduler = new DqMetricsScheduler(redisTemplate, clickHouseJdbcTemplate, storageStatsRepository,
+                immediateCoordinator, sourceHealthEvidenceService, 60_000L);
+
+        for (int sample = 0; sample < 6; sample++) {
+            scheduler.persistSnapshot();
+        }
+
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Test

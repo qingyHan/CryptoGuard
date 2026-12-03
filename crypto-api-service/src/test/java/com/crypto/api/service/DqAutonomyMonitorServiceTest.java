@@ -48,6 +48,9 @@ class DqAutonomyMonitorServiceTest {
         assertTrue(result.observedActiveSymbols().isEmpty());
         assertEquals("", result.expectedExchange());
         assertEquals(plan.measures(), result.observedDqRemediation().get("measures"));
+        assertEquals(DEADLINE, result.observedDqRemediation().get("expireAt"));
+        assertEquals(ISSUED_AT, result.observedDqRemediation().get("updatedAt"));
+        assertEquals(ISSUED_AT, result.observedDqRemediation().get("evaluatedAt"));
     }
 
     @Test
@@ -107,6 +110,32 @@ class DqAutonomyMonitorServiceTest {
         var unavailable = plan.control().toMap();
         unavailable.put("readStatus", "UNAVAILABLE");
         assertTrue(evaluate(plan, Map.of("dqRemediation", unavailable)).reasons().contains("collectorControlReadUnavailable"));
+    }
+
+    @Test
+    void onlyValidatedObservedTimesArePublishedIncludingAnExplicitInactiveZero() {
+        var plan = plan("", List.of(), false, false);
+        var inactive = new DqRemediationControl(2, List.of(), "inactive", "PASS", 0L, ISSUED_AT, 0L).toMap();
+        var valid = evaluate(plan, Map.of("dqRemediation", inactive));
+        assertTrue(valid.ready());
+        assertEquals(0L, valid.observedDqRemediation().get("expireAt"));
+        assertEquals(0L, valid.observedDqRemediation().get("updatedAt"));
+
+        var missingTime = new LinkedHashMap<>(inactive);
+        missingTime.remove("expireAt");
+        var invalidTime = new LinkedHashMap<>(inactive);
+        invalidTime.put("updatedAt", "0");
+        var futureTime = new LinkedHashMap<>(inactive);
+        futureTime.put("evaluatedAt", DEADLINE);
+        for (var command : List.of(missingTime, invalidTime, futureTime)) {
+            var invalid = evaluate(plan, Map.of("dqRemediation", command));
+            assertFalse(invalid.ready());
+            assertTrue(invalid.reasons().contains("invalidObservedControl"));
+            for (String field : List.of("updatedAt", "evaluatedAt", "expireAt")) {
+                assertTrue(invalid.observedDqRemediation().containsKey(field));
+                assertNull(invalid.observedDqRemediation().get(field));
+            }
+        }
     }
 
     @Test

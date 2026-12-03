@@ -3,7 +3,6 @@ package com.crypto.api.service;
 import com.crypto.common.control.DqControlStateJson;
 import com.crypto.common.control.DqRemediationControl;
 import com.crypto.common.control.DqRemediationMeasure;
-import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -74,8 +73,10 @@ public class DqAutonomyMonitorService {
         }
         DqRemediationControl observed = null;
         try {
-            observed = DqControlStateJson.read(DqControlStateJson.write(observedCommand), DqRemediationControl.class);
-            if (observed.evaluatedAt() > evaluatedAt) throw new IllegalArgumentException("Future collector observation");
+            DqRemediationControl parsed = DqControlStateJson.read(
+                    DqControlStateJson.write(observedCommand), DqRemediationControl.class);
+            if (parsed.evaluatedAt() > evaluatedAt) throw new IllegalArgumentException("Future collector observation");
+            observed = parsed;
         } catch (IllegalArgumentException exception) {
             reasons.add("invalidObservedControl");
         }
@@ -130,7 +131,7 @@ public class DqAutonomyMonitorService {
                 expectedExchange,
                 expectedSuppressedSymbols,
                 observedActiveSymbols,
-                sanitizeObservedCommand(observedCommand),
+                sanitizeObservedCommand(observedCommand, observed),
                 reasons,
                 evaluatedAt);
     }
@@ -188,14 +189,14 @@ public class DqAutonomyMonitorService {
         return List.copyOf(normalized);
     }
 
-    private Map<String, Object> sanitizeObservedCommand(Map<String, Object> command) {
+    private Map<String, Object> sanitizeObservedCommand(Map<String, Object> command, DqRemediationControl observed) {
         if (command.isEmpty()) {
             return Map.of();
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("protocolVersion", command.get("protocolVersion"));
         payload.put("measures", command.get("measures"));
-        payload.put("evaluatedAt", command.get("evaluatedAt"));
+        payload.put("evaluatedAt", observed == null ? null : observed.evaluatedAt());
         payload.put("readStatus", command.get("readStatus"));
         payload.put("active", toBoolean(command.get("active")));
         payload.put("action", stringValue(command.get("action"), "NONE"));
@@ -207,8 +208,8 @@ public class DqAutonomyMonitorService {
         payload.put("reason", stringValue(command.get("reason"), ""));
         payload.put("incidentStatus", stringValue(command.get("incidentStatus"), ""));
         payload.put("incidentLifecycleStatus", stringValue(command.get("incidentLifecycleStatus"), ""));
-        payload.put("expireAt", MonitoringUtils.toLong(command.get("expireAt")));
-        payload.put("updatedAt", MonitoringUtils.toLong(command.get("updatedAt")));
+        payload.put("expireAt", observed == null ? null : observed.expireAt());
+        payload.put("updatedAt", observed == null ? null : observed.updatedAt());
         return payload;
     }
 
