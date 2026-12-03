@@ -755,6 +755,16 @@ class MonitorControllerIntegrationTest {
         mockMvc.perform(get(path)).andExpect(status().isForbidden());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/monitor/dq/remediation/manual", "/api/monitor/dq/remediation/manual/release",
+            "/api/monitor/dq/incident/ack"})
+    @WithMockUser
+    void dqWriteOperationsAreForbiddenToRegularUsers(String path) throws Exception {
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+    }
+
     @Test
     void dqOperatorRecordsAreOpenToOperators() throws Exception {
         org.mockito.Mockito.when(dqIncidentMonitorService.getRecentAcknowledgementAudits(20))

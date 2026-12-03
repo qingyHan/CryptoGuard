@@ -16,26 +16,28 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -74,12 +76,8 @@ class DataFlowMonitorControllerSecurityTest {
     @MockitoBean
     private StringRedisTemplate redisTemplate;
 
-    private ValueOperations<String, String> valueOperations;
-
     @BeforeEach
     void setUp() throws Exception {
-        valueOperations = mockValueOperations();
-        doReturn(valueOperations).when(redisTemplate).opsForValue();
         doAnswer(invocation -> {
             ServletRequest request = invocation.getArgument(0);
             ServletResponse response = invocation.getArgument(1);
@@ -90,73 +88,45 @@ class DataFlowMonitorControllerSecurityTest {
     }
 
     @Test
-    void monitorUpdateShouldRequireAuthentication() throws Exception {
-        mockMvc.perform(post("/api/monitor/update")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "component":"kafka",
-                                  "metrics":{"status":"RUNNING"}
-                                }
-                                """))
+    void anonymousRequestsCannotReachTheRetiredMonitorWrite() throws Exception {
+        mockMvc.perform(retiredMonitorWrite())
                 .andExpect(status().isUnauthorized());
+        verifyNoInteractions(redisTemplate);
     }
 
-    @Test
-    @WithMockUser
-    void monitorUpdateShouldRejectRegularUser() throws Exception {
-        mockMvc.perform(post("/api/monitor/update")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "component":"kafka",
-                                  "metrics":{"status":"RUNNING"}
-                                }
-                                """))
+    @ParameterizedTest
+    @ValueSource(strings = {"USER", "OPS", "ADMIN"})
+    void authenticatedRequestsCannotWriteThroughTheRetiredMonitorRoute(String role) throws Exception {
+        mockMvc.perform(retiredMonitorWrite().with(user("operator").roles(role)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
+        verifyNoInteractions(redisTemplate);
     }
 
-    @Test
-    @WithMockUser(roles = "ADMIN")
-    void monitorUpdateShouldAllowAdminToPersistMetrics() throws Exception {
-        mockMvc.perform(post("/api/monitor/update")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "component":"kafka",
-                                  "metrics":{"status":"RUNNING"}
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.message").value("监控统计信息更新成功"));
-
-        verify(valueOperations).set("monitor:kafka:status", "RUNNING", 5L, TimeUnit.MINUTES);
-    }
-
-    private static ValueOperations<String, String> mockValueOperations() {
-        return mock();
+    private static MockHttpServletRequestBuilder retiredMonitorWrite() {
+        return post("/api/monitor/update")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"component":"kafka","metrics":{"status":"RUNNING"}}
+                        """);
     }
 
     // ─── N-11：组件内部监控只给 ADMIN / OPS ────────────────────────────────────
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {
+    @ParameterizedTest
+    @ValueSource(strings = {
             "/api/monitor/kafka/stats", "/api/monitor/flink/jobs", "/api/monitor/clickhouse/stats",
             "/api/monitor/redis/stats", "/api/monitor/scheduler/stats"})
     @WithMockUser
     void componentInternalsAreForbiddenToRegularUsers(String path) throws Exception {
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+        mockMvc.perform(get(path))
                 .andExpect(status().isForbidden());
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"OPS", "ADMIN"})
+    @ParameterizedTest
+    @ValueSource(strings = {"OPS", "ADMIN"})
     void componentInternalsAreOpenToOperators(String role) throws Exception {
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/monitor/scheduler/stats")
-                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
-                                .user("ops").roles(role)))
+        mockMvc.perform(get("/api/monitor/scheduler/stats").with(user("operator").roles(role)))
                 .andExpect(status().isOk());
     }
 
@@ -164,7 +134,7 @@ class DataFlowMonitorControllerSecurityTest {
     @WithMockUser
     void overviewStaysReadableForRegularUsers() throws Exception {
         // 运行总览普通用户在用（前端 monitor/overview），不在收紧范围
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/monitor/overview"))
+        mockMvc.perform(get("/api/monitor/overview"))
                 .andExpect(status().isOk());
     }
 
@@ -184,7 +154,7 @@ class DataFlowMonitorControllerSecurityTest {
         doReturn(new KafkaConsumerLagService.LagSnapshot("OBSERVED", 0L, Map.of(), 1L))
                 .when(kafkaConsumerLagService).current();
 
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/monitor/kafka/stats"))
+        mockMvc.perform(get("/api/monitor/kafka/stats"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.messagesReceived").value(25))
                 .andExpect(jsonPath("$.messagesPerSecond").value(0.0d))

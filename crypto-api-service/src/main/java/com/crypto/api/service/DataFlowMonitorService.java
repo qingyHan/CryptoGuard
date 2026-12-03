@@ -392,63 +392,6 @@ public class DataFlowMonitorService {
     }
 
     /**
-     * 更新监控统计
-     * <p>
-     * 由Flink作业或其他组件调用，用于更新各组件的监控统计数据到Redis。
-     * <p>
-     * 请求体格式：
-     * <pre>
-     * {
-     *   "component": "kafka|flink|clickhouse|redis",
-     *   "metrics": {
-     *     "key1": "value1",
-     *     "key2": "value2"
-     *   }
-     * }
-     * </pre>
-     * <p>
-     * 示例请求：{@code POST /api/monitor/update}
-     *
-     * @param stats 监控统计数据，包含组件名称和指标Map
-     * @return 更新结果，包含是否成功和消息
-     */
-    public Map<String, Object> updateMonitorStats(Map<String, Object> stats) {
-        Map<String, Object> result = new HashMap<>();
-
-        try {
-            // 更新各组件统计数据到Redis（设置5分钟过期时间）
-            String component = (String) stats.get("component");
-            Object rawMetrics = stats.get("metrics");
-
-            if (component != null && rawMetrics instanceof Map<?, ?> metrics) {
-                for (Map.Entry<?, ?> entry : metrics.entrySet()) {
-                    if (entry.getKey() == null) {
-                        continue;
-                    }
-                    String key = "monitor:" + component + ":" + entry.getKey();
-                    Object val = entry.getValue();
-                    if (val != null) {
-                        redisTemplate.opsForValue().set(key, String.valueOf(val), 5, TimeUnit.MINUTES);
-                    }
-                }
-
-                result.put("success", true);
-                result.put("message", "监控统计信息更新成功");
-            } else {
-                result.put("success", false);
-                result.put("message", "统计信息格式无效");
-            }
-
-        } catch (Exception e) {
-            log.error("更新监控统计信息失败：{}", e.getMessage(), e);
-            result.put("success", false);
-            result.put("error", "监控统计信息更新失败");
-        }
-
-        return result;
-    }
-
-    /**
      * 获取系统运行时间
      * <p>
      * 计算系统从启动到现在的运行时间。

@@ -7,11 +7,15 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Instant;
@@ -27,6 +31,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -129,10 +134,6 @@ class ReleaseGateServiceTest {
         collectorStatus.put("loadSheddingEnabled", true);
         collectorStatus.put("loadSheddingActive", false);
         collectorStatus.put("ingressPressureMode", false);
-        collectorStatus.put("ingressPressureRatio", 0.0d);
-        collectorStatus.put("throttledEvents", 0L);
-        collectorStatus.put("coalescedEvents", 0L);
-        collectorStatus.put("droppedEvents", 0L);
         collectorStatus.put("leadershipEnabled", true);
         collectorStatus.put("leadershipStatus", "STANDBY");
         collectorStatus.put("collectorRole", "STANDBY");
@@ -148,7 +149,80 @@ class ReleaseGateServiceTest {
         assertTrue(snapshot.collectorIngress().ready());
         assertEquals("PASS_STANDBY", snapshot.collectorIngress().status());
         assertEquals("STANDBY", snapshot.collectorIngress().collectorRole());
+        assertNull(snapshot.collectorIngress().droppedEvents());
         assertFalse(snapshot.failures().contains("collector.ingress"));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"unavailable", "-1", "0.5"})
+    void activeCollectorCannotPassWithUnknownDropCount(String droppedEvents) {
+        Map<String, Object> status = new LinkedHashMap<>(Map.of(
+                "collectorRuntimeActive", true, "collectorRole", "STANDALONE", "totalConnections", 2,
+                "loadSheddingEnabled", true, "loadSheddingActive", false, "ingressPressureMode", false,
+                "ingressPressureRatio", 0.0d, "throttledEvents", 0L, "coalescedEvents", 0L));
+        if (droppedEvents != null) {
+            status.put("droppedEvents", droppedEvents);
+        }
+
+        var result = healthyReleaseGate(status).service().evaluate();
+
+        assertFalse(result.collectorIngress().ready());
+        assertTrue(result.failures().contains("collector.ingress"));
+        assertTrue(result.collectorIngress().reasons().contains("ingress_drop_count_unavailable"));
+        assertNull(result.collectorIngress().droppedEvents());
+    }
+
+    @Test
+    void activeCollectorRequiresPressureModeAndAcceptsOnlyMeasuredGuardEvidenceUnderPressure() {
+        Map<String, Object> status = new LinkedHashMap<>(Map.of(
+                "collectorRuntimeActive", true, "collectorRole", "STANDALONE", "totalConnections", 2,
+                "loadSheddingEnabled", true, "loadSheddingActive", false,
+                "ingressPressureMode", "malformed", "ingressPressureRatio", "NaN",
+                "throttledEvents", 0.5d, "coalescedEvents", 0L, "droppedEvents", 0L));
+        var missingMode = healthyReleaseGate(status).service().evaluate().collectorIngress();
+        assertFalse(missingMode.ready());
+        assertTrue(missingMode.reasons().contains("ingress_pressure_mode_unavailable"));
+        assertNull(missingMode.ingressPressureMode());
+        assertNull(missingMode.ingressPressureRatio());
+        assertNull(missingMode.throttledEvents());
+        assertEquals(0L, missingMode.coalescedEvents());
+        assertEquals(0L, missingMode.droppedEvents());
+
+        status.put("ingressPressureMode", true);
+        status.put("coalescedEvents", 8L);
+        var inactiveGuard = healthyReleaseGate(status).service().evaluate().collectorIngress();
+        assertFalse(inactiveGuard.ready());
+        assertTrue(inactiveGuard.reasons().contains("pressure_without_guard"));
+
+        status.remove("loadSheddingActive");
+        var missingGuard = healthyReleaseGate(status).service().evaluate().collectorIngress();
+        assertFalse(missingGuard.ready());
+        assertTrue(missingGuard.reasons().contains("pressure_guard_unavailable"));
+
+        status.put("loadSheddingActive", true);
+        assertTrue(healthyReleaseGate(status).service().evaluate().collectorIngress().ready());
+    }
+
+    @Test
+    void unavailableCollectorStatusKeepsMeasurementsUnknownAndReturnsAGenericReason() {
+        var fixture = healthyReleaseGate(Map.of());
+        when(fixture.restTemplate().exchange(eq("http://collector/collector/status"), eq(HttpMethod.GET),
+                isNull(), anyCollectorStatusType()))
+                .thenThrow(new ResourceAccessException("synthetic private transport detail"))
+                .thenReturn(ResponseEntity.noContent().build());
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var result = fixture.service().evaluate().collectorIngress();
+            assertFalse(result.ready());
+            assertEquals(List.of("collector_status_unavailable"), result.reasons());
+            assertNull(result.totalConnections());
+            assertNull(result.ingressPressureMode());
+            assertNull(result.ingressPressureRatio());
+            assertNull(result.throttledEvents());
+            assertNull(result.coalescedEvents());
+            assertNull(result.droppedEvents());
+        }
     }
 
     @Test
@@ -815,7 +889,7 @@ class ReleaseGateServiceTest {
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
         stubCollectorStatus(restTemplate, collectorStatus);
-        return new ReleaseGateFixture(service, repository);
+        return new ReleaseGateFixture(service, repository, restTemplate);
     }
 
     @Test
@@ -916,7 +990,8 @@ class ReleaseGateServiceTest {
         return service;
     }
 
-    private record ReleaseGateFixture(ReleaseGateService service, StorageStatsRepository repository) {}
+    private record ReleaseGateFixture(
+            ReleaseGateService service, StorageStatsRepository repository, RestTemplate restTemplate) {}
 
     private KafkaTopicMonitorService.TopicHealthSnapshot healthyKafkaTopics() {
         long now = System.currentTimeMillis();

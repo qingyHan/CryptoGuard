@@ -103,7 +103,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/admin/symbols/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/system/consoles").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/admin/settings/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/monitor/**").hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers(HttpMethod.POST, "/api/monitor/dq/remediation/manual",
+                                "/api/monitor/dq/remediation/manual/release", "/api/monitor/dq/incident/ack")
+                        .hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers(HttpMethod.POST, "/api/monitor/**").denyAll()
                         .requestMatchers(HttpMethod.POST, "/api/analysis/model/registry/**",
                                 "/api/analysis/model/training/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers(HttpMethod.GET, "/api/analysis/model/training/**").hasAnyRole("ADMIN", "OPS")

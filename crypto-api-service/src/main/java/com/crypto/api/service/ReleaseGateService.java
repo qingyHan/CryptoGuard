@@ -9,11 +9,13 @@ import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Duration;
@@ -23,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -34,6 +37,7 @@ import java.util.Set;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ReleaseGateService {
 
     static final long MAX_CHECKPOINT_AGE_MS = 10 * 60 * 1000L;
@@ -423,23 +427,8 @@ public class ReleaseGateService {
                     restTemplate.exchange(collectorStatusUrl, HttpMethod.GET, null, STRING_OBJECT_MAP_TYPE);
             Map<String, Object> body = response.getBody();
             if (!response.getStatusCode().is2xxSuccessful() || body == null) {
-                return new CollectorIngressCheck(
-                        false,
-                        "FAIL",
-                        "UNKNOWN",
-                        "UNKNOWN",
-                        false,
-                        collectorRequireLeader,
-                        false,
-                        false,
-                        false,
-                        0,
-                        0.0d,
-                        0L,
-                        0L,
-                        0L,
-                        CollectorLoadProfileCheck.unknown(),
-                        List.of("httpStatus=" + response.getStatusCode().value()));
+                log.warn("Collector status response unavailable: httpStatus={}", response.getStatusCode().value());
+                return collectorStatusUnavailable();
             }
 
             String leadershipStatus = stringValue(body.get("leadershipStatus"), "UNKNOWN");
@@ -454,16 +443,19 @@ public class ReleaseGateService {
                     "STANDBY".equalsIgnoreCase(collectorRole)
                             || "STANDBY".equalsIgnoreCase(leadershipStatus)
                             || "UP_STANDBY".equalsIgnoreCase(healthStatus));
-            boolean loadSheddingEnabled = toBoolean(body.get("loadSheddingEnabled"));
-            boolean loadSheddingActive = toBoolean(body.get("loadSheddingActive"));
-            boolean ingressPressureMode = toBoolean(body.get("ingressPressureMode"));
-            int totalConnections = body.containsKey("totalConnections")
-                    ? toInt(body.get("totalConnections"))
-                    : toInt(body.get("connections"));
-            double ingressPressureRatio = MonitoringUtils.toDouble(body.get("ingressPressureRatio"));
-            long throttledEvents = MonitoringUtils.toLong(body.get("throttledEvents"));
-            long coalescedEvents = MonitoringUtils.toLong(body.get("coalescedEvents"));
-            long droppedEvents = MonitoringUtils.toLong(body.get("droppedEvents"));
+            Boolean loadSheddingEnabled = observedBoolean(body.get("loadSheddingEnabled")).orElse(null);
+            Boolean loadSheddingActive = observedBoolean(body.get("loadSheddingActive")).orElse(null);
+            Boolean ingressPressureMode = observedBoolean(body.get("ingressPressureMode")).orElse(null);
+            Long connectionCount = nonnegativeCount(body.containsKey("totalConnections")
+                    ? body.get("totalConnections") : body.get("connections"));
+            Integer totalConnections = connectionCount != null && connectionCount <= Integer.MAX_VALUE
+                    ? connectionCount.intValue() : null;
+            Double pressureRatio = MonitoringUtils.toNullableDouble(body.get("ingressPressureRatio"));
+            Double ingressPressureRatio = pressureRatio != null && pressureRatio >= 0.0d && pressureRatio <= 1.0d
+                    ? pressureRatio : null;
+            Long throttledEvents = nonnegativeCount(body.get("throttledEvents"));
+            Long coalescedEvents = nonnegativeCount(body.get("coalescedEvents"));
+            Long droppedEvents = nonnegativeCount(body.get("droppedEvents"));
             CollectorLoadProfileCheck loadProfile = evaluateCollectorLoadProfile(body.get("loadProfileApply"));
 
             List<String> reasons = new ArrayList<>();
@@ -489,16 +481,24 @@ public class ReleaseGateService {
                         loadProfile,
                         reasons);
             }
-            if (totalConnections <= 0) {
+            if (totalConnections == null) {
+                reasons.add("connection_count_unavailable");
+            } else if (totalConnections == 0) {
                 reasons.add("totalConnections=0");
             }
-            if (!loadSheddingEnabled) {
+            if (loadSheddingEnabled == null) {
+                reasons.add("load_shedding_enabled_unavailable");
+            } else if (!loadSheddingEnabled) {
                 reasons.add("loadSheddingEnabled=false");
             }
-            if (ingressPressureMode && !(loadSheddingActive || throttledEvents > 0 || coalescedEvents > 0)) {
-                reasons.add("pressure_without_guard");
+            if (ingressPressureMode == null) {
+                reasons.add("ingress_pressure_mode_unavailable");
+            } else if (ingressPressureMode && !Boolean.TRUE.equals(loadSheddingActive)) {
+                reasons.add(loadSheddingActive == null ? "pressure_guard_unavailable" : "pressure_without_guard");
             }
-            if (droppedEvents > 0L) {
+            if (droppedEvents == null) {
+                reasons.add("ingress_drop_count_unavailable");
+            } else if (droppedEvents > 0L) {
                 // 丢弃的是离散成交事实，不是可接受的压力保护状态；发布门禁必须阻断。
                 reasons.add("ingress_dropped_events=" + droppedEvents);
             }
@@ -526,25 +526,17 @@ public class ReleaseGateService {
                     droppedEvents,
                     loadProfile,
                     reasons);
-        } catch (Exception ex) {
-            return new CollectorIngressCheck(
-                    false,
-                    "FAIL",
-                    "UNKNOWN",
-                    "UNKNOWN",
-                    false,
-                    collectorRequireLeader,
-                    false,
-                    false,
-                    false,
-                    0,
-                    0.0d,
-                    0L,
-                    0L,
-                    0L,
-                    CollectorLoadProfileCheck.unknown(),
-                    List.of(ex.getMessage()));
+        } catch (RestClientException ex) {
+            log.warn("Collector status request failed: errorType={}", ex.getClass().getSimpleName());
+            return collectorStatusUnavailable();
         }
+    }
+
+    private CollectorIngressCheck collectorStatusUnavailable() {
+        return new CollectorIngressCheck(
+                false, "FAIL", "UNKNOWN", "UNKNOWN", false, collectorRequireLeader,
+                null, null, null, null, null, null, null, null,
+                CollectorLoadProfileCheck.unknown(), List.of("collector_status_unavailable"));
     }
 
     private CollectorLoadProfileCheck evaluateCollectorLoadProfile(Object value) {
@@ -855,18 +847,20 @@ public class ReleaseGateService {
         return Boolean.parseBoolean(String.valueOf(value));
     }
 
-    private int toInt(Object value) {
-        if (value == null) {
-            return 0;
+    private static Optional<Boolean> observedBoolean(Object value) {
+        if (value instanceof Boolean bool) {
+            return Optional.of(bool);
         }
-        if (value instanceof Number number) {
-            return number.intValue();
+        if (value instanceof String text) {
+            if ("true".equalsIgnoreCase(text)) return Optional.of(Boolean.TRUE);
+            if ("false".equalsIgnoreCase(text)) return Optional.of(Boolean.FALSE);
         }
-        try {
-            return Integer.parseInt(String.valueOf(value));
-        } catch (Exception e) {
-            return 0;
-        }
+        return Optional.empty();
+    }
+
+    private static Long nonnegativeCount(Object value) {
+        Long count = MonitoringUtils.toNullableLong(value);
+        return count != null && count >= 0L ? count : null;
     }
 
     private String stringValue(Object value, String fallback) {
@@ -981,14 +975,14 @@ public class ReleaseGateService {
             String leadershipStatus,
             boolean collectorRuntimeActive,
             boolean collectorLeaderRequired,
-            boolean loadSheddingEnabled,
-            boolean loadSheddingActive,
-            boolean ingressPressureMode,
-            int totalConnections,
-            double ingressPressureRatio,
-            long throttledEvents,
-            long coalescedEvents,
-            long droppedEvents,
+            Boolean loadSheddingEnabled,
+            Boolean loadSheddingActive,
+            Boolean ingressPressureMode,
+            Integer totalConnections,
+            Double ingressPressureRatio,
+            Long throttledEvents,
+            Long coalescedEvents,
+            Long droppedEvents,
             CollectorLoadProfileCheck loadProfile,
             List<String> reasons
     ) {

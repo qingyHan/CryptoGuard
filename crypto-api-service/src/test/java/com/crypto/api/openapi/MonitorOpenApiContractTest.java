@@ -95,6 +95,8 @@ class MonitorOpenApiContractTest {
         String content = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
         JsonNode paths = OBJECT_MAPPER.readTree(content).path("paths");
 
+        assertFalse(paths.has("/api/monitor/update"), "Generic monitor writes must not be exposed");
+
         for (EndpointSpec spec : EndpointSpec.monitorFacadeSpecs()) {
             assertTrue(paths.has(spec.targetPath()), "missing target path: " + spec.targetPath());
             assertFalse(paths.path(spec.targetPath()).path(spec.method()).path("deprecated").asBoolean(false),
