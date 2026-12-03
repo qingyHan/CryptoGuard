@@ -188,6 +188,14 @@ groups:
           summary: "订阅报告的模型聚合不可用"
           description: "报告已披露模板降级，检查 Python 侧车、模型及跨语言回复合同；数据读取、保存和投递故障由定时任务失败告警报告。"
 
+      - alert: OpsDiagnosisArchiveDegraded
+        expr: sum by (reason) (increase(cognition_ops_archive_degraded_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ops 诊断归档未写入"
+          description: "诊断回复的成功与否不代表归档完整。按 reason 检查 ClickHouse 连接/表结构、clickHouseJdbcTemplate 装配或 cognitionAsyncExecutor 容量/生命周期；本分支不自动重试补档。"
+
       - alert: StrategyMonitorSkipped
         expr: sum(increase(strategy_monitor_skipped_total[5m])) > 0
         for: 5m

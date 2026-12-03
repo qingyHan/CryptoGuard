@@ -11,6 +11,11 @@ import org.springframework.jdbc.core.PreparedStatementSetter;
 import java.sql.PreparedStatement;
 import java.sql.Connection;
 import java.sql.Types;
+import java.sql.SQLNonTransientConnectionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.sql.DataSource;
 import java.util.List;
 import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
@@ -54,6 +59,7 @@ class OpsCopilotServiceTest {
         verify(statement).setFloat(7, 98.0f);
         verify(recorder).record(CognitionSidecarOutcomeRecorder.Capability.OPS_DIAGNOSE,
                 CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR, CognitionSidecarOutcomeRecorder.Reason.NONE);
+        verify(recorder, never()).recordOpsArchiveDegraded(any());
     }
 
     @Test
@@ -104,6 +110,68 @@ class OpsCopilotServiceTest {
         assertEquals(CognitionDiagnosisException.Failure.INPUT_REJECTED,
                 assertThrows(CognitionDiagnosisException.class, () -> service.diagnose(" ", "", "")).failure());
         verifyNoInteractions(provider, gateway, jdbc);
+    }
+
+    @Test
+    void asynchronousJdbcWriteFailureDoesNotReclassifyTheReturnedDiagnosis() throws Exception {
+        observedApi();
+        var response = response().toBuilder().executionPath("SIDECAR").degradedReason(null).build();
+        when(gateway.post(any(), any(), any())).thenReturn(response);
+        var dataSource = mock(DataSource.class);
+        var connection = mock(Connection.class);
+        var statement = mock(PreparedStatement.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        when(statement.getConnection()).thenReturn(connection);
+        when(statement.executeUpdate()).thenThrow(new SQLNonTransientConnectionException("synthetic archive failure", "08006"));
+        var pending = new AtomicReference<Runnable>();
+        var archiving = new OpsCopilotService(gateway, new JdbcTemplate(dataSource), provider, recorder, pending::set);
+
+        assertSame(response, archiving.diagnose("api-configured-name", "", ""));
+        verify(recorder, never()).recordOpsArchiveDegraded(any());
+        var task = pending.get();
+        assertNotNull(task);
+        task.run();
+
+        verify(statement).executeUpdate();
+        verify(recorder).recordOpsArchiveDegraded(CognitionSidecarOutcomeRecorder.OpsArchiveDegradation.WRITE_FAILED);
+        verify(recorder).record(CognitionSidecarOutcomeRecorder.Capability.OPS_DIAGNOSE,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR, CognitionSidecarOutcomeRecorder.Reason.NONE);
+        verifyNoMoreInteractions(recorder);
+    }
+
+    @Test
+    void rejectedArchiveExecutorDoesNotReclassifyTheDiagnosisOrAttemptStorage() {
+        observedApi();
+        var response = response().toBuilder().executionPath("SIDECAR").degradedReason(null).build();
+        when(gateway.post(any(), any(), any())).thenReturn(response);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            executor.shutdown();
+            var rejected = new OpsCopilotService(gateway, jdbc, provider, recorder, executor);
+            assertSame(response, rejected.diagnose("api-configured-name", "", ""));
+        }
+        verifyNoInteractions(jdbc);
+        verify(recorder).recordOpsArchiveDegraded(CognitionSidecarOutcomeRecorder.OpsArchiveDegradation.EXECUTOR_REJECTED);
+        verify(recorder).record(CognitionSidecarOutcomeRecorder.Capability.OPS_DIAGNOSE,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR, CognitionSidecarOutcomeRecorder.Reason.NONE);
+        verifyNoMoreInteractions(recorder);
+    }
+
+    @Test
+    void unavailableArchiveStorageIsReportedWithoutChangingTheDiagnosis() {
+        observedApi();
+        var response = response().toBuilder().executionPath("SIDECAR").degradedReason(null).build();
+        when(gateway.post(any(), any(), any())).thenReturn(response);
+        var executor = mock(Executor.class);
+        var unavailable = new OpsCopilotService(gateway, null, provider, recorder, executor);
+
+        assertSame(response, unavailable.diagnose("api-configured-name", "", ""));
+
+        verifyNoInteractions(executor, jdbc);
+        verify(recorder).recordOpsArchiveDegraded(CognitionSidecarOutcomeRecorder.OpsArchiveDegradation.STORAGE_UNAVAILABLE);
+        verify(recorder).record(CognitionSidecarOutcomeRecorder.Capability.OPS_DIAGNOSE,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR, CognitionSidecarOutcomeRecorder.Reason.NONE);
+        verifyNoMoreInteractions(recorder);
     }
 
     private Map<?, ?> request() {

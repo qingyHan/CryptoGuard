@@ -1524,6 +1524,15 @@ def test_only_nginx_can_publish_to_a_configurable_host_address():
             ), name
 
 
+def test_ops_diagnosis_archive_alert_is_independent_of_diagnosis_outcomes():
+    rule = _pipeline_alert("OpsDiagnosisArchiveDegraded")
+    assert rule["expr"] == (
+        "sum by (reason) (increase(cognition_ops_archive_degraded_total[15m])) > 0"
+    )
+    assert rule["labels"]["severity"] == "warning"
+    assert "for" not in rule
+
+
 def test_sidecar_audit_write_failures_are_counted_and_alerted():
     logger = (
         ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/llm/call_logger.py"

@@ -1,7 +1,7 @@
 package com.crypto.cognition.port.outbound;
 
 /**
- * 记录认知能力调用 Sidecar 后的最终执行路径。
+ * 记录认知能力的最终执行路径及与诊断结果独立的归档降级。
  *
  * <p>领域服务只依赖受控枚举，不依赖具体指标框架；实现方必须保持标签低基数，
  * 且不得把用户、会话、告警或异常消息写入标签。</p>
@@ -9,6 +9,25 @@ package com.crypto.cognition.port.outbound;
 public interface CognitionSidecarOutcomeRecorder {
 
     void record(Capability capability, ExecutionPath executionPath, Reason reason);
+
+    /** 归档失败不能重分类已完成的诊断，也不包含目标服务或请求内容。 */
+    void recordOpsArchiveDegraded(OpsArchiveDegradation reason);
+
+    enum OpsArchiveDegradation {
+        WRITE_FAILED("write_failed"),
+        EXECUTOR_REJECTED("executor_rejected"),
+        STORAGE_UNAVAILABLE("storage_unavailable");
+
+        private final String tagValue;
+
+        OpsArchiveDegradation(String tagValue) {
+            this.tagValue = tagValue;
+        }
+
+        public String tagValue() {
+            return tagValue;
+        }
+    }
 
     default void recordEvidenceSourceDegraded(String source, String status) {
     }

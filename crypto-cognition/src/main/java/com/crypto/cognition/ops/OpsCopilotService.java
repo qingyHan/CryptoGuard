@@ -109,6 +109,10 @@ public class OpsCopilotService {
         if (clickHouseJdbcTemplate != null) {
             saveDiagnosisRecordAsync(DateTimeUtil.nowUtc(), serviceName, errorMessage, stackTrace,
                     cpu, physicalMemory, heap, serializeRuntimeEvidence(evidence), result);
+        } else {
+            outcomeRecorder.recordOpsArchiveDegraded(
+                    CognitionSidecarOutcomeRecorder.OpsArchiveDegradation.STORAGE_UNAVAILABLE);
+            log.warn("Ops 诊断归档存储未装配，本次记录未写入");
         }
         return result;
     }
@@ -186,12 +190,15 @@ public class OpsCopilotService {
                     });
                     log.info("Ops 诊断记录已写入 ClickHouse: service={}", serviceName);
                 } catch (Exception e) {
-                    log.error("写入 Ops 诊断记录失败: service={}, type={}",
-                            serviceName, e.getClass().getSimpleName());
+                    outcomeRecorder.recordOpsArchiveDegraded(
+                            CognitionSidecarOutcomeRecorder.OpsArchiveDegradation.WRITE_FAILED);
+                    log.error("写入 Ops 诊断记录失败: type={}", e.getClass().getSimpleName());
                 }
             }, asyncExecutor);
         } catch (RejectedExecutionException e) {
-            log.warn("Ops 诊断记录队列已满，丢弃本次异步记录: service={}", serviceName);
+            outcomeRecorder.recordOpsArchiveDegraded(
+                    CognitionSidecarOutcomeRecorder.OpsArchiveDegradation.EXECUTOR_REJECTED);
+            log.warn("Ops 诊断归档执行器拒绝任务，本次记录未写入");
         }
     }
 
