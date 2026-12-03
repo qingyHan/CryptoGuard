@@ -233,7 +233,7 @@ groups:
           severity: warning
         annotations:
           summary: "策略监控引擎跳过判定"
-          description: "启用策略因无当前有效融合报价或参数不合规而跳过判定，请检查行情缓存或策略参数。"
+          description: "启用策略有未判定目标。按 strategy_monitor_skipped_total 的 reason 核对策略参数、采集范围、合格报价或分钟 K 线查询。"
 
       - alert: NotificationDeliveryDeadLettered
         expr: sum(increase(notification_delivery_dead_letter_total[15m])) > 0

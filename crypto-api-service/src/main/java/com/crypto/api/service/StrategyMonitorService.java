@@ -4,6 +4,10 @@ import com.crypto.api.dto.MarketDataDTO;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.port.outbound.MarketDataQueryPort;
+import com.crypto.api.port.outbound.MarketDataQueryPort.QuoteStoreUnavailableException;
+import com.crypto.api.service.StrategyEvaluationObservations.Key;
+import com.crypto.api.service.StrategyEvaluationObservations.Observation;
+import com.crypto.api.service.StrategyEvaluationObservations.Reason;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.AlertRecord;
@@ -23,9 +27,11 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.ConcurrentNavigableMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -38,6 +44,7 @@ import java.util.concurrent.TimeUnit;
 public final class StrategyMonitorService {
 
     private static final String JOB_NAME = "strategy-monitor";
+    static final long SCHEDULE_INTERVAL_MS = 10_000L;
     private final StrategyService strategyService;
     private final AlertService alertService;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
@@ -45,31 +52,18 @@ public final class StrategyMonitorService {
     private final MarketDataQueryPort marketDataQueryPort;
     private final SymbolConfigService symbolConfigService;
     private final MeterRegistry meterRegistry;
+    private final StrategyEvaluationObservations observations;
     
-    // 价格历史缓存（用于计算涨跌幅）—— 使用 ConcurrentLinkedDeque 保证线程安全
-    private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
+    private static final long PRICE_SAMPLE_TOLERANCE_MS = Duration.ofMinutes(1).toMillis();
+    private static final int DEFAULT_HISTORY_MINUTES = 120;
+    private final Map<String, ConcurrentNavigableMap<Long, BigDecimal>> priceHistory = new ConcurrentHashMap<>();
     
-    // 冷却期持久化到 Redis，重启不丢失
     private static final long MISSING_PRICE_WARN_INTERVAL_MS = Duration.ofMinutes(1).toMillis();
     private volatile long lastMissingPriceWarnAtMs = 0L;
     
-    // 统一使用 BTC-USDT 格式，与策略配置和 OKX instrument id 保持一致
-    private static final List<String> DEFAULT_SUPPORTED_SYMBOLS = Arrays.asList(
-        "BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT", "XRP-USDT", "ADA-USDT", "DOGE-USDT"
-    );
     private static final long SUPPORTED_SYMBOL_CACHE_TTL_MS = Duration.ofMinutes(1).toMillis();
-    private volatile List<String> supportedSymbolsCache = DEFAULT_SUPPORTED_SYMBOLS;
+    private volatile List<String> supportedSymbolsCache = List.of();
     private volatile long supportedSymbolsCacheExpiresAtMs = 0L;
-
-    public StrategyMonitorService(StrategyService strategyService,
-            AlertService alertService,
-            ScheduledJobCoordinator scheduledJobCoordinator,
-            StringRedisTemplate stringRedisTemplate,
-            MarketDataQueryPort marketDataQueryPort,
-            SymbolConfigService symbolConfigService) {
-        this(strategyService, alertService, scheduledJobCoordinator, stringRedisTemplate,
-                marketDataQueryPort, symbolConfigService, (MeterRegistry) null);
-    }
 
     @Autowired
     public StrategyMonitorService(StrategyService strategyService,
@@ -78,9 +72,10 @@ public final class StrategyMonitorService {
             StringRedisTemplate stringRedisTemplate,
             MarketDataQueryPort marketDataQueryPort,
             SymbolConfigService symbolConfigService,
+            StrategyEvaluationObservations observations,
             ObjectProvider<MeterRegistry> meterRegistryProvider) {
         this(strategyService, alertService, scheduledJobCoordinator, stringRedisTemplate,
-                marketDataQueryPort, symbolConfigService,
+                marketDataQueryPort, symbolConfigService, observations,
                 meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable());
     }
 
@@ -90,6 +85,7 @@ public final class StrategyMonitorService {
             StringRedisTemplate stringRedisTemplate,
             MarketDataQueryPort marketDataQueryPort,
             SymbolConfigService symbolConfigService,
+            StrategyEvaluationObservations observations,
             MeterRegistry meterRegistry) {
         this.strategyService = strategyService;
         this.alertService = alertService;
@@ -97,65 +93,41 @@ public final class StrategyMonitorService {
         this.stringRedisTemplate = stringRedisTemplate;
         this.marketDataQueryPort = marketDataQueryPort;
         this.symbolConfigService = symbolConfigService;
+        this.observations = observations;
         this.meterRegistry = meterRegistry;
         
         log.info("StrategyMonitorService initialized - will check strategies every 10 seconds");
     }
 
-    /**
-     * 定时检测策略（每10秒执行一次）
-     * 
-     * 这是服务的核心方法，通过Spring的@Scheduled注解实现定时执行。
-     * 执行频率为每10秒一次，这是一个平衡实时性和系统负载的折中方案。
-     * 
-     * 执行流程：
-     * 1. 从数据库查询所有启用的策略配置（enabled=true）
-     * 2. 如果没有任何策略，直接返回（节省资源）
-     * 3. 批量获取所有支持币种的当前价格（优先本地融合行情，缺失时本地数据兜底）
-     * 4. 更新价格历史缓存（用于后续计算涨跌幅）
-     * 5. 遍历每个策略，调用checkStrategy进行检测
-     * 6. 异常处理：单个策略检测失败不影响其他策略
-     * 
-     * 性能优化：
-     * - 批量获取价格，减少API调用次数
-     * - 使用价格历史缓存，避免重复计算
-     * - 异常隔离，单个策略失败不影响整体
-     */
-    @Scheduled(fixedRate = 10000)
+    @Scheduled(fixedRate = SCHEDULE_INTERVAL_MS)
     public void monitorStrategies() {
         scheduledJobCoordinator.run(JOB_NAME, this::monitorStrategiesInternal);
     }
 
     private void monitorStrategiesInternal() {
+        Instant observedAt = observations.now();
+        Map<Key, Observation> completed = new HashMap<>();
         try {
-            // 1. 获取所有启用的策略
             List<StrategyConfig> enabledStrategies = strategyService.listEnabledStrategiesForMonitoring();
             if (enabledStrategies.isEmpty()) {
-                return;
-            }
-            
-            // 2. 获取当前市场数据
-            Map<String, BigDecimal> currentPrices = fetchCurrentPrices();
-            if (currentPrices.isEmpty()) {
-                recordSkipped("no_current_prices");
-                log.warn("Failed to fetch current prices");
-                return;
-            }
-            
-            // 3. 更新价格历史
-            updatePriceHistory(currentPrices);
-            
-            // 4. 检测每个策略
-            for (StrategyConfig strategy : enabledStrategies) {
-                try {
-                    checkStrategy(strategy, currentPrices);
-                } catch (Exception e) {
-                    log.error("Error checking strategy {}: {}", strategy.getId(), e.getMessage());
+                priceHistory.clear();
+            } else {
+                List<String> supportedSymbols = getSupportedSymbolsForMonitoring();
+                CurrentPrices currentPrices = fetchCurrentPrices(supportedSymbols);
+                if (!supportedSymbols.isEmpty() && currentPrices.prices().isEmpty()) {
+                    recordSkipped("no_current_prices");
+                }
+                long sampledAt = observations.now().toEpochMilli();
+                updatePriceHistory(currentPrices.prices(), sampledAt, enabledStrategies, supportedSymbols);
+                for (StrategyConfig strategy : enabledStrategies) {
+                    Key key = Key.of(strategy);
+                    completed.put(key, checkStrategy(strategy, supportedSymbols, currentPrices, observedAt, sampledAt));
                 }
             }
-            
-        } catch (Exception e) {
-            log.error("Strategy monitoring error: {}", e.getMessage());
+            observations.publish(completed);
+        } catch (RuntimeException | Error failure) {
+            observations.publish(Map.of());
+            throw failure;
         }
     }
 
@@ -174,66 +146,88 @@ public final class StrategyMonitorService {
         }
     }
 
-    /**
-     * 检测单个策略
-     */
-    private void checkStrategy(StrategyConfig strategy, Map<String, BigDecimal> currentPrices) {
-        String strategyType = strategy.getStrategyType();
+    private Observation checkStrategy(StrategyConfig strategy, List<String> collectableSymbols,
+            CurrentPrices currentPrices, Instant observedAt, long sampledAt) {
+        String strategyType = normalizedType(strategy);
         Map<String, Object> params = strategy.getParameters();
-        
-        if (strategyType == null || strategyType.isBlank()) {
-            log.debug("Skip strategy with blank type: strategyId={}", strategy.getId());
-            return;
-        }
-        strategyType = strategyType.trim().toUpperCase(Locale.ROOT);
+        Collection<String> symbols = requestedSymbols(strategy, collectableSymbols);
 
         // 与校验共用参数规则；缺失或越界的旧配置不再换成默认值执行
         Optional<StrategyParameterRules.Values> checked = StrategyParameterRules.values(strategyType, params);
         if (checked.isEmpty()) {
-            recordSkipped("invalid_parameters");
-            // 同一策略的同一组参数只报一次（此前每 10 秒一条）；列表里已标出「参数不合规，未执行」
-            if (firstSkipOf(strategy)) {
-                log.warn("策略参数不合规则或类型不执行，跳过: strategyId={}, type={}, problems={}",
-                        strategy.getId(), strategyType, StrategyParameterRules.check(strategyType, params));
+            if (!strategyType.isBlank()) {
+                recordSkipped("invalid_parameters");
+                if (firstSkipOf(strategy)) {
+                    log.warn("策略参数不合规则或类型不执行，跳过: strategyId={}, type={}, problems={}",
+                            strategy.getId(), strategyType, StrategyParameterRules.check(strategyType, params));
+                }
             }
-            return;
+            return Observation.of(observedAt, symbols.size(), 0,
+                    Map.of(Reason.INVALID_PARAMETERS, Math.max(1, symbols.size())));
         }
-        StrategyParameterRules.Values values = checked.get();
-        
-        // 获取策略适用的币种
-        List<String> symbols = getStrategySymbols(strategy);
-        
+        if (symbols.isEmpty()) {
+            recordSkipped("target_not_collected");
+            return Observation.of(observedAt, 0, 0, Map.of(Reason.TARGET_NOT_COLLECTED, 1));
+        }
+
+        Map<Reason, Integer> reasons = new EnumMap<>(Reason.class);
+        int evaluated = 0;
         for (String symbol : symbols) {
-            BigDecimal currentPrice = currentPrices.get(symbol);
-            if (currentPrice == null) {
-                recordSkipped("missing_symbol_price");
-                continue;
+            TargetDecision decision = evaluateTarget(strategy, strategyType, checked.get(), symbol,
+                    currentPrices, sampledAt);
+            if (decision.reason() == null) {
+                evaluated++;
+                if (decision.alert() != null) {
+                    saveAndNotifyAlert(decision.alert(), strategy);
+                }
+            } else {
+                reasons.merge(decision.reason(), 1, Integer::sum);
             }
-            
-            AlertRecord alert = null;
-            
-            switch (strategyType) {
-                case "PRICE_SPIKE":
-                    alert = checkPriceSpike(strategy, symbol, currentPrice, values);
-                    break;
-                case "PRICE_DROP":
-                    alert = checkPriceDrop(strategy, symbol, currentPrice, values);
-                    break;
-                case "VOLUME_ANOMALY":
-                case "VOLUME_ALERT":
-                    alert = checkVolumeAnomaly(strategy, symbol, currentPrice, values);
-                    break;
-                case "WHALE_TRADE":
-                case "WHALE_ALERT":
-                    alert = checkWhaleTrade(strategy, symbol, currentPrice, values);
-                    break;
-                default:
-                    throw new IllegalStateException("参数规则放行了引擎不执行的类型: " + strategyType);
+        }
+        return Observation.of(observedAt, symbols.size(), evaluated, reasons);
+    }
+
+    private TargetDecision evaluateTarget(StrategyConfig strategy, String strategyType,
+            StrategyParameterRules.Values values, String symbol, CurrentPrices currentPrices, long sampledAt) {
+        BigDecimal currentPrice = currentPrices.prices().get(symbol);
+        if (currentPrice == null) {
+            Reason reason = currentPrices.unavailable().getOrDefault(symbol, Reason.TARGET_NOT_COLLECTED);
+            switch (reason) {
+                case TARGET_NOT_COLLECTED -> recordSkipped("target_not_collected");
+                // 整轮无可用报价已计一次，避免将同一轮缺价按策略再次累计。
+                case MISSING_QUOTE -> {
+                    if (!currentPrices.prices().isEmpty()) {
+                        recordSkipped("missing_symbol_price");
+                    }
+                }
+                case QUOTE_STORE_UNAVAILABLE -> {
+                    if (!currentPrices.prices().isEmpty()) {
+                        recordSkipped("quote_store_unavailable");
+                    }
+                }
+                case EVALUATION_FAILED -> recordSkipped("evaluation_failed");
+                default -> throw new IllegalStateException("Unexpected quote outcome: " + reason);
             }
-            
-            if (alert != null) {
-                saveAndNotifyAlert(alert, strategy);
-            }
+            return TargetDecision.skipped(reason);
+        }
+        try {
+            return switch (strategyType) {
+                case "PRICE_SPIKE" -> checkPriceSpike(strategy, symbol, currentPrice, values, sampledAt);
+                case "PRICE_DROP" -> checkPriceDrop(strategy, symbol, currentPrice, values, sampledAt);
+                case "VOLUME_ANOMALY", "VOLUME_ALERT" -> checkVolumeAnomaly(strategy, symbol, currentPrice, values);
+                case "WHALE_TRADE", "WHALE_ALERT" -> checkWhaleTrade(strategy, symbol, currentPrice, values);
+                default -> throw new IllegalStateException("参数规则放行了引擎不执行的类型: " + strategyType);
+            };
+        } catch (KlineQueryException failure) {
+            recordSkipped("kline_query_failed");
+            log.debug("Strategy 1m kline lookup failed: symbol={}, type={}",
+                    symbol, failure.getCause().getClass().getSimpleName());
+            return TargetDecision.skipped(Reason.KLINE_QUERY_FAILED);
+        } catch (RuntimeException failure) {
+            recordSkipped("evaluation_failed");
+            log.error("Error checking strategy: strategyId={}, symbol={}, type={}",
+                    strategy.getId(), symbol, failure.getClass().getSimpleName());
+            return TargetDecision.skipped(Reason.EVALUATION_FAILED);
         }
     }
 
@@ -261,23 +255,22 @@ public final class StrategyMonitorService {
      * @param symbol 交易对符号，如"BTCUSDT"
      * @param currentPrice 当前实时价格
      * @param params 策略参数Map，包含threshold和timeWindow
-     * @return 如果触发预警，返回AlertRecord对象；否则返回null
      */
-    private AlertRecord checkPriceSpike(StrategyConfig strategy, String symbol, 
-                                        BigDecimal currentPrice, StrategyParameterRules.Values params) {
+    private TargetDecision checkPriceSpike(StrategyConfig strategy, String symbol,
+            BigDecimal currentPrice, StrategyParameterRules.Values params, long sampledAt) {
         double threshold = params.decimal("threshold");
         int timeWindow = params.whole("timeWindow"); // 分钟
         
         // 检查冷却期
         String cooldownKey = strategy.getId() + "_" + symbol + "_SPIKE";
         if (isInCooldown(cooldownKey)) {
-            return null;
+            return TargetDecision.skipped(Reason.COOLDOWN);
         }
         
         // 获取历史价格
-        BigDecimal oldPrice = getHistoricalPrice(symbol, timeWindow);
+        BigDecimal oldPrice = getHistoricalPrice(symbol, timeWindow, sampledAt);
         if (oldPrice == null || oldPrice.compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
+            return TargetDecision.skipped(Reason.PRICE_HISTORY_WARMUP);
         }
         
         // 计算涨幅；判定与策略预览共用
@@ -287,7 +280,7 @@ public final class StrategyMonitorService {
         if (StrategyTriggers.priceSpikes(change, threshold)) {
             setCooldown(cooldownKey);
             
-            return AlertRecord.builder()
+            return TargetDecision.evaluated(AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
                 .alertType(AlertType.PRICE_SPIKE)
                 .symbol(symbol)
@@ -303,30 +296,30 @@ public final class StrategyMonitorService {
                 .sourceExchange("fused")
                 .isRead(false)
                 .createdAt(DateTimeUtil.nowUtc())
-                .build();
+                .build());
         }
         
-        return null;
+        return TargetDecision.evaluated(null);
     }
 
     /**
      * 检测价格暴跌策略
      */
-    private AlertRecord checkPriceDrop(StrategyConfig strategy, String symbol, 
-                                       BigDecimal currentPrice, StrategyParameterRules.Values params) {
+    private TargetDecision checkPriceDrop(StrategyConfig strategy, String symbol,
+            BigDecimal currentPrice, StrategyParameterRules.Values params, long sampledAt) {
         double threshold = params.decimal("threshold");
         int timeWindow = params.whole("timeWindow"); // 分钟
         
         // 检查冷却期
         String cooldownKey = strategy.getId() + "_" + symbol + "_DROP";
         if (isInCooldown(cooldownKey)) {
-            return null;
+            return TargetDecision.skipped(Reason.COOLDOWN);
         }
         
         // 获取历史价格
-        BigDecimal oldPrice = getHistoricalPrice(symbol, timeWindow);
+        BigDecimal oldPrice = getHistoricalPrice(symbol, timeWindow, sampledAt);
         if (oldPrice == null || oldPrice.compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
+            return TargetDecision.skipped(Reason.PRICE_HISTORY_WARMUP);
         }
         
         // 计算跌幅；判定与策略预览共用
@@ -336,7 +329,7 @@ public final class StrategyMonitorService {
         if (StrategyTriggers.priceDrops(change, threshold)) {
             setCooldown(cooldownKey);
             
-            return AlertRecord.builder()
+            return TargetDecision.evaluated(AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
                 .alertType(AlertType.PRICE_DROP)
                 .symbol(symbol)
@@ -352,10 +345,10 @@ public final class StrategyMonitorService {
                 .sourceExchange("fused")
                 .isRead(false)
                 .createdAt(DateTimeUtil.nowUtc())
-                .build();
+                .build());
         }
         
-        return null;
+        return TargetDecision.evaluated(null);
     }
 
     /**
@@ -364,7 +357,7 @@ public final class StrategyMonitorService {
      * 使用最近 1m K 线的成交量与前序基准窗口均值比较，避免策略配置中的
      * VOLUME_ANOMALY 只存在于前端而后台不执行。
      */
-    private AlertRecord checkVolumeAnomaly(StrategyConfig strategy, String symbol,
+    private TargetDecision checkVolumeAnomaly(StrategyConfig strategy, String symbol,
                                            BigDecimal currentPrice, StrategyParameterRules.Values params) {
         double multiplier = params.decimal("multiplier");
         int baseWindowHours = params.whole("baseWindow");
@@ -372,31 +365,35 @@ public final class StrategyMonitorService {
 
         List<MarketDataDTO.KlineData> klines = fetchRecentMinuteKlines(symbol, limit);
         if (klines.size() < 3) {
-            return null;
+            return TargetDecision.skipped(Reason.KLINE_INSUFFICIENT);
         }
 
-        BigDecimal latestVolume = parsePositiveDecimal(klines.get(0).getVolume());
+        BigDecimal latestVolume = parseNonNegativeDecimal(klines.getFirst().getVolume());
         if (latestVolume == null) {
-            return null;
+            return TargetDecision.skipped(Reason.KLINE_INSUFFICIENT);
         }
 
         List<BigDecimal> baselineVolumes = klines.stream()
                 .skip(1)
-                .map(kline -> parsePositiveDecimal(kline.getVolume()))
+                .map(kline -> parseNonNegativeDecimal(kline.getVolume()))
                 .filter(Objects::nonNull)
+                .filter(volume -> volume.signum() > 0)
                 .toList();
         BigDecimal ratio = StrategyTriggers.volumeRatio(latestVolume, baselineVolumes);
+        if (ratio == null) {
+            return TargetDecision.skipped(Reason.KLINE_INSUFFICIENT);
+        }
         if (!StrategyTriggers.volumeAnomalous(ratio, multiplier)) {
-            return null;
+            return TargetDecision.evaluated(null);
         }
 
         String cooldownKey = strategy.getId() + "_" + symbol + "_VOLUME";
         if (isInCooldown(cooldownKey)) {
-            return null;
+            return TargetDecision.skipped(Reason.COOLDOWN);
         }
         setCooldown(cooldownKey);
 
-        return AlertRecord.builder()
+        return TargetDecision.evaluated(AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
                 .alertType(AlertType.VOLUME_ANOMALY)
                 .symbol(symbol)
@@ -412,7 +409,7 @@ public final class StrategyMonitorService {
                 .sourceExchange("kline-1m")
                 .isRead(false)
                 .createdAt(DateTimeUtil.nowUtc())
-                .build();
+                .build());
     }
 
     /**
@@ -421,27 +418,30 @@ public final class StrategyMonitorService {
      * 当前本服务不直接消费单笔成交流，因此使用最近 1m K 线成交额作为大额成交
      * 代理指标；更细粒度的逐笔巨鲸识别由 Flink/交易流侧继续承担。
      */
-    private AlertRecord checkWhaleTrade(StrategyConfig strategy, String symbol,
+    private TargetDecision checkWhaleTrade(StrategyConfig strategy, String symbol,
                                         BigDecimal currentPrice, StrategyParameterRules.Values params) {
         BigDecimal minAmount = BigDecimal.valueOf(params.decimal("minAmount"));
 
         List<MarketDataDTO.KlineData> klines = fetchRecentMinuteKlines(symbol, 1);
         if (klines.isEmpty()) {
-            return null;
+            return TargetDecision.skipped(Reason.KLINE_INSUFFICIENT);
         }
 
-        BigDecimal quoteAmount = resolveQuoteVolume(klines.get(0), currentPrice);
+        BigDecimal quoteAmount = resolveQuoteVolume(klines.getFirst(), currentPrice);
+        if (quoteAmount == null) {
+            return TargetDecision.skipped(Reason.KLINE_INSUFFICIENT);
+        }
         if (!StrategyTriggers.whaleTrade(quoteAmount, minAmount)) {
-            return null;
+            return TargetDecision.evaluated(null);
         }
 
         String cooldownKey = strategy.getId() + "_" + symbol + "_WHALE";
         if (isInCooldown(cooldownKey)) {
-            return null;
+            return TargetDecision.skipped(Reason.COOLDOWN);
         }
         setCooldown(cooldownKey);
 
-        return AlertRecord.builder()
+        return TargetDecision.evaluated(AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
                 .alertType(AlertType.WHALE_TRADE)
                 .symbol(symbol)
@@ -460,95 +460,100 @@ public final class StrategyMonitorService {
                 .sourceExchange("kline-1m")
                 .isRead(false)
                 .createdAt(DateTimeUtil.nowUtc())
-                .build();
+                .build());
     }
 
-    /**
-     * 优先从 Redis 读取 Collector 已缓存的融合价格，失败时降级为本地行情服务。
-     */
-    Map<String, BigDecimal> fetchCurrentPrices() {
+    CurrentPrices fetchCurrentPrices(List<String> collectableSymbols) {
         Map<String, BigDecimal> prices = new HashMap<>();
-        List<String> missingSymbols = new ArrayList<>();
-        for (String symbol : getSupportedSymbolsForMonitoring()) {
+        Map<String, Reason> unavailable = new LinkedHashMap<>();
+        for (String symbol : collectableSymbols) {
             try {
                 MarketDataDTO.PriceData quote = marketDataQueryPort.getCurrentQuote(symbol, "fused");
-                if (quote != null && quote.isRealtimeAvailable(java.time.Instant.now())) {
+                if (quote != null && quote.getQuoteOrigin() == MarketDataDTO.QuoteOrigin.FUSED_SNAPSHOT
+                        && quote.isRealtimeAvailable(observations.now())) {
                     prices.put(symbol, quote.getPrice());
                 } else {
-                    missingSymbols.add(symbol);
+                    unavailable.put(symbol, Reason.MISSING_QUOTE);
                 }
-            } catch (Exception failure) {
-                missingSymbols.add(symbol);
-                log.debug("Strategy quote lookup failed: symbol={}, type={}", symbol, failure.getClass().getSimpleName());
+            } catch (QuoteStoreUnavailableException failure) {
+                unavailable.put(symbol, Reason.QUOTE_STORE_UNAVAILABLE);
+            } catch (RuntimeException failure) {
+                unavailable.put(symbol, Reason.EVALUATION_FAILED);
+                log.error("Strategy quote lookup failed: symbol={}, type={}", symbol, failure.getClass().getSimpleName());
             }
         }
-        warnMissingPricesIfNeeded(missingSymbols);
-        return prices;
+        warnMissingPricesIfNeeded(unavailable);
+        return new CurrentPrices(prices, unavailable);
     }
 
-    private void warnMissingPricesIfNeeded(List<String> missingSymbols) {
-        if (missingSymbols == null || missingSymbols.isEmpty()) {
+    private void warnMissingPricesIfNeeded(Map<String, Reason> unavailable) {
+        if (unavailable.isEmpty()) {
             return;
         }
-        long now = System.currentTimeMillis();
+        long now = observations.now().toEpochMilli();
         if (now - lastMissingPriceWarnAtMs < MISSING_PRICE_WARN_INTERVAL_MS) {
             return;
         }
         lastMissingPriceWarnAtMs = now;
-        log.warn("Strategy monitor skipped symbols without local market price: {}", missingSymbols);
+        log.warn("Strategy monitor skipped quotes: {}", unavailable);
     }
 
     /**
      * 更新价格历史
      */
-    private void updatePriceHistory(Map<String, BigDecimal> currentPrices) {
-        long now = System.currentTimeMillis();
-        
-        for (Map.Entry<String, BigDecimal> entry : currentPrices.entrySet()) {
-            String symbol = entry.getKey();
-            BigDecimal price = entry.getValue();
-            
-            ConcurrentLinkedDeque<PricePoint> history = priceHistory.computeIfAbsent(symbol, k -> new ConcurrentLinkedDeque<>());
-            history.addLast(new PricePoint(now, price));
-            
-            // 保留最近2小时的数据
-            long cutoff = now - 2L * 60L * 60L * 1000L;
-            PricePoint head;
-            while ((head = history.peekFirst()) != null && head.timestamp < cutoff) {
-                history.pollFirst();
+    private void updatePriceHistory(Map<String, BigDecimal> currentPrices, long sampledAt,
+            List<StrategyConfig> strategies, List<String> collectableSymbols) {
+        Set<String> collectable = Set.copyOf(collectableSymbols);
+        priceHistory.keySet().retainAll(collectable);
+        for (var entry : currentPrices.entrySet()) {
+            priceHistory.computeIfAbsent(entry.getKey(), symbol -> new ConcurrentSkipListMap<>())
+                    .put(sampledAt, entry.getValue());
+        }
+
+        Map<String, Integer> extendedWindows = new HashMap<>();
+        for (StrategyConfig strategy : strategies) {
+            String type = normalizedType(strategy);
+            if ("PRICE_SPIKE".equals(type) || "PRICE_DROP".equals(type)) {
+                var values = StrategyParameterRules.values(type, strategy.getParameters());
+                if (values.isPresent() && values.get().whole("timeWindow") > DEFAULT_HISTORY_MINUTES) {
+                    int windowMinutes = values.get().whole("timeWindow");
+                    for (String symbol : requestedSymbols(strategy, collectableSymbols)) {
+                        if (collectable.contains(symbol)) {
+                            extendedWindows.merge(symbol, windowMinutes, Math::max);
+                        }
+                    }
+                }
             }
         }
+        // 仅对实际请求长窗的标的扩容，参数合同约束其最大保留范围。
+        priceHistory.entrySet().removeIf(entry -> {
+            int windowMinutes = extendedWindows.getOrDefault(entry.getKey(), DEFAULT_HISTORY_MINUTES);
+            long cutoff = sampledAt - Duration.ofMinutes(windowMinutes).toMillis() - PRICE_SAMPLE_TOLERANCE_MS;
+            entry.getValue().headMap(cutoff, false).clear();
+            return entry.getValue().isEmpty();
+        });
     }
 
     /**
      * 获取历史价格（指定分钟前）
      */
-    private BigDecimal getHistoricalPrice(String symbol, int minutesAgo) {
-        ConcurrentLinkedDeque<PricePoint> history = priceHistory.get(symbol);
+    private BigDecimal getHistoricalPrice(String symbol, int minutesAgo, long sampledAt) {
+        var history = priceHistory.get(symbol);
         if (history == null || history.isEmpty()) {
             return null;
         }
-        
-        long targetTime = System.currentTimeMillis() - minutesAgo * 60_000L;
-        
-        // 找到最接近目标时间的价格点
-        PricePoint closest = null;
-        long minDiff = Long.MAX_VALUE;
-        
-        for (PricePoint point : history) {
-            long diff = Math.abs(point.timestamp - targetTime);
-            if (diff < minDiff) {
-                minDiff = diff;
-                closest = point;
-            }
-        }
-        
-        // 如果最接近的点在目标时间之后超过1分钟，则认为数据不足
-        if (closest == null || closest.timestamp > targetTime + 60_000L) {
+        long targetTime = sampledAt - Duration.ofMinutes(minutesAgo).toMillis();
+
+        // 窗口须有覆盖目标时间的样本，排除当轮价格和预热期间较新的价格。
+        var before = history.floorEntry(targetTime);
+        if (before == null || targetTime - before.getKey() > PRICE_SAMPLE_TOLERANCE_MS) {
             return null;
         }
-        
-        return closest.price;
+        var after = history.higherEntry(targetTime);
+        if (after != null && after.getKey() < sampledAt && after.getKey() - targetTime < targetTime - before.getKey()) {
+            return after.getValue();
+        }
+        return before.getValue();
     }
 
     private List<MarketDataDTO.KlineData> fetchRecentMinuteKlines(String symbol, int limit) {
@@ -557,15 +562,11 @@ public final class StrategyMonitorService {
                     MarketDataDTO.KlineQueryRequest.builder()
                             .symbol(symbol)
                             .interval("1m")
-                            .limit(Math.max(1, Math.min(limit, 1000)))
+                            .limit(Math.max(1, Math.min(limit, MarketDataDTO.KlineQueryRequest.MAX_LIMIT)))
                             .build());
-            if (response == null || response.getData() == null) {
-                return List.of();
-            }
-            return response.getData();
-        } catch (Exception e) {
-            log.debug("Failed to load recent 1m klines for {}: {}", symbol, e.getMessage());
-            return List.of();
+            return Objects.requireNonNull(response.getData(), "Missing minute kline samples");
+        } catch (RuntimeException failure) {
+            throw new KlineQueryException(failure);
         }
     }
 
@@ -573,97 +574,71 @@ public final class StrategyMonitorService {
         if (kline == null) {
             return null;
         }
-        BigDecimal quoteVolume = parsePositiveDecimal(kline.getQuoteVolume());
-        if (quoteVolume != null) {
+        BigDecimal quoteVolume = parseNonNegativeDecimal(kline.getQuoteVolume());
+        if (quoteVolume != null && quoteVolume.signum() > 0) {
             return quoteVolume;
         }
-        BigDecimal volume = parsePositiveDecimal(kline.getVolume());
-        if (volume == null || currentPrice == null || currentPrice.compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
-        }
-        return volume.multiply(currentPrice);
+        BigDecimal volume = parseNonNegativeDecimal(kline.getVolume());
+        return volume == null ? quoteVolume : volume.multiply(currentPrice);
     }
 
-    private BigDecimal parsePositiveDecimal(String value) {
+    private BigDecimal parseNonNegativeDecimal(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }
         try {
             BigDecimal parsed = new BigDecimal(value.trim());
-            return parsed.compareTo(BigDecimal.ZERO) > 0 ? parsed : null;
+            return parsed.signum() >= 0 ? parsed : null;
         } catch (NumberFormatException e) {
             return null;
         }
     }
 
-    /**
-     * 获取策略适用的币种列表
-     */
-    List<String> getStrategySymbols(StrategyConfig strategy) {
+    static Collection<String> requestedSymbols(StrategyConfig strategy, List<String> collectableSymbols) {
         String symbols = strategy.getSymbols();
-        List<String> supportedSymbols = getSupportedSymbolsForMonitoring();
-        
         if (symbols == null || symbols.isEmpty() || "*".equals(symbols.trim())) {
-            return List.copyOf(supportedSymbols);
+            return collectableSymbols;
         }
         
         Set<String> result = new LinkedHashSet<>();
         for (String s : symbols.split(",")) {
             String trimmed = normalizeSymbolToken(s);
-            if (trimmed != null && supportedSymbols.contains(trimmed)) {
+            if (trimmed != null) {
                 result.add(trimmed);
             }
         }
         
-        if (result.isEmpty()) {
-            log.warn("Skip strategy {} because configured symbols are unsupported: {}",
-                    strategy.getId(), strategy.getSymbols());
-            return List.of();
-        }
-
-        return List.copyOf(result);
+        return result;
     }
 
     List<String> getSupportedSymbolsForMonitoring() {
-        long now = System.currentTimeMillis();
-        List<String> cached = supportedSymbolsCache;
-        if (cached != null && !cached.isEmpty() && now < supportedSymbolsCacheExpiresAtMs) {
-            return cached;
+        long now = observations.now().toEpochMilli();
+        if (now < supportedSymbolsCacheExpiresAtMs) {
+            return supportedSymbolsCache;
         }
 
-        try {
-            List<SymbolConfig> collectableSymbols = symbolConfigService == null
-                    ? List.of()
-                    : symbolConfigService.getCollectableSymbols();
-            List<String> configuredSymbols = collectableSymbols == null
-                    ? List.of()
-                    : collectableSymbols.stream()
-                            .map(SymbolConfig::getSymbol)
-                            .map(this::normalizeSymbolToken)
-                            .filter(Objects::nonNull)
-                            .distinct()
-                            .toList();
-            if (!configuredSymbols.isEmpty()) {
-                supportedSymbolsCache = configuredSymbols;
-                supportedSymbolsCacheExpiresAtMs = now + SUPPORTED_SYMBOL_CACHE_TTL_MS;
-                return configuredSymbols;
-            }
-        } catch (Exception e) {
-            log.debug("Failed to load collectable symbols for strategy monitor: {}", e.getMessage());
-        }
-
-        List<String> fallback = cached != null && !cached.isEmpty() ? cached : DEFAULT_SUPPORTED_SYMBOLS;
-        supportedSymbolsCache = fallback;
+        List<String> configuredSymbols = symbolConfigService.getCollectableSymbols().stream()
+                .map(SymbolConfig::getSymbol)
+                .map(StrategyMonitorService::normalizeSymbolToken)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        supportedSymbolsCache = configuredSymbols;
         supportedSymbolsCacheExpiresAtMs = now + SUPPORTED_SYMBOL_CACHE_TTL_MS;
-        return fallback;
+        return configuredSymbols;
     }
 
-    private String normalizeSymbolToken(String rawSymbol) {
+    private static String normalizeSymbolToken(String rawSymbol) {
         if (rawSymbol == null || rawSymbol.isBlank()) {
             return null;
         }
         String normalized = SymbolUtils.normalizeSymbol(rawSymbol);
         return normalized.isBlank() ? null : normalized;
+    }
+
+    private static String normalizedType(StrategyConfig strategy) {
+        String raw = strategy.getStrategyType();
+        return raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT);
     }
 
     /**
@@ -711,16 +686,22 @@ public final class StrategyMonitorService {
         }
     }
 
-    /**
-     * 价格点
-     */
-    private static class PricePoint {
-        final long timestamp;
-        final BigDecimal price;
-        
-        PricePoint(long timestamp, BigDecimal price) {
-            this.timestamp = timestamp;
-            this.price = price;
+    record CurrentPrices(Map<String, BigDecimal> prices, Map<String, Reason> unavailable) {}
+
+    private record TargetDecision(Reason reason, AlertRecord alert) {
+        private static TargetDecision skipped(Reason reason) {
+            return new TargetDecision(reason, null);
+        }
+
+        private static TargetDecision evaluated(AlertRecord alert) {
+            return new TargetDecision(null, alert);
         }
     }
+
+    private static final class KlineQueryException extends RuntimeException {
+        private KlineQueryException(RuntimeException cause) {
+            super(cause);
+        }
+    }
+
 }

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { sample } from '@test/fixtures/samples'
 import { respondWith } from '@test/msw/samples'
@@ -38,6 +38,24 @@ function listWith(change: (rows: Json[]) => Json[] = (rows) => rows): Response {
   const rows = isJson(body) && Array.isArray(body['data']) ? body['data'].filter(isJson) : []
   return HttpResponse.json({ code: 200, message: 'Success', data: change(rows) })
 }
+
+/** A fresh observation as returned by the strategy monitor. */
+function evaluationWith(changes: Json = {}): Json {
+  const now = Date.now()
+  return {
+    status: 'EVALUATED',
+    observedAt: new Date(now - 1000).toISOString(),
+    validUntil: new Date(now + 29_000).toISOString(),
+    targetCount: 1,
+    evaluatedTargetCount: 1,
+    reasons: {},
+    ...changes,
+  }
+}
+
+const listWithEvaluation = (id: number, evaluation = evaluationWith()): Response =>
+  listWith((rows) => rows.map((each) => (each['id'] === id ? { ...each, evaluation } : each)))
+
 /** The R-06 capture (strategy 2 stored with an out-of-range threshold), with `change` applied to its rows. */
 function nonCompliantWith(change: (rows: Json[]) => Json[] = (rows) => rows): Response {
   const { body } = sample('strategies/list.non-compliant')
@@ -72,6 +90,7 @@ interface Serve {
   lists?: Answer[]
   validate?: Answer
   save?: Answer
+  update?: Answer
   toggle?: Answer
   remove?: Answer
 }
@@ -81,6 +100,7 @@ function serveStrategies({
   lists = [() => listWith()],
   validate = () => respondWith('strategies/validate.ok'),
   save = () => respondWith('strategies/created'),
+  update = () => respondWith('strategies/updated'),
   toggle = () => respondWith('strategies/toggled'),
   remove = () => respondWith('strategies/deleted'),
 }: Serve = {}) {
@@ -118,7 +138,7 @@ function serveStrategies({
     }),
     http.put('/api/strategies/:id', async ({ request }) => {
       await record(request)
-      return respondWith('strategies/updated')
+      return update()
     }),
     http.delete('/api/strategies/:id', async ({ request }) => {
       await record(request)
@@ -216,14 +236,68 @@ describe('strategies page · the list', () => {
   })
 
   it('keeps the strategies already read when a refresh fails, and says so [D-S7-13→M65]', async () => {
-    serveStrategies({ lists: [() => listWith(), () => broken()] })
-    const { queryClient } = await renderStrategies()
-    await table()
-    await act(async () => {
-      await queryClient.invalidateQueries({ queryKey: ['strategies'] })
+    const user = userEvent.setup()
+    serveStrategies({
+      lists: [
+        () => listWithEvaluation(1),
+        () => broken(),
+        () =>
+          listWithEvaluation(
+            1,
+            evaluationWith({ status: 'NOT_EVALUATED', evaluatedTargetCount: 0, reasons: { MISSING_QUOTE: 1 } }),
+          ),
+      ],
     })
+    await renderStrategies()
+    const observed = within(await row('BTC 价格暴涨监控'))
+    expect(observed.getByText(/最近一轮已判定/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '刷新策略' }))
     expect(await screen.findByText(/最近一次刷新失败（服务内部错误），显示的是之前读到的策略/)).toBeInTheDocument()
     expect(within(await table()).getAllByRole('row')).toHaveLength(5)
+    expect(observed.getByText('近期判定暂无法确认')).toBeInTheDocument()
+    expect(observed.queryByText(/最近一轮已判定/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(await observed.findByText(/最近一轮未判定/)).toBeInTheDocument()
+    expect(observed.getByText('缺少报价（1 个目标）')).toBeInTheDocument()
+  })
+
+  it('shows a partial judgement on a phone, then expires it without fetching the list again', async () => {
+    screenWidth(390)
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    try {
+      vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+      const { reads } = serveStrategies({
+        lists: [
+          () =>
+            listWithEvaluation(
+              1,
+              evaluationWith({
+                status: 'PARTIALLY_EVALUATED',
+                observedAt: '2026-11-30T23:59:59Z',
+                validUntil: '2026-12-01T00:00:29Z',
+                targetCount: 2,
+                reasons: { KLINE_QUERY_FAILED: 1 },
+              }),
+            ),
+        ],
+      })
+      await renderStrategies()
+      const cards = within(await screen.findByRole('list', { name: '策略列表' }))
+      const card = cards.getAllByRole('listitem').find((each) => each.textContent.includes('BTC 价格暴涨监控'))
+      if (card === undefined) throw new TypeError('The strategy card is missing.')
+      const observed = within(card)
+      expect(observed.getByText('最近一轮部分判定（1/2 个目标）')).toBeInTheDocument()
+      expect(observed.getByText('分钟 K 线查询失败（1 个目标）')).toBeInTheDocument()
+      expect(card.querySelector('time')).toHaveAttribute('datetime', '2026-11-30T23:59:59.000Z')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(29_000)
+      })
+      expect(observed.getByText('暂无近期判定观测')).toBeInTheDocument()
+      expect(observed.queryByText(/分钟 K 线查询失败/)).not.toBeInTheDocument()
+      expect(reads()).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows the latest read only: an earlier answer that lands later is dropped [D-S7-14] [D-S7-15]', async () => {
@@ -263,17 +337,21 @@ describe('strategies page · switching', () => {
   it('switches a row at once, asks with the target state, and keeps the rest of the list on screen', async () => {
     const user = userEvent.setup()
     const gate = deferred()
+    const refresh = deferred()
     const { writes } = serveStrategies({
       lists: [
-        () => listWith(),
-        () => listWith((rows) => rows.map((each) => (each['id'] === 2 ? { ...each, enabled: false } : each))),
+        () => listWithEvaluation(2),
+        async () => {
+          await refresh.promise
+          return listWith((rows) => rows.map((each) => (each['id'] === 2 ? { ...each, enabled: false } : each)))
+        },
       ],
       toggle: async () => {
         await gate.promise
         return respondWith('strategies/toggled')
       },
     })
-    await renderStrategies()
+    const { queryClient } = await renderStrategies()
     const toggle = within(await row('ETH 价格暴跌预警')).getByRole('switch', { name: '启用 ETH 价格暴跌预警' })
     await user.click(toggle)
     expect(toggle).not.toBeChecked()
@@ -281,9 +359,16 @@ describe('strategies page · switching', () => {
     expect(within(await row('ETH 价格暴跌预警')).getByText('应用中…')).toBeInTheDocument()
     expect(within(await table()).getAllByRole('row')).toHaveLength(5)
     gate.release()
-    await waitFor(() => {
-      expect(toggle).toBeEnabled()
-    })
+    try {
+      await waitFor(() => {
+        expect(toggle).toBeEnabled()
+      })
+      expect(queryClient.getQueryData(['strategies', 'list'])).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: 2, enabled: false, evaluation: undefined })]),
+      )
+    } finally {
+      refresh.release()
+    }
     expect(writes).toEqual([
       { method: 'PUT', path: '/api/strategies/2/toggle', search: '?enabled=false', body: undefined },
     ])
@@ -292,17 +377,65 @@ describe('strategies page · switching', () => {
 
   it('undoes a refused switch and says why in the row [D-S7-16] [D-S7-17]', async () => {
     const user = userEvent.setup()
-    const { writes } = serveStrategies({ toggle: () => broken() })
+    const gate = deferred()
+    const { writes } = serveStrategies({
+      lists: [() => listWithEvaluation(4)],
+      toggle: async () => {
+        await gate.promise
+        return broken()
+      },
+    })
     await renderStrategies()
-    const toggle = within(await row('SOL 巨鲸交易监控')).getByRole('switch', { name: '启用 SOL 巨鲸交易监控' })
+    const strategyName = 'SOL 巨鲸交易监控'
+    const observed = async () => within(await row(strategyName))
+    const toggle = (await observed()).getByRole('switch', { name: `启用 ${strategyName}` })
+    expect((await observed()).getByText(/最近一轮已判定/)).toBeInTheDocument()
     await user.click(toggle)
-    expect(await within(await row('SOL 巨鲸交易监控')).findByRole('alert')).toHaveTextContent('停用失败：服务内部错误')
-    expect(toggle).toBeChecked()
+    try {
+      const pending = await observed()
+      expect(await pending.findByText('应用中…')).toBeInTheDocument()
+      expect(pending.queryByText(/最近一轮已判定/)).not.toBeInTheDocument()
+    } finally {
+      gate.release()
+    }
+    expect(await (await observed()).findByRole('alert')).toHaveTextContent('停用失败：服务内部错误')
+    const restored = await observed()
+    expect(restored.getByRole('switch', { name: `启用 ${strategyName}` })).toBeChecked()
+    expect(restored.getByText(/最近一轮已判定/)).toBeInTheDocument()
     expect(writes[0]).toMatchObject({ path: '/api/strategies/4/toggle', search: '?enabled=false' })
   })
 })
 
 describe('strategies page · creating and editing', () => {
+  it('clears the saved strategy’s old observation while its updated configuration is read', async () => {
+    const user = userEvent.setup()
+    const refresh = deferred()
+    serveStrategies({
+      update: () => HttpResponse.json({ code: 200, data: { id: 1, strategyName: 'BTC 价格暴涨监控', enabled: true } }),
+      lists: [
+        () => listWithEvaluation(1),
+        async () => {
+          await refresh.promise
+          return listWith()
+        },
+      ],
+    })
+    await renderStrategies()
+    const observed = within(await row('BTC 价格暴涨监控'))
+    expect(observed.getByText(/最近一轮已判定/)).toBeInTheDocument()
+    await user.click(observed.getByRole('button', { name: '编辑 BTC 价格暴涨监控' }))
+    const drawer = await screen.findByRole('dialog', { name: '编辑策略：BTC 价格暴涨监控' })
+    await user.type(within(drawer).getByRole('textbox', { name: /描述/ }), '补充说明')
+    await user.click(within(drawer).getByRole('button', { name: '保存' }))
+    try {
+      expect(await screen.findByText('策略「BTC 价格暴涨监控」已保存')).toBeInTheDocument()
+      expect(observed.getByText('暂无近期判定观测')).toBeInTheDocument()
+      expect(observed.queryByText(/最近一轮已判定/)).not.toBeInTheDocument()
+    } finally {
+      refresh.release()
+    }
+  })
+
   it('replays the draft on one of its pairs and says how often it would have fired, and that the data was short [FR-42→M100]', async () => {
     const user = userEvent.setup()
     serveStrategies()
@@ -674,6 +807,32 @@ describe('strategies page · deleting', () => {
 })
 
 describe('strategies page · an account that may not read it', () => {
+  it('keeps an intervening read refusal when a pending switch succeeds', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    const { reads } = serveStrategies({
+      lists: [() => listWithEvaluation(1), () => refused(), () => broken()],
+      toggle: async () => {
+        await gate.promise
+        return respondWith('strategies/toggled')
+      },
+    })
+    const { queryClient } = await renderStrategies()
+    await user.click(within(await row('BTC 价格暴涨监控')).getByRole('switch'))
+    try {
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ['strategies'] })
+      })
+      expect(await screen.findByText('当前账号无权查看策略')).toBeInTheDocument()
+    } finally {
+      gate.release()
+    }
+    await waitFor(() => expect(reads()).toBe(3))
+    await waitFor(() => expect(queryClient.getQueryState(['strategies', 'list'])?.fetchStatus).toBe('idle'))
+    expect(screen.getByText('当前账号无权查看策略')).toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: '策略列表' })).not.toBeInTheDocument()
+  })
+
   it('shows nothing, offers no create, and stays refused through other failures until a read succeeds [D-S7-01] [D-S7-02]', async () => {
     serveStrategies({ lists: [() => refused(), () => broken(), () => listWith()] })
     const { queryClient } = await renderStrategies()

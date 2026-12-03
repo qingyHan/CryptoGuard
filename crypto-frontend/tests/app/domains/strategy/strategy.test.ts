@@ -70,6 +70,42 @@ describe('strategies · reading', () => {
     expect(() => strategy({ parameterProblems: [{ field: 'x' }] })).toThrow(TypeError)
   })
 
+  it('reads an optional runtime observation without confusing it with trigger statistics or save results', () => {
+    const now = Date.now()
+    const evaluation = {
+      status: 'PARTIALLY_EVALUATED',
+      observedAt: new Date(now - 1000).toISOString(),
+      validUntil: new Date(now + 29_000).toISOString(),
+      targetCount: 2,
+      evaluatedTargetCount: 1,
+      reasons: { QUOTE_STORE_UNAVAILABLE: 1 },
+    }
+    expect(strategy({ evaluation, triggerCount: 0 })).toMatchObject({ triggerCount: 0 })
+    expect(strategy({ evaluation }).evaluation).toEqual({
+      status: 'PARTIALLY_EVALUATED',
+      observedAt: now - 1000,
+      validUntil: now + 29_000,
+      targetCount: 2,
+      evaluatedTargetCount: 1,
+      reasons: new Map([['QUOTE_STORE_UNAVAILABLE', 1]]),
+    })
+    expect(strategy({ evaluation, enabled: false }).evaluation).toBeUndefined()
+    expect(savedStrategyOf({ id: 9, enabled: true, evaluation }).evaluation).toBeUndefined()
+    expect(strategy().evaluation).toBeUndefined()
+    for (const unusable of [
+      null,
+      { ...evaluation, observedAt: undefined },
+      { ...evaluation, observedAt: 'yesterday' },
+      { ...evaluation, observedAt: new Date(now + 10_000).toISOString() },
+      { ...evaluation, validUntil: new Date(now).toISOString() },
+      { ...evaluation, status: 'EVALUATED' },
+      { ...evaluation, evaluatedTargetCount: 3 },
+      { ...evaluation, reasons: { QUOTE_STORE_UNAVAILABLE: -1 } },
+    ]) {
+      expect(strategy({ evaluation: unusable })).toMatchObject({ id: 9, evaluation: undefined })
+    }
+  })
+
   it('refuses parameters that are not an object or JSON text of one [D-S7-08]', () => {
     expect(() => strategy({ parameters: '{bad' })).toThrow('策略参数响应格式无效')
     expect(() => strategy({ parameters: '[1]' })).toThrow('策略参数响应格式无效')

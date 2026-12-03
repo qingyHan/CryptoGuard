@@ -6,6 +6,7 @@ import com.crypto.api.dto.StrategyConfigView;
 import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.service.StrategyEvaluationObservations;
 import com.crypto.api.service.StrategyParameterRules;
 import com.crypto.api.service.StrategyPreviewService;
 import com.crypto.api.service.StrategyService;
@@ -20,10 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 策略管理控制器
- * <p>
- * 负责策略配置的 CRUD 操作及状态管理。策略配置将同步至 Flink 引擎生效。
- * </p>
+ * 策略配置与 API 监控引擎的最近判定。
  */
 @Slf4j
 @RestController
@@ -32,11 +30,13 @@ public class StrategyController {
 
     private final StrategyService strategyService;
     private final StrategyPreviewService strategyPreviewService;
+    private final StrategyEvaluationObservations evaluations;
 
     public StrategyController(StrategyService strategyService,
-            StrategyPreviewService strategyPreviewService) {
+            StrategyPreviewService strategyPreviewService, StrategyEvaluationObservations evaluations) {
         this.strategyService = strategyService;
         this.strategyPreviewService = strategyPreviewService;
+        this.evaluations = evaluations;
     }
 
     /** 预览请求：类型、一个交易对、参数与回放窗口（小时，默认 24，最多 24）。 */
@@ -131,7 +131,7 @@ public class StrategyController {
             throw BusinessException.notFound("策略配置");
         }
 
-        return ApiResponse.success(StrategyConfigView.from(strategy));
+        return ApiResponse.success(toStrategyConfigView(strategy));
     }
 
     /**
@@ -360,8 +360,13 @@ public class StrategyController {
         if (strategies == null || strategies.isEmpty()) {
             return List.of();
         }
+        StrategyEvaluationObservations.Snapshot snapshot = evaluations.snapshot();
         return strategies.stream()
-                .map(StrategyConfigView::from)
+                .map(strategy -> strategy == null ? null : StrategyConfigView.from(strategy, snapshot.latestFor(strategy)))
                 .toList();
+    }
+
+    private StrategyConfigView toStrategyConfigView(StrategyConfig strategy) {
+        return strategy == null ? null : StrategyConfigView.from(strategy, evaluations.latestFor(strategy));
     }
 }

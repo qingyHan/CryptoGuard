@@ -1,6 +1,7 @@
 package com.crypto.api.service.impl;
 
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.api.port.outbound.MarketDataQueryPort.QuoteStoreUnavailableException;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.api.repository.ClickHouseRepository;
@@ -89,19 +90,30 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     private void markRedisUnavailable(DataAccessException e) {
         redisUnavailableUntil = clock.getAsLong() + REDIS_BACKOFF_MS;
-        log.warn("Redis 不可用，{} ms 内行情读改走 ClickHouse 最新 K 线: type={}", REDIS_BACKOFF_MS, e.getClass().getSimpleName());
+        log.warn("行情 Redis 不可用，{} ms 内暂停访问: type={}", REDIS_BACKOFF_MS, e.getClass().getSimpleName());
     }
 
     /** 读一个行情键；Redis 不可用（或仍在退避期）时为 null，调用方按缓存缺失继续降级。 */
     @Nullable
     private String redisGet(String key) {
+        return redisGet(key, false);
+    }
+
+    @Nullable
+    private String redisGet(String key, boolean requireRedis) {
         if (redisUnavailable()) {
+            if (requireRedis) {
+                throw new QuoteStoreUnavailableException(null);
+            }
             return null;
         }
         try {
             return stringRedisTemplate.opsForValue().get(key);
         } catch (DataAccessException e) {
             markRedisUnavailable(e);
+            if (requireRedis) {
+                throw new QuoteStoreUnavailableException(e);
+            }
             return null;
         }
     }
@@ -140,7 +152,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         String normalizedSymbol = normalizeMarketSymbol(symbol);
         if (normalizedSymbol == null || normalizedSymbol.isBlank()) return null;
         // 交易读取直接核验共享投影，不复用可能为历史参考的展示缓存。
-        return loadPriceFromSourceCache(normalizedSymbol, normalizeSource(source), null);
+        return loadPriceFromSourceCache(normalizedSymbol, normalizeSource(source), null, true);
     }
 
     @Override
@@ -158,7 +170,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             return copyPriceData(cached.priceData());
         }
 
-        MarketDataDTO.PriceData current = loadPriceFromSourceCache(normalizedSymbol, normalizedSource, null);
+        MarketDataDTO.PriceData current = loadPriceFromSourceCache(normalizedSymbol, normalizedSource, null, false);
         MarketDataDTO.PriceData loaded = resolveDisplayQuote(normalizedSymbol, current);
         if (loaded != null) {
             // 超过容量上限时清理过期条目
@@ -232,10 +244,10 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     @Nullable
     private MarketDataDTO.PriceData loadPriceFromSourceCache(
-            String symbol, String source, BigDecimal preferredBasePrice) {
+            String symbol, String source, BigDecimal preferredBasePrice, boolean requireRedis) {
         boolean fused = "fused".equals(source);
-        Map<String, Object> snapshot = toMap(redisGet(fused
-                ? RedisKeys.buildMarketFusedStateKey(symbol) : RedisKeys.buildMarketSourceStateKey(source, symbol)));
+        String key = fused ? RedisKeys.buildMarketFusedStateKey(symbol) : RedisKeys.buildMarketSourceStateKey(source, symbol);
+        Map<String, Object> snapshot = toMap(redisGet(key, requireRedis));
         return priceFromSnapshot(symbol, snapshot, fused, preferredBasePrice);
     }
 
@@ -881,7 +893,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             String symbol,
             BigDecimal preferredBasePrice,
             boolean allowClickHouseFallback) {
-        MarketDataDTO.PriceData sourcePrice = loadPriceFromSourceCache(symbol, "fused", preferredBasePrice);
+        MarketDataDTO.PriceData sourcePrice = loadPriceFromSourceCache(symbol, "fused", preferredBasePrice, false);
         if (sourcePrice != null) return sourcePrice;
 
         MarketDataDTO.PriceData historical = loadHistoricalPriceCache(symbol, preferredBasePrice);

@@ -103,14 +103,14 @@ class StrategyServiceImplTest {
         legacy.setId(9L);
         legacy.setStrategyType("VOLATILITY_ALERT");
         legacy.setTenantId(1L);
-        when(strategyConfigMapper.selectById(9L)).thenReturn(legacy);
+        when(strategyConfigMapper.selectOne(any())).thenReturn(legacy);
 
         BusinessException refused = Assertions.assertThrows(
                 BusinessException.class, () -> strategyService.toggleStrategyEnabled(9L, true));
         Assertions.assertEquals(409, refused.getHttpStatus().value());
         Assertions.assertTrue(refused.getMessage().contains("VOLATILITY_ALERT"), refused.getMessage());
 
-        when(strategyConfigMapper.updateById(any(StrategyConfig.class))).thenReturn(1);
+        when(strategyConfigMapper.update(any(StrategyConfig.class), any())).thenReturn(1);
         Assertions.assertTrue(strategyService.toggleStrategyEnabled(9L, false));
     }
 
@@ -123,16 +123,16 @@ class StrategyServiceImplTest {
         legacy.setStrategyType("PRICE_SPIKE");
         legacy.setParameters(Map.of("threshold", 500, "timeWindow", 60));
         legacy.setTenantId(1L);
-        when(strategyConfigMapper.selectById(11L)).thenReturn(legacy);
+        when(strategyConfigMapper.selectOne(any())).thenReturn(legacy);
 
         BusinessException refused = Assertions.assertThrows(
                 BusinessException.class, () -> strategyService.toggleStrategyEnabled(11L, true));
         Assertions.assertEquals(409, refused.getHttpStatus().value());
         Assertions.assertTrue(refused.getMessage().contains("参数不合规"), refused.getMessage());
         Assertions.assertTrue(refused.getMessage().contains("threshold"), refused.getMessage());
-        verify(strategyConfigMapper, never()).updateById(any(StrategyConfig.class));
+        verify(strategyConfigMapper, never()).update(any(StrategyConfig.class), any());
 
-        when(strategyConfigMapper.updateById(any(StrategyConfig.class))).thenReturn(1);
+        when(strategyConfigMapper.update(any(StrategyConfig.class), any())).thenReturn(1);
         Assertions.assertTrue(strategyService.toggleStrategyEnabled(11L, false), "停用不受影响");
 
         legacy.setParameters(Map.of("threshold", 5, "timeWindow", 60));
@@ -147,7 +147,13 @@ class StrategyServiceImplTest {
 
         Assertions.assertNull(strategyService.getStrategyById(9L));
         Assertions.assertFalse(strategyService.toggleStrategyEnabled(9L, false));
-        verify(strategyConfigMapper, never()).updateById(any(StrategyConfig.class));
+        ArgumentCaptor<QueryWrapper<StrategyConfig>> locked =
+                com.crypto.api.testsupport.MockitoGenericSupport.queryWrapperCaptor();
+        verify(strategyConfigMapper).selectOne(locked.capture());
+        Assertions.assertTrue(locked.getValue().getSqlSegment().endsWith("FOR UPDATE"));
+        Assertions.assertTrue(locked.getValue().getSqlSegment().contains("tenant_id"));
+        Assertions.assertTrue(locked.getValue().getParamNameValuePairs().containsValue(1L));
+        verify(strategyConfigMapper, never()).update(any(StrategyConfig.class), any());
 
         foreign.setTenantId(1L);
         foreign.setUserId(8L);

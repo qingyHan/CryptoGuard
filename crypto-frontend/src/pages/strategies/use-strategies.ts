@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { strategyMutations, strategyQueries, type Strategy } from '@/domains/strategy'
 import { refusalText, useRefusal } from '@/shared/lib/errors'
@@ -22,6 +22,9 @@ export interface Strategies {
   switching: ReadonlySet<number>
   /** Why a row's last switch failed, by row. */
   switchFailures: ReadonlyMap<number, string>
+  evaluationTime: number
+  refresh: () => void
+  reconcile: (update: (list: Strategy[]) => Strategy[]) => void
   toggle: (strategy: Strategy, enabled: boolean) => void
 }
 
@@ -32,22 +35,50 @@ export interface Strategies {
  */
 export function useStrategies(platform: Platform): Strategies {
   const client = useQueryClient()
-  const read = useQuery(strategyQueries.list(platform))
+  const query = strategyQueries.list(platform)
+  const read = useQuery(query)
   const toggleMutation = useMutation(strategyMutations.toggle(platform))
   const [pending, setPending] = useState<ReadonlyMap<number, boolean>>(new Map())
   const [failures, setFailures] = useState<ReadonlyMap<number, string>>(new Map())
+  const [evaluationTime, setEvaluationTime] = useState(Date.now)
 
   const denied = useRefusal(read)
+  // Include filtered-out strategies so a filter change cannot bring back an expired observation.
+  const nextExpiry = (read.isError ? undefined : read.data)?.reduce((next, each) => {
+    const validUntil = each.evaluation?.validUntil
+    return validUntil !== undefined && validUntil > evaluationTime ? Math.min(next, validUntil) : next
+  }, Infinity)
+  useEffect(() => {
+    if (nextExpiry === undefined || !Number.isFinite(nextExpiry)) return undefined
+    const timer = setTimeout(
+      () => {
+        setEvaluationTime(Math.max(nextExpiry, Date.now()))
+      },
+      Math.max(0, nextExpiry - Date.now()),
+    )
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [nextExpiry])
+  const refresh = (): void => {
+    void client.invalidateQueries({ queryKey: query.queryKey })
+  }
+  const reconcile = (update: (list: Strategy[]) => Strategy[]): void => {
+    // A cache write would mark a failed read successful and could lift a read refusal.
+    if (client.getQueryState(query.queryKey)?.status === 'success') {
+      client.setQueryData<Strategy[]>(query.queryKey, (list) => (list === undefined ? undefined : update(list)))
+    }
+    refresh()
+  }
 
   // Each switch awaits its own request: several rows may be switched at once, and a mutation's
   // per-call callbacks would only run for the latest of them.
   const apply = async (strategy: Strategy, enabled: boolean): Promise<void> => {
     try {
       await toggleMutation.mutateAsync({ id: strategy.id, enabled })
-      client.setQueryData<Strategy[]>(strategyQueries.list(platform).queryKey, (list) =>
-        list?.map((each) => (each.id === strategy.id ? { ...each, enabled } : each)),
+      reconcile((list) =>
+        list.map((each) => (each.id === strategy.id ? { ...each, enabled, evaluation: undefined } : each)),
       )
-      void client.invalidateQueries({ queryKey: strategyQueries.list(platform).queryKey })
     } catch (error) {
       setFailures((current) =>
         new Map(current).set(strategy.id, `${enabled ? '启用' : '停用'}失败：${refusalText(error)}`),
@@ -69,5 +100,15 @@ export function useStrategies(platform: Platform): Strategies {
         const switching = pending.get(each.id)
         return switching === undefined ? each : { ...each, enabled: switching }
       })
-  return { read, denied, list, switching: new Set(pending.keys()), switchFailures: failures, toggle }
+  return {
+    read,
+    denied,
+    list,
+    switching: new Set(pending.keys()),
+    switchFailures: failures,
+    evaluationTime,
+    refresh,
+    reconcile,
+    toggle,
+  }
 }

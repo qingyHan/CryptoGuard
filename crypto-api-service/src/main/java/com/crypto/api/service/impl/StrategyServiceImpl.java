@@ -15,6 +15,7 @@ import com.crypto.common.utils.SymbolUtils;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -163,34 +164,24 @@ public class StrategyServiceImpl implements StrategyService {
     @Override
     @Transactional
     public StrategyConfig updateStrategy(Long id, StrategyDTO strategyDTO) {
-        // 检查策略是否存在
-        StrategyConfig existing = strategyConfigMapper.selectById(id);
-        if (existing == null) {
+        if (lockWritableStrategy(id) == null) {
             throw new DataValidationException("Strategy not found: id=" + id);
-        }
-        if (!isAuthorized(existing)) {
-            throw new DataValidationException("Strategy not accessible: id=" + id);
         }
 
         String normalizedSymbols = requireValid(strategyDTO);
-
-        // 更新字段
-        existing.setStrategyName(strategyDTO.getStrategyName());
-        existing.setStrategyType(strategyDTO.getStrategyType());
-        existing.setSymbols(normalizedSymbols);
-        existing.setParameters(strategyDTO.getParameters());
-        existing.setDescription(strategyDTO.getDescription());
-        existing.setUpdatedAt(DateTimeUtil.nowUtc());
-
-        // enabled 字段：DTO 已声明为 Boolean，直接使用
-        if (strategyDTO.getEnabled() != null) {
-            existing.setEnabled(strategyDTO.getEnabled());
-        }
-
-        int updated = strategyConfigMapper.updateById(existing);
+        StrategyConfig config = StrategyConfig.builder()
+                .strategyName(strategyDTO.getStrategyName())
+                .strategyType(strategyDTO.getStrategyType())
+                .symbols(normalizedSymbols)
+                .parameters(strategyDTO.getParameters())
+                .description(strategyDTO.getDescription())
+                .enabled(strategyDTO.getEnabled())
+                .updatedAt(DateTimeUtil.nowUtc())
+                .build();
+        int updated = updateConfiguration(id, config);
         if (updated > 0) {
-            log.info("Updated strategy: id={}, name={}", id, existing.getStrategyName());
-            return existing;
+            log.info("Updated strategy: id={}, name={}", id, config.getStrategyName());
+            return strategyConfigMapper.selectById(id);
         }
 
         throw new RuntimeException("Failed to update strategy");
@@ -214,11 +205,8 @@ public class StrategyServiceImpl implements StrategyService {
     @Override
     @Transactional
     public boolean toggleStrategyEnabled(Long id, Boolean enabled) {
-        StrategyConfig existing = strategyConfigMapper.selectById(id);
+        StrategyConfig existing = lockWritableStrategy(id);
         if (existing == null) {
-            return false;
-        }
-        if (!isAuthorized(existing)) {
             return false;
         }
         if (Boolean.TRUE.equals(enabled) && !StrategyParameterRules.executes(existing.getStrategyType())) {
@@ -235,11 +223,8 @@ public class StrategyServiceImpl implements StrategyService {
                         .collect(Collectors.joining("；")));
             }
         }
-        StrategyConfig config = new StrategyConfig();
-        config.setId(id);
-        config.setEnabled(enabled);
-        config.setUpdatedAt(DateTimeUtil.nowUtc());
-        int updated = strategyConfigMapper.updateById(config);
+        StrategyConfig config = StrategyConfig.builder().enabled(enabled).updatedAt(DateTimeUtil.nowUtc()).build();
+        int updated = updateConfiguration(id, config);
         log.info("Toggled strategy {} enabled status to {}: success={}",
                 id, enabled, updated > 0);
         return updated > 0;
@@ -248,18 +233,28 @@ public class StrategyServiceImpl implements StrategyService {
     @Override
     @Transactional
     public boolean updateTriggerInfo(Long id) {
-        StrategyConfig existing = strategyConfigMapper.selectById(id);
-        if (existing == null) {
-            return false;
-        }
-        StrategyConfig config = new StrategyConfig();
-        config.setId(id);
-        config.setTriggerCount(existing.getTriggerCount() == null ? 1L : existing.getTriggerCount() + 1);
-        config.setLastTriggerTime(DateTimeUtil.nowUtc());
-        config.setUpdatedAt(DateTimeUtil.nowUtc());
-        int updated = strategyConfigMapper.updateById(config);
+        var now = DateTimeUtil.nowUtc();
+        StrategyConfig config = StrategyConfig.builder().lastTriggerTime(now).updatedAt(now).build();
+        UpdateWrapper<StrategyConfig> row = new UpdateWrapper<StrategyConfig>()
+                .eq("id", id)
+                .setSql("trigger_count = COALESCE(trigger_count, 0) + 1");
+        int updated = strategyConfigMapper.update(config, row);
         log.debug("Updated trigger info for strategy {}: success={}", id, updated > 0);
         return updated > 0;
+    }
+
+    private StrategyConfig lockWritableStrategy(Long id) {
+        QueryWrapper<StrategyConfig> row = new QueryWrapper<StrategyConfig>().eq("id", id);
+        applyTenantFilter(row);
+        // 在同一事务里锁定配置，让启用校验与修改使用同一版本。
+        return strategyConfigMapper.selectOne(row.last("FOR UPDATE"));
+    }
+
+    private int updateConfiguration(Long id, StrategyConfig config) {
+        UpdateWrapper<StrategyConfig> row = new UpdateWrapper<StrategyConfig>()
+                .eq("id", id)
+                .setSql("version = COALESCE(version, 1) + 1");
+        return strategyConfigMapper.update(config, row);
     }
 
     @Override

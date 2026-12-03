@@ -11,6 +11,26 @@ const TIME = new Intl.DateTimeFormat('zh-CN', {
   hour12: false,
 })
 
+const OBSERVATION_TIME = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' })
+
+const EVALUATION_LABELS = {
+  EVALUATED: '最近一轮已判定',
+  PARTIALLY_EVALUATED: '最近一轮部分判定',
+  NOT_EVALUATED: '最近一轮未判定',
+}
+
+const REASON_LABELS = new Map([
+  ['MISSING_QUOTE', '缺少报价'],
+  ['QUOTE_STORE_UNAVAILABLE', '报价存储不可用'],
+  ['KLINE_INSUFFICIENT', '分钟 K 线样本不足'],
+  ['KLINE_QUERY_FAILED', '分钟 K 线查询失败'],
+  ['PRICE_HISTORY_WARMUP', '价格历史尚未积累到所需时长'],
+  ['COOLDOWN', '冷却期内'],
+  ['TARGET_NOT_COLLECTED', '未采集目标'],
+  ['INVALID_PARAMETERS', '策略参数不合规或类型不受支持'],
+  ['EVALUATION_FAILED', '判定出错'],
+])
+
 /** 「全部」, or the first three pairs and how many more. */
 function pairsText(symbols: Strategy['symbols']): string {
   if (symbols === 'all') return '全部交易对'
@@ -43,6 +63,8 @@ function LastTrigger({ strategy }: { strategy: Strategy }): React.JSX.Element {
 export interface StrategyTableProps {
   rows: readonly Strategy[]
   narrow: boolean
+  evaluationTime: number
+  evaluationUnavailable: boolean
   switching: ReadonlySet<number>
   switchFailures: ReadonlyMap<number, string>
   empty: React.ReactNode
@@ -51,15 +73,54 @@ export interface StrategyTableProps {
   onRemove: (strategy: Strategy) => void
 }
 
+function EvaluationCell({
+  evaluation,
+  now,
+  unavailable,
+}: {
+  evaluation: Strategy['evaluation']
+  now: number
+  unavailable: boolean
+}): React.JSX.Element {
+  if (unavailable) return <span className="text-xs text-text-3">近期判定暂无法确认</span>
+  if (evaluation === undefined || now >= evaluation.validUntil) {
+    return <span className="text-xs text-text-3">暂无近期判定观测</span>
+  }
+  const reasons = [...evaluation.reasons].map(([reason, count]) => {
+    const label = REASON_LABELS.get(reason) ?? '其他原因'
+    return evaluation.targetCount === 0 ? label : `${label}（${String(count)} 个目标）`
+  })
+  return (
+    <span className="inline-flex flex-col gap-0.5 text-xs whitespace-normal text-text-2">
+      <span>
+        {EVALUATION_LABELS[evaluation.status]}
+        {evaluation.targetCount > 0 &&
+          `（${String(evaluation.evaluatedTargetCount)}/${String(evaluation.targetCount)} 个目标）`}
+      </span>
+      <span className="text-text-3">
+        观测于{' '}
+        <time dateTime={new Date(evaluation.observedAt).toISOString()}>
+          {OBSERVATION_TIME.format(evaluation.observedAt)}
+        </time>
+      </span>
+      {reasons.length > 0 && <span>{reasons.join('；')}</span>}
+    </span>
+  )
+}
+
 function StateCell({
   strategy,
   switching,
   failure,
+  evaluationTime,
+  evaluationUnavailable,
   onToggle,
 }: {
   strategy: Strategy
   switching: boolean
   failure: string | undefined
+  evaluationTime: number
+  evaluationUnavailable: boolean
   onToggle: StrategyTableProps['onToggle']
 }): React.JSX.Element {
   // Whether a type may be switched on is the backend's to say; its refusal shows under the switch.
@@ -87,6 +148,9 @@ function StateCell({
           {strategy.enabled ? '参数不合规，未执行' : '参数不合规'}
           <span className="sr-only">：{problems}</span>
         </span>
+      )}
+      {strategy.enabled && !switching && (
+        <EvaluationCell evaluation={strategy.evaluation} now={evaluationTime} unavailable={evaluationUnavailable} />
       )}
       {failure !== undefined && (
         <span role="alert" className="text-xs whitespace-normal text-critical-fg">
@@ -132,6 +196,8 @@ function Actions({
 export function StrategyTable({
   rows,
   narrow,
+  evaluationTime,
+  evaluationUnavailable,
   switching,
   switchFailures,
   empty,
@@ -162,6 +228,8 @@ export function StrategyTable({
                   strategy={strategy}
                   switching={switching.has(strategy.id)}
                   failure={switchFailures.get(strategy.id)}
+                  evaluationTime={evaluationTime}
+                  evaluationUnavailable={evaluationUnavailable}
                   onToggle={onToggle}
                 />
                 <Actions strategy={strategy} onEdit={onEdit} onRemove={onRemove} />
@@ -211,6 +279,8 @@ export function StrategyTable({
               strategy={strategy}
               switching={switching.has(strategy.id)}
               failure={switchFailures.get(strategy.id)}
+              evaluationTime={evaluationTime}
+              evaluationUnavailable={evaluationUnavailable}
               onToggle={onToggle}
             />
           ),

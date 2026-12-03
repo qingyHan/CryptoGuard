@@ -11,7 +11,7 @@ const strategyKeys = {
   list: () => [...strategyKeys.all, 'list'] as const,
 }
 
-/** Every strategy; read when the page opens and after each write, never on a timer. */
+/** Every strategy; read on entry, on request and after each write, never on a timer. */
 const listQuery = (platform: Platform) =>
   queryOptions({
     queryKey: strategyKeys.list(),

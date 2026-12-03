@@ -1,6 +1,7 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 
+import { sample } from '../support/fixtures/samples.ts'
 import { test } from './fixtures'
 import { gotoWithTheme } from './theme'
 import { fulfillWith, serveStrategies, serveWorkspaceShell } from './samples'
@@ -85,9 +86,42 @@ test.describe('strategies', () => {
   test('fits a phone without scrolling sideways, as cards', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await serveStrategiesPage(page)
+    let reads = 0
+    await page.route('**/api/strategies', (route) => {
+      const { body } = sample('strategies/list.ok')
+      if (typeof body !== 'object' || body === null || !('data' in body) || !Array.isArray(body.data)) {
+        throw new TypeError('The strategy list sample is missing.')
+      }
+      const [first, ...rest] = body.data as unknown[]
+      if (typeof first !== 'object' || first === null || !('strategyName' in first)) {
+        throw new TypeError('The observed strategy sample is missing.')
+      }
+      const now = Date.now()
+      const evaluation = {
+        status: ++reads === 1 ? 'PARTIALLY_EVALUATED' : 'NOT_EVALUATED',
+        observedAt: new Date(now - 1000).toISOString(),
+        validUntil: new Date(now + 29_000).toISOString(),
+        targetCount: 2,
+        evaluatedTargetCount: reads === 1 ? 1 : 0,
+        reasons: reads === 1 ? { QUOTE_STORE_UNAVAILABLE: 1 } : { MISSING_QUOTE: 2 },
+      }
+      return route.fulfill({
+        json: {
+          ...body,
+          data: [{ ...first, evaluation }, ...rest],
+        },
+      })
+    })
     await page.goto('/strategies')
-    await expect(page.getByRole('list', { name: '策略列表' }).locator(':scope > li')).toHaveCount(4)
+    const cards = page.getByRole('list', { name: '策略列表' })
+    await expect(cards.locator(':scope > li')).toHaveCount(4)
+    const observed = cards.getByRole('listitem').filter({ hasText: 'BNB 交易量异常检测' })
+    await expect(observed.getByText('最近一轮部分判定（1/2 个目标）')).toBeVisible()
+    await expect(observed.getByText('报价存储不可用（1 个目标）')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
     expect((await axe(page)).violations).toEqual([])
+    await page.getByRole('button', { name: '刷新策略' }).click()
+    await expect(observed.getByText('最近一轮未判定（0/2 个目标）')).toBeVisible()
+    await expect(observed.getByText('缺少报价（2 个目标）')).toBeVisible()
   })
 })

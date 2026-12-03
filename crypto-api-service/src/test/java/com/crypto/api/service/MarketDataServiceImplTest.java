@@ -4,6 +4,7 @@ import com.crypto.api.dto.MarketDataDTO;
 import com.crypto.common.market.QuoteAvailability;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.port.outbound.MarketDataQueryPort.QuoteStoreUnavailableException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.QuoteReferenceRepository;
 import com.crypto.api.repository.SymbolConfigMapper;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -374,6 +376,27 @@ class MarketDataServiceImplTest {
 
         // 退避过后重新访问 Redis（这次正常回答 null，于是走完 Redis 的各个键）
         verify(stringValueOperations, org.mockito.Mockito.atLeast(2)).get(anyString());
+    }
+
+    @Test
+    void currentQuoteDistinguishesRedisReadFailureBackoffAndConfirmedAbsence() {
+        long[] now = {1_000_000L};
+        ReflectionTestUtils.setField(marketDataService, "clock", (java.util.function.LongSupplier) () -> now[0]);
+        var readFailure = new RedisConnectionFailureException("redis down");
+        when(stringValueOperations.get(anyString())).thenThrow(readFailure).thenReturn(null);
+
+        var unavailable = assertThrows(QuoteStoreUnavailableException.class,
+                () -> marketDataService.getCurrentQuote("BTC-USDT", "fused"));
+        assertSame(readFailure, unavailable.getCause());
+        var backoff = assertThrows(QuoteStoreUnavailableException.class,
+                () -> marketDataService.getCurrentQuote("ETH-USDT", "fused"));
+        assertNull(backoff.getCause());
+        verify(stringValueOperations, times(1)).get(anyString());
+
+        now[0] += MarketDataServiceImpl.REDIS_BACKOFF_MS;
+        assertNull(marketDataService.getCurrentQuote("ETH-USDT", "fused"));
+        verify(stringValueOperations, times(2)).get(anyString());
+        verifyNoInteractions(clickHouseRepository, quoteReferenceRepository);
     }
 
     @Test
