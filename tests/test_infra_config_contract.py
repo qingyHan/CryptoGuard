@@ -531,6 +531,23 @@ def test_decision_quality_statistical_assumptions_are_explicitly_configured():
     )
 
 
+def test_mysql_migrator_connector_matches_the_maven_reactor():
+    pom = ElementTree.parse(ROOT / "pom.xml")
+    version = pom.findtext("{*}properties/{*}mysql.version")
+    assert version
+
+    dockerfile = (ROOT / "docker/mysql/Dockerfile.migrator").read_text(encoding="utf-8")
+    verified_archives = re.findall(
+        r"^ADD --checksum=sha256:[a-f0-9]{64} --chmod=0644 "
+        r"https://repo[.]maven[.]apache[.]org/maven2/com/mysql/mysql-connector-j/"
+        r"([0-9.]+)/mysql-connector-j-\1[.]jar /flyway/drivers/mysql-connector-j-\1[.]jar$",
+        dockerfile,
+        re.MULTILINE,
+    )
+    assert verified_archives == [version]
+    assert "ENV FLYWAY_DRIVER=com.mysql.cj.jdbc.Driver" in dockerfile.splitlines()
+
+
 def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
     kustomization = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
     job = (K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8")
@@ -634,8 +651,8 @@ def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
     assert "ALTER USER 'crypto_app'@'%'" in principal_script
     assert "GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE" in principal_script
     assert (
-        "flyway/flyway:13.2.0-alpine@"
-        "sha256:f3b8f682e55a0cde89a13ad432e27f9df75902da50bc9a205344475756936ae0"
+        "flyway/flyway:13.13.0-alpine@"
+        "sha256:ebea270d71794bf0fd2bd4d0282dd12be324d0efc0a55a81c0f654180591c124"
         in migrator_image
     )
     assert "FLYWAY_VALIDATE_MIGRATION_NAMING=true" in migrator_image

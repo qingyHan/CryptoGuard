@@ -84,7 +84,11 @@ Credentials are supplied through `FLYWAY_USER` and `FLYWAY_PASSWORD`; never pass
 
 ## Image qualification boundary
 
-CI builds the migration image from the multi-platform `flyway/flyway:13.2.0-alpine` OCI index,
+The migration image explicitly selects Oracle Connector/J for the production `sslMode=VERIFY_IDENTITY`
+contract. It verifies the JDBC driver archive at build time and uses the same connector version as the
+Maven reactor. A missing driver makes the migration fail before opening a database connection.
+
+CI builds the migration image from the multi-platform `flyway/flyway:13.13.0-alpine` OCI index,
 runs its real `migrate` and `validate` entrypoints against pinned `mysql:8.0.46` through a dedicated
 schema-scoped DDL principal (not MySQL root), under UID/GID 10001, read-only root, bounded `/tmp`,
 dropped capabilities, and `no-new-privileges`, and separately builds an OCI layout containing exactly

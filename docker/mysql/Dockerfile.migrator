@@ -1,6 +1,11 @@
-FROM flyway/flyway:13.2.0-alpine@sha256:f3b8f682e55a0cde89a13ad432e27f9df75902da50bc9a205344475756936ae0
+FROM flyway/flyway:13.13.0-alpine@sha256:ebea270d71794bf0fd2bd4d0282dd12be324d0efc0a55a81c0f654180591c124
+
+# 生产 TLS 身份校验依赖明确选定的 Connector/J 驱动。
+ADD --checksum=sha256:d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5 --chmod=0644 https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar /flyway/drivers/mysql-connector-j-8.4.0.jar
 
 COPY docker/mysql/migrations /flyway/sql
+
+ENV FLYWAY_DRIVER=com.mysql.cj.jdbc.Driver
 
 ENV FLYWAY_LOCATIONS=filesystem:/flyway/sql \
     FLYWAY_VALIDATE_MIGRATION_NAMING=true \

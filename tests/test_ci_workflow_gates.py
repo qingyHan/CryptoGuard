@@ -81,8 +81,8 @@ def test_ci_qualifies_mysql_migrations_with_dedicated_principal_and_multiarch_ba
     assert "-e FLYWAY_USER=root" not in workflow
     assert "--platform linux/amd64,linux/arm64" in workflow
     assert (
-        "flyway/flyway:13.2.0-alpine@"
-        "sha256:f3b8f682e55a0cde89a13ad432e27f9df75902da50bc9a205344475756936ae0"
+        "flyway/flyway:13.13.0-alpine@"
+        "sha256:ebea270d71794bf0fd2bd4d0282dd12be324d0efc0a55a81c0f654180591c124"
         in migrator
     )
 
