@@ -6,7 +6,8 @@
  *
  * The volume risk is the backend's: with risk monitoring switched off it still says HEALTHY, so the
  * page reads that as switched off; a level it does not know, or a volume it cannot read, is unknown. A
- * volume it cannot read has no usage even when monitoring is off.
+ * volume it cannot read has no usage even when monitoring is off. An incomplete reading can still
+ * report individual measurements when a configured risk threshold cannot be evaluated.
  */
 import { booleanIn, countIn, isRecord, numberIn, recordAt, textIn, type Fields } from '@/shared/lib/fields'
 
@@ -18,7 +19,7 @@ export interface StorageRisk {
   level: RiskLevel
   /** The backend's reason (`within-threshold`, `data-volume-path-missing`, …). */
   reason: string | undefined
-  /** READY when the volume can be read, UNAVAILABLE when not. */
+  /** READY when at least one volume measurement is available, UNAVAILABLE when none is. */
   auditStatus: string
   usedBytes: number | undefined
   totalBytes: number | undefined
@@ -64,20 +65,23 @@ const budgetIn = (fields: Fields, name: string): number | undefined => {
   return value === undefined || value === 0 ? undefined : value
 }
 
+const INCOMPLETE_USAGE = 'data-volume-usage-incomplete'
+
 export function riskFrom(fields: Fields, volumeBytes: number | undefined): StorageRisk {
-  const backendLevel = LEVELS[textIn(fields, 'level')?.toUpperCase() ?? ''] ?? 'unknown'
+  const reportedLevel = textIn(fields, 'level')?.toUpperCase()
+  const backendLevel = LEVELS[reportedLevel ?? ''] ?? 'unknown'
   const level: RiskLevel = booleanIn(fields, 'enabled') === false ? 'disabled' : backendLevel
   const auditStatus = textIn(fields, 'auditReportStatus')?.toUpperCase() ?? 'UNKNOWN'
-  // An unreadable volume has no usage, whatever the level: with monitoring off the backend still says
-  // HEALTHY then and sends zeros, which are not a measurement.
-  const unknown = level === 'unknown' || auditStatus === 'UNAVAILABLE'
+  const reason = textIn(fields, 'reason')
+  const partial = reportedLevel === 'UNKNOWN' && auditStatus === 'READY' && reason === INCOMPLETE_USAGE
+  const unavailable = auditStatus === 'UNAVAILABLE' || (level === 'unknown' && !partial)
   return {
     level,
-    reason: textIn(fields, 'reason'),
+    reason,
     auditStatus,
-    usedBytes: unknown ? undefined : (countIn(fields, 'volumeUsedBytes', 'dockerWslUsedBytes') ?? volumeBytes),
-    totalBytes: unknown ? undefined : countIn(fields, 'volumeTotalBytes', 'dockerWslTotalBytes'),
-    usageRate: unknown ? undefined : shareIn(fields, 'volumeUsageRate', 'dockerWslUsageRate'),
+    usedBytes: unavailable ? undefined : (countIn(fields, 'volumeUsedBytes', 'dockerWslUsedBytes') ?? volumeBytes),
+    totalBytes: unavailable ? undefined : countIn(fields, 'volumeTotalBytes', 'dockerWslTotalBytes'),
+    usageRate: unavailable ? undefined : shareIn(fields, 'volumeUsageRate', 'dockerWslUsageRate'),
     warnRate: shareIn(fields, 'warnRate'),
     criticalRate: shareIn(fields, 'criticalRate'),
     warnBytes: budgetIn(fields, 'warnBytes'),
@@ -115,6 +119,8 @@ export const RISK_TEXT: Readonly<Record<RiskLevel, { title: string; label: strin
 /** What a risk level means and what to do, in words. */
 export function riskDescription(risk: StorageRisk): string {
   if (risk.level === 'unknown') {
+    if (risk.auditStatus === 'READY' && risk.reason === INCOMPLETE_USAGE)
+      return '已采集部分数据卷读数，当前信息不足以判断存储风险。'
     if (risk.reason === 'data-volume-path-missing')
       return '配置的数据卷路径不存在，无法探测磁盘占用，请检查 crypto.storage.dataVolumePath 配置。'
     if (risk.reason === 'data-volume-unreadable') return '数据卷存在但无法读取容量信息，当前磁盘风险暂不可判定。'

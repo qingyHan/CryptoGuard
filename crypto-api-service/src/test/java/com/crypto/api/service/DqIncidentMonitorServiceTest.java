@@ -19,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
@@ -36,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.longThat;
 import static org.mockito.Mockito.clearInvocations;
@@ -1181,6 +1183,58 @@ class DqIncidentMonitorServiceTest {
         assertEquals(DqRemediationEvidence.Targets.UNAVAILABLE, result.remediationPlan().evidence().targets());
         assertTrue(result.remediationPlan().evidence().pending());
         assertEvidenceReadFailures(0, 0, 1);
+    }
+
+    @Test
+    void invalidQuarantineAggregatesPreserveLiveControlsUntilMeasuredZero() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(contains("recent_quarantined"), anyString()))
+                .thenReturn(List.of(Map.of("recent_quarantined", " 20 ", "affected_symbols", 1L, "affected_sources", 1L)))
+                .thenReturn(List.of())
+                .thenReturn(List.of(Map.of("recent_quarantined", 0L, "affected_symbols", 0L, "affected_sources", "unknown")))
+                .thenReturn(List.of(Map.of("recent_quarantined", 0L, "affected_symbols", 0L, "affected_sources", 0L)));
+        when(jdbc.queryForList(contains("GROUP BY exchange"), anyString(), eq(3)))
+                .thenReturn(List.of(Map.of("exchange", "OKX", "rejected_count", 20L)))
+                .thenReturn(List.of());
+        when(jdbc.queryForList(contains("GROUP BY std_symbol"), anyString(), eq("OKX"), eq(3)))
+                .thenReturn(List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 20L)));
+        var redis = RedisStringCommandStub.create();
+        when(redis.template().opsForList()).thenReturn(listOperations());
+        var sources = mock(SourceHealthEvidenceService.class);
+        when(sources.getSourceHealth(null)).thenReturn(Map.of(
+                "available", true, "globalCoverage", 1.0d, "minHealthyCoverage", 0.8d,
+                "activeSymbols", 1, "healthySymbols", 1, "degradedSymbols", 0));
+        var service = new DqIncidentMonitorService(new ClickHouseRepository(jdbc), redis.template(), sources,
+                mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class), evidenceMetrics);
+
+        var alert = service.refreshInternal();
+        assertTrue(alert.currentStatePersisted());
+        assertEquals("ALERT", alert.snapshot().status());
+        assertEquals(20L, alert.snapshot().recentQuarantinedEvents());
+        var original = alert.remediationPlan();
+        assertTrue(original.forceLoadShedding());
+        assertEquals(List.of("BTC-USDT"), original.suppressedSymbols());
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var unknown = service.refreshInternal();
+            assertTrue(unknown.currentStatePersisted());
+            assertEquals("UNKNOWN", unknown.snapshot().status());
+            assertEquals("EVIDENCE_UNAVAILABLE", unknown.snapshot().topReasonCode());
+            assertEquals("MITIGATING", unknown.snapshot().lifecycleStatus());
+            var held = service.getCurrentRemediationPlan();
+            assertEquals(DqRemediationEvidence.Pressure.UNKNOWN, held.evidence().pressure());
+            assertEquals(original.measures(), held.measures());
+            assertEquals(original.expireAt(), held.expireAt());
+        }
+
+        var measuredZero = service.refreshInternal();
+        assertTrue(measuredZero.currentStatePersisted());
+        assertEquals("PASS", measuredZero.snapshot().status());
+        assertEquals(0L, measuredZero.snapshot().recentQuarantinedEvents());
+        var released = service.getCurrentRemediationPlan();
+        assertEquals(DqRemediationEvidence.Pressure.INACTIVE, released.evidence().pressure());
+        assertTrue(released.measures().isEmpty());
+        assertEvidenceReadFailures(2, 0, 0);
     }
 
     @ParameterizedTest

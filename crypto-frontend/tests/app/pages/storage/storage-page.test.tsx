@@ -245,7 +245,7 @@ describe('storage page · reading', () => {
     serveStorage({
       overview: [
         overviewWith(
-          { level: 'HEALTHY', volumeUsedBytes: 0, volumeTotalBytes: 0, volumeUsageRate: 0 },
+          { level: 'HEALTHY', volumeUsedBytes: 0, volumeTotalBytes: 1024, volumeUsageRate: 0 },
           { mysqlBytes: 0, clickhouseBytes: 0, dockerWslBytes: 0 },
         ),
       ],
@@ -253,6 +253,9 @@ describe('storage page · reading', () => {
     await renderStorage()
     const stores = await screen.findByRole('region', { name: '库表用量' })
     expect(within(stores).getAllByText('0 B')).toHaveLength(2)
+    const main = await capacity()
+    expect(within(main).getByText('0 B / 1.00 KB')).toBeInTheDocument()
+    expect(within(main).getByText('0.00%')).toBeInTheDocument()
     expect(screen.queryByText('存储治理数据读取失败')).not.toBeInTheDocument()
   })
 
@@ -276,6 +279,36 @@ describe('storage page · reading', () => {
     expect(within(main).getByText('UNAVAILABLE')).toBeInTheDocument()
     expect(within(main).getByText(/配置的数据卷路径不存在/)).toBeInTheDocument()
     expect(within(main).getAllByText('未采集').length).toBeGreaterThan(0)
+  })
+
+  it('shows measured bytes without a rate, percentage thresholds or exhaustion estimate after a partial audit', async () => {
+    serveStorage({
+      overview: [
+        () =>
+          ok({
+            ...dataOf('storage/overview.captured'),
+            dockerWslBytes: 900,
+            storageRisk: {
+              enabled: true,
+              level: 'UNKNOWN',
+              reason: 'data-volume-usage-incomplete',
+              auditReportStatus: 'READY',
+              volumeUsedBytes: 900,
+              warnRate: 0.7,
+              criticalRate: 0.85,
+            },
+          }),
+      ],
+    })
+    await renderStorage()
+    const main = await capacity()
+    expect(within(main).getByText('存储风险状态未知')).toBeInTheDocument()
+    expect(within(main).getByText('已采集部分数据卷读数，当前信息不足以判断存储风险。')).toBeInTheDocument()
+    expect(within(main).getByText('900 B')).toBeInTheDocument()
+    expect(within(main).getByText('未采集')).toBeInTheDocument()
+    const trend = await within(main).findByRole('figure', { name: '数据卷用量趋势' })
+    expect(trend).not.toHaveTextContent('预警阈值')
+    expect(within(main).getByRole('list', { name: '趋势说明' })).toHaveTextContent('无法估计写满时间')
   })
 
   it('a critical volume shows its usage, both thresholds and the byte budgets in use [E-G7-15]', async () => {

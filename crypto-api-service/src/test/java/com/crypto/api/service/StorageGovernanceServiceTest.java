@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -20,13 +21,16 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -82,6 +86,10 @@ class StorageGovernanceServiceTest {
         assertEquals("UNKNOWN", risk.get("level"));
         assertEquals("data-volume-path-missing", risk.get("reason"));
         assertEquals("UNAVAILABLE", risk.get("auditReportStatus"));
+        assertNull(overview.get("dockerWslBytes"));
+        assertNull(risk.get("volumeUsedBytes"));
+        assertNull(risk.get("volumeTotalBytes"));
+        assertNull(risk.get("volumeUsageRate"));
         Map<?, ?> job = (Map<?, ?>) overview.get("latestJob");
         assertEquals(1000L, job.get("bytesBefore"));
         assertEquals(800L, job.get("bytesAfter"));
@@ -96,7 +104,8 @@ class StorageGovernanceServiceTest {
                 tempDir.resolve("missing-report.json"),
                 tempDir.toString(),
                 0.999,
-                0.9999);
+                0.9999,
+                true);
 
         Map<String, Object> overview = service.getStorageOverview();
         Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
@@ -131,6 +140,126 @@ class StorageGovernanceServiceTest {
         assertEquals("data-volume-over-critical-threshold", risk.get("reason"));
         assertEquals("READY", risk.get("auditReportStatus"));
         assertEquals("audit-report", risk.get("volumeSource"));
+    }
+
+    @Test
+    void getStorageOverviewShouldKeepAuditZeroWhenReportChangesDuringOverview() throws Exception {
+        Path report = tempDir.resolve("docker-audit.json");
+        Files.writeString(report, """
+                {
+                  "schemaVersion": 2,
+                  "dockerWslUsedBytes": 0,
+                  "dockerWslBytes": 42,
+                  "dockerWslTotalBytes": 1000,
+                  "dockerWslUsageRate": 0,
+                  "kafkaBytes": 0
+                }
+                """);
+        Path kafkaLogs = Files.createDirectory(tempDir.resolve("kafka"));
+        Files.writeString(kafkaLogs.resolve("log"), "data");
+        StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true,
+                properties -> properties.setKafkaLogDir(kafkaLogs.toString()));
+        when(storageUsageSnapshotMapper.selectOne(any())).thenAnswer(invocation -> {
+            Files.writeString(report, """
+                    {"schemaVersion": 2, "dockerWslUsedBytes": 990, "dockerWslTotalBytes": 1000}
+                    """);
+            return null;
+        });
+
+        Map<String, Object> overview = service.getStorageOverview();
+        Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
+
+        assertEquals(0L, overview.get("kafkaBytes"));
+        assertEquals(0L, overview.get("dockerWslBytes"));
+        assertEquals("HEALTHY", risk.get("level"));
+        assertEquals(0L, risk.get("dockerWslUsedBytes"));
+        assertEquals(0L, risk.get("volumeUsedBytes"));
+        assertEquals(1000L, risk.get("volumeTotalBytes"));
+        assertEquals(new BigDecimal("0.0000"), risk.get("volumeUsageRate"));
+        assertEquals(risk.get("volumeUsageRate"), risk.get("dockerWslUsageRate"));
+    }
+
+    @Test
+    void getStorageOverviewAndSnapshotShouldKeepLegacyPartialAuditReadings() throws Exception {
+        Path report = tempDir.resolve("docker-audit.json");
+        Files.writeString(report, """
+                {
+                  "dockerWslUsedBytes": 0,
+                  "dockerWslBytes": 900,
+                  "dockerWslTotalBytes": 0,
+                  "dockerWslUsageRate": 0,
+                  "kafkaBytes": 0
+                }
+                """);
+        StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true);
+
+        Map<String, Object> overview = service.getStorageOverview();
+        Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
+        StorageUsageSnapshot snapshot = service.captureSnapshot("manual", "partial audit");
+
+        assertNull(overview.get("kafkaBytes"));
+        assertEquals(900L, overview.get("dockerWslBytes"));
+        assertEquals(900L, snapshot.getDockerWslBytes());
+        assertNull(snapshot.getKafkaBytes());
+        assertEquals("UNKNOWN", risk.get("level"));
+        assertEquals("data-volume-usage-incomplete", risk.get("reason"));
+        assertEquals("READY", risk.get("auditReportStatus"));
+        assertEquals("audit-report", risk.get("volumeSource"));
+        assertEquals(900L, risk.get("volumeUsedBytes"));
+        assertNull(risk.get("volumeTotalBytes"));
+        assertNull(risk.get("volumeUsageRate"));
+        assertNull(risk.get("dockerWslTotalBytes"));
+        assertNull(risk.get("dockerWslUsageRate"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "1000, WARN, data-volume-over-warn-threshold",
+            "900, CRITICAL, data-volume-over-critical-threshold"
+    })
+    void getStorageOverviewShouldHonorKnownByteThresholdWhenRateIsUnknown(long criticalBytes,
+            String expectedLevel, String expectedReason) throws Exception {
+        Path report = tempDir.resolve("docker-audit.json");
+        Files.writeString(report, """
+                {"schemaVersion": 2, "dockerWslUsedBytes": 900, "dockerWslTotalBytes": null}
+                """);
+        StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true, properties -> {
+            properties.setDockerWslWarnBytes(800L);
+            properties.setDockerWslCriticalBytes(criticalBytes);
+        });
+
+        Map<?, ?> risk = (Map<?, ?>) service.getStorageOverview().get("storageRisk");
+
+        assertEquals(expectedLevel, risk.get("level"));
+        assertEquals(expectedReason, risk.get("reason"));
+        assertNull(risk.get("volumeUsageRate"));
+    }
+
+    @Test
+    void getStorageOverviewShouldUseValidFallbackReadingsForMalformedAuditFields() throws Exception {
+        Path report = tempDir.resolve("docker-audit.json");
+        Files.writeString(report, """
+                {
+                  "schemaVersion": 2,
+                  "dockerWslUsedBytes": 1.5,
+                  "dockerWslBytes": 950,
+                  "dockerWslTotalBytes": 1000,
+                  "dockerWslUsageRate": "NaN",
+                  "kafkaBytes": -3
+                }
+                """);
+        Path kafkaLogs = Files.createDirectory(tempDir.resolve("kafka"));
+        Files.writeString(kafkaLogs.resolve("log"), "data");
+        StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true,
+                properties -> properties.setKafkaLogDir(kafkaLogs.toString()));
+
+        Map<String, Object> overview = service.getStorageOverview();
+        Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
+
+        assertEquals(4L, overview.get("kafkaBytes"));
+        assertEquals(950L, overview.get("dockerWslBytes"));
+        assertEquals("CRITICAL", risk.get("level"));
+        assertEquals(new BigDecimal("0.9500"), risk.get("volumeUsageRate"));
     }
 
     @Test
@@ -334,12 +463,12 @@ class StorageGovernanceServiceTest {
     }
 
     private StorageGovernanceService buildService(Path auditReportPath, String dataVolumePath,
-            double warnRate, double criticalRate) {
-        return buildService(auditReportPath, dataVolumePath, warnRate, criticalRate, false);
+            double warnRate, double criticalRate, boolean auditOverride) {
+        return buildService(auditReportPath, dataVolumePath, warnRate, criticalRate, auditOverride, ignored -> {});
     }
 
     private StorageGovernanceService buildService(Path auditReportPath, String dataVolumePath,
-            double warnRate, double criticalRate, boolean auditOverride) {
+            double warnRate, double criticalRate, boolean auditOverride, Consumer<StorageGovernanceProperties> configure) {
         StorageGovernanceProperties properties = new StorageGovernanceProperties();
         properties.setDockerAuditReportPath(auditReportPath.toString());
         properties.setDataVolumePath(dataVolumePath);
@@ -353,6 +482,7 @@ class StorageGovernanceServiceTest {
         properties.setLakehouseOdsPath(tempDir.resolve("lakehouse-ods").toString());
         properties.setLakehouseDwdPath(tempDir.resolve("lakehouse-dwd").toString());
         properties.setLakehouseParquetPath(tempDir.resolve("lakehouse-parquet").toString());
+        configure.accept(properties);
 
         when(dataRetentionPolicyMapper.selectList(any())).thenReturn(List.of());
         when(lifecycleJobRunMapper.selectOne(any())).thenReturn(null);

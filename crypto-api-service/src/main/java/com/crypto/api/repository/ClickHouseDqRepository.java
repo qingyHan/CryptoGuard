@@ -89,7 +89,8 @@ class ClickHouseDqRepository {
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
                     sql, toClickHouseDateTime(last24HoursCutoff), toClickHouseDateTime(recentCutoff));
-            return rows.isEmpty() ? Map.of() : sanitizeDqAggregateRow(rows.getFirst(), "total_quarantined");
+            return sanitizeDqAggregateRow(rows, "total_quarantined",
+                    List.of("quarantined_last_24h", "affected_symbols", "affected_sources"));
         } catch (RuntimeException e) {
             log.warn("查询DQ隔离摘要失败: reason={}", failureReason(e));
             throw new ClickHouseQueryException("queryDqQuarantineSummary", e);
@@ -130,7 +131,7 @@ class ClickHouseDqRepository {
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
                     sql, toClickHouseDateTime(recentCutoff));
-            return rows.isEmpty() ? Map.of() : sanitizeDqAggregateRow(rows.getFirst(), "recent_quarantined");
+            return sanitizeDqAggregateRow(rows, "recent_quarantined", List.of("affected_symbols", "affected_sources"));
         } catch (RuntimeException e) {
             log.warn("查询最近{}分钟DQ隔离摘要失败: reason={}", safeMinutes, failureReason(e));
             throw new ClickHouseQueryException("queryDqQuarantineSummaryByRecentMinutes", e);
@@ -367,13 +368,18 @@ class ClickHouseDqRepository {
         return e == null ? "UnknownException" : e.getClass().getSimpleName();
     }
 
-    private Map<String, Object> sanitizeDqAggregateRow(Map<String, Object> row, String countKey) {
-        if (row == null || row.isEmpty()) {
-            return Map.of();
+    private Map<String, Object> sanitizeDqAggregateRow(
+            List<Map<String, Object>> rows, String countKey, List<String> otherCountKeys) {
+        if (rows.size() != 1 || rows.getFirst() == null) {
+            throw new DataRetrievalFailureException("DQ quarantine aggregate must contain one row");
         }
-        Map<String, Object> sanitized = new LinkedHashMap<>(row);
+        Map<String, Object> sanitized = new LinkedHashMap<>(rows.getFirst());
         long count = toLongValue(sanitized.get(countKey));
-        if (count <= 0) {
+        sanitized.put(countKey, count);
+        for (String key : otherCountKeys) {
+            sanitized.put(key, toLongValue(sanitized.get(key)));
+        }
+        if (count == 0) {
             sanitized.put("latest_quarantined_at", null);
             sanitized.put("avg_rejected_dq_score", null);
             sanitized.put("min_rejected_dq_score", null);

@@ -8,18 +8,26 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.math.BigInteger;
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -55,6 +63,8 @@ class ClickHouseDqRepositoryTest {
         ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("recent_quarantined", 0L);
+        row.put("affected_symbols", BigInteger.ZERO);
+        row.put("affected_sources", 0);
         row.put("latest_quarantined_at", LocalDateTime.of(2026, 4, 21, 10, 0));
         row.put("avg_rejected_dq_score", Double.NaN);
         row.put("min_rejected_dq_score", Double.POSITIVE_INFINITY);
@@ -66,9 +76,62 @@ class ClickHouseDqRepositoryTest {
         Map<String, Object> summary = repository.queryDqQuarantineSummaryByRecentMinutes(15);
 
         assertEquals(0L, summary.get("recent_quarantined"));
+        assertEquals(0L, summary.get("affected_symbols"));
+        assertEquals(0L, summary.get("affected_sources"));
         assertNull(summary.get("latest_quarantined_at"));
         assertNull(summary.get("avg_rejected_dq_score"));
         assertNull(summary.get("min_rejected_dq_score"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("invalidMinuteAggregates")
+    void minuteQuarantineSummaryRejectsInvalidAggregate(String description, List<Map<String, Object>> rows) {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(contains("recent_quarantined"), anyString())).thenReturn(rows);
+
+        ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                () -> repository.queryDqQuarantineSummaryByRecentMinutes(15), description);
+
+        assertEquals("queryDqQuarantineSummaryByRecentMinutes", failure.getSqlKey());
+        assertInstanceOf(DataRetrievalFailureException.class, failure.getCause());
+    }
+
+    private static Stream<Arguments> invalidMinuteAggregates() {
+        Map<String, Object> zero = Map.of("recent_quarantined", 0L, "affected_symbols", 0L, "affected_sources", 0L);
+        return Stream.of(
+                Arguments.of("no rows", List.of()),
+                Arguments.of("multiple rows", List.of(zero, zero)),
+                Arguments.of("null row", Collections.singletonList(null)),
+                Arguments.of("empty row", List.of(Map.of())),
+                Arguments.of("missing primary count", List.of(Map.of("affected_symbols", 0L, "affected_sources", 0L))),
+                Arguments.of("negative count", List.of(Map.of("recent_quarantined", -1L,
+                        "affected_symbols", 0L, "affected_sources", 0L))),
+                Arguments.of("fractional count", List.of(Map.of("recent_quarantined", 0.5d,
+                        "affected_symbols", 0L, "affected_sources", 0L))),
+                Arguments.of("out-of-range count", List.of(Map.of("recent_quarantined", BigInteger.ONE.shiftLeft(63),
+                        "affected_symbols", 0L, "affected_sources", 0L))),
+                Arguments.of("invalid source count", List.of(Map.of("recent_quarantined", 0L, "affected_symbols", 0L,
+                        "affected_sources", "unknown"))));
+    }
+
+    @Test
+    void hourlyQuarantineSummaryRequiresOneRowAndCanonicalizesAllCounts() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        Map<String, Object> row = Map.of("total_quarantined", BigInteger.valueOf(20), "quarantined_last_24h", " 15 ",
+                "affected_symbols", 2, "affected_sources", 1L, "min_rejected_dq_score", 0.3d);
+        when(clickHouseJdbcTemplate.queryForList(contains("total_quarantined"), anyString(), anyString()))
+                .thenReturn(List.of())
+                .thenReturn(List.of(Map.of("total_quarantined", 20L, "affected_symbols", 2L, "affected_sources", 1L)))
+                .thenReturn(List.of(row));
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            ClickHouseQueryException failure = assertThrows(ClickHouseQueryException.class,
+                    () -> repository.queryDqQuarantineSummary(24));
+            assertEquals("queryDqQuarantineSummary", failure.getSqlKey());
+            assertInstanceOf(DataRetrievalFailureException.class, failure.getCause());
+        }
+        assertEquals(Map.of("total_quarantined", 20L, "quarantined_last_24h", 15L, "affected_symbols", 2L,
+                "affected_sources", 1L, "min_rejected_dq_score", 0.3d), repository.queryDqQuarantineSummary(24));
     }
 
     @Test
