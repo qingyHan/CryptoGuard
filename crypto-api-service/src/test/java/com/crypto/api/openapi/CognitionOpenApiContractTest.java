@@ -145,6 +145,8 @@ class CognitionOpenApiContractTest {
                 "stream endpoint must retain the ChatRequest JSON request contract");
         assertTrue(stream.path("responses").path("200").path("content").has("text/event-stream"),
                 "stream endpoint must advertise text/event-stream");
+        assertTrue(stream.path("responses").path("406").path("headers").has("Accept"),
+                "stream negotiation errors must advertise the supported response type");
         JsonNode conflictHeaders = stream.path("responses").path("409").path("headers");
         assertTrue(conflictHeaders.has("X-Cognition-Error"),
                 "stream conflict must advertise its stable error-reason header");

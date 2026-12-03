@@ -1,5 +1,6 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.config.GlobalExceptionHandler;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
@@ -28,11 +29,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import com.crypto.api.security.AuthContext;
 import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
@@ -69,6 +76,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
  * CognitionController 单元测试类。
@@ -373,6 +383,42 @@ class CognitionControllerTest {
         verifyNoInteractions(cognitionPyClient);
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            application/json | true
+            text/plain, application/*;q=0.5 | true
+            text/plain | false
+            application/*;q=0.5, application/json;q=0 | false
+            invalid-media-type | false
+            """)
+    void streamChatShouldRejectIncompatibleAcceptBeforeCallingSidecar(String accept, boolean jsonAllowed)
+            throws Exception {
+        var response = cognitionHttp().perform(post("/api/cognition/chat/stream")
+                        .header(HttpHeaders.ACCEPT, accept)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sessionId":"session-media-test","requestId":"request-media-test","message":"研判"}
+                                """))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(header().string(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE))
+                .andExpect(header().string(HttpHeaders.VARY, HttpHeaders.ACCEPT));
+        if (jsonAllowed) {
+            response.andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.code").value(406))
+                    .andExpect(jsonPath("$.message").isNotEmpty())
+                    .andExpect(jsonPath("$.timestamp").exists());
+        } else {
+            response.andExpect(content().string(""));
+        }
+        verifyNoInteractions(cognitionPyClient);
+    }
+
+    private MockMvc cognitionHttp() {
+        return MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+    }
+
     @Test
     void streamChatShouldProxySidecarBytesAndForwardRequestId() throws Exception {
         CognitionController.ChatRequest request = new CognitionController.ChatRequest();
@@ -381,7 +427,7 @@ class CognitionControllerTest {
         request.setRequestId("request-stream-1");
         @SuppressWarnings("unchecked")
         HttpResponse<java.io.InputStream> upstream = mock(HttpResponse.class);
-        var upstreamBytes = "event: done\\ndata: {\\\"sequence\\\":1}\\n\\n".getBytes(StandardCharsets.UTF_8);
+        var upstreamBytes = "event: done\ndata: {\"sequence\":1}\n\n".getBytes(StandardCharsets.UTF_8);
         when(upstream.body()).thenReturn(new ByteArrayInputStream(upstreamBytes));
         doAnswer(invocation -> {
             java.io.InputStream input = invocation.getArgument(0);
@@ -392,15 +438,17 @@ class CognitionControllerTest {
         }).when(cognitionPyClient).transferStream(any(), any());
         when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
 
-        org.springframework.http.ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody>
-                response = controller.streamChatSession(request);
-        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-        assertNotNull(response.getBody());
-        response.getBody().writeTo(output);
-
-        assertEquals(200, response.getStatusCode().value());
-        assertEquals("text/event-stream", response.getHeaders().getContentType().toString());
-        assertEquals("event: done\\ndata: {\\\"sequence\\\":1}\\n\\n", output.toString(StandardCharsets.UTF_8));
+        MockMvc mvc = cognitionHttp();
+        var streaming = mvc.perform(post("/api/cognition/chat/stream")
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(request)))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        mvc.perform(asyncDispatch(streaming))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(content().bytes(upstreamBytes));
         ArgumentCaptor<Object> payloadCaptor = ArgumentCaptor.forClass(Object.class);
         verify(cognitionPyClient).postStream(eq("/api/cognition/agent/chat/stream"), payloadCaptor.capture());
         @SuppressWarnings("unchecked")

@@ -55,6 +55,7 @@ import jakarta.validation.constraints.Size;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -437,6 +438,10 @@ public class CognitionController {
                             mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,
                             schema = @io.swagger.v3.oas.annotations.media.Schema(
                                     implementation = StreamingResponseBody.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "406",
+                    description = "Accept 不允许 SSE。允许 JSON 时返回标准错误包络，其余返回空响应体",
+                    headers = @Header(name = HttpHeaders.ACCEPT, description = "端点支持 text/event-stream")),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "409",
                     description = "requestId 冲突、turn 正在运行或会话已失效",

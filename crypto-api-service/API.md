@@ -93,6 +93,9 @@ Java 仅输出白名单字段，密钥、端点与模型原文不返回。Sideca
 - `source` / `fallbackReason`：可选跨运行时审计字段；仅 Java-fallback legacy 路由返回，普通响应省略。
 - 工厂方法：`ApiResponse.success(data)` / `ApiResponse.error(code, message)`。
 
+请求的 `Accept` 无法匹配端点提供的表示时，返回 HTTP `406`。请求仍接受 `application/json` 时，错误响应使用
+`ApiResponse`，其余返回空响应体。已知可用媒体类型时，响应 `Accept` 列出这些类型。
+
 ### 业务错误码 `BizCode`（[`exception/BizCode.java`](src/main/java/com/crypto/api/exception/BizCode.java)）
 
 | 段 | 含义 | 示例 |
@@ -336,6 +339,7 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 
 - 端点要求普通登录鉴权。浏览器必须使用带 `Authorization: Bearer <access-token>` header 的 `fetch` 读取
   `text/event-stream`；不得将 JWT、内部 token 或任何凭据放入 URL、query string、`sessionId`、`requestId` 或 SSE event data。
+- 请求的 `Accept` 须允许 `text/event-stream`。若不允许，网关在调用侧车前返回 HTTP `406`。
 - 请求体与 `POST /api/cognition/chat` 共用 `ChatRequest`：`message` 必填，`symbol` 缺省为
   `BTC-USDT`；`message` 最大 8,000 个字符；`requestId` 必填，并须是本轮长度为 8–64 的稳定标识；新会话应由客户端预先创建稳定的
   `sessionId`。在首个有效 SSE 事件到达前需要降级到 JSON 时，两个字段必须原样复用。

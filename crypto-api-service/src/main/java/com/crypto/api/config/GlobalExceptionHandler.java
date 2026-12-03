@@ -8,17 +8,21 @@ import com.crypto.cognition.cep.CepCompilationException;
 import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.authentication.AuthenticationServiceException;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.accept.HeaderContentNegotiationStrategy;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.NativeWebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.stream.Collectors;
@@ -35,11 +39,14 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
  * 将异常映射为 HTTP 状态和 API 响应。
  * <p>
  * 覆盖范围：Bean Validation / 业务异常 / 认证鉴权 / HTTP 协议层 / 空指针 / 兜底。
- * 所有异常响应均返回标准 {@link ApiResponse} 格式，内部细节不对外暴露。
+ * 异常响应使用标准 {@link ApiResponse} 格式，406 仅在客户端接受 JSON 时带包络。
+ * 内部细节不对外暴露。
  */
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final HeaderContentNegotiationStrategy ACCEPT_HEADER = new HeaderContentNegotiationStrategy();
 
     @ExceptionHandler(CognitionDiagnosisException.class)
     public ResponseEntity<ApiResponse<Void>> handleCognitionDiagnosis(
@@ -151,6 +158,37 @@ public class GlobalExceptionHandler {
         log.warn("不支持的 Content-Type: {}", e.getContentType());
         return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
                 .body(ApiResponse.error(415, "不支持的 Content-Type: " + e.getContentType()));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMediaTypeNotAcceptable(
+            HttpMediaTypeNotAcceptableException exception, NativeWebRequest request) {
+        var response = ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
+                .headers(exception.getHeaders())
+                .varyBy(HttpHeaders.ACCEPT);
+        if (!acceptsJson(request)) {
+            return response.build();
+        }
+        return response.contentType(MediaType.APPLICATION_JSON)
+                .body(ApiResponse.error(HttpStatus.NOT_ACCEPTABLE.value(), "请求的响应媒体类型不可用"));
+    }
+
+    private static boolean acceptsJson(NativeWebRequest request) {
+        try {
+            MediaType bestMatch = null;
+            for (MediaType mediaType : ACCEPT_HEADER.resolveMediaTypes(request)) {
+                if (!mediaType.includes(MediaType.APPLICATION_JSON)) {
+                    continue;
+                }
+                // 更具体的拒绝优先于范围更宽的通配项。
+                if (bestMatch == null || mediaType.removeQualityValue().isMoreSpecific(bestMatch.removeQualityValue())) {
+                    bestMatch = mediaType;
+                }
+            }
+            return bestMatch != null && bestMatch.getQualityValue() > 0;
+        } catch (HttpMediaTypeNotAcceptableException invalidAccept) {
+            return false;
+        }
     }
 
     /**
