@@ -4,11 +4,13 @@
 # packages when CRYPTO_MODEL_TRAINING_ENABLED=false.
 FROM eclipse-temurin:21-jre AS java-runtime
 
-FROM python:3.12.11-slim-bookworm AS model-training-runtime
+FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS model-training-runtime
 
 COPY --from=java-runtime /opt/java/openjdk /opt/java/openjdk
 COPY tools/model/requirements-runtime.lock /tmp/model-requirements.lock
-RUN pip install --no-cache-dir --requirement /tmp/model-requirements.lock
+RUN python3 -m pip install --no-cache-dir --require-hashes --only-binary=:all: \
+        --requirement /tmp/model-requirements.lock && \
+    python3 -m pip check
 
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
