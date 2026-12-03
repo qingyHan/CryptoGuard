@@ -173,6 +173,15 @@ groups:
           summary: "JWT 撤销写入失败（用户以为已登出，token 实际仍有效）"
           description: "撤销记录未能写入 Redis，登出/吊销操作静默失效。请检查 Redis 可用性。"
 
+      - alert: ApiRateLimitDegraded
+        expr: sum by (outcome) (increase(api_rate_limit_degraded_requests_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API 限流共享计数器不可用（{{ $labels.outcome }}）"
+          description: "请检查 Redis 限流脚本及连接。local_fallback 表示已使用进程内计数，backend_unavailable 表示请求因后端不可用收到 503。此规则按实际受影响的请求计数。"
+
       - alert: CognitionEvidenceSourceDegraded
         expr: sum(increase(cognition_evidence_source_degraded_total[5m])) > 0
         for: 5m

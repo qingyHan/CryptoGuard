@@ -1,6 +1,9 @@
 package com.crypto.api.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
@@ -12,6 +15,8 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -28,6 +33,7 @@ class RateLimitInterceptorTest {
 
     private RateLimitInterceptor interceptor;
     private StringRedisTemplate redisTemplate;
+    private final PrometheusMeterRegistry metrics = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
 
     /** In-memory counter that simulates Redis INCR per key */
     private final Map<String, Long> fakeRedisCounters = new HashMap<>();
@@ -48,7 +54,12 @@ class RateLimitInterceptorTest {
                     return fakeRedisCounters.merge(key, 1L, Long::sum);
                 });
 
-        interceptor = new RateLimitInterceptor(new ObjectMapper(), redisTemplate);
+        interceptor = new RateLimitInterceptor(new ObjectMapper(), redisTemplate, metrics);
+    }
+
+    @AfterEach
+    void closeMetrics() {
+        metrics.close();
     }
 
     @Test
@@ -83,6 +94,7 @@ class RateLimitInterceptorTest {
         assertFalse(allowed);
         assertEquals(429, response.getStatus());
         assertEquals("60", response.getHeader("Retry-After"));
+        assertDegradedRequestCounts(0, 0);
     }
 
     @Test
@@ -184,13 +196,12 @@ class RateLimitInterceptorTest {
     }
 
     @Test
-    void shouldAllowFirstGeneralRequestWhenRedisDown() throws Exception {
-        // Simulate Redis failure
+    void shouldAllowFirstGeneralRequestWhenRedisReturnsNoCount() throws Exception {
         when(redisTemplate.execute(
                 ArgumentMatchers.<RedisScript<Long>>any(),
                 ArgumentMatchers.<List<String>>any(),
                 any(String.class)))
-                .thenThrow(new RuntimeException("Redis connection refused"));
+                .thenReturn(null);
 
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/market/price");
         request.setRemoteAddr("127.0.0.1");
@@ -199,6 +210,7 @@ class RateLimitInterceptorTest {
         // Should allow the first request but keep local protection active.
         boolean allowed = interceptor.preHandle(request, response, new Object());
         assertTrue(allowed);
+        assertDegradedRequestCounts(1, 0);
     }
 
     @Test
@@ -210,7 +222,8 @@ class RateLimitInterceptorTest {
                 ArgumentMatchers.<RedisScript<Long>>any(),
                 ArgumentMatchers.<List<String>>any(),
                 any(String.class)))
-                .thenThrow(new RuntimeException("Redis connection refused"));
+                .thenThrow(new RuntimeException("Redis connection refused"))
+                .thenReturn(1L);
 
         for (int i = 0; i < 3; i++) {
             MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/market/price");
@@ -224,6 +237,7 @@ class RateLimitInterceptorTest {
         MockHttpServletResponse refused = new MockHttpServletResponse();
         assertFalse(interceptor.preHandle(login, refused, new Object()));
         assertEquals(503, refused.getStatus(), "受保护层级照旧 fail-closed");
+        assertDegradedRequestCounts(3, 1);
         verify(redisTemplate, times(1)).execute(
                 ArgumentMatchers.<RedisScript<Long>>any(),
                 ArgumentMatchers.<List<String>>any(),
@@ -232,7 +246,10 @@ class RateLimitInterceptorTest {
         now[0] += RateLimitInterceptor.REDIS_BACKOFF_MS + 1;
         MockHttpServletRequest later = new MockHttpServletRequest("GET", "/api/market/price");
         later.setRemoteAddr("127.0.0.1");
-        interceptor.preHandle(later, new MockHttpServletResponse(), new Object());
+        MockHttpServletResponse recovered = new MockHttpServletResponse();
+        assertTrue(interceptor.preHandle(later, recovered, new Object()));
+        assertEquals("119", recovered.getHeader("X-RateLimit-Remaining"));
+        assertDegradedRequestCounts(3, 1);
         verify(redisTemplate, times(2)).execute(
                 ArgumentMatchers.<RedisScript<Long>>any(),
                 ArgumentMatchers.<List<String>>any(),
@@ -254,6 +271,17 @@ class RateLimitInterceptorTest {
         assertFalse(interceptor.preHandle(request, response, new Object()));
         assertEquals(503, response.getStatus());
         assertTrue(response.getContentAsString().contains("rate_limit_backend_unavailable"));
+        assertDegradedRequestCounts(0, 1);
+    }
+
+    private void assertDegradedRequestCounts(int localFallback, int backendUnavailable) {
+        Set<String> samples = metrics.scrape().lines()
+                .filter(line -> line.startsWith("api_rate_limit_degraded_requests_total{"))
+                .collect(Collectors.toSet());
+        assertEquals(Set.of(
+                "api_rate_limit_degraded_requests_total{outcome=\"local_fallback\"} " + localFallback + ".0",
+                "api_rate_limit_degraded_requests_total{outcome=\"backend_unavailable\"} " + backendUnavailable + ".0"
+        ), samples);
     }
 
     @Test
