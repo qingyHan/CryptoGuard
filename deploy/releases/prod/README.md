@@ -18,13 +18,17 @@ ClickHouse HTTPS 8443, Redis TLS 6380, Kafka TLS 9093, and PostgreSQL `verify-fu
 and any private-CA trust material remain in the Secret workflow.
 The script validates exact workload/image associations and HPA
 bounds, validates a same-directory temporary bundle before atomic replacement, then reopens and hashes
-the persisted bytes. Repository CI serves kubectl a digest-pinned Kubernetes v1.33.3 OpenAPI schema,
-requires strict client-side validation, and verifies that an unknown-field negative probe is rejected.
+the persisted bytes. Repository CI checks the bundle against digest-pinned Kubernetes v1.33.3 and
+extension schemas. The client dry run must reject unknown fields in native and Gateway-related resources.
 This remains an offline schema/GVK/REST-mapping gate and must
 never be cited as admission, RBAC, controller, or target-cluster evidence. Rerun the readiness script with
 both that ref and its full commit SHA. Lightweight and
 annotated tags are resolved to the final commit. The script refuses to emit an Argo Application unless
 the remote production tag selects the supplied SHA and the committed bundle matches the verified render.
+
+The platform must install the Gateway API and Envoy Gateway with the project GatewayClass before the
+bundle can become ready. Prepare the certificate issuer, verify the new dataplane, and cut over the
+traffic using the [Kubernetes gateway release instructions](../../k8s/platform/README.md).
 
 Production Secret objects are intentionally excluded. The repository-validated production coordinator is
 `Set-K8sProductionSecrets.ps1`. An organization using External Secrets/SOPS must keep one writer and provide

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -62,8 +63,8 @@ spec:
   template:
     spec:
       containers:
-        - name: crypto-frontend
-          image: ${CRYPTO_IMAGE_REGISTRY}/crypto-frontend@${CRYPTO_FRONTEND_IMAGE_DIGEST}
+        - image: ${CRYPTO_IMAGE_REGISTRY}/crypto-frontend@${CRYPTO_FRONTEND_IMAGE_DIGEST}
+          name: crypto-frontend
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -80,13 +81,17 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
+  annotations:
+    argocd.argoproj.io/hook: Sync
   name: crypto-mysql-migrator
 spec:
   template:
     spec:
       containers:
-        - name: migrator
+        - args:
+            - migrate
           image: ${CRYPTO_IMAGE_REGISTRY}/crypto-mysql-migrator@${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}
+          name: migrator
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -133,6 +138,8 @@ import os
 import sys
 from pathlib import Path
 
+import yaml
+
 args = sys.argv[1:]
 with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a", encoding="utf-8") as log:
     log.write(json.dumps(args) + "\n")
@@ -162,7 +169,14 @@ if args[:1] == ["apply"]:
     if not manifest.is_file() or "@sha256:" not in manifest.read_text(encoding="utf-8"):
         print("invalid dry-run manifest", file=sys.stderr)
         raise SystemExit(1)
-    print("dry-run accepted")
+    if "-o" in args and args[args.index("-o") + 1] == "json":
+        print(json.dumps({
+            "apiVersion": "v1",
+            "kind": "List",
+            "items": list(yaml.safe_load_all(manifest.read_text(encoding="utf-8"))),
+        }))
+    else:
+        print("dry-run accepted")
     raise SystemExit(0)
 
 print("unsupported fake kubectl invocation: " + " ".join(args), file=sys.stderr)
@@ -231,13 +245,13 @@ def _write_wrapper(tmp_path: Path, command: str, script_env: str) -> None:
     if os.name == "nt":
         wrapper = tmp_path / f"{command}.cmd"
         wrapper.write_text(
-            f'@echo off\r\npython "%{script_env}%" %*\r\n',
+            f'@echo off\r\n"%FAKE_READINESS_PYTHON%" "%{script_env}%" %*\r\n',
             encoding="utf-8",
         )
     else:
         wrapper = tmp_path / command
         wrapper.write_text(
-            f'#!/bin/sh\nexec python3 "${script_env}" "$@"\n',
+            f'#!/bin/sh\nexec "$FAKE_READINESS_PYTHON" "${script_env}" "$@"\n',
             encoding="utf-8",
         )
         wrapper.chmod(0o700)
@@ -272,6 +286,7 @@ def _run(
     env.update(
         {
             "PATH": f"{tmp_path}{os.pathsep}{env['PATH']}",
+            "FAKE_READINESS_PYTHON": sys.executable,
             "CRYPTO_IMAGE_REGISTRY": "registry.prod.invalid/platform",
             "CRYPTO_GIT_REPO_URL": "https://git.prod.invalid/platform/crypto.git",
             "CRYPTO_GIT_REVISION": REVISION,
@@ -489,6 +504,46 @@ def test_readiness_rejects_swapped_workload_digests(tmp_path: Path):
     assert any("assigned immutable image" in failure for failure in report["failures"])
 
 
+def test_readiness_rejects_extra_container_with_image_as_first_field(tmp_path: Path):
+    render = OVERLAY_RENDER.replace(
+        "          name: crypto-frontend",
+        "          name: crypto-frontend\n"
+        "        - image: registry.prod.invalid/platform/unexpected:1\n"
+        "          name: unexpected",
+        1,
+    )
+    result, report, _ = _run(tmp_path, overlay_render=render)
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert any("image set differs" in failure for failure in report["failures"])
+
+
+def test_readiness_rejects_extra_init_container_in_flow_yaml(tmp_path: Path):
+    render = OVERLAY_RENDER.replace(
+        "      containers:",
+        "      initContainers: [{name: unexpected, image: registry.prod.invalid/platform/unexpected:1}]\n"
+        "      containers:",
+        1,
+    )
+    result, report, _ = _run(tmp_path, overlay_render=render)
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert any("image set differs" in failure for failure in report["failures"])
+
+
+def test_readiness_rejects_unresolved_template_input(tmp_path: Path):
+    render = OVERLAY_RENDER.replace(
+        "${CRYPTO_API_IMAGE_DIGEST}", "${UNRESOLVED_IMAGE_DIGEST}", 1
+    )
+    result, report, _ = _run(tmp_path, overlay_render=render)
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert any("unresolved placeholders" in failure for failure in report["failures"])
+
+
 def _run_materialize(tmp_path: Path, *, fail_apply_number: str = ""):
     repo = tmp_path / "repo"
     script = repo / "deploy" / "scripts" / SCRIPT.name
@@ -509,6 +564,7 @@ def _run_materialize(tmp_path: Path, *, fail_apply_number: str = ""):
     env.update(
         {
             "PATH": f"{tmp_path}{os.pathsep}{env['PATH']}",
+            "FAKE_READINESS_PYTHON": sys.executable,
             "CRYPTO_IMAGE_REGISTRY": "registry.prod.invalid/platform",
             "MYSQL_JDBC_URL": (
                 "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY"

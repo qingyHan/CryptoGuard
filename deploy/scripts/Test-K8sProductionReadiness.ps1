@@ -305,46 +305,40 @@ function Get-MaskedFlywayUrl {
     return $maskedValue -replace "(?i)(jdbc:mysql://)[^/@]+@", '$1***@'
 }
 
-function Get-RegexValue {
-    param(
-        [string]$Text,
-        [string]$Pattern
-    )
-    $match = [regex]::Match($Text, $Pattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
-    if ($match.Success -and $match.Groups.Count -gt 1) {
-        return $match.Groups[1].Value.Trim()
-    }
-    return ""
-}
-
 function Get-ManifestDocument {
     param(
-        [string[]]$Documents,
+        [object[]]$Documents,
         [string]$Kind,
         [string]$Name,
         [System.Collections.Generic.List[string]]$Failures
     )
     $matches = @($Documents | Where-Object {
-        (Get-RegexValue -Text $_ -Pattern "(?m)^kind:\s*([^\r\n#]+)") -ceq $Kind -and
-        (Get-RegexValue -Text $_ -Pattern "(?m)^metadata:\s*\r?\n\s+name:\s*([^\r\n#]+)") -ceq $Name
+        $_["kind"] -ceq $Kind -and $_["metadata"]?["name"] -ceq $Name
     })
     if ($matches.Count -ne 1) {
         Add-Failure -Failures $Failures -Message "rendered manifest must contain exactly one $Kind/$Name"
-        return ""
+        return $null
     }
     return $matches[0]
 }
 
-function Get-ContainerImage {
-    param(
-        [string]$Document,
-        [string]$ContainerName
-    )
-    if ([string]::IsNullOrWhiteSpace($Document)) {
-        return ""
+function Get-ManifestImageCount {
+    param($Value)
+
+    $count = 0
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($key in $Value.Keys) {
+            if ($key -ceq "image") {
+                $count++
+            }
+            $count += Get-ManifestImageCount -Value $Value[$key]
+        }
+    } elseif ($Value -is [System.Collections.IList]) {
+        foreach ($item in $Value) {
+            $count += Get-ManifestImageCount -Value $item
+        }
     }
-    $escapedName = [regex]::Escape($ContainerName)
-    return Get-RegexValue -Text $Document -Pattern "(?m)^\s*-\s+name:\s*$escapedName\s*\r?\n\s+image:\s*([^\s#]+)"
+    return $count
 }
 
 function Get-TextSha256 {
@@ -559,171 +553,183 @@ if ((Test-Path $OverlayPath) -and $failures.Count -eq 0) {
             Add-Failure -Failures $failures -Message "rendered manifest contains mutable/example image or URL"
         }
 
-        $documents = @($rendered -split "(?m)^---\s*$")
-        foreach ($doc in $documents) {
-            if ($doc -match "(?m)^kind:\s*Secret\s*$") {
-                Add-Failure -Failures $failures -Message "rendered manifest must not contain Secret resources"
-            }
+        if ($rendered -match "(?m)^kind:\s*Secret\s*$") {
+            Add-Failure -Failures $failures -Message "rendered manifest must not contain Secret resources"
         }
 
-        $deploymentReplicas = [ordered]@{}
-        foreach ($deploymentName in @(
-            "crypto-api",
-            "crypto-collector",
-            "crypto-frontend",
-            "crypto-cognition-py"
-        )) {
-            $deploymentDocument = Get-ManifestDocument `
-                -Documents $documents `
-                -Kind "Deployment" `
-                -Name $deploymentName `
-                -Failures $failures
-            if (-not [string]::IsNullOrWhiteSpace($deploymentDocument)) {
-                $replicas = Get-RegexValue -Text $deploymentDocument -Pattern "(?m)^\s*replicas:\s*(\d+)"
-                if ([string]::IsNullOrWhiteSpace($replicas)) {
-                    Add-Failure -Failures $failures -Message "Deployment/$deploymentName missing replicas"
-                } else {
-                    $deploymentReplicas[$deploymentName] = [int]$replicas
-                }
-            }
-        }
-
-        $expectedHpas = [ordered]@{
-            "crypto-api-hpa" = "crypto-api"
-            "crypto-collector-hpa" = "crypto-collector"
-            "crypto-frontend-hpa" = "crypto-frontend"
-        }
-        $renderedHpaNames = @($documents | Where-Object {
-            (Get-RegexValue -Text $_ -Pattern "(?m)^kind:\s*([^\r\n#]+)") -ceq "HorizontalPodAutoscaler"
-        } | ForEach-Object {
-            Get-RegexValue -Text $_ -Pattern "(?m)^metadata:\s*\r?\n\s+name:\s*([^\r\n#]+)"
-        })
-        $actualHpaSet = (@($renderedHpaNames | Sort-Object) -join "`n")
-        $requiredHpaSet = (@($expectedHpas.Keys | Sort-Object) -join "`n")
-        if ($actualHpaSet -cne $requiredHpaSet) {
-            Add-Failure -Failures $failures -Message "rendered manifest HPA set differs from the required production set"
-        }
-        foreach ($hpaName in $expectedHpas.Keys) {
-            $hpaDocument = Get-ManifestDocument `
-                -Documents $documents `
-                -Kind "HorizontalPodAutoscaler" `
-                -Name $hpaName `
-                -Failures $failures
-            if ([string]::IsNullOrWhiteSpace($hpaDocument)) {
-                continue
-            }
-            $targetName = Get-RegexValue -Text $hpaDocument -Pattern "(?m)^\s*scaleTargetRef:\s*\r?\n(?:\s+[^\r\n]+\r?\n)*?\s+name:\s*([^\r\n#]+)"
-            $min = Get-RegexValue -Text $hpaDocument -Pattern "(?m)^\s*minReplicas:\s*(\d+)"
-            $max = Get-RegexValue -Text $hpaDocument -Pattern "(?m)^\s*maxReplicas:\s*(\d+)"
-            $expectedTarget = $expectedHpas[$hpaName]
-            if ($targetName -cne $expectedTarget) {
-                Add-Failure -Failures $failures -Message "HPA $hpaName must target Deployment/$expectedTarget"
-            }
-            if ([string]::IsNullOrWhiteSpace($min) -or [string]::IsNullOrWhiteSpace($max)) {
-                Add-Failure -Failures $failures -Message "HPA $hpaName missing min/max replicas"
-            } elseif ([int]$max -lt [int]$min) {
-                Add-Failure -Failures $failures -Message "HPA $hpaName maxReplicas < minReplicas"
-            } elseif ($deploymentReplicas.Contains($expectedTarget)) {
-                $replicas = [int]$deploymentReplicas[$expectedTarget]
-                if ($replicas -lt [int]$min -or $replicas -gt [int]$max) {
-                    Add-Failure -Failures $failures -Message "Deployment/$expectedTarget replicas must be within HPA $hpaName bounds"
-                }
-            }
-        }
-
-        $expectedImages = @(
-            [ordered]@{ Kind = "Deployment"; Name = "crypto-api"; Container = "crypto-api"; Image = "$($resolved.ImageRegistry)/crypto-api@$($resolved.ApiImageDigest)" },
-            [ordered]@{ Kind = "Deployment"; Name = "crypto-collector"; Container = "crypto-collector"; Image = "$($resolved.ImageRegistry)/crypto-collector@$($resolved.CollectorImageDigest)" },
-            [ordered]@{ Kind = "Deployment"; Name = "crypto-frontend"; Container = "crypto-frontend"; Image = "$($resolved.ImageRegistry)/crypto-frontend@$($resolved.FrontendImageDigest)" },
-            [ordered]@{ Kind = "Deployment"; Name = "crypto-cognition-py"; Container = "crypto-cognition-py"; Image = "$($resolved.ImageRegistry)/crypto-cognition-py@$($resolved.CognitionPyImageDigest)" },
-            [ordered]@{ Kind = "Job"; Name = "crypto-mysql-migrator"; Container = "migrator"; Image = "$($resolved.ImageRegistry)/crypto-mysql-migrator@$($resolved.MysqlMigratorImageDigest)" }
-        )
-        foreach ($expectedImage in $expectedImages) {
-            $resourceDocument = Get-ManifestDocument `
-                -Documents $documents `
-                -Kind $expectedImage.Kind `
-                -Name $expectedImage.Name `
-                -Failures $failures
-            $actualImage = Get-ContainerImage `
-                -Document $resourceDocument `
-                -ContainerName $expectedImage.Container
-            if ($actualImage -cne $expectedImage.Image) {
-                Add-Failure -Failures $failures -Message "$($expectedImage.Kind)/$($expectedImage.Name) container $($expectedImage.Container) must use its assigned immutable image"
-            }
-        }
-        $imageMatches = [regex]::Matches($rendered, "(?m)^\s*image:\s*([^\s#]+)\s*$")
-        if ($imageMatches.Count -ne $expectedImages.Count) {
-            Add-Failure -Failures $failures -Message "rendered manifest image set differs from the required production workload set"
-        }
-
-        $tmpManifest = [System.IO.Path]::GetTempFileName()
-        try {
-            [System.IO.File]::WriteAllText($tmpManifest, $rendered, [System.Text.UTF8Encoding]::new($false))
-            $dryRun = & kubectl apply --dry-run=client --validate=strict -f $tmpManifest 2>&1
-            $dryRunExitCode = $LASTEXITCODE
-            $dryRunOutput = ($dryRun -join [Environment]::NewLine)
-            if ($dryRunExitCode -ne 0) {
-                Add-Failure -Failures $failures -Message "kubectl client dry-run failed"
-            }
-        } catch {
-            $dryRunExitCode = 1
-            $dryRunOutput = $_.Exception.Message
-            Add-Failure -Failures $failures -Message "kubectl client dry-run failed"
-        } finally {
-            Remove-Item -LiteralPath $tmpManifest -ErrorAction SilentlyContinue
-        }
-
+        $documents = @()
         if ($failures.Count -eq 0) {
-            $renderedBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($rendered)
-            $bundleSha256 = Get-TextSha256 -Text $rendered
-
-            if ($MaterializeOnly) {
-                $bundleDirectory = Split-Path -Parent $BundlePath
-                if (-not (Test-Path $bundleDirectory)) {
-                    New-Item -ItemType Directory -Path $bundleDirectory -Force | Out-Null
-                }
-                $lockPath = "$BundlePath.lock"
-                $tempBundlePath = "$BundlePath.$runId.tmp"
-                $lockStream = $null
-                try {
-                    $lockStream = [System.IO.File]::Open(
-                        $lockPath,
-                        [System.IO.FileMode]::OpenOrCreate,
-                        [System.IO.FileAccess]::ReadWrite,
-                        [System.IO.FileShare]::None
+            $tmpManifest = [System.IO.Path]::GetTempFileName()
+            try {
+                [System.IO.File]::WriteAllText($tmpManifest, $rendered, [System.Text.UTF8Encoding]::new($false))
+                $dryRun = & kubectl apply --dry-run=client --validate=strict -o json -f $tmpManifest 2>&1
+                $dryRunExitCode = $LASTEXITCODE
+                if ($dryRunExitCode -ne 0) {
+                    $dryRunOutput = ($dryRun -join [Environment]::NewLine)
+                    Add-Failure -Failures $failures -Message "kubectl client dry-run failed"
+                } else {
+                    $json = ($dryRun | Where-Object { $_ -is [string] }) -join "`n"
+                    $validated = ConvertFrom-Json -InputObject $json -AsHashtable
+                    $documents = @(
+                        if ($validated["kind"] -ceq "List") { $validated["items"] } else { $validated }
                     )
-                    [System.IO.File]::WriteAllBytes($tempBundlePath, $renderedBytes)
-                    $persistedTemp = [System.IO.File]::ReadAllText(
-                        $tempBundlePath,
+                    $dryRunOutput = "kubectl client dry-run accepted $($documents.Count) resources"
+                }
+            } catch {
+                $dryRunExitCode = 1
+                $dryRunOutput = $_.Exception.Message
+                Add-Failure -Failures $failures -Message "kubectl client dry-run failed"
+            } finally {
+                Remove-Item -LiteralPath $tmpManifest -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+if ($failures.Count -eq 0) {
+    if (@($documents | Where-Object { $_["kind"] -ceq "Secret" }).Count -gt 0) {
+        Add-Failure -Failures $failures -Message "rendered manifest must not contain Secret resources"
+    }
+
+    $deploymentReplicas = [ordered]@{}
+    foreach ($deploymentName in @(
+        "crypto-api",
+        "crypto-collector",
+        "crypto-frontend",
+        "crypto-cognition-py"
+    )) {
+        $deploymentDocument = Get-ManifestDocument `
+            -Documents $documents `
+            -Kind "Deployment" `
+            -Name $deploymentName `
+            -Failures $failures
+        if ($null -ne $deploymentDocument) {
+            $replicas = $deploymentDocument["spec"]?["replicas"]
+            if ($null -eq $replicas) {
+                Add-Failure -Failures $failures -Message "Deployment/$deploymentName missing replicas"
+            } else {
+                $deploymentReplicas[$deploymentName] = [int]$replicas
+            }
+        }
+    }
+
+    $expectedHpas = [ordered]@{
+        "crypto-api-hpa" = "crypto-api"
+        "crypto-collector-hpa" = "crypto-collector"
+        "crypto-frontend-hpa" = "crypto-frontend"
+    }
+    $renderedHpaNames = @(
+        $documents | Where-Object { $_["kind"] -ceq "HorizontalPodAutoscaler" } |
+            ForEach-Object { $_["metadata"]?["name"] }
+    )
+    $actualHpaSet = (@($renderedHpaNames | Sort-Object) -join "`n")
+    $requiredHpaSet = (@($expectedHpas.Keys | Sort-Object) -join "`n")
+    if ($actualHpaSet -cne $requiredHpaSet) {
+        Add-Failure -Failures $failures -Message "rendered manifest HPA set differs from the required production set"
+    }
+    foreach ($hpaName in $expectedHpas.Keys) {
+        $hpaDocument = Get-ManifestDocument `
+            -Documents $documents `
+            -Kind "HorizontalPodAutoscaler" `
+            -Name $hpaName `
+            -Failures $failures
+        if ($null -eq $hpaDocument) {
+            continue
+        }
+        $hpaSpec = $hpaDocument["spec"]
+        $target = ${hpaSpec}?["scaleTargetRef"]
+        $min = ${hpaSpec}?["minReplicas"]
+        $max = ${hpaSpec}?["maxReplicas"]
+        $expectedTarget = $expectedHpas[$hpaName]
+        if (${target}?["name"] -cne $expectedTarget -or
+            ${target}?["kind"] -cne "Deployment" -or ${target}?["apiVersion"] -cne "apps/v1") {
+            Add-Failure -Failures $failures -Message "HPA $hpaName must target Deployment/$expectedTarget"
+        }
+        if ($null -eq $min -or $null -eq $max) {
+            Add-Failure -Failures $failures -Message "HPA $hpaName missing min/max replicas"
+        } elseif ([int]$max -lt [int]$min) {
+            Add-Failure -Failures $failures -Message "HPA $hpaName maxReplicas < minReplicas"
+        } elseif ($deploymentReplicas.Contains($expectedTarget)) {
+            $replicas = [int]$deploymentReplicas[$expectedTarget]
+            if ($replicas -lt [int]$min -or $replicas -gt [int]$max) {
+                Add-Failure -Failures $failures -Message "Deployment/$expectedTarget replicas must be within HPA $hpaName bounds"
+            }
+        }
+    }
+
+    $expectedImages = @(
+        [ordered]@{ Kind = "Deployment"; Name = "crypto-api"; Container = "crypto-api"; Image = "$($resolved.ImageRegistry)/crypto-api@$($resolved.ApiImageDigest)" },
+        [ordered]@{ Kind = "Deployment"; Name = "crypto-collector"; Container = "crypto-collector"; Image = "$($resolved.ImageRegistry)/crypto-collector@$($resolved.CollectorImageDigest)" },
+        [ordered]@{ Kind = "Deployment"; Name = "crypto-frontend"; Container = "crypto-frontend"; Image = "$($resolved.ImageRegistry)/crypto-frontend@$($resolved.FrontendImageDigest)" },
+        [ordered]@{ Kind = "Deployment"; Name = "crypto-cognition-py"; Container = "crypto-cognition-py"; Image = "$($resolved.ImageRegistry)/crypto-cognition-py@$($resolved.CognitionPyImageDigest)" },
+        [ordered]@{ Kind = "Job"; Name = "crypto-mysql-migrator"; Container = "migrator"; Image = "$($resolved.ImageRegistry)/crypto-mysql-migrator@$($resolved.MysqlMigratorImageDigest)" }
+    )
+    foreach ($expectedImage in $expectedImages) {
+        $resourceDocument = Get-ManifestDocument `
+            -Documents $documents `
+            -Kind $expectedImage.Kind `
+            -Name $expectedImage.Name `
+            -Failures $failures
+        $containers = @(${resourceDocument}?["spec"]?["template"]?["spec"]?["containers"] |
+            Where-Object { $null -ne $_ -and $_["name"] -ceq $expectedImage.Container })
+        if ($containers.Count -ne 1 -or $containers[0]["image"] -cne $expectedImage.Image) {
+            Add-Failure -Failures $failures -Message "$($expectedImage.Kind)/$($expectedImage.Name) container $($expectedImage.Container) must use its assigned immutable image"
+        }
+    }
+    if ((Get-ManifestImageCount -Value $documents) -ne $expectedImages.Count) {
+        Add-Failure -Failures $failures -Message "rendered manifest image set differs from the required production workload set"
+    }
+
+    if ($failures.Count -eq 0) {
+        $renderedBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($rendered)
+        $bundleSha256 = Get-TextSha256 -Text $rendered
+
+        if ($MaterializeOnly) {
+            $bundleDirectory = Split-Path -Parent $BundlePath
+            if (-not (Test-Path $bundleDirectory)) {
+                New-Item -ItemType Directory -Path $bundleDirectory -Force | Out-Null
+            }
+            $lockPath = "$BundlePath.lock"
+            $tempBundlePath = "$BundlePath.$runId.tmp"
+            $lockStream = $null
+            try {
+                $lockStream = [System.IO.File]::Open(
+                    $lockPath,
+                    [System.IO.FileMode]::OpenOrCreate,
+                    [System.IO.FileAccess]::ReadWrite,
+                    [System.IO.FileShare]::None
+                )
+                [System.IO.File]::WriteAllBytes($tempBundlePath, $renderedBytes)
+                $persistedTemp = [System.IO.File]::ReadAllText(
+                    $tempBundlePath,
+                    [System.Text.UTF8Encoding]::new($false, $true)
+                )
+                if ($persistedTemp -cne $rendered -or
+                    (Get-TextSha256 -Text $persistedTemp) -cne $bundleSha256) {
+                    Add-Failure -Failures $failures -Message "temporary production bundle bytes differ from the verified render"
+                } else {
+                    $persistedDryRun = & kubectl apply --dry-run=client --validate=strict -f $tempBundlePath 2>&1
+                    if ($LASTEXITCODE -ne 0) {
+                        Add-Failure -Failures $failures -Message "persisted production bundle failed client dry-run"
+                    }
+                }
+                if ($failures.Count -eq 0) {
+                    [System.IO.File]::Move($tempBundlePath, $BundlePath, $true)
+                    $persistedBundle = [System.IO.File]::ReadAllText(
+                        $BundlePath,
                         [System.Text.UTF8Encoding]::new($false, $true)
                     )
-                    if ($persistedTemp -cne $rendered -or
-                        (Get-TextSha256 -Text $persistedTemp) -cne $bundleSha256) {
-                        Add-Failure -Failures $failures -Message "temporary production bundle bytes differ from the verified render"
-                    } else {
-                        $persistedDryRun = & kubectl apply --dry-run=client --validate=strict -f $tempBundlePath 2>&1
-                        if ($LASTEXITCODE -ne 0) {
-                            Add-Failure -Failures $failures -Message "persisted production bundle failed client dry-run"
-                        }
+                    if ($persistedBundle -cne $rendered -or
+                        (Get-TextSha256 -Text $persistedBundle) -cne $bundleSha256) {
+                        Add-Failure -Failures $failures -Message "materialized production bundle bytes differ from the verified render"
                     }
-                    if ($failures.Count -eq 0) {
-                        [System.IO.File]::Move($tempBundlePath, $BundlePath, $true)
-                        $persistedBundle = [System.IO.File]::ReadAllText(
-                            $BundlePath,
-                            [System.Text.UTF8Encoding]::new($false, $true)
-                        )
-                        if ($persistedBundle -cne $rendered -or
-                            (Get-TextSha256 -Text $persistedBundle) -cne $bundleSha256) {
-                            Add-Failure -Failures $failures -Message "materialized production bundle bytes differ from the verified render"
-                        }
-                    }
-                } finally {
-                    if ($null -ne $lockStream) {
-                        $lockStream.Dispose()
-                    }
-                    Remove-Item -LiteralPath $tempBundlePath -ErrorAction SilentlyContinue
-                    Remove-Item -LiteralPath $lockPath -ErrorAction SilentlyContinue
                 }
+            } finally {
+                if ($null -ne $lockStream) {
+                    $lockStream.Dispose()
+                }
+                Remove-Item -LiteralPath $tempBundlePath -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $lockPath -ErrorAction SilentlyContinue
             }
         }
     }

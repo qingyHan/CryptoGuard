@@ -122,7 +122,7 @@ spec:
                 - /bin/sh
                 - -c
                 - >-
-                  curl -fsS -H "X-Internal-Token: ${COGNITION_PY_INTERNAL_TOKEN}"
+                  curl -fsS -H "X-Internal-Token: $COGNITION_PY_INTERNAL_TOKEN"
                   http://127.0.0.1:8090/ready | grep -q '"ready":true'
             initialDelaySeconds: 10
             periodSeconds: 10

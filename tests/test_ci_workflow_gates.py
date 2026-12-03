@@ -118,8 +118,14 @@ def test_offline_kubectl_validation_uses_pinned_openapi_and_negative_probe():
     )
     assert 'path == "/openapi/v2"' in discovery
     assert "OPENAPI_SHA256" in discovery
-    assert "unknownFieldMustBeRejected" in workflow
-    assert workflow.count("strict validation accepted an unknown Kubernetes field") == 2
+    assert workflow.count('unknown field "unknownFieldMustBeRejected"') == 3
+    assert workflow.count("strict validation did not reject the unknown Kubernetes field") == 2
+    assert "strict validation did not reject the GatewayClass controllerName type" in workflow
+    assert (
+        "'GatewayClass', 'Gateway', 'HTTPRoute', 'BackendTrafficPolicy', 'Certificate'"
+        in workflow
+    )
+    assert workflow.count("'--crd-schema-dir'") == 2
 
 
 def test_windows_script_gate_pins_kubectl_and_forbids_powershell_skips():
@@ -128,7 +134,9 @@ def test_windows_script_gate_pins_kubectl_and_forbids_powershell_skips():
     assert "script-gates:" in workflow
     assert "runs-on: windows-latest" in workflow
     assert "Azure/setup-kubectl@c0c8b32d33a5244f1e5947304550403b63930415" in workflow
-    assert "version: 'v1.33.3'" in workflow
+    assert "version: 'v1.36.1'" in workflow
+    assert "538f4229eee91a17b34724da7daade7687393d6988e33b723c6c306572c13900" in workflow
+    assert "$version.kustomizeVersion -cne 'v5.8.1'" in workflow
     assert "unexpected kubectl version" in workflow
     assert workflow.count("CRYPTO_REQUIRE_PWSH: '1'") == 2
     assert "name: Pinned kubectl production overlay render" in workflow

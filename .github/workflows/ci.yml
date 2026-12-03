@@ -444,18 +444,42 @@ jobs:
 
       - uses: Azure/setup-kubectl@c0c8b32d33a5244f1e5947304550403b63930415
         with:
-          version: 'v1.33.3'
+          version: 'v1.36.1'
 
       - name: Assert pinned kubectl version
         shell: pwsh
         run: |
-          $version = kubectl version --client -o json | ConvertFrom-Json
-          if ($version.clientVersion.gitVersion -cne "v1.33.3") {
-            throw "unexpected kubectl version: $($version.clientVersion.gitVersion)"
+          $kubectl = (Get-Command kubectl -CommandType Application).Source
+          $digest = (Get-FileHash -LiteralPath $kubectl).Hash.ToLowerInvariant()
+          if ($digest -cne '538f4229eee91a17b34724da7daade7687393d6988e33b723c6c306572c13900') {
+            throw "unexpected kubectl v1.36.1 Windows amd64 SHA-256: $digest"
+          }
+          # Pin the client and bundled Kustomize separately from the native OpenAPI fixture.
+          $version = & $kubectl version --client -o json | ConvertFrom-Json
+          if ($version.clientVersion.gitVersion -cne 'v1.36.1' -or $version.kustomizeVersion -cne 'v5.8.1') {
+            throw "unexpected kubectl version: $($version.clientVersion.gitVersion), Kustomize $($version.kustomizeVersion)"
           }
 
       - name: Install governance test dependencies
         run: python -m pip install pytest PyYAML
+
+      - name: Prepare pinned Kubernetes extension schemas
+        shell: pwsh
+        run: |
+          $schemaDir = Join-Path $env:RUNNER_TEMP 'offline-crd-schemas'
+          New-Item -ItemType Directory -Path $schemaDir | Out-Null
+          $schemaAssets = [ordered]@{
+            'gateway-api-v1.6.1.yaml' = 'https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml'
+            'envoy-gateway-v1.10.0-crds.yaml' = 'https://github.com/envoyproxy/gateway/releases/download/v1.10.0/envoy-gateway-crds.yaml'
+            'cert-manager-v1.21.2.yaml' = 'https://github.com/cert-manager/cert-manager/releases/download/v1.21.2/cert-manager.crds.yaml'
+          }
+          foreach ($asset in $schemaAssets.GetEnumerator()) {
+            Invoke-WebRequest -Uri $asset.Value -OutFile (Join-Path $schemaDir $asset.Key)
+          }
+          $env:GOBIN = Join-Path $env:RUNNER_TEMP 'offline-kube-tools'
+          go install github.com/google/gnostic@v0.7.0
+          if ($LASTEXITCODE -ne 0) { throw 'gnostic installation failed' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $env:GOBIN
 
       - name: Repository governance tests
         run: >-
@@ -479,14 +503,17 @@ jobs:
           $port = 18080
           $readyFile = Join-Path $env:RUNNER_TEMP 'offline-kube-discovery.ready'
           $kubeconfig = Join-Path $env:RUNNER_TEMP 'offline-kubeconfig.yaml'
+          $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-schema-probe.yaml'
+          $schemaDir = Join-Path $env:RUNNER_TEMP 'offline-crd-schemas'
           $discovery = Start-Process python -PassThru -NoNewWindow `
             -ArgumentList @(
               'tests/fake_kubernetes_discovery_server.py',
               '--port', "$port",
-              '--ready-file', $readyFile
+              '--ready-file', ('"' + $readyFile + '"'),
+              '--crd-schema-dir', ('"' + $schemaDir + '"')
             )
           try {
-            for ($attempt = 1; $attempt -le 100; $attempt++) {
+            for ($attempt = 1; $attempt -le 300; $attempt++) {
               if (Test-Path $readyFile) { break }
               if ($discovery.HasExited) { throw 'offline Kubernetes discovery server exited' }
               Start-Sleep -Milliseconds 100
@@ -513,7 +540,6 @@ jobs:
           current-context: offline
           "@ | Set-Content -LiteralPath $kubeconfig -Encoding utf8NoBOM
             $env:KUBECONFIG = $kubeconfig
-            $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-schema-probe.yaml'
             @"
           apiVersion: v1
           kind: ConfigMap
@@ -522,9 +548,9 @@ jobs:
             namespace: crypto
           unknownFieldMustBeRejected: true
           "@ | Set-Content -LiteralPath $invalidManifest -Encoding utf8NoBOM
-            kubectl apply --dry-run=client --validate=strict -f $invalidManifest *> $null
-            if ($LASTEXITCODE -eq 0) {
-              throw "strict validation accepted an unknown Kubernetes field"
+            $validation = (kubectl apply --dry-run=client --validate=strict -f $invalidManifest 2>&1 | Out-String)
+            if ($LASTEXITCODE -eq 0 -or $validation -notmatch 'unknown field "unknownFieldMustBeRejected"') {
+              throw "strict validation did not reject the unknown Kubernetes field: $validation"
             }
 
             ./deploy/scripts/Test-K8sProductionReadiness.ps1 `
@@ -554,8 +580,29 @@ jobs:
               -CorsAllowedOrigins "https://crypto.prod.invalid" `
               -CollectorCorsAllowedOrigins "https://collector.prod.invalid" `
               -MysqlUseSsl "true"
-            if (-not (Test-Path deploy/releases/prod/manifests.yaml)) {
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path deploy/releases/prod/manifests.yaml)) {
               throw "materializer did not produce the production bundle"
+            }
+            kubectl apply --dry-run=client --validate=strict -f deploy/k8s/platform/gatewayclass.yaml
+            if ($LASTEXITCODE -ne 0) { throw 'GatewayClass client dry-run failed' }
+            $gatewayClass = Get-Content -LiteralPath deploy/k8s/platform/gatewayclass.yaml -Raw
+            $invalid = $gatewayClass -replace '(?m)^  controllerName: .+$', '  controllerName: [not-a-string]'
+            Set-Content -LiteralPath $invalidManifest -Value $invalid -Encoding utf8NoBOM
+            $validation = (kubectl apply --dry-run=client --validate=strict -f $invalidManifest 2>&1 | Out-String)
+            if ($LASTEXITCODE -eq 0 -or $validation -notmatch 'GatewayClass\.spec\.controllerName.*expected "string"') {
+              throw "strict validation did not reject the GatewayClass controllerName type: $validation"
+            }
+            $documents = @((Get-Content -LiteralPath deploy/releases/prod/manifests.yaml -Raw) -split '(?m)^---\s*$')
+            $documents += $gatewayClass
+            foreach ($kind in @('GatewayClass', 'Gateway', 'HTTPRoute', 'BackendTrafficPolicy', 'Certificate')) {
+              $document = $documents | Where-Object { $_ -match "(?m)^kind: $kind\s*$" } | Select-Object -First 1
+              if ($null -eq $document) { throw "production render is missing $kind" }
+              $invalid = $document -replace '(?m)^spec:\s*$', "spec:`n  unknownFieldMustBeRejected: true"
+              Set-Content -LiteralPath $invalidManifest -Value $invalid -Encoding utf8NoBOM
+              $validation = (kubectl apply --dry-run=client --validate=strict -f $invalidManifest 2>&1 | Out-String)
+              if ($LASTEXITCODE -eq 0 -or $validation -notmatch 'unknown field "unknownFieldMustBeRejected"') {
+                throw "strict validation did not reject the unknown $kind field: $validation"
+              }
             }
           } finally {
             if ($null -ne $discovery -and -not $discovery.HasExited) {
@@ -565,6 +612,8 @@ jobs:
             Remove-Item deploy/releases/prod/manifests.yaml -ErrorAction SilentlyContinue
             Remove-Item $readyFile, $kubeconfig, $invalidManifest -ErrorAction SilentlyContinue
           }
+          # The final kubectl exit code is from an expected schema rejection.
+          exit 0
 
       - name: Pinned kubectl stage overlay render
         shell: pwsh
@@ -572,14 +621,17 @@ jobs:
           $port = 18081
           $readyFile = Join-Path $env:RUNNER_TEMP 'offline-stage-kube-discovery.ready'
           $kubeconfig = Join-Path $env:RUNNER_TEMP 'offline-stage-kubeconfig.yaml'
+          $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-stage-schema-probe.yaml'
+          $schemaDir = Join-Path $env:RUNNER_TEMP 'offline-crd-schemas'
           $discovery = Start-Process python -PassThru -NoNewWindow `
             -ArgumentList @(
               'tests/fake_kubernetes_discovery_server.py',
               '--port', "$port",
-              '--ready-file', $readyFile
+              '--ready-file', ('"' + $readyFile + '"'),
+              '--crd-schema-dir', ('"' + $schemaDir + '"')
             )
           try {
-            for ($attempt = 1; $attempt -le 100; $attempt++) {
+            for ($attempt = 1; $attempt -le 300; $attempt++) {
               if (Test-Path $readyFile) { break }
               if ($discovery.HasExited) { throw 'offline Kubernetes discovery server exited' }
               Start-Sleep -Milliseconds 100
@@ -606,7 +658,6 @@ jobs:
           current-context: offline
           "@ | Set-Content -LiteralPath $kubeconfig -Encoding utf8NoBOM
             $env:KUBECONFIG = $kubeconfig
-            $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-stage-schema-probe.yaml'
             @"
           apiVersion: v1
           kind: ConfigMap
@@ -615,9 +666,9 @@ jobs:
             namespace: crypto
           unknownFieldMustBeRejected: true
           "@ | Set-Content -LiteralPath $invalidManifest -Encoding utf8NoBOM
-            kubectl apply --dry-run=client --validate=strict -f $invalidManifest *> $null
-            if ($LASTEXITCODE -eq 0) {
-              throw "strict validation accepted an unknown Kubernetes field"
+            $validation = (kubectl apply --dry-run=client --validate=strict -f $invalidManifest 2>&1 | Out-String)
+            if ($LASTEXITCODE -eq 0 -or $validation -notmatch 'unknown field "unknownFieldMustBeRejected"') {
+              throw "strict validation did not reject the unknown Kubernetes field: $validation"
             }
 
             $rendered = (kubectl kustomize deploy/k8s/overlays/stage) -join "`n"

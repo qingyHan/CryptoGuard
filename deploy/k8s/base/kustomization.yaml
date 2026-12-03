@@ -23,4 +23,6 @@ resources:
   - frontend-service.yaml
   - frontend-hpa.yaml
   - frontend-pdb.yaml
-  - ingress.yaml
+  - gateway.yaml
+  - http-routes.yaml
+  - stream-timeouts.yaml

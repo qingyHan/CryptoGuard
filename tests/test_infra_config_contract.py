@@ -1174,7 +1174,7 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
     assert "allowPrivilegeEscalation: false" in deployment
     assert "path: /health" in deployment
     assert "http://127.0.0.1:8090/ready" in deployment
-    assert "X-Internal-Token: ${COGNITION_PY_INTERNAL_TOKEN}" in deployment
+    assert "X-Internal-Token: $COGNITION_PY_INTERNAL_TOKEN" in deployment
     assert "name: crypto-config" in deployment
     assert "name: crypto-secrets" in deployment
     assert "name: crypto-cognition-py" in service
@@ -1217,11 +1217,159 @@ def test_stage_replica_targets_fit_within_hpa_bounds():
         assert min_replicas <= desired_replicas <= max_replicas
 
 
+def test_k8s_public_gateway_routes_cover_public_api_families():
+    gateway = yaml.safe_load((K8S_BASE / "gateway.yaml").read_text(encoding="utf-8"))
+    gateway_class = yaml.safe_load(
+        (K8S_BASE.parent / "platform/gatewayclass.yaml").read_text(encoding="utf-8")
+    )
+    routes = {
+        route["metadata"]["name"]: route["spec"]
+        for route in yaml.safe_load_all(
+            (K8S_BASE / "http-routes.yaml").read_text(encoding="utf-8")
+        )
+    }
+    stream_policy = yaml.safe_load(
+        (K8S_BASE / "stream-timeouts.yaml").read_text(encoding="utf-8")
+    )
+    api_service = yaml.safe_load((K8S_BASE / "api-service.yaml").read_text(encoding="utf-8"))
+    frontend_service = yaml.safe_load(
+        (K8S_BASE / "frontend-service.yaml").read_text(encoding="utf-8")
+    )
+    java_source = ROOT / "crypto-api-service/src/main/java/com/crypto/api"
+    mapping = re.compile(
+        r'(?m)^\s*@(?:Request|Get|Post|Put|Patch|Delete)Mapping\(\s*'
+        r'(?:(?:value|path)\s*=\s*)?"/api/([a-z][a-z-]*)(?=[/"])'
+    )
+    public_families = {
+        f"/api/{family}"
+        for source in java_source.rglob("*Controller.java")
+        for family in mapping.findall(source.read_text(encoding="utf-8"))
+        if family != "internal"
+    }
+    assert public_families
+
+    listeners = {listener["name"]: listener for listener in gateway["spec"]["listeners"]}
+    assert gateway["spec"]["gatewayClassName"] == gateway_class["metadata"]["name"]
+    assert gateway_class["spec"]["controllerName"] == "gateway.envoyproxy.io/gatewayclass-controller"
+    assert (listeners["http"]["protocol"], listeners["http"]["port"]) == ("HTTP", 80)
+    assert (listeners["https"]["protocol"], listeners["https"]["port"]) == ("HTTPS", 443)
+    assert listeners["https"]["tls"]["mode"] == "Terminate"
+    assert all(
+        listener["allowedRoutes"]["namespaces"]["from"] == "Same"
+        for listener in listeners.values()
+    )
+    gateway_name = gateway["metadata"]["name"]
+    assert set(routes) == {"crypto-api", "crypto-streams", "crypto-frontend", "crypto-https-redirect"}
+    for name, spec in routes.items():
+        listener = "http" if name == "crypto-https-redirect" else "https"
+        assert spec["parentRefs"] == [{"name": gateway_name, "sectionName": listener}]
+    assert routes["crypto-https-redirect"]["rules"] == [
+        {"filters": [{"type": "RequestRedirect", "requestRedirect": {"scheme": "https", "statusCode": 308}}]}
+    ]
+
+    api_backend = {
+        "name": api_service["metadata"]["name"],
+        "port": api_service["spec"]["ports"][0]["port"],
+    }
+    frontend_backend = {
+        "name": frontend_service["metadata"]["name"],
+        "port": frontend_service["spec"]["ports"][0]["port"],
+    }
+    public_rules = routes["crypto-api"]["rules"]
+    matches = [match["path"] for rule in public_rules for match in rule["matches"]]
+    assert len(matches) == len(public_families)
+    assert {path["value"] for path in matches} == public_families
+    assert all(path["type"] == "PathPrefix" for path in matches)
+    assert all(rule["backendRefs"] == [api_backend] for rule in public_rules)
+    assert all(rule["timeouts"]["request"] == "0s" for rule in public_rules)
+    assert routes["crypto-streams"]["rules"] == [
+        {
+            "matches": [
+                {"path": {"type": "PathPrefix", "value": "/ws"}},
+                {"path": {"type": "Exact", "value": "/api/cognition/chat/stream"}, "method": "POST"},
+            ],
+            "timeouts": {"request": "0s"},
+            "backendRefs": [api_backend],
+        }
+    ]
+    targets = stream_policy["spec"]["targetRefs"]
+    assert all(
+        item["group"] == "gateway.networking.k8s.io" and item["kind"] == "HTTPRoute"
+        for item in targets
+    )
+    assert {item["name"] for item in targets} == routes.keys() - {"crypto-https-redirect"}
+    assert stream_policy["spec"]["timeout"]["http"]["streamIdleTimeout"] == "3600s"
+    assert routes["crypto-frontend"]["rules"] == [
+        {
+            "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+            "timeouts": {"request": "0s"},
+            "backendRefs": [frontend_backend],
+        }
+    ]
+
+    namespace = yaml.safe_load(
+        (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
+    )["namespace"]
+    gateway_peer = {
+        "namespaceSelector": {
+            "matchLabels": {"kubernetes.io/metadata.name": "envoy-gateway-system"}
+        },
+        "podSelector": {
+            "matchLabels": {
+                "gateway.envoyproxy.io/owning-gateway-name": gateway_name,
+                "gateway.envoyproxy.io/owning-gateway-namespace": namespace,
+            }
+        },
+    }
+    policies = {
+        policy["metadata"]["name"]: policy["spec"]
+        for policy in yaml.safe_load_all(
+            (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
+        )
+    }
+    assert policies["allow-frontend"]["ingress"] == [
+        {
+            "from": [gateway_peer],
+            "ports": [{"protocol": "TCP", "port": frontend_service["spec"]["ports"][0]["targetPort"]}],
+        }
+    ]
+    assert policies["allow-acme-http01-solver"]["podSelector"]["matchLabels"] == {
+        "acme.cert-manager.io/http01-solver": "true"
+    }
+    assert policies["allow-acme-http01-solver"]["ingress"] == [
+        {"from": [gateway_peer], "ports": [{"protocol": "TCP", "port": 8089}]}
+    ]
+    api_ingress = policies["allow-api-service"]["ingress"]
+    assert api_ingress[0]["ports"] == [
+        {"protocol": "TCP", "port": api_service["spec"]["ports"][0]["targetPort"]}
+    ]
+    assert gateway_peer in api_ingress[0]["from"]
+    assert all(
+        {"podSelector": policies["allow-frontend"]["podSelector"]} not in rule.get("from", [])
+        for rule in api_ingress
+    )
+
+
+@pytest.mark.parametrize("environment", ["stage", "prod"])
+def test_k8s_gateway_certificate_matches_listener(environment):
+    overlay = K8S_BASE.parent / "overlays" / environment
+    kustomization = yaml.safe_load((overlay / "kustomization.yaml").read_text(encoding="utf-8"))
+    assert "certificate.yaml" in kustomization["resources"]
+    certificate = yaml.safe_load((overlay / "certificate.yaml").read_text(encoding="utf-8"))
+    changes = {
+        patch["path"]: patch["value"]
+        for patch in yaml.safe_load((overlay / "gateway-patch.yaml").read_text(encoding="utf-8"))
+    }
+    assert certificate["spec"]["dnsNames"] == [changes["/spec/listeners/1/hostname"]]
+    assert changes["/spec/listeners/0/hostname"] == changes["/spec/listeners/1/hostname"]
+    assert certificate["spec"]["secretName"] == changes["/spec/listeners/1/tls/certificateRefs/0/name"]
+    assert certificate["spec"]["issuerRef"]["kind"] == "ClusterIssuer"
+
+
 def test_stage_and_production_networking_are_explicit_and_production_like():
     configmap = yaml.safe_load(
         (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
     )
-    ingress = yaml.safe_load((K8S_BASE / "ingress.yaml").read_text(encoding="utf-8"))
     policies = list(
         yaml.safe_load_all(
             (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
@@ -1251,23 +1399,31 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     )
     assert "SYMBOL_MAPPING_AUTH_URL" not in configmap["data"]
     assert "SYMBOL_MAPPING_AUTH_USERNAME" not in configmap["data"]
-    assert ingress["spec"]["ingressClassName"] == "nginx"
     guard = 'if ($uri ~* "^/api/internal(?:/|$)") {'
-    ingress_snippet = ingress["metadata"]["annotations"][
-        "nginx.ingress.kubernetes.io/configuration-snippet"
-    ]
     compose_proxy = (ROOT / "docker/nginx/nginx.conf").read_text(encoding="utf-8")
-    for config in (ingress_snippet, compose_proxy):
-        assert re.search(re.escape(guard) + r"\s*return 404;\s*}", config)
+    assert re.search(re.escape(guard) + r"\s*return 404;\s*}", compose_proxy)
 
     collector_policy = next(
         policy for policy in policies if policy["metadata"]["name"] == "allow-collector"
     )
+    api_policy = next(
+        policy for policy in policies if policy["metadata"]["name"] == "allow-api-service"
+    )
+    api_service = yaml.safe_load((K8S_BASE / "api-service.yaml").read_text(encoding="utf-8"))
+    api_port = api_service["spec"]["ports"][0]["targetPort"]
+    api_ports = [{"protocol": "TCP", "port": api_port}]
+    assert api_policy["spec"]["podSelector"] == {
+        "matchLabels": api_service["spec"]["selector"]
+    }
+    assert any(
+        {"podSelector": collector_policy["spec"]["podSelector"]} in rule["from"]
+        and rule["ports"] == api_ports
+        for rule in api_policy["spec"]["ingress"]
+    )
     collector_egress = collector_policy["spec"]["egress"]
     assert any(
-        rule.get("to", [{}])[0].get("podSelector", {}).get("matchLabels", {}).get("app")
-        == "crypto-api"
-        and {port["port"] for port in rule["ports"]} == {8080}
+        {"podSelector": api_policy["spec"]["podSelector"]} in rule.get("to", [])
+        and rule["ports"] == api_ports
         for rule in collector_egress
     )
     assert any(
@@ -1288,7 +1444,7 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
         "secret-delete-patch.yaml",
         "collector-hpa-patch.yaml",
         "model-artifacts-pvc-patch.yaml",
-        "ingress-patch.yaml",
+        "gateway-patch.yaml",
         "external-mysql-egress-patch.yaml",
         "external-clickhouse-egress-patch.yaml",
         "external-redis-egress-patch.yaml",
@@ -1300,7 +1456,7 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     }
     assert {
         "model-artifacts-pvc-patch.yaml",
-        "ingress-patch.yaml",
+        "gateway-patch.yaml",
         "external-mysql-egress-patch.yaml",
         "external-clickhouse-egress-patch.yaml",
         "external-redis-egress-patch.yaml",

@@ -1,0 +1,9 @@
+- op: replace
+  path: /spec/listeners/0/hostname
+  value: ${STAGE_INGRESS_HOST}
+- op: replace
+  path: /spec/listeners/1/hostname
+  value: ${STAGE_INGRESS_HOST}
+- op: replace
+  path: /spec/listeners/1/tls/certificateRefs/0/name
+  value: crypto-stage-tls
