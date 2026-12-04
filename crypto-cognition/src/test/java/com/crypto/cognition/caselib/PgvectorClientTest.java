@@ -4,13 +4,17 @@ import com.crypto.cognition.caselib.model.CaseRecord;
 import com.crypto.cognition.caselib.model.CaseOutcome;
 import com.crypto.cognition.evidence.model.CaseReader;
 import com.crypto.cognition.evidence.model.CaseReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.core.RowMapper;
 
+import javax.sql.DataSource;
+
 import java.sql.ResultSet;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -23,10 +27,16 @@ import static org.mockito.Mockito.*;
 /** 通过真实 JDBC 回调边界验证参数与映射；不反射私有实现维持覆盖率。 */
 class PgvectorClientTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final PgvectorClient repository = new PgvectorClient(jdbc);
+    private final PostgresCaseReads reads = new PostgresCaseReads(jdbc, mock(DataSource.class), 2, Duration.ofSeconds(5));
+    private final PgvectorClient repository = new PgvectorClient(jdbc, reads);
     private final CaseReference reference = new CaseReference(1, "case-1", 2);
     private final CaseReader reader = new CaseReader(1, 7, false);
     private final LocalDateTime at = LocalDateTime.of(2026, 5, 21, 12, 0, 0, 123456789);
+
+    @AfterEach
+    void closeReads() {
+        reads.close();
+    }
 
     @Test
     void saveBindsTheFullRepresentationAndUtcWallClockWithoutReplacingAnExistingIdentity() {

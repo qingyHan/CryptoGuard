@@ -541,6 +541,8 @@ public class InternalDataController {
                     "representation", "case-technical-30d-l2",
                     "provenance", "DERIVED",
                     "source", "postgres/cog_case_library");
+        } catch (CognitionRequestBudget.Expired expired) {
+            throw expired;
         } catch (Exception e) {
             log.warn("internal/cases/recall failed: reason={}", failureReason(e));
             return ResponseEntity.status(503).body(Map.of(

@@ -32,10 +32,12 @@ public class PgvectorClient {
     private static final Set<String> NON_COMPLETED_STATUSES = Set.of("WAITING_DATA", "DATA_UNAVAILABLE", "FAILED");
 
     private final JdbcTemplate jdbcTemplate;
+    private final PostgresCaseReads reads;
 
     @Autowired
-    public PgvectorClient(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbcTemplate) {
+    public PgvectorClient(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbcTemplate, PostgresCaseReads reads) {
         this.jdbcTemplate = jdbcTemplate;
+        this.reads = reads;
     }
 
     public Optional<CaseAnchor> findAnchor(CaseReference reference) {
@@ -43,10 +45,10 @@ public class PgvectorClient {
                 + "(representation_version = ? AND representation_digest = ? "
                 + "AND representation_vector IS NOT NULL) AS representation_ready "
                 + "FROM cog_case_library WHERE case_id = ?";
-        return jdbcTemplate.query(sql, (rs, rowNum) -> new CaseAnchor(referenceOf(rs), rs.getObject("owner_id", Long.class),
+        return reads.query(() -> jdbcTemplate.query(sql, (rs, rowNum) -> new CaseAnchor(referenceOf(rs), rs.getObject("owner_id", Long.class),
                 rs.getString("symbol"), rs.getObject("trigger_time", LocalDateTime.class), rs.getString("event_type"),
                 rs.getString("message"), rs.getBoolean("representation_ready")),
-                REPRESENTATION_VERSION, REPRESENTATION_DIGEST, reference.caseId()).stream().findFirst();
+                REPRESENTATION_VERSION, REPRESENTATION_DIGEST, reference.caseId()).stream().findFirst());
     }
 
     /** 原子认领事件身份；并发重复不会改写已保存向量，异常必须传播。 */
@@ -99,7 +101,7 @@ public class PgvectorClient {
                 + "AND anchor.representation_digest = ? AND anchor.representation_vector IS NOT NULL "
                 + "AND anchor.tenant_id = ? AND anchor.event_id = ? AND anchor.event_revision = ? "
                 + "AND (anchor.owner_id IS NULL OR anchor.owner_id = ? OR ?)";
-        return jdbcTemplate.query(sql, (org.springframework.jdbc.core.ResultSetExtractor<Optional<List<CaseRecord>>>) rs -> {
+        return reads.query(() -> jdbcTemplate.query(sql, (org.springframework.jdbc.core.ResultSetExtractor<Optional<List<CaseRecord>>>) rs -> {
             if (!rs.next()) return Optional.empty();
             List<CaseRecord> records = new ArrayList<>();
             CaseRecordRowMapper mapper = new CaseRecordRowMapper();
@@ -109,7 +111,7 @@ public class PgvectorClient {
             return Optional.of(List.copyOf(records));
         }, OUTCOME_VERSION, REPRESENTATION_VERSION, REPRESENTATION_DIGEST, reader.userId(), reader.admin(), Math.max(1, Math.min(k, 100)),
                 reference.caseId(), REPRESENTATION_VERSION, REPRESENTATION_DIGEST, reader.tenantId(),
-                reference.eventId(), reference.eventRevision(), reader.userId(), reader.admin());
+                reference.eventId(), reference.eventRevision(), reader.userId(), reader.admin()));
     }
 
     /**

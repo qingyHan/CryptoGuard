@@ -10,6 +10,7 @@ import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.model.CaseReference;
 import com.crypto.cognition.evidence.model.CaseReader;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.api.security.AuthContext;
 import com.crypto.common.entity.KlineData;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -35,6 +36,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.file.Path;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -43,6 +45,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -65,6 +68,7 @@ class CaseRecallPostgresIntegrationTest {
 
     private final CaseReader reader = new CaseReader(1, 7, false);
     private HikariDataSource dataSource;
+    private PostgresCaseReads reads;
     private JdbcTemplate jdbc;
     private PgvectorClient repository;
     private CaseLibraryService service;
@@ -87,7 +91,8 @@ class CaseRecallPostgresIntegrationTest {
                 .execute(dataSource);
         jdbc = new JdbcTemplate(dataSource);
         jdbc.execute("TRUNCATE TABLE cog_case_library");
-        repository = new PgvectorClient(jdbc);
+        reads = new PostgresCaseReads(jdbc, dataSource, 2, Duration.ofSeconds(5));
+        repository = new PgvectorClient(jdbc, reads);
         var properties = new CognitionProperties(); properties.setEnabled(true); properties.getCaselib().setEnabled(true);
         klines = mock(KlineSource.class);
         vectorizer = mock(FeatureVectorizer.class);
@@ -95,7 +100,45 @@ class CaseRecallPostgresIntegrationTest {
     }
 
     @AfterEach
-    void closePool() { SecurityContextHolder.clearContext(); if (dataSource != null) dataSource.close(); }
+    void closePool() {
+        SecurityContextHolder.clearContext();
+        if (reads != null) reads.close();
+        if (dataSource != null) dataSource.close();
+    }
+
+    @Test
+    void expiredRecallCancelsThePostgresQueryBeforeTheLockIsReleased() throws Exception {
+        repository.saveIfAbsent(record("anchor", 0));
+        assertTrue(service.recallSaved("anchor", 1, reader, 5).available());
+        String blockedSql = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                + "AND state = 'active' AND wait_event_type = 'Lock' AND query LIKE 'SELECT matches.%'";
+        try (var caller = Executors.newSingleThreadExecutor(); var lock = dataSource.getConnection()) {
+            lock.setAutoCommit(false);
+            try (var statement = lock.createStatement()) {
+                statement.execute("LOCK TABLE cog_case_library IN ACCESS EXCLUSIVE MODE");
+            }
+            try {
+                var budget = CognitionRequestBudget.start(Duration.ofSeconds(2));
+                var recall = caller.submit(() -> budget.run(() -> service.recallSaved("anchor", 1, reader, 5)));
+                long inspectionEnds = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500);
+                while (jdbc.queryForObject(blockedSql, Integer.class) == 0 && System.nanoTime() < inspectionEnds) {
+                    Thread.sleep(20);
+                }
+                assertEquals(1, jdbc.queryForObject(blockedSql, Integer.class));
+                var failure = assertThrows(ExecutionException.class, () -> recall.get(2, TimeUnit.SECONDS));
+                assertInstanceOf(CognitionRequestBudget.Expired.class, failure.getCause());
+                long cancelEnds = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                while (jdbc.queryForObject(blockedSql, Integer.class) != 0 && System.nanoTime() < cancelEnds) {
+                    Thread.sleep(20);
+                }
+                assertEquals(0, jdbc.queryForObject(blockedSql, Integer.class));
+            } finally {
+                lock.rollback();
+            }
+        }
+        assertEquals("0", jdbc.queryForObject("SHOW statement_timeout", String.class));
+        assertTrue(service.recallSaved("anchor", 1, reader, 5).available());
+    }
 
     @Test
     void sourceAndCallbackUseTheSameStoredRepresentationAndQualification() {
