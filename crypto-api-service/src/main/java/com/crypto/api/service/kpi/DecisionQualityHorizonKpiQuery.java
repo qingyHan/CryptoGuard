@@ -19,6 +19,7 @@ final class DecisionQualityHorizonKpiQuery {
     }
 
     List<DecisionQualityHorizonKpi> query(
+            long tenantId,
             String dimensionFilterClause,
             String currentWindowCondition,
             String previousWindowCondition,
@@ -67,9 +68,9 @@ final class DecisionQualityHorizonKpiQuery {
                 + "countIf(" + previousEligible + ") AS previous_sample_count, "
                 + "if(countIf(" + previousEligible + ") = 0, 0.0, avgIf(" + previousNetReturn + ", "
                 + previousEligible + ")) AS previous_avg_net_aligned_return_bps "
-                + "FROM ads_decision_quality_horizon_fact"
+                + "FROM ads_decision_quality_horizon_fact WHERE tenant_id IN (?, 0)"
                 + (dimensionFilterClause == null || dimensionFilterClause.isBlank()
-                ? "" : " WHERE " + dimensionFilterClause)
+                ? "" : " AND " + dimensionFilterClause)
                 + " GROUP BY decision_source, outcome_horizon_minutes"
                 + " ORDER BY decision_source ASC, outcome_horizon_minutes ASC";
         try {
@@ -131,7 +132,7 @@ final class DecisionQualityHorizonKpiQuery {
                             .build());
                 }
                 return List.copyOf(rows);
-            });
+            }, tenantId);
         } catch (RuntimeException failure) {
             throw new ClickHouseQueryException("queryDecisionQualityHorizonKpi", failure);
         }

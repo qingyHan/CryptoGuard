@@ -164,7 +164,8 @@ public class PaperTradingAutoFeedScheduler {
                 snapshot.getSymbol(),
                 Math.max(0L, nowMs - startedAtMs),
                 nowMs,
-                extra);
+                extra,
+                snapshot.getTenantId());
     }
 
     private String normalizeSignalSource(String signalSource) {

@@ -71,7 +71,7 @@ public class ReleaseGateService {
                     "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome",
                     "model_version", "feature_version", "decision_id", "decided_at", "evaluation_ts")),
             Map.entry("ads_decision_trace_event", List.of(
-                    "event_time", "event_type", "decision_trace_id", "decision_source",
+                    "tenant_id", "event_time", "event_type", "decision_trace_id", "decision_source",
                     "event_role", "alert_id", "symbol", "decision_trigger_ts_ms",
                     "feedback_action", "outcome_mode", "risk_metric_type",
                     "outcome_provenance", "advisory_only",
@@ -83,7 +83,7 @@ public class ReleaseGateService {
                     "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
                     "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_evaluated_at_ms")),
             Map.entry("ads_decision_quality_fact", List.of(
-                    "decision_trace_id", "decision_source", "symbol", "alert_id",
+                    "tenant_id", "decision_trace_id", "decision_source", "symbol", "alert_id",
                     "first_event_time", "last_event_time", "decision_trigger_ts_ms",
                     "suggestion_event_count", "feedback_event_count", "evidence_interaction_count",
                     "has_suggestion", "has_feedback", "has_evidence_interaction", "has_outcome",
@@ -97,13 +97,13 @@ public class ReleaseGateService {
                     "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
                     "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_evaluated_at_ms")),
             Map.entry("ads_decision_quality_horizon_fact", List.of(
-                    "decision_trace_id", "decision_source", "symbol", "decision_trigger_ts_ms",
+                    "tenant_id", "decision_trace_id", "decision_source", "symbol", "decision_trigger_ts_ms",
                     "account_id", "feed_mode", "signal", "signal_source", "strategy_type", "timeframe",
                     "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
                     "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_mode",
                     "risk_metric_type", "outcome_provenance", "outcome_evaluated_at_ms")),
             Map.entry("ads_paper_trading_fixed_horizon_outcome_1m", List.of(
-                    "decision_trace_id", "symbol", "account_id", "feed_mode",
+                    "tenant_id", "decision_trace_id", "symbol", "account_id", "feed_mode",
                     "signal", "signal_source", "strategy_type", "timeframe",
                     "horizon_minutes", "decision_trigger_ts_ms", "entry_time", "exit_time",
                     "entry_price", "exit_price", "return_bps", "aligned_return_bps",

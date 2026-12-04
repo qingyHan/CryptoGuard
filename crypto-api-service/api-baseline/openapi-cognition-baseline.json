@@ -678,6 +678,26 @@
               }
             }
           },
+          "400": {
+            "description": "模拟盘账户标识格式无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "模拟盘账户不存在或不可访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            }
+          },
           "500": {
             "description": "KPI 查询执行失败",
             "content": {

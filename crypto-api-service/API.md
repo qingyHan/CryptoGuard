@@ -426,6 +426,10 @@ scope 和短有效期；Sidecar 在签名密钥启用时拒绝缺失、过期、
 `acceptCount`、`rejectCount`、`unsureCount`、兼容旧字段 `holdCount`，以及
 `acceptedRecommendationRate=acceptCount/totalDecisions`。其中 `unsureCount` 合并统计当前前端提交的
 `UNSURE` 与历史兼容的 `HOLD`，用于 Accepted Recommendation Rate 闭环。
+`ADMIN` 与 `OPS` 读取的反馈、对话、简报和模拟盘统计只包含本租户已确认归属的数据。
+决策质量还包含共享的市场模型信号。月报中的全局建议接受率沿用独立基准。
+`paperTradingAccountId` 和 `decisionQualityAccountId` 均先按模拟盘账户权限校验。
+格式错误返回 400，账户不存在或不可见返回 404。
 `/api/cognition/kpi/event` 的请求字段 `extra` 必须是 JSON 对象字符串；缺失、空白、非法 JSON 或非对象 JSON
 会在服务端规范化为 `{}` 后写入 `cog_kpi_event.extra_json`。该规范化只保护 KPI read model 的
 `JSONExtract*` / `JSONHas` 聚合稳定性，不会阻断用户主流程，也不会触发交易、策略参数变更、通知发送或资金动作。

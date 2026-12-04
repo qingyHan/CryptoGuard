@@ -90,6 +90,7 @@ public class PaperTradingFeedService {
         } else {
             persistence.commitFeed(prepared);
         }
+        next.setTenantId(prepared.position().getTenantId());
         next.setUpdatedAt(DateTimeUtil.utcDateTimeToTimestamp(prepared.position().getUpdatedAt()));
         return next;
     }

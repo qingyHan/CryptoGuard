@@ -75,6 +75,7 @@ class FeedbackLoggerTest {
                 argCaptor.capture(),
                 argCaptor.capture(),
                 argCaptor.capture(),
+                argCaptor.capture(),
                 argCaptor.capture()
         );
 
@@ -87,6 +88,7 @@ class FeedbackLoggerTest {
         assertEquals("ACCEPT", values.get(5));
         assertEquals(15000L, values.get(6));
         assertEquals("Looks solid", values.get(7));
+        assertEquals(event.tenantId(), values.get(8));
     }
 
     @Test
@@ -102,7 +104,7 @@ class FeedbackLoggerTest {
     private static FeedbackEvent feedback() {
         LocalDateTime trigger = LocalDateTime.of(2026, 5, 21, 12, 0);
         return new FeedbackEvent("alert-123", "BTC_USDT", trigger, trigger.plusSeconds(5),
-                trigger.plusSeconds(15), FeedbackEvent.DecisionAction.ACCEPT, "Looks solid");
+                trigger.plusSeconds(15), FeedbackEvent.DecisionAction.ACCEPT, "Looks solid", 7L);
     }
 
     @Configuration

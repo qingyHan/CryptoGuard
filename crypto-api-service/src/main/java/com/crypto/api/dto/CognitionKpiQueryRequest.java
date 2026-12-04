@@ -1,5 +1,9 @@
 package com.crypto.api.dto;
 
+import com.crypto.api.exception.BusinessException;
+
+import java.util.regex.Pattern;
+
 /**
  * 认知 KPI 查询范围。
  *
@@ -10,6 +14,8 @@ public record CognitionKpiQueryRequest(
         PaperTradingFilters paperTrading,
         DecisionQualityFilters decisionQuality) {
 
+    private static final Pattern ACCOUNT_ID = Pattern.compile("[A-Za-z0-9._:-]{1,80}");
+
     public CognitionKpiQueryRequest {
         paperTrading = paperTrading == null ? PaperTradingFilters.empty() : paperTrading;
         decisionQuality = decisionQuality == null ? DecisionQualityFilters.empty() : decisionQuality;
@@ -17,6 +23,18 @@ public record CognitionKpiQueryRequest(
 
     public static CognitionKpiQueryRequest empty() {
         return new CognitionKpiQueryRequest(null, null, null);
+    }
+
+    /** 省略时不限定账户，明确提供时须使用有效标识。 */
+    public static String normalizeAccountId(String accountId) {
+        if (accountId == null) {
+            return null;
+        }
+        String normalized = accountId.trim();
+        if (!ACCOUNT_ID.matcher(normalized).matches()) {
+            throw BusinessException.badRequest("模拟盘账户标识格式无效");
+        }
+        return normalized;
     }
 
     public record PaperTradingFilters(

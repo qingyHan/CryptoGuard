@@ -137,7 +137,9 @@ class AlertBriefServiceTest {
                 cognitionPyClient, alertRecordMapper, webSocketPushService, kpiEventService, Runnable::run);
         AlertRecord alert = buildAlert();
         when(cognitionPyClient.generateBrief(any())).thenReturn(Map.of("alertId", "alert-brief-1", "summary", "s"));
-        when(alertRecordMapper.selectById(alert.getId())).thenReturn(AlertRecordPO.fromDTO(alert));
+        AlertRecordPO persisted = AlertRecordPO.fromDTO(alert);
+        persisted.setTenantId(31L);
+        when(alertRecordMapper.selectById(alert.getId())).thenReturn(persisted);
         when(alertRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         org.mockito.Mockito.doThrow(new IllegalStateException("alert_brief_broker_publish_failed"))
                 .when(webSocketPushService).pushAlertBrief(any(), any(), any());
@@ -145,7 +147,7 @@ class AlertBriefServiceTest {
         service.submitBriefGeneration(alert);
 
         verify(alertRecordMapper).update(org.mockito.ArgumentMatchers.isNull(), any());
-        verify(kpiEventService).recordEvent(any(), any(), any(), any(), any(), any());
+        verify(kpiEventService).recordEvent(any(), any(), any(), any(), any(), any(), eq(31L));
     }
 
     @Test
@@ -295,7 +297,8 @@ class AlertBriefServiceTest {
                 org.mockito.ArgumentMatchers.eq("BTC-USDT"),
                 org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.eq(1_787_000_000_000L),
-                extraCaptor.capture()
+                extraCaptor.capture(),
+                eq(7L)
         );
         assertEquals(2, extraCaptor.getValue().get("evidenceRefCount"));
         assertEquals(1L, extraCaptor.getValue().get("provenanceWarningCount"));
@@ -338,7 +341,7 @@ class AlertBriefServiceTest {
                 org.mockito.ArgumentMatchers.eq("BTC-USDT"),
                 org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.eq(1_787_000_000_000L),
-                extraCaptor.capture());
+                extraCaptor.capture(), eq(7L));
         assertEquals(false, extraCaptor.getValue().get("grounded"));
         assertEquals(0, extraCaptor.getValue().get("evidenceCount"));
         assertEquals("project_evidence_unavailable", extraCaptor.getValue().get("dataMissingReason"));
@@ -387,7 +390,8 @@ class AlertBriefServiceTest {
                 org.mockito.ArgumentMatchers.eq("BTC-USDT"),
                 org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.eq(1_787_000_000_000L),
-                any()
+                any(),
+                eq(7L)
         );
     }
 

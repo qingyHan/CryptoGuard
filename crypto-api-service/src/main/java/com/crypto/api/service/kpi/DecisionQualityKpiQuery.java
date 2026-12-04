@@ -43,13 +43,14 @@ public class DecisionQualityKpiQuery {
     }
 
     public CognitionKpiResponse query(
+            long tenantId,
             String symbol,
             CognitionKpiQueryRequest.DecisionQualityFilters filters) {
         CognitionKpiQueryRequest.DecisionQualityFilters safeFilters = filters == null
                 ? CognitionKpiQueryRequest.DecisionQualityFilters.empty()
                 : filters;
         return queryDecisionQualityFactKpi(decisionQualityKpiScope(
-                symbol, safeFilters));
+                tenantId, symbol, safeFilters));
     }
 
     private CognitionKpiResponse queryDecisionQualityFactKpi(DecisionQualityKpiScope scope) {
@@ -121,9 +122,9 @@ public class DecisionQualityKpiQuery {
                 scope.outcomeFilterCondition() + " AND isNotNull(outcome_evaluated_at_ms) " +
                 "      AND outcome_evaluated_at_ms >= decision_trigger_ts_ms)) " +
                 "      as decision_quality_latest_outcome_evaluated_at_ms " +
-                "  FROM ads_decision_quality_fact";
+                "  FROM ads_decision_quality_fact WHERE tenant_id IN (?, 0)";
         if (!scope.filterClause().isBlank()) {
-            sql = sql + " WHERE " + scope.filterClause();
+            sql = sql + " AND " + scope.filterClause();
         }
 
         CognitionKpiResponse kpi;
@@ -186,7 +187,7 @@ public class DecisionQualityKpiQuery {
                             .build();
                 }
                 return emptyDecisionQualityFactKpi(scope);
-            });
+            }, scope.tenantId());
         } catch (RuntimeException failure) {
             throw new ClickHouseQueryException("queryDecisionQualityFactKpi", failure);
         }
@@ -195,6 +196,7 @@ public class DecisionQualityKpiQuery {
         }
         kpi.setDecisionQualitySourceBreakdown(queryDecisionQualitySourceBreakdown(scope));
         kpi.setDecisionQualityHorizonBreakdown(horizonKpiQuery.query(
+                scope.tenantId(),
                 scope.horizonDimensionFilterClause(),
                 scope.currentWindowCondition(),
                 scope.previousWindowCondition(),
@@ -350,9 +352,9 @@ public class DecisionQualityKpiQuery {
                 "      'ready_for_review') as readiness_reason, " +
                 "    " + DECISION_QUALITY_MIN_SUGGESTION_COUNT + " as min_suggestion_count, " +
                 "    " + DECISION_QUALITY_MAX_SYNTHETIC_OUTCOME_RATE + " as max_synthetic_outcome_rate " +
-                "  FROM ads_decision_quality_fact ";
+                "  FROM ads_decision_quality_fact WHERE tenant_id IN (?, 0)";
         if (!scope.sourceBreakdownFilterClause().isBlank()) {
-            sql = sql + " WHERE " + scope.sourceBreakdownFilterClause();
+            sql = sql + " AND " + scope.sourceBreakdownFilterClause();
         }
         sql = sql +
                 " GROUP BY decision_source " +
@@ -408,7 +410,7 @@ public class DecisionQualityKpiQuery {
                             .build());
                 }
                 return List.copyOf(rows);
-            });
+            }, scope.tenantId());
         } catch (RuntimeException failure) {
             throw new ClickHouseQueryException("queryDecisionQualitySourceKpi", failure);
         }
@@ -452,10 +454,12 @@ public class DecisionQualityKpiQuery {
     }
 
     private DecisionQualityKpiScope decisionQualityKpiScope(
+            long tenantId,
             String symbol,
             CognitionKpiQueryRequest.DecisionQualityFilters filters
     ) {
         return new DecisionQualityKpiScope(
+                tenantId,
                 normalizeKpiSymbol(symbol),
                 normalizeDecisionQualityOutcomeHorizonMinutes(filters.outcomeHorizonMinutes()),
                 normalizeDecisionQualityLookbackHours(filters.lookbackHours()),
@@ -463,7 +467,7 @@ public class DecisionQualityKpiQuery {
                 normalizeDecisionQualityDimension(filters.signalSource(), 80),
                 normalizeDecisionQualityDimension(filters.strategyType(), 80),
                 normalizeDecisionQualityDimension(filters.interval(), 20),
-                normalizeDecisionQualityDimension(filters.accountId(), 80)
+                CognitionKpiQueryRequest.normalizeAccountId(filters.accountId())
         );
     }
 
@@ -538,6 +542,7 @@ public class DecisionQualityKpiQuery {
     }
 
     private record DecisionQualityKpiScope(
+            long tenantId,
             String symbol,
             Integer outcomeHorizonMinutes,
             Integer lookbackHours,

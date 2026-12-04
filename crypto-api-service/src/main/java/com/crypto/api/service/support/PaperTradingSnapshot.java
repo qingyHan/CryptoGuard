@@ -50,6 +50,9 @@ public class PaperTradingSnapshot {
     private BigDecimal positionSize;
 
     @JsonIgnore
+    private Long tenantId;
+
+    @JsonIgnore
     private BacktestTradingEngine.State engineState;
 
     @JsonIgnore

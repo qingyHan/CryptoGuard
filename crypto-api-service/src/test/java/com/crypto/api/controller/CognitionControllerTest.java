@@ -14,6 +14,7 @@ import com.crypto.api.service.kpi.AgentExperienceKpiQuery;
 import com.crypto.api.service.kpi.DecisionQualityKpiQuery;
 import com.crypto.api.service.kpi.FeedbackKpiQuery;
 import com.crypto.api.service.kpi.PaperTradingKpiQuery;
+import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import com.crypto.cognition.logging.DecisionQualitySourceKpi;
@@ -21,6 +22,7 @@ import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.logging.FeedbackRequest;
 import com.crypto.cognition.logging.FeedbackEvent;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.why.WhyEngineService;
@@ -97,6 +99,7 @@ class CognitionControllerTest {
     private ObjectMapper objectMapper;
     private FeedbackLogger feedbackLogger;
     private JdbcTemplate clickHouseJdbcTemplate;
+    private PaperTradingPersistenceService paperTradingPersistenceService;
     private KpiEventService kpiEventService;
     private CognitionPyClient cognitionPyClient;
     private CepRuleCompiler cepRuleCompiler;
@@ -117,6 +120,7 @@ class CognitionControllerTest {
         alertService = mock(AlertService.class);
         feedbackLogger = mock(FeedbackLogger.class);
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
+        paperTradingPersistenceService = mock(PaperTradingPersistenceService.class);
         kpiEventService = mock(KpiEventService.class);
         cognitionPyClient = mock(CognitionPyClient.class);
         cepRuleCompiler = mock(CepRuleCompiler.class);
@@ -151,7 +155,8 @@ class CognitionControllerTest {
                         new FeedbackKpiQuery(clickHouseJdbcTemplate),
                         new AgentExperienceKpiQuery(clickHouseJdbcTemplate),
                         new DecisionQualityKpiQuery(clickHouseJdbcTemplate),
-                        new PaperTradingKpiQuery(clickHouseJdbcTemplate)),
+                        new PaperTradingKpiQuery(clickHouseJdbcTemplate),
+                        paperTradingPersistenceService),
                 kpiEventService,
                 cognitionPyClient,
                 cepRuleCompiler,
@@ -196,7 +201,7 @@ class CognitionControllerTest {
         assertEquals(1001L, payload.get("userId"));
         verify(kpiEventService).recordEvent(
                 eq("agent_chat_response"), eq("request-0001"), eq("ETH-USDT"),
-                eq(null), anyLong(), anyMap());
+                eq(null), anyLong(), anyMap(), eq(1L));
         assertEquals("ETH-USDT", payload.get("symbol"));
     }
 
@@ -555,7 +560,8 @@ class CognitionControllerTest {
                         new FeedbackKpiQuery(clickHouseJdbcTemplate),
                         new AgentExperienceKpiQuery(clickHouseJdbcTemplate),
                         new DecisionQualityKpiQuery(clickHouseJdbcTemplate),
-                        new PaperTradingKpiQuery(clickHouseJdbcTemplate)),
+                        new PaperTradingKpiQuery(clickHouseJdbcTemplate),
+                        paperTradingPersistenceService),
                 kpiEventService, cognitionPyClient, cepRuleCompiler, cepRuleDryRunService,
                 counterfactualReplayService, replayShareService,
                 new DqDiagnosisService(cognitionSidecarGateway, mock(CognitionSidecarOutcomeRecorder.class)),
@@ -786,6 +792,7 @@ class CognitionControllerTest {
         var feedback = ArgumentCaptor.forClass(FeedbackEvent.class);
         verify(feedbackLogger).logFeedbackAsync(feedback.capture());
         FeedbackEvent event = feedback.getValue();
+        assertEquals(1L, event.tenantId());
         assertEquals("alert-123", event.alertId());
         assertEquals("BTC-USDT", event.symbol());
         assertEquals(trigger, event.alertTime());
@@ -838,7 +845,8 @@ class CognitionControllerTest {
                         request.getSymbol(),
                         request.getLatencyMs(),
                         request.getClientTs(),
-                        request.getExtra()
+                        request.getExtra(),
+                        1L
                 );
 
         ApiResponse<Void> response = controller.trackKpiEvent(request);
@@ -850,7 +858,8 @@ class CognitionControllerTest {
                 request.getSymbol(),
                 request.getLatencyMs(),
                 request.getClientTs(),
-                request.getExtra()
+                request.getExtra(),
+                1L
         );
     }
 
@@ -871,7 +880,8 @@ class CognitionControllerTest {
                         request.getSymbol(),
                         request.getLatencyMs(),
                         request.getClientTs(),
-                        request.getExtra()
+                        request.getExtra(),
+                        1L
                 );
         Logger logger = (Logger) LoggerFactory.getLogger(CognitionController.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -1088,7 +1098,7 @@ class CognitionControllerTest {
                 .paperTradingFixedHorizonRiskMetricType("MAX_ADVERSE_EXCURSION")
                 .build();
 
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
                     ResultSetExtractor<?> extractor = invocation.getArgument(1);
@@ -1535,9 +1545,13 @@ class CognitionControllerTest {
 
     @Test
     void shouldFilterPaperTradingAndDecisionQualityKpiByDecisionContextScope() {
+        when(paperTradingPersistenceService.requireAccessibleAccountId("PAPER-1234567890"))
+                .thenReturn("paper-1234567890");
+        when(paperTradingPersistenceService.requireAccessibleAccountId("paper-1234567890"))
+                .thenReturn("paper-1234567890");
         AtomicInteger decisionQualityScopeQueryCount = new AtomicInteger(0);
         AtomicBoolean fixedHorizonScopeQueried = new AtomicBoolean(false);
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
                     ResultSetExtractor<?> extractor = invocation.getArgument(1);
@@ -1631,7 +1645,7 @@ class CognitionControllerTest {
                 "system",
                 "manual",
                 "1m",
-                "paper-1234567890",
+                " PAPER-1234567890 ",
                 "30",
                 "72",
                 null,
@@ -1674,7 +1688,7 @@ class CognitionControllerTest {
     @Test
     void shouldFilterDecisionQualityKpiByOutcomeEvaluationWindowAnchor() {
         AtomicInteger decisionQualityScopeQueryCount = new AtomicInteger(0);
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
                     ResultSetExtractor<?> extractor = invocation.getArgument(1);
@@ -1737,7 +1751,7 @@ class CognitionControllerTest {
                 "bad source'",
                 "bad/type",
                 "1 minute",
-                "account id"
+                null
         );
 
         assertEquals(200, response.getCode());
@@ -1754,7 +1768,7 @@ class CognitionControllerTest {
 
     @Test
     void shouldKeepObservedKpisWhenTheOptionalPaperTradingHorizonReadFails() throws Exception {
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
                     assertFalse(sql.contains("cog_feedback_log") && sql.contains("cog_kpi_event"),
@@ -1785,9 +1799,38 @@ class CognitionControllerTest {
                         .value("fixed_horizon_read_model_unavailable"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"paperTradingAccountId", "decisionQualityAccountId"})
+    void shouldRejectUnavailableAccountBeforeAnyKpiRead(String filter) throws Exception {
+        when(paperTradingPersistenceService.requireAccessibleAccountId("private-account"))
+                .thenThrow(new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found"));
+
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(get("/api/cognition/kpi").param(filter, "private-account"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(40002))
+                .andExpect(jsonPath("$.data").doesNotExist());
+        verifyNoInteractions(clickHouseJdbcTemplate);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "paperTradingAccountId, ' '",
+            "paperTradingAccountId, 'account id'",
+            "decisionQualityAccountId, ''",
+            "decisionQualityAccountId, 'account id'"
+    })
+    void shouldRejectMalformedAccountFilterWithoutBroadeningScope(String filter, String invalid) throws Exception {
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(get("/api/cognition/kpi").param(filter, invalid))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.data").doesNotExist());
+        verifyNoInteractions(paperTradingPersistenceService, clickHouseJdbcTemplate);
+    }
+
     @Test
     void shouldReturnConfirmedEmptyKpiOnSuccessfulReads() throws Exception {
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     ResultSetExtractor<?> extractor = invocation.getArgument(1);
                     return extractor.extractData(mock(ResultSet.class));
@@ -1825,7 +1868,7 @@ class CognitionControllerTest {
             case 504 -> new QueryTimeoutException(sensitiveFailure);
             default -> new RuntimeException(sensitiveFailure);
         };
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
                     if (sql.contains(sqlMarker)) {

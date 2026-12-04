@@ -168,8 +168,15 @@ public class ClickHouseSchemaInitializer {
                 problems.add(table + " requires version as the replacement column");
             }
         }
-        if (engines.containsKey("cog_kpi_event")) {
+        if (expectedObjects.containsKey("cog_kpi_event")) {
             checkColumns("cog_kpi_event", List.of("event_origin"), columns, problems);
+        }
+        for (String object : List.of("cog_kpi_event", "cog_feedback_log", "ads_decision_trace_event",
+                "ads_decision_quality_fact", "ads_decision_quality_horizon_fact",
+                "ads_paper_trading_fixed_horizon_outcome_1m")) {
+            if (expectedObjects.containsKey(object)) {
+                checkTypes(object, Map.of("tenant_id", "UInt64"), columnTypes, problems);
+            }
         }
         if (engines.containsKey("ads_signal_outcome_eval_1m")) {
             String key = sortingKeys.get("ads_signal_outcome_eval_1m");

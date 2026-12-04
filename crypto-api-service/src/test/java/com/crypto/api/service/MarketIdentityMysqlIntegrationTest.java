@@ -2,20 +2,32 @@ package com.crypto.api.service;
 
 import com.crypto.api.config.MybatisPlusConfig;
 import com.crypto.api.config.MysqlDataSourceConfig;
+import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.dto.StrategyDTO;
+import com.crypto.api.entity.PaperTradingPosition;
 import com.crypto.api.entity.RiskExecutionConfig;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.entity.User;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
+import com.crypto.api.repository.PaperTradingPositionMapper;
+import com.crypto.api.repository.PaperTradingTradeMapper;
 import com.crypto.api.repository.RiskExecutionConfigMapper;
 import com.crypto.api.repository.StrategyConfigMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.service.impl.StrategyServiceImpl;
+import com.crypto.api.service.kpi.AgentExperienceKpiQuery;
+import com.crypto.api.service.kpi.DecisionQualityKpiQuery;
+import com.crypto.api.service.kpi.FeedbackKpiQuery;
+import com.crypto.api.service.kpi.PaperTradingKpiQuery;
 import com.crypto.api.service.risk.RiskConfigService;
 import com.crypto.api.service.risk.AccountPositionProvider;
+import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.api.service.support.RealtimeRiskDecisionEngine;
 import com.crypto.common.utils.DateTimeUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -28,21 +40,29 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.sql.ResultSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
+import static com.crypto.api.testsupport.MockitoGenericSupport.anyResultSetExtractor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Caller-provisioned isolated MySQL only; production migrations, factory, mappers and identity services. */
@@ -62,7 +82,8 @@ class MarketIdentityMysqlIntegrationTest {
         var factory = new MysqlDataSourceConfig().mysqlSqlSessionFactory(dataSource,
                 new MybatisPlusConfig().mybatisPlusInterceptor());
         // Spring normally performs mapper scanning; this fixture invokes the factory directly.
-        for (Class<?> mapper : List.of(UserMapper.class, RiskExecutionConfigMapper.class, StrategyConfigMapper.class)) {
+        for (Class<?> mapper : List.of(UserMapper.class, RiskExecutionConfigMapper.class, StrategyConfigMapper.class,
+                PaperTradingPositionMapper.class, PaperTradingTradeMapper.class)) {
             if (!factory.getConfiguration().hasMapper(mapper)) factory.getConfiguration().addMapper(mapper);
         }
         session = new SqlSessionTemplate(factory);
@@ -74,10 +95,7 @@ class MarketIdentityMysqlIntegrationTest {
         user = User.builder().tenantId(1L).username("identity-" + UUID.randomUUID())
                 .passwordHash("synthetic-unused").status(1).createdAt(now).updatedAt(now).build();
         assertEquals(1, session.getMapper(UserMapper.class).insert(user));
-        var authentication = new UsernamePasswordAuthenticationToken(user.getUsername(), null, List.of());
-        authentication.setDetails(AuthContext.builder().tenantId(user.getTenantId()).userId(user.getId())
-                .username(user.getUsername()).roles(List.of("USER")).build());
-        SecurityContextHolder.getContext().setAuthentication(authentication);
+        authenticate(user.getTenantId(), user.getId(), "USER");
     }
 
     @AfterEach
@@ -171,5 +189,74 @@ class MarketIdentityMysqlIntegrationTest {
             jdbc.execute("RENAME TABLE risk_execution_configs_unavailable TO risk_execution_configs");
         }
         assertEquals(version, service.resolve(user.getTenantId(), user.getId(), "BTC-USDT", null, null).configVersion());
+    }
+
+    @Test
+    void accountScopedKpisUsePersistedTenantOwnerAndDeletionStateBeforeReadingMetrics() {
+        long tenant = user.getTenantId();
+        long owner = user.getId();
+        var positions = session.getMapper(PaperTradingPositionMapper.class);
+        String own = insertPaperAccount(positions, tenant, owner, PaperTradingPersistenceService.STATUS_RUNNING);
+        String peer = insertPaperAccount(positions, tenant, owner + 1, PaperTradingPersistenceService.STATUS_RUNNING);
+        String shared = insertPaperAccount(positions, tenant, null, PaperTradingPersistenceService.STATUS_RUNNING);
+        String foreign = insertPaperAccount(positions, tenant + 1, owner, PaperTradingPersistenceService.STATUS_RUNNING);
+        String deleted = insertPaperAccount(positions, tenant, owner, PaperTradingPersistenceService.STATUS_DELETED);
+        var persistence = new PaperTradingPersistenceService(
+                positions, session.getMapper(PaperTradingTradeMapper.class), new ObjectMapper());
+        var clickHouse = mock(JdbcTemplate.class);
+        when(clickHouse.query(anyString(), anyResultSetExtractor(), org.mockito.ArgumentMatchers.eq(tenant))).thenAnswer(invocation -> {
+            ResultSetExtractor<?> extractor = invocation.getArgument(1);
+            return extractor.extractData(mock(ResultSet.class));
+        });
+        var kpi = new CognitionKpiQueryService(new FeedbackKpiQuery(clickHouse),
+                new AgentExperienceKpiQuery(clickHouse), new DecisionQualityKpiQuery(clickHouse),
+                new PaperTradingKpiQuery(clickHouse), persistence);
+
+        var visible = kpi.query(accountFilters(own.toUpperCase(Locale.ROOT), shared.toUpperCase(Locale.ROOT)));
+        assertEquals(own, visible.getPaperTradingScopeAccountId());
+        assertEquals(shared, visible.getDecisionQualityScopeAccountId());
+        clearInvocations(clickHouse);
+        assertAccountHidden(kpi, accountFilters(peer, null));
+        assertAccountHidden(kpi, accountFilters(own, deleted));
+        verifyNoInteractions(clickHouse);
+
+        authenticate(tenant, owner, "ADMIN");
+        assertEquals(peer, kpi.query(accountFilters(null, peer)).getDecisionQualityScopeAccountId());
+        clearInvocations(clickHouse);
+        assertAccountHidden(kpi, accountFilters(foreign, null));
+        assertAccountHidden(kpi, accountFilters(null, foreign));
+        verifyNoInteractions(clickHouse);
+
+        authenticate(tenant, owner, "OPS");
+        assertAccountHidden(kpi, accountFilters(peer, null));
+        verifyNoInteractions(clickHouse);
+    }
+
+    private void authenticate(long tenant, long accountOwner, String role) {
+        var authentication = new UsernamePasswordAuthenticationToken(user.getUsername(), null,
+                List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+        authentication.setDetails(AuthContext.builder().tenantId(tenant).userId(accountOwner)
+                .username(user.getUsername()).roles(List.of(role)).build());
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+
+    private static String insertPaperAccount(
+            PaperTradingPositionMapper positions, long tenant, Long owner, String status) {
+        String account = UUID.randomUUID().toString().replace("-", "");
+        assertEquals(1, positions.insert(PaperTradingPosition.builder().accountId(account)
+                .tenantId(tenant).userId(owner).symbol("BTC-USDT").strategyType("MANUAL")
+                .initialCash(BigDecimal.TEN).status(status).build()));
+        return account;
+    }
+
+    private static CognitionKpiQueryRequest accountFilters(String paper, String decision) {
+        return new CognitionKpiQueryRequest("BTC-USDT",
+                new CognitionKpiQueryRequest.PaperTradingFilters(null, null, null, null, paper),
+                new CognitionKpiQueryRequest.DecisionQualityFilters(null, null, null, null, null, null, decision));
+    }
+
+    private static void assertAccountHidden(CognitionKpiQueryService kpi, CognitionKpiQueryRequest scope) {
+        BusinessException failure = assertThrows(BusinessException.class, () -> kpi.query(scope));
+        assertEquals(BizCode.BACKTEST_RUN_NOT_FOUND.getCode(), failure.getBizCode());
     }
 }

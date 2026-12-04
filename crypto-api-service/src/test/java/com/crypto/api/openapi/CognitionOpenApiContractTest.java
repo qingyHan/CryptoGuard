@@ -14,6 +14,7 @@ import com.crypto.api.service.kpi.AgentExperienceKpiQuery;
 import com.crypto.api.service.kpi.DecisionQualityKpiQuery;
 import com.crypto.api.service.kpi.FeedbackKpiQuery;
 import com.crypto.api.service.kpi.PaperTradingKpiQuery;
+import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
 import com.crypto.cognition.logging.FeedbackLogger;
@@ -94,6 +95,9 @@ class CognitionOpenApiContractTest {
     private JdbcTemplate clickHouseJdbcTemplate;
 
     @MockitoBean
+    private PaperTradingPersistenceService paperTradingPersistenceService;
+
+    @MockitoBean
     private CognitionPyClient cognitionPyClient;
 
     @MockitoBean
@@ -151,7 +155,7 @@ class CognitionOpenApiContractTest {
         JsonNode kpiResponses = paths.path("/api/cognition/kpi").path("get").path("responses");
         assertTrue(kpiResponses.path("200").path("content").path("*/*").path("schema")
                 .path("$ref").asText().endsWith("/ApiResponseCognitionKpiResponse"));
-        for (String code : List.of("500", "503", "504")) {
+        for (String code : List.of("400", "404", "500", "503", "504")) {
             assertTrue(kpiResponses.path(code).path("content").path("application/json").path("schema")
                     .path("$ref").asText().endsWith("/ApiResponseVoid"),
                     "KPI failure response must expose the standard error envelope: " + code);

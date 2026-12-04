@@ -238,6 +238,15 @@ public class PaperTradingPersistenceService {
         return toSnapshot(position);
     }
 
+    public String requireAccessibleAccountId(String accountId) {
+        PaperTradingPosition position = positionMapper.selectOne(accessiblePositionQuery(accountId)
+                .select(PaperTradingPosition::getAccountId).last("LIMIT 1"));
+        if (position == null) {
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+        }
+        return position.getAccountId();
+    }
+
     /** 仅供后台推进使用；准备与提交均确认账户仍选择自动推进。 */
     public PaperTradingSnapshot loadSnapshotSystem(String accountId) {
         PaperTradingPosition position = selectSystemPosition(accountId);
@@ -383,16 +392,7 @@ public class PaperTradingPersistenceService {
     }
 
     private PaperTradingPosition selectAccessiblePositionForUpdate(String accountId) {
-        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(PaperTradingPosition::getAccountId, accountId)
-                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.requireTenantId())
-                .ne(PaperTradingPosition::getStatus, STATUS_DELETED);
-        if (!CurrentUserContext.isAdmin()) {
-            Long userId = CurrentUserContext.userIdOrNull();
-            wrapper.and(qw -> qw.isNull(PaperTradingPosition::getUserId).or().eq(PaperTradingPosition::getUserId, userId));
-        }
-        wrapper.last("LIMIT 1 FOR UPDATE");
-        return positionMapper.selectOne(wrapper);
+        return positionMapper.selectOne(accessiblePositionQuery(accountId).last("LIMIT 1 FOR UPDATE"));
     }
 
     private PaperTradingSnapshot toSnapshot(PaperTradingPosition position) {
@@ -507,6 +507,10 @@ public class PaperTradingPersistenceService {
     }
 
     private PaperTradingPosition selectAccessiblePosition(String accountId) {
+        return positionMapper.selectOne(accessiblePositionQuery(accountId).last("LIMIT 1"));
+    }
+
+    private LambdaQueryWrapper<PaperTradingPosition> accessiblePositionQuery(String accountId) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId)
                 .eq(PaperTradingPosition::getTenantId, CurrentUserContext.requireTenantId())
@@ -515,8 +519,7 @@ public class PaperTradingPersistenceService {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull(PaperTradingPosition::getUserId).or().eq(PaperTradingPosition::getUserId, userId));
         }
-        wrapper.last("LIMIT 1");
-        return positionMapper.selectOne(wrapper);
+        return wrapper;
     }
 
     private static String sourceOwnerKey(Long userId) {

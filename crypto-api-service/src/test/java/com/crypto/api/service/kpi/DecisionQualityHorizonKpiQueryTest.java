@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -24,7 +25,7 @@ class DecisionQualityHorizonKpiQueryTest {
         when(jdbcTemplate.query(
                 anyString(),
                 org.mockito.ArgumentMatchers
-                        .<ResultSetExtractor<List<DecisionQualityHorizonKpi>>>any())).thenAnswer(invocation -> {
+                        .<ResultSetExtractor<List<DecisionQualityHorizonKpi>>>any(), eq(7L))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             capturedSql.set(sql);
             ResultSetExtractor<List<DecisionQualityHorizonKpi>> extractor = invocation.getArgument(1);
@@ -51,6 +52,7 @@ class DecisionQualityHorizonKpiQueryTest {
         });
 
         List<DecisionQualityHorizonKpi> result = new DecisionQualityHorizonKpiQuery(jdbcTemplate).query(
+                7L,
                 "symbol = 'BTC-USDT' AND outcome_horizon_minutes = 30",
                 "decision_trigger_ts_ms >= 1000",
                 "decision_trigger_ts_ms >= 0 AND decision_trigger_ts_ms < 1000",

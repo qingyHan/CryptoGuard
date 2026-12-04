@@ -20,11 +20,11 @@ public class FeedbackKpiQuery {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
     }
 
-    public CognitionKpiResponse query() {
-        return queryFeedbackKpi();
+    public CognitionKpiResponse query(long tenantId) {
+        return queryFeedbackKpi(tenantId);
     }
 
-    private CognitionKpiResponse queryFeedbackKpi() {
+    private CognitionKpiResponse queryFeedbackKpi(long tenantId) {
         String sql = "SELECT " +
                 "    median(decision_latency_ms) as mttd_ms, " +
                 "    count() as total_decisions, " +
@@ -33,7 +33,7 @@ public class FeedbackKpiQuery {
                 "    countIf(decision_action = 'UNSURE' OR decision_action = 'HOLD') as unsure_count, " +
                 "    if(count() = 0, 0.0, toFloat64(countIf(decision_action = 'ACCEPT')) / count()) " +
                 "      as accepted_recommendation_rate " +
-                "  FROM cog_feedback_log";
+                "  FROM cog_feedback_log WHERE tenant_id = ?";
 
         try {
             return clickHouseJdbcTemplate.query(sql, rs -> {
@@ -49,7 +49,7 @@ public class FeedbackKpiQuery {
                             .build();
                 }
                 return emptyCognitionKpi();
-            });
+            }, tenantId);
         } catch (RuntimeException failure) {
             throw new ClickHouseQueryException("queryFeedbackKpi", failure);
         }

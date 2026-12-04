@@ -20,15 +20,15 @@ public class AgentExperienceKpiQuery {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
     }
 
-    public CognitionKpiResponse queryAgentChat() {
-        return queryAgentChatKpi();
+    public CognitionKpiResponse queryAgentChat(long tenantId) {
+        return queryAgentChatKpi(tenantId);
     }
 
-    public CognitionKpiResponse queryAlertBrief() {
-        return queryAlertBriefKpi();
+    public CognitionKpiResponse queryAlertBrief(long tenantId) {
+        return queryAlertBriefKpi(tenantId);
     }
 
-    private CognitionKpiResponse queryAgentChatKpi() {
+    private CognitionKpiResponse queryAgentChatKpi(long tenantId) {
         String sql = "SELECT " +
                 "    countIf(event_type = 'agent_chat_response') as agent_chat_count, " +
                 "    countIf(event_type = 'agent_chat_response' AND JSONExtractBool(extra_json, 'grounded')) " +
@@ -69,9 +69,9 @@ public class AgentExperienceKpiQuery {
                 "      AND JSONExtractString(extra_json, 'feedback') = 'ADOPTED') + " +
                 "      countIf(event_type = 'agent_chat_feedback' " +
                 "      AND JSONExtractString(extra_json, 'feedback') = 'IGNORED'))) as agent_adoption_rate " +
-                "  FROM cog_kpi_event "
-                        + "WHERE (event_type = 'agent_chat_response' AND event_origin = 'SERVER') "
-                        + "OR (event_type = 'agent_chat_feedback' AND event_origin = 'CLIENT')";
+                "  FROM cog_kpi_event WHERE tenant_id = ? AND ("
+                        + "(event_type = 'agent_chat_response' AND event_origin = 'SERVER') "
+                        + "OR (event_type = 'agent_chat_feedback' AND event_origin = 'CLIENT'))";
 
         try {
             return clickHouseJdbcTemplate.query(sql, rs -> {
@@ -93,13 +93,13 @@ public class AgentExperienceKpiQuery {
                             .build();
                 }
                 return emptyCognitionKpi();
-            });
+            }, tenantId);
         } catch (RuntimeException failure) {
             throw new ClickHouseQueryException("queryAgentChatKpi", failure);
         }
     }
 
-    private CognitionKpiResponse queryAlertBriefKpi() {
+    private CognitionKpiResponse queryAlertBriefKpi(long tenantId) {
         String sql = "SELECT " +
                 "    countIf(event_type = 'alert_brief_generated') as alert_brief_count, " +
                 "    countIf(event_type = 'alert_brief_generated' " +
@@ -110,8 +110,8 @@ public class AgentExperienceKpiQuery {
                 "        AND JSONExtractBool(extra_json, 'hasProvenanceWarning'))) / " +
                 "      countIf(event_type = 'alert_brief_generated')) " +
                 "      as alert_brief_provenance_warning_rate " +
-                "  FROM cog_kpi_event "
-                        + "WHERE event_type = 'alert_brief_generated' "
+                "  FROM cog_kpi_event WHERE tenant_id = ? "
+                        + "AND event_type = 'alert_brief_generated' "
                         + "AND event_origin = 'SERVER'";
 
         try {
@@ -126,7 +126,7 @@ public class AgentExperienceKpiQuery {
                             .build();
                 }
                 return emptyCognitionKpi();
-            });
+            }, tenantId);
         } catch (RuntimeException failure) {
             throw new ClickHouseQueryException("queryAlertBriefKpi", failure);
         }

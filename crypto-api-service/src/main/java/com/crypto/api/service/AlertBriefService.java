@@ -246,7 +246,8 @@ public class AlertBriefService {
                 existing.getSymbol(),
                 null,
                 generatedAtMillis(brief.get("generatedAt")),
-                extra
+                extra,
+                existing.getTenantId()
         );
     }
 

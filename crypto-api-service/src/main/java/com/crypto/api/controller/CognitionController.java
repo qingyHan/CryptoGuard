@@ -220,7 +220,7 @@ public class CognitionController {
         }
         FeedbackEvent event = new FeedbackEvent(
                 alert.getAlertId(), alert.getSymbol(), alert.getTriggerTime(), readTime, receivedAt, action,
-                request.getUserFeedback() == null ? "" : request.getUserFeedback());
+                request.getUserFeedback() == null ? "" : request.getUserFeedback(), CurrentUserContext.requireTenantId());
         try {
             feedbackLogger.logFeedbackAsync(event);
         } catch (RejectedExecutionException e) {
@@ -264,6 +264,14 @@ public class CognitionController {
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "200", description = "OK", useReturnTypeSchema = true),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "400", description = "模拟盘账户标识格式无效",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(ref = "#/components/schemas/ApiResponseVoid"))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "404", description = "模拟盘账户不存在或不可访问",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(ref = "#/components/schemas/ApiResponseVoid"))),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "500", description = "KPI 查询执行失败",
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
@@ -332,6 +340,7 @@ public class CognitionController {
         if (request == null || request.getEventType() == null || request.getEventType().isBlank()) {
             return ApiResponse.success(null);
         }
+        Long tenantId = CurrentUserContext.requireTenantId();
         try {
             kpiEventService.recordClientEvent(
                     request.getEventType(),
@@ -339,7 +348,8 @@ public class CognitionController {
                     request.getSymbol(),
                     request.getLatencyMs(),
                     request.getClientTs(),
-                    request.getExtra()
+                    request.getExtra(),
+                    tenantId
             );
         } catch (Exception e) {
             log.info("KPI 事件埋点写入失败，已降级为不阻断主流程: type={} alertId={} symbol={} reason={}",
@@ -439,7 +449,7 @@ public class CognitionController {
         ApiResponse<JsonNode> body = response.getBody();
         JsonNode data = body == null ? null : body.getData();
         if (response.getStatusCode().is2xxSuccessful() && data != null) {
-            recordServerAgentResponse(request, data);
+            recordServerAgentResponse(request, data, principal.tenantId());
             markChatSource(body);
         }
         return response;
@@ -716,7 +726,7 @@ public class CognitionController {
     }
 
     /** 仅将服务端已接收的 Sidecar 响应写入 Agent 质量事实。 */
-    private void recordServerAgentResponse(ChatRequest request, JsonNode response) {
+    private void recordServerAgentResponse(ChatRequest request, JsonNode response, long tenantId) {
         JsonNode data = response.has("data") ? response.get("data") : response;
         if (data == null || !data.isObject()) {
             return;
@@ -731,7 +741,7 @@ public class CognitionController {
         extra.put("decisionTriggerTimestamp", data.path("decisionTriggerTimestamp").asLong(0L));
         kpiEventService.recordEvent(
                 "agent_chat_response", request.getRequestId(), request.getSymbol(), null,
-                System.currentTimeMillis(), extra);
+                System.currentTimeMillis(), extra, tenantId);
     }
 
     private ApiResponse<JsonNode> forwardToPy(PyCall call, String action) {
