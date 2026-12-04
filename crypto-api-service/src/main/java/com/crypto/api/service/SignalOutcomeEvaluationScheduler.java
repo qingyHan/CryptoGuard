@@ -15,7 +15,6 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -24,6 +23,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
+
+import static com.crypto.common.utils.MonitoringUtils.toLocalDateTime;
 
 /**
  * 信号后验评估调度器
@@ -243,23 +244,6 @@ public class SignalOutcomeEvaluationScheduler {
 
         private List<KlineData> between(LocalDateTime start, LocalDateTime end) {
             return new ArrayList<>(byOpenTime.subMap(start, true, end, true).values());
-        }
-    }
-
-    private static LocalDateTime toLocalDateTime(Object value) {
-        if (value instanceof LocalDateTime localDateTime) {
-            return localDateTime;
-        }
-        if (value instanceof java.sql.Timestamp timestamp) {
-            return timestamp.toLocalDateTime();
-        }
-        if (value == null) {
-            return null;
-        }
-        try {
-            return LocalDateTime.parse(value.toString().trim().replace(' ', 'T'), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-        } catch (Exception ignored) {
-            return null;
         }
     }
 

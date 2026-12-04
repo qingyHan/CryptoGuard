@@ -6,6 +6,7 @@ import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.utils.DateTimeUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -72,18 +73,21 @@ class RuleBasedSignalSchedulerTest {
         Assertions.assertEquals(properties.getBaselineModelName(), captor.getValue().getFirst().modelName());
     }
 
-    @Test
-    void inferenceWritesDeterministicBaselineAndActiveSignal() {
+    @ParameterizedTest
+    @ValueSource(strings = {"Z", "+08:00"})
+    void inferenceWritesDeterministicBaselineAndActiveSignalFromJdbcTimes(String offset) throws Exception {
         ModelProperties properties = buildProperties();
         LocalDateTime latestTs = NOW.minusMinutes(2);
+        LocalDateTime closedAt = latestTs.plusMinutes(1);
+        LocalDateTime availableAt = closedAt.plusNanos(349_000_000);
+        ZoneOffset jdbcOffset = ZoneOffset.of(offset);
+        Map<String, Object> snapshot = new LinkedHashMap<>(completeSnapshot(latestTs, "UP"));
+        snapshot.put("source_window_end", closedAt);
+        snapshot.put("closed_at", closedAt.atOffset(ZoneOffset.UTC).withOffsetSameInstant(jdbcOffset));
+        snapshot.put("available_at", availableAt.atOffset(ZoneOffset.UTC).withOffsetSameInstant(jdbcOffset));
         when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
-                .thenReturn(List.of(completeSnapshot(latestTs, "UP")));
-        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24))
-                .thenReturn(new ModelGateMonitorService.ModelGateSnapshot(
-                        "BTC-USDT", 72, "rule-baseline", "linear-candidate", "KEEP_BASELINE",
-                        "rule-baseline", "rule-baseline", "BASELINE_LOCKED", "KEEP_BASELINE", true,
-                        20L, 55.0d, 2.0d, List.of("candidate_unavailable"), Map.of(),
-                        Instant.now().toEpochMilli()));
+                .thenReturn(List.of(snapshot));
+        baselineGate();
 
         newScheduler(properties).runInference();
 
@@ -97,6 +101,8 @@ class RuleBasedSignalSchedulerTest {
         Assertions.assertEquals(latestTs, decision.signals().getFirst().featureTs());
         Assertions.assertEquals(decision.decidedAt().withNano(0), decision.signals().getFirst().ts());
         Assertions.assertTrue(decision.evaluationTs().isAfter(decision.decidedAt()));
+        Assertions.assertEquals(availableAt.toInstant(ZoneOffset.UTC).toString(),
+                new ObjectMapper().readTree(decision.inputJson()).path("availableAt").asText());
     }
 
     @Test
@@ -188,7 +194,7 @@ class RuleBasedSignalSchedulerTest {
                         && "BUY".equals(record.signal())
                         && new BigDecimal("0.700000").equals(record.score())));
         Assertions.assertEquals("linear-candidate", decision.selectedModel());
-        Assertions.assertEquals(58.4d, new com.fasterxml.jackson.databind.ObjectMapper()
+        Assertions.assertEquals(58.4d, new ObjectMapper()
                 .readTree(decision.inputJson()).path("rsi14").asDouble());
     }
 
@@ -240,7 +246,7 @@ class RuleBasedSignalSchedulerTest {
         } else {
             Assertions.assertEquals(written.get(0).signals().getFirst().score(), written.get(1).signals().getFirst().score());
         }
-        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var json = new ObjectMapper();
         Assertions.assertEquals(58.4d, json.readTree(written.get(0).inputJson()).path("rsi14").asDouble());
         Assertions.assertEquals(valuesChanged ? 20.0d : 58.4d, json.readTree(written.get(1).inputJson()).path("rsi14").asDouble());
         for (int index = 0; index < written.size(); index++) {

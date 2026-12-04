@@ -9,12 +9,15 @@ import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -42,8 +45,9 @@ class SignalOutcomeEvaluationSchedulerTest {
         return true;
     };
 
-    @Test
-    void revisedDecisionUsesItsOwnIdentityAndTheNextOpenWindow() {
+    @ParameterizedTest
+    @ValueSource(strings = {"Z", "+08:00"})
+    void revisedDecisionUsesItsOwnIdentityAndTheNextOpenWindow(String offset) {
         ModelProperties properties = new ModelProperties();
         properties.setSymbols(List.of("BTC-USDT"));
         properties.getOutcome().setHorizonMinutes(List.of(2));
@@ -52,7 +56,8 @@ class SignalOutcomeEvaluationSchedulerTest {
         LocalDateTime entryTs = decidedAt.withSecond(0).withNano(0).plusMinutes(1);
         Map<String, Object> row = new java.util.LinkedHashMap<>();
         row.put("std_symbol", "BTC-USDT"); row.put("timeframe", "1m"); row.put("ts", signalTs);
-        row.put("decided_at", decidedAt); row.put("evaluation_ts", entryTs); row.put("decision_id", "revision-2");
+        row.put("decided_at", decidedAt.atOffset(ZoneOffset.UTC).withOffsetSameInstant(ZoneOffset.of(offset)));
+        row.put("evaluation_ts", entryTs); row.put("decision_id", "revision-2");
         row.put("model_name", "rule"); row.put("model_version", "v1"); row.put("feature_version", "f1");
         row.put("signal", "BUY"); row.put("score", new BigDecimal("0.8"));
         when(featureModelRepository.querySignalsForOutcomeEvaluation(any(), any(), any(), any(Integer.class), eq(List.of(2))))

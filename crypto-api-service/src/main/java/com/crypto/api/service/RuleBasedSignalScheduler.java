@@ -33,6 +33,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
+import static com.crypto.common.utils.MonitoringUtils.toLocalDateTime;
+
 /**
  * 基于规则的特征评分调度器
  *
@@ -409,9 +411,9 @@ public class RuleBasedSignalScheduler {
         static FeatureSnapshot from(Map<String, Object> row) {
             String symbol = asString(row.get("std_symbol"));
             String timeframe = asString(row.get("timeframe"));
-            LocalDateTime ts = asTime(row.get("latest_ts"));
+            LocalDateTime ts = toLocalDateTime(row.get("latest_ts"));
             if (ts == null) {
-                ts = asTime(row.get("ts"));
+                ts = toLocalDateTime(row.get("ts"));
             }
             double rsi = asDouble(row.get("rsi"));
             double macd = asDouble(row.get("macd"));
@@ -421,10 +423,10 @@ public class RuleBasedSignalScheduler {
             String featureSpecDigest = asString(row.get("feature_spec_digest"));
             String trend = asString(row.get("trend"));
             String featureVersion = asString(row.get("feature_version"));
-            LocalDateTime sourceWindowStart = asTime(row.get("source_window_start"));
-            LocalDateTime sourceWindowEnd = asTime(row.get("source_window_end"));
-            LocalDateTime closedAt = asTime(row.get("closed_at"));
-            LocalDateTime availableAt = asTime(row.get("available_at"));
+            LocalDateTime sourceWindowStart = toLocalDateTime(row.get("source_window_start"));
+            LocalDateTime sourceWindowEnd = toLocalDateTime(row.get("source_window_end"));
+            LocalDateTime closedAt = toLocalDateTime(row.get("closed_at"));
+            LocalDateTime availableAt = toLocalDateTime(row.get("available_at"));
             int lookbackBars = asInt(row.get("lookback_bars"));
             String snapshotDigest = asString(row.get("feature_set_hash"));
             String factId = asString(row.get("fact_id"));
@@ -489,7 +491,7 @@ public class RuleBasedSignalScheduler {
     private record FeaturePoint(String symbol, LocalDateTime ts, double rsi, double macd, double vol) {
         static FeaturePoint from(Map<String, Object> row) {
             String symbol = asString(row.get("std_symbol"));
-            LocalDateTime ts = asTime(row.get("ts"));
+            LocalDateTime ts = toLocalDateTime(row.get("ts"));
             double rsi = asDouble(row.get("rsi"));
             double macd = asDouble(row.get("macd"));
             double vol = asDouble(row.get("vol"));
@@ -615,22 +617,5 @@ public class RuleBasedSignalScheduler {
         }
         double parsed = asDouble(value);
         return Double.isFinite(parsed) ? parsed : null;
-    }
-
-    private static LocalDateTime asTime(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof LocalDateTime time) {
-            return time;
-        }
-        if (value instanceof java.sql.Timestamp ts) {
-            return ts.toLocalDateTime();
-        }
-        try {
-            return LocalDateTime.parse(String.valueOf(value));
-        } catch (Exception e) {
-            return null;
-        }
     }
 }
