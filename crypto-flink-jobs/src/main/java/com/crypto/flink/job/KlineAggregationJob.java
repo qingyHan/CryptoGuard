@@ -17,6 +17,7 @@ import com.crypto.flink.config.ClickHouseJdbcUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.function.KlineWindowBoundaryFunction;
+import com.crypto.flink.function.KlineTradeWatermarks;
 import com.crypto.flink.function.CanonicalTradeAggregateFunction;
 import com.crypto.flink.function.CanonicalTradeSourceGuard;
 import com.crypto.flink.function.CompleteWindowBootstrapGuard;
@@ -29,7 +30,6 @@ import com.crypto.flink.sink.DwsKlineClickHouseSink;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import com.crypto.flink.sink.RedisSink;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.api.common.state.MapState;
@@ -118,11 +118,8 @@ public class KlineAggregationJob {
 
         log.info("KlineAggregationJob starting: sourceTopic={}", tradeSourceTopic);
 
-        DataStream<TradeEvent> rawTradeStream = KafkaDecodedSource.read(env, source, WatermarkStrategy
-                .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
-                .withTimestampAssigner((event, timestamp) ->
-                        event == null || event.getEventTime() == null ? 0L : event.getEventTime())
-                .withIdleness(Duration.ofSeconds(30)), "Kafka Source",
+        DataStream<TradeEvent> rawTradeStream = KafkaDecodedSource.read(env, source,
+                new KlineTradeWatermarks(Duration.ofSeconds(5), Duration.ofSeconds(30)), "Kafka Source",
                 kafkaServers, "kline-aggregation-job-malformed", TradeEvent.class);
 
         // ── 1. 原始流过滤 ────────────────────────────────────────────────────
