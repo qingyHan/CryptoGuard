@@ -61,3 +61,7 @@ crypto-api-service
    构建使用固定的 MyBatis 维护提交与依赖摘要，并将核对过的制品安装到 Maven 当前使用的本地仓库。
    使用命令行指定 Maven 本地仓库时，向准备脚本传入同一路径的 `--local-repository`。
    该指令会自动加载测试配置，拉起 H2/内存数据库环境，并对 API 服务的 100+ 个单元测试进行全量覆盖校验。
+
+### 案例召回连接回收
+
+`cognition.caselib.datasource.deadline-read-transport-grace` 默认为 `250ms`，可通过 `COGNITION_CASELIB_DATASOURCE_DEADLINEREADTRANSPORTGRACE` 配置。该宽限给 PostgreSQL 的超时响应和回滚留出传输时间，HTTP 等待及 PostgreSQL 语句仍使用原请求期限。仅带请求期限的案例读取会临时收紧借用连接的 JDBC 读空闲超时，连接还池时由 Hikari 恢复设置。后台案例写入沿用池的默认配置。

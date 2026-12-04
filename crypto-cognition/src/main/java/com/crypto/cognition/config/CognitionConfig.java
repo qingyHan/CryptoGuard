@@ -91,6 +91,7 @@ public class CognitionConfig {
         if (shutdownGrace.isNegative() || shutdownGrace.isZero()) {
             throw new IllegalArgumentException("案例限时读取停机等待须为正数");
         }
-        return new PostgresCaseReads(jdbc, jdbc.getDataSource(), concurrency, shutdownGrace);
+        return new PostgresCaseReads(jdbc, jdbc.getDataSource(), concurrency, shutdownGrace,
+                datasource.getDeadlineReadTransportGrace());
     }
 }

@@ -27,7 +27,8 @@ import static org.mockito.Mockito.*;
 /** 通过真实 JDBC 回调边界验证参数与映射；不反射私有实现维持覆盖率。 */
 class PgvectorClientTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final PostgresCaseReads reads = new PostgresCaseReads(jdbc, mock(DataSource.class), 2, Duration.ofSeconds(5));
+    private final PostgresCaseReads reads = new PostgresCaseReads(jdbc, mock(DataSource.class), 2,
+            Duration.ofSeconds(5), Duration.ofMillis(200));
     private final PgvectorClient repository = new PgvectorClient(jdbc, reads);
     private final CaseReference reference = new CaseReference(1, "case-1", 2);
     private final CaseReader reader = new CaseReader(1, 7, false);

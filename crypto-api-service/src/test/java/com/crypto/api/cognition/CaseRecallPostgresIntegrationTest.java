@@ -91,9 +91,13 @@ class CaseRecallPostgresIntegrationTest {
                 .execute(dataSource);
         jdbc = new JdbcTemplate(dataSource);
         jdbc.execute("TRUNCATE TABLE cog_case_library");
-        reads = new PostgresCaseReads(jdbc, dataSource, 2, Duration.ofSeconds(5));
+        var properties = new CognitionProperties();
+        var datasource = properties.getCaselib().getDatasource();
+        reads = new PostgresCaseReads(jdbc, dataSource, 2, datasource.getDeadlineReadShutdownGrace(),
+                datasource.getDeadlineReadTransportGrace());
         repository = new PgvectorClient(jdbc, reads);
-        var properties = new CognitionProperties(); properties.setEnabled(true); properties.getCaselib().setEnabled(true);
+        properties.setEnabled(true);
+        properties.getCaselib().setEnabled(true);
         klines = mock(KlineSource.class);
         vectorizer = mock(FeatureVectorizer.class);
         service = new CaseLibraryService(repository, vectorizer, klines, properties, (task, action) -> false);
