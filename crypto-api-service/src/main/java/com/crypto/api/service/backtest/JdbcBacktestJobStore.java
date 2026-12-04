@@ -64,6 +64,14 @@ public class JdbcBacktestJobStore implements BacktestJobStore {
         return rows.stream().findFirst();
     }
 
+    @Override
+    public Optional<BacktestJob> findAccessible(String jobId, Long tenantId, Long userId, boolean admin) {
+        return jdbc.query("""
+                SELECT * FROM backtest_jobs
+                WHERE job_id = ? AND tenant_id = ? AND (? = TRUE OR user_id = ?)
+                """, ROW, jobId, tenantId, admin, userId).stream().findFirst();
+    }
+
     private static <E extends Enum<E>> E readPersistedEnum(Class<E> type, String value) {
         try {
             return Enum.valueOf(type, value);

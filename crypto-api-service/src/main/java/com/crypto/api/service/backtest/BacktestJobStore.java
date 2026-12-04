@@ -16,6 +16,9 @@ public interface BacktestJobStore {
 
     Optional<BacktestJob> find(String jobId);
 
+    /** 只读取同租户的任务，普通用户还必须是提交者。 */
+    Optional<BacktestJob> findAccessible(String jobId, Long tenantId, Long userId, boolean admin);
+
     /** 某用户进行中（排队或执行）的任务数，跨实例。 */
     int countActive(Long tenantId, Long userId);
 

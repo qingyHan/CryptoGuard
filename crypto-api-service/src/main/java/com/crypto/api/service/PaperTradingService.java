@@ -18,7 +18,7 @@ import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.api.service.support.PaperTradingSnapshot;
 import com.crypto.common.utils.DateTimeUtil;
 
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -54,11 +54,6 @@ public class PaperTradingService {
     public PaperTradingSnapshot startFromBacktestRun(String runId) {
         PaperTradingSnapshot existing = persistenceService.findAccessibleSnapshotBySourceRun(runId);
         if (existing != null) {
-            // 每个回测在每个归属下只建一个账户（唯一键）；它被删除后不能再交回，也不能再建
-            if (PaperTradingPersistenceService.STATUS_DELETED.equals(existing.getStatus())) {
-                throw new BusinessException(BizCode.RESOURCE_CONFLICT,
-                        "the paper trading account created from this backtest run was deleted");
-            }
             return existing;
         }
         BacktestRunPersistenceService.BacktestRunSource source =
@@ -71,7 +66,7 @@ public class PaperTradingService {
         try {
             persistenceService.saveSnapshot(snapshot);
             return snapshot;
-        } catch (DataIntegrityViolationException ex) {
+        } catch (DuplicateKeyException ex) {
             PaperTradingSnapshot concurrentlyCreated = persistenceService.findAccessibleSnapshotBySourceRun(runId);
             if (concurrentlyCreated != null) {
                 return concurrentlyCreated;

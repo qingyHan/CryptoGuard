@@ -93,7 +93,7 @@ public class PaperTradingPersistenceService {
     }
 
     /**
-     * 按当前用户所属范围查找由指定回测运行创建的账户，用于幂等续建。
+     * 按当前归属查找回测来源账户。已删除的账户仍占用唯一键，续建统一拒绝。
      */
     public PaperTradingSnapshot findAccessibleSnapshotBySourceRun(String sourceRunId) {
         if (sourceRunId == null || sourceRunId.isBlank()) {
@@ -105,7 +105,14 @@ public class PaperTradingPersistenceService {
                 .eq(PaperTradingPosition::getSourceOwnerKey, sourceOwnerKey(CurrentUserContext.userIdOrNull()));
         wrapper.last("LIMIT 1");
         PaperTradingPosition position = positionMapper.selectOne(wrapper);
-        return position == null ? null : toSnapshot(position);
+        if (position == null) {
+            return null;
+        }
+        if (STATUS_DELETED.equals(position.getStatus())) {
+            throw new BusinessException(BizCode.RESOURCE_CONFLICT,
+                    "the paper trading account created from this backtest run was deleted");
+        }
+        return toSnapshot(position);
     }
 
     /**

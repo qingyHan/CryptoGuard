@@ -18,7 +18,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -199,7 +198,7 @@ public class BacktestJobService {
             store.markCancelled(jobId, clock.get());
         }
         interruptLocal(jobId);
-        return store.find(jobId).orElseThrow();
+        return accessible(jobId);
     }
 
     private void run(String jobId, BacktestParams params, LocalJob handle) {
@@ -289,13 +288,9 @@ public class BacktestJobService {
     }
 
     private BacktestJob accessible(String jobId) {
-        Long tenantId = CurrentUserContext.requireTenantId();
-        BacktestJob job = store.find(jobId).orElse(null);
-        if (job == null || !Objects.equals(job.tenantId(), tenantId)
-                || (!CurrentUserContext.isAdmin() && !Objects.equals(job.userId(), CurrentUserContext.userIdOrNull()))) {
-            throw new BusinessException(BizCode.BACKTEST_JOB_NOT_FOUND, "backtest job not found");
-        }
-        return job;
+        return store.findAccessible(jobId, CurrentUserContext.requireTenantId(), CurrentUserContext.userIdOrNull(),
+                CurrentUserContext.isAdmin())
+                .orElseThrow(() -> new BusinessException(BizCode.BACKTEST_JOB_NOT_FOUND, "backtest job not found"));
     }
 
     private String toJson(BacktestParams params) {

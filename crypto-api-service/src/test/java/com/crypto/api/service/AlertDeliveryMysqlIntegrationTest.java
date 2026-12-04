@@ -1,8 +1,12 @@
 package com.crypto.api.service;
 
+import com.crypto.api.config.GlobalExceptionHandler;
 import com.crypto.api.config.NotificationProperties;
 import com.crypto.api.config.StorageGovernanceProperties;
+import com.crypto.api.controller.AlertNotificationController;
+import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.api.entity.AlertNotificationDelivery;
+import com.crypto.api.entity.AlertNotificationRule;
 import com.crypto.api.entity.DataRetentionPolicy;
 import com.crypto.api.entity.LifecycleJobRun;
 import com.crypto.api.entity.StorageUsageSnapshot;
@@ -10,12 +14,19 @@ import com.crypto.api.entity.User;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.api.repository.AlertIngestionReceiptMapper;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
+import com.crypto.api.repository.AlertNotificationRuleMapper;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
+import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.repository.UserSymbolPreferenceMapper;
+import com.crypto.api.security.JwtAccessAuthentication;
+import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.security.JwtRevocationService;
+import com.crypto.api.security.JwtTokenProvider;
+import com.crypto.api.security.SecurityConfigProperties;
 import com.crypto.api.service.impl.AlertServiceImpl;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
@@ -36,9 +47,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.boot.restclient.RestTemplateBuilder;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -55,10 +71,17 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 仅连接调用方显式提供的隔离 MySQL，验证真实事务、JSON 映射和并发领取。 */
 @EnabledIfSystemProperty(named = "test.alert.mysql.url", matches = ".+")
@@ -364,8 +387,129 @@ class AlertDeliveryMysqlIntegrationTest {
         }
     }
 
+    @Test
+    void notificationHttpReadsAndWritesAreScopedToTheSignedInRecipient() throws Exception {
+        var database = deliveryDatabase();
+        long tenant = 71L;
+        User owner = storedRecipient(database.users(), tenant);
+        User peer = storedRecipient(database.users(), tenant);
+        User foreign = storedRecipient(database.users(), tenant + 1);
+        var userIds = List.of(owner.getId(), peer.getId(), foreign.getId());
+        var now = LocalDateTime.of(2026, 8, 11, 12, 0);
+        String channel = AlertNotificationRoutingService.CHANNEL_IN_APP_WEBSOCKET;
+        String type = AlertNotificationDelivery.TYPE_ALERT;
+        var owned = queuedFor(owner, type, channel, now);
+        var peerDelivery = queuedFor(peer, type, channel, now);
+        var foreignDelivery = queuedFor(foreign, type, channel, now);
+        var previousTenant = queuedFor(owner, type, channel, now);
+        // 账户迁移前入队的通知仍记录原租户。
+        previousTenant.setTenantId(foreign.getTenantId());
+        var sharedRule = AlertNotificationRule.builder().tenantId(tenant).name("scope-" + UUID.randomUUID())
+                .channel("WEBHOOK").build();
+
+        var security = new SecurityConfigProperties();
+        security.getJwt().setSecret(UUID.randomUUID().toString());
+        var tokens = new JwtTokenProvider(security);
+        var jwt = new JwtAuthenticationFilter(new JwtAccessAuthentication(
+                tokens, mock(JwtRevocationService.class), database.users(), database.roles()));
+        var publisher = mock(RealtimeEventPublisher.class);
+        when(publisher.pushToUser(eq(tenant), eq(owner.getId().longValue()), any())).thenReturn(true);
+        var channels = mock(AlertNotificationChannelClient.class);
+        var dispatcher = new AlertNotificationDispatcher(database.deliveries(), publisher, channels,
+                new AlertNotificationRecipientAccess(database.users()), database.manager(), () -> now, 3);
+        var routing = new AlertNotificationRoutingService(database.deliveries(), database.rules(),
+                database.preferences(), database.users(), dispatcher, channels, () -> now);
+        var http = MockMvcBuilders.standaloneSetup(new AlertNotificationController(routing))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addFilters(new SecurityContextHolderFilter(new RequestAttributeSecurityContextRepository()), jwt)
+                .build();
+        String ownerToken = bearer(tokens, owner);
+        String peerToken = bearer(tokens, peer);
+        String foreignToken = bearer(tokens, foreign);
+        String path = "/api/alerts/notifications";
+        try {
+            for (var row : List.of(owned, peerDelivery, foreignDelivery, previousTenant)) {
+                assertEquals(1, database.deliveries().insert(row));
+            }
+            assertEquals(1, database.rules().insert(sharedRule));
+            http.perform(post(path + "/rules").header(HttpHeaders.AUTHORIZATION, ownerToken)
+                    .contentType(MediaType.APPLICATION_JSON).content("""
+                            {"name":"personal","channel":"WEBHOOK"}
+                            """))
+                    .andExpect(status().isOk());
+            var ownerRule = database.rules().selectOne(new QueryWrapper<AlertNotificationRule>()
+                    .eq("tenant_id", tenant).eq("user_id", owner.getId()).eq("name", "personal"));
+            assertNotNull(ownerRule);
+            http.perform(get(path + "/overview").header(HttpHeaders.AUTHORIZATION, ownerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.deliveries[*].idempotencyKey", containsInAnyOrder(owned.getIdempotencyKey())))
+                    .andExpect(jsonPath("$.data.rules[*].name", containsInAnyOrder("personal", sharedRule.getName())));
+            http.perform(get(path + "/overview").header(HttpHeaders.AUTHORIZATION, peerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.deliveries[*].idempotencyKey", containsInAnyOrder(peerDelivery.getIdempotencyKey())));
+            http.perform(get(path + "/overview").header(HttpHeaders.AUTHORIZATION, foreignToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.deliveries[*].idempotencyKey", containsInAnyOrder(foreignDelivery.getIdempotencyKey())));
+            http.perform(get(path + "/rules").header(HttpHeaders.AUTHORIZATION, peerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[*].name", containsInAnyOrder(sharedRule.getName())));
+            http.perform(get(path + "/rules").header(HttpHeaders.AUTHORIZATION, foreignToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").isEmpty());
+
+            http.perform(post(path + "/retry-failed").header(HttpHeaders.AUTHORIZATION, ownerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.scanned").value(1))
+                    .andExpect(jsonPath("$.data.delivered").value(1));
+            verify(publisher).pushToUser(eq(tenant), eq(owner.getId().longValue()), any());
+            verifyNoMoreInteractions(publisher);
+            for (var row : List.of(peerDelivery, foreignDelivery, previousTenant)) {
+                var untouched = database.deliveries().selectById(row.getId());
+                assertEquals("FAILED", untouched.getDeliveryStatus());
+                assertEquals(0, untouched.getAttemptCount());
+            }
+
+            String updateRule = "{\"id\":" + ownerRule.getId() + ",\"name\":\"renamed\",\"channel\":\"WEBHOOK\"}";
+            for (String outsider : List.of(peerToken, foreignToken)) {
+                http.perform(put(path + "/{id}/read", owned.getId()).header(HttpHeaders.AUTHORIZATION, outsider))
+                        .andExpect(status().isNotFound());
+                http.perform(post(path + "/rules").header(HttpHeaders.AUTHORIZATION, outsider)
+                        .contentType(MediaType.APPLICATION_JSON).content(updateRule))
+                        .andExpect(status().isForbidden());
+                http.perform(delete(path + "/rules/{id}", ownerRule.getId())
+                        .header(HttpHeaders.AUTHORIZATION, outsider)).andExpect(status().isNotFound());
+            }
+            assertEquals("DELIVERED", database.deliveries().selectById(owned.getId()).getDeliveryStatus());
+            assertEquals("personal", database.rules().selectById(ownerRule.getId()).getName());
+            http.perform(put(path + "/{id}/read", owned.getId()).header(HttpHeaders.AUTHORIZATION, ownerToken))
+                    .andExpect(status().isOk());
+            assertEquals("READ", database.deliveries().selectById(owned.getId()).getDeliveryStatus());
+            http.perform(post(path + "/rules").header(HttpHeaders.AUTHORIZATION, ownerToken)
+                    .contentType(MediaType.APPLICATION_JSON).content(updateRule))
+                    .andExpect(status().isOk());
+            assertEquals("renamed", database.rules().selectById(ownerRule.getId()).getName());
+            http.perform(delete(path + "/rules/{id}", ownerRule.getId()).header(HttpHeaders.AUTHORIZATION, ownerToken))
+                    .andExpect(status().isOk());
+            assertNull(database.rules().selectById(ownerRule.getId()));
+        } finally {
+            database.deliveries().delete(new QueryWrapper<AlertNotificationDelivery>().in("user_id", userIds));
+            database.rules().delete(new QueryWrapper<AlertNotificationRule>().in("user_id", userIds)
+                    .or().eq("name", sharedRule.getName()));
+            userIds.forEach(database.users()::deleteById);
+        }
+    }
+
+    private static String bearer(JwtTokenProvider tokens, User user) {
+        return "Bearer " + tokens.createAccessToken(AuthUserProfile.builder().userId(user.getId())
+                .tenantId(user.getTenantId()).username(user.getUsername()).roles(List.of("ROLE_USER")).build());
+    }
+
     private static User storedRecipient(UserMapper users) {
-        var account = User.builder().tenantId(1L).username("dispatch-scope-" + UUID.randomUUID())
+        return storedRecipient(users, 1L);
+    }
+
+    private static User storedRecipient(UserMapper users, long tenantId) {
+        var account = User.builder().tenantId(tenantId).username("dispatch-scope-" + UUID.randomUUID())
                 .passwordHash("no-login-test-fixture").status(1).build();
         assertEquals(1, users.insert(account));
         return account;
@@ -379,7 +523,8 @@ class AlertDeliveryMysqlIntegrationTest {
     }
 
     private record DeliveryDatabase(AlertNotificationDeliveryMapper deliveries, DataSourceTransactionManager manager,
-            LifecycleJobRunMapper runs, StorageUsageSnapshotMapper snapshots, UserMapper users) {}
+            LifecycleJobRunMapper runs, StorageUsageSnapshotMapper snapshots, UserMapper users,
+            AlertNotificationRuleMapper rules, UserSymbolPreferenceMapper preferences, RoleMapper roles) {}
 
     private DeliveryDatabase deliveryDatabase() throws Exception {
         var dataSource = new DriverManagerDataSource(System.getProperty("test.alert.mysql.url"),
@@ -390,6 +535,9 @@ class AlertDeliveryMysqlIntegrationTest {
         config.setMapUnderscoreToCamelCase(true);
         config.setCacheEnabled(false);
         config.addMapper(AlertNotificationDeliveryMapper.class);
+        config.addMapper(AlertNotificationRuleMapper.class);
+        config.addMapper(UserSymbolPreferenceMapper.class);
+        config.addMapper(RoleMapper.class);
         config.addMapper(LifecycleJobRunMapper.class);
         config.addMapper(StorageUsageSnapshotMapper.class);
         config.addMapper(UserMapper.class);
@@ -399,7 +547,8 @@ class AlertDeliveryMysqlIntegrationTest {
         var session = new SqlSessionTemplate(factory.getObject());
         return new DeliveryDatabase(session.getMapper(AlertNotificationDeliveryMapper.class), new DataSourceTransactionManager(dataSource),
                 session.getMapper(LifecycleJobRunMapper.class), session.getMapper(StorageUsageSnapshotMapper.class),
-                session.getMapper(UserMapper.class));
+                session.getMapper(UserMapper.class), session.getMapper(AlertNotificationRuleMapper.class),
+                session.getMapper(UserSymbolPreferenceMapper.class), session.getMapper(RoleMapper.class));
     }
 
     private AlertNotificationRecipientAccess recipientAccess() {

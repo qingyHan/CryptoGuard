@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.crypto.api.config.MybatisPlusConfig;
 import com.crypto.api.config.MysqlDataSourceConfig;
+import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.PaperTradingPosition;
@@ -24,6 +25,9 @@ import com.crypto.api.service.kpi.FeedbackKpiQuery;
 import com.crypto.api.service.kpi.PaperTradingKpiQuery;
 import com.crypto.api.service.risk.RiskConfigService;
 import com.crypto.api.service.risk.AccountPositionProvider;
+import com.crypto.api.service.support.BacktestRunPersistenceService;
+import com.crypto.api.service.support.PaperTradingAccountSummary;
+import com.crypto.api.service.support.PaperTradingFeedService;
 import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.api.service.support.RealtimeRiskDecisionEngine;
 import com.crypto.common.utils.DateTimeUtil;
@@ -53,7 +57,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static com.crypto.api.testsupport.MockitoGenericSupport.anyResultSetExtractor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -62,6 +68,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -192,7 +200,7 @@ class MarketIdentityMysqlIntegrationTest {
     }
 
     @Test
-    void accountScopedKpisUsePersistedTenantOwnerAndDeletionStateBeforeReadingMetrics() {
+    void accountScopedReadsAndWritesUsePersistedTenantOwnerAndDeletionState() {
         long tenant = user.getTenantId();
         long owner = user.getId();
         var positions = session.getMapper(PaperTradingPositionMapper.class);
@@ -212,6 +220,9 @@ class MarketIdentityMysqlIntegrationTest {
                 new AgentExperienceKpiQuery(clickHouse), new DecisionQualityKpiQuery(clickHouse),
                 new PaperTradingKpiQuery(clickHouse), persistence);
 
+        assertEquals(Set.of(own, shared), listedAccountIds(persistence));
+        assertAccountUnavailable(() -> persistence.stopAccount(peer));
+        assertAccountUnavailable(() -> persistence.deleteAccount(peer));
         var visible = kpi.query(accountFilters(own.toUpperCase(Locale.ROOT), shared.toUpperCase(Locale.ROOT)));
         assertEquals(own, visible.getPaperTradingScopeAccountId());
         assertEquals(shared, visible.getDecisionQualityScopeAccountId());
@@ -221,6 +232,9 @@ class MarketIdentityMysqlIntegrationTest {
         verifyNoInteractions(clickHouse);
 
         authenticate(tenant, owner, "ADMIN");
+        assertEquals(Set.of(own, shared), listedAccountIds(persistence));
+        assertAccountUnavailable(() -> persistence.stopAccount(foreign));
+        assertAccountUnavailable(() -> persistence.deleteAccount(foreign));
         assertEquals(peer, kpi.query(accountFilters(null, peer)).getDecisionQualityScopeAccountId());
         clearInvocations(clickHouse);
         assertAccountHidden(kpi, accountFilters(foreign, null));
@@ -228,8 +242,52 @@ class MarketIdentityMysqlIntegrationTest {
         verifyNoInteractions(clickHouse);
 
         authenticate(tenant, owner, "OPS");
+        assertEquals(Set.of(own, shared), listedAccountIds(persistence));
+        assertAccountUnavailable(() -> persistence.loadEngineForUpdate(deleted));
         assertAccountHidden(kpi, accountFilters(peer, null));
         verifyNoInteractions(clickHouse);
+
+        for (String protectedAccount : List.of(peer, foreign)) {
+            var row = positions.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<PaperTradingPosition>()
+                    .eq(PaperTradingPosition::getAccountId, protectedAccount));
+            assertEquals(PaperTradingPersistenceService.STATUS_RUNNING, row.getStatus());
+        }
+    }
+
+    @Test
+    void accountCreationRejectsTheDeletedWinnerOfTheSourceUniquenessRace() {
+        String runId = UUID.randomUUID().toString().replace("-", "");
+        var positions = session.getMapper(PaperTradingPositionMapper.class);
+        var persistence = new PaperTradingPersistenceService(
+                positions, session.getMapper(PaperTradingTradeMapper.class), new ObjectMapper());
+        var backtests = mock(BacktestRunPersistenceService.class);
+        var service = new PaperTradingService(persistence, mock(PaperTradingFeedService.class), backtests);
+        when(backtests.loadAccessibleSuccessfulSource(runId)).thenAnswer(call -> {
+            // 在首次查找无记录后，模拟另一个请求完成创建和删除，唯一键仍由该账户持有。
+            assertEquals(1, positions.insert(PaperTradingPosition.builder()
+                    .accountId(UUID.randomUUID().toString().replace("-", ""))
+                    .tenantId(user.getTenantId()).userId(user.getId()).symbol("BTC-USDT").strategyType("MANUAL")
+                    .initialCash(BigDecimal.TEN).status(PaperTradingPersistenceService.STATUS_DELETED)
+                    .sourceBacktestRunId(runId).sourceOwnerKey("USER:" + user.getId()).build()));
+            var params = BacktestParams.builder().symbol("BTC-USDT").strategyType("MANUAL").interval("1m")
+                    .initialCash(BigDecimal.TEN).feeRate(BigDecimal.ZERO).slippageBps(0)
+                    .positionSize(BigDecimal.ONE).build();
+            return new BacktestRunPersistenceService.BacktestRunSource(runId, params, "fixture", "fixture");
+        });
+        BusinessException raced = assertThrows(BusinessException.class, () -> service.startFromBacktestRun(runId));
+        assertEquals(BizCode.RESOURCE_CONFLICT.getCode(), raced.getBizCode());
+        BusinessException existing = assertThrows(BusinessException.class, () -> service.startFromBacktestRun(runId));
+        assertEquals(BizCode.RESOURCE_CONFLICT.getCode(), existing.getBizCode());
+        verify(backtests, times(1)).loadAccessibleSuccessfulSource(runId);
+    }
+
+    private static Set<String> listedAccountIds(PaperTradingPersistenceService persistence) {
+        return persistence.listAccessibleAccounts(1, 20).getRecords().stream()
+                .map(PaperTradingAccountSummary::getAccountId).collect(Collectors.toSet());
+    }
+
+    private static void assertAccountUnavailable(org.junit.jupiter.api.function.Executable action) {
+        assertEquals(BizCode.BACKTEST_RUN_NOT_FOUND.getCode(), assertThrows(BusinessException.class, action).getBizCode());
     }
 
     private void authenticate(long tenant, long accountOwner, String role) {
