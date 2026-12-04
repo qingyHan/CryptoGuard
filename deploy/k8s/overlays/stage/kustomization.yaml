@@ -3,6 +3,8 @@ kind: Kustomization
 resources:
   - ../../base
   - certificate.yaml
+components:
+  - ../../components/postgres-trust
 patches:
   - path: configmap-patch.yaml
   - path: secret-delete-patch.yaml

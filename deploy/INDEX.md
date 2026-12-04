@@ -188,6 +188,12 @@ Stage/production bundles do not deploy stateful platform services. Their overlay
 (ClickHouse HTTPS 8443, Redis TLS 6380, Kafka TLS 9093, PostgreSQL TLS 5432). Credentials remain Secret-managed and are
 never embedded in these endpoint values.
 
+Before rolling out stage or production, provision a `crypto-postgres-trust` ConfigMap in the release namespace with an
+approved public PostgreSQL CA bundle under `ca.crt`. Only CA certificates belong in this ConfigMap. The server
+certificate must identify the configured PostgreSQL DNS hostname and chain to this bundle. The API and sidecar require
+the projected CA file and verify the hostname. The release bundle references the ConfigMap without creating it. For CA rotation, publish an overlap
+bundle, restart both workloads, verify connections to the new issuer, then retire the old CA and restart both workloads.
+
 ## 推荐验证顺序
 
 

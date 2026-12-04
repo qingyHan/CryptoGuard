@@ -11,8 +11,9 @@ import http.client
 import re
 import shutil
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
 import yaml
@@ -1567,6 +1568,28 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
         stage_config["data"]["KAFKA_BOOTSTRAP_SERVERS"]
         == "${STAGE_KAFKA_BOOTSTRAP_SERVERS}"
     )
+    trust_component = "../../components/postgres-trust"
+    assert trust_component in stage["components"] and trust_component in prod["components"]
+    trust_dir = ROOT / "deploy/k8s/components/postgres-trust"
+    trust_manifest = yaml.safe_load((trust_dir / "kustomization.yaml").read_text())
+    [trust_patch] = trust_manifest["patches"]
+    config, *workloads = yaml.safe_load_all((trust_dir / trust_patch["path"]).read_text())
+    assert config["kind"] == "ConfigMap" and config["metadata"]["name"] == "crypto-config"
+    assert {item["metadata"]["name"] for item in workloads} == {"crypto-api", "crypto-cognition-py"}
+    ca_file = PurePosixPath(config["data"]["PGSSLROOTCERT"])
+    assert ca_file.is_absolute()
+    for workload in workloads:
+        assert workload["kind"] == "Deployment"
+        spec = workload["spec"]["template"]["spec"]
+        [volume] = spec["volumes"]
+        [container] = spec["containers"]
+        [mount] = container["volumeMounts"]
+        assert container["name"] == workload["metadata"]["name"]
+        assert mount == {"name": volume["name"], "mountPath": str(ca_file.parent), "readOnly": True}
+        assert volume["configMap"] == {
+            "name": "crypto-postgres-trust",
+            "items": [{"key": "ca.crt", "path": ca_file.name}],
+        }
     for data in (stage_config["data"], prod_config):
         assert data["CLICKHOUSE_PORT"] == "8443"
         assert data["CLICKHOUSE_SECURE"] == "true"
@@ -1577,7 +1600,12 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
         assert data["REDIS_SSL_ENABLED"] == "true"
         assert data["KAFKA_SECURITY_PROTOCOL"] == "SSL"
         assert data["PG_SSLMODE"] == "verify-full"
-        assert "sslmode=verify-full" in data["COGNITION_CASELIB_DATASOURCE_URL"]
+        jdbc_url = data["COGNITION_CASELIB_DATASOURCE_URL"].removeprefix("jdbc:")
+        assert urlsplit(jdbc_url).netloc == f"{data['PG_HOST']}:{data['PG_PORT']}"
+        assert parse_qs(urlsplit(jdbc_url).query) == {
+            "sslmode": ["verify-full"],
+            "sslrootcert": [str(ca_file)],
+        }
     for overlay in ("stage", "prod"):
         overlay_dir = ROOT / "deploy/k8s/overlays" / overlay
         assert yaml.safe_load(

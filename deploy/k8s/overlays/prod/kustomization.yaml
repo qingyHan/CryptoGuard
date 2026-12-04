@@ -3,6 +3,8 @@ kind: Kustomization
 resources:
   - ../../base
   - certificate.yaml
+components:
+  - ../../components/postgres-trust
 replicas:
   # API 使用进程内 STOMP broker；接入共享 broker relay 后再扩容。
   - name: crypto-api

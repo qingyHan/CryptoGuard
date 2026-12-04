@@ -14,8 +14,10 @@ dedicated `MYSQL_MIGRATION_USER` plus its exact non-secret `MYSQL_MIGRATION_DEFI
 `MODEL_ARTIFACTS_RWX_STORAGE_CLASS`. Because the bundle intentionally excludes stateful platform services,
 production materialization also requires explicit managed ClickHouse, Redis, Kafka, and PostgreSQL DNS
 endpoints plus bounded network-aligned egress CIDRs. Managed traffic is authenticated-encryption only:
-ClickHouse HTTPS 8443, Redis TLS 6380, Kafka TLS 9093, and PostgreSQL `verify-full` on 5432; their credentials
-and any private-CA trust material remain in the Secret workflow.
+ClickHouse HTTPS 8443, Redis TLS 6380, Kafka TLS 9093, and PostgreSQL `verify-full` on 5432. Credentials remain in the
+Secret workflow. Before rolling out, provision the approved public PostgreSQL CA bundle as `ca.crt` in the
+`crypto-postgres-trust` ConfigMap in the release namespace. Both clients mount that file read-only. The release bundle
+only references this ConfigMap. [Managed dependency and CA rotation contract](../../INDEX.md#managed-dependencies-for-stage-and-production)
 The script validates exact workload/image associations and HPA
 bounds, validates a same-directory temporary bundle before atomic replacement, then reopens and hashes
 the persisted bytes. Repository CI checks the bundle against digest-pinned Kubernetes v1.33.3 and

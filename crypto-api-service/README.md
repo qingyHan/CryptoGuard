@@ -64,4 +64,4 @@ crypto-api-service
 
 ### 案例召回连接回收
 
-`cognition.caselib.datasource.deadline-read-transport-grace` 默认为 `250ms`，可通过 `COGNITION_CASELIB_DATASOURCE_DEADLINEREADTRANSPORTGRACE` 配置。该宽限给 PostgreSQL 的超时响应和回滚留出传输时间，HTTP 等待及 PostgreSQL 语句仍使用原请求期限。仅带请求期限的案例读取会临时收紧借用连接的 JDBC 读空闲超时，连接还池时由 Hikari 恢复设置。后台案例写入沿用池的默认配置。
+`cognition.caselib.datasource.deadline-read-transport-grace` 默认为 `250ms`，可通过 `COGNITION_CASELIB_DATASOURCE_DEADLINEREADTRANSPORTGRACE` 配置。HTTP 等待及 PostgreSQL 语句使用原请求期限。案例读取借出连接后，底层 TCP 入站读取受同一绝对期限加清理宽限约束，供服务端返回取消结果和事务收尾。期限到达时直接关闭本次连接的底层 socket，避免 TLS 关闭额外等待。健康连接保留原有的更短读超时和回池行为，后台案例写入沿用池的默认配置。

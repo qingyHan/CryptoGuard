@@ -46,7 +46,7 @@ public class CognitionProperties {
         private int maximumPoolSize = 5;
         private int deadlineReadConcurrency = 3;
         private Duration deadlineReadShutdownGrace = Duration.ofSeconds(5);
-        /** 服务端语句到期后，供取消响应和回滚使用的 JDBC 读空闲宽限。 */
+        /** 请求期限后，供 PostgreSQL 取消响应和事务收尾使用的传输宽限。 */
         private Duration deadlineReadTransportGrace = Duration.ofMillis(250);
     }
 
