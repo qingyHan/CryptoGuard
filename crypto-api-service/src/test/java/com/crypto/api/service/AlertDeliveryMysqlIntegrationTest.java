@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.api.config.NotificationProperties;
 import com.crypto.api.config.StorageGovernanceProperties;
 import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.entity.DataRetentionPolicy;
@@ -24,6 +25,7 @@ import com.alibaba.druid.pool.DruidDataSource;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
+import com.sun.net.httpserver.HttpServer;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -32,6 +34,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.boot.restclient.RestTemplateBuilder;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -39,10 +42,13 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -299,8 +305,81 @@ class AlertDeliveryMysqlIntegrationTest {
         database.runs().deleteById(run.getId());
     }
 
+    @ParameterizedTest
+    @CsvSource({"ALERT, WEBHOOK", "ALERT_DIGEST, EMAIL"})
+    void dispatchReadsCurrentTenantFromMysqlBeforeSending(String type, String channel) throws Exception {
+        var database = deliveryDatabase();
+        User active = storedRecipient(database.users());
+        User moved = storedRecipient(database.users());
+        var now = LocalDateTime.of(2026, 8, 11, 12, 0);
+        var allowed = queuedFor(active, type, channel, now);
+        var stale = queuedFor(moved, type, channel, now);
+        var received = new ConcurrentLinkedQueue<String>();
+        var receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        receiver.createContext("/deliver", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                received.add(Objects.toString(exchange.getRequestHeaders().getFirst("Idempotency-Key"), ""));
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        try {
+            assertEquals(1, database.deliveries().insert(allowed));
+            assertEquals(1, database.deliveries().insert(stale));
+            assertEquals(stale.getTenantId(), database.users().selectById(moved.getId()).getTenantId());
+            moved.setTenantId(stale.getTenantId() + 1);
+            assertEquals(1, database.users().updateById(moved));
+
+            receiver.start();
+            var properties = new NotificationProperties();
+            properties.channel(channel).setEnabled(true);
+            properties.channel(channel).setUrl("http://127.0.0.1:" + receiver.getAddress().getPort() + "/deliver");
+            var client = new AlertNotificationChannelClient(properties, new RestTemplateBuilder());
+            var dispatcher = new AlertNotificationDispatcher(database.deliveries(), mock(RealtimeEventPublisher.class),
+                    client, new AlertNotificationRecipientAccess(database.users()), database.manager(), () -> now,
+                    properties.getMaxAttempts());
+
+            String allowedKey = allowed.getIdempotencyKey();
+            if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type)) {
+                dispatcher.dispatchDigest(stale.getId());
+                dispatcher.dispatchDigest(allowed.getId());
+                allowedKey += ":t" + active.getTenantId() + ":u" + active.getId();
+            } else {
+                dispatcher.retryFailedDeliveries(stale.getTenantId(), stale.getUserId(), 1);
+                dispatcher.retryFailedDeliveries(allowed.getTenantId(), allowed.getUserId(), 1);
+            }
+
+            var skipped = database.deliveries().selectById(stale.getId());
+            assertEquals("SKIPPED", skipped.getDeliveryStatus());
+            assertEquals(AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED, skipped.getRoutingReason());
+            assertEquals(0, skipped.getAttemptCount());
+            assertEquals("DELIVERED", database.deliveries().selectById(allowed.getId()).getDeliveryStatus());
+            assertEquals(List.of(allowedKey), List.copyOf(received));
+        } finally {
+            receiver.stop(0);
+            database.deliveries().delete(new QueryWrapper<AlertNotificationDelivery>()
+                    .in("user_id", List.of(active.getId(), moved.getId())));
+            database.users().deleteById(active.getId());
+            database.users().deleteById(moved.getId());
+        }
+    }
+
+    private static User storedRecipient(UserMapper users) {
+        var account = User.builder().tenantId(1L).username("dispatch-scope-" + UUID.randomUUID())
+                .passwordHash("no-login-test-fixture").status(1).build();
+        assertEquals(1, users.insert(account));
+        return account;
+    }
+
+    private static AlertNotificationDelivery queuedFor(User account, String type, String channel, LocalDateTime now) {
+        return AlertNotificationDelivery.builder().tenantId(account.getTenantId()).userId(account.getId())
+                .username(account.getUsername()).notificationType(type).channel(channel).deliveryStatus("FAILED")
+                .payloadJson("{\"message\":\"synthetic\"}").idempotencyKey("scope-" + UUID.randomUUID())
+                .attemptCount(0).createdAt(now).updatedAt(now).build();
+    }
+
     private record DeliveryDatabase(AlertNotificationDeliveryMapper deliveries, DataSourceTransactionManager manager,
-            LifecycleJobRunMapper runs, StorageUsageSnapshotMapper snapshots) {}
+            LifecycleJobRunMapper runs, StorageUsageSnapshotMapper snapshots, UserMapper users) {}
 
     private DeliveryDatabase deliveryDatabase() throws Exception {
         var dataSource = new DriverManagerDataSource(System.getProperty("test.alert.mysql.url"),
@@ -313,12 +392,14 @@ class AlertDeliveryMysqlIntegrationTest {
         config.addMapper(AlertNotificationDeliveryMapper.class);
         config.addMapper(LifecycleJobRunMapper.class);
         config.addMapper(StorageUsageSnapshotMapper.class);
+        config.addMapper(UserMapper.class);
         var factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(dataSource);
         factory.setConfiguration(config);
         var session = new SqlSessionTemplate(factory.getObject());
         return new DeliveryDatabase(session.getMapper(AlertNotificationDeliveryMapper.class), new DataSourceTransactionManager(dataSource),
-                session.getMapper(LifecycleJobRunMapper.class), session.getMapper(StorageUsageSnapshotMapper.class));
+                session.getMapper(LifecycleJobRunMapper.class), session.getMapper(StorageUsageSnapshotMapper.class),
+                session.getMapper(UserMapper.class));
     }
 
     private AlertNotificationRecipientAccess recipientAccess() {
