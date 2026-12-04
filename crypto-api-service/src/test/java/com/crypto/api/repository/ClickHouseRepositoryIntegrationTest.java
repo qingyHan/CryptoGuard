@@ -7,6 +7,7 @@ import com.crypto.api.dto.ModelSignalOutcomeRecord;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.LiveFeaturePolicy;
+import com.crypto.api.service.kpi.PaperTradingKpiQuery;
 import com.crypto.api.service.risk.RiskConfigService;
 import com.crypto.cognition.caselib.CaseLibraryService;
 import com.crypto.cognition.caselib.FeatureVectorizer;
@@ -446,6 +447,53 @@ class ClickHouseRepositoryIntegrationTest {
         assertEquals(btc.getCloseTime(), btc.getInsertTime());
         assertEquals(2, canonical.queryCanonicalKlineData("BTC-USDT", "1m", null, null, 10).size());
         assertEquals(0, canonical.queryLatestCanonicalKline("BTC-USDT", "1m").getClose().compareTo(btc.getClose()));
+    }
+
+    @Test
+    void paperFixedHorizonUsesOneWinningRevisionPerMinute() {
+        String entryTime = fixtureStamp(0, 1);
+        String exitTime = fixtureStamp(0, 2);
+        jdbcTemplate.execute("SYSTEM STOP MERGES dws_kline_1m");
+        try {
+            insertPaperOutcomeBar(entryTime, exitTime, 125, 115, 130, 10);
+            insertPaperOutcomeBar(exitTime, fixtureStamp(0, 3), 112.5, 100, 114, 20);
+            insertPaperOutcomeBar(entryTime, exitTime, 100, 90, 120, 7);
+            insertPaperOutcomeBar(exitTime, fixtureStamp(0, 3), 150, 80, 160, 19);
+            assertEquals(4, jdbcTemplate.queryForObject("SELECT count() FROM dws_kline_1m", Integer.class));
+
+            long entryMs = fixtureMidnight.plusMinutes(1).toInstant(ZoneOffset.UTC).toEpochMilli();
+            String facts = """
+                    {"decisionTraceId":"paper-revision","accountId":"account-a","signal":"BUY",
+                     "feedMode":"REALTIME","dataSource":"REALTIME_KLINE","interval":"1m","lastBarTimestamp":%d}
+                    """.formatted(entryMs);
+            jdbcTemplate.update("""
+                    INSERT INTO cog_kpi_event (event_type, alert_id, symbol, extra_json, event_origin, tenant_id)
+                    VALUES ('paper_trading_signal', '', 'BTC-USDT', ?, 'SERVER', 7)
+                    """, facts);
+
+            var kpi = new PaperTradingKpiQuery(jdbcTemplate).query(7, "BTC-USDT", null, null, null, "1m", "account-a");
+            assertEquals(1L, kpi.getPaperTradingFixedHorizonOutcomeCount());
+            assertEquals(0d, kpi.getPaperTradingFixedHorizonHitRate());
+            assertEquals(-1000d, kpi.getPaperTradingFixedHorizonAvgAlignedReturnBps());
+            assertEquals(2000d, kpi.getPaperTradingFixedHorizonAvgMaeBps());
+            assertEquals("MISS", jdbcTemplate.queryForObject("""
+                    SELECT outcome_label
+                    FROM ads_decision_quality_horizon_fact
+                    WHERE tenant_id = 7 AND decision_trace_id = 'paper-revision' AND outcome_horizon_minutes = 1
+                    """, String.class));
+        } finally {
+            jdbcTemplate.execute("SYSTEM START MERGES dws_kline_1m");
+        }
+    }
+
+    private void insertPaperOutcomeBar(String openTime, String closeTime, double close, double low, double high,
+                                       long version) {
+        jdbcTemplate.update("""
+                INSERT INTO dws_kline_1m (std_symbol, open_time, close_time, open, high, low, close, volume,
+                                         quote_volume, trades, source_times, source_revisions, version)
+                VALUES ('BTC-USDT', ?, ?, ?, ?, ?, ?, 1, 1, 1, [1], [1], ?)
+                """, openTime, closeTime, BigDecimal.valueOf(close), BigDecimal.valueOf(high),
+                BigDecimal.valueOf(low), BigDecimal.valueOf(close), version);
     }
 
     @Test

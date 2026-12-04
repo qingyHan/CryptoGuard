@@ -606,6 +606,7 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 `paperTradingFixedHorizonAvgMaeBps`、`paperTradingFixedHorizonOutcomeMode=FIXED_HORIZON` 与
 `paperTradingFixedHorizonRiskMetricType=MAX_ADVERSE_EXCURSION`。这些字段来自既有 K 线事实的只读回放，
 只纳入 `REALTIME_KLINE` / `REALTIME` 且 `lastBarTimestamp` 对齐 1m open time 的建议，不会纳入 `MANUAL_DEBUG` 或 `FUSED_TICKER`；
+入场与结算各按交易对和分钟选取当前最高数据版本的整根 K 线，后台尚未合并的旧版本不参与计算。
 评估完成时间使用 exit bar close 时间，不是查询时刻；不会写回原始 KPI 事件，不代表真实成交或真实资金收益，
 也不会触发任何自动交易、策略参数变更、通知发送或资金动作。
 `outcome_label` 的固定窗口命中口径为：BUY: `return_bps > 0` 为 `HIT`、`return_bps < 0` 为 `MISS`，
