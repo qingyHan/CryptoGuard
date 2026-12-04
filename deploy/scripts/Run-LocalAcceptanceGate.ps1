@@ -31,6 +31,7 @@ $onWindows = if ($null -ne $isWindowsVariable) {
 }
 $npmExecutable = if ($onWindows) { "npm.cmd" } else { "npm" }
 $pwshExecutable = if ($onWindows) { "powershell" } else { "pwsh" }
+$pythonExecutable = if ($onWindows) { "python" } else { "python3" }
 
 $steps = New-Object System.Collections.Generic.List[object]
 
@@ -125,10 +126,17 @@ if (-not $SkipCollector) {
 
 if (-not $SkipApi) {
     Invoke-AcceptanceStep `
-        -Name "api-tests" `
+        -Name "api-mybatis-backport" `
         -WorkingDirectory $rootDir `
-        -Executable "mvn" `
-        -Arguments @("-pl", "crypto-api-service", "-am", "test", "-DskipITs")
+        -Executable $pythonExecutable `
+        -Arguments @("tools/quality/bootstrap_mybatis_backport.py")
+    if ($steps[$steps.Count - 1].success) {
+        Invoke-AcceptanceStep `
+            -Name "api-tests" `
+            -WorkingDirectory $rootDir `
+            -Executable "mvn" `
+            -Arguments @("-pl", "crypto-api-service", "-am", "test", "-DskipITs")
+    }
 }
 
 if (-not $SkipFlink) {

@@ -16,8 +16,9 @@ CI 的契约 diff 门禁以本目录文件为 **base**，以 `*OpenApiContractTe
 ## 刷新基线（仅在"有意的契约变更"评审通过后执行）
 
 ```bash
-JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
-  mvn -pl crypto-api-service test -Dtest='*OpenApiContractTest' \
+export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
+python3 tools/quality/bootstrap_mybatis_backport.py
+mvn -pl crypto-api-service test -Dtest='*OpenApiContractTest' \
   -Dsurefire.failIfNoSpecifiedTests=false
 
 for d in market analysis backtests paper-trading cognition monitor; do

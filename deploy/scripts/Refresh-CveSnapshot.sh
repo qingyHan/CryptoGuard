@@ -25,6 +25,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 echo "[Refresh-CveSnapshot] Working dir: $ROOT"
+python3 tools/quality/bootstrap_mybatis_backport.py
 
 # 1) 全量依赖快照
 echo "[1/3] Generating deps-all-cve.txt ..."

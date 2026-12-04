@@ -176,7 +176,9 @@ def test_surefire_preserves_jacoco_agent_instead_of_overwriting_argline():
 def test_ci_runs_one_java_reactor_install_with_coverage_and_spotbugs_ratchets():
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-    assert "run: mvn clean install" in workflow
+    install = 'mvn clean install "-Dbuild.revision=$revision"'
+    assert workflow.count(install) == 1
+    assert workflow.index("python3 tools/quality/bootstrap_mybatis_backport.py") < workflow.index(install)
     assert "mvn -pl crypto-api-service -am test" not in workflow
     assert "mvn -pl crypto-collector -am test" not in workflow
     assert "mvn -pl crypto-flink-jobs -am test" not in workflow

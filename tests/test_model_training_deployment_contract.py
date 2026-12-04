@@ -37,7 +37,8 @@ def test_api_image_packages_controlled_trainer_and_locked_runtime() -> None:
         re.MULTILINE,
     )
     assert python_base is not None
-    assert dockerfile.rfind("FROM java-runtime AS api-runtime") > python_base.start()
+    targets = re.findall(r"^FROM .+ AS ([\w-]+)$", dockerfile, re.MULTILINE)
+    assert targets[-1] == "api-runtime"
 
     requirements = lock.replace("\\\n", "").splitlines()
     entries = [line for line in requirements if line.strip() and not line.startswith("#")]
@@ -110,6 +111,14 @@ def test_required_ci_builds_api_image_and_smokes_packaged_trainer() -> None:
     assert "docker run --rm --network none" in workflow
     assert "--source synthetic" in workflow
     assert "python3 /app/tools/model/verify_signal_model.py --strict" in workflow
+
+    backend_steps = yaml.safe_load(workflow)["jobs"]["backend"]["steps"]
+    audit = next(step["run"] for step in backend_steps if step.get("name") == "API runtime multi-architecture OCI audit")
+    assert "--platform linux/amd64,linux/arm64" in audit
+    assert 'scan_api_oci.py "$archive"' in audit
+    assert '--source-jar "${jars[0]}" --source-revision "$revision"' in audit
+    assert '--release-index-digest "$release_digest"' in audit
+    assert "raw-policy-exit.txt" in audit
 
 
 def test_kubernetes_keeps_training_disabled_with_writable_artifact_mount() -> None:

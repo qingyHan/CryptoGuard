@@ -83,7 +83,7 @@ CEP IR v2 区分同一时点 `ALL` 与先后 `SEQUENCE`，独立输出 `CEP_RULE
 |---|---|---|
 | 源码规范 | `python tools/quality/source_conventions.py` | 约定的命名、注释、时区和边界规则；不是一般正确性证明 |
 | 根契约 | `python -m pytest tests -q` | 跨模块静态合同和脚本行为；假 CLI/合成响应不等于已在真实集群部署 |
-| Java | `mvn verify spotbugs:check`，另执行 `python tools/quality/spotbugs_baseline.py` | verify 才包含原 JaCoCo 下限；SpotBugs 插件和递减基线分别检查。默认排除/条件跳过的基础设施测试须另行统计并实际执行 |
+| Java | `python3 tools/quality/bootstrap_mybatis_backport.py` 后运行 `mvn verify spotbugs:check`，另执行 `python tools/quality/spotbugs_baseline.py` | verify 才包含原 JaCoCo 下限；SpotBugs 插件和递减基线分别检查。默认排除/条件跳过的基础设施测试须另行统计并实际执行 |
 | OpenAPI | `tools/api/openapi_diff.py`，按 CI 参数调用 | 独立契约步骤，不由普通 Maven test 自动覆盖 |
 | Python | 各项目 `ruff check`、`ruff format --check`、`pytest`，参数见项目/CI 配置 | 锁定依赖、测试选择和覆盖率按项目配置；PostgreSQL 条件测试需要真实隔离实例，不将 skip 当通过 |
 | 前端 | 在 `crypto-frontend` 执行 `npm run verify:full` | 静态、覆盖率、契约、构建/产物/性能、E2E、Docker 视觉；快照更新须人工批准。具体测试数量与候选哈希记录在对应实际验收中 |

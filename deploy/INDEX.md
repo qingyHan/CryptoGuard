@@ -50,20 +50,47 @@ StorageClass、Secret controller、admission 和镜像拉取仍必须另行验�
 
 API 的 Kafka 消费组和进程内 STOMP broker 按单实例运行。API Deployment 使用单副本和 `Recreate`，API HPA 的上下限均为 1。从滚动更新切换时，清单同时清除旧的 `spec.strategy.rollingUpdate`。发布模板更新时，Kubernetes 先终止旧版本 Pod，再创建新实例。客户端按既有策略重连，断开期间的实时帧可能遗漏。日常发布及计划重启应更新 Deployment 的 Pod 模板，Pod 手动删除走不同的替换流程。 [Kubernetes Deployment 更新策略](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment)
 
-API 发布镜像从干净的源码提交构建。仓库 CI 对 `api-runtime` 和 `model-training-runtime` 执行同一校验。
-外部制品流水线应在登记 stage/prod API 镜像 digest 前，对每个要发布的镜像变体执行同一检查。例如在源码 checkout 根目录：
+API 发布镜像从干净的源码提交构建。仓库 CI 分别验证 `api-runtime`、`model-training-runtime` 的修订信息，并为默认 `api-runtime` 生成双架构整镜像扫描证据。外部制品流水线在登记 stage/prod 镜像前，对候选本身执行发布核验。例如在源码 checkout 根目录：
 
 ```bash
+set -euo pipefail
 revision=$(git rev-parse --verify HEAD)
+test -z "$(git status --porcelain)"
+python3 tools/quality/bootstrap_mybatis_backport.py
 mvn clean package -pl crypto-api-service -am "-Dbuild.revision=$revision"
-docker build --target api-runtime --build-arg "BUILD_REVISION=$revision" \
-  -f crypto-api-service/Dockerfile -t "crypto-api:$revision" .
+evidence=$(mktemp -d)
+archive="$evidence/api-runtime.oci.tar"
+docker buildx build --target api-runtime --build-arg "BUILD_REVISION=$revision" \
+  --platform linux/amd64,linux/arm64 --provenance=mode=min \
+  -f crypto-api-service/Dockerfile --metadata-file "$evidence/buildx.json" \
+  --output "type=oci,dest=$archive" -t "crypto-api:$revision" .
+release_digest=$(jq -er '."containerimage.digest"' "$evidence/buildx.json")
+docker image load --platform linux/amd64 --input "$archive"
 bash tools/quality/verify_api_image_revision.sh "$revision" "crypto-api:$revision"
+raw_status=0
+jars=(crypto-api-service/target/crypto-api-service-*.jar)
+test "${#jars[@]}" -eq 1
+python3 tools/quality/scan_api_oci.py "$archive" "$evidence/scan" "$GRYPE_BIN" \
+  --source-jar "${jars[0]}" --source-revision "$revision" \
+  --release-index-digest "$release_digest" || raw_status=$?
+printf '%s\n' "$raw_status" > "$evidence/raw-policy-exit.txt"
+case "$raw_status" in
+  0) ;;
+  1) python3 tools/quality/verify_api_oci_applicability.py "$archive" \
+       "$evidence/scan/summary.json" "$BYTE_EVIDENCE" "$APPROVED_REVIEW" \
+       --approved-review-sha256 "$PROTECTED_REVIEW_SHA256" --release-index-digest "$release_digest" \
+       --release-receipt "$evidence/scan/release-receipt.json" ;;
+  *) exit "$raw_status" ;;
+esac
 ```
 
-校验读取镜像的 `org.opencontainers.image.revision` 和镜像内 JAR 的 `build.revision`，并要求两者与源码提交的完整 SHA 一致。
-发布多架构镜像时逐一校验目标平台的镜像内容，记录 OCI digest 与源码 SHA 的对应关系。JAR 源码 SHA 与下述发布 bundle 的 Git tag 提交各自记录。
-未指定修订号的本地构建保留 `unknown` 元数据占位和原发行版本显示，无法通过发布修订校验。
+`GRYPE_BIN` 指向按 CI 固定校验值获取的扫描器。扫描覆盖 amd64、arm64 的合并文件系统和全部层，保留原始报告、CycloneDX 和原始退出码。原始判据有阻断时，发布审批人核对该归档实际交付内容，独立提供 `BYTE_EVIDENCE`、`APPROVED_REVIEW` 及受保护审批记录中的 `PROTECTED_REVIEW_SHA256`。每条裁定绑定平台清单、扫描范围和原始命中记录摘要，换候选或换报告均须重新审核。CI 的证据生成步骤只保留原始阻断结果，发布登记须通过上面的判断。
+
+审核 JSON 记录 `archiveSha256`、`indexDigest`（归档布局）、`releaseIndexDigest`、`jarSha256`、`rawScanSummarySha256`、`evidenceSha256`、`policySha256` 和 `decisions`。每项裁定记录原始摘要中的 `manifest`、`scope`、`id`、`name`（在裁定中填入 `package`）、`version`、`type`、`recordSha256`，以及 `status`、`reason` 和 `reference`。仅在实际交付证据支持时标记 `not_affected`。适用性核验器验证受保护批准的文件字节和扫描归属，技术判断来自发布审批人的制品复核。
+
+部署登记使用经过核验的 `release_digest`。镜像标签和 JAR 构建修订与干净 checkout 的完整 Git SHA 一致，实际启动容器的平台清单、JAR 和 Actuator 返回值须与同一归档对应。OCI 归档布局摘要与待登记发布索引摘要分别保存。JAR 源码提交与下述发布 bundle 的 Git tag 提交各自记录。对单独发布的训练变体，另提供其实际发布制品及验收回执。
+
+原始扫描通过或精确适用性裁定通过后，验收工具生成 `release-receipt.json`。发布审批人核对对应的扫描、启动和实际制品，将回执的 SHA-256 从独立受保护的审批记录提供给完整生产门禁。完整门禁通过 `-ApiOciReleaseReceipt` 和 `-ApiOciReleaseReceiptSha256` 接收回执与批准值，也可使用 `CRYPTO_API_OCI_RELEASE_RECEIPT` 和 `CRYPTO_API_OCI_RELEASE_RECEIPT_SHA256`。只有回执字节与批准值一致、回执中的发布索引精确等于 `CRYPTO_API_IMAGE_DIGEST` 时才继续生成 Argo Application。`-MaterializeOnly` 仍仅进行离线物化和客户端校验。
 
 `deploy/k8s/overlays/prod` 是发布输入模板，不是 Argo CD 可以直接消费的部署源。生产镜像必须分别提供
 `sha256:<64 hex>` digest；不得以共享 tag、`latest` 或短 Git revision 代替。发布过程固定为：
@@ -80,7 +107,7 @@ bash tools/quality/verify_api_image_revision.sh "$revision" "crypto-api:$revisio
    bundle；写后再次核对字节哈希。
 2. 审阅并提交该 bundle，在远端创建符合 `refs/tags/crypto-prod-v<semver>` 的专用生产发布 tag。
    获得该 tag 指向的完整 40 位提交 SHA 后，不带 `-MaterializeOnly` 重新运行，同时显式提供
-   `CRYPTO_GIT_RELEASE_REF` 与 `CRYPTO_GIT_REVISION`。完整门禁会解析轻量或 annotated tag 的最终 commit，
+   `CRYPTO_GIT_RELEASE_REF`、`CRYPTO_GIT_REVISION` 和已获批准的 API OCI 回执及摘要。完整门禁会解析轻量或 annotated tag 的最终 commit，
    要求它与 SHA 完全一致，并用 `git show <sha>:deploy/releases/prod/manifests.yaml` 与刚验证的 render
    做逐字节语义比较，只有一致时才在 `deploy/reports` 产生可应用的 Argo `Application`；Argo 固定读取
    `deploy/releases/prod`，不会读取带 token 的 overlay。普通分支或任意远端 ref 不能授权生产发布。

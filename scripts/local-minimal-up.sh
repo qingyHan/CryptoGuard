@@ -286,6 +286,7 @@ build_jars() {
 
   command -v mvn >/dev/null 2>&1 || die "找不到 mvn。请先安装 Maven，或设置 SKIP_MAVEN_BUILD=true 使用已有 target 产物。"
   log "构建 Java/Flink jar（跳过测试）..."
+  python3 tools/quality/bootstrap_mybatis_backport.py
   mvn -DskipTests package
 }
 

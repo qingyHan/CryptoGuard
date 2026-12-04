@@ -70,6 +70,9 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
   [ -n "$JDK21" ] || die "未找到 JDK21（Lombok 在 JDK24+ 崩溃）。请安装 JDK21 或设置 JAVA_HOME。"
   log "使用 JDK21: $JDK21"
   PL="$(IFS=,; echo "${MODULES[*]}")"
+  if [[ ",$PL," == *,crypto-api-service,* ]]; then
+    JAVA_HOME="$JDK21" python3 tools/quality/bootstrap_mybatis_backport.py
+  fi
   log "mvn 打包模块: $PL（-am 连带依赖，跳测试）…"
   JAVA_HOME="$JDK21" mvn -q clean package -DskipTests -pl "$PL" -am \
     || die "mvn 打包失败"

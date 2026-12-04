@@ -4,7 +4,7 @@
 # packages when CRYPTO_MODEL_TRAINING_ENABLED=false.
 ARG BUILD_REVISION=unknown
 
-FROM eclipse-temurin:21-jre AS java-runtime
+FROM eclipse-temurin:21.0.13.1_2-jre-resolute@sha256:894c3a4a5504a844f6b51d2c6c4b15cff27b5a87641cb8d2d89c810a82782be2 AS java-runtime
 
 FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS model-training-runtime
 
@@ -59,7 +59,14 @@ LABEL org.opencontainers.image.revision=$BUILD_REVISION
 ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
 
 
-FROM java-runtime AS api-runtime
+FROM java-runtime AS api-system
+
+# The API starts Java directly. Exclude the base image's unused supervisor
+# from the delivered layers as well as from the visible filesystem.
+RUN rm /usr/bin/pebble
+
+FROM scratch AS api-runtime
+COPY --from=api-system / /
 
 WORKDIR /app
 
@@ -68,7 +75,9 @@ WORKDIR /app
 RUN mkdir -p /app/logs /app/var/model-training && \
     chown -R 1000:1000 /app
 
-ENV TZ=UTC \
+ENV JAVA_HOME=/opt/java/openjdk \
+    PATH=/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_ALL=en_US.UTF-8 TZ=UTC \
     CRYPTO_MODEL_TRAINING_ENABLED=false \
     CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT=var/model-training \
     JAVA_OPTS="-Xms512m -Xmx1280m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"

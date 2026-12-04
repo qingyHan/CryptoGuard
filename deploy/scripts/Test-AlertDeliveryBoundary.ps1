@@ -1,6 +1,9 @@
 param([ValidateRange(1024, 65535)][int]$Port = 19316)
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$python = if ($env:OS -eq 'Windows_NT') { 'python' } else { 'python3' }
+& $python (Join-Path $repoRoot 'tools/quality/bootstrap_mybatis_backport.py')
+if ($LASTEXITCODE -ne 0) { throw '准备 API 的 MyBatis 回补依赖失败' }
 $containerName = 'crypto-alert-outbox-test-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
 $previousJavaOptions = $env:JAVA_TOOL_OPTIONS
 $created = $false

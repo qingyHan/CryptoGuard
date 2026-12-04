@@ -23,6 +23,17 @@
         <jacoco.branch.minimum>0.40</jacoco.branch.minimum>
     </properties>
 
+    <dependencyManagement>
+        <dependencies>
+            <!-- Fixed maintenance revision keeps the MyBatis-Plus API and updates shaded OGNL. -->
+            <dependency>
+                <groupId>org.mybatis</groupId>
+                <artifactId>mybatis</artifactId>
+                <version>3.5.20-cryptoguard.6d23f0d3.1</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
         <dependency>
             <groupId>com.github.spotbugs</groupId>

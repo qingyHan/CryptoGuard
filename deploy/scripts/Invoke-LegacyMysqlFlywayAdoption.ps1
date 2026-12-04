@@ -33,10 +33,16 @@ foreach ($key in @("MYSQL_ROOT_PASSWORD", "MYSQL_MIGRATION_USER", "MYSQL_MIGRATI
 }
 
 # 先准备运行环境，避免依赖构建失败发生在旧对象释放之后。
+$python = if ($env:OS -eq "Windows_NT") { "python" } else { "python3" }
 $classpathFile = Join-Path $repoRoot "crypto-api-service\target\migration-test-classpath.txt"
-mvn -q -f (Join-Path $repoRoot "pom.xml") -pl crypto-api-service dependency:build-classpath `
-    '-Dmdep.includeScope=test' "-Dmdep.outputFile=$classpathFile"
-if ($LASTEXITCODE -ne 0) { throw "Failed to build the Flyway runtime classpath." }
+Push-Location $repoRoot
+try {
+    & $python tools/quality/bootstrap_mybatis_backport.py
+    if ($LASTEXITCODE -ne 0) { throw "Failed to prepare the API MyBatis dependency." }
+    mvn -q -pl crypto-api-service dependency:build-classpath `
+        '-Dmdep.includeScope=test' "-Dmdep.outputFile=$classpathFile"
+    if ($LASTEXITCODE -ne 0) { throw "Failed to build the Flyway runtime classpath." }
+} finally { Pop-Location }
 $classpathEntries = @((Get-Content -LiteralPath $classpathFile -Raw).Trim() -split [IO.Path]::PathSeparator)
 # Flyway 13 的 Jackson 3 仍依赖 2.21 注解库，避免 Spring Boot 的版本管理降级它。
 $managedAnnotation = $classpathEntries | Where-Object { $_ -match "jackson-annotations[\\/]2\.19\." } | Select-Object -First 1

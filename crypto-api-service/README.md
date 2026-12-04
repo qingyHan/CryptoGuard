@@ -54,6 +54,10 @@ crypto-api-service
    - 依赖 Redis 6+（用于 Token 吊销、限流统计及分布式调度锁）。
 2. **测试回归命令**：
    ```bash
+   python3 tools/quality/bootstrap_mybatis_backport.py
    mvn clean test -pl crypto-api-service -am
    ```
+   在仓库根目录执行。准备步骤需要 Python 3.12、Git、Maven 和 JDK 21。Windows 可使用 `python`。
+   构建使用固定的 MyBatis 维护提交与依赖摘要，并将核对过的制品安装到 Maven 当前使用的本地仓库。
+   使用命令行指定 Maven 本地仓库时，向准备脚本传入同一路径的 `--local-repository`。
    该指令会自动加载测试配置，拉起 H2/内存数据库环境，并对 API 服务的 100+ 个单元测试进行全量覆盖校验。

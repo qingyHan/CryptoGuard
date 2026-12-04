@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "scripts" / "Test-K8sProductionReadiness.ps1"
 PWSH = shutil.which("pwsh")
 REVISION = "a" * 40
+API_SOURCE_REVISION = "b" * 40
 TAG = "refs/tags/crypto-prod-v1.2.3"
 DIGESTS = {
     "CRYPTO_API_IMAGE_DIGEST": "sha256:" + "1" * 64,
@@ -272,6 +274,9 @@ def _run(
         "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY"
     ),
     kafka_bootstrap_servers: str = "kafka.prod.invalid:9093",
+    api_oci_overrides: dict[str, object] | None = None,
+    api_oci_receipt_present: bool = True,
+    api_oci_receipt_pin: str | None = None,
 ):
     overlay = tmp_path / "overlay"
     overlay.mkdir()
@@ -282,6 +287,21 @@ def _run(
     git_script.write_text(FAKE_GIT, encoding="utf-8")
     _write_wrapper(tmp_path, "kubectl", "FAKE_KUBECTL_SCRIPT")
     _write_wrapper(tmp_path, "git", "FAKE_GIT_SCRIPT")
+    receipt = {
+        "schema": "cryptoguard.api-oci-release.v1",
+        "status": "passed",
+        "mode": "raw-clean",
+        "releaseIndexDigest": DIGESTS["CRYPTO_API_IMAGE_DIGEST"],
+        "sourceRevision": API_SOURCE_REVISION,
+        "jarSha256": "6" * 64,
+        "archiveSha256": "7" * 64,
+        "rawScanSummarySha256": "8" * 64,
+        "rawBlockingMatches": 0,
+    } | (api_oci_overrides or {})
+    receipt_path = tmp_path / "api-oci-release.json"
+    receipt_bytes = json.dumps(receipt).encode("utf-8")
+    if api_oci_receipt_present:
+        receipt_path.write_bytes(receipt_bytes)
 
     env = os.environ.copy()
     env.update(DIGESTS)
@@ -293,6 +313,10 @@ def _run(
             "CRYPTO_GIT_REPO_URL": "https://git.prod.invalid/platform/crypto.git",
             "CRYPTO_GIT_REVISION": REVISION,
             "CRYPTO_GIT_RELEASE_REF": release_ref,
+            "CRYPTO_API_OCI_RELEASE_RECEIPT": str(receipt_path) if api_oci_receipt_present else "",
+            "CRYPTO_API_OCI_RELEASE_RECEIPT_SHA256": (
+                hashlib.sha256(receipt_bytes).hexdigest() if api_oci_receipt_pin is None else api_oci_receipt_pin
+            ),
             "MYSQL_JDBC_URL": mysql_jdbc_url,
             "FLYWAY_URL": mysql_jdbc_url,
             "CORS_ALLOWED_ORIGINS": "https://crypto.prod.invalid",
@@ -362,11 +386,48 @@ def test_readiness_accepts_release_tag_forms_that_resolve_to_exact_commit(
     assert result.returncode == 0, result.stderr or result.stdout
     assert report["success"] is True
     assert report["inputs"]["GitRevision"] == REVISION
+    assert report["apiOciRelease"]["sourceRevision"] == API_SOURCE_REVISION
+    assert report["apiOciRelease"]["mode"] == "raw-clean"
     applications = list(output.glob("argocd-application-*.yaml"))
     assert len(applications) == 1
     application = applications[0].read_text(encoding="utf-8")
     assert f"targetRevision: {REVISION}" in application
     assert "path: deploy/releases/prod" in application
+
+
+def test_readiness_accepts_receipt_for_approved_applicability(tmp_path: Path):
+    result, report, output = _run(tmp_path, api_oci_overrides={
+        "mode": "artifact-review", "rawBlockingMatches": 12, "reviewSha256": "9" * 64,
+    })
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert report["apiOciRelease"] == {
+        "sha256": hashlib.sha256((tmp_path / "api-oci-release.json").read_bytes()).hexdigest(),
+        "releaseIndexDigest": DIGESTS["CRYPTO_API_IMAGE_DIGEST"],
+        "sourceRevision": API_SOURCE_REVISION,
+        "mode": "artifact-review",
+    }
+    assert len(list(output.glob("argocd-application-*.yaml"))) == 1
+
+
+@pytest.mark.parametrize(("inputs", "failure"), [
+    ({"api_oci_receipt_present": False}, "independently approved SHA-256"),
+    ({"api_oci_receipt_pin": ""}, "independently approved SHA-256"),
+    ({"api_oci_receipt_pin": "0" * 64}, "does not match the approved SHA-256"),
+    ({"api_oci_overrides": {"status": "pending"}}, "does not record release approval"),
+    ({"api_oci_overrides": {"releaseIndexDigest": "sha256:" + "0" * 64}}, "must match CRYPTO_API_IMAGE_DIGEST"),
+    ({"api_oci_overrides": {"mode": "artifact-review", "rawBlockingMatches": 2}}, "mode does not match"),
+])
+def test_readiness_requires_bound_api_oci_receipt(tmp_path: Path, inputs, failure):
+    result, report, output = _run(tmp_path, **inputs)
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert report["apiOciRelease"] is None
+    assert any(failure in diagnostic for diagnostic in report["failures"])
+    assert not list(output.glob("argocd-application-*.yaml"))
+    assert not (tmp_path / "git.log").exists()
+    assert not (tmp_path / "kubectl.log").exists()
 
 
 def test_readiness_rejects_remote_tag_commit_mismatch(tmp_path: Path):

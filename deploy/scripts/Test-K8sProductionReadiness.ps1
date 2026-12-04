@@ -5,6 +5,8 @@ param(
     [string]$OutputDir = "deploy/reports",
     [string]$ImageRegistry = "",
     [string]$ApiImageDigest = "",
+    [string]$ApiOciReleaseReceipt = "",
+    [string]$ApiOciReleaseReceiptSha256 = "",
     [string]$CollectorImageDigest = "",
     [string]$FrontendImageDigest = "",
     [string]$CognitionPyImageDigest = "",
@@ -109,6 +111,66 @@ function Test-ImageDigest {
     )
     if ($Value -notmatch "^sha256:[0-9a-f]{64}$") {
         Add-Failure -Failures $Failures -Message "$Name must be a lowercase sha256 digest"
+    }
+}
+
+function Read-ApprovedApiOciReceipt {
+    param(
+        [string]$Path,
+        [string]$ApprovedSha256,
+        [string]$ReleaseDigest,
+        [System.Collections.Generic.List[string]]$Failures
+    )
+    if ([string]::IsNullOrWhiteSpace($Path) -or $ApprovedSha256 -cnotmatch "\A[0-9a-f]{64}\z") {
+        Add-Failure -Failures $Failures -Message "Full release requires an API OCI receipt and its independently approved SHA-256"
+        return
+    }
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes((Resolve-RepoPath -Path $Path))
+        $receiptHash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+        if ($receiptHash -cne $ApprovedSha256) {
+            Add-Failure -Failures $Failures -Message "API OCI receipt does not match the approved SHA-256"
+            return
+        }
+        $receipt = [System.Text.UTF8Encoding]::new($false, $true).GetString($bytes) |
+            ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+    } catch {
+        Add-Failure -Failures $Failures -Message "API OCI receipt is unreadable or invalid JSON"
+        return
+    }
+    if ($receipt -isnot [System.Collections.IDictionary] -or
+        $receipt["schema"] -cne "cryptoguard.api-oci-release.v1" -or $receipt["status"] -cne "passed" -or
+        $receipt["mode"] -cnotin @("raw-clean", "artifact-review") -or
+        $receipt["sourceRevision"] -cnotmatch "\A[0-9a-f]{40}\z" -or
+        $receipt["jarSha256"] -cnotmatch "\A[0-9a-f]{64}\z" -or
+        $receipt["archiveSha256"] -cnotmatch "\A[0-9a-f]{64}\z" -or
+        $receipt["rawScanSummarySha256"] -cnotmatch "\A[0-9a-f]{64}\z") {
+        Add-Failure -Failures $Failures -Message "API OCI receipt is incomplete or does not record release approval"
+        return
+    }
+    foreach ($field in @("schema", "status", "mode", "sourceRevision", "jarSha256", "archiveSha256", "rawScanSummarySha256", "releaseIndexDigest")) {
+        if ($receipt[$field] -isnot [string]) {
+            Add-Failure -Failures $Failures -Message "API OCI receipt has a non-string $field"
+            return
+        }
+    }
+    if ($receipt["releaseIndexDigest"] -cne $ReleaseDigest) {
+        Add-Failure -Failures $Failures -Message "API OCI receipt release index digest must match CRYPTO_API_IMAGE_DIGEST"
+        return
+    }
+    $blockers = $receipt["rawBlockingMatches"]
+    if (($blockers -isnot [int] -and $blockers -isnot [long]) -or
+        ($receipt["mode"] -ceq "raw-clean" -and ($blockers -ne 0 -or $receipt.Contains("reviewSha256"))) -or
+        ($receipt["mode"] -ceq "artifact-review" -and ($blockers -le 0 -or
+                $receipt["reviewSha256"] -isnot [string] -or $receipt["reviewSha256"] -cnotmatch "\A[0-9a-f]{64}\z"))) {
+        Add-Failure -Failures $Failures -Message "API OCI receipt mode does not match the recorded raw scan and review"
+        return
+    }
+    return [ordered]@{
+        sha256 = $receiptHash
+        releaseIndexDigest = $receipt["releaseIndexDigest"]
+        sourceRevision = $receipt["sourceRevision"]
+        mode = $receipt["mode"]
     }
 }
 
@@ -482,7 +544,12 @@ if ($bundleRepoPath.StartsWith("../") -or $bundleRepoPath -ne "deploy/releases/p
     Add-Failure -Failures $failures -Message "BundlePath must resolve to deploy/releases/prod/manifests.yaml inside the repository"
 }
 
+$approvedApiOciReceipt = $null
 if (-not $MaterializeOnly) {
+    $receiptPath = Resolve-ReadinessValue -Primary $ApiOciReleaseReceipt -EnvName "CRYPTO_API_OCI_RELEASE_RECEIPT"
+    $receiptPin = Resolve-ReadinessValue -Primary $ApiOciReleaseReceiptSha256 -EnvName "CRYPTO_API_OCI_RELEASE_RECEIPT_SHA256"
+    $approvedApiOciReceipt = Read-ApprovedApiOciReceipt -Path $receiptPath -ApprovedSha256 $receiptPin `
+        -ReleaseDigest $resolved.ApiImageDigest -Failures $failures
     Test-SingleLineValue -Name "CRYPTO_GIT_REPO_URL" -Value $resolved.GitRepoUrl -Failures $failures
     if ([string]::IsNullOrWhiteSpace($resolved.GitRepoUrl) -or $resolved.GitRepoUrl -notmatch "^https://") {
         Add-Failure -Failures $failures -Message "CRYPTO_GIT_REPO_URL must be a production https URL"
@@ -904,6 +971,7 @@ $result = [ordered]@{
     overlayPath = "$OverlayPath"
     bundlePath = "$BundlePath"
     bundleSha256 = $bundleSha256
+    apiOciRelease = $approvedApiOciReceipt
     gitOpsTemplatePath = "$GitOpsPath"
     gitOpsOutputPath = if ($MaterializeOnly) { "" } else { "$gitOpsOutputPath" }
     dryRunExitCode = $dryRunExitCode

@@ -10,6 +10,7 @@ if [[ -d /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home ]]; then
 fi
 
 echo "== Java backend tests =="
+python3 tools/quality/bootstrap_mybatis_backport.py
 mvn -pl crypto-api-service -am test
 mvn -pl crypto-collector -am test
 mvn -pl crypto-flink-jobs -am test

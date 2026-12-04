@@ -22,7 +22,10 @@ the persisted bytes. Repository CI checks the bundle against digest-pinned Kuber
 extension schemas. The client dry run must reject unknown fields in native and Gateway-related resources.
 This remains an offline schema/GVK/REST-mapping gate and must
 never be cited as admission, RBAC, controller, or target-cluster evidence. Rerun the readiness script with
-both that ref and its full commit SHA. Lightweight and
+that ref, its full commit SHA, the API OCI release receipt, and its independently approved SHA-256.
+The receipt's release index must match the API image digest in the bundle, and its source revision is
+recorded separately from the bundle commit. See the [release gate](../../INDEX.md#生产-gitops-发布边界).
+Lightweight and
 annotated tags are resolved to the final commit. The script refuses to emit an Argo Application unless
 the remote production tag selects the supplied SHA and the committed bundle matches the verified render.
 

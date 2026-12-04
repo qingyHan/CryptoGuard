@@ -22,9 +22,16 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+
+      - name: Prepare pinned MyBatis maintenance artifact
+        run: python3 tools/quality/bootstrap_mybatis_backport.py
 
       - name: Java reactor tests, packages, coverage reports and ratcheted coverage floors
         run: |
@@ -165,6 +172,17 @@ jobs:
             "-Dtest.alert.mysql.url=jdbc:mysql://127.0.0.1:${port}/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true" \
             -Dtest.alert.mysql.user=root -Dtest.alert.mysql.password=migration-test-password test
 
+      - name: Install pinned Grype OCI scanner
+        run: |
+          set -euo pipefail
+          scanner="$RUNNER_TEMP/grype_0.122.1_linux_amd64.tar.gz"
+          curl --fail --show-error --silent --location --max-time 120 --retry 3 \
+            --output "$scanner" \
+            https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz
+          printf '%s  %s\n' 'f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538' "$scanner" \
+            | sha256sum --check
+          tar -xzf "$scanner" -C "$RUNNER_TEMP" grype
+
       - name: MySQL migrator multi-architecture OCI audit
         run: |
           set -euo pipefail
@@ -176,13 +194,6 @@ jobs:
             --file docker/mysql/Dockerfile.migrator \
             --output type=oci,dest="$RUNNER_TEMP/mysql-migrator.oci.tar" \
             .
-          scanner="$RUNNER_TEMP/grype_0.122.1_linux_amd64.tar.gz"
-          curl --fail --show-error --silent --location --max-time 120 --retry 3 \
-            --output "$scanner" \
-            https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz
-          printf '%s  %s\n' 'f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538' "$scanner" \
-            | sha256sum --check
-          tar -xzf "$scanner" -C "$RUNNER_TEMP" grype
           python3 tools/quality/verify_mysql_migrator_oci.py \
             "$RUNNER_TEMP/mysql-migrator.oci.tar" "$evidence" "$RUNNER_TEMP/grype"
 
@@ -193,9 +204,37 @@ jobs:
           name: mysql-migrator-audit
           path: ${{ runner.temp }}/mysql-migrator-audit
 
-      - uses: actions/setup-python@v5
+      - name: API runtime multi-architecture OCI audit
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse --verify HEAD)
+          evidence="$RUNNER_TEMP/api-runtime-audit"
+          archive="$RUNNER_TEMP/api-runtime.oci.tar"
+          mkdir -p "$evidence"
+          docker buildx build --target api-runtime --build-arg "BUILD_REVISION=$revision" \
+            --platform linux/amd64,linux/arm64 --provenance=mode=min \
+            --file crypto-api-service/Dockerfile --metadata-file "$evidence/buildx.json" \
+            --output "type=oci,dest=$archive" .
+          release_digest=$(jq -er '."containerimage.digest"' "$evidence/buildx.json")
+          jars=(crypto-api-service/target/crypto-api-service-*.jar)
+          test "${#jars[@]}" -eq 1
+          status=0
+          python3 tools/quality/scan_api_oci.py "$archive" "$evidence/scan" "$RUNNER_TEMP/grype" \
+            --source-jar "${jars[0]}" --source-revision "$revision" \
+            --release-index-digest "$release_digest" || status=$?
+          printf '%s\n' "$status" > "$evidence/raw-policy-exit.txt"
+          case "$status" in
+            0) ;;
+            1) echo '::warning::API OCI raw scan found release blockers. Publish only after exact-artifact review.' ;;
+            *) exit "$status" ;;
+          esac
+
+      - name: Preserve API runtime OCI audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          python-version: '3.12'
+          name: api-runtime-audit
+          path: ${{ runner.temp }}/api-runtime-audit
 
       - name: Bootstrap model artifact contract
         run: |
