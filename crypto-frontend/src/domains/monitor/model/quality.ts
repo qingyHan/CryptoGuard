@@ -31,8 +31,8 @@ export type IncidentState = 'pass' | 'watch' | 'alert' | 'starting' | 'unknown'
 export interface QualityIncident {
   state: IncidentState
   severity: string | undefined
-  /** Where the incident stands: open until someone acknowledges it, then acknowledged, then closed. */
-  lifecycle: 'open' | 'acknowledged' | 'closed' | 'unknown'
+  /** The DQ incident phase. The server reports outstanding operator action separately. */
+  lifecycle: 'open' | 'mitigating' | 'recovering' | 'acknowledged' | 'closed' | 'unknown'
   operatorActionRequired: boolean | undefined
   /** Why, in the backend's terms; `explainReason` turns one into words. */
   reasons: readonly string[]
@@ -67,6 +67,10 @@ export function lifecycleOf(status: string | undefined): QualityIncident['lifecy
   switch (status?.toUpperCase() ?? '') {
     case 'OPEN':
       return 'open'
+    case 'MITIGATING':
+      return 'mitigating'
+    case 'RECOVERING':
+      return 'recovering'
     case 'ACKED':
     case 'ACKNOWLEDGED':
       return 'acknowledged'

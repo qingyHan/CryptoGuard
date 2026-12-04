@@ -13,6 +13,7 @@
     "tests/app",
     "tests/browser",
     "tests/support",
+    "../crypto-api-service/src/main/resources/contracts/model-timeframes.json",
     "../crypto-api-service/src/main/resources/contracts/strategy-parameters.json",
     "../tests/fixtures/strategy-parameter-cases.json"
   ]

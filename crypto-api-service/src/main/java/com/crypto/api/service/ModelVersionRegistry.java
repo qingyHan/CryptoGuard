@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.config.ModelTimeframes;
 import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.entity.ModelRegistryAudit;
 import com.crypto.api.entity.ModelRegistryEntryEntity;
@@ -26,7 +27,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * 统一管理模型信号持久化所需的模型版本、特征版本与物理产物生命周期。
@@ -35,7 +35,6 @@ import java.util.regex.Pattern;
 @Service
 public class ModelVersionRegistry {
 
-    private static final Pattern SAFE_TIMEFRAME = Pattern.compile("^[0-9]+[mhd]$");
     private static final String PHYSICAL_REGISTRY_READ_FAILED_REASON = "physicalRegistry.readFailed";
     private static final Set<String> REGISTRATION_STATUSES = Set.of("REGISTERED", "TRAINED", "CANDIDATE");
     private static final Set<String> APPROVABLE_STATUSES = Set.of("CANDIDATE");
@@ -194,14 +193,12 @@ public class ModelVersionRegistry {
             reasons.add("featureVersion=blank");
         }
 
-        List<String> timeframes = featureTimeframes();
-        if (timeframes.isEmpty()) {
+        ModelTimeframes.PublicationSelection publication = ModelTimeframes.forPublication(properties.getFeatureTimeframes());
+        if (publication.timeframes().isEmpty()) {
             reasons.add("featureTimeframes=empty");
         }
-        for (String timeframe : timeframes) {
-            if (!SAFE_TIMEFRAME.matcher(timeframe).matches()) {
-                reasons.add("featureTimeframe.invalid=" + timeframe);
-            }
+        for (String timeframe : publication.invalid()) {
+            reasons.add("featureTimeframe.invalid=" + timeframe);
         }
         if (same(properties.getBaselineModelName(), properties.getCanaryModelName())) {
             reasons.add("modelName.duplicate=baseline,canary");
@@ -222,21 +219,9 @@ public class ModelVersionRegistry {
                 ready,
                 ready ? "PASS" : "FAIL",
                 featureVersion,
-                timeframes,
+                publication.timeframes(),
                 models,
                 reasons);
-    }
-
-    public List<String> featureTimeframes() {
-        List<String> configured = properties.getFeatureTimeframes();
-        if (configured == null || configured.isEmpty()) {
-            return List.of("1m");
-        }
-        return configured.stream()
-                .filter(value -> value != null && !value.isBlank())
-                .map(String::trim)
-                .distinct()
-                .toList();
     }
 
     public PhysicalRegistrySnapshot physicalRegistrySnapshot(int auditLimit) {

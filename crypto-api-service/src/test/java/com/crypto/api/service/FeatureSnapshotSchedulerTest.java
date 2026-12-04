@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -47,6 +48,27 @@ class FeatureSnapshotSchedulerTest {
         action.run();
         return true;
     };
+
+    @Test
+    void invalidConfiguredPeriodsReportFailureWithoutReadingThemOrLosingValidProgress() {
+        ModelProperties properties = new ModelProperties();
+        properties.setSymbols(List.of("BTC-USDT"));
+        properties.setFeatureTimeframes(List.of(" 1m ", "4h", "1m", " "));
+        LocalDateTime ts = LocalDateTime.of(2026, 4, 16, 20, 0);
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
+                .thenReturn(buildKlines(ts, BigDecimal.ONE, 1));
+        FeatureSnapshotScheduler scheduler = new FeatureSnapshotScheduler(
+                clickHouseRepository, featureModelRepository, properties, immediateCoordinator);
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class, scheduler::buildFeatureSnapshots);
+
+        assertEquals("Feature snapshot batch incomplete", failure.getMessage());
+        verify(clickHouseRepository).queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120));
+        verifyNoMoreInteractions(clickHouseRepository);
+        ArgumentCaptor<List<TechnicalFeatureSnapshot>> captor = listCaptor();
+        verify(featureModelRepository).insertFeatureSnapshots(captor.capture());
+        assertEquals(List.of("1m"), captor.getValue().stream().map(TechnicalFeatureSnapshot::timeframe).toList());
+    }
 
     @Test
     void partialBatchFailurePreservesIndependentProgressAndReportsFailureToCoordinator() {

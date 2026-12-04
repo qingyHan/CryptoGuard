@@ -1,6 +1,7 @@
 package com.crypto.api.controller;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.config.ModelTimeframes;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.dto.BacktestResult;
@@ -802,18 +803,16 @@ public class AnalysisAdvancedController {
         return item != null && !stringValue(item.get("outcome")).isBlank();
     }
 
-    /** 模型信号只按这些周期生成（特征快照的周期，见 ModelProperties.featureTimeframes）；不传为 1m。 */
-    private static final List<String> SIGNAL_TIMEFRAMES = List.of("1m", "5m", "15m", "1h");
-
+    /** 历史信号读取支持规范模型周期，独立于当前发布子集。 */
     private String normalizeTimeframe(String timeframe) {
         if (timeframe == null || timeframe.isBlank()) {
-            return "1m";
+            return ModelTimeframes.defaultRead();
         }
         String value = timeframe.trim();
-        if (!SIGNAL_TIMEFRAMES.contains(value)) {
+        if (!ModelTimeframes.supports(value)) {
             // 此前静默改成 1m，调用方拿到的是另一个周期的信号
             throw BusinessException.badRequest("不支持的 timeframe：" + value + "，模型信号只有 "
-                    + String.join("、", SIGNAL_TIMEFRAMES));
+                    + String.join("、", ModelTimeframes.supported()));
         }
         return value;
     }

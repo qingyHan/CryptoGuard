@@ -128,9 +128,9 @@ public class ModelProperties {
     private String featureVersion = "technical-1m";
 
     /**
-     * 特征快照周期。
+     * Java 特征快照发布周期，省略或空列表使用全部规范模型周期。
      */
-    private List<String> featureTimeframes = List.of("1m", "5m", "15m", "1h");
+    private List<String> featureTimeframes = ModelTimeframes.supported();
 
     /**
      * 监控币对

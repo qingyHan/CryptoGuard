@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.api.config.ModelTimeframes;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.security.CurrentUserContext;
@@ -340,7 +341,7 @@ public class AnalysisService {
      */
     public Map<String, Object> getMultiTimeframeConfluence(String symbol) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        List<String> expectedTimeframes = List.of("1m", "5m", "15m", "1h");
+        List<String> expectedTimeframes = ModelTimeframes.supported();
         List<Map<String, Object>> rows = featureModelRepository.queryLatestFeatureSnapshots(List.of(dbSymbol));
         LocalDateTime now = liveFeaturePolicy.nowUtc();
         Map<String, FeatureFrame> framesByTimeframe = new LinkedHashMap<>();

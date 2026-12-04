@@ -1,6 +1,8 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.config.ModelTimeframes;
+import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -44,15 +46,8 @@ public class LiveFeaturePolicy {
     }
 
     static Duration timeframeDuration(String timeframe) {
-        if (timeframe == null) {
-            return null;
-        }
-        return switch (timeframe) {
-            case "1m" -> Duration.ofMinutes(1);
-            case "5m" -> Duration.ofMinutes(5);
-            case "15m" -> Duration.ofMinutes(15);
-            case "1h" -> Duration.ofHours(1);
-            default -> null;
-        };
+        return ModelTimeframes.supports(timeframe)
+                ? TechnicalFeatureSnapshotFactory.timeframeDuration(timeframe)
+                : null;
     }
 }

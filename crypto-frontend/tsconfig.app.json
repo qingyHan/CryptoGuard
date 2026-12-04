@@ -8,5 +8,9 @@
     "types": ["vite/client"],
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "../crypto-api-service/src/main/resources/contracts/strategy-parameters.json"]
+  "include": [
+    "src",
+    "../crypto-api-service/src/main/resources/contracts/model-timeframes.json",
+    "../crypto-api-service/src/main/resources/contracts/strategy-parameters.json"
+  ]
 }

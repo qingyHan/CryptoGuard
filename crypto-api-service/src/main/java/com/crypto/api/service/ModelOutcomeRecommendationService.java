@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.config.ModelTimeframes;
 import com.crypto.api.dto.ModelOutcomePriceBasis;
 import com.crypto.api.repository.FeatureModelRepository.SignalVersion;
 
@@ -40,15 +41,12 @@ public class ModelOutcomeRecommendationService {
     }
 
     public List<SignalVersion> currentSignalVersions() {
-        if (modelProperties.getFeatureTimeframes() == null) {
-            return List.of();
-        }
+        var publication = ModelTimeframes.forPublication(modelProperties.getFeatureTimeframes());
         var result = new java.util.ArrayList<SignalVersion>();
         for (String name : Stream.of(modelProperties.getBaselineModelName(),
                 modelProperties.getCanaryModelName()).filter(java.util.Objects::nonNull).distinct().toList()) {
             String version = versionRegistry.modelVersion(name);
-            for (String timeframe : modelProperties.getFeatureTimeframes().stream()
-                    .filter(java.util.Objects::nonNull).distinct().toList()) {
+            for (String timeframe : publication.timeframes()) {
                 result.add(new SignalVersion(name, timeframe, version, versionRegistry.featureVersion(timeframe)));
             }
         }

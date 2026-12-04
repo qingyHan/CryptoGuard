@@ -25,6 +25,8 @@ const INCIDENT_TONE: Readonly<Record<QualityIncident['state'], CriterionTone>> =
 
 const LIFECYCLE_TEXT: Readonly<Record<QualityIncident['lifecycle'], string>> = {
   open: '事件进行中',
+  mitigating: '处置中',
+  recovering: '恢复中',
   acknowledged: '已确认',
   closed: '已关闭',
   unknown: '生命周期未知',

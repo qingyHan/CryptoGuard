@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentCaptor.forClass;
@@ -29,6 +30,32 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ModelVersionRegistryTest {
+
+    @Test
+    void publicationReadinessUsesTheJavaPublisherDefaultForAbsentOrEmptySelection() {
+        ModelProperties properties = new ModelProperties();
+        ModelVersionRegistry registry = new ModelVersionRegistry(properties);
+        List<String> expected = List.of("1m", "5m", "15m", "1h");
+
+        assertEquals(expected, registry.evaluateReadiness().featureTimeframes());
+        properties.setFeatureTimeframes(null);
+        assertEquals(expected, registry.evaluateReadiness().featureTimeframes());
+        properties.setFeatureTimeframes(List.of());
+        assertEquals(expected, registry.evaluateReadiness().featureTimeframes());
+    }
+
+    @Test
+    void publicationReadinessReportsInvalidPeriodsAndReturnsOnlyUsablePeriods() {
+        ModelProperties properties = new ModelProperties();
+        properties.setFeatureTimeframes(List.of(" 5m ", "5m", "4h", " ", "1h", "0m"));
+
+        ModelVersionRegistry.RegistryReadiness readiness = new ModelVersionRegistry(properties).evaluateReadiness();
+
+        assertFalse(readiness.ready());
+        assertEquals(List.of("5m", "1h"), readiness.featureTimeframes());
+        assertTrue(readiness.reasons().containsAll(List.of(
+                "featureTimeframe.invalid=4h", "featureTimeframe.invalid=<blank>", "featureTimeframe.invalid=0m")));
+    }
 
     @Test
     void inferenceIdentityKeepsArtifactAndVersionFromOneRegistryRead() {

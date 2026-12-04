@@ -214,8 +214,12 @@ class AnalysisAdvancedControllerTest {
         verify(analysisService, never()).getModelSignalOutcomes("BTC-USDT", "dl-v1", 15, 120);
     }
 
-    @Test
-    void modelSignalsShouldDefaultToActiveWritePathWhenRequestedModelIsBlank() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({",1m", "1m,1m", "' 5m ',5m", "15m,15m", "1h,1h"})
+    void modelSignalsReadCanonicalTimeframesIndependentlyOfPublicationSelection(
+            String requestedTimeframe, String effectiveTimeframe) {
+        ModelProperties properties = new ModelProperties();
+        properties.setFeatureTimeframes(List.of("1m"));
         AnalysisService analysisService = mock(AnalysisService.class);
         BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
         BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
@@ -224,7 +228,7 @@ class AnalysisAdvancedControllerTest {
         AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService,
                 mock(OnChainAnalyticsRepository.class), modelOutcomeRecommendationService, modelGateMonitorService,
-                new ModelProperties(), mock(ModelTrainingGovernanceService.class));
+                properties, mock(ModelTrainingGovernanceService.class));
 
         when(analysisService.getModelOutcomeScorecards(org.mockito.ArgumentMatchers.eq("BTC-USDT"), org.mockito.ArgumentMatchers.eq(""),
                 org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(
@@ -239,21 +243,22 @@ class AnalysisAdvancedControllerTest {
                         "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
                         List.of("baseline-still-best"), Map.of(), 1_713_600_000_000L));
         when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(AuditHistory.observed(List.of()));
-        when(analysisService.getActiveModelSignals("BTC-USDT", "1m", 120)).thenReturn(List.of(
+        when(analysisService.getActiveModelSignals("BTC-USDT", effectiveTimeframe, 120)).thenReturn(List.of(
                 Map.of("model_name", "stat-v1", "signal", "BUY", "gate_status", "BASELINE_LOCKED")));
 
-        ApiResponse<Map<String, Object>> response = controller.modelSignals("BTC-USDT", "", null, 120);
+        ApiResponse<Map<String, Object>> response = controller.modelSignals("BTC-USDT", "", requestedTimeframe, 120);
 
         assertEquals(200, response.getCode());
         Map<String, Object> data = response.getData();
         assertNotNull(data);
         assertEquals("stat-v1", data.get("model"));
-        assertEquals("1m", data.get("timeframe"));
+        assertEquals(effectiveTimeframe, data.get("timeframe"));
         assertEquals("stat-v1", data.get("effectiveModel"));
         assertEquals(true, data.get("activeWritePath"));
         assertInstanceOf(Map.class, data.get("recommendation"));
         assertInstanceOf(ModelGateMonitorService.ModelGateSnapshot.class, data.get("gate"));
         assertInstanceOf(List.class, data.get("items"));
+        verify(analysisService).getActiveModelSignals("BTC-USDT", effectiveTimeframe, 120);
     }
 
     @org.junit.jupiter.params.ParameterizedTest

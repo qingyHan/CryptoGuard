@@ -589,11 +589,16 @@ describe('market · signals and levels on the chart [B-M7-09]', () => {
     expect(within(panel).queryByText(/信号时间框架为/)).not.toBeInTheDocument()
   })
 
-  it('does not ask for signals of a timeframe the backend does not serve, and says so [FR-24→M94]', async () => {
+  it.each([
+    ['4h', '4 小时'],
+    ['1d', '1 天'],
+  ])('does not ask for signals at %s and explains why [FR-24→M94]', async (interval, intervalLabel) => {
     const calls = serveMarket()
-    await renderMarket('/market?interval=4h')
+    await renderMarket('/market?interval=' + interval)
     expect(
-      await within(chartPanel()).findByText('后端只提供 1 分钟至 1 小时周期的模型信号，4 小时 周期不标注信号。'),
+      await within(chartPanel()).findByText(
+        '后端只提供 1 分钟至 1 小时周期的模型信号，' + intervalLabel + ' 周期不标注信号。',
+      ),
     ).toBeInTheDocument()
     expect(within(chartPanel()).getByRole('switch', { name: '信号 (0)' })).toBeInTheDocument()
     expect(calls.signals).toEqual([])

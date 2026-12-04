@@ -531,6 +531,22 @@ describe('dashboard · reading and refreshing', () => {
     expect(quality.textContent).not.toMatch(/sourceHealth|degradedSymbols|releaseGate/)
   })
 
+  it.each([
+    ['monitor/incident.mitigating', '处置中', true],
+    ['monitor/incident.recovering', '恢复中', false],
+  ] as const)(
+    'shows the incident lifecycle from %s and keeps operator action separate',
+    async (incident, lifecycle, needsAction) => {
+      serveDashboard({ incident })
+      await renderDashboard()
+      const quality = within(region('数据质量'))
+
+      expect(await quality.findByText(lifecycle)).toBeInTheDocument()
+      expect(quality.queryByText('生命周期未知')).not.toBeInTheDocument()
+      expect(quality.queryAllByText('需要人工确认')).toHaveLength(needsAction ? 1 : 0)
+    },
+  )
+
   it('does not call quality fine when the incident cannot be read [B-D7-10] [B-D7-16]', async () => {
     serveDashboard({ incident: () => HttpResponse.json({ code: 200, message: 'Success', data: { status: 'NEW' } }) })
     await renderDashboard()

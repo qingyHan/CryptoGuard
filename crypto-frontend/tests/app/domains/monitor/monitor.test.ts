@@ -314,6 +314,8 @@ describe('quality incident states [B-D7-16]', () => {
 
   it.each([
     ['OPEN', 'open'],
+    ['MITIGATING', 'mitigating'],
+    ['RECOVERING', 'recovering'],
     ['acked', 'acknowledged'],
     ['ACKNOWLEDGED', 'acknowledged'],
     ['CLOSED', 'closed'],

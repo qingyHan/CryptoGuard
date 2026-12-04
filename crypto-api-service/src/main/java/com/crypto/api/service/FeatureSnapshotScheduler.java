@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.config.ModelTimeframes;
 import com.crypto.common.analytics.TechnicalFeatureSnapshot;
 import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
 import com.crypto.api.repository.ClickHouseRepository;
@@ -63,12 +64,13 @@ public class FeatureSnapshotScheduler {
         }
 
         int lookbackBars = modelProperties.getFeatureLookbackBars();
-        List<String> timeframes = resolveFeatureTimeframes();
+        ModelTimeframes.PublicationSelection publication = ModelTimeframes.forPublication(modelProperties.getFeatureTimeframes());
         List<TechnicalFeatureSnapshot> records = new ArrayList<>();
-        Exception firstFailure = null;
+        Exception firstFailure = publication.invalid().isEmpty()
+                ? null : new IllegalArgumentException("Unsupported configured model feature timeframe");
 
         for (String symbol : symbols) {
-            for (String timeframe : timeframes) {
+            for (String timeframe : publication.timeframes()) {
                 try {
                     TechnicalFeatureSnapshot record = buildRecord(symbol, timeframe, lookbackBars);
                     if (record != null) {
@@ -98,11 +100,10 @@ public class FeatureSnapshotScheduler {
         if (stdSymbol == null || stdSymbol.isBlank()) {
             throw new IllegalArgumentException("Feature symbol is required");
         }
-        String normalizedTimeframe = normalizeTimeframe(timeframe);
-        int lookback = TechnicalFeatureSnapshotFactory.lookbackBars(normalizedTimeframe, configuredLookback);
+        int lookback = TechnicalFeatureSnapshotFactory.lookbackBars(timeframe, configuredLookback);
         List<KlineData> candles = clickHouseRepository.queryCanonicalKlineData(
-                stdSymbol, normalizedTimeframe, null, null, lookback);
-        var result = TechnicalFeatureSnapshotFactory.build(candles, normalizedTimeframe, configuredLookback,
+                stdSymbol, timeframe, null, null, lookback);
+        var result = TechnicalFeatureSnapshotFactory.build(candles, timeframe, configuredLookback,
                 modelVersionRegistry.featureVersion(), LocalDateTime.now(java.time.ZoneOffset.UTC));
         if (result.outcome() == TechnicalFeatureSnapshotFactory.Outcome.INSUFFICIENT_HISTORY) return null;
         if (result.outcome() != TechnicalFeatureSnapshotFactory.Outcome.READY) {
@@ -113,23 +114,5 @@ public class FeatureSnapshotScheduler {
         return featureModelRepository.isFeaturePublished(snapshot) ? null : snapshot;
     }
 
-    private List<String> resolveFeatureTimeframes() {
-        List<String> configured = modelProperties.getFeatureTimeframes();
-        if (configured == null || configured.isEmpty()) {
-            return List.of("1m", "5m", "15m", "1h");
-        }
-        return configured.stream()
-                .map(this::normalizeTimeframe)
-                .filter(timeframe -> !timeframe.isBlank())
-                .distinct()
-                .toList();
-    }
-
-    private String normalizeTimeframe(String timeframe) {
-        if (timeframe == null || timeframe.isBlank()) {
-            return "1m";
-        }
-        return timeframe.trim();
-    }
 
 }
