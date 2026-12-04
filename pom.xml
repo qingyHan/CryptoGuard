@@ -32,7 +32,7 @@
         <spring-boot.version>4.0.10</spring-boot.version>
         <non-boot-platform-bom.version>3.5.16</non-boot-platform-bom.version>
         <springdoc.version>3.0.3</springdoc.version>
-        <tomcat.version>11.0.27</tomcat.version>
+        <tomcat.version>11.0.29</tomcat.version>
         <netty.version>4.2.20.Final</netty.version>
 
         <!-- Apache Flink 2.0 - 官方支持Java 21 -->
