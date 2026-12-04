@@ -287,7 +287,7 @@ public class KlineAggregationJob {
                         redisPort))
                 .name("Kline Topic Monitor Sink");
         lateTrades
-                .map(JsonUtil::toJson)
+                .map(trade -> JsonUtil.toJson(trade))
                 .returns(Types.STRING)
                 .sinkTo(stringKafkaSink(kafkaServers, KafkaTopics.CRYPTO_TRADES_LATE,
                         "kline-aggregation-late-trades"))
@@ -349,7 +349,8 @@ public class KlineAggregationJob {
             DataStream<KlineData> excludedCascade = aggregated.getSideOutput(lateCascadeTag)
                     .union(qualifiedCascade.getSideOutput(lateCascadeTag));
             excludedCascade
-                    .map(JsonUtil::toJson)
+                    // 给不同输入类型保留独立的可序列化函数入口。
+                    .map(kline -> JsonUtil.toJson(kline))
                     .returns(Types.STRING)
                     .sinkTo(stringKafkaSink(kafkaServers, KafkaTopics.CRYPTO_KLINE_LATE,
                             "kline-cascade-late-" + tf.label))
