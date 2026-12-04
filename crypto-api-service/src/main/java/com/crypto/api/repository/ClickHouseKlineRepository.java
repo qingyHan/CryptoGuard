@@ -115,7 +115,7 @@ class ClickHouseKlineRepository {
 
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT std_symbol AS symbol, open_time, close_time, open, high, low, close, ")
-                .append("volume, quote_volume, trades, close_time AS insert_time, source_version, source_times, source_revisions ")
+                .append("volume, quote_volume, trades, updated_at AS insert_time, source_version, source_times, source_revisions ")
                 .append("FROM (")
                 .append(canonicalLatestVersionSubquery(spec.tableName(), where.toString()))
                 .append(") ");
@@ -170,7 +170,7 @@ class ClickHouseKlineRepository {
 
         String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT std_symbol AS symbol, open_time, close_time, open, high, low, close, " +
-                "volume, quote_volume, trades, close_time AS insert_time, source_version, source_times, source_revisions " +
+                "volume, quote_volume, trades, updated_at AS insert_time, source_version, source_times, source_revisions " +
                 "FROM (" + canonicalLatestVersionSubquery(
                         spec.tableName(), "WHERE std_symbol = ?") + ") " +
                 "ORDER BY open_time DESC LIMIT 1";
@@ -236,7 +236,7 @@ class ClickHouseKlineRepository {
         String sql = "SELECT std_symbol AS symbol, " + LATEST_KLINE_PROJECTION +
                 "FROM (SELECT std_symbol, " +
                 "argMax(tuple(open_time, close_time, open, high, low, close, volume, " +
-                "quote_volume, trades, close_time, source_version, source_times, source_revisions), open_time) AS latest " +
+                "quote_volume, trades, updated_at, source_version, source_times, source_revisions), open_time) AS latest " +
                 "FROM (" + canonicalLatestVersionSubquery(
                         spec.tableName(),
                         "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ")") + ") " +
@@ -503,15 +503,16 @@ class ClickHouseKlineRepository {
         return String.join(",", Collections.nCopies(size, "?"));
     }
 
-    /** 分钟读按来源修订去重；级联读先进入按输入向量收敛的视图。 */
+    /** 分钟读按来源修订去重；级联读先进入按输入向量收敛的视图。记录时间随胜出行情一起读取。 */
     private static String canonicalLatestVersionSubquery(String tableName, String whereClause) {
         return "SELECT std_symbol, open_time, tupleElement(latest, 1) AS close_time, "
                 + "tupleElement(latest, 2) AS open, tupleElement(latest, 3) AS high, tupleElement(latest, 4) AS low, "
                 + "tupleElement(latest, 5) AS close, tupleElement(latest, 6) AS volume, "
                 + "tupleElement(latest, 7) AS quote_volume, tupleElement(latest, 8) AS trades, "
-                + "tupleElement(latest, 9) AS source_times, tupleElement(latest, 10) AS source_revisions, source_version "
+                + "tupleElement(latest, 9) AS source_times, tupleElement(latest, 10) AS source_revisions, "
+                + "tupleElement(latest, 11) AS updated_at, source_version "
                 + "FROM (SELECT std_symbol, open_time, "
-                + "argMax(tuple(close_time, open, high, low, close, volume, quote_volume, trades, source_times, source_revisions), version) AS latest, "
+                + "argMax(tuple(close_time, open, high, low, close, volume, quote_volume, trades, source_times, source_revisions, updated_at), version) AS latest, "
                 + "max(version) AS source_version FROM " + tableName + " " + whereClause
                 + " GROUP BY std_symbol, open_time)";
     }

@@ -56,6 +56,28 @@ class ClickHouseKlineRepositoryTest {
         verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void canonicalRangeAndLatestProjectRecordTimeFromTheWinningRevision(boolean latestOnly) {
+        ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.query(
+                anyString(), org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(), eq("BTC-USDT")))
+                .thenReturn(List.of());
+
+        if (latestOnly) {
+            repository.queryLatestCanonicalKline("BTC-USDT", "1m");
+        } else {
+            repository.queryCanonicalKlineData("BTC-USDT", "1m", null, null, null);
+        }
+
+        verify(clickHouseJdbcTemplate).query(
+                org.mockito.ArgumentMatchers.argThat(sql ->
+                        sql.contains("updated_at AS insert_time") &&
+                                sql.contains("tupleElement(latest, 11) AS updated_at") &&
+                                sql.contains("source_times, source_revisions, updated_at), version)")),
+                org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(), eq("BTC-USDT"));
+    }
+
     @Test
     void queryLatestCanonicalKlinesBatchShouldUseCanonicalTableAndPreserveRequestedOrder() {
         ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
@@ -76,7 +98,10 @@ class ClickHouseKlineRepositoryTest {
         verify(clickHouseJdbcTemplate).query(
                 org.mockito.ArgumentMatchers.argThat(sql ->
                         sql.contains("FROM dws_kline_1m") &&
-                                sql.contains("argMax(tuple(close_time, open, high, low, close, volume, quote_volume, trades, source_times, source_revisions), version)") &&
+                                sql.contains("argMax(tuple(close_time, open, high, low, close, volume, quote_volume, trades, source_times, source_revisions, updated_at), version)") &&
+                                sql.contains("tupleElement(latest, 11) AS updated_at") &&
+                                sql.contains("quote_volume, trades, updated_at, source_version, source_times, source_revisions), open_time)") &&
+                                sql.contains("tupleElement(latest, 10) AS insert_time") &&
                                 sql.contains("GROUP BY std_symbol, open_time")),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
                 eq("BTC-USDT"),
@@ -252,7 +277,7 @@ class ClickHouseKlineRepositoryTest {
         verify(clickHouseJdbcTemplate).query(
                 org.mockito.ArgumentMatchers.argThat(sql ->
                         sql.contains("FROM dws_kline_1m") &&
-                                sql.contains("argMax(tuple(close_time, open, high, low, close, volume, quote_volume, trades, source_times, source_revisions), version)") &&
+                                sql.contains("argMax(tuple(close_time, open, high, low, close, volume, quote_volume, trades, source_times, source_revisions, updated_at), version)") &&
                                 sql.contains("GROUP BY std_symbol, open_time") &&
                                 sql.contains("sum(volume) as volume_24h")),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, Map<String, Object>>>>any(),
