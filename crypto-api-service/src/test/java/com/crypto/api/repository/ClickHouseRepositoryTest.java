@@ -27,9 +27,12 @@ class ClickHouseRepositoryTest {
     @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
 
+    @Mock
+    private ClickHouseMonitoringTrends monitoringTrends;
+
     @Test
     void queryKlineDataShouldApplyDefaultLimitWhenLimitIsMissing() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
@@ -51,7 +54,7 @@ class ClickHouseRepositoryTest {
 
     @Test
     void queryKlineDataShouldCapOversizedLimit() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
@@ -73,7 +76,7 @@ class ClickHouseRepositoryTest {
 
     @Test
     void queryCanonicalKlineDataShouldUseQualifiedFiveMinuteView() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM v_dws_kline_5m_current"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
@@ -93,7 +96,7 @@ class ClickHouseRepositoryTest {
 
     @Test
     void queryCanonicalKlineDataShouldPropagateFailureWithoutReadingLegacy() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
         LocalDateTime start = LocalDateTime.of(2026, 4, 21, 10, 0);
         when(clickHouseJdbcTemplate.query(
                 startsWith("SELECT std_symbol AS symbol"),
@@ -121,7 +124,7 @@ class ClickHouseRepositoryTest {
 
     @Test
     void queryLatestCanonicalKlineShouldRejectAnUnsupportedCanonicalInterval() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
         assertThrows(IllegalArgumentException.class, () -> repository.queryLatestCanonicalKline("BTC-USDT", "2h"));
         verifyNoInteractions(clickHouseJdbcTemplate);
     }

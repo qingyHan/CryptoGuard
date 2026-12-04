@@ -1,5 +1,6 @@
 package com.crypto.api.cognition.impl;
 
+import com.crypto.api.repository.ClickHouseMonitoringTrends;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
@@ -113,7 +114,8 @@ class EvidenceSourcesFailurePropagationTest {
     @Test
     void suspectSourcePropagatesStorageFailureAndReturnsEmptyOnNoRows() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        SuspectSourceImpl source = new SuspectSourceImpl(new ClickHouseRepository(jdbc));
+        SuspectSourceImpl source = new SuspectSourceImpl(
+                new ClickHouseRepository(jdbc, mock(ClickHouseMonitoringTrends.class)));
 
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<java.util.Map<String, Object>>>any(),
                 any(Object[].class))).thenReturn(List.of());

@@ -5,6 +5,7 @@ import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.repository.ClickHouseMonitoringTrends;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
@@ -33,6 +34,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.sql.SQLTimeoutException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -102,10 +104,13 @@ class ClickHouseReadContractIntegrationTest {
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(), any(Object[].class)))
                 .thenThrow(cause);
 
-        String body = http(jdbc).perform(get(path))
-                .andExpect(status().is(expectedStatus))
-                .andExpect(jsonPath("$.code").value(expectedStatus))
-                .andReturn().getResponse().getContentAsString();
+        String body;
+        try (var trends = new ClickHouseMonitoringTrends(jdbc, 2, Duration.ofSeconds(10))) {
+            body = http(jdbc, trends).perform(get(path))
+                    .andExpect(status().is(expectedStatus))
+                    .andExpect(jsonPath("$.code").value(expectedStatus))
+                    .andReturn().getResponse().getContentAsString();
+        }
 
         assertFalse(body.contains("must-not-log"));
         assertFalse(body.contains("SELECT"));
@@ -118,11 +123,13 @@ class ClickHouseReadContractIntegrationTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
 
-        http(jdbc).perform(get(path))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data").isArray())
-                .andExpect(jsonPath("$.data").isEmpty());
+        try (var trends = new ClickHouseMonitoringTrends(jdbc, 2, Duration.ofSeconds(10))) {
+            http(jdbc, trends).perform(get(path))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(200))
+                    .andExpect(jsonPath("$.data").isArray())
+                    .andExpect(jsonPath("$.data").isEmpty());
+        }
     }
 
     @ParameterizedTest
@@ -174,7 +181,7 @@ class ClickHouseReadContractIntegrationTest {
         when(symbolMapper.selectList(any())).thenReturn(List.of(SymbolConfig.builder()
                 .symbol("BTC-USDT").baseCurrency("BTC").quoteCurrency("USDT").isActive(true).build()));
         StringRedisTemplate emptyRedis = mock(StringRedisTemplate.class, RETURNS_DEEP_STUBS);
-        ClickHouseRepository repository = new ClickHouseRepository(jdbc);
+        ClickHouseRepository repository = new ClickHouseRepository(jdbc, mock(ClickHouseMonitoringTrends.class));
         MarketDataServiceImpl service = new MarketDataServiceImpl(repository, symbolMapper, emptyRedis,
                 mock(OkxApiFallbackService.class), new KlineAggregationService(repository), new ObjectMapper(),
                 new SimpleMeterRegistry(), mock(QuoteReferenceRepository.class));
@@ -193,8 +200,8 @@ class ClickHouseReadContractIntegrationTest {
                 new ClickHouseQueryException("read", new PretendTimeoutException()).failureKind());
     }
 
-    private static MockMvc http(JdbcTemplate jdbc) {
-        ClickHouseRepository repository = new ClickHouseRepository(jdbc);
+    private static MockMvc http(JdbcTemplate jdbc, ClickHouseMonitoringTrends trends) {
+        ClickHouseRepository repository = new ClickHouseRepository(jdbc, trends);
         DqIncidentMonitorService incident = mock(DqIncidentMonitorService.class);
         MonitorController monitor = new MonitorController(
                 mock(StringRedisTemplate.class), mock(DataFlowMonitorService.class), repository,

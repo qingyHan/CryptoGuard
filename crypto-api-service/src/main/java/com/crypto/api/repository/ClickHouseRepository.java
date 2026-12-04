@@ -37,14 +37,15 @@ public class ClickHouseRepository {
     private final ClickHouseMetadataRepository metadataRepository;
     private final ClickHouseDqRepository dqRepository;
     private final ClickHouseArbitrageRepository arbitrageRepository;
-    private final ClickHouseSourceHealthRepository sourceHealthRepository;
+    private final ClickHouseMonitoringTrends monitoringTrends;
 
-    public ClickHouseRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
+    public ClickHouseRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            ClickHouseMonitoringTrends monitoringTrends) {
         this.klineRepository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
         this.metadataRepository = new ClickHouseMetadataRepository(clickHouseJdbcTemplate);
         this.dqRepository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
         this.arbitrageRepository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
-        this.sourceHealthRepository = new ClickHouseSourceHealthRepository(clickHouseJdbcTemplate);
+        this.monitoringTrends = monitoringTrends;
     }
 
     public boolean supportsCanonicalKlineInterval(String interval) {
@@ -213,7 +214,7 @@ public class ClickHouseRepository {
      * @return 指标列表
      */
     public List<java.util.Map<String, Object>> queryDqMetrics(int limit) {
-        return dqRepository.queryDqMetrics(limit);
+        return monitoringTrends.queryDqMetrics(limit);
     }
 
     /**
@@ -223,7 +224,7 @@ public class ClickHouseRepository {
      * @return 指标列表
      */
     public List<java.util.Map<String, Object>> querySourceHealthMetrics(int limit) {
-        return sourceHealthRepository.querySourceHealthMetrics(limit);
+        return monitoringTrends.querySourceHealthMetrics(limit);
     }
 
     /**

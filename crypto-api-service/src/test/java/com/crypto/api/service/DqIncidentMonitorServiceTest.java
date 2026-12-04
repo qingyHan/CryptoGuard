@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.crypto.api.repository.ClickHouseMonitoringTrends;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.api.websocket.WebSocketPushService;
@@ -1204,7 +1205,8 @@ class DqIncidentMonitorServiceTest {
         when(sources.getSourceHealth(null)).thenReturn(Map.of(
                 "available", true, "globalCoverage", 1.0d, "minHealthyCoverage", 0.8d,
                 "activeSymbols", 1, "healthySymbols", 1, "degradedSymbols", 0));
-        var service = new DqIncidentMonitorService(new ClickHouseRepository(jdbc), redis.template(), sources,
+        var service = new DqIncidentMonitorService(new ClickHouseRepository(jdbc, mock(ClickHouseMonitoringTrends.class)),
+                redis.template(), sources,
                 mock(WebSocketPushService.class), mock(ScheduledJobCoordinator.class), evidenceMetrics);
 
         var alert = service.refreshInternal();

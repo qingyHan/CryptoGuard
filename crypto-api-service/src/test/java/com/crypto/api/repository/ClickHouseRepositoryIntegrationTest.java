@@ -50,6 +50,7 @@ import org.testcontainers.utility.MountableFile;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -128,6 +129,7 @@ class ClickHouseRepositoryIntegrationTest {
     private ClickHouseRepository repository;
     private JdbcTemplate jdbcTemplate;
     private HikariDataSource dataSource;
+    private ClickHouseMonitoringTrends monitoringTrends;
 
     @BeforeEach
     void setUp() {
@@ -141,7 +143,8 @@ class ClickHouseRepositoryIntegrationTest {
         ds.setMaximumPoolSize(2);
 
         jdbcTemplate = new JdbcTemplate(ds);
-        repository = new ClickHouseRepository(jdbcTemplate);
+        monitoringTrends = new ClickHouseMonitoringTrends(jdbcTemplate, ds.getMaximumPoolSize(), Duration.ofSeconds(10));
+        repository = new ClickHouseRepository(jdbcTemplate, monitoringTrends);
 
         fixtureRevision = 0;
         for (String table : jdbcTemplate.queryForList(
@@ -153,6 +156,7 @@ class ClickHouseRepositoryIntegrationTest {
 
     @AfterEach
     void closeDataSource() {
+        if (monitoringTrends != null) monitoringTrends.close();
         if (dataSource != null) dataSource.close();
     }
 
