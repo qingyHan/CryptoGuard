@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import re
 import shutil
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 from xml.etree import ElementTree
 
 import yaml
@@ -1190,8 +1192,14 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
     assert "readOnlyRootFilesystem: true" in deployment
     assert "allowPrivilegeEscalation: false" in deployment
     assert "path: /health" in deployment
-    assert "http://127.0.0.1:8090/ready" in deployment
-    assert "X-Internal-Token: $COGNITION_PY_INTERNAL_TOKEN" in deployment
+    container = _deployment_container(K8S_BASE / "cognition-py-deployment.yaml")
+    token = next(
+        entry for entry in container["env"] if entry["name"] == "COGNITION_PY_INTERNAL_TOKEN"
+    )
+    assert token["valueFrom"]["secretKeyRef"] == {
+        "name": "crypto-secrets",
+        "key": "COGNITION_PY_INTERNAL_TOKEN",
+    }
     assert "name: crypto-config" in deployment
     assert "name: crypto-secrets" in deployment
     assert "name: crypto-cognition-py" in service
@@ -1214,6 +1222,64 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
         "name: crypto-cognition-py\n    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py"
         in prod_overlay
     )
+
+
+@pytest.mark.parametrize(
+    ("token", "status", "body", "exit_code"),
+    [
+        ("synthetic-token", 200, b'{"ready": true}', 0),
+        ("synthetic-token", 200, b'{"ready": false}', 1),
+        ("synthetic-token", 200, b'{"ready": "true"}', 1),
+        ("synthetic-token", 200, b'{"ready": 1}', 1),
+        ("synthetic-token", 200, b'[]', 1),
+        ("synthetic-token", 200, b'invalid JSON', 1),
+        ("synthetic-token", 200, OSError(), 1),
+        ("synthetic-token", 200, http.client.HTTPException(), 1),
+        ("synthetic-token", 302, b'{"ready": true}', 1),
+        ("synthetic-token", 401, b'{"ready": true}', 1),
+        (None, 200, b'{"ready": true}', 1),
+        ("", 200, b'{"ready": true}', 1),
+    ],
+)
+def test_cognition_sidecar_readiness_exec_keeps_token_on_loopback(
+    monkeypatch, token, status, body, exit_code
+):
+    container = _deployment_container(K8S_BASE / "cognition-py-deployment.yaml")
+    executable, flag, source = container["readinessProbe"]["exec"]["command"]
+    assert (executable, flag) == ("python", "-c")
+    if token is None:
+        monkeypatch.delenv("COGNITION_PY_INTERNAL_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("COGNITION_PY_INTERNAL_TOKEN", token)
+    response = Mock(spec=http.client.HTTPResponse, status=status)
+    response.getheader.return_value = "http://127.0.0.1:1024/would-leak"
+    if isinstance(body, Exception):
+        response.read.side_effect = body
+    else:
+        response.read.return_value = body
+    connection = Mock(spec=http.client.HTTPConnection)
+    connection.getresponse.return_value = response
+    connect = Mock(return_value=connection)
+    monkeypatch.setattr(http.client, "HTTPConnection", connect)
+
+    with pytest.raises(SystemExit) as result:
+        exec(compile(source, "<cognition-py readiness>", "exec"), {})
+    assert result.value.code == exit_code
+
+    if not token:
+        connect.assert_not_called()
+        return
+    connect.assert_called_once_with("127.0.0.1", 8090, timeout=4)
+    connection.request.assert_called_once_with(
+        "GET", "/ready", headers={"X-Internal-Token": token}
+    )
+    connection.getresponse.assert_called_once_with()
+    connection.close.assert_called_once_with()
+    if status == 200:
+        response.read.assert_called_once_with()
+    else:
+        response.read.assert_not_called()
+        response.getheader.assert_not_called()
 
 
 def test_stage_replica_targets_fit_within_hpa_bounds():
