@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
@@ -26,7 +27,9 @@ import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -429,6 +432,27 @@ class StrategyMonitorServiceTest {
         verifyNoInteractions(alertService);
 
         now[0] = now[0].plusSeconds(50);
+        var cooldownValues = redis.opsForValue();
+        when(redis.hasKey(anyString())).thenThrow(new DataAccessResourceFailureException("redis unavailable"));
+        service.monitorStrategies();
+        Assertions.assertEquals(Map.of(Reason.EVALUATION_FAILED, 1), observed.latestFor(strategy).reasons());
+        verify(cooldownValues, never()).setIfAbsent(anyString(), anyString(), eq(StrategyTriggers.COOLDOWN));
+        verifyNoInteractions(alertService);
+
+        doReturn(false).when(redis).hasKey(anyString());
+        when(cooldownValues.setIfAbsent(anyString(), eq("1"), eq(StrategyTriggers.COOLDOWN)))
+                .thenReturn(false)
+                .thenReturn(null)
+                .thenThrow(new DataAccessResourceFailureException("redis unavailable"))
+                .thenReturn(true);
+        service.monitorStrategies();
+        Assertions.assertEquals(Map.of(Reason.COOLDOWN, 1), observed.latestFor(strategy).reasons());
+        service.monitorStrategies();
+        Assertions.assertEquals(Map.of(Reason.EVALUATION_FAILED, 1), observed.latestFor(strategy).reasons());
+        service.monitorStrategies();
+        Assertions.assertEquals(Map.of(Reason.EVALUATION_FAILED, 1), observed.latestFor(strategy).reasons());
+        verifyNoInteractions(alertService);
+
         service.monitorStrategies();
         Assertions.assertEquals(Status.EVALUATED, observed.latestFor(strategy).status());
         ArgumentCaptor<AlertRecord> alert = ArgumentCaptor.forClass(AlertRecord.class);
@@ -440,7 +464,8 @@ class StrategyMonitorServiceTest {
         service.monitorStrategies();
         Assertions.assertEquals(Map.of(Reason.COOLDOWN, 1), observed.latestFor(strategy).reasons());
         verify(alertService, times(1)).saveAlert(any(AlertRecord.class));
-        Assertions.assertTrue(registry.getMeters().isEmpty());
+        double failures = registry.counter("strategy.monitor.skipped", "reason", "evaluation_failed").count();
+        Assertions.assertEquals(3.0, failures);
     }
 
     @Test
@@ -558,6 +583,7 @@ class StrategyMonitorServiceTest {
         ValueOperations<String, String> valueOperations = mockValueOperations();
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(anyString())).thenReturn(null);
+        when(valueOperations.setIfAbsent(anyString(), eq("1"), eq(StrategyTriggers.COOLDOWN))).thenReturn(true);
         return redisTemplate;
     }
 

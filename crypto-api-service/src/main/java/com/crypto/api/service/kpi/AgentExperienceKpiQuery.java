@@ -1,14 +1,13 @@
 package com.crypto.api.service.kpi;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /** 查询 Agent 对话与告警简报质量指标。 */
-@Slf4j
 @Component
 public class AgentExperienceKpiQuery {
 
@@ -95,10 +94,8 @@ public class AgentExperienceKpiQuery {
                 }
                 return emptyCognitionKpi();
             });
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询 Agent Chat KPI 指标失败，保留反馈 KPI 并将 Agent 指标降级为 0: reason={}",
-                    exceptionType(e));
-            return emptyCognitionKpi();
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryAgentChatKpi", failure);
         }
     }
 
@@ -130,10 +127,8 @@ public class AgentExperienceKpiQuery {
                 }
                 return emptyCognitionKpi();
             });
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询告警简报 provenance KPI 失败，保留其他 KPI 并将简报 provenance 指标降级为 0: reason={}",
-                    exceptionType(e));
-            return emptyCognitionKpi();
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryAlertBriefKpi", failure);
         }
     }
 
@@ -159,7 +154,4 @@ public class AgentExperienceKpiQuery {
                 .build();
     }
 
-    private static String exceptionType(Throwable failure) {
-        return failure == null ? "UnknownFailure" : failure.getClass().getSimpleName();
-    }
 }

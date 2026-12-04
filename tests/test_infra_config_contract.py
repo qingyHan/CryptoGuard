@@ -1697,14 +1697,8 @@ def _pipeline_alert(name: str) -> dict:
     raise AssertionError(f"pipeline-alerts.yml 缺少告警 {name}")
 
 
-def test_collector_lag_alert_fires_per_source_with_the_tag_the_collector_records():
-    # N-15：全局 P99 会被其余来源的低延迟平均掉，单个交易所积压看不到
-    processor = (
-        ROOT
-        / "crypto-collector/src/main/java/com/crypto/collector/service/TradeEventProcessor.java"
-    ).read_text(encoding="utf-8")
-    assert '"collector.event.time.lag.ms"' in processor
-    assert '.tag("source", key)' in processor
+def test_collector_lag_alert_uses_the_source_label_from_the_published_histogram():
+    # TradeEventProcessorTest 通过注册表核对每个来源实际记录的滞后。
     rule = _pipeline_alert("CollectorEventTimeLagHigh")
     assert "sum by (le, source)" in rule["expr"]
     assert "collector_event_time_lag_ms_bucket" in rule["expr"]
@@ -1758,27 +1752,13 @@ def test_ops_diagnosis_archive_alert_is_independent_of_diagnosis_outcomes():
     assert "for" not in rule
 
 
-def test_sidecar_audit_write_failures_are_counted_and_alerted():
-    logger = (
-        ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/llm/call_logger.py"
-    ).read_text(encoding="utf-8")
-    assert "logger.debug(" not in logger
-    assert logger.count("record_llm_call_log_write_failure(") == 2
-    metrics = (
-        ROOT
-        / "crypto-cognition-py/src/crypto_cognition_sidecar/observability/metrics.py"
-    ).read_text(encoding="utf-8")
-    assert '"cognition_llm_call_log_write_failures"' in metrics
+def test_sidecar_audit_write_failure_alert_reads_the_published_counter():
+    # test_llm_call_log_write_failures.py 核对两种写入失败实际产生的日志级别与计数。
     rule = _pipeline_alert("LlmCallAuditWriteFailing")
     assert "cognition_llm_call_log_write_failures_total" in rule["expr"]
 
 
-def test_concentrated_login_failures_alert_reads_the_counter_the_api_registers():
-    # 审查 R-04：锁定按「账号 + 来源」后，同一账号来自多个来源的失败只告警不锁定，告警必须读到这个计数
-    limiter = (
-        ROOT
-        / "crypto-api-service/src/main/java/com/crypto/api/security/LoginAttemptLimiter.java"
-    ).read_text(encoding="utf-8")
-    assert 'Counter.builder("auth.login.account.failure.alerts")' in limiter
+def test_concentrated_login_failures_alert_reads_the_published_counter():
+    # LoginAttemptLimiterTest 执行记录分支，核对阈值前后实际计数。
     rule = _pipeline_alert("LoginFailuresConcentratedOnOneAccount")
     assert "auth_login_account_failure_alerts_total" in rule["expr"]

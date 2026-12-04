@@ -44,6 +44,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -260,6 +261,22 @@ public class CognitionController {
     /**
      * 获取追因决策的 KPI 指标报告（包括中位决策耗时 MTTD）。
      */
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "200", description = "OK", useReturnTypeSchema = true),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "500", description = "KPI 查询执行失败",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(ref = "#/components/schemas/ApiResponseVoid"))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "503", description = "KPI 数据服务暂不可用",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(ref = "#/components/schemas/ApiResponseVoid"))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "504", description = "KPI 查询超时",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(ref = "#/components/schemas/ApiResponseVoid")))
+    })
     @GetMapping("/kpi")
     public ApiResponse<CognitionKpiResponse> getKpiReport(
             @RequestParam(required = false) String symbol,

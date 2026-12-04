@@ -1,7 +1,7 @@
 package com.crypto.api.service.kpi;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.cognition.logging.DecisionQualityHorizonKpi;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.ArrayList;
@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Locale;
 
 /** 查询固定 outcome 窗口质量分布，并在应用层计算置信区间与漂移状态。 */
-@Slf4j
 final class DecisionQualityHorizonKpiQuery {
 
     private static final double Z_95 = 1.959963984540054d;
@@ -133,10 +132,8 @@ final class DecisionQualityHorizonKpiQuery {
                 }
                 return List.copyOf(rows);
             });
-        } catch (Exception ex) {
-            log.info("固定 horizon 决策质量查询不可用，降级为空列表: reason={}",
-                    ex.getClass().getSimpleName());
-            return List.of();
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryDecisionQualityHorizonKpi", failure);
         }
     }
 

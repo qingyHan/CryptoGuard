@@ -148,6 +148,15 @@ class CognitionOpenApiContractTest {
         assertFalse(whyProperties.has("execution_path"));
         assertFalse(whyProperties.has("degraded_reason"));
 
+        JsonNode kpiResponses = paths.path("/api/cognition/kpi").path("get").path("responses");
+        assertTrue(kpiResponses.path("200").path("content").path("*/*").path("schema")
+                .path("$ref").asText().endsWith("/ApiResponseCognitionKpiResponse"));
+        for (String code : List.of("500", "503", "504")) {
+            assertTrue(kpiResponses.path(code).path("content").path("application/json").path("schema")
+                    .path("$ref").asText().endsWith("/ApiResponseVoid"),
+                    "KPI failure response must expose the standard error envelope: " + code);
+        }
+
         JsonNode stream = paths.path("/api/cognition/chat/stream").path("post");
         assertTrue(stream.path("requestBody").path("content").has("application/json"),
                 "stream endpoint must retain the ChatRequest JSON request contract");

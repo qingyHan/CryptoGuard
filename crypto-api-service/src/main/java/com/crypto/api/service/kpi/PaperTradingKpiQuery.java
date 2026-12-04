@@ -1,9 +1,11 @@
 package com.crypto.api.service.kpi;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -189,10 +191,8 @@ public class PaperTradingKpiQuery {
             if (cumulativeKpi == null) {
                 cumulativeKpi = emptyPaperTradingKpi(scope);
             }
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询模拟盘信号 KPI 指标失败，保留其他 KPI 并将模拟盘指标降级为 0: reason={}",
-                    exceptionType(e));
-            cumulativeKpi = emptyPaperTradingKpi(scope);
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryPaperTradingCumulativeKpi", failure);
         }
         return mergePaperTradingKpi(cumulativeKpi, queryPaperTradingFixedHorizonKpi(scope));
     }
@@ -243,9 +243,9 @@ public class PaperTradingKpiQuery {
                 }
                 return emptyPaperTradingFixedHorizonKpi();
             });
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询模拟盘 fixed-horizon KPI 指标失败，保留累计快照指标并将固定窗口指标降级为 0: reason={}",
-                    exceptionType(e));
+        } catch (DataAccessException failure) {
+            log.info("从 ClickHouse 查询模拟盘 fixed-horizon KPI 指标失败，保留累计快照指标: type={}",
+                    failure.getClass().getSimpleName());
             return unavailablePaperTradingFixedHorizonKpi();
         }
     }
@@ -488,7 +488,4 @@ public class PaperTradingKpiQuery {
         }
     }
 
-    private static String exceptionType(Throwable failure) {
-        return failure == null ? "UnknownFailure" : failure.getClass().getSimpleName();
-    }
 }

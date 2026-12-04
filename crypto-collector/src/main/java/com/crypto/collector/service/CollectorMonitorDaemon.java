@@ -4,7 +4,6 @@ import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
 import com.crypto.common.constants.RedisKeys;
-import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -168,7 +167,7 @@ public class CollectorMonitorDaemon {
                     } else {
                         log.info("OKX client for {} is missing or connecting", key);
                     }
-                } else if (isSourceStale("okx", key, sourceReconnectStaleMs)) {
+                } else if (sourceFreshness("okx", key) == Freshness.STALE) {
                     needsReconnect = true;
                     log.warn("OKX source stale detected for {}, reconnecting", key);
                 }
@@ -198,13 +197,15 @@ public class CollectorMonitorDaemon {
                 }
                 boolean needsReconnect = !reconnectDelegate.isBinanceClientOpen(key)
                         || reconnectDelegate.isBinanceClientClosed(key);
-                if (!needsReconnect && reconnectDelegate.isBinanceClientOpen(key)
-                        && isSourceStale("binance", key, sourceReconnectStaleMs)) {
-                    binanceEndpointManager.markSymbolStale(key, stdSymbol);
-                    needsReconnect = true;
-                    log.warn("Binance source stale detected for {}, reconnecting", key);
-                } else if (!needsReconnect && reconnectDelegate.isBinanceClientOpen(key)) {
-                    binanceEndpointManager.resetStaleCycle(key);
+                if (!needsReconnect) {
+                    Freshness freshness = sourceFreshness("binance", key);
+                    if (freshness == Freshness.STALE) {
+                        binanceEndpointManager.markSymbolStale(key, stdSymbol);
+                        needsReconnect = true;
+                        log.warn("Binance source stale detected for {}, reconnecting", key);
+                    } else if (freshness == Freshness.FRESH) {
+                        binanceEndpointManager.resetStaleCycle(key);
+                    }
                 }
                 if (needsReconnect) {
                     if (binanceEndpointManager.isReconnectBackoffActive(key)) {
@@ -226,7 +227,7 @@ public class CollectorMonitorDaemon {
         if (bybitProperties.isEnabled()) {
             boolean needsReconnect = reconnectDelegate.isBybitClosed() || !reconnectDelegate.isBybitOpen();
             if (!needsReconnect && reconnectDelegate.isBybitOpen() && bybitSymbols != null && !bybitSymbols.isEmpty()) {
-                boolean allStale = bybitSymbols.stream().allMatch(s -> isSourceStale("bybit", s, sourceReconnectStaleMs));
+                boolean allStale = bybitSymbols.stream().allMatch(s -> sourceFreshness("bybit", s) == Freshness.STALE);
                 if (allStale) {
                     needsReconnect = true;
                     log.warn("Bybit source stale detected for all symbols, reconnecting");
@@ -241,33 +242,45 @@ public class CollectorMonitorDaemon {
 
     // ── Source staleness ─────────────────────────────────────────────────────
 
-    boolean isSourceStale(String source, String sourceSymbol, long staleMs) {
+    private Freshness sourceFreshness(String source, String sourceSymbol) {
         try {
-            long now = System.currentTimeMillis();
-            long symbolLastSeen = 0L;
+            long lastSeen = 0L;
             String normalized = sourceSymbol == null ? "" : sourceSymbol.trim();
             if (!normalized.isBlank()) {
                 String std = symbolMappingClient.mapStdSymbol(source, normalized);
-                if (std != null && !std.isBlank()) {
-                    symbolLastSeen = Math.max(symbolLastSeen, MonitoringUtils.toLong(
-                            redisTemplate.opsForValue().get(
-                                    RedisKeys.buildSourceLastSeenKey(source, std))));
+                if (std != null && !std.isBlank() && !std.equals(normalized)) {
+                    lastSeen = readLastSeen(RedisKeys.buildSourceLastSeenKey(source, std));
                 }
-                symbolLastSeen = Math.max(symbolLastSeen, MonitoringUtils.toLong(
-                        redisTemplate.opsForValue().get(
-                                RedisKeys.buildSourceLastSeenKey(source, normalized))));
+                lastSeen = Math.max(lastSeen, readLastSeen(RedisKeys.buildSourceLastSeenKey(source, normalized)));
             }
-            if (symbolLastSeen > 0L) {
-                return (now - symbolLastSeen) > staleMs;
+            if (lastSeen == 0L) {
+                lastSeen = readLastSeen(RedisKeys.buildSourceLastSeenKey(source));
             }
-            long globalLastSeen = MonitoringUtils.toLong(
-                    redisTemplate.opsForValue().get(
-                            RedisKeys.buildSourceLastSeenKey(source)));
-            return globalLastSeen > 0L && (now - globalLastSeen) > staleMs;
-        } catch (Exception e) {
-            return false;
+            long now = System.currentTimeMillis();
+            if (lastSeen == 0L || lastSeen > now) {
+                return Freshness.UNKNOWN;
+            }
+            return now - lastSeen > sourceReconnectStaleMs ? Freshness.STALE : Freshness.FRESH;
+        } catch (RuntimeException failure) {
+            log.debug("Source heartbeat unavailable: source={}, symbol={}, type={}",
+                    source, sourceSymbol, failure.getClass().getSimpleName());
+            return Freshness.UNKNOWN;
         }
     }
+
+    private long readLastSeen(String key) {
+        String value = redisTemplate.opsForValue().get(key);
+        if (value == null) {
+            return 0L;
+        }
+        long timestamp = Long.parseLong(value);
+        if (timestamp <= 0L) {
+            throw new IllegalArgumentException("Last-seen timestamp must be positive");
+        }
+        return timestamp;
+    }
+
+    private enum Freshness { FRESH, STALE, UNKNOWN }
 
     static String buildReconnectGroupKey(String source, List<String> reconnectGroup, String fallbackSymbol) {
         String effectiveSource = source == null ? "unknown" : source.trim().toLowerCase(Locale.ROOT);

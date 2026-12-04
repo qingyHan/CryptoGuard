@@ -21,6 +21,7 @@ import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.logging.FeedbackRequest;
 import com.crypto.cognition.logging.FeedbackEvent;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
@@ -33,6 +34,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -72,6 +75,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.crypto.api.testsupport.MockitoGenericSupport.anyResultSetExtractor;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -1748,152 +1753,103 @@ class CognitionControllerTest {
     }
 
     @Test
-    void shouldKeepFeedbackKpiWhenAgentEventQueryFails() {
+    void shouldKeepObservedKpisWhenTheOptionalPaperTradingHorizonReadFails() throws Exception {
         when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
-                    assertFalse(
-                            sql.contains("cog_feedback_log") && sql.contains("cog_kpi_event"),
-                            "feedback KPI query must not be coupled to optional agent KPI event table"
-                    );
-                    if (sql.contains("cog_feedback_log")) {
-                        ResultSetExtractor<?> extractor = invocation.getArgument(1);
-                        ResultSet rs = mock(ResultSet.class);
-                        when(rs.next()).thenReturn(true);
-                        when(rs.getLong("mttd_ms")).thenReturn(15000L);
-                        when(rs.getLong("total_decisions")).thenReturn(10L);
-                        when(rs.getLong("accept_count")).thenReturn(6L);
-                        when(rs.getLong("reject_count")).thenReturn(3L);
-                        when(rs.getLong("unsure_count")).thenReturn(1L);
-                        when(rs.getDouble("accepted_recommendation_rate")).thenReturn(0.6);
-                        return extractor.extractData(rs);
-                    }
-                    if (sql.contains("cog_kpi_event")) {
-                        throw new RuntimeException("optional KPI event table missing");
-                    }
-                    if (sql.contains("ads_decision_quality_fact")) {
-                        throw new RuntimeException("optional decision quality fact view missing");
-                    }
+                    assertFalse(sql.contains("cog_feedback_log") && sql.contains("cog_kpi_event"),
+                            "feedback KPI must use its own table");
                     if (sql.contains("ads_paper_trading_fixed_horizon_outcome_1m")) {
-                        throw new RuntimeException("optional fixed horizon view missing");
+                        throw new DataAccessResourceFailureException("fixed horizon read model unavailable");
                     }
-                    fail("Unexpected KPI SQL: " + sql);
-                    return null;
+                    ResultSetExtractor<?> extractor = invocation.getArgument(1);
+                    ResultSet rs = mock(ResultSet.class);
+                    if (sql.contains("cog_feedback_log")) {
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("total_decisions")).thenReturn(10L);
+                    }
+                    if (sql.contains("paper_trading_signal_count")) {
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("paper_trading_signal_count")).thenReturn(3L);
+                    }
+                    return extractor.extractData(rs);
                 });
 
-        ApiResponse<CognitionKpiResponse> response = controller.getKpiReport();
-
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals(15000, response.getData().getMttdMs());
-        assertEquals(10, response.getData().getTotalDecisions());
-        assertEquals(6, response.getData().getAcceptCount());
-        assertEquals(3, response.getData().getRejectCount());
-        assertEquals(1, response.getData().getUnsureCount());
-        assertEquals(0.6, response.getData().getAcceptedRecommendationRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentChatCount());
-        assertEquals(0, response.getData().getAgentGroundedCount());
-        assertEquals(0, response.getData().getAgentMissingEvidenceCount());
-        assertEquals(0.0, response.getData().getAgentGroundedRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentFeedbackCount());
-        assertEquals(0, response.getData().getAgentHelpfulCount());
-        assertEquals(0, response.getData().getAgentMisleadingCount());
-        assertEquals(0.0, response.getData().getAgentHelpfulRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentAdoptedCount());
-        assertEquals(0, response.getData().getAgentIgnoredCount());
-        assertEquals(0.0, response.getData().getAgentAdoptionRate(), 0.0001);
-        assertEquals(0, response.getData().getDecisionQualityFactCount());
-        assertEquals(0, response.getData().getDecisionQualitySuggestionCount());
-        assertEquals(0, response.getData().getDecisionQualityFeedbackLinkedCount());
-        assertEquals(0, response.getData().getDecisionQualityOutcomeLinkedCount());
-        assertEquals(0, response.getData().getDecisionQualityEvidenceLinkedCount());
-        assertEquals(0.0, response.getData().getDecisionQualityFeedbackLinkedRate(), 0.0001);
-        assertEquals(0.0, response.getData().getDecisionQualityOutcomeLinkedRate(), 0.0001);
-        assertEquals(0.0, response.getData().getDecisionQualityEvidenceLinkedRate(), 0.0001);
-        assertEquals(0, response.getData().getDecisionQualityModelSignalSuggestionCount());
-        assertEquals(0, response.getData().getDecisionQualityModelSignalOutcomeLinkedCount());
-        assertEquals(0.0, response.getData().getDecisionQualityModelSignalOutcomeLinkedRate(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingSignalCount());
-        assertEquals(0, response.getData().getPaperTradingRealtimeCount());
-        assertEquals(0, response.getData().getPaperTradingManualCount());
-        assertEquals(0.0, response.getData().getPaperTradingRealtimeRate(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingOutcomeCount());
-        assertEquals(0.0, response.getData().getPaperTradingAvgReturnPct(), 0.0001);
-        assertEquals(0.0, response.getData().getPaperTradingAvgMaxDrawdownPct(), 0.0001);
-        assertEquals(0.0, response.getData().getPaperTradingAvgWinRatePct(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingFixedHorizonOutcomeCount());
-        assertEquals(0.0, response.getData().getPaperTradingFixedHorizonHitRate(), 0.0001);
-        assertKpiStringField(response.getData(), "paperTradingFixedHorizonReadinessStatus", "UNAVAILABLE");
-        assertKpiStringField(
-                response.getData(),
-                "paperTradingFixedHorizonReadinessReason",
-                "fixed_horizon_read_model_unavailable"
-        );
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(get("/api/cognition/kpi"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalDecisions").value(10))
+                .andExpect(jsonPath("$.data.paperTradingSignalCount").value(3))
+                .andExpect(jsonPath("$.data.paperTradingFixedHorizonReadinessStatus").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.paperTradingFixedHorizonReadinessReason")
+                        .value("fixed_horizon_read_model_unavailable"));
     }
 
     @Test
-    void shouldReturnEmptyKpiOnException() {
-        // Given
+    void shouldReturnConfirmedEmptyKpiOnSuccessfulReads() throws Exception {
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+                .thenAnswer(invocation -> {
+                    ResultSetExtractor<?> extractor = invocation.getArgument(1);
+                    return extractor.extractData(mock(ResultSet.class));
+                });
+
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(get("/api/cognition/kpi"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalDecisions").value(0))
+                .andExpect(jsonPath("$.data.agentChatCount").value(0))
+                .andExpect(jsonPath("$.data.alertBriefCount").value(0))
+                .andExpect(jsonPath("$.data.decisionQualityFactCount").value(0))
+                .andExpect(jsonPath("$.data.decisionQualitySourceBreakdown").isEmpty())
+                .andExpect(jsonPath("$.data.decisionQualityHorizonBreakdown").isEmpty())
+                .andExpect(jsonPath("$.data.paperTradingSignalCount").value(0))
+                .andExpect(jsonPath("$.data.paperTradingFixedHorizonReadinessStatus").value("NO_SAMPLE"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "cog_feedback_log, 503, queryFeedbackKpi",
+            "agent_chat_response, 504, queryAgentChatKpi",
+            "alert_brief_generated, 503, queryAlertBriefKpi",
+            "decision_quality_fact_count, 503, queryDecisionQualityFactKpi",
+            "GROUP BY decision_source, 504, queryDecisionQualitySourceKpi",
+            "ads_decision_quality_horizon_fact, 503, queryDecisionQualityHorizonKpi",
+            "paper_trading_signal_count, 500, queryPaperTradingCumulativeKpi"
+    })
+    void shouldExposeKpiQueryFailureWithoutPublishingUntrustedData(
+            String sqlMarker, int httpStatus, String operation) {
         String sensitiveFailure =
                 "SELECT * FROM decision_quality WHERE token='must-not-log' AND payload='{secret}'";
+        RuntimeException queryFailure = switch (httpStatus) {
+            case 503 -> new DataAccessResourceFailureException(sensitiveFailure);
+            case 504 -> new QueryTimeoutException(sensitiveFailure);
+            default -> new RuntimeException(sensitiveFailure);
+        };
         when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
-                .thenThrow(new RuntimeException(sensitiveFailure));
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    if (sql.contains(sqlMarker)) {
+                        throw queryFailure;
+                    }
+                    ResultSetExtractor<?> extractor = invocation.getArgument(1);
+                    return extractor.extractData(mock(ResultSet.class));
+                });
 
-        // When
-        @SuppressWarnings("unchecked")
-        ApiResponse<CognitionKpiResponse>[] responseHolder = new ApiResponse[1];
-        String logs = captureControllerLogs(() -> responseHolder[0] = controller.getKpiReport());
-        ApiResponse<CognitionKpiResponse> response = responseHolder[0];
-
-        // Then
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals(0, response.getData().getMttdMs());
-        assertEquals(0, response.getData().getTotalDecisions());
-        assertEquals(0, response.getData().getAcceptCount());
-        assertEquals(0, response.getData().getRejectCount());
-        assertEquals(0, response.getData().getHoldCount());
-        assertEquals(0, response.getData().getUnsureCount());
-        assertEquals(0.0, response.getData().getAcceptedRecommendationRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentChatCount());
-        assertEquals(0, response.getData().getAgentGroundedCount());
-        assertEquals(0, response.getData().getAgentMissingEvidenceCount());
-        assertEquals(0.0, response.getData().getAgentGroundedRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentFeedbackCount());
-        assertEquals(0, response.getData().getAgentHelpfulCount());
-        assertEquals(0, response.getData().getAgentMisleadingCount());
-        assertEquals(0.0, response.getData().getAgentHelpfulRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentAdoptedCount());
-        assertEquals(0, response.getData().getAgentIgnoredCount());
-        assertEquals(0.0, response.getData().getAgentAdoptionRate(), 0.0001);
-        assertEquals(0, response.getData().getDecisionQualityFactCount());
-        assertEquals(0, response.getData().getDecisionQualitySuggestionCount());
-        assertEquals(0, response.getData().getDecisionQualityFeedbackLinkedCount());
-        assertEquals(0, response.getData().getDecisionQualityOutcomeLinkedCount());
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        String logs = captureControllerLogs(() -> assertDoesNotThrow(() -> {
+            var result = mvc.perform(get("/api/cognition/kpi"))
+                    .andExpect(status().is(httpStatus))
+                    .andExpect(jsonPath("$.code").value(httpStatus))
+                    .andExpect(jsonPath("$.data").doesNotExist())
+                    .andExpect(content().string(not(containsString("must-not-log"))))
+                    .andReturn();
+            var failure = assertInstanceOf(ClickHouseQueryException.class, result.getResolvedException());
+            assertEquals(operation, failure.getSqlKey());
+        }));
         assertFalse(logs.contains("must-not-log"));
         assertFalse(logs.contains("SELECT *"));
-        assertTrue(logs.contains("RuntimeException"));
-        assertEquals(0, response.getData().getDecisionQualityEvidenceLinkedCount());
-        assertEquals(0.0, response.getData().getDecisionQualityFeedbackLinkedRate(), 0.0001);
-        assertEquals(0.0, response.getData().getDecisionQualityOutcomeLinkedRate(), 0.0001);
-        assertEquals(0.0, response.getData().getDecisionQualityEvidenceLinkedRate(), 0.0001);
-        assertEquals(0, response.getData().getDecisionQualityModelSignalSuggestionCount());
-        assertEquals(0, response.getData().getDecisionQualityModelSignalOutcomeLinkedCount());
-        assertEquals(0.0, response.getData().getDecisionQualityModelSignalOutcomeLinkedRate(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingSignalCount());
-        assertEquals(0, response.getData().getPaperTradingRealtimeCount());
-        assertEquals(0, response.getData().getPaperTradingManualCount());
-        assertEquals(0.0, response.getData().getPaperTradingRealtimeRate(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingOutcomeCount());
-        assertEquals(0.0, response.getData().getPaperTradingAvgReturnPct(), 0.0001);
-        assertEquals(0.0, response.getData().getPaperTradingAvgMaxDrawdownPct(), 0.0001);
-        assertEquals(0.0, response.getData().getPaperTradingAvgWinRatePct(), 0.0001);
-        assertKpiStringField(response.getData(), "paperTradingFixedHorizonReadinessStatus", "UNAVAILABLE");
-        assertKpiStringField(
-                response.getData(),
-                "paperTradingFixedHorizonReadinessReason",
-                "fixed_horizon_read_model_unavailable"
-        );
+        assertTrue(logs.contains(queryFailure.getClass().getSimpleName()));
     }
 
     @Test
@@ -2081,6 +2037,7 @@ class CognitionControllerTest {
 
     private static String captureControllerLogs(Runnable action) {
         List<Logger> loggers = List.of(
+                (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class),
                 (Logger) LoggerFactory.getLogger(CognitionController.class),
                 (Logger) LoggerFactory.getLogger(CognitionKpiQueryService.class),
                 (Logger) LoggerFactory.getLogger(FeedbackKpiQuery.class),

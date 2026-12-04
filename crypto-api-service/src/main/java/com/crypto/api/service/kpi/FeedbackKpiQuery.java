@@ -1,14 +1,13 @@
 package com.crypto.api.service.kpi;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /** 查询用户决策反馈指标。 */
-@Slf4j
 @Component
 public class FeedbackKpiQuery {
 
@@ -51,10 +50,8 @@ public class FeedbackKpiQuery {
                 }
                 return emptyCognitionKpi();
             });
-        } catch (Exception e) {
-            log.warn("从 ClickHouse 查询追因反馈 KPI 指标失败，反馈指标降级为 0: reason={}",
-                    exceptionType(e));
-            return emptyCognitionKpi();
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryFeedbackKpi", failure);
         }
     }
 
@@ -71,7 +68,4 @@ public class FeedbackKpiQuery {
                 .build();
     }
 
-    private static String exceptionType(Throwable failure) {
-        return failure == null ? "UnknownFailure" : failure.getClass().getSimpleName();
-    }
 }

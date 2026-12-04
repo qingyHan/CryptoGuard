@@ -20,6 +20,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -32,7 +33,6 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentNavigableMap;
 import java.util.concurrent.ConcurrentSkipListMap;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 按启用的用户策略检查行情并生成告警。
@@ -278,7 +278,9 @@ public final class StrategyMonitorService {
         
         // 检查是否超过阈值（正向涨幅）
         if (StrategyTriggers.priceSpikes(change, threshold)) {
-            setCooldown(cooldownKey);
+            if (!reserveCooldown(cooldownKey)) {
+                return TargetDecision.skipped(Reason.COOLDOWN);
+            }
             
             return TargetDecision.evaluated(AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
@@ -327,7 +329,9 @@ public final class StrategyMonitorService {
         
         // 检查是否超过阈值（负向跌幅）
         if (StrategyTriggers.priceDrops(change, threshold)) {
-            setCooldown(cooldownKey);
+            if (!reserveCooldown(cooldownKey)) {
+                return TargetDecision.skipped(Reason.COOLDOWN);
+            }
             
             return TargetDecision.evaluated(AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
@@ -388,10 +392,9 @@ public final class StrategyMonitorService {
         }
 
         String cooldownKey = strategy.getId() + "_" + symbol + "_VOLUME";
-        if (isInCooldown(cooldownKey)) {
+        if (!reserveCooldown(cooldownKey)) {
             return TargetDecision.skipped(Reason.COOLDOWN);
         }
-        setCooldown(cooldownKey);
 
         return TargetDecision.evaluated(AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
@@ -436,10 +439,9 @@ public final class StrategyMonitorService {
         }
 
         String cooldownKey = strategy.getId() + "_" + symbol + "_WHALE";
-        if (isInCooldown(cooldownKey)) {
+        if (!reserveCooldown(cooldownKey)) {
             return TargetDecision.skipped(Reason.COOLDOWN);
         }
-        setCooldown(cooldownKey);
 
         return TargetDecision.evaluated(AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
@@ -661,29 +663,21 @@ public final class StrategyMonitorService {
         }
     }
 
-    /**
-     * 检查冷却期 — 从 Redis 读取，重启后不丢失
-     */
     private boolean isInCooldown(String key) {
-        try {
-            return Boolean.TRUE.equals(stringRedisTemplate.hasKey(RedisKeys.buildStrategyCooldownKey(key)));
-        } catch (Exception e) {
-            log.debug("Redis cooldown check failed for {}: {}", key, e.getMessage());
-            return false;
-        }
+        return requireCooldownResult(stringRedisTemplate.hasKey(RedisKeys.buildStrategyCooldownKey(key)));
     }
 
-    /**
-     * 设置冷却期 — 写入 Redis 并设置 TTL
-     */
-    private void setCooldown(String key) {
-        try {
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildStrategyCooldownKey(key), "1",
-                    StrategyTriggers.COOLDOWN.toMinutes(), TimeUnit.MINUTES);
-        } catch (Exception e) {
-            log.warn("Redis cooldown set failed for {}: {}", key, e.getMessage());
+    private boolean reserveCooldown(String key) {
+        // 告警持久化前原子占用冷却期，避免检查与设置之间重复放行。
+        return requireCooldownResult(stringRedisTemplate.opsForValue().setIfAbsent(
+                RedisKeys.buildStrategyCooldownKey(key), "1", StrategyTriggers.COOLDOWN));
+    }
+
+    private static boolean requireCooldownResult(Boolean result) {
+        if (result == null) {
+            throw new DataAccessResourceFailureException("策略冷却期的 Redis 操作未返回结果");
         }
+        return result;
     }
 
     record CurrentPrices(Map<String, BigDecimal> prices, Map<String, Reason> unavailable) {}
