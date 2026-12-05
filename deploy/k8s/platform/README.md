@@ -16,6 +16,7 @@ CryptoGuard 的 Kubernetes 入口使用 Gateway API。集群平台提供 Gateway
 - kubelet 继续在业务监听器 TCP 8080 检查 `/livez` 和 `/readyz`。就绪组仍包含应用就绪状态、数据库与 MySQL 模式检查。Compose 和 dev 继续使用原 Actuator 端口及探针路径。
 - 清单和支持两个探针路径的 API 镜像摘要须成对晋级或回滚。使用目标镜像核对两个监听器、数据库未就绪时的探针语义以及发布身份，集群端需确认目标 CNI 对两个来源的策略实际生效。
 - 平台验收时确认 API Pod 的发现数量与部署实例数一致、授权抓取能读取实际样本、其他 Pod 无法连接管理端口。平台负责导入规则、配置 Alertmanager 及授权接收器，并核对具名告警的触发和恢复。Collector、认知侧车和 Flink 需要单独设置其抓取目标与访问策略。
+- `CryptoApiPrometheusTargetDown` 在实例连续抓取失败或整个 `crypto-api` 作业持续没有抓取目标时触发。告警持续窗口沿用 2 分钟。没有 `instance` 标签时，先检查抓取目标发现和 `job` 标签。
 
 ## TLS 证书
 

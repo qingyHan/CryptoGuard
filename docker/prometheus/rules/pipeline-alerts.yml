@@ -59,13 +59,13 @@ groups:
           description: "A scheduled action failed. Check its structured jobName/errorType logs and persisted outcome before retrying."
 
       - alert: CryptoApiPrometheusTargetDown
-        expr: up{job="crypto-api"} == 0
+        expr: up{job="crypto-api"} == 0 or absent(up{job="crypto-api"})
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: "crypto-api Prometheus target is down"
-          description: "Prometheus cannot scrape crypto-api /actuator/prometheus."
+          description: "No crypto-api target is discovered, or a discovered target cannot be scraped at /actuator/prometheus."
 
       - alert: CryptoCollectorPrometheusTargetDown
         expr: up{job="crypto-collector"} == 0
