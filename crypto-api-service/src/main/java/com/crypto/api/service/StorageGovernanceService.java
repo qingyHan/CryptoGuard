@@ -833,6 +833,9 @@ public class StorageGovernanceService {
         if (MarketDataTables.FEATURE_FACTS.equals(facts.table())) {
             return List.of(facts, new LayerTableMapping(MarketDataTables.FEATURE_PUBLICATIONS, "feature_ts"));
         }
+        if ("ads_model_signal_1m".equals(facts.table())) {
+            return List.of(facts, new LayerTableMapping("ads_model_decision_publication", "decision_ts"));
+        }
         return List.of(facts);
     }
 

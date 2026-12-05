@@ -53,6 +53,16 @@ public class FeatureModelRepository {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter CLICKHOUSE_DATETIME64_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
+    private static final DateTimeFormatter MODEL_OBSERVATION_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS");
+    private static final int DECISION_RECOVERY_BATCH_SIZE = 100;
+    private static final String INSERT_DECISION_PUBLICATION = """
+            INSERT INTO ads_model_decision_publication (std_symbol, decision_id, decision_ts, acknowledged_at)
+            SETTINGS async_insert = 0
+            SELECT std_symbol, decision_id, ts, now64(6, 'UTC')
+            FROM ads_model_signal_1m FINAL
+            WHERE active_path = 1 AND publication_required = 1 AND decision_id != ''
+            """;
     private static final Pattern SAFE_SYMBOL_PATTERN = Pattern.compile("^[A-Za-z0-9._\\-:]{1,40}$");
     private static final Pattern SAFE_MODEL_PATTERN = Pattern.compile("^[A-Za-z0-9._\\-:]{1,64}$");
     private static final Pattern SAFE_TIMEFRAME_PATTERN = Pattern.compile("^(1m|5m|15m|1h)$");
@@ -87,13 +97,16 @@ public class FeatureModelRepository {
         return rows.isEmpty() ? Map.of() : rows.getFirst();
     }
 
-    /** 决策按实际决策时间读取，不用修订后的输入改写事件时点。 */
+    /** 先按事件时点筛选已确认的决策，再按实际决策时间选取。 */
     public Map<String, Object> queryModelPredictionAt(String symbol, LocalDateTime observedAt) {
         String sql = "SELECT model_name, signal, score, gate_status, gate_action, recommendation_status, "
                 + "model_version, feature_version, decided_at AS ts, timeframe "
                 + "FROM ads_model_active_decision WHERE std_symbol = ? "
-                + "AND decided_at <= toDateTime64(?, 3, 'UTC') "
+                + "AND decided_at <= toDateTime64(?, 6, 'UTC') "
+                + "AND decision_id IN (SELECT decision_id FROM ads_model_decision_publication "
+                + "WHERE std_symbol = ? AND acknowledged_at <= toDateTime64(?, 6, 'UTC')) "
                 + "ORDER BY decided_at DESC, decision_id DESC LIMIT 1";
+        String cutoff = observedAt.format(MODEL_OBSERVATION_FORMATTER);
         List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("symbol", symbol);
@@ -104,7 +117,7 @@ public class FeatureModelRepository {
             row.put("score", rs.getBigDecimal("score"));
             row.put("ts", JdbcTimes.utcDateTime(rs, "ts"));
             return row;
-        }, symbol, observedAt.truncatedTo(ChronoUnit.MILLIS).format(CLICKHOUSE_DATETIME64_FORMATTER));
+        }, symbol, cutoff, symbol, cutoff);
         return rows.isEmpty() ? Map.of() : rows.getFirst();
     }
 
@@ -278,13 +291,13 @@ public class FeatureModelRepository {
         return contexts.isEmpty() ? "" : contexts.getFirst();
     }
 
-    /** 一次 INSERT 的所有模型行属于相同分区，线上选择与比较分数共同持久化。 */
+    /** 一次 INSERT 的所有模型行同属一分区，成功返回后才记录服务端确认。 */
     public void insertModelDecision(ModelDecisionRecord decision) {
-        String row = "(" + String.join(",", Collections.nCopies(21, "?")) + ")";
+        String row = "(" + String.join(",", Collections.nCopies(22, "?")) + ")";
         String sql = "INSERT INTO ads_model_signal_1m "
                 + "(std_symbol, timeframe, ts, model_name, signal, score, model_version, feature_version, feature_ts, training_window, "
                 + "decision_id, decision_context_hash, decision_context_json, decided_at, evaluation_ts, snapshot_digest, input_json, active_path, "
-                + "gate_status, gate_action, recommendation_status) SETTINGS async_insert = 0 VALUES "
+                + "gate_status, gate_action, recommendation_status, publication_required) SETTINGS async_insert = 0 VALUES "
                 + String.join(",", Collections.nCopies(decision.signals().size(), row));
         List<Object> params = new ArrayList<>();
         for (ModelSignalRecord signal : decision.signals()) {
@@ -292,10 +305,38 @@ public class FeatureModelRepository {
                     signal.score(), signal.modelVersion(), signal.featureVersion(), signal.featureTs(), signal.trainingWindow(),
                     decision.decisionId(), decision.contextHash(), decision.contextJson(), decision.decidedAt(), decision.evaluationTs(),
                     decision.snapshotDigest(), decision.inputJson(), decision.selectedModel().equals(signal.modelName()) ? 1 : 0,
-                    decision.gateStatus(), decision.gateAction(), decision.recommendationStatus());
+                    decision.gateStatus(), decision.gateAction(), decision.recommendationStatus(), 1);
         }
         clickHouseJdbcTemplate.update(sql, params.toArray());
+        ModelSignalRecord signal = decision.signals().getFirst();
+        acknowledgeModelDecision(new ModelDecisionIdentity(signal.stdSymbol(), signal.timeframe(), signal.ts(), decision.decisionId()));
     }
+
+    /** 确认新合同下已落库的决策。取满一个批次时继续检查积压。 */
+    public boolean acknowledgePendingModelDecisions() {
+        List<ModelDecisionIdentity> pending = clickHouseJdbcTemplate.query("""
+                SELECT std_symbol, timeframe, ts, decision_id
+                FROM ads_model_signal_1m FINAL
+                WHERE active_path = 1 AND publication_required = 1 AND decision_id != ''
+                AND ts + INTERVAL 180 DAY > now()
+                AND (std_symbol, decision_id) NOT IN (SELECT std_symbol, decision_id FROM ads_model_decision_publication)
+                ORDER BY ts, std_symbol, decision_id
+                LIMIT ?
+                """, (rs, rowNum) -> new ModelDecisionIdentity(rs.getString("std_symbol"), rs.getString("timeframe"),
+                JdbcTimes.utcDateTime(rs, "ts"), rs.getString("decision_id")), DECISION_RECOVERY_BATCH_SIZE);
+        pending.forEach(this::acknowledgeModelDecision);
+        return pending.size() == DECISION_RECOVERY_BATCH_SIZE;
+    }
+
+    private void acknowledgeModelDecision(ModelDecisionIdentity decision) {
+        clickHouseJdbcTemplate.update(INSERT_DECISION_PUBLICATION + """
+                AND std_symbol = ? AND timeframe = ? AND ts = toDateTime(?, 'UTC') AND decision_id = ?
+                AND NOT EXISTS (SELECT 1 FROM ads_model_decision_publication WHERE std_symbol = ? AND decision_id = ?)
+                """, decision.symbol(), decision.timeframe(), toClickHouseDateTime(decision.ts()), decision.id(),
+                decision.symbol(), decision.id());
+    }
+
+    private record ModelDecisionIdentity(String symbol, String timeframe, LocalDateTime ts, String id) {}
 
     /**
      * 写入模型漂移记录

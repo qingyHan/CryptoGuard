@@ -404,6 +404,7 @@ class ReleaseGateServiceTest {
         when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
                 "std_symbol", "snapshot_time", "rsi", "macd", "vol", "trend"));
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
+        when(repository.queryTableColumns("ads_model_decision_publication")).thenReturn(modelPublicationColumns());
         when(repository.queryTableColumns("ads_model_active_decision")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
         when(repository.queryTableColumns("ads_decision_trace_event")).thenReturn(decisionTraceEventColumns());
@@ -747,6 +748,7 @@ class ReleaseGateServiceTest {
         when(repository.queryTableColumns("market_data_source_binding"))
                 .thenReturn(List.of("pipeline", "topic", "topic_id", "partitions", "contract_version"));
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
+        when(repository.queryTableColumns("ads_model_decision_publication")).thenReturn(modelPublicationColumns());
         when(repository.queryTableColumns("ads_model_active_decision")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
         when(repository.queryTableColumns("ads_decision_trace_event")).thenReturn(decisionTraceEventColumns());
@@ -771,7 +773,12 @@ class ReleaseGateServiceTest {
     private List<String> modelSignalColumns() {
         return List.of(
                 "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
-                "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts", "snapshot_digest", "input_json");
+                "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts",
+                "snapshot_digest", "input_json", "publication_required");
+    }
+
+    private List<String> modelPublicationColumns() {
+        return List.of("std_symbol", "decision_id", "decision_ts", "acknowledged_at");
     }
 
     private List<String> activeModelSignalColumns() {

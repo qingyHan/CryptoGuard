@@ -34,7 +34,10 @@ import static com.crypto.api.testsupport.MockitoGenericSupport.listCaptor;
 import static java.util.Map.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -118,6 +121,52 @@ class RuleBasedSignalSchedulerTest {
         newScheduler(properties).runInference();
 
         verify(featureModelRepository, never()).insertModelDecision(any());
+    }
+
+    @Test
+    void publicationRecoveryDrainsStartupBacklogBeforeReadingFeaturesAndSkipsHealthyTicks() {
+        var symbols = List.of("BTC-USDT");
+        when(featureModelRepository.acknowledgePendingModelDecisions()).thenReturn(true, false);
+        when(featureModelRepository.queryLatestFeatureSnapshots(symbols)).thenReturn(List.of());
+        var scheduler = newScheduler(buildProperties());
+
+        scheduler.runInference();
+        scheduler.runInference();
+        scheduler.runInference();
+        scheduler.requestDecisionPublicationRecheck();
+        scheduler.runInference();
+
+        var ordered = inOrder(featureModelRepository);
+        ordered.verify(featureModelRepository).acknowledgePendingModelDecisions();
+        ordered.verify(featureModelRepository).queryLatestFeatureSnapshots(symbols);
+        ordered.verify(featureModelRepository).acknowledgePendingModelDecisions();
+        ordered.verify(featureModelRepository, times(2)).queryLatestFeatureSnapshots(symbols);
+        ordered.verify(featureModelRepository).acknowledgePendingModelDecisions();
+        ordered.verify(featureModelRepository).queryLatestFeatureSnapshots(symbols);
+        ordered.verifyNoMoreInteractions();
+    }
+
+    @Test
+    void uncertainDecisionWriteRearmsPublicationRecoveryEvenWithoutAnotherFeature() {
+        var symbols = List.of("BTC-USDT");
+        var decisionWriteFailure = new org.springframework.dao.DataAccessResourceFailureException("ambiguous write");
+        when(featureModelRepository.queryLatestFeatureSnapshots(symbols))
+                .thenReturn(List.of(completeSnapshot(NOW.minusMinutes(2), "UP")), List.of());
+        doThrow(decisionWriteFailure).when(featureModelRepository).insertModelDecision(any());
+        baselineGate();
+        var scheduler = newScheduler(buildProperties());
+
+        Assertions.assertSame(decisionWriteFailure, Assertions.assertThrows(
+                org.springframework.dao.DataAccessResourceFailureException.class, scheduler::runInference));
+        scheduler.runInference();
+
+        var ordered = inOrder(featureModelRepository);
+        ordered.verify(featureModelRepository).acknowledgePendingModelDecisions();
+        ordered.verify(featureModelRepository).queryLatestFeatureSnapshots(symbols);
+        ordered.verify(featureModelRepository).insertModelDecision(any());
+        ordered.verify(featureModelRepository).acknowledgePendingModelDecisions();
+        ordered.verify(featureModelRepository).queryLatestFeatureSnapshots(symbols);
+        verify(featureModelRepository, times(2)).acknowledgePendingModelDecisions();
     }
 
     @ParameterizedTest

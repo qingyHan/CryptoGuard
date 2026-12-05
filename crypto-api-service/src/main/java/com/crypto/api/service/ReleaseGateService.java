@@ -60,7 +60,9 @@ public class ReleaseGateService {
             Map.entry(MarketDataTables.SOURCE_BINDING, List.of("pipeline", "topic", "topic_id", "partitions", "contract_version")),
             Map.entry("ads_model_signal_1m", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
-                    "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts", "snapshot_digest", "input_json")),
+                    "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts",
+                    "snapshot_digest", "input_json", "publication_required")),
+            Map.entry("ads_model_decision_publication", List.of("std_symbol", "decision_id", "decision_ts", "acknowledged_at")),
             Map.entry("ads_model_active_decision", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
                     "gate_status", "gate_action", "recommendation_status",

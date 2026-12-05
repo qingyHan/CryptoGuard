@@ -51,7 +51,8 @@ public class ClickHouseSchemaInitializer {
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score", "model_version",
                     "feature_version", "feature_ts", "training_window", "updated_at", "decision_id", "decision_context_hash", "decision_context_json",
                     "decided_at", "evaluation_ts", "snapshot_digest", "input_json", "active_path",
-                    "gate_status", "gate_action", "recommendation_status")),
+                    "gate_status", "gate_action", "recommendation_status", "publication_required")),
+            Map.entry("ads_model_decision_publication", List.of("std_symbol", "decision_id", "decision_ts", "acknowledged_at")),
             Map.entry("ads_dq_event_quarantine", List.of(
                     "exchange", "source_symbol", "std_symbol", "event_time", "quarantined_at",
                     "trade_id", "side", "price", "qty", "quote_qty", "latency_ms", "dq_score",
@@ -75,7 +76,7 @@ public class ClickHouseSchemaInitializer {
 
     private static final Set<String> APPEND_ONLY_TABLES = Set.of(
             "dws_kline_5m", "dws_kline_15m", "dws_kline_1h", MarketDataTables.FEATURE_FACTS,
-            MarketDataTables.FEATURE_PUBLICATIONS, MarketDataTables.SOURCE_BINDING, "cog_narrative_reports");
+            MarketDataTables.FEATURE_PUBLICATIONS, MarketDataTables.SOURCE_BINDING, "ads_model_decision_publication", "cog_narrative_reports");
 
     private final JdbcTemplate jdbc;
     private final List<Resource> sharedSchemas;
@@ -86,7 +87,8 @@ public class ClickHouseSchemaInitializer {
                 new ClassPathResource("db/clickhouse/schema-02-ops-diagnosis.sql"),
                 new ClassPathResource("db/clickhouse/schema-03-narrative-reports.sql"),
                 new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"),
-                new ClassPathResource("db/clickhouse/schema-v202612010001-market-data-revisions.sql"));
+                new ClassPathResource("db/clickhouse/schema-v202612010001-market-data-revisions.sql"),
+                new ClassPathResource("db/clickhouse/schema-v202612050001-model-decision-publication.sql"));
     }
 
     ClickHouseSchemaInitializer(JdbcTemplate jdbc, Resource... sharedSchemas) {
@@ -162,6 +164,11 @@ public class ClickHouseSchemaInitializer {
         if (expectedObjects.containsKey(MarketDataTables.FEATURE_PUBLICATIONS)) {
             checkTypes(MarketDataTables.FEATURE_PUBLICATIONS, Map.of("fact_id", "FixedString(64)",
                     "acknowledged_at", "DateTime64(3, 'UTC')"), columnTypes, problems);
+        }
+        if (expectedObjects.containsKey("ads_model_decision_publication")) {
+            checkTypes("ads_model_decision_publication", Map.of("std_symbol", "String", "decision_id", "String",
+                    "decision_ts", "DateTime", "acknowledged_at", "DateTime64(6, 'UTC')"), columnTypes, problems);
+            checkTypes("ads_model_signal_1m", Map.of("publication_required", "UInt8"), columnTypes, problems);
         }
         for (String table : List.of("dws_kline_1m", MarketDataTables.LEGACY_KLINES)) {
             if (expectedObjects.containsKey(table) && !"version".equals(sourceVersionColumns.get(table))) {

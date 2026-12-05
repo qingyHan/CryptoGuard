@@ -1,10 +1,13 @@
 package com.crypto.api.repository;
 
 import com.crypto.api.cognition.impl.KlineSourceImpl;
+import com.crypto.api.cognition.impl.ModelPredictionSourceImpl;
 import com.crypto.api.cognition.outbound.ClickHouseReportArchive;
 import com.crypto.api.cognition.outbound.JdbcNarrativeReportStore;
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.ModelDecisionRecord;
 import com.crypto.api.dto.ModelSignalOutcomeRecord;
+import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.LiveFeaturePolicy;
@@ -56,15 +59,19 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -113,6 +120,7 @@ class ClickHouseRepositoryIntegrationTest {
                     resource.getContentAsString(StandardCharsets.UTF_8), "Duplicate migration resources must agree");
         }
         assertTrue(migrations.containsKey("schema-v202612010001-market-data-revisions.sql"));
+        assertTrue(migrations.containsKey("schema-v202612050001-model-decision-publication.sql"));
         for (var resource : migrations.values()) {
             var result = CLICKHOUSE.execInContainer("clickhouse-client", "--database", "read_contract",
                     "--user", "default", "--password", "synthetic-verification-only", "--multiquery", "--query",
@@ -701,12 +709,12 @@ class ClickHouseRepositoryIntegrationTest {
         LocalDateTime signalTs = decidedAt.withNano(0);
         for (int revision = 1; revision <= 2; revision++) {
             String id = "revision-" + revision;
-            var signal = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs,
+            var signal = new ModelSignalRecord(symbol, "1m", signalTs,
                     "rule", revision == 1 ? "BUY" : "SELL", new BigDecimal(revision == 1 ? "0.8" : "0.2"),
                     "v1", "f1", featureTs, "rules");
-            var candidate = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs,
+            var candidate = new ModelSignalRecord(symbol, "1m", signalTs,
                     "candidate", "HOLD", new BigDecimal("0.5"), "c1", "f1", featureTs, "training-window");
-            var decision = new com.crypto.api.dto.ModelDecisionRecord(id, "context-" + revision, "{}",
+            var decision = new ModelDecisionRecord(id, "context-" + revision, "{}",
                     decidedAt.plusNanos((revision - 1) * 100_000_000L), "digest-" + revision,
                     "{\"rsi14\":" + (revision * 20) + "}", List.of(signal, candidate), "rule", "LOCKED", "KEEP", "BASELINE");
             models.insertModelDecision(decision);
@@ -743,21 +751,113 @@ class ClickHouseRepositoryIntegrationTest {
                 "SELECT uniqExact(decision_trace_id) FROM ads_decision_trace_event WHERE symbol = ? AND signal_source = 'rule'", Long.class, symbol));
         assertEquals(2L, jdbcTemplate.queryForObject(
                 "SELECT count() FROM ads_decision_quality_fact WHERE symbol = ? AND decision_source = 'MODEL_SIGNAL' AND signal_source = 'rule'", Long.class, symbol));
-        var evidence = new com.crypto.api.cognition.impl.ModelPredictionSourceImpl(new FeatureModelRepository(jdbcTemplate)).predictionAt(
-                com.crypto.cognition.evidence.model.MarketEvent.builder().symbol(symbol)
-                        .triggerTime(decidedAt.plusNanos(50_000_000)).build());
+        var evidence = new ModelPredictionSourceImpl(models).predictionAt(MarketEvent.builder().symbol(symbol)
+                .triggerTime(modelAcknowledgedAt("revision-1")).build());
         assertEquals("BUY", evidence.get("signal"), "A later correction must not appear in an earlier event's evidence");
 
-        var selected = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs, "rule", "BUY",
+        var selected = new ModelSignalRecord(symbol, "1m", signalTs, "rule", "BUY",
                 BigDecimal.ONE, "v1", "f1", featureTs, "rules");
-        var invalid = new com.crypto.api.dto.ModelSignalRecord(symbol, "1m", signalTs, "candidate", "HOLD",
+        var invalid = new ModelSignalRecord(symbol, "1m", signalTs, "candidate", "HOLD",
                 new BigDecimal("100000000000000000000"), "c1", "f1", featureTs, "training-window");
-        var rejected = new com.crypto.api.dto.ModelDecisionRecord("rejected", "bad-context", "{}", decidedAt,
+        var rejected = new ModelDecisionRecord("rejected", "bad-context", "{}", decidedAt,
                 "digest", "{}", List.of(selected, invalid), "rule", "LOCKED", "KEEP", "BASELINE");
         assertThrows(org.springframework.dao.DataAccessException.class, () -> models.insertModelDecision(rejected));
         assertEquals(0L, jdbcTemplate.queryForObject(
                 "SELECT count() FROM ads_model_signal_1m WHERE decision_id = 'rejected'", Long.class));
+        assertEquals(0L, modelPublicationCount("rejected"));
         assertEquals("context-2", models.queryLatestDecisionContext(symbol, "1m"));
+    }
+
+    @Test
+    void historicalModelDecisionsRequireTheFirstDatabaseAcknowledgement() {
+        var models = new FeatureModelRepository(jdbcTemplate);
+        var source = new ModelPredictionSourceImpl(models);
+        String symbol = "VISIBILITY-USDT";
+        LocalDateTime dayBoundary = databaseModelClock().toLocalDate().minusDays(1).atStartOfDay();
+        models.insertModelDecision(modelDecision(symbol, "known", dayBoundary.minusNanos(1_000_000), "BUY"));
+        LocalDateTime cutoff = modelAcknowledgedAt("known");
+        assertEquals("BUY", modelEvidenceAt(source, symbol, cutoff).get("signal"));
+
+        var delayed = modelDecision(symbol, "delayed", dayBoundary.plusNanos(3_000_000), "SELL");
+        assertTrue(delayed.decidedAt().isBefore(cutoff));
+        var receiptFailure = new org.springframework.dao.DataAccessResourceFailureException("synthetic acknowledgement failure");
+        var failingJdbc = spy(jdbcTemplate);
+        doAnswer(call -> { throw receiptFailure; }).when(failingJdbc)
+                .update(contains("INSERT INTO ads_model_decision_publication"), any(Object[].class));
+        assertSame(receiptFailure, assertThrows(org.springframework.dao.DataAccessException.class,
+                () -> new FeatureModelRepository(failingJdbc).insertModelDecision(delayed)));
+        assertEquals(0L, modelPublicationCount("delayed"));
+        assertEquals(List.of("delayed", "known"), models.queryActiveModelSignals(symbol, 10).stream()
+                .map(row -> row.get("decision_id")).toList());
+        assertEquals("BUY", modelEvidenceAt(source, symbol, databaseModelClock()).get("signal"));
+
+        assertFalse(models.acknowledgePendingModelDecisions());
+        LocalDateTime recoveredAt = modelAcknowledgedAt("delayed");
+        assertTrue(recoveredAt.isAfter(cutoff));
+        assertEquals("BUY", modelEvidenceAt(source, symbol, cutoff).get("signal"));
+        assertEquals("BUY", modelEvidenceAt(source, symbol, recoveredAt.minusNanos(1_000)).get("signal"));
+        var recovered = modelEvidenceAt(source, symbol, recoveredAt);
+        assertEquals("SELL", recovered.get("signal"));
+        assertEquals(delayed.decidedAt().toInstant(ZoneOffset.UTC).toString(), recovered.get("ts"));
+
+        var lostReply = modelDecision(symbol, "lost-reply", dayBoundary.plusNanos(5_000_000), "HOLD");
+        var lostReplyJdbc = spy(jdbcTemplate);
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw receiptFailure;
+        }).when(lostReplyJdbc).update(contains("INSERT INTO ads_model_decision_publication"), any(Object[].class));
+        assertSame(receiptFailure, assertThrows(org.springframework.dao.DataAccessException.class,
+                () -> new FeatureModelRepository(lostReplyJdbc).insertModelDecision(lostReply)));
+        LocalDateTime firstReceipt = modelAcknowledgedAt("lost-reply");
+        assertEquals("HOLD", modelEvidenceAt(source, symbol, firstReceipt).get("signal"));
+        assertFalse(models.acknowledgePendingModelDecisions());
+        models.insertModelDecision(lostReply);
+        assertEquals(1L, modelPublicationCount("lost-reply"));
+        assertEquals(firstReceipt, modelAcknowledgedAt("lost-reply"));
+
+        var future = modelDecision(symbol, "future-decision", databaseModelClock().plusMinutes(5), "BUY");
+        models.insertModelDecision(future);
+        assertEquals("HOLD", modelEvidenceAt(source, symbol, modelAcknowledgedAt("future-decision")).get("signal"));
+
+        String oldSymbol = "LEGACY-VISIBILITY-USDT";
+        jdbcTemplate.update("""
+                INSERT INTO ads_model_signal_1m (std_symbol, ts, model_name, signal, decision_id, active_path)
+                VALUES (?, ?, 'rule', 'SELL', 'legacy', 1)
+                """, oldSymbol, dayBoundary.format(DATE_TIME_FORMATTER));
+        assertFalse(models.acknowledgePendingModelDecisions());
+        assertEquals(1, models.queryActiveModelSignals(oldSymbol, 10).size());
+        assertEquals(0L, modelPublicationCount("legacy"));
+        assertTrue(modelEvidenceAt(source, oldSymbol, databaseModelClock()).isEmpty());
+    }
+
+    private static ModelDecisionRecord modelDecision(String symbol, String id, LocalDateTime decidedAt, String signal) {
+        LocalDateTime at = decidedAt.truncatedTo(ChronoUnit.MILLIS);
+        var row = new ModelSignalRecord(symbol, "1m", at.withNano(0), "rule", signal, new BigDecimal("0.5"),
+                "v1", "f1", at.withNano(0).minusMinutes(2), "rules");
+        return new ModelDecisionRecord(id, "context-" + id, "{}", at, "digest-" + id, "{}",
+                List.of(row), "rule", "LOCKED", "KEEP", "BASELINE");
+    }
+
+    private static Map<String, Object> modelEvidenceAt(ModelPredictionSourceImpl source, String symbol, LocalDateTime cutoff) {
+        return source.predictionAt(MarketEvent.builder().symbol(symbol).triggerTime(cutoff).build());
+    }
+
+    private LocalDateTime modelAcknowledgedAt(String id) {
+        return utcMicros(jdbcTemplate.queryForObject("""
+                SELECT toUnixTimestamp64Micro(min(acknowledged_at)) FROM ads_model_decision_publication WHERE decision_id = ?
+                """, Long.class, id));
+    }
+
+    private long modelPublicationCount(String id) {
+        return jdbcTemplate.queryForObject("SELECT count() FROM ads_model_decision_publication WHERE decision_id = ?", Long.class, id);
+    }
+
+    private LocalDateTime databaseModelClock() {
+        return utcMicros(jdbcTemplate.queryForObject("SELECT toUnixTimestamp64Micro(now64(6, 'UTC'))", Long.class));
+    }
+
+    private static LocalDateTime utcMicros(long micros) {
+        return LocalDateTime.ofEpochSecond(micros / 1_000_000, (int) (micros % 1_000_000) * 1_000, ZoneOffset.UTC);
     }
 
     @Test

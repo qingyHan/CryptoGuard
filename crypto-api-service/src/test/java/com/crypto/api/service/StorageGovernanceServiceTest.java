@@ -14,7 +14,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -396,11 +395,17 @@ class StorageGovernanceServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void featureRetentionUsesOneCutoffForFactsThenPublicationReceipts(boolean dryRun) {
+    @CsvSource({
+            "CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M, ads_feature_snapshot_1m, ads_feature_publication, feature_ts, true",
+            "CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M, ads_feature_snapshot_1m, ads_feature_publication, feature_ts, false",
+            "CLICKHOUSE_ADS_MODEL_SIGNAL_1M, ads_model_signal_1m, ads_model_decision_publication, decision_ts, true",
+            "CLICKHOUSE_ADS_MODEL_SIGNAL_1M, ads_model_signal_1m, ads_model_decision_publication, decision_ts, false"
+    })
+    void retentionUsesOneCutoffForFactsThenPublicationReceipts(
+            String layer, String facts, String publications, String publicationTime, boolean dryRun) {
         var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
                 storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties(), jobStore());
-        var policy = DataRetentionPolicy.builder().layer("CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M").ttlDays(30).enabled(1).build();
+        var policy = DataRetentionPolicy.builder().layer(layer).ttlDays(30).enabled(1).build();
         when(dataRetentionPolicyMapper.selectList(any())).thenReturn(List.of(policy));
         when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
         var cutoffs = org.mockito.ArgumentCaptor.forClass(Object.class);
@@ -410,14 +415,17 @@ class StorageGovernanceServiceTest {
         assertEquals("SUCCESS", run.getStatus());
         var ordered = org.mockito.Mockito.inOrder(clickHouseJdbcTemplate);
         if (dryRun) {
-            ordered.verify(clickHouseJdbcTemplate).queryForObject(eq("SELECT count() FROM ads_feature_snapshot_1m WHERE ts < ?"),
+            ordered.verify(clickHouseJdbcTemplate).queryForObject(eq("SELECT count() FROM " + facts + " WHERE ts < ?"),
                     eq(Long.class), cutoffs.capture());
-            ordered.verify(clickHouseJdbcTemplate).queryForObject(eq("SELECT count() FROM ads_feature_publication WHERE feature_ts < ?"),
+            ordered.verify(clickHouseJdbcTemplate).queryForObject(eq("SELECT count() FROM " + publications + " WHERE " + publicationTime + " < ?"),
                     eq(Long.class), cutoffs.capture());
             verify(clickHouseJdbcTemplate, never()).update(anyString(), any(Object.class));
         } else {
-            ordered.verify(clickHouseJdbcTemplate).update(eq("ALTER TABLE ads_feature_snapshot_1m DELETE WHERE ts < ? SETTINGS mutations_sync = 1"), cutoffs.capture());
-            ordered.verify(clickHouseJdbcTemplate).update(eq("ALTER TABLE ads_feature_publication DELETE WHERE feature_ts < ? SETTINGS mutations_sync = 1"), cutoffs.capture());
+            ordered.verify(clickHouseJdbcTemplate).update(
+                    eq("ALTER TABLE " + facts + " DELETE WHERE ts < ? SETTINGS mutations_sync = 1"), cutoffs.capture());
+            ordered.verify(clickHouseJdbcTemplate).update(
+                    eq("ALTER TABLE " + publications + " DELETE WHERE " + publicationTime + " < ? SETTINGS mutations_sync = 1"),
+                    cutoffs.capture());
         }
         assertEquals(2, cutoffs.getAllValues().size());
         assertEquals(cutoffs.getAllValues().getFirst(), cutoffs.getAllValues().getLast());

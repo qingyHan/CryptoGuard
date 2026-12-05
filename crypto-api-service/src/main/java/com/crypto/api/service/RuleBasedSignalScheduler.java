@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.crypto.common.utils.MonitoringUtils.toLocalDateTime;
 
@@ -61,6 +62,8 @@ public class RuleBasedSignalScheduler {
     private final ModelVersionRegistry modelVersionRegistry;
     private final ModelPredictionClient modelPredictionClient;
     private final LiveFeaturePolicy liveFeaturePolicy;
+    // 推断周期消费恢复请求。低频复查也覆盖客户端失去连接后才提交的写入。
+    private final AtomicBoolean recoverDecisionPublications = new AtomicBoolean(true);
 
     @Value("${crypto.model.gate.lookbackHours:72}")
     private int gateLookbackHours;
@@ -90,9 +93,24 @@ public class RuleBasedSignalScheduler {
         scheduledJobCoordinator.run(INFERENCE_JOB_NAME, this::runInferenceInternal);
     }
 
+    @Scheduled(fixedDelayString = "${crypto.model.decision-publication-recheck:PT15M}")
+    public void requestDecisionPublicationRecheck() {
+        recoverDecisionPublications.set(true);
+    }
+
     private void runInferenceInternal() {
         if (!properties.isEnabled()) {
             return;
+        }
+        if (recoverDecisionPublications.getAndSet(false)) {
+            try {
+                if (featureModelRepository.acknowledgePendingModelDecisions()) {
+                    recoverDecisionPublications.set(true);
+                }
+            } catch (RuntimeException failure) {
+                recoverDecisionPublications.set(true);
+                throw failure;
+            }
         }
         List<String> symbols = properties.getSymbols();
         if (symbols == null || symbols.isEmpty()) {
@@ -159,9 +177,15 @@ public class RuleBasedSignalScheduler {
                 continue;
             }
             List<ModelSignalRecord> signals = canaryRecord == null ? List.of(baselineRecord) : List.of(baselineRecord, canaryRecord);
-            featureModelRepository.insertModelDecision(new ModelDecisionRecord(
+            var decision = new ModelDecisionRecord(
                     UUID.randomUUID().toString(), context.hash(), context.json(), decidedAt, snapshot.snapshotDigest(), inputJson,
-                    signals, selectedRecord.modelName(), gateSnapshot.gateStatus(), gateSnapshot.gateAction(), gateSnapshot.recommendationStatus()));
+                    signals, selectedRecord.modelName(), gateSnapshot.gateStatus(), gateSnapshot.gateAction(), gateSnapshot.recommendationStatus());
+            try {
+                featureModelRepository.insertModelDecision(decision);
+            } catch (RuntimeException failure) {
+                recoverDecisionPublications.set(true);
+                throw failure;
+            }
         }
     }
 

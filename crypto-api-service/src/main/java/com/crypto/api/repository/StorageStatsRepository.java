@@ -43,6 +43,7 @@ public class StorageStatsRepository {
             "ads_feature_snapshot_1m",
             MarketDataTables.FEATURE_PUBLICATIONS,
             "ads_model_signal_1m",
+            "ads_model_decision_publication",
             "ads_model_signal_active_1m",
             "ads_model_drift_1h",
             "ads_signal_outcome_eval_1m",
@@ -57,6 +58,7 @@ public class StorageStatsRepository {
 
     private static final Set<String> ALLOWED_TABLES = Set.of(
             MarketDataTables.FEATURE_PUBLICATIONS,
+            "ads_model_decision_publication",
             MarketDataTables.SOURCE_BINDING,
             MarketDataTables.FEATURE_CURRENT,
             "v_dws_kline_5m_current", "v_dws_kline_15m_current", "v_dws_kline_1h_current",
