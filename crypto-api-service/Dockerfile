@@ -61,6 +61,21 @@ ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]
 
 FROM java-runtime AS api-system
 
+RUN apt-get -S 20261205T080000Z -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update && \
+    apt-get -S 20261205T080000Z -o Acquire::Retries=2 install -y --no-install-recommends --only-upgrade \
+      openssl=3.5.5-1ubuntu3.8 \
+      libssl3t64=3.5.5-1ubuntu3.8 \
+      openssl-provider-legacy=3.5.5-1ubuntu3.8 \
+      libblkid1=2.41.3-3ubuntu2.4 \
+      libmount1=2.41.3-3ubuntu2.4 \
+      libsmartcols1=2.41.3-3ubuntu2.4 \
+      libuuid1=2.41.3-3ubuntu2.4 \
+      mount=2.41.3-3ubuntu2.4 \
+      util-linux=2.41.3-3ubuntu2.4 \
+      bsdutils=1:2.41.3-3ubuntu2.4 \
+      login=1:4.16.0-2+really2.41.3-3ubuntu2.4 && \
+    rm -rf /var/lib/apt/lists/*
+
 # The API starts Java directly. Exclude the base image's unused supervisor
 # from the delivered layers as well as from the visible filesystem.
 RUN rm /usr/bin/pebble
