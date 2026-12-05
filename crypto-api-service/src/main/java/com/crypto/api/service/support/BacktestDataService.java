@@ -6,6 +6,7 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestDataMeta;
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
@@ -141,11 +142,12 @@ public class BacktestDataService {
 
     private List<TradeTick> loadHistoricalTrades(BacktestParams params, int maxRows, String modeLabel) {
         String dbSymbol = normalizeSymbol(params.getSymbol());
-        String startStr = DateTimeUtil.timestampToUtcString(params.getStartTime());
-        String endStr   = DateTimeUtil.timestampToUtcString(params.getEndTime());
+        String startStr = JdbcTimes.clickHouseDateTime64(DateTimeUtil.timestampToUtcDateTime(params.getStartTime()));
+        String endStr = JdbcTimes.clickHouseDateTime64(DateTimeUtil.timestampToUtcDateTime(params.getEndTime()));
         // 读 DWD（ReplacingMergeTree 按 event_id 去重，FINAL 保证读到去重后的结果）。legacy trade_details
         // 是普通 MergeTree，Flink at-least-once 重放的重复行会让回测重复成交。
-        String where = "FROM dwd_trade_norm FINAL WHERE std_symbol = ? AND event_time >= ? AND event_time <= ? ";
+        String where = "FROM dwd_trade_norm FINAL WHERE std_symbol = ? "
+                + "AND event_time >= toDateTime64(?, 9, 'UTC') AND event_time <= toDateTime64(?, 9, 'UTC') ";
         // 先计数再载入：超预算时在占用任何内存之前拒绝，避免整段成交进入堆后才失败。
         Long total = clickHouseJdbcTemplate.queryForObject(
                 "SELECT count() " + where, Long.class, dbSymbol, startStr, endStr);
