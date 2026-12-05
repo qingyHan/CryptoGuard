@@ -35,20 +35,32 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.core.task.support.TaskExecutorAdapter;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.CallableProcessingInterceptor;
+import org.springframework.web.context.request.async.WebAsyncUtils;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import com.crypto.api.security.AuthContext;
 import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
+import com.crypto.api.cognition.outbound.CognitionStreamResponse;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
@@ -288,7 +300,7 @@ class CognitionControllerTest {
         request.setMessage("请诊断当前行情");
 
         var chatResponse = controller.runChatSession(request);
-        var streamResponse = controller.streamChatSession(request);
+        var streamResponse = streamChat(request);
 
         assertEquals(400, chatResponse.getStatusCode().value());
         assertNotNull(chatResponse.getBody());
@@ -325,7 +337,7 @@ class CognitionControllerTest {
         request.setMaxWaitMs(15_000L);
 
         var chat = controller.runChatSession(request);
-        var stream = controller.streamChatSession(request);
+        var stream = streamChat(request);
 
         assertEquals(504, chat.getStatusCode().value());
         assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, chat.getBody().getMessage());
@@ -356,7 +368,7 @@ class CognitionControllerTest {
                 });
 
         assertEquals(200, controller.runChatSession(request).getStatusCode().value());
-        assertEquals(504, controller.streamChatSession(request).getStatusCode().value());
+        assertEquals(504, streamChat(request).getStatusCode().value());
         assertNull(CognitionRequestBudget.current());
     }
 
@@ -428,7 +440,12 @@ class CognitionControllerTest {
     private MockMvc cognitionHttp() {
         return MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .addInterceptors(new CognitionStreamResponse.CleanupInterceptor())
                 .build();
+    }
+
+    private ResponseEntity<StreamingResponseBody> streamChat(CognitionController.ChatRequest request) {
+        return controller.streamChatSession(request, new MockHttpServletRequest());
     }
 
     @Test
@@ -477,7 +494,7 @@ class CognitionControllerTest {
         when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
                 .thenThrow(new CognitionPyClient.CognitionPyException("stream", 503, "unavailable", null));
 
-        var response = controller.streamChatSession(request);
+        var response = streamChat(request);
 
         assertEquals(503, response.getStatusCode().value());
         assertNull(response.getBody());
@@ -495,13 +512,13 @@ class CognitionControllerTest {
                 .thenThrow(new CognitionPyClient.CognitionPyException(
                         "stream", 504, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, null));
 
-        var response = controller.streamChatSession(request);
+        var response = streamChat(request);
         assertEquals(504, response.getStatusCode().value());
         assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE,
                 response.getHeaders().getFirst("X-Cognition-Error"));
         assertNull(response.getBody());
-        assertEquals(503, controller.streamChatSession(request).getStatusCode().value());
-        assertEquals(504, controller.streamChatSession(request).getStatusCode().value());
+        assertEquals(503, streamChat(request).getStatusCode().value());
+        assertEquals(504, streamChat(request).getStatusCode().value());
     }
 
     @Test
@@ -512,7 +529,7 @@ class CognitionControllerTest {
         when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
                 .thenThrow(new CognitionPyClient.CognitionPyException("stream", 422, "invalid request", null));
 
-        var response = controller.streamChatSession(request);
+        var response = streamChat(request);
 
         assertEquals(422, response.getStatusCode().value());
         assertNull(response.getBody());
@@ -527,7 +544,7 @@ class CognitionControllerTest {
                 .thenThrow(new CognitionPyClient.CognitionPyException(
                         "stream", 401, "invalid_internal_token", null));
 
-        var response = controller.streamChatSession(request);
+        var response = streamChat(request);
 
         assertEquals(503, response.getStatusCode().value());
         assertEquals("invalid_internal_token", response.getHeaders().getFirst("X-Cognition-Error"));
@@ -544,7 +561,7 @@ class CognitionControllerTest {
                 .thenThrow(new CognitionPyClient.CognitionPyException(
                         "stream", 409, "chat_turn_in_progress", "17", null));
 
-        var response = controller.streamChatSession(request);
+        var response = streamChat(request);
 
         assertEquals(409, response.getStatusCode().value());
         assertEquals("chat_turn_in_progress", response.getHeaders().getFirst("X-Cognition-Error"));
@@ -581,14 +598,88 @@ class CognitionControllerTest {
         request.setMessage("请诊断当前行情");
         request.setRequestId("request-admission-0001");
 
-        var first = controller.streamChatSession(request);
-        var rejected = controller.streamChatSession(request);
+        var first = streamChat(request);
+        var rejected = streamChat(request);
         assertEquals(429, rejected.getStatusCode().value());
 
         first.getBody().writeTo(new java.io.ByteArrayOutputStream());
-        var admittedAfterRelease = controller.streamChatSession(request);
+        var admittedAfterRelease = streamChat(request);
         assertEquals(200, admittedAfterRelease.getStatusCode().value());
         admittedAfterRelease.getBody().writeTo(new java.io.ByteArrayOutputStream());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void abandonedMvcBodyMustCloseUpstreamAndReturnPermit(boolean asyncSupported) throws Exception {
+        var closed = new AtomicInteger();
+        @SuppressWarnings("unchecked")
+        HttpResponse<java.io.InputStream> upstream = mock(HttpResponse.class);
+        when(upstream.body()).thenAnswer(invocation -> new ByteArrayInputStream(new byte[0]) {
+            @Override
+            public void close() {
+                closed.incrementAndGet();
+            }
+        });
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
+
+        var mvc = cognitionHttp();
+        var adapter = mvc.getDispatcherServlet().getWebApplicationContext().getBean(RequestMappingHandlerAdapter.class);
+        adapter.setTaskExecutor(new TaskExecutorAdapter(task -> {
+            throw new TaskRejectedException("Test stream executor is unavailable");
+        }));
+        var request = new CognitionController.ChatRequest();
+        request.setSessionId("session-executor-test");
+        request.setRequestId("request-stream-executor");
+        request.setMessage("synthetic");
+
+        // 超过单用户的两个名额，确保 Spring 结束每个未执行的请求后归还了名额。
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            var result = mvc.perform(post("/api/cognition/chat/stream")
+                            .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsBytes(request))
+                            .with(servletRequest -> {
+                                servletRequest.setAsyncSupported(asyncSupported);
+                                return servletRequest;
+                            }))
+                    .andReturn();
+            assertEquals(asyncSupported, result.getRequest().isAsyncStarted());
+            if (asyncSupported) {
+                var manager = WebAsyncUtils.getAsyncManager(result.getRequest());
+                assertInstanceOf(TaskRejectedException.class, manager.getConcurrentResult());
+                result.getRequest().getAsyncContext().complete();
+            } else {
+                assertInstanceOf(IllegalStateException.class, result.getResolvedException());
+            }
+            assertEquals(attempt, closed.get());
+        }
+        verify(cognitionPyClient, times(3)).postStream(eq("/api/cognition/agent/chat/stream"), any());
+        verify(cognitionPyClient, never()).transferStream(any(), any());
+    }
+
+    @Test
+    void timedOutStreamMustRejectLateWriterAndCloseOnce() throws Exception {
+        var input = mock(java.io.InputStream.class);
+        @SuppressWarnings("unchecked")
+        HttpResponse<java.io.InputStream> upstream = mock(HttpResponse.class);
+        when(upstream.body()).thenReturn(input);
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
+        var request = new CognitionController.ChatRequest();
+        request.setSessionId("session-timeout-test");
+        request.setRequestId("request-stream-timeout");
+        request.setMessage("synthetic");
+        var servletRequest = new MockHttpServletRequest();
+        var body = assertInstanceOf(CognitionStreamResponse.class,
+                controller.streamChatSession(request, servletRequest).getBody());
+        var webRequest = new ServletWebRequest(servletRequest);
+        java.util.concurrent.Callable<Void> task = () -> null;
+
+        assertSame(CallableProcessingInterceptor.RESULT_NONE, body.handleTimeout(webRequest, task));
+        body.afterCompletion(webRequest, task);
+        assertThrows(AsyncRequestNotUsableException.class,
+                () -> body.writeTo(new java.io.ByteArrayOutputStream()));
+        verify(input).close();
+        verify(cognitionPyClient, never()).transferStream(any(), any());
     }
 
     @Test

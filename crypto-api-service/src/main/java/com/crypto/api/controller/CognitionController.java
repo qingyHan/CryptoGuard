@@ -1,6 +1,7 @@
 package com.crypto.api.controller;
 
 import com.crypto.api.cognition.outbound.CognitionPyClient;
+import com.crypto.api.cognition.outbound.CognitionStreamResponse;
 import com.crypto.api.cognition.routing.CognitionPrincipalScope;
 import com.crypto.api.cognition.routing.CognitionRouteOwnership;
 import com.crypto.api.dto.ApiResponse;
@@ -46,6 +47,7 @@ import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -494,7 +496,8 @@ public class CognitionController {
                     description = "Sidecar 连接或服务失败")
     })
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<StreamingResponseBody> streamChatSession(@Valid @RequestBody ChatRequest request) {
+    public ResponseEntity<StreamingResponseBody> streamChatSession(@Valid @RequestBody ChatRequest request,
+                                                                  HttpServletRequest servletRequest) {
         if (request == null || request.getMessage() == null || request.getMessage().isBlank()
                 || request.getRequestId() == null || request.getRequestId().isBlank()) {
             return ResponseEntity.badRequest().build();
@@ -503,7 +506,7 @@ public class CognitionController {
         CognitionPyClient.PrincipalContext principal = principalContext(
                 userId, request.getRequestId(), CognitionPrincipalScope.CHAT);
         try {
-            return withChatWaitBudget(request.getMaxWaitMs(), () -> openChatStream(request, userId, principal));
+            return withChatWaitBudget(request.getMaxWaitMs(), () -> openChatStream(request, userId, principal, servletRequest));
         } catch (CognitionRequestBudget.Expired expired) {
             return chatDeadlineExceeded().build();
         } catch (CognitionPyClient.CognitionPyException exception) {
@@ -522,7 +525,8 @@ public class CognitionController {
     }
 
     private ResponseEntity<StreamingResponseBody> openChatStream(
-            ChatRequest request, Long userId, CognitionPyClient.PrincipalContext principal) {
+            ChatRequest request, Long userId, CognitionPyClient.PrincipalContext principal,
+            HttpServletRequest servletRequest) {
         CognitionStreamAdmissionGuard.Permit permit = streamAdmissionGuard.tryAcquire(userId);
         if (permit == null) {
             return ResponseEntity.status(429).build();
@@ -530,11 +534,7 @@ public class CognitionController {
         try {
             var upstream = postStreamToPy(
                     pythonPath("/api/cognition/chat/stream"), chatPayload(request, userId), principal);
-            StreamingResponseBody body = outputStream -> {
-                try (permit) {
-                    cognitionPyClient.transferStream(upstream.body(), outputStream);
-                }
-            };
+            StreamingResponseBody body = CognitionStreamResponse.attach(servletRequest, cognitionPyClient, upstream.body(), permit);
             return ResponseEntity.ok()
                     .contentType(MediaType.TEXT_EVENT_STREAM)
                     .header("Cache-Control", "no-cache")
