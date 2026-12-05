@@ -2,11 +2,15 @@
 
 ## 发布迁移
 
+已登记迁移的校验和按 SQL 文件的原始字节计算。保留历史 SQL 的 LF 行尾，新的迁移使用新版本文件。镜像构建会拒绝带 CRLF 的迁移。
+
 `docker/clickhouse/init/` 中的 SQL 由发布镜像按文件名顺序执行。每个库的 `schema_migration_history` 记录版本、SHA-256 和应用时间。重跑校验所有已应用文件，仅执行其后的新版本。已应用文件发生修改、丢失，或新增文件排在已应用版本之前时，迁移失败。新版本使用按字典序递增的 `schema-vYYYYMMDDNNNN-说明.sql`，文件名说明使用 ASCII 字母、数字和连字符。新 SQL 通过迁移器选库，并须能在部分语句已成功后重试。
 
 Compose 使用 `CLICKHOUSE_DB` 统一选择数据库，默认 `crypto_data`。发布时构建本次迁移镜像，例如 `docker compose up -d --build`。API、认知侧车和 Flink JobManager 等待迁移完成，API 启动仅查询元数据。首次启用版本记录会把现有库带入基线，并执行一次历史 DQ 清理。升级前确认目标库和备份。若旧部署曾设置非默认 `CLICKHOUSE_DB`，原读写实际仍指向 `crypto_data`。继续使用旧库时，应在升级前恢复该配置。确需迁库时，先迁移和核验历史数据，再切换配置。
 
-外部 ClickHouse 在启动应用前运行同一发布镜像，或使用本机客户端执行 `sh docker/clickhouse/migrate.sh docker/clickhouse/init`。设置 `CLICKHOUSE_DB`、`CLICKHOUSE_HOST` 及迁移账号。远端原生协议使用 `CLICKHOUSE_PORT`，默认 9000。TLS 连接同时设置 `CLICKHOUSE_SECURE=true` 和对应端口。账号需要目标库模式变更和记录表读写权限，目标库不存在时还需要建库权限。数据库名须和 Kubernetes 配置中的 JDBC URL、侧车 `CLICKHOUSE_DATABASE` 一致。独立训练脚本另行使用其 `CLICKHOUSE_DATABASE` 或 `--database` 参数。
+外部 ClickHouse 在启动应用前运行同一发布镜像，或使用本机客户端执行 `sh docker/clickhouse/migrate.sh docker/clickhouse/init`。设置 `CLICKHOUSE_DB`、`CLICKHOUSE_HOST` 及迁移账号。远端原生协议使用 `CLICKHOUSE_PORT`，默认 9000。TLS 连接同时设置 `CLICKHOUSE_SECURE=true` 和原生 TLS 端口。迁移入口使用同目录的 `clickhouse-migrate-client.xml` 校验服务器证书链与主机名。默认使用系统 CA，私有 CA 可通过 `SSL_CERT_FILE` 指向挂载的 CA 包。未设置 `CLICKHOUSE_SECURE` 或设为 `false` 时使用明文，其他值会在连接前失败。
+
+账号需要目标库模式变更和记录表读写权限，目标库不存在时还需要建库权限。数据库名须和 Kubernetes 配置中的 JDBC URL、侧车 `CLICKHOUSE_DATABASE` 一致。独立训练脚本另行使用其 `CLICKHOUSE_DATABASE` 或 `--database` 参数。
 
 ClickHouse 多语句 DDL 可能部分成功。失败后先根据日志检查目标对象，再用同一发布重试。进程被强制终止后如果留下 `schema_migration_lock`，确认无在途迁移和 mutation 后，由维护方在目标库删除该锁表，再重试。数据库变更通过新版本前滚或恢复发布前备份。回退应用时，先核对数据库相容性，保留当前迁移版本记录。
 

@@ -1,6 +1,30 @@
-FROM clickhouse/clickhouse-server:24.11
+FROM clickhouse/clickhouse-server:24.11@sha256:2590d58e5716b8abcc6d9fab29b5826877fb40e31733ef3d282cb7218b125dd8 AS patched
 
+RUN set -eu; \
+    printf '%s\n' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261205T080000Z/ jammy-security main universe restricted multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261205T080000Z/ jammy-updates main universe restricted multiverse' \
+      > /tmp/cryptoguard-jammy.list; \
+    set -- -o Dir::Etc::sourcelist=/tmp/cryptoguard-jammy.list -o Dir::Etc::sourceparts=-; \
+    apt-get "$@" -o APT::Update::Error-Mode=any update; \
+    DEBIAN_FRONTEND=noninteractive apt-get "$@" -y --no-install-recommends \
+      -o Dpkg::Options::=--force-confold upgrade; \
+    dpkg --audit; \
+    rm -f /tmp/cryptoguard-jammy.list; \
+    rm -rf /var/lib/apt/lists/*
+
+FROM patched AS migration-files
 COPY docker/clickhouse/init /migrations
+RUN LC_ALL=C awk '/\r$/ { print FILENAME ": expected LF line endings"; invalid = 1; nextfile } END { exit invalid }' \
+    /migrations/schema-*.sql
+
+# Export the updated filesystem without retaining the old package layers.
+FROM scratch
+COPY --from=patched / /
+ENV LANG=en_US.UTF-8 TZ=UTC
+
+COPY --from=migration-files /migrations /migrations
 COPY docker/clickhouse/migrate.sh /usr/local/bin/clickhouse-migrate
+COPY docker/clickhouse/clickhouse-migrate-client.xml /usr/local/bin/
 
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/clickhouse-migrate"]

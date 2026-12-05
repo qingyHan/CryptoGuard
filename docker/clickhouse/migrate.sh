@@ -14,9 +14,19 @@ case "$database" in
     [0-9]*|*[!a-zA-Z0-9_]*) fail "CLICKHOUSE_DB must be an unquoted SQL identifier" ;;
 esac
 
+client_config=
+case "${CLICKHOUSE_SECURE-false}" in
+    true)
+        client_config="$(dirname -- "$0")/clickhouse-migrate-client.xml"
+        [ -r "$client_config" ] || fail "Missing ClickHouse client's TLS configuration"
+        ;;
+    false) ;;
+    *) fail "CLICKHOUSE_SECURE must be true or false" ;;
+esac
+
 client() {
-    if [ "${CLICKHOUSE_SECURE:-false}" = true ]; then
-        set -- --secure "$@"
+    if [ -n "$client_config" ]; then
+        set -- --config-file "$client_config" --secure "$@"
     fi
     clickhouse-client --host "${CLICKHOUSE_HOST:-localhost}" --port "${CLICKHOUSE_PORT:-9000}" \
         --user "${CLICKHOUSE_USER:-default}" --password "${CLICKHOUSE_PASSWORD:-}" "$@"
