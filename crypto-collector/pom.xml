@@ -20,6 +20,10 @@
         <jacoco.branch.minimum>0.40</jacoco.branch.minimum>
         <zookeeper.version>3.8.6</zookeeper.version>
         <kerby.version>2.1.2</kerby.version>
+        <hadoop.version>3.4.3</hadoop.version>
+        <avro.version>1.11.5</avro.version>
+        <snappy-java.version>1.1.10.12</snappy-java.version>
+        <zstd-jni.version>1.5.7-24</zstd-jni.version>
     </properties>
 
     <dependencyManagement>
@@ -78,6 +82,11 @@
                 <groupId>org.apache.zookeeper</groupId>
                 <artifactId>zookeeper-jute</artifactId>
                 <version>${zookeeper.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.hadoop.thirdparty</groupId>
+                <artifactId>hadoop-shaded-guava</artifactId>
+                <version>1.6.0</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -205,17 +214,16 @@
         <dependency>
             <groupId>org.apache.parquet</groupId>
             <artifactId>parquet-avro</artifactId>
-            <version>1.15.2</version>
+            <version>1.18.2</version>
         </dependency>
         <dependency>
             <groupId>org.apache.avro</groupId>
             <artifactId>avro</artifactId>
-            <version>1.11.4</version>
         </dependency>
         <dependency>
             <groupId>org.apache.hadoop</groupId>
             <artifactId>hadoop-common</artifactId>
-            <version>3.4.3</version>
+            <version>${hadoop.version}</version>
             <exclusions>
                 <!-- Keep Logback as the single SLF4J binding in Spring Boot runtime -->
                 <exclusion>
@@ -223,6 +231,13 @@
                     <artifactId>slf4j-reload4j</artifactId>
                 </exclusion>
             </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>org.apache.hadoop</groupId>
+            <artifactId>hadoop-mapreduce-client-core</artifactId>
+            <version>${hadoop.version}</version>
+            <scope>test</scope>
         </dependency>
 
         <!-- Spring Boot Test -->
