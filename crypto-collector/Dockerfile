@@ -25,9 +25,8 @@ USER appuser
 # 设置JVM参数
 ENV JAVA_OPTS="-Xms512m -Xmx1024m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
 
-# 健康检查
+# 使用与 Kubernetes 探针相同的 Actuator 路径。
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \
-    CMD pgrep -f 'java.*crypto-collector' || exit 1
+    CMD wget -q --spider "http://127.0.0.1:${MANAGEMENT_SERVER_PORT:-${SERVER_PORT:-8081}}/actuator/health" || exit 1
 
-# 启动应用
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]
