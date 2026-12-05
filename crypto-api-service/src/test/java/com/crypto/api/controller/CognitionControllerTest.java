@@ -47,9 +47,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
@@ -85,6 +87,8 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -445,11 +449,11 @@ class CognitionControllerTest {
     }
 
     private ResponseEntity<StreamingResponseBody> streamChat(CognitionController.ChatRequest request) {
-        return controller.streamChatSession(request, new MockHttpServletRequest());
+        return controller.streamChatSession(request, new MockHttpServletRequest(), new MockHttpServletResponse());
     }
 
     @Test
-    void streamChatShouldProxySidecarBytesAndForwardRequestId() throws Exception {
+    void streamChatShouldFlushBeforeCompletionAndForwardRequestId() throws Exception {
         CognitionController.ChatRequest request = new CognitionController.ChatRequest();
         request.setSessionId("session-stream-1");
         request.setMessage("请诊断当前行情");
@@ -458,22 +462,35 @@ class CognitionControllerTest {
         HttpResponse<java.io.InputStream> upstream = mock(HttpResponse.class);
         var upstreamBytes = "event: done\ndata: {\"sequence\":1}\n\n".getBytes(StandardCharsets.UTF_8);
         when(upstream.body()).thenReturn(new ByteArrayInputStream(upstreamBytes));
+        var flushed = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
         doAnswer(invocation -> {
             java.io.InputStream input = invocation.getArgument(0);
             java.io.OutputStream output = invocation.getArgument(1);
+            java.io.Flushable downstream = invocation.getArgument(2);
             input.transferTo(output);
-            output.flush();
+            downstream.flush();
+            flushed.countDown();
+            assertTrue(finish.await(5, TimeUnit.SECONDS), "stream must complete after the flush assertion");
             return null;
-        }).when(cognitionPyClient).transferStream(any(), any());
+        }).when(cognitionPyClient).transferStream(any(), any(), any());
         when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
 
         MockMvc mvc = cognitionHttp();
-        var streaming = mvc.perform(post("/api/cognition/chat/stream")
-                        .accept(MediaType.TEXT_EVENT_STREAM)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsBytes(request)))
-                .andExpect(request().asyncStarted())
-                .andReturn();
+        MvcResult streaming;
+        try {
+            streaming = mvc.perform(post("/api/cognition/chat/stream")
+                            .accept(MediaType.TEXT_EVENT_STREAM)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsBytes(request)))
+                    .andExpect(request().asyncStarted())
+                    .andReturn();
+            assertTrue(flushed.await(5, TimeUnit.SECONDS));
+            assertTrue(streaming.getResponse().isCommitted());
+            assertFalse(WebAsyncUtils.getAsyncManager(streaming.getRequest()).hasConcurrentResult());
+        } finally {
+            finish.countDown();
+        }
         mvc.perform(asyncDispatch(streaming))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.TEXT_EVENT_STREAM))
@@ -589,10 +606,11 @@ class CognitionControllerTest {
         doAnswer(invocation -> {
             java.io.InputStream input = invocation.getArgument(0);
             java.io.OutputStream output = invocation.getArgument(1);
+            java.io.Flushable downstream = invocation.getArgument(2);
             input.transferTo(output);
-            output.flush();
+            downstream.flush();
             return null;
-        }).when(cognitionPyClient).transferStream(any(), any());
+        }).when(cognitionPyClient).transferStream(any(), any(), any());
         when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
         CognitionController.ChatRequest request = new CognitionController.ChatRequest();
         request.setMessage("请诊断当前行情");
@@ -654,7 +672,7 @@ class CognitionControllerTest {
             assertEquals(attempt, closed.get());
         }
         verify(cognitionPyClient, times(3)).postStream(eq("/api/cognition/agent/chat/stream"), any());
-        verify(cognitionPyClient, never()).transferStream(any(), any());
+        verify(cognitionPyClient, never()).transferStream(any(), any(), any());
     }
 
     @Test
@@ -670,7 +688,7 @@ class CognitionControllerTest {
         request.setMessage("synthetic");
         var servletRequest = new MockHttpServletRequest();
         var body = assertInstanceOf(CognitionStreamResponse.class,
-                controller.streamChatSession(request, servletRequest).getBody());
+                controller.streamChatSession(request, servletRequest, new MockHttpServletResponse()).getBody());
         var webRequest = new ServletWebRequest(servletRequest);
         java.util.concurrent.Callable<Void> task = () -> null;
 
@@ -679,7 +697,7 @@ class CognitionControllerTest {
         assertThrows(AsyncRequestNotUsableException.class,
                 () -> body.writeTo(new java.io.ByteArrayOutputStream()));
         verify(input).close();
-        verify(cognitionPyClient, never()).transferStream(any(), any());
+        verify(cognitionPyClient, never()).transferStream(any(), any(), any());
     }
 
     @Test

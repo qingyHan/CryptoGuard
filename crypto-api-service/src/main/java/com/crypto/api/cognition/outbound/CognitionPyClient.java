@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayOutputStream;
+import java.io.Flushable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -282,7 +283,8 @@ public class CognitionPyClient implements CognitionSidecarGateway {
      * 透明复制 Sidecar SSE 字节，并对每次上游读取施加空闲超时。
      * HttpRequest.timeout 只覆盖响应建立，不能约束已经返回的 InputStream。
      */
-    public void transferStream(InputStream inputStream, OutputStream outputStream) throws IOException {
+    public void transferStream(InputStream inputStream, OutputStream outputStream,
+                               Flushable downstreamResponse) throws IOException {
         long startedNanos = System.nanoTime();
         String lifecycleOutcome = "failure";
         byte[] buffer = new byte[8192];
@@ -322,7 +324,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
                 if (count > 0) {
                     try {
                         outputStream.write(buffer, 0, count);
-                        outputStream.flush();
+                        downstreamResponse.flush();
                     } catch (IOException exception) {
                         lifecycleOutcome = "downstream_cancelled";
                         closeAfterStreamFailure(inputStream, exception);

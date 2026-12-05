@@ -122,7 +122,7 @@ class CognitionPyClientTest {
             try (var stream = client.postStream(
                     "/api/cognition/agent/chat/stream", Map.of("requestId", "request-0001")).body()) {
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
-                client.transferStream(stream, output);
+                client.transferStream(stream, output, output);
                 response = output.toString(StandardCharsets.UTF_8);
             }
 
@@ -183,7 +183,7 @@ class CognitionPyClientTest {
                 assertThrows(CognitionRequestBudget.Expired.class, inherited::requireTime);
                 finish.countDown();
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
-                client.transferStream(stream, output);
+                client.transferStream(stream, output, output);
                 assertEquals(": open\n\n" + frames, output.toString(StandardCharsets.UTF_8));
             } finally {
                 restore.run();
@@ -356,9 +356,10 @@ class CognitionPyClientTest {
             }
         };
 
+        var output = new ByteArrayOutputStream();
         assertThrows(
                 SocketTimeoutException.class,
-                () -> client.transferStream(stalled, new ByteArrayOutputStream()));
+                () -> client.transferStream(stalled, output, output));
         assertEquals(
                 1L,
                 registry.timer(
@@ -377,19 +378,12 @@ class CognitionPyClientTest {
                 "",
                 registry);
         InputStream input = new java.io.ByteArrayInputStream("event: delta\n\n".getBytes(StandardCharsets.UTF_8));
-        java.io.OutputStream output = new java.io.OutputStream() {
-            @Override
-            public void write(int value) throws java.io.IOException {
-                throw new java.io.IOException("browser disconnected");
-            }
-
-            @Override
-            public void write(byte[] bytes, int offset, int length) throws java.io.IOException {
-                throw new java.io.IOException("browser disconnected");
-            }
-        };
-
-        assertThrows(java.io.IOException.class, () -> client.transferStream(input, output));
+        var output = new ByteArrayOutputStream();
+        var failure = assertThrows(java.io.IOException.class, () -> client.transferStream(input, output, () -> {
+            throw new java.io.IOException("browser disconnected during response flush");
+        }));
+        assertEquals("browser disconnected during response flush", failure.getMessage());
+        assertEquals("event: delta\n\n", output.toString(StandardCharsets.UTF_8));
 
         assertEquals(
                 1L,
@@ -439,7 +433,7 @@ class CognitionPyClientTest {
                 }
             };
             assertThrows(java.io.IOException.class,
-                    () -> client.transferStream(upstream, disconnectedBrowser));
+                    () -> client.transferStream(upstream, disconnectedBrowser, disconnectedBrowser));
             assertTrue(upstreamDisconnected.await(5, TimeUnit.SECONDS),
                     "关闭下游后必须关闭真实上游HTTP连接");
             assertEquals(1L, registry.timer("cognition.sidecar.stream.lifecycle",
@@ -463,8 +457,8 @@ class CognitionPyClientTest {
             }
         };
 
-        assertThrows(java.io.IOException.class,
-                () -> client.transferStream(input, new ByteArrayOutputStream()));
+        var output = new ByteArrayOutputStream();
+        assertThrows(java.io.IOException.class, () -> client.transferStream(input, output, output));
 
         assertEquals(0L, registry.timer(
                 "cognition.sidecar.stream.lifecycle", "outcome", "completed").count());

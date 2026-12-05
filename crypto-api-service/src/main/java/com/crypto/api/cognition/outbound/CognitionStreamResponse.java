@@ -25,18 +25,21 @@ public final class CognitionStreamResponse implements StreamingResponseBody, Cal
 
     private final CognitionPyClient client;
     private final InputStream upstream;
+    private final HttpServletResponse response;
     private final Permit permit;
     private final AtomicBoolean pending = new AtomicBoolean(true);
 
-    private CognitionStreamResponse(CognitionPyClient client, InputStream upstream, Permit permit) {
+    private CognitionStreamResponse(CognitionPyClient client, InputStream upstream,
+                                    HttpServletResponse response, Permit permit) {
         this.client = client;
         this.upstream = upstream;
+        this.response = response;
         this.permit = permit;
     }
 
-    public static CognitionStreamResponse attach(HttpServletRequest request, CognitionPyClient client,
-                                                 InputStream upstream, Permit permit) {
-        var stream = new CognitionStreamResponse(client, upstream, permit);
+    public static CognitionStreamResponse attach(HttpServletRequest request, HttpServletResponse response,
+                                                 CognitionPyClient client, InputStream upstream, Permit permit) {
+        var stream = new CognitionStreamResponse(client, upstream, response, permit);
         try {
             request.setAttribute(REQUEST_ATTRIBUTE, stream);
             WebAsyncUtils.getAsyncManager(request).registerCallableInterceptor(REQUEST_ATTRIBUTE, stream);
@@ -53,7 +56,8 @@ public final class CognitionStreamResponse implements StreamingResponseBody, Cal
             throw new AsyncRequestNotUsableException("Cognition stream request already completed");
         }
         try (permit) {
-            client.transferStream(upstream, output);
+            // Spring MVC 可能忽略输出流的 flush，SSE 需要显式刷新 Servlet 响应。
+            client.transferStream(upstream, output, response::flushBuffer);
         }
     }
 
