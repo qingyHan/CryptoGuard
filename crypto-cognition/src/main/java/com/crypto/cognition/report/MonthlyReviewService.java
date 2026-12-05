@@ -8,6 +8,7 @@ import com.crypto.cognition.port.outbound.CognitionSidecarGateway.SidecarCallExc
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder.ExecutionPath;
 import com.crypto.common.exception.InvalidRequestParameterException;
+import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,7 +21,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import com.crypto.common.utils.DateTimeUtil;
 
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -124,7 +124,7 @@ public class MonthlyReviewService {
     }
 
     /**
-     * 从 MySQL 中检索当前租户内该用户当月的决策轨迹。
+     * 从 MySQL 中检索当前租户内该用户 UTC 月份内的决策轨迹。
      */
     private String fetchDecisionHistoryJson(DecisionPrincipal principal, YearMonth period) {
         String sql = """
@@ -141,7 +141,7 @@ public class MonthlyReviewService {
             map.put("actionDetail", rs.getString("action_detail"));
             map.put("featureSnapshot", rs.getString("feature_snapshot"));
             map.put("createdAt", DateTimeUtil.formatUtcInstant(
-                    DateTimeUtil.dateToUtcDateTime(rs.getTimestamp("created_at"))));
+                    rs.getObject("created_at", LocalDateTime.class)));
             return map;
         }, principal.tenantId(), principal.userId(), from, until);
         try {

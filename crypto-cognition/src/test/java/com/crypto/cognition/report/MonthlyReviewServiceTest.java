@@ -13,7 +13,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
+import java.sql.ResultSet;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -215,6 +217,36 @@ class MonthlyReviewServiceTest {
         verify(outcomeRecorder).record(CognitionSidecarOutcomeRecorder.Capability.MONTHLY_REVIEW,
                 expectedPath, expectedReason);
         verifyNoMoreInteractions(outcomeRecorder);
+    }
+
+    @Test
+    void sendsJournalDateTimeAsUtcAtTheEndOfTheSelectedMonth() throws Exception {
+        long userId = 42L;
+        var row = mock(ResultSet.class);
+        var eventTime = JUNE_START.minusSeconds(1);
+        when(row.getObject("created_at", LocalDateTime.class)).thenReturn(eventTime);
+        when(row.getString("action_type")).thenReturn("SIGNAL_VERDICT");
+        when(mysqlJdbcTemplate.query(
+                contains("WHERE tenant_id = ? AND user_id = ?"),
+                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
+                eq(TENANT_ID), eq(userId), eq(MAY_START), eq(JUNE_START)
+        )).thenAnswer(invocation -> {
+            RowMapper<Map<String, Object>> mapping = invocation.getArgument(1);
+            return List.of(mapping.mapRow(row, 0));
+        });
+        when(sidecarGateway.isEnabled()).thenReturn(true);
+        when(sidecarGateway.post(eq("/api/cognition/review/monthly"), any(),
+                eq(MonthlyReviewService.MonthlyReviewResponseDto.class)))
+                .thenReturn(new MonthlyReviewService.MonthlyReviewResponseDto("复盘", "SIDECAR"));
+
+        monthlyReviewService.generateMonthlyReport(new DecisionPrincipal(TENANT_ID, userId), 2026, 5);
+
+        var request = ArgumentCaptor.forClass(MonthlyReviewService.MonthlyReviewRequestDto.class);
+        verify(sidecarGateway).post(eq("/api/cognition/review/monthly"), request.capture(),
+                eq(MonthlyReviewService.MonthlyReviewResponseDto.class));
+        var history = objectMapper.readTree(request.getValue().getDecisionHistoryJson());
+        assertEquals(1, history.size());
+        assertEquals("2026-05-31T23:59:59Z", history.get(0).path("createdAt").asText());
     }
 
     @Test

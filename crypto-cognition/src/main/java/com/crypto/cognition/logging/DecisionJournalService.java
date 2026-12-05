@@ -24,8 +24,8 @@ import java.util.concurrent.RejectedExecutionException;
 public class DecisionJournalService {
 
     private static final String INSERT_SQL =
-            "INSERT INTO decision_journals (id, tenant_id, user_id, action_type, action_detail, feature_snapshot) " +
-            "VALUES (?, ?, ?, ?, ?, ?)";
+            "INSERT INTO decision_journals (id, tenant_id, user_id, action_type, action_detail, feature_snapshot, created_at) " +
+            "VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())";
 
     private final JdbcTemplate mysqlJdbcTemplate;
     private final Executor asyncExecutor;
