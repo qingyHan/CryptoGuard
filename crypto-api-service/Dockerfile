@@ -56,7 +56,7 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
 ARG BUILD_REVISION
 LABEL org.opencontainers.image.revision=$BUILD_REVISION
 
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]
 
 
 FROM java-runtime AS api-system
@@ -95,4 +95,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
 ARG BUILD_REVISION
 LABEL org.opencontainers.image.revision=$BUILD_REVISION
 
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]
