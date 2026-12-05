@@ -14,7 +14,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -37,7 +36,8 @@ class NarrativeReportMysqlIntegrationTest {
     static void start() {
         database = MysqlTestDatabase.start();
         alerts = database.mappers(AlertRecordMapper.class).getMapper(AlertRecordMapper.class);
-        store = new JdbcNarrativeReportStore(database.jdbc(), mock(JdbcTemplate.class), alerts, new ObjectMapper());
+        store = new JdbcNarrativeReportStore(database.jdbc(), alerts, new ObjectMapper(),
+                mock(ClickHouseReportArchive.class));
     }
 
     @AfterAll

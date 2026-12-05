@@ -118,7 +118,7 @@ jobs:
       - name: ClickHouse repository and replay JDBC integration gate
         run: >-
           mvn -pl crypto-api-service -Pintegration-tests
-          '-Dtest=ClickHouseRepositoryIntegrationTest#modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating+revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes,ReplayValidationToolIntegrationTest'
+          '-Dtest=ClickHouseRepositoryIntegrationTest#modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating+revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes+narrativeReportStorageKeepsAudienceWindowCoverageAndAggregationQualification,ReplayValidationToolIntegrationTest'
           test
 
       - name: MySQL migrator image build and hardened Flyway execution

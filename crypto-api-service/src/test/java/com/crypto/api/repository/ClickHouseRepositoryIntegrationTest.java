@@ -1,6 +1,7 @@
 package com.crypto.api.repository;
 
 import com.crypto.api.cognition.impl.KlineSourceImpl;
+import com.crypto.api.cognition.outbound.ClickHouseReportArchive;
 import com.crypto.api.cognition.outbound.JdbcNarrativeReportStore;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.ModelSignalOutcomeRecord;
@@ -19,6 +20,7 @@ import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.evidence.model.CaseReader;
 import com.crypto.cognition.evidence.model.CaseReference;
 import com.crypto.cognition.evidence.model.MarketEvent;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.report.NarrativeReportResult;
 import com.crypto.cognition.report.NarrativeReportType;
 import com.crypto.common.analytics.TechnicalFeatureSnapshot;
@@ -163,8 +165,6 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     void narrativeReportStorageKeepsAudienceWindowCoverageAndAggregationQualification() {
         new com.crypto.api.service.ClickHouseSchemaInitializer(jdbcTemplate).validateSchema();
-        var store = new JdbcNarrativeReportStore(mock(JdbcTemplate.class), jdbcTemplate,
-                mock(AlertRecordMapper.class), new ObjectMapper());
         var end = DateTimeUtil.nowUtc().withNano(123_000_000);
         var report = NarrativeReportResult.builder().reportId("synthetic-scoped-report")
                 .reader(new CaseReader(3, 7, true)).reportType(NarrativeReportType.DAILY)
@@ -172,7 +172,13 @@ class ClickHouseRepositoryIntegrationTest {
                 .alertCount(200).truncated(true).aggregationMode(NarrativeReportResult.AggregationMode.DETERMINISTIC_FALLBACK)
                 .title("Scoped report").content("Only visible synthetic facts").summary("Aggregation unavailable")
                 .severityDistributionJson("{\"CRITICAL\":0,\"HIGH\":200}").build();
-        store.save(report);
+        var mapper = new ObjectMapper();
+        try (var archive = new ClickHouseReportArchive(dataSource.getJdbcUrl(), dataSource.getUsername(),
+                dataSource.getPassword(), mapper)) {
+            var store = new JdbcNarrativeReportStore(mock(JdbcTemplate.class), mock(AlertRecordMapper.class),
+                    mapper, archive);
+            store.save(report, CognitionRequestBudget.start(Duration.ofSeconds(5)));
+        }
         var stored = jdbcTemplate.queryForMap("SELECT tenant_id,user_id,tenant_admin,alert_count,truncated,aggregation_mode, "
                 + "toString(window_start,'UTC') AS window_start,toString(window_end,'UTC') AS window_end "
                 + "FROM cog_narrative_reports WHERE report_id=?", report.getReportId());

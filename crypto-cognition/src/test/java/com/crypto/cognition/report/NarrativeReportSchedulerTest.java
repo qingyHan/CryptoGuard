@@ -110,6 +110,20 @@ class NarrativeReportSchedulerTest {
         verifyNoInteractions(mail);
     }
 
+    @Test
+    void anUnconfirmedArchiveStopsTheBatchBeforeDeliveryAndTheNextSubscriber() {
+        subscribe();
+        when(reports.generateReport(eq(NarrativeReportType.DAILY), eq(first.reader()), any()))
+                .thenThrow(new NarrativeReportStore.ArchiveOutcomeUnknown());
+
+        var scheduler = scheduler(mail, "reports@example.test");
+        assertThrows(NarrativeReportStore.ArchiveOutcomeUnknown.class, scheduler::generateDailyReport);
+        verify(reports).generateReport(eq(NarrativeReportType.DAILY), eq(first.reader()), any());
+        verify(reports, never()).generateReport(eq(NarrativeReportType.DAILY), eq(second.reader()), any());
+        verify(store, never()).isCurrentSubscriber(any(), any());
+        verifyNoInteractions(mail);
+    }
+
     private void subscribe() {
         when(store.findSubscribers(NarrativeReportType.DAILY)).thenReturn(List.of(first, second));
         when(store.isCurrentSubscriber(any(), eq(NarrativeReportType.DAILY))).thenReturn(true);

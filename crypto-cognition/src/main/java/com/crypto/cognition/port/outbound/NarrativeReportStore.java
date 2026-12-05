@@ -31,5 +31,12 @@ public interface NarrativeReportStore {
 
     AlertWindow readAlerts(CaseReader reader, LocalDateTime fromInclusive, LocalDateTime untilExclusive, int limit);
 
-    void save(NarrativeReportResult report);
+    void save(NarrativeReportResult report, CognitionRequestBudget budget);
+
+    /** The archive may have committed. Stop this batch without retrying or sending mail. */
+    final class ArchiveOutcomeUnknown extends RuntimeException {
+        public ArchiveOutcomeUnknown() {
+            super("report_archive_outcome_unknown");
+        }
+    }
 }

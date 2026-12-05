@@ -102,7 +102,7 @@ public class NarrativeReportService {
                 .title(type.title()).content(coverage + content.markdown()).summary(content.summary())
                 .severityDistributionJson(distribution).build();
         budget.requireTime();
-        store.save(result);
+        store.save(result, budget);
         budget.requireTime();
         return result;
     }

@@ -79,8 +79,8 @@ public class NarrativeReportScheduler {
                 message.setText(report.getContent());
                 budget.requireTime();
                 mailSender.send(message);
-            } catch (CognitionRequestBudget.Expired expired) {
-                throw expired;
+            } catch (CognitionRequestBudget.Expired | NarrativeReportStore.ArchiveOutcomeUnknown stopped) {
+                throw stopped;
             } catch (RuntimeException failure) {
                 failures++;
                 log.warn("订阅报告未完成投递: reportType={}, reason={}", type, failure.getClass().getSimpleName());

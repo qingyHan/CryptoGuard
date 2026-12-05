@@ -1,7 +1,9 @@
 package com.crypto.api.config;
 
+import com.crypto.api.cognition.outbound.ClickHouseReportArchive;
 import com.crypto.api.repository.ClickHouseMonitoringTrends;
 import com.crypto.api.repository.QuoteReferenceRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import lombok.Getter;
@@ -178,6 +180,11 @@ public class ClickHouseConfig {
         config.addDataSourceProperty("retry", 0);
         config.addDataSourceProperty("failover", 0);
         return new QuoteReferenceRepository(config, timeoutMs);
+    }
+
+    @Bean
+    public ClickHouseReportArchive clickHouseReportArchive(ObjectMapper mapper) {
+        return new ClickHouseReportArchive(url, username, password, mapper);
     }
 
     private HikariConfig connectionConfig() {

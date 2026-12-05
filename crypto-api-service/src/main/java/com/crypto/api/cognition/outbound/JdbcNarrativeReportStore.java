@@ -6,11 +6,11 @@ import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.security.RoleCodes;
 import com.crypto.cognition.evidence.model.CaseReader;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.NarrativeReportStore;
 import com.crypto.cognition.report.NarrativeReportResult;
 import com.crypto.cognition.report.NarrativeReportType;
 import com.crypto.common.enums.AlertSeverity;
-import com.crypto.common.utils.DateTimeUtil;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -37,18 +37,17 @@ public class JdbcNarrativeReportStore implements NarrativeReportStore {
             """;
 
     private final JdbcTemplate mysql;
-    private final JdbcTemplate clickHouse;
     private final AlertRecordMapper alerts;
     private final ObjectMapper mapper;
+    private final ClickHouseReportArchive reportArchive;
 
     @SuppressFBWarnings(value = "EI_EXPOSE_REP2", justification = "JDBC 与 MyBatis 端口由 API 容器持有并共享；适配器不配置或向外暴露这些引用")
     public JdbcNarrativeReportStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate mysql,
-                                    @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouse,
-                                    AlertRecordMapper alerts, ObjectMapper mapper) {
+                                    AlertRecordMapper alerts, ObjectMapper mapper, ClickHouseReportArchive reportArchive) {
         this.mysql = mysql;
-        this.clickHouse = clickHouse;
         this.alerts = alerts;
         this.mapper = mapper.copy();
+        this.reportArchive = reportArchive;
     }
 
     @Override
@@ -84,20 +83,8 @@ public class JdbcNarrativeReportStore implements NarrativeReportStore {
     }
 
     @Override
-    public void save(NarrativeReportResult report) {
-        String sql = """
-                INSERT INTO cog_narrative_reports
-                (report_id, tenant_id, user_id, tenant_admin, report_type, window_start, window_end,
-                 alert_count, truncated, aggregation_mode, title, content, summary, severity_distribution, generated_at)
-                VALUES (?, ?, ?, ?, ?, parseDateTime64BestEffort(?, 3, 'UTC'), parseDateTime64BestEffort(?, 3, 'UTC'),
-                        ?, ?, ?, ?, ?, ?, ?, parseDateTime64BestEffort(?, 3, 'UTC'))
-                """;
-        clickHouse.update(sql, report.getReportId(), report.getReader().tenantId(), report.getReader().userId(),
-                report.getReader().admin() ? 1 : 0, report.getReportType().name(),
-                DateTimeUtil.formatUtcInstant(report.getWindowStart()), DateTimeUtil.formatUtcInstant(report.getWindowEnd()),
-                report.getAlertCount(), report.isTruncated() ? 1 : 0, report.getAggregationMode().name(),
-                report.getTitle(), report.getContent(), report.getSummary(), report.getSeverityDistributionJson(),
-                DateTimeUtil.formatUtcInstant(report.getGeneratedAt()));
+    public void save(NarrativeReportResult report, CognitionRequestBudget budget) {
+        reportArchive.save(report, budget);
     }
 
     private boolean isAdmin(String roleCodesJson) {

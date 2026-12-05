@@ -51,7 +51,8 @@ class NarrativeReportServiceTest {
     @EnumSource(NarrativeReportType.class)
     void aSuccessfulEmptyQueryIsScopedAndPersistedWithoutClaimingTheMarketIsCalm(NarrativeReportType type) {
         window(List.of(), false);
-        var result = service.generateReport(type, reader, CognitionRequestBudget.start(Duration.ofSeconds(5)));
+        var budget = CognitionRequestBudget.start(Duration.ofSeconds(5));
+        var result = service.generateReport(type, reader, budget);
         assertEquals(reader, result.getReader());
         assertEquals(type, result.getReportType());
         assertEquals(Duration.ofDays(type == NarrativeReportType.DAILY ? 1 : 7), Duration.between(result.getWindowStart(), result.getWindowEnd()));
@@ -62,7 +63,7 @@ class NarrativeReportServiceTest {
         assertTrue(result.getContent().contains("未查到 HIGH/CRITICAL"));
         assertFalse(result.getContent().contains("市场运行符合常态"));
         assertEquals("{\"CRITICAL\":0,\"HIGH\":0}", result.getSeverityDistributionJson());
-        verify(store).save(result);
+        verify(store).save(result, budget);
         verifyNoInteractions(why, gateway, outcomes);
     }
 
@@ -88,7 +89,7 @@ class NarrativeReportServiceTest {
         assertEquals(List.of("first", "second"), request.getValue().analyses().stream().map(WhyResponse::getCorrelationId).toList());
         assertEquals(NarrativeReportResult.AggregationMode.SIDECAR, report.getAggregationMode());
         verify(outcomes).record(REPORT_AGGREGATE, SIDECAR, Reason.NONE);
-        verify(store).save(report);
+        verify(store).save(eq(report), any(CognitionRequestBudget.class));
     }
 
     @ParameterizedTest
@@ -107,18 +108,18 @@ class NarrativeReportServiceTest {
         assertTrue(result.getContent().contains("模型聚合不可用"));
         Reason expected = switch (mode) { case "disabled" -> Reason.DISABLED; case "invalid" -> Reason.INVALID_RESPONSE; default -> Reason.CALL_FAILED; };
         verify(outcomes).record(REPORT_AGGREGATE, DETERMINISTIC_FALLBACK, expected);
-        verify(store).save(result);
+        verify(store).save(eq(result), any(CognitionRequestBudget.class));
     }
 
     @Test
     void alertReadAndReportWriteFailuresPropagateWithoutSuccessfulResults() {
         when(store.readAlerts(any(), any(), any(), anyInt())).thenThrow(new DataAccessResourceFailureException("synthetic read failure"));
         assertThrows(DataAccessResourceFailureException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5))));
-        verify(store, never()).save(any());
+        verify(store, never()).save(any(), any(CognitionRequestBudget.class));
         verifyNoInteractions(why, gateway);
         reset(store);
         window(List.of(), false);
-        doThrow(new DataAccessResourceFailureException("synthetic save failure")).when(store).save(any());
+        doThrow(new DataAccessResourceFailureException("synthetic save failure")).when(store).save(any(), any(CognitionRequestBudget.class));
         assertThrows(DataAccessResourceFailureException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5))));
     }
 
@@ -129,7 +130,7 @@ class NarrativeReportServiceTest {
         if (throwsFailure) when(why.analyze(any())).thenThrow(new IllegalStateException("synthetic analysis failure"));
         assertThrows(RuntimeException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5))));
         verifyNoInteractions(gateway);
-        verify(store, never()).save(any());
+        verify(store, never()).save(any(), any(CognitionRequestBudget.class));
     }
 
     @Test
@@ -140,7 +141,7 @@ class NarrativeReportServiceTest {
         window(List.of(wrongOwner), false);
         assertThrows(IllegalStateException.class, () -> service.generateReport(NarrativeReportType.DAILY, reader, CognitionRequestBudget.start(Duration.ofSeconds(5))));
         verifyNoInteractions(why, gateway);
-        verify(store, never()).save(any());
+        verify(store, never()).save(any(), any(CognitionRequestBudget.class));
     }
 
     @Test
