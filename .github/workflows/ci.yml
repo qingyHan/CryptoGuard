@@ -63,7 +63,7 @@ jobs:
           docker run -d --name migration-clickhouse --network clickhouse-migration-test \
             -e CLICKHOUSE_PASSWORD=migration-test-password clickhouse/clickhouse-server:24.11
           ch() {
-            docker exec migration-clickhouse clickhouse-client --host migration-clickhouse \
+            docker exec -i migration-clickhouse clickhouse-client --host migration-clickhouse \
               --password migration-test-password "$@"
           }
           migrate() {
