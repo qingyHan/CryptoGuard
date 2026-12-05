@@ -194,6 +194,27 @@ certificate must identify the configured PostgreSQL DNS hostname and chain to th
 the projected CA file and verify the hostname. The release bundle references the ConfigMap without creating it. For CA rotation, publish an overlap
 bundle, restart both workloads, verify connections to the new issuer, then retire the old CA and restart both workloads.
 
+## SEC-05 目标环境网络暴露验收
+
+记录验证时间、目标环境及已部署修订。Compose 记录宿主机和容器运行时，Kubernetes 记录集群、命名空间和发布修订。
+列出验收覆盖的域名、接口或入口地址、启用的 IPv4/IPv6 地址族，以及每个入口预期监听的协议、端口和允许的来源。
+端口以目标实际配置为准，包括自定义宿主端口、转发和负载均衡映射。
+
+- **Compose** 从目标运行态核对 Nginx 和各服务的实际宿主机绑定。独立来源只应能访问部署方案明确公开的 Nginx 入口。
+  API、侧车、存储及运维等仅限回环的发布端口须保持外部不可达。只供本机使用时，Nginx 也须保持外部不可达，
+  可在宿主机回环地址验证服务就绪。
+- **Kubernetes** 核对目标 Gateway 的地址和实际负载均衡监听及后端映射。标准 Gateway 的 HTTP 监听器重定向至 HTTPS，
+  实际外部端口按目标入口映射验证。API、侧车、存储和 API 管理端口应依照部署方案保持私有，
+  并核对是否存在额外公网监听或转发。集群内的 NetworkPolicy 验收另见 [网关平台说明](k8s/platform/README.md)。
+- **有效配置与访问对照** 保留目标运行态的监听清单、生效的宿主机或节点防火墙规则、转发或 NAT 规则，
+  以及适用的云防火墙和负载均衡监听、访问规则及后端映射。由获授权的独立来源验证实际允许的入口能到达预期服务、
+  预期私有端口无法建立连接。没有公开入口时，使用该环境允许的本地或私网正向访问作为对照。
+  记录来源、目标地址和端口、地址族、时间、TCP 连接结果和 HTTP 状态（如有）。收到 HTTP 401、403 或 404 时，
+  将到响应端的 TCP 连接记为可达，并记录响应来自哪一层。
+
+Compose 渲染、隔离 Docker 运行和 Kubernetes 客户端校验可作为前置证据。
+SEC-05 的目标环境验收以该环境生效的配置及访问对照为准。
+
 ## 推荐验证顺序
 
 
