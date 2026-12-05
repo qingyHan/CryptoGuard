@@ -53,6 +53,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authz -> {
                         // Public endpoints
                         authz.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        // Actuator 在独立管理端口运行时，kubelet 仍从应用监听器检查健康组。
+                        .requestMatchers(HttpMethod.GET, "/livez", "/readyz").permitAll()
                         .requestMatchers(
                                 "/api/auth/login",
                                 "/api/auth/register",
@@ -62,8 +64,7 @@ public class SecurityConfig {
                                 "/actuator/health",
                                 "/actuator/health/**",
                                 "/actuator/info",
-        // Prometheus 抓取端点必须放行，否则 scrape 401 → 应用指标全空。
-                                // 生产环境同 /api/internal：以 management 独立端口 + nginx/NetworkPolicy 限制网络可达。
+                                // Kubernetes 抓取走独立管理端口，由平台 NetworkPolicy 限定来源。
                                 "/actuator/prometheus")
                         .permitAll()
                         // 内部 API 用 X-Internal-Token（非 JWT）鉴权，由

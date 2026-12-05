@@ -5,6 +5,7 @@ resources:
   - certificate.yaml
 components:
   - ../../components/postgres-trust
+  - ../../components/api-management
 replicas:
   # API 使用进程内 STOMP broker；接入共享 broker relay 后再扩容。
   - name: crypto-api

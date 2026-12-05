@@ -5,6 +5,7 @@ resources:
   - certificate.yaml
 components:
   - ../../components/postgres-trust
+  - ../../components/api-management
 patches:
   - path: configmap-patch.yaml
   - path: secret-delete-patch.yaml

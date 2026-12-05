@@ -1,4 +1,4 @@
-"""Build and install the pinned MyBatis backport in a Maven local repository."""
+"""构建固定版本的 MyBatis 回补，并安装到 Maven 本地仓库。"""
 from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
@@ -175,7 +175,7 @@ def remove_worktree(work, parent):
     if os.name != "nt":
         shutil.rmtree(target)
         return
-    # Git pack files are read-only, and Maven can expand paths beyond MAX_PATH.
+    # Git pack 文件是只读的，Maven 展开后的路径也可能超过 Windows 长度限制。
     def retry_read_only(remove, path, error):
         if not isinstance(error, PermissionError):
             raise error

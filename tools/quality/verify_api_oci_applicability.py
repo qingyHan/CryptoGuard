@@ -1,4 +1,4 @@
-"""Apply an explicit, artifact-bound applicability review to raw API OCI scan results."""
+"""根据绑定到制品的适用性裁定核对 API OCI 的原始扫描结果。"""
 
 from argparse import ArgumentParser
 from collections import Counter

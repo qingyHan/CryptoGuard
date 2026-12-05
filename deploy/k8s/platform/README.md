@@ -9,6 +9,14 @@ CryptoGuard 的 Kubernetes 入口使用 Gateway API。集群平台提供 Gateway
 - 部署集群须使用能够执行 Kubernetes NetworkPolicy 的 CNI。发布前分别验证授权 Pod 可访问 API、其他 Pod 被拒绝，覆盖 Service 和 Pod 目标。
 - 网关的 HTTPS 应用路由使用一小时流空闲上限。研判应用继续管控整轮工作期限，网关没有为该请求增加独立的总时限。
 
+## API 指标抓取
+
+- Stage 和 prod 的 API Pod 提供命名端口 `management`（TCP 9095）。平台按 `crypto` 命名空间、`app=crypto-api` 和端口名发现 Pod，使用 `job=crypto-api`、10 秒抓取间隔与 `/actuator/prometheus` 路径，以复用仓库的 Prometheus 规则。发布身份检查在同一管理端口读取 `/actuator/info`。
+- 平台通过仅作用于 API Pod 的入站 NetworkPolicy 放行 TCP 9095。来源须在同一 peer 中同时匹配运维指定的命名空间和抓取 Pod 标签。现有 `default-deny-all` 仍覆盖管理端口，直到平台显式授权。业务 Service 和公开 Gateway 不引用管理端口。
+- kubelet 继续在业务监听器 TCP 8080 检查 `/livez` 和 `/readyz`。就绪组仍包含应用就绪状态、数据库与 MySQL 模式检查。Compose 和 dev 继续使用原 Actuator 端口及探针路径。
+- 清单和支持两个探针路径的 API 镜像摘要须成对晋级或回滚。使用目标镜像核对两个监听器、数据库未就绪时的探针语义以及发布身份，集群端需确认目标 CNI 对两个来源的策略实际生效。
+- 平台验收时确认 API Pod 的发现数量与部署实例数一致、授权抓取能读取实际样本、其他 Pod 无法连接管理端口。平台负责导入规则、配置 Alertmanager 及授权接收器，并核对具名告警的触发和恢复。Collector、认知侧车和 Flink 需要单独设置其抓取目标与访问策略。
+
 ## TLS 证书
 
 - Dev 从同命名空间的 `crypto-tls` Secret 读取 `crypto.local` 的 TLS 证书，由开发环境提供。

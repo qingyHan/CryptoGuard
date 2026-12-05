@@ -1,4 +1,4 @@
-"""Scan both API runtime OCI platforms and preserve raw Grype and CycloneDX evidence."""
+"""扫描 API 运行镜像的两个 OCI 平台并保留原始 Grype 和 CycloneDX 报告。"""
 
 from argparse import ArgumentParser
 from base64 import b64decode

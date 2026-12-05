@@ -41,7 +41,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-/** Dedicated transport for budgeted narrative archive writes. */
+/** 在请求预算内写入叙事报告归档的专用传输。 */
 @Slf4j
 public final class ClickHouseReportArchive implements AutoCloseable {
     private static final String INSERT = """
@@ -65,7 +65,7 @@ public final class ClickHouseReportArchive implements AutoCloseable {
     private final String password;
     private final Map<Attempt, FutureTask<Void>> waiting = new ConcurrentHashMap<>();
     private final ObjectMapper mapper;
-    // Monday's daily and weekly runs can overlap. A stalled archive cannot queue more reports.
+    // 周一的日报和周报可同时运行。归档受阻时不接收排队写入。
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
             new SynchronousQueue<>(), Thread.ofPlatform().daemon().name("clickhouse-report-archive-", 0).factory());
 
@@ -78,7 +78,7 @@ public final class ClickHouseReportArchive implements AutoCloseable {
 
     private ClickHouseJdbcUrlParser.ConnectionInfo parseConnection() {
         var properties = new Properties();
-        // The JDBC parser creates the node selector before this archive's client options are applied.
+        // JDBC 解析器在客户端选项生效前便创建节点选择器。
         properties.setProperty(ClickHouseClientOption.AUTO_DISCOVERY.getKey(), Boolean.FALSE.toString());
         if (user != null) properties.setProperty("user", user);
         if (password != null) properties.setProperty("password", password);
@@ -152,7 +152,7 @@ public final class ClickHouseReportArchive implements AutoCloseable {
             attempt.begin(owner, budget);
             budget.requireTime();
             try (var response = request.executeAndWait()) {
-                // Only the complete reply for this synchronous one-row INSERT attests to its outcome.
+                // 只有同步单行写入的完整回执才能确认本次归档结果。
                 var summary = response.getSummary();
                 if (response.getInputStream().read() != -1 || !reportId.equals(summary.getQueryId())
                         || summary.getWrittenRows() != 1) {
@@ -242,8 +242,8 @@ public final class ClickHouseReportArchive implements AutoCloseable {
         }
 
         void prepareTransport(ClickHouseRequest<?> request) {
-            // 0.7.1 creates the HTTP client under a second lock without rechecking close.
-            // Create it before publishing the owner, while no SQL can be sent.
+            // 0.7.1 获取第二把锁后创建 HTTP 客户端时不会重新检查关闭状态。
+            // 在向取消方发布客户端之前初始化传输，此时尚不能发送 SQL。
             getConnection(request);
         }
     }
@@ -258,7 +258,7 @@ public final class ClickHouseReportArchive implements AutoCloseable {
 
         @Override
         public synchronized void close() {
-            // The worker's try-with-resources waits for an in-progress close before releasing its slot.
+            // 工作线程等待正在执行的关闭操作结束后再归还执行槽位。
             if (!closed) {
                 closed = true;
                 try {

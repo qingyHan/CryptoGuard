@@ -33,7 +33,7 @@ public interface NarrativeReportStore {
 
     void save(NarrativeReportResult report, CognitionRequestBudget budget);
 
-    /** The archive may have committed. Stop this batch without retrying or sending mail. */
+    /** 归档可能已提交。停止本批次，不重试，也不发送邮件。 */
     final class ArchiveOutcomeUnknown extends RuntimeException {
         public ArchiveOutcomeUnknown() {
             super("report_archive_outcome_unknown");
