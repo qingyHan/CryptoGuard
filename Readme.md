@@ -44,7 +44,7 @@ bash scripts/start-local.sh
 FRONTEND_MODE=docker bash scripts/start-local.sh
 ```
 
-本机 Vite、API 直连和 Compose 运维端口仅在回环地址监听。需要从其他设备访问时，使用 Docker/Nginx 前端，并将 `HOST_BIND_IP` 设为所需的宿主机地址。该变量只控制 Nginx 的 38000 端口。若本机仍在运行旧配置启动的实例，应重新创建相应容器并重启开发进程。
+本机运行使用 Docker Engine 和 Docker Compose。前端默认由宿主机 Vite 提供，Vite、API 直连和 Compose 运维端口仅在回环地址监听。需要从其他设备访问时，可显式启动 Compose 的 `frontend` profile 并将 `HOST_BIND_IP` 设为所需的宿主机地址，该变量控制 Nginx 的 38000 端口。
 
 脚本会自动创建缺失的 `.env` 本地配置、构建 Java/Flink 产物、启动必要容器，
 并复用已有数据卷。已构建产物明确无需重建时可设置

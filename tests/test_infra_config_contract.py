@@ -440,7 +440,7 @@ def test_flink_state_volume_permissions_and_kline_parallelism_are_wired():
     for name in ("flink-jobmanager", "flink-taskmanager", "flink-taskmanager-2"):
         assert state_mounts <= set(services[name]["volumes"])
     assert {
-        "./deploy/reports:/app/reports",
+        "./deploy/reports:/app/reports:ro",
         "model-training-artifacts:/app/var/model-training",
     } <= set(services["crypto-api"]["volumes"])
 
@@ -578,6 +578,7 @@ def test_database_servers_bootstrap_before_docker_consumers_start():
         assert services["crypto-api"]["depends_on"][store]["condition"] == "service_healthy"
     assert not {"mysql-migrator", "mysql-principal-init", "clickhouse-migrator"} & services.keys()
     assert "mysql-migration" not in (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
+    assert services["crypto-frontend"]["profiles"] == ["frontend"]
 
 
 def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_bundle():

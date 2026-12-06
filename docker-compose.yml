@@ -169,8 +169,6 @@ services:
       - ./docker/clickhouse/init-schema.sh:/docker-entrypoint-initdb.d/20-cryptoguard.sh:ro
       - ./docker/clickhouse/init/schema-00-layered.sql:/opt/cryptoguard/schema.sql:ro
       - ./docker/clickhouse/users.d/default-user-overrides.xml:/etc/clickhouse-server/users.d/zz-default-user-overrides.xml:ro
-      # MergeTree 启动容错（broken parts 阈值放宽到 500，防硬重启卡死整表/全库元数据查询）
-      - ./docker/clickhouse/config.d/merge_tree.xml:/etc/clickhouse-server/config.d/zz-merge-tree.xml:ro
       # Docker Desktop 小内存环境下让全局 MemoryTracker 周期性与实际 RSS 对齐，
       # 避免 tracker 长时间虚高后拒绝轻量 JDBC 连接和后台 merge。
       - ./docker/clickhouse/config.d/local_memory.xml:/etc/clickhouse-server/config.d/zz-local-memory.xml:ro
@@ -647,7 +645,7 @@ services:
       FUNDING_HISTORY_BASIS_WARNING_RATE: ${FUNDING_HISTORY_BASIS_WARNING_RATE:-0.005}
       FUNDING_HISTORY_BASIS_CRITICAL_RATE: ${FUNDING_HISTORY_BASIS_CRITICAL_RATE:-0.010}
     volumes:
-      - ./deploy/reports:/app/reports
+      - ./deploy/reports:/app/reports:ro
       - model-training-artifacts:/app/var/model-training
     networks:
       - crypto-network
@@ -764,6 +762,7 @@ services:
   # 本地入口按需构建 dist，发布构建使用已通过门禁的 dist。
   # ========================================
   crypto-frontend:
+    profiles: ["frontend"]
     build:
       context: ./crypto-frontend
       dockerfile: Dockerfile
