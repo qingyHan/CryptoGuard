@@ -14,7 +14,7 @@
 
 | 脚本 | 实际职责 | 关键输入/边界 |
 |---|---|---|
-| `Run-LocalAcceptanceGate.ps1` | 编排离线模块门禁，可选调用运行门禁 | `Skip*` 控制范围；运行门禁默认不启用 |
+| `Run-LocalAcceptanceGate.ps1` | 编排离线模块门禁，可选调用运行门禁 | `Skip*` 控制范围，前端端到端阶段调用 `npm run test:e2e`，运行门禁由 `-EnableRuntimeGate` 显式开启 |
 | `Run-LocalRuntimeGate.ps1` | 读取已启动环境的监控/ReleaseGate 并输出报告 | 支持 token 或管理员登录；不负责完整冷启动 |
 | `Run-FaultInjectionDrill.ps1` | 重启/暂停 Kafka、ClickHouse、Redis 后观察恢复 | `Scenarios`、`FaultDurationSec`；需要容器权限和认证 API |
 | `Run-DqAutonomyDrill.ps1` | 下发 DQ 人工处置并观察 collector 合规与释放 | `Exchange`、`SuppressedSymbols`、认证信息 |

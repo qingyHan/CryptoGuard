@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import json
 import re
 import shutil
 import subprocess
@@ -20,6 +21,18 @@ import yaml
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_local_acceptance_invokes_registered_frontend_scripts():
+    gate = (ROOT / "deploy/scripts/Run-LocalAcceptanceGate.ps1").read_text(encoding="utf-8")
+    manifest = ROOT / "crypto-frontend/package.json"
+    scripts = json.loads(manifest.read_text(encoding="utf-8"))["scripts"]
+    dispatch = r'-Executable \$npmExecutable\s+`\s+-Arguments @\("run", "([^"]+)"\)'
+    commands = set(re.findall(dispatch, gate))
+    unregistered = commands - scripts.keys()
+
+    assert commands
+    assert not unregistered, f"Unregistered npm scripts: {sorted(unregistered)}"
 
 
 def test_prometheus_discovers_optional_worker_without_static_down_target():

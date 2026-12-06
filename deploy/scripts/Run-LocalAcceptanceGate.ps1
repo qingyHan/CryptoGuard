@@ -163,15 +163,7 @@ if (-not $SkipFrontendBuild) {
         -Arguments @("run", "build")
 }
 
-$runRuntimeGate = $true
-if ($PSBoundParameters.ContainsKey("EnableRuntimeGate")) {
-    $runRuntimeGate = $EnableRuntimeGate.IsPresent
-}
-if ($SkipRuntimeGate) {
-    $runRuntimeGate = $false
-}
-
-if ($runRuntimeGate) {
+if ($EnableRuntimeGate -and -not $SkipRuntimeGate) {
     Invoke-AcceptanceStep `
         -Name "runtime-release-gate" `
         -WorkingDirectory $rootDir `
@@ -187,10 +179,10 @@ if ($runRuntimeGate) {
 
 if (-not $SkipFrontendE2E) {
     Invoke-AcceptanceStep `
-        -Name "frontend-e2e-core" `
+        -Name "frontend-e2e" `
         -WorkingDirectory $frontendDir `
         -Executable $npmExecutable `
-        -Arguments @("run", "test:e2e:core")
+        -Arguments @("run", "test:e2e")
 }
 
 $successCount = @($steps | Where-Object { $_.success }).Count
