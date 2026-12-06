@@ -25,6 +25,6 @@ ENV LANG=en_US.UTF-8 TZ=UTC
 
 COPY --from=migration-files /migrations /migrations
 COPY docker/clickhouse/migrate.sh /usr/local/bin/clickhouse-migrate
-COPY docker/clickhouse/clickhouse-migrate-client.xml /usr/local/bin/
+COPY docker/clickhouse/clickhouse-migrate-client.xml docker/clickhouse/clickhouse-record-migration.sql /usr/local/bin/
 
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/clickhouse-migrate"]

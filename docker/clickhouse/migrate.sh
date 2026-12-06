@@ -4,6 +4,8 @@ export LC_ALL=C
 
 database="${CLICKHOUSE_DB:?Set CLICKHOUSE_DB to the migration target}"
 migrations="${1:-/migrations}"
+script_dir="$(dirname -- "$0")"
+record_migration="$script_dir/clickhouse-record-migration.sql"
 
 fail() {
     printf '[clickhouse-migrator] %s\n' "$*" >&2
@@ -17,7 +19,7 @@ esac
 client_config=
 case "${CLICKHOUSE_SECURE-false}" in
     true)
-        client_config="$(dirname -- "$0")/clickhouse-migrate-client.xml"
+        client_config="$script_dir/clickhouse-migrate-client.xml"
         [ -r "$client_config" ] || fail "Missing ClickHouse client's TLS configuration"
         ;;
     false) ;;
@@ -54,6 +56,7 @@ release_lock() {
 
 set -- "$migrations"/schema-*.sql
 [ -f "$1" ] || fail "No schema migrations found in $migrations"
+[ -r "$record_migration" ] || fail "Missing migration history query"
 
 database_exists=$(client --database default --param_target="$database" \
     --query 'SELECT count() FROM system.databases WHERE name = {target:String}')
@@ -103,8 +106,6 @@ for schema; do
 
     digest=$(checksum "$schema")
     printf '[clickhouse-migrator] Applying %s to %s\n' "$version" "$database"
-    query --multiquery < "$schema"
     query --param_version="$version" --param_checksum="$digest" \
-        --query 'INSERT INTO schema_migration_history (version, checksum)
-            SELECT {version:String}, {checksum:String}'
+        --queries-file "$schema" "$record_migration"
 done

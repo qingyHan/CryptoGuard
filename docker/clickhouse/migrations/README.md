@@ -10,6 +10,8 @@ Compose 使用 `CLICKHOUSE_DB` 统一选择数据库，默认 `crypto_data`。�
 
 外部 ClickHouse 在启动应用前运行同一发布镜像，或使用本机客户端执行 `sh docker/clickhouse/migrate.sh docker/clickhouse/init`。设置 `CLICKHOUSE_DB`、`CLICKHOUSE_HOST` 及迁移账号。远端原生协议使用 `CLICKHOUSE_PORT`，默认 9000。TLS 连接同时设置 `CLICKHOUSE_SECURE=true` 和原生 TLS 端口。迁移入口使用同目录的 `clickhouse-migrate-client.xml` 校验服务器证书链与主机名。默认使用系统 CA，私有 CA 可通过 `SSL_CERT_FILE` 指向挂载的 CA 包。未设置 `CLICKHOUSE_SECURE` 或设为 `false` 时使用明文，其他值会在连接前失败。
 
+迁移器通过同一客户端连接依次执行版本文件及同目录下的 `clickhouse-record-migration.sql`，只在版本文件执行成功后登记该版本。本机执行时使用支持 `--queries-file` 多文件的 ClickHouse 客户端。
+
 账号需要目标库模式变更和记录表读写权限，目标库不存在时还需要建库权限。数据库名须和 Kubernetes 配置中的 JDBC URL、侧车 `CLICKHOUSE_DATABASE` 一致。独立训练脚本另行使用其 `CLICKHOUSE_DATABASE` 或 `--database` 参数。
 
 ClickHouse 多语句 DDL 可能部分成功。失败后先根据日志检查目标对象，再用同一发布重试。进程被强制终止后如果留下 `schema_migration_lock`，确认无在途迁移和 mutation 后，由维护方在目标库删除该锁表，再重试。数据库变更通过新版本前滚或恢复发布前备份。回退应用时，先核对数据库相容性，保留当前迁移版本记录。
