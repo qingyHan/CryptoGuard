@@ -61,10 +61,10 @@ Windows 使用 `py -3.12 -m venv .venv` 创建环境，并以
 `py -3.12 -m crypto_cognition_sidecar` 启动；启动入口固定为单 worker，避免
 Windows 事件循环和会话连接池被多进程重复初始化。
 
-依赖只在 `pyproject.toml` 声明：`project.dependencies` 是运行时依赖，`dev` extra 是测试与静态检查依赖；
-`uv.lock` 是由该声明生成并提交的传递依赖与哈希锁，更新依赖后必须重新锁定并运行完整门禁。
-Dockerfile 使用 `uv sync --frozen --no-dev --no-editable` 构建可复制运行的 Sidecar 镜像；根目录 `docker/` 与
-`docker-compose.yml` 负责整个平台的运行编排，两者不是重复配置。
+`pyproject.toml` 声明依赖，`uv.lock` 固定传递依赖与制品哈希。更新依赖后须重新锁定并运行完整门禁。
+开发和 CI 使用 `dev` extra 安装测试工具和预编译 Psycopg。省略 extra 直接安装时，
+Psycopg 的 Python 实现需要宿主机提供 libpq。生产 Dockerfile 使用锁定的 `postgres-native` extra 编译 Psycopg，
+与 LZ4 一同链接镜像中的系统库。根目录 `docker/` 与 `docker-compose.yml` 负责整个平台的运行编排。
 
 根目录 `.env.example` 是 Compose/平台部署的输入，Compose 会把 `LLM_PRIMARY_*` 等平台变量映射为
 Sidecar 进程内的 `COGNITION_LLM_*`；本目录 `.env.example` 只用于脱离 Compose 单独启动 Sidecar，
