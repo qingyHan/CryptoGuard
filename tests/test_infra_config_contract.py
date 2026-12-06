@@ -323,11 +323,14 @@ def test_flink_container_dependencies_match_the_maven_reactor():
     assert version and log4j_version
 
     dockerfile = (ROOT / "docker/flink/Dockerfile").read_text(encoding="utf-8")
-    assert re.search(
-        rf"^FROM flink:{re.escape(version)}-scala_2[.]12-java21@sha256:[a-f0-9]{{64}}$",
+    base_stage = re.search(
+        rf"^FROM flink:{re.escape(version)}-scala_2[.]12-java21@sha256:[a-f0-9]{{64}}"
+        r" AS (?P<stage>[a-z][a-z0-9-]*)$",
         dockerfile,
         re.MULTILINE,
     )
+    assert base_stage
+    assert f"COPY --from={base_stage['stage']} / /" in dockerfile
     verified_archives = re.findall(
         r"^ADD --checksum=sha256:[a-f0-9]{64} --chmod=0644 "
         r"https://repo[.]maven[.]apache[.]org/maven2/org/apache/logging/log4j/"
@@ -340,7 +343,12 @@ def test_flink_container_dependencies_match_the_maven_reactor():
         for component in ("log4j-1.2-api", "log4j-api", "log4j-core", "log4j-slf4j-impl")
     ]
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
-    expected_image = f"crypto-flink-runtime:{version}-java21-log4j{log4j_version}"
+    java_version = re.search(
+        r"^ENV JAVA_VERSION=jdk-(21[.][0-9.]+)[+]([0-9]+)$", dockerfile, re.MULTILINE
+    )
+    assert java_version
+    java_tag = "_".join(java_version.groups())
+    expected_image = f"crypto-flink-runtime:{version}-java{java_tag}-log4j{log4j_version}"
     assert all(
         services[name]["image"] == expected_image
         for name in (

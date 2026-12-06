@@ -106,6 +106,7 @@ if printf '%s\n' "${MODULES[@]}" | grep -q crypto-flink-jobs; then
   if [[ "${FLINK_SCALE_WORKER}" == "true" ]]; then
     FLINK_SERVICES+=(flink-taskmanager-2)
   fi
+  $COMPOSE build flink-jobmanager
   $COMPOSE up -d --force-recreate "${FLINK_SERVICES[@]}"
   until curl -sf http://localhost:18081/overview >/dev/null 2>&1; do sleep 4; done
   $COMPOSE up -d --force-recreate flink-job-submitter || true

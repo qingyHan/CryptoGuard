@@ -126,7 +126,7 @@ $COMPOSE up -d kafka-topic-init || true
 
 # ── 3. 流处理层 (Flink) ──────────────────────────────────────
 log "启动 Flink JobManager + TaskManager…"
-$COMPOSE build clickhouse-migrator
+$COMPOSE build clickhouse-migrator flink-jobmanager
 $COMPOSE up -d flink-jobmanager flink-taskmanager
 log "等待 Flink JobManager REST 就绪…"
 until curl -sf http://localhost:18081/overview >/dev/null 2>&1; do sleep 4; done
@@ -149,7 +149,7 @@ if [ "$SUBMIT_JOBS" = "1" ]; then
     log "已有 $RUNNING 个 Flink 作业在运行，跳过提交"
   else
     log "提交 Flink 作业 (当前运行 ${RUNNING:-0} < 7)…"
-    podman start crypto-flink-job-submitter >/dev/null 2>&1 || $COMPOSE up -d flink-job-submitter
+    $COMPOSE up -d flink-job-submitter
     for i in $(seq 1 24); do
       sleep 5
       RUNNING=$(curl -sf http://localhost:18081/jobs/overview 2>/dev/null | grep -o '"state":"RUNNING"' | grep -c . || true)
