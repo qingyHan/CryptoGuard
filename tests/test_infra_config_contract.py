@@ -265,7 +265,7 @@ def _clickhouse_db_from_jdbc(yml_path: Path) -> str:
 
 def test_local_clickhouse_jdbc_defaults_match_the_deployment_default():
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
-    database_config = services["clickhouse-migrator"]["environment"]["CLICKHOUSE_DB"]
+    database_config = services["clickhouse"]["environment"]["CLICKHOUSE_DB"]
     match = re.fullmatch(r"\$\{CLICKHOUSE_DB:-(\w+)\}", database_config)
     assert match
     expected = match.group(1)
@@ -430,7 +430,19 @@ def test_postgres_password_is_shared_by_compose_and_local_api_runtime():
 def test_flink_state_volume_permissions_and_kline_parallelism_are_wired():
     """命名卷必须先交给 flink-user，Kline 并行度必须从 Compose 传到提交器。"""
     compose_text = COMPOSE.read_text(encoding="utf-8")
+    services = yaml.safe_load(compose_text)["services"]
     submitter_text = FLINK_SUBMITTER.read_text(encoding="utf-8")
+
+    state_mounts = {
+        "flink-checkpoints:/opt/flink/checkpoints",
+        "flink-savepoints:/opt/flink/savepoints",
+    }
+    for name in ("flink-jobmanager", "flink-taskmanager", "flink-taskmanager-2"):
+        assert state_mounts <= set(services[name]["volumes"])
+    assert {
+        "./deploy/reports:/app/reports",
+        "model-training-artifacts:/app/var/model-training",
+    } <= set(services["crypto-api"]["volumes"])
 
     assert 'user: "0:0"' in compose_text
     assert (
@@ -555,339 +567,17 @@ def test_decision_quality_statistical_assumptions_are_explicitly_configured():
     )
 
 
-def test_mysql_migrator_connector_matches_the_maven_reactor():
-    pom = ElementTree.parse(ROOT / "pom.xml")
-    version = pom.findtext("{*}properties/{*}mysql.version")
-    assert version
-
-    dockerfile = (ROOT / "docker/mysql/Dockerfile.migrator").read_text(encoding="utf-8")
-    verified_archives = re.findall(
-        r"^ADD --checksum=sha256:[a-f0-9]{64} --chmod=0644 "
-        r"https://repo[.]maven[.]apache[.]org/maven2/com/mysql/mysql-connector-j/"
-        r"([0-9.]+)/mysql-connector-j-\1[.]jar /flyway/drivers/mysql-connector-j-\1[.]jar$",
-        dockerfile,
-        re.MULTILINE,
-    )
-    assert verified_archives == [version]
-    assert "ENV FLYWAY_DRIVER=com.mysql.cj.jdbc.Driver" in dockerfile.splitlines()
-
-
-def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
-    kustomization = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
-    job = (K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8")
-    migration_secret = (K8S_BASE / "mysql-migration-secret.yaml").read_text(
-        encoding="utf-8"
-    )
-    policy = (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
-    configmap = (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
-    compose = COMPOSE.read_text(encoding="utf-8")
-    migrator_image = (ROOT / "docker/mysql/Dockerfile.migrator").read_text(
-        encoding="utf-8"
-    )
-    migration_readme = (ROOT / "docker/mysql/README.md").read_text(encoding="utf-8")
-    api_deployment = (K8S_BASE / "api-deployment.yaml").read_text(encoding="utf-8")
-    api_application = API_YML.read_text(encoding="utf-8")
-    schema_health = (
-        ROOT
-        / "crypto-api-service"
-        / "src"
-        / "main"
-        / "java"
-        / "com"
-        / "crypto"
-        / "api"
-        / "config"
-        / "MysqlSchemaHealthIndicator.java"
-    ).read_text(encoding="utf-8")
-    principal_script = (
-        ROOT / "docker/mysql/init/reconcile-app-principal.sh"
-    ).read_text(encoding="utf-8")
-    prod_overlay = (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(
-        encoding="utf-8"
-    )
-    prod_secret_deletions = (
-        ROOT / "deploy/k8s/overlays/prod/secret-delete-patch.yaml"
-    ).read_text(encoding="utf-8")
-
-    assert "- mysql-migration-secret.yaml" in kustomization
-    assert "- mysql-migration-job.yaml" in kustomization
-    assert "argocd.argoproj.io/hook: Sync" in job
-    assert 'argocd.argoproj.io/sync-wave: "-1"' in job
-    assert "BeforeHookCreation,HookSucceeded" in job
-    assert "image: crypto-mysql-migrator:1.0.0" in job
-    assert "name: crypto-migration-secrets" in job
-    assert "name: FLYWAY_URL" in job
-    assert "name: FLYWAY_USER" in job
-    assert "name: FLYWAY_PASSWORD" in job
-    assert "key: MYSQL_MIGRATION_USER" in job
-    assert "key: MYSQL_MIGRATION_PASSWORD" in job
-    assert 'argocd.argoproj.io/sync-wave: "-2"' in configmap
-    assert 'argocd.argoproj.io/sync-wave: "-2"' in migration_secret
-    assert 'MYSQL_MIGRATION_USER: ""' in migration_secret
-    assert 'MYSQL_MIGRATION_PASSWORD: ""' in migration_secret
-    assert "name: allow-mysql-migrator" in policy
-    assert "app: crypto-mysql-migrator" in policy
-    assert "port: 3306" in policy
-    assert "name: crypto-mysql-migrator" in prod_overlay
-    assert "- path: secret-delete-patch.yaml" in prod_overlay
-    assert "- path: secret-patch.yaml" not in prod_overlay
-    assert prod_secret_deletions.count("$patch: delete") == 2
-    assert "name: crypto-secrets" in prod_secret_deletions
-    assert "name: crypto-migration-secrets" in prod_secret_deletions
-
-    assert "dockerfile: docker/mysql/Dockerfile.migrator" in compose
-    assert "image: crypto-mysql-migrator:1.0.0" in compose
-    assert "mysql-principal-init:" in compose
-    assert "container_name: crypto-mysql-principal-init" in compose
-    assert (
-        "mysql-principal-init:\n        condition: service_completed_successfully"
-        in compose
-    )
-    assert "FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis" in compose
-    assert (
-        "FLYWAY_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}"
-        in compose
-    )
-    assert (
-        "FLYWAY_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}"
-        in compose
-    )
-    assert "FLYWAY_USER: root" not in compose
-    assert "FLYWAY_PASSWORD: ${MYSQL_ROOT_PASSWORD}" not in compose
-    assert "MYSQL_ADMIN_PASSWORD: ${MYSQL_ROOT_PASSWORD}" in compose
-    assert (
-        "MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}"
-        in compose
-    )
-    assert (
-        "MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}"
-        in compose
-    )
-    assert "condition: service_completed_successfully" in compose
-    assert "FROM_BASE64" in principal_script
-    assert "QUOTE(@migration_password)" in principal_script
-    assert "CREATE USER IF NOT EXISTS '${mysql_migration_user}'@'%'" in principal_script
-    assert "ALTER USER '${mysql_migration_user}'@'%'" in principal_script
-    assert "GRANT ALL PRIVILEGES ON ${mysql_database}.*" in principal_script
-    assert "WITH GRANT OPTION" not in principal_script
-    assert "GRANT ALL PRIVILEGES ON *.*" not in principal_script
-    assert "QUOTE(@app_password)" in principal_script
-    assert "ALTER USER 'crypto_app'@'%'" in principal_script
-    assert "GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE" in principal_script
-    assert (
-        "flyway/flyway:13.13.0-alpine@"
-        "sha256:ebea270d71794bf0fd2bd4d0282dd12be324d0efc0a55a81c0f654180591c124"
-        in migrator_image
-    )
-    assert "FLYWAY_VALIDATE_MIGRATION_NAMING=true" in migrator_image
-    assert "FLYWAY_BASELINE_ON_MIGRATE=false" in migrator_image
-    assert "FLYWAY_CLEAN_DISABLED=true" in migrator_image
-    assert 'CMD ["migrate"]' in migrator_image
-    assert "Never enable `baselineOnMigrate`" in migration_readme
-    assert "Do not automate repair" in migration_readme
-    assert "path: /actuator/health/readiness" in api_deployment
-    assert "path: /actuator/health/liveness" in api_deployment
-    assert "include: readinessState,db,mysqlSchema" in api_application
-    # FR-13：API 需要 V20261104 的 backtest_jobs；低于它的迁移头不得就绪
-    assert "MINIMUM_COMPATIBLE_VERSION = 20261104L" in schema_health
-    assert "MINIMUM_COMPATIBLE_MINOR = 0L" in schema_health
-    assert "minor >= MINIMUM_COMPATIBLE_MINOR" in schema_health
-    assert "backtest_jobs_ready" in schema_health
-    assert "alert_outbox_ready" in schema_health
-    assert "alert_receipt_ready" in schema_health
-    assert "alert_optional_price_ready" in schema_health
-    assert "VERSION_PATTERN" in schema_health
-    assert "major > MINIMUM_COMPATIBLE_VERSION" in schema_health
-    assert "alert_view_ownership_ready" in schema_health
-    assert "cleanup_routine_ownership_ready" in schema_health
-    assert "schema_object_common_owner_ready" in schema_health
-    assert "expected-migration-definer" in schema_health
-    assert "BINARY DEFINER = BINARY ?" in schema_health
-    assert "BINARY object_owner = BINARY ?" in schema_health
-    assert "CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER" in configmap
-    assert (
-        "CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER" in api_deployment
-        or "envFrom:" in api_deployment
-    )
-    assert "schema_contract_mismatch" in schema_health
-    assert not (ROOT / "docker/mysql/run-migrations.sh").exists()
-
-
-def test_mysql_legacy_adoption_uses_frozen_snapshot_and_mysql_compatible_ddl():
-    fixture = (
-        ROOT
-        / "crypto-api-service"
-        / "src"
-        / "test"
-        / "resources"
-        / "db"
-        / "mysql"
-        / "legacy-20260807"
-        / "V20260807__released_schema.sql"
-    )
-    assert hashlib.sha256(fixture.read_bytes()).hexdigest() == (
-        "dc371a02b6c57dcdebf4a6593e844ae7de8cae3c264c7a7b4ad5f5e954c80cdf"
-    )
-
-    migrations = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in sorted((ROOT / "docker" / "mysql" / "migrations").glob("V*.sql"))
-    )
-    assert "ADD COLUMN IF NOT EXISTS" not in migrations.upper()
-    assert "SIGNAL SQLSTATE '45000'" in migrations
-    assert "incompatible index: uk_paper_source_owner_run" in migrations
-    assert "incompatible training lease index" in migrations
-
-    definer_migration = (
-        ROOT
-        / "docker"
-        / "mysql"
-        / "migrations"
-        / "V20260811__normalize_schema_object_definers.sql"
-    ).read_text(encoding="utf-8")
-    assert definer_migration.count("DEFINER = CURRENT_USER") == 3
-    assert definer_migration.count("SQL SECURITY DEFINER") == 3
-    assert "DROP PROCEDURE IF EXISTS sp_cleanup_old_alerts" in definer_migration
-    assert "DROP PROCEDURE IF EXISTS sp_cleanup_storage_data" in definer_migration
-    assert definer_migration.count("SIGNAL SQLSTATE '45000'") == 2
-    assert "days IS NULL OR days < 1" in definer_migration
-    assert "p_alert_days IS NULL OR p_alert_days < 1" in definer_migration
-    assert "p_audit_days IS NULL OR p_audit_days < 1" in definer_migration
-    assert "p_backtest_days IS NULL OR p_backtest_days < 1" in definer_migration
-
-
-def test_mysql_legacy_adoption_requires_explicit_verified_snapshot_and_supports_dry_run():
-    script = ROOT / "deploy/scripts/Invoke-LegacyMysqlFlywayAdoption.ps1"
-    content = script.read_text(encoding="utf-8")
-    assert "UnversionedCumulative" not in content
-    assert "finally" in content and "$previousEnvironment" in content
-    assert "release-legacy-definers.sql" in content
-    assert content.index("$source --check") < content.index("-e $releaseSql")
-    runner = (ROOT / "deploy/scripts/java/LegacyMysqlFlywayAdoption.java").read_text(
-        encoding="utf-8"
-    )
-    assert 'baselineVersion.equals("20260807")' in runner
-    assert 'baselineVersion.equals("20260810.99")' not in runner
-    assert "flyway.info().applied().length != 0" in runner
-    release = (ROOT / "docker/mysql/adoption/release-legacy-definers.sql").read_text(
-        encoding="utf-8"
-    )
-    statements = [line for line in release.splitlines() if line.startswith("DROP ")]
-    assert statements == [
-        "DROP VIEW IF EXISTS v_unread_alerts_summary;",
-        "DROP PROCEDURE IF EXISTS sp_cleanup_old_alerts;",
-        "DROP PROCEDURE IF EXISTS sp_cleanup_storage_data;",
-    ]
-    pwsh = shutil.which("pwsh")
-    if not pwsh:
-        pytest.skip("PowerShell runtime unavailable")
-    fixture = (
-        ROOT
-        / "crypto-api-service/src/test/resources/db/mysql/legacy-20260807/V20260807__released_schema.sql"
-    )
-    args = [
-        pwsh,
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        str(script),
-        "-BackupPath",
-        str(fixture),
-    ]
-    refused = subprocess.run(args + ["-WhatIf"], capture_output=True, timeout=30)
-    assert refused.returncode != 0
-    dry_run = subprocess.run(
-        args + ["-VerifiedReleasedSnapshot", "-WhatIf"], capture_output=True, timeout=30
-    )
-    assert dry_run.returncode == 0, dry_run.stderr.decode(errors="replace")
-
-
-def test_alert_dedup_migration_is_self_contained_after_baseline_procedure_cleanup():
-    migration = (
-        ROOT / "docker/mysql/migrations/V20260901__alert_active_dedup_key.sql"
-    ).read_text(encoding="utf-8")
-    baseline = (
-        ROOT / "docker/mysql/migrations/B20260810_99__baseline_schema.sql"
-    ).read_text(encoding="utf-8")
-
-    assert "DROP PROCEDURE IF EXISTS sp_add_column_if_missing" in baseline
-    assert "DROP PROCEDURE IF EXISTS sp_add_index_if_missing" in baseline
-    assert "sp_add_column_if_missing" not in migration
-    assert "sp_add_index_if_missing" not in migration
-    assert "ALTER TABLE alert_records" in migration
-    assert "ADD COLUMN active_dedup_key" in migration
-    assert "ADD UNIQUE KEY uk_alert_active_dedup" in migration
-
-
-def test_mysql_migration_versions_cannot_be_added_below_the_baseline_cutover():
-    migration_dir = ROOT / "docker" / "mysql" / "migrations"
-    immutable_cutover_files = {
-        "B20260810_99__baseline_schema.sql": (
-            "54c2d1016490f388f77394c669c2590011134b8ed5ec1bd4b7deff6b56536607"
-        ),
-        "V20260808__paper_trading_provenance.sql": (
-            "f47906303645b9df604d45e731e45e54a6e101f79467caea6430513b714f5ea8"
-        ),
-        "V20260809__model_training_run_lease.sql": (
-            "5eeee1d9877a49b2e981b4bc525c3bb9b6442050876dbb79cd62998fddf98ed1"
-        ),
-        "V20260810__model_training_lifecycle_deadline.sql": (
-            "30a3fff332e81e58de32e91441604dd433f55601e5bf247db34b03f4600cf6bc"
-        ),
-    }
-    frozen_legacy_versions = {
-        name for name in immutable_cutover_files if name.startswith("V")
-    }
-    versioned = {path.name for path in migration_dir.glob("V*.sql")}
-
-    def version_key(name: str) -> tuple[int, int]:
-        match = re.match(r"V(\d+)(?:_(\d+))?__", name)
-        assert match, f"invalid Flyway migration name: {name}"
-        return int(match.group(1)), int(match.group(2) or 0)
-
-    legacy_or_cutover = {
-        name for name in versioned if version_key(name) <= (20260810, 99)
-    }
-
-    assert legacy_or_cutover == frozen_legacy_versions
-    for name, expected_sha256 in immutable_cutover_files.items():
-        migration = migration_dir / name
-        assert migration.is_file(), name
-        assert hashlib.sha256(migration.read_bytes()).hexdigest() == expected_sha256, (
-            name
-        )
-
-
-def test_mysql_migration_job_security_contract_matches_ci_runtime_smoke():
-    job = yaml.safe_load(
-        (K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8")
-    )
-    pod_spec = job["spec"]["template"]["spec"]
-    container = pod_spec["containers"][0]
-
-    assert pod_spec["automountServiceAccountToken"] is False
-    assert pod_spec["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
-    assert container["securityContext"] == {
-        "allowPrivilegeEscalation": False,
-        "capabilities": {"drop": ["ALL"]},
-        "readOnlyRootFilesystem": True,
-        "runAsNonRoot": True,
-        "runAsUser": 10001,
-    }
-    assert container["volumeMounts"] == [
-        {"name": "temporary-files", "mountPath": "/tmp"}
-    ]
-    assert pod_spec["volumes"] == [
-        {"name": "temporary-files", "emptyDir": {"sizeLimit": "32Mi"}}
-    ]
-
-
-def test_clickhouse_release_sql_uses_the_database_selected_by_the_migrator():
-    init_dir = ROOT / "docker" / "clickhouse" / "init"
-    for migration in init_dir.glob("schema-*.sql"):
-        sql = migration.read_text(encoding="utf-8")
-        assert not re.search(r"(?im)^\s*(?:USE|CREATE DATABASE)\b", sql), migration.name
-        assert not re.search(r"\bcrypto_data\.", sql), migration.name
+def test_database_servers_bootstrap_before_docker_consumers_start():
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    for store, path in (
+        ("mysql", "docker/mysql/init"),
+        ("clickhouse", "docker/clickhouse/init"),
+        ("postgres", "docker/postgres/init"),
+    ):
+        assert any(path in mount for mount in services[store]["volumes"])
+        assert services["crypto-api"]["depends_on"][store]["condition"] == "service_healthy"
+    assert not {"mysql-migrator", "mysql-principal-init", "clickhouse-migrator"} & services.keys()
+    assert "mysql-migration" not in (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
 
 
 def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_bundle():
@@ -904,7 +594,6 @@ def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_b
         "crypto-collector": "${CRYPTO_COLLECTOR_IMAGE_DIGEST}",
         "crypto-frontend": "${CRYPTO_FRONTEND_IMAGE_DIGEST}",
         "crypto-cognition-py": "${CRYPTO_COGNITION_PY_IMAGE_DIGEST}",
-        "crypto-mysql-migrator": "${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}",
     }
     parsed_overlay = yaml.safe_load(prod_overlay)
     assert {
@@ -950,9 +639,6 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
     )
     application_secret = yaml.safe_load(
         (K8S_BASE / "secret.yaml").read_text(encoding="utf-8")
-    )
-    migration_secret = yaml.safe_load(
-        (K8S_BASE / "mysql-migration-secret.yaml").read_text(encoding="utf-8")
     )
     api_deployment = yaml.safe_load(
         (K8S_BASE / "api-deployment.yaml").read_text(encoding="utf-8")
@@ -1005,7 +691,6 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
     assert set(application_secret["stringData"]) == (
         ordered_map_keys("applicationValues") | optional_keys | rotation_keys
     )
-    assert set(migration_secret["stringData"]) == ordered_map_keys("migrationValues")
     assert (
         "COGNITION_CASELIB_DATASOURCE_PASSWORD" not in application_secret["stringData"]
     )
@@ -1082,9 +767,6 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
     assert "argocd.argoproj.io/sync-options: Prune=false" not in (
         K8S_BASE / "secret.yaml"
     ).read_text(encoding="utf-8")
-    assert "argocd.argoproj.io/sync-options: Prune=false" not in (
-        K8S_BASE / "mysql-migration-secret.yaml"
-    ).read_text(encoding="utf-8")
 
     for channel, flag in (
         ("Webhook", "ALERT_WEBHOOK_ENABLED"),
@@ -1132,46 +814,6 @@ def test_collector_symbol_mapping_uses_internal_service_token_without_admin_logi
     assert "SYMBOL_MAPPING_AUTH_URL" not in collector_env
     assert configmap["data"]["SYMBOL_MAPPING_API_URL"].endswith(
         "/api/internal/symbol-mappings"
-    )
-
-
-def test_production_readiness_materializes_flyway_url_with_identity_verified_tls():
-    readiness = (ROOT / "deploy/scripts/Test-K8sProductionReadiness.ps1").read_text(
-        encoding="utf-8"
-    )
-    prod_config = (ROOT / "deploy/k8s/overlays/prod/configmap-patch.yaml").read_text(
-        encoding="utf-8"
-    )
-
-    assert 'FLYWAY_URL: "${FLYWAY_URL}"' in prod_config
-    assert 'SPRING_DATASOURCE_URL: "${MYSQL_JDBC_URL}"' in prod_config
-    assert 'MYSQL_USE_SSL: "true"' in prod_config
-    assert '[string]$MysqlJdbcUrl = ""' in readiness
-    assert '[string]$FlywayUrl = ""' in readiness
-    assert 'EnvName "MYSQL_JDBC_URL"' in readiness
-    assert 'EnvName "FLYWAY_URL"' in readiness
-    assert 'Test-MysqlJdbcUrl -Name "MYSQL_JDBC_URL"' in readiness
-    assert 'Test-MysqlJdbcUrl -Name "FLYWAY_URL"' in readiness
-    assert "must target the same host, port, and database" in readiness
-    assert "sslMode=VERIFY_IDENTITY" in readiness
-    assert "must not embed database credentials" in readiness
-    assert "must not disable or weaken TLS authentication" in readiness
-    assert "'${MYSQL_JDBC_URL}' = $resolved.MysqlJdbcUrl" in readiness
-    assert "'${FLYWAY_URL}' = $resolved.FlywayUrl" in readiness
-    assert "FlywayUrl = Get-MaskedFlywayUrl -Value $resolved.FlywayUrl" in readiness
-
-
-def test_documentation_has_no_deleted_mysql_init_schema_reference():
-    stale_reference = "docker/mysql/init/init.sql"
-    offenders = [
-        str(path.relative_to(ROOT))
-        for path in (ROOT / "docs").rglob("*.md")
-        if stale_reference in path.read_text(encoding="utf-8")
-    ]
-
-    assert not offenders, (
-        "documentation still points to deleted MySQL init schema: "
-        + ", ".join(offenders)
     )
 
 
@@ -1539,7 +1181,12 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
 
     assert stage_config["data"]["SPRING_PROFILES_ACTIVE"] == "prod"
     assert stage_config["data"]["ENV"] == "prod"
-    assert stage_secret_patch.count("$patch: delete") == 2
+    assert yaml.safe_load(stage_secret_patch) == {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": "crypto-secrets"},
+        "$patch": "delete",
+    }
     assert all("newTag" not in image and "digest" in image for image in stage["images"])
     assert {
         patch["path"] if isinstance(patch, dict) else patch
@@ -1664,25 +1311,25 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     assert "between /16 and /32" in readiness
     assert "invalid MySQL DNS hostname" in readiness
     assert "invalid MySQL TCP port" in readiness
-    assert "MYSQL_MIGRATION_DEFINER must contain" in readiness
+    assert "MYSQL_MIGRATION_DEFINER must identify a dedicated MySQL schema owner" in readiness
     assert "CLICKHOUSE_HOST" in readiness
     assert "REDIS_HOST" in readiness
     assert "KAFKA_BOOTSTRAP_SERVERS" in readiness
     assert "POSTGRES_HOST" in readiness
     assert readiness.count("EgressCidr") >= 5
-    dns_egress = [
-        rule
+    dns_egress = {
+        policy["metadata"]["name"]: rule
         for policy in policies
         for rule in policy["spec"].get("egress", [])
         if {port["port"] for port in rule.get("ports", [])} == {53}
-    ]
-    assert len(dns_egress) == 5
-    assert all(rule.get("to") for rule in dns_egress)
+    }
+    assert set(dns_egress) == {"allow-api-service", "allow-cognition-py", "allow-collector", "allow-frontend"}
+    assert all(rule.get("to") for rule in dns_egress.values())
     assert all(
         rule["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]
         == "kube-system"
         and rule["to"][0]["podSelector"]["matchLabels"]["k8s-app"] == "kube-dns"
-        for rule in dns_egress
+        for rule in dns_egress.values()
     )
     assert "CRYPTO_INGRESS_HOST must be a non-placeholder" in readiness
     assert "MODEL_ARTIFACTS_RWX_STORAGE_CLASS must be an explicit" in readiness
@@ -1699,7 +1346,6 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     assert "function Assert-MysqlJdbcUrl" in stage_readiness
     assert "must set exactly one sslMode=VERIFY_IDENTITY" in stage_readiness
     assert "must not disable or weaken TLS authentication" in stage_readiness
-    assert "must target the same host, port, and database" in stage_readiness
     assert "-notmatch 'sslMode=VERIFY_IDENTITY'" not in stage_readiness
     stage_tokens = set(
         re.findall(
@@ -1733,7 +1379,7 @@ def test_mysql_mapped_entities_exist_in_the_schema_source_of_truth():
     """MyBatis 实体不能只有 mock 测试而没有真实建表定义。"""
     java_root = ROOT / "crypto-api-service" / "src" / "main" / "java"
     mysql_schema = (
-        ROOT / "docker" / "mysql" / "migrations" / "B20260810_99__baseline_schema.sql"
+        ROOT / "docker" / "mysql" / "init" / "schema.sql"
     ).read_text(encoding="utf-8")
     mapped_tables: dict[str, Path] = {}
 
@@ -1749,7 +1395,7 @@ def test_mysql_mapped_entities_exist_in_the_schema_source_of_truth():
         f"{table} ({path.relative_to(ROOT)})"
         for table, path in sorted(mapped_tables.items())
         if not re.search(
-            rf"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?{re.escape(table)}`?",
+            rf"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?{re.escape(table)}`?",
             mysql_schema,
             re.IGNORECASE,
         )

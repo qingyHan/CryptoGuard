@@ -14,7 +14,6 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -48,10 +47,6 @@ class ReplayValidationToolIntegrationTest {
     void createTables() throws Exception {
         new ResourceDatabasePopulator(new ClassPathResource("db/clickhouse/schema-00-layered.sql"))
                 .execute(Objects.requireNonNull(jdbc.getDataSource()));
-        String schema = new ClassPathResource("db/clickhouse/schema-99-legacy-compatibility.sql")
-                .getContentAsString(StandardCharsets.UTF_8);
-        int kline = schema.indexOf("CREATE TABLE IF NOT EXISTS kline_data (");
-        jdbc.execute(schema.substring(kline, schema.indexOf(';', kline) + 1));
         for (String table : List.of("ods_trade_raw", "dwd_trade_norm", "ads_dq_event_quarantine", "kline_data")) {
             jdbc.execute("TRUNCATE TABLE " + table);
             jdbc.execute("SYSTEM STOP MERGES " + table);

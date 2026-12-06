@@ -4,9 +4,8 @@
 连接和事务内重新确认当前 turn 的 owner token。连接池不会被委托给官方
 Saver，以免租约检查和检查点写入落到不同连接。
 
-``setup`` 是检查点表的迁移命令职责；应用启动不会为检查点执行 DDL。运行用户只需要对
-``ai_checkpoint`` 和 ``public.cog_chat_turn`` 的最小权限。会话兼容列迁移由
-``session_store`` 单独管理，失败时只关闭持久对话能力。
+检查点表由数据库初始化建立。应用启动验证表合同，运行用户只需要检查点表的
+读写权限及 ``public.cog_chat_turn`` 的查询权限。
 """
 
 from __future__ import annotations
@@ -34,8 +33,15 @@ else:
     _CHECKPOINTER_IMPORT_ERROR = None
 
 
-CHECKPOINT_SCHEMA = "ai_checkpoint"
 CHECKPOINT_SEARCH_PATH_SQL = "SET search_path TO ai_checkpoint, public"
+_CHECKPOINT_SCHEMA_PROBES = (
+    "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, "
+    "checkpoint, metadata FROM ai_checkpoint.checkpoints LIMIT 0",
+    "SELECT thread_id, checkpoint_ns, channel, version, type, blob "
+    "FROM ai_checkpoint.checkpoint_blobs LIMIT 0",
+    "SELECT thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, blob, "
+    "task_path FROM ai_checkpoint.checkpoint_writes LIMIT 0",
+)
 _RUN_LEASE_QUERY = """
 SELECT 1
 FROM public.cog_chat_turn
@@ -120,6 +126,9 @@ class AgentCheckpointManager:
         )
         try:
             await pool.open(wait=True)
+            async with pool.connection() as conn:
+                for query in _CHECKPOINT_SCHEMA_PROBES:
+                    await conn.execute(query)
         except BaseException:
             await pool.close()
             raise
@@ -147,20 +156,6 @@ class AgentCheckpointManager:
         async with self._pool.connection() as conn:
             saver = FencedPostgresSaver(conn, verify_lease).bind()
             yield saver
-
-    async def setup(self) -> None:
-        """仅供独立迁移命令调用，创建专用 schema 和官方表。"""
-        settings = get_settings().postgres
-        async with await AsyncConnection.connect(
-            settings.dsn, autocommit=True, row_factory=dict_row
-        ) as conn:
-            await conn.execute(f"CREATE SCHEMA IF NOT EXISTS {CHECKPOINT_SCHEMA}")
-            await self._configure_connection(conn)
-            if AsyncPostgresSaver is None:
-                raise CheckpointUnavailableError(
-                    "langgraph_postgres_dependency_missing"
-                ) from _CHECKPOINTER_IMPORT_ERROR
-            await AsyncPostgresSaver(conn).setup()
 
 
 def postgres_lease_verifier(
@@ -193,13 +188,3 @@ def get_agent_checkpoint_manager() -> AgentCheckpointManager:
     if _manager is None:
         _manager = AgentCheckpointManager()
     return _manager
-
-
-async def _run_setup() -> None:
-    await AgentCheckpointManager().setup()
-
-
-if __name__ == "__main__":  # pragma: no cover - 独立迁移入口
-    import asyncio
-
-    asyncio.run(_run_setup())

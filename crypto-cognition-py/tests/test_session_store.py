@@ -2,7 +2,7 @@
 
 Java agent 退役后，对话持久化由 Python Sidecar 独占（session_store.py）。
 本测试用 fake asyncpg pool 注入 `store._pool`，绕过真实数据库，覆盖：
-增删查 + role/sender 归一 + steps JSON 序列化/反序列化 + delete 返回判定。
+增删查 + role 映射 + steps JSON 序列化/反序列化 + delete 返回判定。
 """
 
 from __future__ import annotations
@@ -74,8 +74,6 @@ class FakeConn:
     async def fetchval(self, sql: str, *args) -> Any:
         self.fetchval_calls = getattr(self, "fetchval_calls", [])
         self.fetchval_calls.append((sql, args))
-        if "pg_try_advisory_lock" in sql:
-            return True
         if self.fetchval_results:
             return self.fetchval_results.pop(0)
         return self.fetchval_result
@@ -116,7 +114,7 @@ async def test_store_operations_fail_before_explicit_startup_initialization():
 
 
 @pytest.mark.asyncio
-async def test_initialize_runs_schema_and_index_migration_before_publishing_pool(monkeypatch):
+async def test_initialize_checks_schema_before_publishing_pool(monkeypatch):
     conn = FakeConn()
     pool = FakePool(conn)
     initialized: list[str] = []
@@ -128,24 +126,19 @@ async def test_initialize_runs_schema_and_index_migration_before_publishing_pool
         initialized.append("pool")
         return pool
 
-    async def init_tables(_store, _pool):
+    async def check_schema(_pool):
         assert _pool is pool
-        initialized.append("tables")
-
-    async def init_indexes(_store, _pool):
-        assert _pool is pool
-        initialized.append("indexes")
+        initialized.append("schema")
 
     monkeypatch.setattr(
         "crypto_cognition_sidecar.agent.session_store.asyncpg.create_pool", create_pool
     )
-    monkeypatch.setattr(ChatSessionStore, "_init_tables", init_tables)
-    monkeypatch.setattr(ChatSessionStore, "_init_indexes", init_indexes)
+    monkeypatch.setattr(ChatSessionStore, "_check_schema", staticmethod(check_schema))
     store = ChatSessionStore()
 
     await store.initialize()
 
-    assert initialized == ["pool", "tables", "indexes"]
+    assert initialized == ["pool", "schema"]
     assert captured_kwargs["ssl"] == "prefer"
     assert store._pool is pool
 
@@ -629,48 +622,6 @@ async def test_purge_expired_sessions_rejects_non_positive_retention():
 
 
 @pytest.mark.asyncio
-async def test_init_tables_adds_grounding_metadata_columns_for_existing_tables():
-    conn = FakeConn()
-    await ChatSessionStore._init_tables(FakePool(conn))
-
-    ddl = "\n".join(sql for sql, _ in conn.execute_calls)
-    assert "ADD COLUMN IF NOT EXISTS grounded BOOLEAN" in ddl
-    assert "ADD COLUMN IF NOT EXISTS evidence_count INTEGER" in ddl
-    assert "ADD COLUMN IF NOT EXISTS data_missing_reason TEXT" in ddl
-    assert "ADD COLUMN IF NOT EXISTS request_id VARCHAR(64)" in ddl
-    assert "CREATE TABLE IF NOT EXISTS cog_chat_turn" in ddl
-    assert "ADD COLUMN IF NOT EXISTS request_fingerprint VARCHAR(64)" in ddl
-    assert "ADD COLUMN IF NOT EXISTS owner_token UUID" in ddl
-    assert "ADD COLUMN IF NOT EXISTS lease_acquired_at TIMESTAMPTZ" in ddl
-    assert "ADD COLUMN IF NOT EXISTS lease_renewed_at TIMESTAMPTZ" in ddl
-    assert "ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ" in ddl
-    assert "status = 'COMPLETED' AND response IS NULL" in "\n".join(
-        sql for sql, _ in conn.fetchval_calls
-    )
-    assert "jsonb_build_object(\n                    'schemaVersion', 1" in ddl
-    assert "CREATE INDEX" not in ddl
-
-
-@pytest.mark.asyncio
-async def test_init_indexes_builds_expected_indexes_concurrently_outside_transaction():
-    conn = FakeConn()
-
-    await ChatSessionStore._init_indexes(FakePool(conn))
-
-    ddl = "\n".join(sql for sql, _ in conn.execute_calls)
-    assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cog_chat_session_owner" in ddl
-    assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cog_chat_message_session" in ddl
-    assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cog_chat_message_session_request" in ddl
-    assert "WHERE request_id IS NOT NULL" in ddl
-    assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cog_chat_turn_lease" in ddl
-    assert all("timeout" not in kwargs for kwargs in conn.execute_kwargs)
-    lock_call = next(call for call in conn.fetchval_calls if "pg_try_advisory_lock" in call[0])
-    unlock_call = next(call for call in conn.execute_calls if "pg_advisory_unlock" in call[0])
-    assert lock_call[1] == unlock_call[1]
-    assert len(lock_call[1]) == 1
-
-
-@pytest.mark.asyncio
 async def test_update_session_metadata_is_fenced_by_current_unexpired_turn():
     conn = FakeConn()
     conn.execute_return = "UPDATE 1"
@@ -694,53 +645,6 @@ async def test_update_session_metadata_is_fenced_by_current_unexpired_turn():
         "owner-1",
         8,
     )
-
-
-@pytest.mark.asyncio
-async def test_init_tables_migrates_legacy_chat_schema_without_dropping_data():
-    conn = FakeConn()
-    conn.fetchval_results = [1, None, "YES", "NO", "text"]
-
-    await ChatSessionStore._init_tables(FakePool(conn))
-
-    ddl = "\n".join(sql for sql, _ in conn.execute_calls)
-    assert "ADD COLUMN IF NOT EXISTS role VARCHAR(16)" in ddl
-    assert "SET role = CASE" in ddl
-    assert "ALTER COLUMN role SET NOT NULL" in ddl
-    assert "ALTER COLUMN sender DROP NOT NULL" in ddl
-    assert "ADD COLUMN IF NOT EXISTS title TEXT" in ddl
-    assert "ALTER COLUMN view_spec TYPE JSONB" in ddl
-    assert "pg_input_is_valid" in ddl
-    assert "ADD COLUMN IF NOT EXISTS steps JSONB" in ddl
-    assert "DROP TABLE" not in ddl
-
-
-@pytest.mark.asyncio
-async def test_init_tables_migrates_legacy_steps_without_dropping_legacy_table():
-    conn = FakeConn()
-    conn.fetchval_results = [None, None, None, None, None, "cog_chat_step", 0]
-
-    await ChatSessionStore._init_tables(FakePool(conn))
-
-    ddl = "\n".join(sql for sql, _ in conn.execute_calls)
-    assert "WITH migrated AS" in ddl
-    assert "jsonb_agg" in ddl
-    assert "UPDATE cog_chat_message AS m" in ddl
-    assert "jsonb_array_elements(existing_steps)" in ddl
-    assert "DROP TABLE cog_chat_step" not in ddl
-
-
-@pytest.mark.asyncio
-async def test_init_tables_quarantines_orphaned_legacy_steps_without_blocking_startup():
-    conn = FakeConn()
-    conn.fetchval_results = [None, None, None, None, None, "cog_chat_step", 1]
-
-    await ChatSessionStore._init_tables(FakePool(conn))
-
-    assert not any("DROP TABLE cog_chat_step" in sql for sql, _ in conn.execute_calls)
-    ddl = "\n".join(sql for sql, _ in conn.execute_calls)
-    assert "cog_chat_step_orphan_archive" in ddl
-    assert "ON CONFLICT (message_id, step_number) DO NOTHING" in ddl
 
 
 @pytest.mark.asyncio

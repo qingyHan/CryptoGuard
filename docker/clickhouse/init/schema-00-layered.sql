@@ -1,4 +1,5 @@
--- 分层基线由发布迁移应用到指定数据库。API 读取声明进行启动校验。
+-- CryptoGuard 当前 ClickHouse 模式。初始化脚本调用方负责选定空库。
+-- 表定义先于视图，以当前事件版本、租户范围与发布时点合同为准。
 
 CREATE TABLE IF NOT EXISTS ods_trade_raw (
     exchange String CODEC(ZSTD(3)),
@@ -123,8 +124,11 @@ CREATE TABLE IF NOT EXISTS dws_kline_1m (
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
     trades UInt32 CODEC(T64, ZSTD(3)),
+    source_times Array(Int64) CODEC(ZSTD(3)),
+    source_revisions Array(UInt64) CODEC(ZSTD(3)),
     version UInt64 CODEC(T64, ZSTD(3)),
-    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3))
+    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3)),
+    CONSTRAINT complete_source CHECK version > 0 AND length(source_times) > 0 AND length(source_times) = length(source_revisions)
 ) ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
@@ -141,9 +145,12 @@ CREATE TABLE IF NOT EXISTS dws_kline_5m (
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
     trades UInt32 CODEC(T64, ZSTD(3)),
+    source_times Array(Int64) CODEC(ZSTD(3)),
+    source_revisions Array(UInt64) CODEC(ZSTD(3)),
     version UInt64 CODEC(T64, ZSTD(3)),
-    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(version)
+    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3)),
+    CONSTRAINT complete_source CHECK version > 0 AND length(source_times) > 0 AND length(source_times) = length(source_revisions)
+) ENGINE = MergeTree()
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 180 DAY;
@@ -159,9 +166,12 @@ CREATE TABLE IF NOT EXISTS dws_kline_15m (
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
     trades UInt32 CODEC(T64, ZSTD(3)),
+    source_times Array(Int64) CODEC(ZSTD(3)),
+    source_revisions Array(UInt64) CODEC(ZSTD(3)),
     version UInt64 CODEC(T64, ZSTD(3)),
-    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(version)
+    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3)),
+    CONSTRAINT complete_source CHECK version > 0 AND length(source_times) > 0 AND length(source_times) = length(source_revisions)
+) ENGINE = MergeTree()
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 365 DAY;
@@ -177,39 +187,45 @@ CREATE TABLE IF NOT EXISTS dws_kline_1h (
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
     trades UInt32 CODEC(T64, ZSTD(3)),
+    source_times Array(Int64) CODEC(ZSTD(3)),
+    source_revisions Array(UInt64) CODEC(ZSTD(3)),
     version UInt64 CODEC(T64, ZSTD(3)),
-    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(version)
+    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3)),
+    CONSTRAINT complete_source CHECK version > 0 AND length(source_times) > 0 AND length(source_times) = length(source_revisions)
+) ENGINE = MergeTree()
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 730 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_feature_snapshot_1m (
     std_symbol String CODEC(ZSTD(3)),
-    timeframe String DEFAULT '1m' CODEC(ZSTD(3)),
+    timeframe String CODEC(ZSTD(3)),
     ts DateTime CODEC(DoubleDelta, ZSTD(3)),
     rsi Decimal(10, 4) CODEC(ZSTD(3)),
-    macd Decimal(10, 6) CODEC(ZSTD(3)),
-    vol Decimal(18, 8) CODEC(ZSTD(3)),
-    macd_ratio Nullable(Decimal(18, 10)) CODEC(ZSTD(3)),
-    realized_volatility_20 Nullable(Decimal(18, 10)) CODEC(ZSTD(3)),
+    macd Decimal(18, 6) CODEC(ZSTD(3)),
+    vol Decimal(28, 8) CODEC(ZSTD(3)),
+    macd_ratio Decimal(38, 10) CODEC(ZSTD(3)),
+    realized_volatility_20 Decimal(38, 10) CODEC(ZSTD(3)),
     trend String CODEC(ZSTD(3)),
-    feature_version String DEFAULT 'technical-1m' CODEC(ZSTD(3)),
-    source_window_start DateTime DEFAULT ts CODEC(DoubleDelta, ZSTD(3)),
-    source_window_end DateTime DEFAULT ts CODEC(DoubleDelta, ZSTD(3)),
-    lookback_bars UInt16 DEFAULT 0 CODEC(T64, ZSTD(3)),
-    feature_set_hash String DEFAULT '' CODEC(ZSTD(3)),
-    closed_at Nullable(DateTime) CODEC(DoubleDelta, ZSTD(3)),
-    available_at Nullable(DateTime) CODEC(DoubleDelta, ZSTD(3)),
-    feature_spec_digest String DEFAULT '' CODEC(ZSTD(3)),
-    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    feature_version String CODEC(ZSTD(3)),
+    source_window_start DateTime CODEC(DoubleDelta, ZSTD(3)),
+    source_window_end DateTime CODEC(DoubleDelta, ZSTD(3)),
+    lookback_bars UInt16 CODEC(T64, ZSTD(3)),
+    feature_set_hash String CODEC(ZSTD(3)),
+    closed_at DateTime64(3, 'UTC') CODEC(DoubleDelta, ZSTD(3)),
+    available_at DateTime64(3, 'UTC') CODEC(DoubleDelta, ZSTD(3)),
+    feature_spec_digest String CODEC(ZSTD(3)),
+    source_revisions Array(UInt64) CODEC(ZSTD(3)),
+    fact_id FixedString(64),
+    updated_at DateTime64(3, 'UTC') DEFAULT now64(3, 'UTC') CODEC(DoubleDelta, ZSTD(3)),
     INDEX idx_rsi rsi TYPE minmax GRANULARITY 4,
     INDEX idx_trend trend TYPE set(10) GRANULARITY 4,
     INDEX idx_timeframe timeframe TYPE set(10) GRANULARITY 4,
-    INDEX idx_feature_version feature_version TYPE set(20) GRANULARITY 4
-) ENGINE = ReplacingMergeTree(updated_at)
+    INDEX idx_feature_version feature_version TYPE set(20) GRANULARITY 4,
+    CONSTRAINT complete_feature CHECK lookback_bars > 0 AND length(source_revisions) = lookback_bars AND arrayAll(revision -> revision > 0, source_revisions) AND notEmpty(feature_set_hash) AND notEmpty(feature_spec_digest) AND available_at >= closed_at AND match(fact_id, '^[0-9a-f]{64}$')
+) ENGINE = MergeTree()
 PARTITION BY toYYYYMMDD(ts)
-ORDER BY (std_symbol, timeframe, ts, feature_version)
+ORDER BY (std_symbol, timeframe, ts, feature_version, fact_id)
 TTL ts + INTERVAL 180 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_model_signal_1m (
@@ -223,11 +239,26 @@ CREATE TABLE IF NOT EXISTS ads_model_signal_1m (
     feature_version String DEFAULT 'technical-1m',
     feature_ts DateTime DEFAULT ts,
     training_window String DEFAULT '',
-    updated_at DateTime DEFAULT now()
-) ENGINE = ReplacingMergeTree(updated_at)
+    updated_at DateTime DEFAULT now(),
+    decision_id String,
+    decision_context_hash String,
+    decision_context_json String CODEC(ZSTD(3)),
+    decided_at DateTime64(3, 'UTC') DEFAULT ts,
+    evaluation_ts DateTime('UTC') DEFAULT ts,
+    snapshot_digest String,
+    input_json String CODEC(ZSTD(3)),
+    active_path UInt8,
+    gate_status String,
+    gate_action String,
+    recommendation_status String,
+    publication_required UInt8 DEFAULT 0
+)
+ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMMDD(ts)
-ORDER BY (std_symbol, timeframe, ts, model_name, model_version, feature_version)
-TTL ts + INTERVAL 180 DAY;
+PRIMARY KEY (std_symbol, timeframe, ts, model_name, model_version, feature_version)
+ORDER BY (std_symbol, timeframe, ts, model_name, model_version, feature_version, decision_id)
+TTL ts + toIntervalDay(180)
+SETTINGS index_granularity = 8192;
 
 CREATE TABLE IF NOT EXISTS ads_model_signal_active_1m (
     std_symbol String CODEC(ZSTD(3)),
@@ -283,15 +314,20 @@ CREATE TABLE IF NOT EXISTS ads_signal_outcome_eval_1m (
     aligned_return_bps Decimal(12, 4) CODEC(ZSTD(3)),
     max_adverse_excursion_bps Decimal(12, 4) CODEC(ZSTD(3)),
     outcome String CODEC(ZSTD(3)),
+    model_version String,
+    feature_version String,
+    decision_id String,
+    decided_at DateTime64(3, 'UTC') DEFAULT signal_ts,
+    evaluation_ts DateTime('UTC') DEFAULT signal_ts,
     INDEX idx_model model_name TYPE set(20) GRANULARITY 4,
     INDEX idx_outcome outcome TYPE set(10) GRANULARITY 4
-) ENGINE = ReplacingMergeTree(evaluated_at)
+)
+ENGINE = ReplacingMergeTree(evaluated_at)
 PARTITION BY toYYYYMMDD(signal_ts)
-ORDER BY (std_symbol, timeframe, model_name, signal_ts, horizon_minutes)
-TTL signal_ts + INTERVAL 180 DAY;
-
-ALTER TABLE ads_signal_outcome_eval_1m
-    ADD COLUMN IF NOT EXISTS max_adverse_excursion_bps Decimal(12, 4) CODEC(ZSTD(3)) AFTER aligned_return_bps;
+PRIMARY KEY (std_symbol, timeframe, model_name, signal_ts, horizon_minutes)
+ORDER BY (std_symbol, timeframe, model_name, signal_ts, horizon_minutes, model_version, feature_version, decision_id)
+TTL signal_ts + toIntervalDay(180)
+SETTINGS index_granularity = 8192;
 
 CREATE TABLE IF NOT EXISTS ads_dq_event_quarantine (
     exchange String CODEC(ZSTD(3)),
@@ -312,10 +348,12 @@ CREATE TABLE IF NOT EXISTS ads_dq_event_quarantine (
     raw_event_json String CODEC(ZSTD(3)),
     INDEX idx_reason_code reason_code TYPE set(20) GRANULARITY 4,
     INDEX idx_exchange exchange TYPE set(20) GRANULARITY 4
-) ENGINE = ReplacingMergeTree(quarantined_at)
+)
+ENGINE = ReplacingMergeTree(quarantined_at)
 PARTITION BY toYYYYMMDD(quarantined_at)
 ORDER BY (std_symbol, event_time, reason_code, cityHash64(raw_event_json))
-TTL quarantined_at + INTERVAL 60 DAY;
+TTL quarantined_at + toIntervalDay(90)
+SETTINGS index_granularity = 8192;
 
 CREATE TABLE IF NOT EXISTS ads_dq_metrics_1m (
     ts DateTime,
@@ -443,10 +481,6 @@ PARTITION BY toYYYYMM(window_start)
 ORDER BY (std_symbol, window_start)
 TTL window_start + INTERVAL 365 DAY;
 
--- ============================================================================
--- Cognition Layer: Evidence Graph + LLM Audit (Phase 1)
--- ============================================================================
-
 CREATE TABLE IF NOT EXISTS cog_evidence_nodes (
     graph_id String CODEC(ZSTD(3)),
     node_id String CODEC(ZSTD(3)),
@@ -489,10 +523,12 @@ CREATE TABLE IF NOT EXISTS cog_llm_call_log (
     created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
     INDEX idx_llm_purpose purpose TYPE set(10) GRANULARITY 4,
     INDEX idx_llm_status status TYPE set(10) GRANULARITY 4
-) ENGINE = MergeTree
+)
+ENGINE = MergeTree
 PARTITION BY toYYYYMM(created_at)
 ORDER BY (created_at, correlation_id)
-TTL created_at + INTERVAL 365 DAY;
+TTL created_at + toIntervalDay(365)
+SETTINGS index_granularity = 8192;
 
 CREATE TABLE IF NOT EXISTS cog_feedback_log (
     alert_id String CODEC(ZSTD(3)),
@@ -504,41 +540,219 @@ CREATE TABLE IF NOT EXISTS cog_feedback_log (
     decision_latency_ms UInt64 CODEC(T64, ZSTD(3)),
     user_feedback String CODEC(ZSTD(3)),
     created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    tenant_id UInt64 DEFAULT 0,
     INDEX idx_feedback_action decision_action TYPE set(10) GRANULARITY 4,
     INDEX idx_feedback_symbol symbol TYPE set(50) GRANULARITY 4
-) ENGINE = MergeTree
+)
+ENGINE = MergeTree
 PARTITION BY toYYYYMM(created_at)
 ORDER BY (created_at, alert_id)
-TTL created_at + INTERVAL 365 DAY;
+TTL created_at + toIntervalDay(365)
+SETTINGS index_granularity = 8192;
 
--- 认知层 KPI 事件埋点表
--- 收集"用户从告警查看 → 决策完成"全生命周期事件，用于 MTTD / 决策率等 KPI 计算
 CREATE TABLE IF NOT EXISTS cog_kpi_event (
     event_time DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3)),
-    event_type LowCardinality(String) CODEC(ZSTD(3)),       -- alert_view / alert_view_duration / alert_action / evidence_drilldown / alert_brief_generated
+    event_type LowCardinality(String) CODEC(ZSTD(3)),
     alert_id String CODEC(ZSTD(3)),
     symbol String CODEC(ZSTD(3)),
-    latency_ms Nullable(UInt64) CODEC(T64, ZSTD(3)),         -- alert_view_duration / alert_action 类含
-    client_ts Nullable(Int64) CODEC(DoubleDelta, ZSTD(3)),  -- 客户端时钟（毫秒）
+    latency_ms Nullable(UInt64) CODEC(T64, ZSTD(3)),
+    client_ts Nullable(Int64) CODEC(DoubleDelta, ZSTD(3)),
     extra_json String DEFAULT '' CODEC(ZSTD(3)),
     event_origin LowCardinality(String) DEFAULT 'UNKNOWN',
+    tenant_id UInt64 DEFAULT 0,
     INDEX idx_kpi_type event_type TYPE set(10) GRANULARITY 4,
     INDEX idx_kpi_alert alert_id TYPE bloom_filter(0.01) GRANULARITY 4
-) ENGINE = MergeTree
+)
+ENGINE = MergeTree
 PARTITION BY toYYYYMM(event_time)
 ORDER BY (event_time, event_type, alert_id)
-TTL toDateTime(event_time) + INTERVAL 180 DAY;
+TTL toDateTime(event_time) + toIntervalDay(180)
+SETTINGS index_granularity = 8192;
 
-ALTER TABLE cog_kpi_event
-    ADD COLUMN IF NOT EXISTS event_origin LowCardinality(String) DEFAULT 'UNKNOWN';
+CREATE TABLE IF NOT EXISTS ads_dq_diagnosis (
+    event_time DateTime64(3) CODEC(DoubleDelta, ZSTD(3)),
+    symbol String CODEC(ZSTD(3)),
+    source String CODEC(ZSTD(3)),
+    cause Nullable(Enum8('clock_skew' = 1, 'format_drift' = 2, 'seq_gap' = 3, 'cross_disagree' = 4, 'latency_spike' = 5, 'invalid_payload' = 6, 'low_dq_score' = 7, 'unknown' = 99)) CODEC(ZSTD(3)),
+    confidence Nullable(Float32) CODEC(ZSTD(3)),
+    suggested_action Nullable(String) CODEC(ZSTD(3)),
+    evidence_refs Array(String) CODEC(ZSTD(3)),
+    auto_executed Bool CODEC(ZSTD(3)),
+    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    execution_path LowCardinality(String) DEFAULT 'LEGACY_UNVERIFIED',
+    degraded_reason String DEFAULT ''
+)
+ENGINE = ReplacingMergeTree(created_at)
+ORDER BY (event_time, symbol, source)
+TTL created_at + toIntervalDay(90)
+SETTINGS index_granularity = 8192;
 
--- 决策建议级 trace read model
--- 从既有 KPI 事件中标准化建议、反馈和证据交互锚点，供后续 outcome/反馈对账复用。
--- 这些 read model 会随既定口径演进：启动时以 CREATE OR REPLACE VIEW 原地替换定义，避免旧 volume 保留过期 SQL，
--- 也不会像先 DROP 再 CREATE 那样在重启期间短暂缺失（C-12）。
+CREATE TABLE IF NOT EXISTS ads_dq_suspect_events (
+    event_id String CODEC(ZSTD(3)),
+    timestamp DateTime CODEC(DoubleDelta, ZSTD(3)),
+    symbol String CODEC(ZSTD(3)),
+    suspect_source String CODEC(ZSTD(3)),
+    source_median Decimal(18, 8) CODEC(ZSTD(3)),
+    consensus_median Decimal(18, 8) CODEC(ZSTD(3)),
+    deviation Decimal(18, 8) CODEC(ZSTD(3)),
+    stddev Decimal(18, 8) CODEC(ZSTD(3)),
+    deviation_sigma Decimal(10, 4) CODEC(ZSTD(3)),
+    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(created_at)
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (symbol, timestamp, suspect_source, event_id)
+TTL timestamp + INTERVAL 90 DAY;
 
-CREATE OR REPLACE VIEW ads_decision_trace_event AS
+CREATE TABLE IF NOT EXISTS cog_ops_diagnosis_records (
+    event_time DateTime64(3),
+    service_name String,
+    error_message String,
+    stack_trace String,
+    cpu_usage Nullable(Float32),
+    memory_usage Nullable(Float32),
+    jvm_heap_usage Nullable(Float32),
+    git_diff_summary String DEFAULT '' COMMENT 'Deprecated: retained for existing table compatibility',
+    runtime_evidence String DEFAULT '',
+    cause String,
+    confidence Float32,
+    suggested_action String,
+    remediation_steps Array(String),
+    created_at DateTime DEFAULT now()
+)
+ENGINE = ReplacingMergeTree(created_at)
+ORDER BY (event_time, service_name)
+TTL created_at + toIntervalDay(90)
+SETTINGS index_granularity = 8192;
+
+CREATE TABLE IF NOT EXISTS cog_narrative_reports (
+    report_id String,
+    tenant_id UInt64,
+    user_id UInt64,
+    tenant_admin UInt8,
+    report_type Enum8('DAILY'=1, 'WEEKLY'=2),
+    window_start DateTime64(3, 'UTC'),
+    window_end DateTime64(3, 'UTC'),
+    alert_count UInt32,
+    truncated UInt8,
+    aggregation_mode Enum8('EMPTY'=1, 'SIDECAR'=2, 'DETERMINISTIC_FALLBACK'=3),
+    title String,
+    content String,
+    summary String,
+    severity_distribution String,  -- JSON: { "HIGH": 5, "MEDIUM": 12, "LOW": 3 }
+    generated_at DateTime64(3, 'UTC') DEFAULT now64(3, 'UTC'),
+    CONSTRAINT valid_scope CHECK tenant_id > 0 AND user_id > 0 AND tenant_admin IN (0, 1),
+    CONSTRAINT valid_window CHECK window_start < window_end,
+    CONSTRAINT valid_coverage CHECK alert_count <= 200 AND truncated IN (0, 1)
+) ENGINE = MergeTree()
+ORDER BY (tenant_id, user_id, report_type, generated_at, report_id)
+TTL toDateTime(generated_at, 'UTC') + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS tenant_monthly_reports (
+    report_id String,
+    tenant_id Int64,
+    user_id Int64,
+    year_month String,
+    content String,
+    feedback_metric_status LowCardinality(String),
+    feedback_sample_count UInt64,
+    recommendation_acceptance_rate Float32,
+    created_at DateTime64(3) DEFAULT now64(3)
+) ENGINE = ReplacingMergeTree(created_at)
+ORDER BY (tenant_id, user_id, year_month);
+
+CREATE TABLE IF NOT EXISTS trade_details (
+    event_time DateTime COMMENT '事件时间',
+    symbol String COMMENT '交易对',
+    trade_id UInt64 COMMENT '交易ID',
+    price Decimal(18, 8) COMMENT '成交价格',
+    quantity Decimal(18, 8) COMMENT '成交数量',
+    amount Decimal(20, 8) COMMENT '成交金额',
+    is_buyer_maker UInt8 COMMENT '买方是否挂单方',
+    insert_time DateTime DEFAULT now() COMMENT '插入时间'
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(event_time)
+ORDER BY (symbol, event_time)
+TTL event_time + INTERVAL 30 DAY
+SETTINGS index_granularity = 8192,
+         min_bytes_for_wide_part = 0,
+         min_compress_block_size = 65536,
+         max_compress_block_size = 1048576;
+
+CREATE TABLE IF NOT EXISTS kline_data (
+    symbol String COMMENT '交易对',
+    interval String COMMENT '时间周期: 1m, 5m, 15m, 1h, 1d',
+    open_time DateTime COMMENT '开盘时间',
+    close_time DateTime COMMENT '收盘时间',
+    open Decimal(18, 8) COMMENT '开盘价',
+    high Decimal(18, 8) COMMENT '最高价',
+    low Decimal(18, 8) COMMENT '最低价',
+    close Decimal(18, 8) COMMENT '收盘价',
+    volume Decimal(28, 8) COMMENT '成交量',
+    quote_volume Decimal(30, 8) COMMENT '成交额',
+    trades UInt32 COMMENT '成交笔数',
+    version UInt64 COMMENT 'Bound source revision',
+    insert_time DateTime DEFAULT now() COMMENT '插入时间',
+    INDEX idx_close_time close_time TYPE minmax GRANULARITY 3
+)
+ENGINE = ReplacingMergeTree(version)
+PARTITION BY toYYYYMM(open_time)
+ORDER BY (symbol, interval, open_time)
+TTL open_time + toIntervalDay(90)
+SETTINGS index_granularity = 8192;
+
+CREATE TABLE IF NOT EXISTS market_stats (
+    symbol String COMMENT '交易对',
+    stat_time DateTime COMMENT '统计时间',
+    time_window String COMMENT '时间窗口: 1h, 24h',
+    avg_price Decimal(18, 8) COMMENT '平均价格',
+    max_price Decimal(18, 8) COMMENT '最高价',
+    min_price Decimal(18, 8) COMMENT '最低价',
+    total_volume Decimal(20, 8) COMMENT '总成交量',
+    total_amount Decimal(20, 8) COMMENT '总成交额',
+    trade_count UInt64 COMMENT '交易笔数',
+    volatility Decimal(10, 4) COMMENT '波动率',
+    insert_time DateTime DEFAULT now()
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(stat_time)
+ORDER BY (symbol, time_window, stat_time)
+TTL stat_time + INTERVAL 180 DAY
+SETTINGS index_granularity = 8192;
+
+CREATE TABLE IF NOT EXISTS ads_feature_publication (
+    fact_id FixedString(64),
+    feature_ts DateTime,
+    acknowledged_at DateTime64(3, 'UTC') DEFAULT now64(3, 'UTC'),
+    CONSTRAINT valid_publication CHECK match(fact_id, '^[0-9a-f]{64}$')
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(feature_ts)
+ORDER BY (fact_id, acknowledged_at)
+TTL feature_ts + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS market_data_source_binding (
+    pipeline LowCardinality(String),
+    topic String,
+    topic_id String,
+    partitions UInt32,
+    contract_version String,
+    bound_at DateTime64(3, 'UTC') DEFAULT now64(3, 'UTC'),
+    CONSTRAINT valid_binding CHECK partitions > 0 AND notEmpty(topic) AND notEmpty(topic_id) AND notEmpty(contract_version)
+) ENGINE = MergeTree()
+ORDER BY (pipeline, bound_at);
+
+CREATE TABLE IF NOT EXISTS ads_model_decision_publication (
+    std_symbol String,
+    decision_id String,
+    decision_ts DateTime,
+    acknowledged_at DateTime64(6, 'UTC'),
+    CONSTRAINT valid_publication CHECK notEmpty(decision_id)
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(decision_ts)
+ORDER BY (std_symbol, decision_id, acknowledged_at)
+TTL decision_ts + INTERVAL 180 DAY;
+
+CREATE VIEW IF NOT EXISTS ads_decision_trace_event AS
 SELECT
+    tenant_id,
     event_time,
     event_type,
     multiIf(
@@ -647,31 +861,26 @@ SELECT
     JSONExtractString(extra_json, 'outcomeLabel') AS outcome_label,
     if(JSONHas(extra_json, 'outcomeEvaluatedAt'), JSONExtractInt(extra_json, 'outcomeEvaluatedAt'), NULL) AS outcome_evaluated_at_ms
 FROM cog_kpi_event
-WHERE (event_origin = 'SERVER' AND event_type IN (
+WHERE tenant_id > 0 AND ((event_origin = 'SERVER' AND event_type IN (
     'agent_chat_response', 'paper_trading_signal', 'alert_brief_generated'
 ))
 OR (event_origin = 'CLIENT' AND event_type IN (
     'agent_chat_feedback', 'alert_action', 'alert_view_duration', 'evidence_drilldown'
-))
+)))
 UNION ALL
 SELECT
-    model_signal.ts AS event_time,
+    toUInt64(0) AS tenant_id,
+    model_signal.decided_at AS event_time,
     'model_signal' AS event_type,
-    concat(
-        'model:',
-        model_signal.std_symbol,
-        ':',
-        model_signal.timeframe,
-        ':',
-        model_signal.model_name,
-        ':',
-        toString(toUnixTimestamp(model_signal.ts))
-    ) AS decision_trace_id,
+    concat(concat('model:', hex(SHA256(toJSONString(tuple(
+        model_signal.std_symbol, model_signal.timeframe, model_signal.model_name,
+        toUnixTimestamp(model_signal.ts), model_signal.model_version, model_signal.feature_version
+    ))))), if(model_signal.decision_id = '', '', concat(':', model_signal.decision_id))) AS decision_trace_id,
     'MODEL_SIGNAL' AS decision_source,
     'SUGGESTION' AS event_role,
     '' AS alert_id,
     model_signal.std_symbol AS symbol,
-    toInt64(toUnixTimestamp(model_signal.ts) * 1000) AS decision_trigger_ts_ms,
+    toUnixTimestamp64Milli(model_signal.decided_at) AS decision_trigger_ts_ms,
     '' AS feedback_action,
     '' AS outcome_mode,
     '' AS risk_metric_type,
@@ -697,26 +906,22 @@ SELECT
     CAST(NULL, 'Nullable(Float64)') AS outcome_max_adverse_excursion_bps,
     '' AS outcome_label,
     CAST(NULL, 'Nullable(Int64)') AS outcome_evaluated_at_ms
-FROM ads_model_signal_1m model_signal
+FROM ads_model_signal_1m AS model_signal FINAL
+WHERE model_signal.model_version != '' AND model_signal.feature_version != ''
 UNION ALL
 SELECT
+    toUInt64(0) AS tenant_id,
     model_outcome.evaluated_at AS event_time,
     'model_signal_outcome' AS event_type,
-    concat(
-        'model:',
-        model_outcome.std_symbol,
-        ':',
-        model_outcome.timeframe,
-        ':',
-        model_outcome.model_name,
-        ':',
-        toString(toUnixTimestamp(model_outcome.signal_ts))
-    ) AS decision_trace_id,
+    concat(concat('model:', hex(SHA256(toJSONString(tuple(
+        model_outcome.std_symbol, model_outcome.timeframe, model_outcome.model_name,
+        toUnixTimestamp(model_outcome.signal_ts), model_outcome.model_version, model_outcome.feature_version
+    ))))), if(model_outcome.decision_id = '', '', concat(':', model_outcome.decision_id))) AS decision_trace_id,
     'MODEL_SIGNAL' AS decision_source,
     'OUTCOME' AS event_role,
     '' AS alert_id,
     model_outcome.std_symbol AS symbol,
-    toInt64(toUnixTimestamp(model_outcome.signal_ts) * 1000) AS decision_trigger_ts_ms,
+    toUnixTimestamp64Milli(model_outcome.decided_at) AS decision_trigger_ts_ms,
     '' AS feedback_action,
     'FIXED_HORIZON' AS outcome_mode,
     'MAX_ADVERSE_EXCURSION' AS risk_metric_type,
@@ -742,12 +947,16 @@ SELECT
     toFloat64(model_outcome.max_adverse_excursion_bps) AS outcome_max_adverse_excursion_bps,
     model_outcome.outcome AS outcome_label,
     toInt64(toUnixTimestamp(model_outcome.evaluated_at) * 1000) AS outcome_evaluated_at_ms
-FROM ads_signal_outcome_eval_1m model_outcome;
+FROM ads_signal_outcome_eval_1m AS model_outcome FINAL
+WHERE model_outcome.model_version != '' AND model_outcome.feature_version != '';
 
--- Paper Trading 建议级 1m fixed-horizon outcome read model
--- 只读 replay：从建议触发 Bar 与下一根 1m Kline 计算收益、方向对齐收益与 MAE；不写回 KPI，不执行交易。
-CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m AS
+CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m AS
+WITH canonical_bars AS (
+    SELECT std_symbol, open_time, close, low, high
+    FROM dws_kline_1m FINAL
+)
 SELECT
+    base.tenant_id,
     base.decision_trace_id,
     base.symbol,
     base.account_id,
@@ -802,6 +1011,7 @@ SELECT
     base.exit_time + INTERVAL 1 MINUTE AS evaluated_at
 FROM (
     SELECT
+        signal.tenant_id,
         signal.decision_trace_id,
         signal.symbol,
         signal.account_id,
@@ -820,10 +1030,10 @@ FROM (
         greatest(toFloat64(entry.high), toFloat64(exit.high)) AS path_high,
         round((toFloat64(exit.close) - toFloat64(entry.close)) / toFloat64(entry.close) * 10000, 4) AS return_bps
     FROM ads_decision_trace_event signal
-    INNER JOIN dws_kline_1m entry
+    INNER JOIN canonical_bars entry
         ON entry.std_symbol = signal.symbol
         AND entry.open_time = toDateTime(intDiv(signal.last_bar_ts_ms, 1000))
-    INNER JOIN dws_kline_1m exit
+    INNER JOIN canonical_bars exit
         ON exit.std_symbol = signal.symbol
         AND exit.open_time = entry.open_time + INTERVAL 1 MINUTE
     WHERE signal.decision_source = 'PAPER_TRADING'
@@ -838,10 +1048,9 @@ FROM (
       AND exit.close > 0
 ) base;
 
--- 决策建议级质量 fact read model
--- 一条 decision_trace_id 汇总建议、反馈、证据交互与 outcome 锚点状态；不计算新的金融结果。
-CREATE OR REPLACE VIEW ads_decision_quality_fact AS
+CREATE VIEW IF NOT EXISTS ads_decision_quality_fact AS
 SELECT
+    tenant_id,
     decision_trace_id,
     argMaxIf(source_decision_source, tuple(event_time, source_decision_trigger_ts_ms), source_decision_source != '') AS decision_source,
     argMaxIf(source_symbol, tuple(event_time, source_decision_trigger_ts_ms), source_symbol != '') AS symbol,
@@ -886,6 +1095,7 @@ FROM (
     SELECT
         event_time,
         event_type,
+        tenant_id,
         decision_trace_id,
         decision_source AS source_decision_source,
         event_role AS source_event_role,
@@ -922,6 +1132,7 @@ FROM (
     SELECT
         evaluated_at AS event_time,
         'paper_trading_fixed_horizon_outcome' AS event_type,
+        tenant_id,
         decision_trace_id,
         'PAPER_TRADING' AS decision_source,
         'OUTCOME' AS event_role,
@@ -956,13 +1167,11 @@ FROM (
     FROM ads_paper_trading_fixed_horizon_outcome_1m
 ) decision_events
 WHERE decision_trace_id != ''
-GROUP BY decision_trace_id;
+GROUP BY tenant_id, decision_trace_id;
 
--- 固定 horizon 决策质量事实
--- 与兼容视图 ads_decision_quality_fact 分离：后者每个 trace 只保留最新 outcome，不能用于跨 horizon 比较。
--- 本视图保持一条 decision_trace_id + outcome_horizon_minutes 一行，并复用建议级元数据。
-CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact AS
+CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact AS
 SELECT
+    base.tenant_id,
     base.decision_trace_id,
     base.decision_source,
     base.symbol,
@@ -985,6 +1194,7 @@ SELECT
 FROM ads_decision_quality_fact base
 INNER JOIN (
     SELECT
+        tenant_id,
         decision_trace_id,
         toUInt16(source_outcome_horizon_minutes) AS outcome_horizon_minutes,
         argMaxIf(source_outcome_return_bps, tuple(event_time, source_outcome_evaluated_at_ms),
@@ -1005,6 +1215,7 @@ INNER JOIN (
     FROM (
         SELECT
             event_time,
+            tenant_id,
             decision_trace_id,
             outcome_horizon_minutes AS source_outcome_horizon_minutes,
             outcome_return_bps AS source_outcome_return_bps,
@@ -1022,6 +1233,7 @@ INNER JOIN (
         UNION ALL
         SELECT
             evaluated_at AS event_time,
+            tenant_id,
             decision_trace_id,
             toInt64(horizon_minutes) AS source_outcome_horizon_minutes,
             return_bps AS source_outcome_return_bps,
@@ -1039,36 +1251,175 @@ INNER JOIN (
         WHERE horizon_minutes > 0
     ) horizon_events
     WHERE decision_trace_id != ''
-    GROUP BY decision_trace_id, source_outcome_horizon_minutes
-) outcome ON outcome.decision_trace_id = base.decision_trace_id
+    GROUP BY tenant_id, decision_trace_id, source_outcome_horizon_minutes
+) outcome ON outcome.tenant_id = base.tenant_id AND outcome.decision_trace_id = base.decision_trace_id
 WHERE base.has_suggestion;
 
-CREATE TABLE IF NOT EXISTS ads_dq_diagnosis (
-    event_time DateTime64(3) CODEC(DoubleDelta, ZSTD(3)),
-    symbol String CODEC(ZSTD(3)),
-    source String CODEC(ZSTD(3)),
-    cause Enum8('clock_skew'=1, 'format_drift'=2, 'seq_gap'=3, 'cross_disagree'=4, 'latency_spike'=5, 'invalid_payload'=6, 'low_dq_score'=7, 'unknown'=99) CODEC(ZSTD(3)),
-    confidence Float32 CODEC(ZSTD(3)),
-    suggested_action String CODEC(ZSTD(3)),
-    evidence_refs Array(String) CODEC(ZSTD(3)),
-    auto_executed Bool CODEC(ZSTD(3)),
-    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(created_at)
-ORDER BY (event_time, symbol, source)
-TTL created_at + INTERVAL 90 DAY;
+CREATE VIEW IF NOT EXISTS ads_model_active_decision AS
+SELECT std_symbol, timeframe, ts, model_name, signal, score,
+       gate_status, gate_action, recommendation_status, updated_at,
+       model_version, feature_version, feature_ts, training_window,
+       decision_id, decision_context_hash, decided_at, evaluation_ts, snapshot_digest, input_json
+FROM ads_model_signal_1m FINAL
+WHERE active_path = 1 AND decision_id != ''
+UNION ALL
+SELECT std_symbol, timeframe, ts, model_name, signal, score,
+       gate_status, gate_action, recommendation_status, updated_at,
+       model_version, feature_version, feature_ts, training_window,
+       '' AS decision_id, '' AS decision_context_hash, toDateTime64(updated_at, 3, 'UTC') AS decided_at,
+       ts AS evaluation_ts, '' AS snapshot_digest, '' AS input_json
+FROM ads_model_signal_active_1m FINAL;
 
-CREATE TABLE IF NOT EXISTS ads_dq_suspect_events (
-    event_id String CODEC(ZSTD(3)),
-    timestamp DateTime CODEC(DoubleDelta, ZSTD(3)),
-    symbol String CODEC(ZSTD(3)),
-    suspect_source String CODEC(ZSTD(3)),
-    source_median Decimal(18, 8) CODEC(ZSTD(3)),
-    consensus_median Decimal(18, 8) CODEC(ZSTD(3)),
-    deviation Decimal(18, 8) CODEC(ZSTD(3)),
-    stddev Decimal(18, 8) CODEC(ZSTD(3)),
-    deviation_sigma Decimal(10, 4) CODEC(ZSTD(3)),
-    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(created_at)
-PARTITION BY toYYYYMM(timestamp)
-ORDER BY (symbol, timestamp, suspect_source, event_id)
-TTL timestamp + INTERVAL 90 DAY;
+CREATE VIEW IF NOT EXISTS v_dws_kline_5m_current AS
+SELECT std_symbol, open_time,
+       tupleElement(payload, 1) AS close_time,
+       tupleElement(payload, 2) AS open,
+       tupleElement(payload, 3) AS high,
+       tupleElement(payload, 4) AS low,
+       tupleElement(payload, 5) AS close,
+       tupleElement(payload, 6) AS volume,
+       tupleElement(payload, 7) AS quote_volume,
+       tupleElement(payload, 8) AS trades,
+       tupleElement(payload, 9) AS version,
+       tupleElement(required_inputs, 1) AS source_times,
+       tupleElement(required_inputs, 2) AS source_revisions,
+       first_available AS updated_at
+FROM (
+    SELECT std_symbol, open_time, required_inputs,
+           argMinIf(tuple(close_time, open, high, low, close, volume, quote_volume, trades, version), updated_at, (source_times, source_revisions) = required_inputs) AS payload,
+           minIf(updated_at, (source_times, source_revisions) = required_inputs) AS first_available
+    FROM (
+        SELECT *, maxMap(source_times, source_revisions) OVER (PARTITION BY std_symbol, open_time) AS required_inputs
+        FROM dws_kline_5m
+    )
+    GROUP BY std_symbol, open_time, required_inputs
+    HAVING throwIf(countIf((source_times, source_revisions) = required_inputs) = 0, 'Candle input revisions require recomputation') = 0
+       AND throwIf(uniqExactIf(tuple(close_time, open, high, low, close, volume, quote_volume, trades, version), (source_times, source_revisions) = required_inputs) > 1, 'Candle input revisions have conflicting measurements') = 0
+);
+
+CREATE VIEW IF NOT EXISTS v_dws_kline_15m_current AS
+SELECT std_symbol, open_time,
+       tupleElement(payload, 1) AS close_time,
+       tupleElement(payload, 2) AS open,
+       tupleElement(payload, 3) AS high,
+       tupleElement(payload, 4) AS low,
+       tupleElement(payload, 5) AS close,
+       tupleElement(payload, 6) AS volume,
+       tupleElement(payload, 7) AS quote_volume,
+       tupleElement(payload, 8) AS trades,
+       tupleElement(payload, 9) AS version,
+       tupleElement(required_inputs, 1) AS source_times,
+       tupleElement(required_inputs, 2) AS source_revisions,
+       first_available AS updated_at
+FROM (
+    SELECT std_symbol, open_time, required_inputs,
+           argMinIf(tuple(close_time, open, high, low, close, volume, quote_volume, trades, version), updated_at, (source_times, source_revisions) = required_inputs) AS payload,
+           minIf(updated_at, (source_times, source_revisions) = required_inputs) AS first_available
+    FROM (
+        SELECT *, maxMap(source_times, source_revisions) OVER (PARTITION BY std_symbol, open_time) AS required_inputs
+        FROM dws_kline_15m
+    )
+    GROUP BY std_symbol, open_time, required_inputs
+    HAVING throwIf(countIf((source_times, source_revisions) = required_inputs) = 0, 'Candle input revisions require recomputation') = 0
+       AND throwIf(uniqExactIf(tuple(close_time, open, high, low, close, volume, quote_volume, trades, version), (source_times, source_revisions) = required_inputs) > 1, 'Candle input revisions have conflicting measurements') = 0
+);
+
+CREATE VIEW IF NOT EXISTS v_dws_kline_1h_current AS
+SELECT std_symbol, open_time,
+       tupleElement(payload, 1) AS close_time,
+       tupleElement(payload, 2) AS open,
+       tupleElement(payload, 3) AS high,
+       tupleElement(payload, 4) AS low,
+       tupleElement(payload, 5) AS close,
+       tupleElement(payload, 6) AS volume,
+       tupleElement(payload, 7) AS quote_volume,
+       tupleElement(payload, 8) AS trades,
+       tupleElement(payload, 9) AS version,
+       tupleElement(required_inputs, 1) AS source_times,
+       tupleElement(required_inputs, 2) AS source_revisions,
+       first_available AS updated_at
+FROM (
+    SELECT std_symbol, open_time, required_inputs,
+           argMinIf(tuple(close_time, open, high, low, close, volume, quote_volume, trades, version), updated_at, (source_times, source_revisions) = required_inputs) AS payload,
+           minIf(updated_at, (source_times, source_revisions) = required_inputs) AS first_available
+    FROM (
+        SELECT *, maxMap(source_times, source_revisions) OVER (PARTITION BY std_symbol, open_time) AS required_inputs
+        FROM dws_kline_1h
+    )
+    GROUP BY std_symbol, open_time, required_inputs
+    HAVING throwIf(countIf((source_times, source_revisions) = required_inputs) = 0, 'Candle input revisions require recomputation') = 0
+       AND throwIf(uniqExactIf(tuple(close_time, open, high, low, close, volume, quote_volume, trades, version), (source_times, source_revisions) = required_inputs) > 1, 'Candle input revisions have conflicting measurements') = 0
+);
+
+CREATE VIEW IF NOT EXISTS v_ads_feature_observations AS
+SELECT facts.*, publications.first_acknowledged, publications.published
+FROM ads_feature_snapshot_1m AS facts
+LEFT JOIN (
+    SELECT fact_id, min(acknowledged_at) AS first_acknowledged, toUInt8(1) AS published
+    FROM ads_feature_publication GROUP BY fact_id
+) AS publications USING (fact_id);
+
+CREATE VIEW IF NOT EXISTS v_ads_feature_snapshot_current AS
+SELECT std_symbol, timeframe, ts, feature_version,
+       tupleElement(payload, 1) AS rsi,
+       tupleElement(payload, 2) AS macd,
+       tupleElement(payload, 3) AS vol,
+       tupleElement(payload, 4) AS macd_ratio,
+       tupleElement(payload, 5) AS realized_volatility_20,
+       tupleElement(payload, 6) AS trend,
+       tupleElement(payload, 7) AS source_window_start,
+       tupleElement(payload, 8) AS source_window_end,
+       tupleElement(payload, 9) AS lookback_bars,
+       tupleElement(payload, 10) AS feature_set_hash,
+       tupleElement(payload, 11) AS closed_at,
+       tupleElement(payload, 12) AS feature_spec_digest,
+       tupleElement(payload, 13) AS fact_id,
+       required_revisions AS source_revisions,
+       first_available AS available_at,
+       first_available AS updated_at
+FROM (
+    SELECT std_symbol, timeframe, ts, feature_version, required_revisions,
+           argMinIf(tuple(rsi, macd, vol, macd_ratio, realized_volatility_20, trend, source_window_start, source_window_end, lookback_bars, feature_set_hash, closed_at, feature_spec_digest, fact_id), greatest(available_at, first_acknowledged), (source_revisions = required_revisions AND ifNull(published, 0) = 1)) AS payload,
+           minIf(greatest(available_at, first_acknowledged), (source_revisions = required_revisions AND ifNull(published, 0) = 1)) AS first_available
+    FROM (
+        SELECT *, maxForEach(source_revisions) OVER (PARTITION BY std_symbol, timeframe, ts, feature_version) AS required_revisions
+        FROM v_ads_feature_observations
+    )
+    GROUP BY std_symbol, timeframe, ts, feature_version, required_revisions
+    HAVING throwIf(countIf((source_revisions = required_revisions AND ifNull(published, 0) = 1)) = 0, 'Feature input revisions require recomputation or publication') = 0
+       AND throwIf(uniqExactIf(feature_set_hash, (source_revisions = required_revisions AND ifNull(published, 0) = 1)) > 1, 'Feature input revisions have conflicting measurements') = 0
+);
+
+CREATE VIEW IF NOT EXISTS v_ads_feature_snapshot_at AS
+SELECT std_symbol, timeframe, ts, feature_version,
+       tupleElement(payload, 1) AS rsi,
+       tupleElement(payload, 2) AS macd,
+       tupleElement(payload, 3) AS vol,
+       tupleElement(payload, 4) AS macd_ratio,
+       tupleElement(payload, 5) AS realized_volatility_20,
+       tupleElement(payload, 6) AS trend,
+       tupleElement(payload, 7) AS source_window_start,
+       tupleElement(payload, 8) AS source_window_end,
+       tupleElement(payload, 9) AS lookback_bars,
+       tupleElement(payload, 10) AS feature_set_hash,
+       tupleElement(payload, 11) AS closed_at,
+       tupleElement(payload, 12) AS feature_spec_digest,
+       tupleElement(payload, 13) AS fact_id,
+       required_revisions AS source_revisions,
+       first_available AS available_at,
+       first_available AS updated_at
+FROM (
+    SELECT std_symbol, timeframe, ts, feature_version, required_revisions,
+           argMinIf(tuple(rsi, macd, vol, macd_ratio, realized_volatility_20, trend, source_window_start, source_window_end, lookback_bars, feature_set_hash, closed_at, feature_spec_digest, fact_id), greatest(available_at, first_acknowledged), (source_revisions = required_revisions AND ifNull(published, 0) = 1)) AS payload,
+           minIf(greatest(available_at, first_acknowledged), (source_revisions = required_revisions AND ifNull(published, 0) = 1)) AS first_available
+    FROM (
+        SELECT *, maxForEach(source_revisions) OVER (PARTITION BY std_symbol, timeframe, ts, feature_version) AS required_revisions
+        FROM v_ads_feature_observations
+        WHERE ifNull(published, 0) = 1
+          AND ts <= {observed_at:DateTime64(3, 'UTC')}
+          AND greatest(available_at, first_acknowledged) <= {observed_at:DateTime64(3, 'UTC')}
+    )
+    GROUP BY std_symbol, timeframe, ts, feature_version, required_revisions
+    HAVING throwIf(countIf((source_revisions = required_revisions AND ifNull(published, 0) = 1)) = 0, 'Feature input revisions require recomputation or publication') = 0
+       AND throwIf(uniqExactIf(feature_set_hash, (source_revisions = required_revisions AND ifNull(published, 0) = 1)) > 1, 'Feature input revisions have conflicting measurements') = 0
+);

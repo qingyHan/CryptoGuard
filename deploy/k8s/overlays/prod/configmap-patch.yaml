@@ -24,7 +24,6 @@ data:
   PG_SSLMODE: "verify-full"
   COGNITION_CASELIB_DATASOURCE_URL: "jdbc:postgresql://${POSTGRES_HOST}:5432/crypto_analysis?sslmode=verify-full&sslrootcert=/etc/cryptoguard/postgres-ca/ca.crt"
   SPRING_DATASOURCE_URL: "${MYSQL_JDBC_URL}"
-  FLYWAY_URL: "${FLYWAY_URL}"
   CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS}"
   COLLECTOR_CORS_ALLOWED_ORIGINS: "${COLLECTOR_CORS_ALLOWED_ORIGINS}"
   SWAGGER_ENABLED: "false"

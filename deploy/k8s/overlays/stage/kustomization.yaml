@@ -23,10 +23,6 @@ patches:
     target:
       kind: NetworkPolicy
       name: allow-api-service
-  - path: external-mysql-egress-patch.yaml
-    target:
-      kind: NetworkPolicy
-      name: allow-mysql-migrator
   - path: external-clickhouse-egress-patch.yaml
     target:
       kind: NetworkPolicy
@@ -90,6 +86,3 @@ images:
   - name: crypto-cognition-py
     newName: ${CRYPTO_STAGE_IMAGE_REGISTRY}/crypto-cognition-py
     digest: ${CRYPTO_STAGE_COGNITION_PY_IMAGE_DIGEST}
-  - name: crypto-mysql-migrator
-    newName: ${CRYPTO_STAGE_IMAGE_REGISTRY}/crypto-mysql-migrator
-    digest: ${CRYPTO_STAGE_MYSQL_MIGRATOR_IMAGE_DIGEST}

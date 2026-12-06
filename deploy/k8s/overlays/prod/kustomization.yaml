@@ -30,9 +30,6 @@ images:
   - name: crypto-cognition-py
     newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py
     digest: ${CRYPTO_COGNITION_PY_IMAGE_DIGEST}
-  - name: crypto-mysql-migrator
-    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-mysql-migrator
-    digest: ${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}
 patches:
   - path: configmap-patch.yaml
   - path: secret-delete-patch.yaml
@@ -50,10 +47,6 @@ patches:
     target:
       kind: NetworkPolicy
       name: allow-api-service
-  - path: external-mysql-egress-patch.yaml
-    target:
-      kind: NetworkPolicy
-      name: allow-mysql-migrator
   - path: external-clickhouse-egress-patch.yaml
     target:
       kind: NetworkPolicy

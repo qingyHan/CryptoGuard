@@ -104,3 +104,7 @@ scope 和有限有效期；Python 只采信签名中的 `userId`，不采信请�
 调用必须有超时和有限重试，非幂等请求不得由传输层盲目重试。
 
 模型兼容客户端关闭 SDK 内置重试，由项目客户端统一执行 `llm_max_retries + 1` 次以内的尝试（每个 provider）。主备降级另计一次 provider 选择；显式 `SECONDARY_ONLY` 成功不标记主模型失败。此次数上限不是整次调查的耗时或费用保证。
+
+### PostgreSQL 初始化
+
+Compose 在 PostgreSQL 空卷上执行 [案例库](../docker/postgres/init/case-library-schema.sql) 和 [会话库](../docker/postgres/init/chat-session-schema.sql) 的当前定义。使用外部 PostgreSQL 时，在启动侧车前将两份初始化 SQL 应用到目标空库，并向侧车账号授予会话表的读写权限。侧车启动只验证会话定义。

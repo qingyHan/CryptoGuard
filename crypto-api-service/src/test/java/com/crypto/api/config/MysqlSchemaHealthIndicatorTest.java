@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -27,37 +26,7 @@ class MysqlSchemaHealthIndicatorTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    void shouldAcceptMinimumAndForwardCompatibleSchemaHeads() {
-        for (String version : new String[] {"20261104", "20261104.1", "20261105"}) {
-            when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn(version);
-            when(jdbcTemplate.queryForMap(
-                    anyString(),
-                    eq("migration_runner@%"),
-                    eq("migration_runner@%"),
-                    eq("migration_runner@%")))
-                    .thenReturn(readyContract());
-
-            Health health = new MysqlSchemaHealthIndicator(jdbcTemplate, "migration_runner@%").health();
-
-            assertEquals(Status.UP, health.getStatus());
-            assertEquals(version, health.getDetails().get("latestSuccessfulVersion"));
-        }
-    }
-
-    @Test
-    void shouldRejectSchemaHeadWithoutBacktestJobsMigration() {
-        // 上一个迁移头（V20260917）没有 backtest_jobs：回测任务无法落库，API 不得就绪
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20260917");
-
-        Health health = new MysqlSchemaHealthIndicator(jdbcTemplate, "migration_runner@%").health();
-
-        assertEquals(Status.DOWN, health.getStatus());
-        assertEquals("incompatible_migration_version", health.getDetails().get("reason"));
-    }
-
-    @Test
     void shouldRejectMissingBacktestJobsTable() {
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20261104");
         Map<String, Object> contract = readyContract();
         contract.put("backtest_jobs_ready", 0L);
         when(jdbcTemplate.queryForMap(
@@ -74,33 +43,7 @@ class MysqlSchemaHealthIndicatorTest {
     }
 
     @Test
-    void shouldRejectSchemaHeadBelowMinimumBeforeSchemaInspection() {
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20260810");
-
-        Health health = new MysqlSchemaHealthIndicator(jdbcTemplate, "migration_runner@%").health();
-
-        assertEquals(Status.DOWN, health.getStatus());
-        assertEquals("incompatible_migration_version", health.getDetails().get("reason"));
-        verify(jdbcTemplate).queryForObject(anyString(), eq(String.class));
-        verifyNoMoreInteractions(jdbcTemplate);
-    }
-
-    @Test
-    void shouldFailClosedForMalformedOrOverflowingSchemaVersion() {
-        for (String version : new String[] {"20260811.1.2", "999999999999999999999"}) {
-            org.mockito.Mockito.reset(jdbcTemplate);
-            when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn(version);
-
-            Health health = new MysqlSchemaHealthIndicator(jdbcTemplate, "migration_runner@%").health();
-
-            assertEquals(Status.DOWN, health.getStatus());
-            assertEquals("incompatible_migration_version", health.getDetails().get("reason"));
-        }
-    }
-
-    @Test
     void shouldRejectMissingCriticalSchemaContract() {
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20261104");
         Map<String, Object> contract = readyContract();
         contract.put("training_lease_index_ready", 0L);
         when(jdbcTemplate.queryForMap(
@@ -119,7 +62,6 @@ class MysqlSchemaHealthIndicatorTest {
 
     @Test
     void shouldRejectRootOwnedOrMissingSchemaObjects() {
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20261104");
         Map<String, Object> contract = readyContract();
         contract.put("cleanup_routine_ownership_ready", 0L);
         when(jdbcTemplate.queryForMap(
@@ -138,7 +80,6 @@ class MysqlSchemaHealthIndicatorTest {
 
     @Test
     void shouldBindExpectedMigrationPrincipalIntoEveryOwnershipCheck() {
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class))).thenReturn("20261104");
         when(jdbcTemplate.queryForMap(
                 anyString(),
                 eq("expected_migrator@10.%"),
@@ -169,20 +110,23 @@ class MysqlSchemaHealthIndicatorTest {
 
     @Test
     void shouldFailClosedWithoutLeakingDatabaseErrorText() {
-        when(jdbcTemplate.queryForObject(anyString(), eq(String.class)))
+        when(jdbcTemplate.queryForMap(
+                anyString(),
+                eq("migration_runner@%"),
+                eq("migration_runner@%"),
+                eq("migration_runner@%")))
                 .thenThrow(new IllegalStateException("jdbc:mysql://secret-user:secret-password@db"));
 
         Health health = new MysqlSchemaHealthIndicator(jdbcTemplate, "migration_runner@%").health();
 
         assertEquals(Status.DOWN, health.getStatus());
-        assertEquals("schema_history_unavailable", health.getDetails().get("reason"));
+        assertEquals("schema_metadata_unavailable", health.getDetails().get("reason"));
         assertEquals("IllegalStateException", health.getDetails().get("errorType"));
         assertFalse(health.getDetails().toString().contains("secret-password"));
     }
 
     private Map<String, Object> readyContract() {
         Map<String, Object> contract = new LinkedHashMap<>();
-        contract.put("history_clean", 1L);
         contract.put("alert_outbox_ready", 1L);
         contract.put("alert_receipt_ready", 1L);
         contract.put("backtest_jobs_ready", 1L);

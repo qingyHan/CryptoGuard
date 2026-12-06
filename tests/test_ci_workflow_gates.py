@@ -69,24 +69,11 @@ def test_ci_runs_repository_governance_tests():
     )
 
 
-def test_ci_qualifies_mysql_migrations_with_dedicated_principal_and_multiarch_base():
-    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    migrator = (ROOT / "docker" / "mysql" / "Dockerfile.migrator").read_text(
-        encoding="utf-8"
-    )
-
-    assert "CREATE USER 'migration_runner'@'%'" in workflow
-    assert "GRANT ALL PRIVILEGES ON crypto_analysis.*" in workflow
-    assert "-e FLYWAY_USER=migration_runner" in workflow
-    assert "-e FLYWAY_USER=root" not in workflow
-    assert "--platform linux/amd64,linux/arm64" in workflow
-    assert "python3 tools/quality/verify_mysql_migrator_oci.py" in workflow
-    assert "path: ${{ runner.temp }}/mysql-migrator-audit" in workflow
-    assert (
-        "flyway/flyway:13.13.0-alpine@"
-        "sha256:ebea270d71794bf0fd2bd4d0282dd12be324d0efc0a55a81c0f654180591c124"
-        in migrator
-    )
+def test_ci_runs_real_database_initialization():
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "MysqlInitializationIntegrationTest test" in workflow
+    assert "ClickHouse clean initialization integration gate" in workflow
+    assert "docker/clickhouse/init-schema.sh:/docker-entrypoint-initdb.d/" in workflow
 
 
 def test_ci_provides_local_discovery_for_offline_kubectl_client_dry_runs():
@@ -170,7 +157,7 @@ def test_surefire_preserves_jacoco_agent_instead_of_overwriting_argline():
     """Mockito/ByteBuddy agent 必须追加到 JaCoCo 生成的 argLine。"""
     root_pom = (ROOT / "pom.xml").read_text(encoding="utf-8")
 
-    assert "<argLine>@{argLine} -javaagent:" in root_pom
+    assert '<argLine>@{argLine} "-javaagent:' in root_pom
 
 
 def test_ci_runs_one_java_reactor_install_with_coverage_and_spotbugs_ratchets():

@@ -10,14 +10,11 @@ param(
     [string]$CollectorImageDigest = "",
     [string]$FrontendImageDigest = "",
     [string]$CognitionPyImageDigest = "",
-    [string]$MysqlMigratorImageDigest = "",
     [string]$GitRepoUrl = "",
     [string]$GitRevision = "",
     [string]$GitReleaseRef = "",
     [string]$MysqlJdbcUrl = "",
-    [string]$FlywayUrl = "",
     [string]$MysqlEgressCidr = "",
-    [string]$MysqlMigrationUser = "",
     [string]$MysqlMigrationDefiner = "",
     [string]$ClickHouseHost = "",
     [string]$ClickHouseEgressCidr = "",
@@ -341,24 +338,7 @@ function Test-BoundedIpv4Cidr {
     return ($address % $blockSize) -eq 0
 }
 
-function Get-MysqlJdbcEndpoint {
-    param([string]$Value)
-    $match = [regex]::Match(
-        $Value,
-        "(?i)^jdbc:mysql://(?<host>[^/:?#]+)(?::(?<port>[0-9]+))?/(?<database>[^/?#]+)"
-    )
-    if (-not $match.Success) {
-        return ""
-    }
-    $port = if ([string]::IsNullOrWhiteSpace($match.Groups["port"].Value)) {
-        "3306"
-    } else {
-        $match.Groups["port"].Value
-    }
-    return "$($match.Groups['host'].Value.ToLowerInvariant())|$port|$($match.Groups['database'].Value)"
-}
-
-function Get-MaskedFlywayUrl {
+function Get-MaskedMysqlJdbcUrl {
     param([string]$Value)
     if ([string]::IsNullOrWhiteSpace($Value)) {
         return ""
@@ -422,14 +402,11 @@ $resolved = [ordered]@{
     CollectorImageDigest = Resolve-ReadinessValue -Primary $CollectorImageDigest -EnvName "CRYPTO_COLLECTOR_IMAGE_DIGEST"
     FrontendImageDigest = Resolve-ReadinessValue -Primary $FrontendImageDigest -EnvName "CRYPTO_FRONTEND_IMAGE_DIGEST"
     CognitionPyImageDigest = Resolve-ReadinessValue -Primary $CognitionPyImageDigest -EnvName "CRYPTO_COGNITION_PY_IMAGE_DIGEST"
-    MysqlMigratorImageDigest = Resolve-ReadinessValue -Primary $MysqlMigratorImageDigest -EnvName "CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST"
     GitRepoUrl = Resolve-ReadinessValue -Primary $GitRepoUrl -EnvName "CRYPTO_GIT_REPO_URL"
     GitRevision = Resolve-ReadinessValue -Primary $GitRevision -EnvName "CRYPTO_GIT_REVISION"
     GitReleaseRef = Resolve-ReadinessValue -Primary $GitReleaseRef -EnvName "CRYPTO_GIT_RELEASE_REF"
     MysqlJdbcUrl = Resolve-ReadinessValue -Primary $MysqlJdbcUrl -EnvName "MYSQL_JDBC_URL"
-    FlywayUrl = Resolve-ReadinessValue -Primary $FlywayUrl -EnvName "FLYWAY_URL"
     MysqlEgressCidr = Resolve-ReadinessValue -Primary $MysqlEgressCidr -EnvName "MYSQL_EGRESS_CIDR"
-    MysqlMigrationUser = Resolve-ReadinessValue -Primary $MysqlMigrationUser -EnvName "MYSQL_MIGRATION_USER"
     MysqlMigrationDefiner = Resolve-ReadinessValue -Primary $MysqlMigrationDefiner -EnvName "MYSQL_MIGRATION_DEFINER"
     ClickHouseHost = Resolve-ReadinessValue -Primary $ClickHouseHost -EnvName "CLICKHOUSE_HOST"
     ClickHouseEgressCidr = Resolve-ReadinessValue -Primary $ClickHouseEgressCidr -EnvName "CLICKHOUSE_EGRESS_CIDR"
@@ -471,26 +448,12 @@ Test-ImageDigest -Name "CRYPTO_API_IMAGE_DIGEST" -Value $resolved.ApiImageDigest
 Test-ImageDigest -Name "CRYPTO_COLLECTOR_IMAGE_DIGEST" -Value $resolved.CollectorImageDigest -Failures $failures
 Test-ImageDigest -Name "CRYPTO_FRONTEND_IMAGE_DIGEST" -Value $resolved.FrontendImageDigest -Failures $failures
 Test-ImageDigest -Name "CRYPTO_COGNITION_PY_IMAGE_DIGEST" -Value $resolved.CognitionPyImageDigest -Failures $failures
-Test-ImageDigest -Name "CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST" -Value $resolved.MysqlMigratorImageDigest -Failures $failures
 Test-MysqlJdbcUrl -Name "MYSQL_JDBC_URL" -Value $resolved.MysqlJdbcUrl -Failures $failures
-Test-MysqlJdbcUrl -Name "FLYWAY_URL" -Value $resolved.FlywayUrl -Failures $failures
-$apiMysqlEndpoint = Get-MysqlJdbcEndpoint -Value $resolved.MysqlJdbcUrl
-$flywayMysqlEndpoint = Get-MysqlJdbcEndpoint -Value $resolved.FlywayUrl
-if ([string]::IsNullOrWhiteSpace($apiMysqlEndpoint) -or
-    $apiMysqlEndpoint -cne $flywayMysqlEndpoint) {
-    Add-Failure -Failures $failures -Message "MYSQL_JDBC_URL and FLYWAY_URL must target the same host, port, and database"
-}
 if (-not (Test-BoundedIpv4Cidr -Value $resolved.MysqlEgressCidr)) {
     Add-Failure -Failures $failures -Message "MYSQL_EGRESS_CIDR must be an explicit network-aligned IPv4 CIDR between /16 and /32"
 }
-if ($resolved.MysqlMigrationUser -notmatch "^[A-Za-z0-9_]{1,32}$" -or
-    $resolved.MysqlMigrationUser -eq "crypto_app" -or
-    $resolved.MysqlMigrationUser -eq "root") {
-    Add-Failure -Failures $failures -Message "MYSQL_MIGRATION_USER must be a dedicated valid MySQL user name"
-}
-if ($resolved.MysqlMigrationDefiner -notmatch "^[A-Za-z0-9_]{1,32}@[A-Za-z0-9_.:%-]{1,255}$" -or
-    -not $resolved.MysqlMigrationDefiner.StartsWith("$($resolved.MysqlMigrationUser)@", [System.StringComparison]::OrdinalIgnoreCase)) {
-    Add-Failure -Failures $failures -Message "MYSQL_MIGRATION_DEFINER must contain MYSQL_MIGRATION_USER and its managed MySQL account host"
+if ($resolved.MysqlMigrationDefiner -notmatch "^(?!root@|crypto_app@)[A-Za-z0-9_]{1,32}@[A-Za-z0-9_.:%-]{1,255}$") {
+    Add-Failure -Failures $failures -Message "MYSQL_MIGRATION_DEFINER must identify a dedicated MySQL schema owner"
 }
 Test-ExternalDnsHost -Name "CLICKHOUSE_HOST" -Value $resolved.ClickHouseHost -Failures $failures
 Test-ExternalDnsHost -Name "REDIS_HOST" -Value $resolved.RedisHost -Failures $failures
@@ -583,9 +546,7 @@ if ((Test-Path $OverlayPath) -and $failures.Count -eq 0) {
             '${CRYPTO_COLLECTOR_IMAGE_DIGEST}' = $resolved.CollectorImageDigest
             '${CRYPTO_FRONTEND_IMAGE_DIGEST}' = $resolved.FrontendImageDigest
             '${CRYPTO_COGNITION_PY_IMAGE_DIGEST}' = $resolved.CognitionPyImageDigest
-            '${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}' = $resolved.MysqlMigratorImageDigest
             '${MYSQL_JDBC_URL}' = $resolved.MysqlJdbcUrl
-            '${FLYWAY_URL}' = $resolved.FlywayUrl
             '${MYSQL_EGRESS_CIDR}' = $resolved.MysqlEgressCidr
             '${MYSQL_MIGRATION_DEFINER}' = $resolved.MysqlMigrationDefiner
             '${CLICKHOUSE_HOST}' = $resolved.ClickHouseHost
@@ -738,8 +699,7 @@ if ($failures.Count -eq 0) {
         [ordered]@{ Kind = "Deployment"; Name = "crypto-api"; Container = "crypto-api"; Image = "$($resolved.ImageRegistry)/crypto-api@$($resolved.ApiImageDigest)" },
         [ordered]@{ Kind = "Deployment"; Name = "crypto-collector"; Container = "crypto-collector"; Image = "$($resolved.ImageRegistry)/crypto-collector@$($resolved.CollectorImageDigest)" },
         [ordered]@{ Kind = "Deployment"; Name = "crypto-frontend"; Container = "crypto-frontend"; Image = "$($resolved.ImageRegistry)/crypto-frontend@$($resolved.FrontendImageDigest)" },
-        [ordered]@{ Kind = "Deployment"; Name = "crypto-cognition-py"; Container = "crypto-cognition-py"; Image = "$($resolved.ImageRegistry)/crypto-cognition-py@$($resolved.CognitionPyImageDigest)" },
-        [ordered]@{ Kind = "Job"; Name = "crypto-mysql-migrator"; Container = "migrator"; Image = "$($resolved.ImageRegistry)/crypto-mysql-migrator@$($resolved.MysqlMigratorImageDigest)" }
+        [ordered]@{ Kind = "Deployment"; Name = "crypto-cognition-py"; Container = "crypto-cognition-py"; Image = "$($resolved.ImageRegistry)/crypto-cognition-py@$($resolved.CognitionPyImageDigest)" }
     )
     foreach ($expectedImage in $expectedImages) {
         $resourceDocument = Get-ManifestDocument `
@@ -940,14 +900,11 @@ $masked = [ordered]@{
     CollectorImageDigest = $resolved.CollectorImageDigest
     FrontendImageDigest = $resolved.FrontendImageDigest
     CognitionPyImageDigest = $resolved.CognitionPyImageDigest
-    MysqlMigratorImageDigest = $resolved.MysqlMigratorImageDigest
     GitRepoUrl = $resolved.GitRepoUrl
     GitRevision = $resolved.GitRevision
     GitReleaseRef = $resolved.GitReleaseRef
-    MysqlJdbcUrl = Get-MaskedFlywayUrl -Value $resolved.MysqlJdbcUrl
-    FlywayUrl = Get-MaskedFlywayUrl -Value $resolved.FlywayUrl
+    MysqlJdbcUrl = Get-MaskedMysqlJdbcUrl -Value $resolved.MysqlJdbcUrl
     MysqlEgressCidr = $resolved.MysqlEgressCidr
-    MysqlMigrationUser = $resolved.MysqlMigrationUser
     MysqlMigrationDefiner = $resolved.MysqlMigrationDefiner
     ClickHouseHost = $resolved.ClickHouseHost
     ClickHouseEgressCidr = $resolved.ClickHouseEgressCidr

@@ -41,8 +41,6 @@
 # Docker
 Dockerfile text eol=lf
 docker-compose*.yml text
-docker/clickhouse/Dockerfile.migrator text eol=lf
-docker/clickhouse/clickhouse-record-migration.sql text eol=lf
 docker/clickhouse/init/*.sql text eol=lf
 
 # Kubernetes

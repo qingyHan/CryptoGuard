@@ -18,7 +18,7 @@ import com.crypto.api.security.JwtTokenProvider;
 import com.crypto.api.security.SecurityConfigProperties;
 import com.crypto.api.security.RevocationStoreUnavailableException;
 import com.crypto.common.utils.DateTimeUtil;
-import org.flywaydb.core.Flyway;
+import com.crypto.api.testfixture.MysqlTestDatabase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -38,7 +38,6 @@ import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -179,8 +178,7 @@ class AuthTransactionMysqlIntegrationTest {
             dataSource.setPassword(System.getProperty("test.alert.mysql.password"));
             dataSource.setMaxActive(2);
             dataSource.setMaxWait(1000);
-            Flyway.configure().dataSource(dataSource).locations("filesystem:"
-                    + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+            MysqlTestDatabase.initializeSchema(dataSource);
             dataSource.setMaxActive(1);
             var config = new MybatisConfiguration();
             config.setMapUnderscoreToCamelCase(true);

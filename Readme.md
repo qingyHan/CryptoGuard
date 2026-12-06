@@ -50,6 +50,8 @@ FRONTEND_MODE=docker bash scripts/start-local.sh
 并复用已有数据卷。已构建产物明确无需重建时可设置
 `SKIP_MAVEN_BUILD=true`；跳过 Flink 作业提交可设置 `SKIP_FLINK_SUBMIT=true`。
 
+MySQL、ClickHouse 和 PostgreSQL 从空卷启动时载入当前表结构与初始设置。开发期间若表结构变化，停止受影响的服务，删掉对应的本地旧卷后重新启动。若行情处理口径变化，一并重置相关 Kafka 数据和 Flink 检查点，从交易所重新采集。应用运行中的重启仍沿用当前检查点恢复。
+
 停止服务（保留数据卷）：
 
 ```bash

@@ -21,14 +21,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** API 只读取模式元数据。变更由部署迁移或停写维护执行。 */
+/** API 只读取模式元数据。由环境初始化脚本建立数据库对象。 */
 @Slf4j
 @Service
 public class ClickHouseSchemaInitializer {
 
     static final String SHARED_SCHEMA_RESOURCE_PATH = "db/clickhouse/schema-00-layered.sql";
     private static final Pattern DECLARATION = Pattern.compile(
-            "^[ \\t]*CREATE[ \\t]+(TABLE IF NOT EXISTS|OR REPLACE TABLE|OR REPLACE VIEW)[ \\t]+([a-z_][a-z0-9_]*)\\b",
+            "^[ \\t]*CREATE[ \\t]+(TABLE IF NOT EXISTS|VIEW IF NOT EXISTS)[ \\t]+([a-z_][a-z0-9_]*)\\b",
             Pattern.MULTILINE);
 
     private static final List<String> KLINE_COLUMNS = List.of(
@@ -79,21 +79,16 @@ public class ClickHouseSchemaInitializer {
             MarketDataTables.FEATURE_PUBLICATIONS, MarketDataTables.SOURCE_BINDING, "ads_model_decision_publication", "cog_narrative_reports");
 
     private final JdbcTemplate jdbc;
-    private final List<Resource> sharedSchemas;
+    private final Resource schema;
 
     @Autowired
     public ClickHouseSchemaInitializer(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate jdbc) {
-        this(jdbc, new ClassPathResource(SHARED_SCHEMA_RESOURCE_PATH),
-                new ClassPathResource("db/clickhouse/schema-02-ops-diagnosis.sql"),
-                new ClassPathResource("db/clickhouse/schema-03-narrative-reports.sql"),
-                new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"),
-                new ClassPathResource("db/clickhouse/schema-v202612010001-market-data-revisions.sql"),
-                new ClassPathResource("db/clickhouse/schema-v202612050001-model-decision-publication.sql"));
+        this(jdbc, new ClassPathResource(SHARED_SCHEMA_RESOURCE_PATH));
     }
 
-    ClickHouseSchemaInitializer(JdbcTemplate jdbc, Resource... sharedSchemas) {
+    ClickHouseSchemaInitializer(JdbcTemplate jdbc, Resource schema) {
         this.jdbc = jdbc;
-        this.sharedSchemas = List.of(sharedSchemas);
+        this.schema = schema;
     }
 
     @PostConstruct
@@ -226,14 +221,12 @@ public class ClickHouseSchemaInitializer {
 
     Map<String, Boolean> expectedObjects() {
         Map<String, Boolean> objects = new LinkedHashMap<>();
-        for (Resource sharedSchema : sharedSchemas) {
-            try {
-                String sql = sharedSchema.getContentAsString(StandardCharsets.UTF_8);
-                DECLARATION.matcher(sql).results()
-                        .forEach(match -> objects.put(match.group(2), "OR REPLACE VIEW".equals(match.group(1))));
-            } catch (IOException ex) {
-                throw new IllegalStateException("Cannot read shared ClickHouse schema: " + sharedSchema.getDescription(), ex);
-            }
+        try {
+            String sql = schema.getContentAsString(StandardCharsets.UTF_8);
+            DECLARATION.matcher(sql).results()
+                    .forEach(match -> objects.put(match.group(2), "VIEW IF NOT EXISTS".equals(match.group(1))));
+        } catch (IOException ex) {
+            throw new IllegalStateException("Cannot read ClickHouse schema: " + schema.getDescription(), ex);
         }
         if (objects.isEmpty()) {
             throw new IllegalStateException("No objects found in shared ClickHouse schema");

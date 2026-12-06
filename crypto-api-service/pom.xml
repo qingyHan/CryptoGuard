@@ -220,18 +220,6 @@
             <artifactId>testcontainers-junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
-        <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-core</artifactId>
-            <version>13.2.0</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-mysql</artifactId>
-            <version>13.2.0</version>
-            <scope>test</scope>
-        </dependency>
 
         <!-- Configuration Processor -->
         <dependency>
@@ -258,12 +246,6 @@
                 <directory>${project.basedir}/../docker/clickhouse/init</directory>
                 <includes>
                     <include>schema-00-layered.sql</include>
-                    <include>schema-02-ops-diagnosis.sql</include>
-                    <include>schema-03-narrative-reports.sql</include>
-                    <include>schema-v202611110001-model-outcome-identity.sql</include>
-                    <include>schema-v202611110002-model-decision-lineage.sql</include>
-                    <include>schema-v202612010001-market-data-revisions.sql</include>
-                    <include>schema-v202612050001-model-decision-publication.sql</include>
                 </includes>
                 <targetPath>db/clickhouse</targetPath>
             </resource>
@@ -276,13 +258,6 @@
             </testResource>
             <testResource>
                 <directory>src/test/resources</directory>
-            </testResource>
-            <testResource>
-                <directory>${project.basedir}/../docker/clickhouse/init</directory>
-                <includes>
-                    <include>schema-*.sql</include>
-                </includes>
-                <targetPath>db/clickhouse</targetPath>
             </testResource>
         </testResources>
         <plugins>

@@ -168,9 +168,9 @@ def test_signal_outcome_schema_exposes_mae_fact_column():
         "crypto-api-service/src/main/java/com/crypto/api/repository/FeatureModelRepository.java"
     )
 
-    assert "max_adverse_excursion_bps Decimal(12, 4)" in ddl
-    assert "ALTER TABLE ads_signal_outcome_eval_1m" in ddl
-    assert "ADD COLUMN IF NOT EXISTS max_adverse_excursion_bps Decimal(12, 4)" in ddl
+    start = ddl.index("CREATE TABLE IF NOT EXISTS ads_signal_outcome_eval_1m (")
+    end = ddl.index("ENGINE =", start)
+    assert "max_adverse_excursion_bps Decimal(12, 4)" in ddl[start:end]
     assert '"max_adverse_excursion_bps"' in release_gate
     assert "max_adverse_excursion_bps" in repository
 
@@ -241,11 +241,11 @@ def test_decision_trace_event_read_model_normalizes_existing_kpi_events():
         "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
     )
 
-    assert "CREATE OR REPLACE VIEW ads_decision_trace_event" in ddl
+    assert "CREATE VIEW IF NOT EXISTS ads_decision_trace_event" in ddl
     assert "cog_kpi_event" in ddl
     assert "UNION ALL" in ddl
-    assert "FROM ads_model_signal_1m model_signal" in ddl
-    assert "FROM ads_signal_outcome_eval_1m model_outcome" in ddl
+    assert "FROM ads_model_signal_1m AS model_signal FINAL" in ddl
+    assert "FROM ads_signal_outcome_eval_1m AS model_outcome FINAL" in ddl
     assert "'MODEL_SIGNAL'" in ddl
     assert "'model_signal'" in ddl
     assert "'model_signal_outcome'" in ddl
@@ -352,17 +352,17 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
         "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
     )
 
-    assert "CREATE OR REPLACE VIEW ads_decision_quality_fact" in ddl
-    trace_view_index = ddl.index("CREATE OR REPLACE VIEW ads_decision_trace_event")
+    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_fact" in ddl
+    trace_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_trace_event")
     fixed_horizon_view_index = ddl.index(
-        "CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m"
+        "CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m"
     )
-    fact_view_index = ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_fact")
+    fact_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact")
     assert trace_view_index < fixed_horizon_view_index < fact_view_index
     assert "FROM ads_decision_trace_event" in ddl
     assert "SELECT * FROM ads_decision_trace_event" not in ddl
     for expression in [
-        "SELECT\n        event_time,\n        event_type,\n        decision_trace_id",
+        "SELECT\n        event_time,\n        event_type,\n        tenant_id,\n        decision_trace_id",
         "outcome_evaluated_at_ms\n    FROM ads_decision_trace_event",
         "'paper_trading_fixed_horizon_outcome' AS event_type",
         "'PAPER_TRADING' AS decision_source",
@@ -371,7 +371,7 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
         "toInt64(toUnixTimestamp(evaluated_at) * 1000) AS outcome_evaluated_at_ms",
     ]:
         assert expression in ddl
-    assert "GROUP BY decision_trace_id" in ddl
+    assert "GROUP BY tenant_id, decision_trace_id" in ddl
     assert "tuple(event_time, source_decision_trigger_ts_ms)" in ddl
     for expression in [
         "argMaxIf(source_decision_source, tuple(event_time, source_decision_trigger_ts_ms), source_decision_source != '') AS decision_source",
@@ -457,13 +457,8 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
     assert '"ads_decision_quality_fact"' in release_gate
 
 
-def test_decision_quality_read_models_are_recreated_for_existing_volumes():
-    """已有 volume 上的视图定义随 schema 刷新。
-
-    C-12：此前用「先按依赖倒序 DROP VIEW、再 CREATE VIEW IF NOT EXISTS」实现，重启期间视图短暂缺失，原断言
-    断言的正是这种先删后建；现改为 CREATE OR REPLACE VIEW 原地替换，同样刷新旧定义且视图不会缺失。
-    断言改为：没有 DROP VIEW，四个视图都用 CREATE OR REPLACE，并按依赖顺序创建。
-    """
+def test_decision_quality_read_models_initialize_in_dependency_order():
+    """空库初始化必须先建被依赖的视图。"""
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
 
     create_view_order = [
@@ -475,10 +470,9 @@ def test_decision_quality_read_models_are_recreated_for_existing_volumes():
 
     for view in create_view_order:
         assert f"DROP VIEW IF EXISTS {view}" not in ddl
-        assert f"CREATE VIEW IF NOT EXISTS {view}" not in ddl
-        assert f"CREATE OR REPLACE VIEW {view} AS" in ddl
+        assert f"CREATE VIEW IF NOT EXISTS {view} AS" in ddl
     create_indexes = [
-        ddl.index(f"CREATE OR REPLACE VIEW {view}") for view in create_view_order
+        ddl.index(f"CREATE VIEW IF NOT EXISTS {view}") for view in create_view_order
     ]
     assert create_indexes == sorted(create_indexes)
 
@@ -489,14 +483,15 @@ def test_decision_quality_horizon_fact_preserves_each_outcome_window():
         "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
     )
 
-    assert "CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact" in ddl
+    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact" in ddl
     horizon_view = ddl[
-        ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact") :
+        ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact") :
     ]
     assert "FROM ads_decision_quality_fact base" in horizon_view
     assert "FROM ads_decision_trace_event" in horizon_view
     assert "FROM ads_paper_trading_fixed_horizon_outcome_1m" in horizon_view
-    assert "GROUP BY decision_trace_id, source_outcome_horizon_minutes" in horizon_view
+    assert "GROUP BY tenant_id, decision_trace_id, source_outcome_horizon_minutes" in horizon_view
+    assert "outcome.tenant_id = base.tenant_id" in horizon_view
     assert "outcome.decision_trace_id = base.decision_trace_id" in horizon_view
     assert "WHERE base.has_suggestion" in horizon_view
     assert '"ads_decision_quality_horizon_fact"' in release_gate
@@ -658,7 +653,7 @@ def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
     assert "tuple(event_time, source_decision_trigger_ts_ms)" in ddl
     assert (
         "tuple(event_time, decision_trigger_ts_ms)"
-        not in ddl[ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_fact") :]
+        not in ddl[ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact") :]
     )
 
 
@@ -668,10 +663,11 @@ def test_paper_trading_fixed_horizon_outcome_view_replays_one_minute_klines():
         "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
     )
 
-    assert "CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m" in ddl
+    assert "CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m" in ddl
     assert "FROM ads_decision_trace_event" in ddl
-    assert "INNER JOIN dws_kline_1m entry" in ddl
-    assert "INNER JOIN dws_kline_1m exit" in ddl
+    assert "FROM dws_kline_1m FINAL" in ddl
+    assert "INNER JOIN canonical_bars entry" in ddl
+    assert "INNER JOIN canonical_bars exit" in ddl
     assert "entry.open_time = toDateTime(intDiv(signal.last_bar_ts_ms, 1000))" in ddl
     assert "exit.open_time = entry.open_time + INTERVAL 1 MINUTE" in ddl
     assert "signal.feed_mode = 'REALTIME'" in ddl

@@ -84,6 +84,8 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
+      MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}
+      MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}
       MYSQL_DATABASE: crypto_analysis
       TZ: Asia/Shanghai
       LANG: C.UTF-8
@@ -91,11 +93,8 @@ services:
       - "127.0.0.1:23307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      # Database/schema DDL and application principals are provisioned by the
-      # one-shot mysql-principal-init and mysql-migrator services below. Keeping
-      # the server entrypoint free of project scripts makes a fresh-volume
-      # bootstrap deterministic and avoids requiring migration credentials in
-      # the database container itself.
+      - ./docker/mysql/init-schema.sh:/docker-entrypoint-initdb.d/20-cryptoguard.sh:ro
+      - ./docker/mysql/init/schema.sql:/opt/cryptoguard/schema.sql:ro
     command: >
       --default-authentication-plugin=mysql_native_password 
       --character-set-server=utf8mb4 
@@ -105,41 +104,13 @@ services:
       - crypto-network
     healthcheck:
       test:
-        [
-          "CMD",
-          "mysql",
-          "-u",
-          "root",
-          "-p${MYSQL_ROOT_PASSWORD}",
-          "-e",
-          "SELECT 1",
-        ]
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_APP_PASSWORD" mysql --host=mysql --user=crypto_app
+          --database="$$MYSQL_DATABASE" --execute='SELECT 1 FROM v_unread_alerts_summary LIMIT 0'
       interval: 10s
       timeout: 5s
       retries: 10
-    logging: *default-logging
-
-  mysql-principal-init:
-    image: mysql:8.0
-    container_name: crypto-mysql-principal-init
-    environment:
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
-      MYSQL_DATABASE: crypto_analysis
-      MYSQL_ADMIN_USER: root
-      MYSQL_ADMIN_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}
-      MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}
-      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
-    entrypoint: ["/bin/sh", "/usr/local/bin/reconcile-app-principal.sh"]
-    volumes:
-      - ./docker/mysql/init/reconcile-app-principal.sh:/usr/local/bin/reconcile-app-principal.sh:ro
-    networks:
-      - crypto-network
-    depends_on:
-      mysql:
-        condition: service_healthy
-    restart: "no"
     logging: *default-logging
 
   # ========================================
@@ -160,38 +131,22 @@ services:
       - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      # 首次启动时自动执行 /docker-entrypoint-initdb.d/*.sql：启用 pgvector 扩展 + 建 cog_case_library
+      # 空卷首次启动时建立向量案例库、对话会话和检查点。
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d crypto_analysis"]
+      test:
+        - CMD-SHELL
+        - >-
+          [ "$$(PGPASSWORD="$$POSTGRES_PASSWORD" psql --host=postgres --username="$$POSTGRES_USER"
+          --dbname="$$POSTGRES_DB" --tuples-only --no-align --command="SELECT
+          to_regclass('public.cog_case_library') IS NOT NULL AND
+          to_regclass('public.cog_chat_turn') IS NOT NULL AND
+          to_regclass('ai_checkpoint.checkpoints') IS NOT NULL")" = t ]
       interval: 10s
       timeout: 5s
       retries: 5
-    logging: *default-logging
-
-  # ========================================
-  # MySQL Schema Migrator（Flyway；有序版本迁移，禁止自动 baseline/repair）
-  # ========================================
-  mysql-migrator:
-    build:
-      context: .
-      dockerfile: docker/mysql/Dockerfile.migrator
-    image: crypto-mysql-migrator:1.0.0
-    container_name: crypto-mysql-migrator
-    environment:
-      FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true
-      FLYWAY_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}
-      FLYWAY_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}
-    networks:
-      - crypto-network
-    depends_on:
-      mysql:
-        condition: service_healthy
-      mysql-principal-init:
-        condition: service_completed_successfully
-    restart: "no"
     logging: *default-logging
 
   # ========================================
@@ -211,6 +166,8 @@ services:
       - "127.0.0.1:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
+      - ./docker/clickhouse/init-schema.sh:/docker-entrypoint-initdb.d/20-cryptoguard.sh:ro
+      - ./docker/clickhouse/init/schema-00-layered.sql:/opt/cryptoguard/schema.sql:ro
       - ./docker/clickhouse/users.d/default-user-overrides.xml:/etc/clickhouse-server/users.d/zz-default-user-overrides.xml:ro
       # MergeTree 启动容错（broken parts 阈值放宽到 500，防硬重启卡死整表/全库元数据查询）
       - ./docker/clickhouse/config.d/merge_tree.xml:/etc/clickhouse-server/config.d/zz-merge-tree.xml:ro
@@ -220,28 +177,16 @@ services:
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://clickhouse:8123/ping"]
+      test:
+        - CMD-SHELL
+        - >-
+          wget --spider -q http://clickhouse:8123/ping &&
+          [ "$$(clickhouse-client --host clickhouse --database "$$CLICKHOUSE_DB"
+          --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD"
+          --query 'EXISTS TABLE v_ads_feature_snapshot_at')" = 1 ]
       interval: 10s
       timeout: 5s
       retries: 5
-    logging: *default-logging
-
-  clickhouse-migrator:
-    build:
-      context: .
-      dockerfile: docker/clickhouse/Dockerfile.migrator
-    container_name: crypto-clickhouse-migrator
-    environment:
-      CLICKHOUSE_HOST: clickhouse
-      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-crypto_data}
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
-    networks:
-      - crypto-network
-    depends_on:
-      clickhouse:
-        condition: service_healthy
-    restart: "no"
     logging: *default-logging
 
   # ========================================
@@ -324,8 +269,8 @@ services:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
       - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
-      - flink-checkpoints:/opt/flink/checkpoints:U
-      - flink-savepoints:/opt/flink/savepoints:U
+      - flink-checkpoints:/opt/flink/checkpoints
+      - flink-savepoints:/opt/flink/savepoints
     deploy:
       resources:
         limits:
@@ -336,6 +281,8 @@ services:
     networks:
       - crypto-network
     depends_on:
+      clickhouse:
+        condition: service_healthy
       flink-volume-init:
         condition: service_completed_successfully
       kafka:
@@ -344,8 +291,6 @@ services:
         condition: service_completed_successfully
       mysql:
         condition: service_healthy
-      clickhouse-migrator:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
     logging: *default-logging
@@ -365,8 +310,8 @@ services:
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
       - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
-      - flink-checkpoints:/opt/flink/checkpoints:U
-      - flink-savepoints:/opt/flink/savepoints:U
+      - flink-checkpoints:/opt/flink/checkpoints
+      - flink-savepoints:/opt/flink/savepoints
     deploy:
       resources:
         limits:
@@ -401,8 +346,8 @@ services:
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
       - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
-      - flink-checkpoints:/opt/flink/checkpoints:U
-      - flink-savepoints:/opt/flink/savepoints:U
+      - flink-checkpoints:/opt/flink/checkpoints
+      - flink-savepoints:/opt/flink/savepoints
     deploy:
       resources:
         limits:
@@ -702,19 +647,15 @@ services:
       FUNDING_HISTORY_BASIS_WARNING_RATE: ${FUNDING_HISTORY_BASIS_WARNING_RATE:-0.005}
       FUNDING_HISTORY_BASIS_CRITICAL_RATE: ${FUNDING_HISTORY_BASIS_CRITICAL_RATE:-0.010}
     volumes:
-      - ./deploy/reports:/app/reports:U
-      - model-training-artifacts:/app/var/model-training:U
+      - ./deploy/reports:/app/reports
+      - model-training-artifacts:/app/var/model-training
     networks:
       - crypto-network
     depends_on:
       mysql:
         condition: service_healthy
-      mysql-migrator:
-        condition: service_completed_successfully
       clickhouse:
         condition: service_healthy
-      clickhouse-migrator:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
       kafka:
@@ -809,8 +750,6 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
-      clickhouse-migrator:
-        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=4)"]

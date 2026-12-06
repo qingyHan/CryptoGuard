@@ -63,23 +63,11 @@ def test_python_sidecar_image_excludes_local_virtualenv_from_build_context():
 def test_compose_uses_a_single_clickhouse_schema_target_before_consumers_start():
     services = yaml.safe_load(read("docker-compose.yml"))["services"]
     database = services["clickhouse"]["environment"]["CLICKHOUSE_DB"]
-    migrator = services["clickhouse-migrator"]
     assert database == "${CLICKHOUSE_DB:-crypto_data}"
-    assert all(
-        "/docker-entrypoint-initdb.d" not in mount
-        for mount in services["clickhouse"]["volumes"]
-    )
-    assert migrator["build"]["dockerfile"] == "docker/clickhouse/Dockerfile.migrator"
-    assert migrator["environment"]["CLICKHOUSE_DB"] == database
-    assert (
-        migrator["environment"]["CLICKHOUSE_PASSWORD"]
-        == "${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}"
-    )
+    assert "clickhouse-migrator" not in services
+    assert any("/docker-entrypoint-initdb.d/" in mount for mount in services["clickhouse"]["volumes"])
     for consumer in ("crypto-api", "crypto-cognition-py", "flink-jobmanager"):
-        assert (
-            services[consumer]["depends_on"]["clickhouse-migrator"]["condition"]
-            == "service_completed_successfully"
-        )
+        assert services[consumer]["depends_on"]["clickhouse"]["condition"] == "service_healthy"
     for service, variable in (
         ("crypto-api", "CLICKHOUSE_JDBC_URL"),
         ("crypto-collector", "CLICKHOUSE_JDBC_URL"),
@@ -98,7 +86,6 @@ def test_compose_uses_a_single_clickhouse_schema_target_before_consumers_start()
     } & (services["crypto-api"]["environment"].keys())
     user = services["clickhouse"]["environment"]["CLICKHOUSE_USER"]
     for service in (
-        "clickhouse-migrator",
         "crypto-api",
         "crypto-collector",
         "crypto-cognition-py",
@@ -119,19 +106,15 @@ def test_agent_runtime_budget_is_bounded_and_exceeds_java_gateway_timeout():
 
 
 def test_paper_trading_persists_the_applied_signal_for_outcome_replay():
-    mysql_schema = read("docker/mysql/migrations/B20260810_99__baseline_schema.sql")
+    mysql_schema = read("docker/mysql/init/schema.sql")
 
-    assert "last_signal VARCHAR(16)" in mysql_schema
-    assert (
-        "sp_add_column_if_missing('paper_trading_position', 'last_signal'"
-        in mysql_schema
-    )
+    assert "`last_signal` varchar(16)" in mysql_schema
 
 
 def test_clickhouse_runtime_uses_the_project_utc_time_contract():
     compose = read("docker-compose.yml")
     clickhouse_service = compose[
-        compose.index("  clickhouse:") : compose.index("  clickhouse-migrator:")
+        compose.index("  clickhouse:") : compose.index("  redis:")
     ]
 
     assert "TZ: UTC" in clickhouse_service
@@ -220,9 +203,8 @@ def test_k8s_prod_excludes_secrets_and_materializer_declares_p4_runtime_values()
         + ", ".join(missing)
     )
     assert "- path: secret-delete-patch.yaml" in prod_overlay
-    assert secret_deletions.count("$patch: delete") == 2
+    assert secret_deletions.count("$patch: delete") == 1
     assert "name: crypto-secrets" in secret_deletions
-    assert "name: crypto-migration-secrets" in secret_deletions
     assert not (ROOT / "deploy/k8s/overlays/prod/secret-patch.yaml").exists()
     assert "JAVA_INTERNAL_TOKEN" not in materializer
 

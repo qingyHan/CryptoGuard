@@ -41,8 +41,38 @@ jobs:
       - name: Redis 7 quote projection integration gate
         run: python3 tools/quality/verify_market_quote_redis.py
 
-      - name: MySQL versioned migration integration gate
-        run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=MysqlMigrationIntegrationTest test
+      - name: MySQL clean initialization integration gate
+        run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=MysqlInitializationIntegrationTest test
+
+      - name: MySQL notification and authentication transaction integration gate
+        run: |
+          set -euo pipefail
+          MYSQL_IMAGE='mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b'
+          docker run -d --name transaction-mysql -p 127.0.0.1::3306 \
+            -e MYSQL_DATABASE=crypto_analysis -e MYSQL_ROOT_HOST=% \
+            -e MYSQL_ROOT_PASSWORD=fixture-transaction-root \
+            -e MYSQL_MIGRATION_USER=fixture_schema_owner \
+            -e MYSQL_MIGRATION_PASSWORD=fixture-transaction-owner \
+            -e MYSQL_APP_PASSWORD=fixture-transaction-app \
+            -v "$PWD/docker/mysql/init-schema.sh:/docker-entrypoint-initdb.d/20-cryptoguard.sh:ro" \
+            -v "$PWD/docker/mysql/init/schema.sql:/opt/cryptoguard/schema.sql:ro" \
+            "$MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+          trap 'docker rm -fv transaction-mysql >/dev/null 2>&1 || true' EXIT
+          mysql_ready() {
+            docker exec -e MYSQL_PWD=fixture-transaction-app transaction-mysql \
+              mysql --protocol=tcp -h 127.0.0.1 -u crypto_app crypto_analysis \
+              -e 'SELECT 1 FROM v_unread_alerts_summary LIMIT 0'
+          }
+          for attempt in {1..60}; do
+            if mysql_ready >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          mysql_ready
+          port=$(docker port transaction-mysql 3306/tcp | awk -F: '{print $NF}')
+          mvn -B -ntp -pl crypto-api-service -Pintegration-tests \
+            -Dtest=AlertDeliveryMysqlIntegrationTest,AuthTransactionMysqlIntegrationTest \
+            "-Dtest.alert.mysql.url=jdbc:mysql://127.0.0.1:${port}/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true" \
+            -Dtest.alert.mysql.user=root -Dtest.alert.mysql.password=fixture-transaction-root test
 
       - name: MySQL backtest commit and cancellation integration gate
         run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=JdbcBacktestJobStoreIntegrationTest test
@@ -50,57 +80,26 @@ jobs:
       - name: MySQL paper feed recovery and concurrency integration gate
         run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=PaperTradingFeedIntegrationTest test
 
-      - name: ClickHouse versioned migration integration gate
+      - name: ClickHouse clean initialization integration gate
         run: |
           set -euo pipefail
-          docker build -f docker/clickhouse/Dockerfile.migrator -t crypto-clickhouse-migrator:ci .
-          docker network create clickhouse-migration-test
-          cleanup() {
-            docker rm -f migration-clickhouse >/dev/null 2>&1 || true
-            docker network rm clickhouse-migration-test >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          docker run -d --name migration-clickhouse --network clickhouse-migration-test \
-            -e CLICKHOUSE_PASSWORD=migration-test-password clickhouse/clickhouse-server:24.11
+          docker run -d --name bootstrap-clickhouse \
+            -e CLICKHOUSE_DB=release_schema -e CLICKHOUSE_PASSWORD=fixture-clickhouse-only \
+            -v "$PWD/docker/clickhouse/init-schema.sh:/docker-entrypoint-initdb.d/20-cryptoguard.sh:ro" \
+            -v "$PWD/docker/clickhouse/init/schema-00-layered.sql:/opt/cryptoguard/schema.sql:ro" \
+            clickhouse/clickhouse-server:24.11
+          trap 'docker rm -fv bootstrap-clickhouse >/dev/null 2>&1 || true' EXIT
           ch() {
-            docker exec -i migration-clickhouse clickhouse-client --host migration-clickhouse \
-              --password migration-test-password "$@"
-          }
-          migrate() {
-            docker run --rm --network clickhouse-migration-test \
-              -e CLICKHOUSE_HOST=migration-clickhouse -e CLICKHOUSE_DB=release_schema \
-              -e CLICKHOUSE_PASSWORD=migration-test-password crypto-clickhouse-migrator:ci
+            docker exec -i bootstrap-clickhouse clickhouse-client --password fixture-clickhouse-only "$@"
           }
           for attempt in {1..30}; do
-            if ch --query 'SELECT 1' >/dev/null 2>&1; then break; fi
+            if [[ $(ch --database release_schema --query 'EXISTS TABLE v_ads_feature_snapshot_at' 2>/dev/null) == 1 ]]; then break; fi
             sleep 2
           done
-          ch --query 'SELECT 1'
-          # 先建立上一版已登记的历史，验证真正的升级而不只是当前版本重复安装。
-          docker run --rm --network clickhouse-migration-test \
-            -e CLICKHOUSE_HOST=migration-clickhouse -e CLICKHOUSE_DB=release_schema \
-            -e CLICKHOUSE_PASSWORD=migration-test-password --entrypoint /bin/sh \
-            crypto-clickhouse-migrator:ci -c '
-              mkdir /tmp/prior-migrations
-              for schema in /migrations/schema-*.sql; do
-                if [ "${schema##*/}" \< schema-v202611210001-quarantine-retention.sql ]; then
-                  cp "$schema" /tmp/prior-migrations/
-                fi
-              done
-              /bin/sh /usr/local/bin/clickhouse-migrate /tmp/prior-migrations
-            '
-          ch --query "SELECT throwIf(position(create_table_query, 'toIntervalDay(60)') = 0) FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine'"
-          ch --query "INSERT INTO release_schema.ads_dq_event_quarantine (std_symbol, event_time, quarantined_at, reason_code, raw_event_json) VALUES ('AUDIT-USDT', now(), now(), 'UPGRADE_TEST', '{}')"
-          migrate
-          ch --query "SELECT throwIf(position(create_table_query, 'toIntervalDay(90)') = 0) FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine'"
-          [[ $(ch --query 'SELECT count() FROM release_schema.ads_dq_event_quarantine') -eq 1 ]]
-          expected=$(find docker/clickhouse/init -name 'schema-*.sql' | wc -l)
-          [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
-          [[ $(ch --query "SELECT count() FROM system.databases WHERE name = 'crypto_data'") -eq 0 ]]
-          ch --query 'INSERT INTO release_schema.ads_dq_metrics_1m SELECT now(), 0, 0, 0, 1, 0, 0'
-          migrate
-          [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
-          [[ $(ch --query 'SELECT count() FROM release_schema.ads_dq_metrics_1m') -eq 1 ]]
+          [[ $(ch --database release_schema --query 'EXISTS TABLE v_ads_feature_snapshot_at') == 1 ]]
+          [[ $(ch --query "SELECT count() FROM system.databases WHERE name = 'crypto_data'") == 0 ]]
+          [[ $(ch --database release_schema --query 'EXISTS TABLE schema_migration_history') == 0 ]]
+          [[ $(ch --query "SELECT count() FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine' AND position(create_table_query, 'toIntervalDay(90)') > 0") == 1 ]]
           ch --multiquery <<'SQL'
           INSERT INTO release_schema.ads_model_signal_1m
             (std_symbol, ts, model_name, signal, model_version, feature_version)
@@ -121,57 +120,6 @@ jobs:
           '-Dtest=ClickHouseRepositoryIntegrationTest#modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating+revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes+historicalModelDecisionsRequireTheFirstDatabaseAcknowledgement+narrativeReportStorageKeepsAudienceWindowCoverageAndAggregationQualification,ReplayValidationToolIntegrationTest'
           test
 
-      - name: MySQL migrator image build and hardened Flyway execution
-        run: |
-          set -euo pipefail
-          MYSQL_IMAGE='mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b'
-          docker build -f docker/mysql/Dockerfile.migrator -t crypto-mysql-migrator:ci .
-          docker network create migration-test
-          docker run -d --name migration-mysql --network migration-test \
-            -p 127.0.0.1::3306 \
-            -e MYSQL_ROOT_PASSWORD=migration-test-password \
-            -e MYSQL_DATABASE=crypto_analysis \
-            "$MYSQL_IMAGE"
-          cleanup() {
-            docker rm -f migration-mysql >/dev/null 2>&1 || true
-            docker network rm migration-test >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          for attempt in $(seq 1 60); do
-            if docker exec migration-mysql mysqladmin ping \
-              -uroot -pmigration-test-password --silent; then
-              break
-            fi
-            if [ "$attempt" -eq 60 ]; then
-              docker logs migration-mysql
-              exit 1
-            fi
-            sleep 2
-          done
-          docker exec -i \
-            -e MYSQL_PWD=migration-test-password \
-            migration-mysql mysql -uroot <<'SQL'
-          CREATE USER 'migration_runner'@'%' IDENTIFIED BY 'migration-test-ddl-password';
-          GRANT ALL PRIVILEGES ON crypto_analysis.* TO 'migration_runner'@'%';
-          SQL
-          for command in migrate validate; do
-            docker run --rm --network migration-test \
-              --user 10001:10001 \
-              --read-only \
-              --tmpfs /tmp:rw,noexec,nosuid,size=32m \
-              --cap-drop ALL \
-              --security-opt no-new-privileges \
-              -e 'FLYWAY_URL=jdbc:mysql://migration-mysql:3306/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true' \
-              -e FLYWAY_USER=migration_runner \
-              -e FLYWAY_PASSWORD=migration-test-ddl-password \
-              crypto-mysql-migrator:ci "$command"
-          done
-
-          port=$(docker port migration-mysql 3306/tcp | awk -F: '{print $NF}')
-            mvn -B -ntp -pl crypto-api-service -Dtest=AlertDeliveryMysqlIntegrationTest,AuthTransactionMysqlIntegrationTest \
-            "-Dtest.alert.mysql.url=jdbc:mysql://127.0.0.1:${port}/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true" \
-            -Dtest.alert.mysql.user=root -Dtest.alert.mysql.password=migration-test-password test
-
       - name: Install pinned Grype OCI scanner
         run: |
           set -euo pipefail
@@ -182,27 +130,6 @@ jobs:
           printf '%s  %s\n' 'f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538' "$scanner" \
             | sha256sum --check
           tar -xzf "$scanner" -C "$RUNNER_TEMP" grype
-
-      - name: MySQL migrator multi-architecture OCI audit
-        run: |
-          set -euo pipefail
-          evidence="$RUNNER_TEMP/mysql-migrator-audit"
-          mkdir -p "$evidence"
-          docker buildx build \
-            --platform linux/amd64,linux/arm64 \
-            --provenance=mode=min \
-            --file docker/mysql/Dockerfile.migrator \
-            --output type=oci,dest="$RUNNER_TEMP/mysql-migrator.oci.tar" \
-            .
-          python3 tools/quality/verify_mysql_migrator_oci.py \
-            "$RUNNER_TEMP/mysql-migrator.oci.tar" "$evidence" "$RUNNER_TEMP/grype"
-
-      - name: Preserve MySQL migrator OCI audit evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mysql-migrator-audit
-          path: ${{ runner.temp }}/mysql-migrator-audit
 
       - name: API runtime multi-architecture OCI audit
         run: |
@@ -631,11 +558,8 @@ jobs:
               -CollectorImageDigest ("sha256:" + ("2" * 64)) `
               -FrontendImageDigest ("sha256:" + ("3" * 64)) `
               -CognitionPyImageDigest ("sha256:" + ("4" * 64)) `
-              -MysqlMigratorImageDigest ("sha256:" + ("5" * 64)) `
               -MysqlJdbcUrl "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY" `
-              -FlywayUrl "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY" `
               -MysqlEgressCidr "10.20.30.0/24" `
-              -MysqlMigrationUser "migration_runner" `
               -MysqlMigrationDefiner "migration_runner@%" `
               -ClickHouseHost "clickhouse.prod.invalid" `
               -ClickHouseEgressCidr "10.21.0.0/24" `
@@ -749,9 +673,7 @@ jobs:
               '${CRYPTO_STAGE_COLLECTOR_IMAGE_DIGEST}' = 'sha256:' + ('2' * 64)
               '${CRYPTO_STAGE_FRONTEND_IMAGE_DIGEST}' = 'sha256:' + ('3' * 64)
               '${CRYPTO_STAGE_COGNITION_PY_IMAGE_DIGEST}' = 'sha256:' + ('4' * 64)
-              '${CRYPTO_STAGE_MYSQL_MIGRATOR_IMAGE_DIGEST}' = 'sha256:' + ('5' * 64)
               '${STAGE_MYSQL_JDBC_URL}' = 'jdbc:mysql://mysql.stage.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY'
-              '${STAGE_FLYWAY_URL}' = 'jdbc:mysql://mysql.stage.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY'
               '${STAGE_CORS_ALLOWED_ORIGINS}' = 'https://crypto.stage.invalid'
               '${STAGE_COLLECTOR_CORS_ALLOWED_ORIGINS}' = 'https://collector.stage.invalid'
               '${STAGE_INGRESS_HOST}' = 'crypto.stage.invalid'

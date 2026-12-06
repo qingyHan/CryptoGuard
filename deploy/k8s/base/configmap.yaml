@@ -12,7 +12,6 @@ data:
   MYSQL_DATABASE: crypto_analysis
   MYSQL_USER: crypto_app  # Use a dedicated app user; avoid root in production
   CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER: crypto_migrator@%
-  FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true
   CLICKHOUSE_HOST: clickhouse
   CLICKHOUSE_PORT: "8123"
   CLICKHOUSE_USER: default

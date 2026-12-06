@@ -5,11 +5,10 @@ It is the only deployment payload read by the production Argo CD Application.
 
 Do not hand-edit the bundle. Generate it from the reviewed production overlay with immutable image
 digests, review the diff, commit it, and create a dedicated `refs/tags/crypto-prod-v<semver>` remote
-release tag. Materialization requires API `MYSQL_JDBC_URL` and migrator `FLYWAY_URL` to use
-`sslMode=VERIFY_IDENTITY`, contain a valid DNS hostname and TCP port, and select the same host, port,
-and database. It also requires a network-aligned `MYSQL_EGRESS_CIDR` between `/16` and `/32`, a
-dedicated `MYSQL_MIGRATION_USER` plus its exact non-secret `MYSQL_MIGRATION_DEFINER`
-(`<user>@<account-host>`) injected into the API readiness contract (without its password), a non-placeholder
+release tag. Initialize the external MySQL, ClickHouse and PostgreSQL databases from the current
+repository schemas before rollout. The API `MYSQL_JDBC_URL` must use `sslMode=VERIFY_IDENTITY`.
+Materialization requires a network-aligned `MYSQL_EGRESS_CIDR` between `/16` and `/32`, the exact
+non-secret schema owner `MYSQL_MIGRATION_DEFINER` (`<user>@<account-host>`), a non-placeholder
 `CRYPTO_INGRESS_HOST`, and an approved
 `MODEL_ARTIFACTS_RWX_STORAGE_CLASS`. Because the bundle intentionally excludes stateful platform services,
 production materialization also requires explicit managed ClickHouse, Redis, Kafka, and PostgreSQL DNS

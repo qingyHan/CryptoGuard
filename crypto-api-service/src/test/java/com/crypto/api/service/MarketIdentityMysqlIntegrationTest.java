@@ -32,7 +32,7 @@ import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.api.service.support.RealtimeRiskDecisionEngine;
 import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.flywaydb.core.Flyway;
+import com.crypto.api.testfixture.MysqlTestDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,7 +51,6 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
-import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.util.List;
 import java.util.Locale;
@@ -85,8 +84,7 @@ class MarketIdentityMysqlIntegrationTest {
         String url = Objects.requireNonNull(System.getProperty("test.market.mysql.url"), "An isolated MySQL URL is required");
         var dataSource = new DriverManagerDataSource(url,
                 System.getProperty("test.market.mysql.user"), System.getProperty("test.market.mysql.password"));
-        Flyway.configure().dataSource(dataSource).locations("filesystem:"
-                + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+        MysqlTestDatabase.initializeSchema(dataSource);
         var factory = new MysqlDataSourceConfig().mysqlSqlSessionFactory(dataSource,
                 new MybatisPlusConfig().mybatisPlusInterceptor());
         // Spring normally performs mapper scanning; this fixture invokes the factory directly.

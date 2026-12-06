@@ -36,8 +36,8 @@
 ## Stage 环境边界
 
 `deploy/k8s/overlays/stage` 是生产相似性模板，不再继承 base 中的开发 Secret、`ENV=dev`、本地数据库、
-`crypto.local` 或 mutable image tag。它固定启用生产 Spring profile、删除两个内置 Secret、要求独立
-OCI digest、显式 stage MySQL JDBC/Flyway TLS endpoint、受限且 network-aligned 的 MySQL egress CIDR、真实 ingress host 和
+`crypto.local` 或 mutable image tag。它固定启用生产 Spring profile、排除内置开发 Secret、要求独立
+OCI digest、显式 stage MySQL JDBC TLS endpoint、受限且与网络配置一致的 MySQL egress CIDR、真实入口 host 和
 RWX StorageClass。CI 使用固定版本 kubectl 对真实 stage overlay 执行 Kustomize render、替换无敏感占位
 值，并通过仓库内最小本地 discovery API 执行 client dry-run；该 discovery stub 只为 kubectl 提供离线
 GVK/REST mapping，不是 Kubernetes admission、RBAC 或目标集群证据。目标 stage 集群的真实 CIDR、DNS、
@@ -92,14 +92,13 @@ esac
 
 原始扫描通过或精确适用性裁定通过后，验收工具生成 `release-receipt.json`。发布审批人核对对应的扫描、启动和实际制品，将回执的 SHA-256 从独立受保护的审批记录提供给完整生产门禁。完整门禁通过 `-ApiOciReleaseReceipt` 和 `-ApiOciReleaseReceiptSha256` 接收回执与批准值，也可使用 `CRYPTO_API_OCI_RELEASE_RECEIPT` 和 `CRYPTO_API_OCI_RELEASE_RECEIPT_SHA256`。只有回执字节与批准值一致、回执中的发布索引精确等于 `CRYPTO_API_IMAGE_DIGEST` 时才继续生成 Argo Application。`-MaterializeOnly` 仍仅进行离线物化和客户端校验。
 
-`deploy/k8s/overlays/prod` 是发布输入模板，不是 Argo CD 可以直接消费的部署源。生产镜像必须分别提供
+`deploy/k8s/overlays/prod` 是发布输入模板，不是 Argo CD 可以直接消费的部署源。有状态依赖由目标环境先初始化。MySQL、ClickHouse 和 PostgreSQL 使用仓库的当前初始化 SQL。生产镜像必须分别提供
 `sha256:<64 hex>` digest；不得以共享 tag、`latest` 或短 Git revision 代替。发布过程固定为：
 
 1. 在无集群写入的环境运行 `Test-K8sProductionReadiness.ps1 -MaterializeOnly`，生成
    `deploy/releases/prod/manifests.yaml`。脚本会替换全部非敏感环境值、拒绝未解析 token、拒绝任何
    `Secret` 资源、校验所有镜像与其目标 workload 的 digest 对应关系、校验 Deployment 副本位于完整
-   HPA 集合的边界内，并强制执行 `kubectl apply --dry-run=client`。API 的 `MYSQL_JDBC_URL` 与迁移器的
-   `FLYWAY_URL` 必须同时使用 `sslMode=VERIFY_IDENTITY` 且指向相同 host、port、database；外部 MySQL
+   HPA 集合的边界内，并强制执行 `kubectl apply --dry-run=client`。API 的 `MYSQL_JDBC_URL` 必须使用 `sslMode=VERIFY_IDENTITY`。外部 MySQL
    还必须提供非 `/0`、octet/prefix 合法且 host bits 为零的 network-aligned
    `MYSQL_EGRESS_CIDR`。`CRYPTO_INGRESS_HOST` 必须是非占位的生产 DNS
    主机名，`MODEL_ARTIFACTS_RWX_STORAGE_CLASS` 必须明确指向目标环境已批准的 RWX StorageClass。
@@ -111,7 +110,7 @@ esac
    要求它与 SHA 完全一致，并用 `git show <sha>:deploy/releases/prod/manifests.yaml` 与刚验证的 render
    做逐字节语义比较，只有一致时才在 `deploy/reports` 产生可应用的 Argo `Application`；Argo 固定读取
    `deploy/releases/prod`，不会读取带 token 的 overlay。普通分支或任意远端 ref 不能授权生产发布。
-3. `crypto-secrets` 与 `crypto-migration-secrets` 不进入 bundle。仓库内经过离线契约验证的生产 Secret
+3. `crypto-secrets` 不进入 bundle。仓库内经过离线契约验证的生产 Secret
    协调入口只有 `Set-K8sProductionSecrets.ps1`。组织若改用 External Secrets/SOPS，必须由该单一控制器同时实现
    本节的逐键职责、三阶段 overlap、CAS/fencing、API/Sidecar awaited rollout 与退役窗口，并在目标集群另行提供
    等价运行证据；仓库不会把“控制器已写 Secret”误当作“Pod 已刷新”。未具备这套外部协调证据时，生产轮换仅支持

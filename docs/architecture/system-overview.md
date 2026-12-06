@@ -61,13 +61,13 @@ flowchart TD
 
 | 存储 | 当前模式维护方式 | 版本和边界 |
 |---|---|---|
-| MySQL | 独立 Flyway migrator 执行 `docker/mysql/migrations/`；API 查询业务表 | `flyway_schema_history` 记录迁移。`MysqlSchemaHealthIndicator.health()` 是 readiness 读取检查，配置进入 readiness 组，不是启动失败钩子；不能用最低版本检查代替完整迁移核验 |
-| ClickHouse | 独立 migrator 执行 `docker/clickhouse/init/schema-*.sql` | `docker/clickhouse/migrate.sh` 核对已应用文件、顺序和 SHA-256，写 `schema_migration_history`；DDL 多语句不提供跨语句事务。API `ClickHouseSchemaInitializer` 启动只读校验，当前同时包含替换表、追加事实表及收敛视图，不能概括为全是 ReplacingMergeTree |
-| PostgreSQL | 初始化 SQL/Java `PgvectorClient` 维护案例库；Python `agent/session_store.py` 建表、补列和建索引 | 两个应用有各自的启动/运行时 DDL；不具备与 MySQL 等价的统一迁移版本账本，不能宣称全存储统一回滚 |
+| MySQL | 空卷首次启动执行 `docker/mysql/init/schema.sql`，并建立应用账号 | API readiness 只读检查关键列、索引和对象所有权 |
+| ClickHouse | 初次启动时执行 `docker/clickhouse/init/schema-00-layered.sql` | 直接在目标空库创建当前事实表、聚合表和视图。API 启动时只读校验模式 |
+| PostgreSQL | 空卷首次启动执行 `docker/postgres/init/` 中的案例与会话 DDL | 侧车进入持久会话前执行只读校验 |
 | Redis | 生产代码、Lua 和键/载荷协议维护运行状态 | 无关系表迁移账本。DQ v2 等载荷升级需协调生产者、消费者和旧临时状态 |
 | Kafka / 湖仓 | 主题合同与初始化工具；collector 归档代码和部署路径 | 不把 Kafka checkpoint 或 Parquet 文件当成数据库迁移版本 |
 
-新 ClickHouse 行情迁移只允许受影响旧表为空后建立新合同，不复制旧行、不在 API 启动时换表；具体停写、数据和旧状态边界见收尾记录。保留策略控制清理任务，表 TTL 是独立 schema 约束，策略修改不会自动修改 TTL。
+开发阶段改变模式或行情处理合同后，先停止写入，再重建对应数据卷或消费状态，由采集器重新获取数据。保留策略控制清理任务，表 TTL 是独立 schema 约束，策略修改不会自动修改 TTL。
 
 ### 3.3 Java ↔ Python 与执行闭环
 

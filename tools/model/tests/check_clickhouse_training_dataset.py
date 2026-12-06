@@ -36,28 +36,7 @@ def _verify_dataset(url: str, user: str | None, password: str | None, database: 
     schema = (
         Path(__file__).resolve().parents[3] / "docker/clickhouse/init/schema-00-layered.sql"
     ).read_text(encoding="utf-8")
-    for table in (
-        "ads_feature_snapshot_1m",
-        "dws_kline_1m",
-        "dws_kline_5m",
-        "dws_kline_15m",
-        "dws_kline_1h",
-    ):
-        start = schema.index(f"CREATE TABLE IF NOT EXISTS {table} (")
-        query(schema[start : schema.index(";", start) + 1])
-    legacy = (
-        Path(__file__).resolve().parents[3]
-        / "docker/clickhouse/init/schema-99-legacy-compatibility.sql"
-    ).read_text(encoding="utf-8")
-    definition = re.search(r"CREATE TABLE IF NOT EXISTS kline_data\s*\(.*?;", legacy, re.S)
-    assert definition
-    query(definition.group(0))
-    migration = (
-        Path(__file__).resolve().parents[3]
-        / "docker/clickhouse/init/schema-v202612010001-market-data-revisions.sql"
-    ).read_text(encoding="utf-8")
-    # 此固定迁移的语句仅以分号分隔；去掉整行注释，不解析或执行外部 SQL。
-    for statement in re.sub(r"(?m)^\s*--[^\n]*", "", migration).split(";"):
+    for statement in re.sub(r"(?m)^\s*--[^\n]*", "", schema).split(";"):
         if statement.strip():
             query(statement)
     for table in ("ads_feature_snapshot_1m", "ads_feature_publication", "dws_kline_1m"):

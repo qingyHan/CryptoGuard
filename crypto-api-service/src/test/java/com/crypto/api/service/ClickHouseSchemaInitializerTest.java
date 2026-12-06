@@ -76,7 +76,7 @@ class ClickHouseSchemaInitializerTest {
                 CREATE DATABASE IF NOT EXISTS crypto_data;
                 USE crypto_data;
                 CREATE TABLE IF NOT EXISTS dwd_trade_norm (event_id String) ENGINE = ReplacingMergeTree;
-                CREATE OR REPLACE VIEW sample_view AS SELECT 1;
+                CREATE VIEW IF NOT EXISTS sample_view AS SELECT 1;
                 """);
         tables(Map.of("dwd_trade_norm", "ReplacingMergeTree", "sample_view", "View"));
         columns("dwd_trade_norm", "ingest_time", "event_id", "trade_id");
@@ -93,7 +93,7 @@ class ClickHouseSchemaInitializerTest {
         var initializer = initializer("""
                 CREATE TABLE IF NOT EXISTS dwd_trade_norm (event_id String) ENGINE = ReplacingMergeTree;
                 CREATE TABLE IF NOT EXISTS cog_kpi_event (event_origin String) ENGINE = MergeTree;
-                CREATE OR REPLACE VIEW sample_view AS SELECT 1;
+                CREATE VIEW IF NOT EXISTS sample_view AS SELECT 1;
                 """);
         tables(Map.of("dwd_trade_norm", "MergeTree", "cog_kpi_event", "MergeTree"));
         columns("dwd_trade_norm", "ingest_time", "trade_id");

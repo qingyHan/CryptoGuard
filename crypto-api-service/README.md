@@ -34,7 +34,7 @@ crypto-api-service
 
 ### 3. ClickHouse 启动校验
 
-`ClickHouseSchemaInitializer` 只读取当前数据库的表、视图和列元数据。Compose 先执行模式初始化，直接启动 API 或在 Kubernetes 使用外部 ClickHouse 时，应先准备对应版本的模式。若存量表需要改引擎或键，按停写迁移流程操作。 [存量迁移说明](../docker/clickhouse/migrations/README.md)
+`ClickHouseSchemaInitializer` 只读取表、视图和列元数据。Compose 的 ClickHouse 在空数据卷上执行当前 DDL。使用外部数据库时，先在目标空库执行 [ClickHouse 初始化 SQL](../docker/clickhouse/init/schema-00-layered.sql)。
 
 ### 4. 毒丸防阻塞 Kafka 容错保障 (`KafkaConsumerConfig.java`)
 - **死信路由 (DLQ/DLT)**：在 `KafkaConsumerConfig` 中配置 `DefaultErrorHandler` 并结合 `DeadLetterPublishingRecoverer`。

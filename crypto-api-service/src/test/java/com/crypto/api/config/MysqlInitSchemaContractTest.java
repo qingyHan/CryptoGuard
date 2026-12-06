@@ -21,41 +21,20 @@ class MysqlInitSchemaContractTest {
 
     @Test
     void modelTrainingRunShouldUseOneDatabaseFencedRunningSlot() throws Exception {
-        String initSql = Files.readString(Path.of("..", "docker", "mysql", "migrations",
-                "B20260810_99__baseline_schema.sql").normalize());
-        String migration = Files.readString(Path.of("..", "docker", "mysql", "migrations",
-                "V20260809__model_training_run_lease.sql").normalize());
-        String lifecycleMigration = Files.readString(Path.of("..", "docker", "mysql", "migrations",
-                "V20260810__model_training_lifecycle_deadline.sql").normalize());
+        String initSql = Files.readString(Path.of("..", "docker", "mysql", "init", "schema.sql").normalize());
         Matcher matcher = Pattern.compile(
-                        "(?s)CREATE TABLE IF NOT EXISTS model_training_runs \\((.*?)\\) ENGINE")
+                        "(?s)CREATE TABLE model_training_runs \\((.*?)\\) ENGINE")
                 .matcher(initSql);
 
         assertTrue(matcher.find(), "model_training_runs DDL must exist");
-        String ddlBody = matcher.group(1);
-        assertTrue(ddlBody.contains("lease_token VARCHAR(64)"));
-        assertTrue(ddlBody.contains("heartbeat_at DATETIME(3)"));
-        assertTrue(ddlBody.contains("lease_expires_at DATETIME(3)"));
-        assertTrue(ddlBody.contains("lifecycle_deadline_at DATETIME(3) NOT NULL"));
-        assertTrue(ddlBody.contains("CASE WHEN UPPER(status) = 'RUNNING' THEN 1 ELSE NULL END"));
-        assertTrue(ddlBody.contains("UNIQUE KEY uk_model_training_running_slot (running_slot)"));
-        assertTrue(initSql.contains("sp_add_column_if_missing('model_training_runs', 'lease_token'"));
-        assertTrue(initSql.contains("sp_add_column_if_missing('model_training_runs', 'running_slot'"));
-        assertTrue(initSql.contains("sp_add_index_if_missing('model_training_runs', 'uk_model_training_running_slot'"));
-        assertTrue(initSql.contains("sp_add_index_if_missing('model_training_runs', 'idx_model_training_lease'"));
-        assertTrue(initSql.contains("sp_add_column_if_missing('model_training_runs', 'lifecycle_deadline_at'"));
-        assertTrue(migration.contains("CREATE PROCEDURE sp_v20260809_add_or_require_index"));
-        assertTrue(migration.contains("information_schema.STATISTICS"));
-        assertTrue(migration.contains("INDEX_NAME = p_index_name"));
-        assertTrue(migration.contains("'running_slot::A'"));
-        assertTrue(migration.contains(
-                "'UNIQUE KEY `uk_model_training_running_slot` (`running_slot`)'"));
-        assertTrue(migration.contains("'status::A,lease_expires_at::A'"));
-        assertTrue(migration.contains(
-                "'INDEX `idx_model_training_lease` (`status`, `lease_expires_at`)'"));
-        assertTrue(migration.contains("incompatible training lease index"));
-        assertTrue(lifecycleMigration.contains("WHERE status = 'RUNNING' AND lifecycle_deadline_at IS NULL"));
-        assertTrue(lifecycleMigration.contains("MODIFY COLUMN lifecycle_deadline_at DATETIME(3) NOT NULL"));
+        String ddlBody = matcher.group(1).toUpperCase(java.util.Locale.ROOT);
+        assertTrue(ddlBody.contains("`LEASE_TOKEN` VARCHAR(64)"));
+        assertTrue(ddlBody.contains("`HEARTBEAT_AT` DATETIME(3)"));
+        assertTrue(ddlBody.contains("`LEASE_EXPIRES_AT` DATETIME(3)"));
+        assertTrue(ddlBody.contains("`LIFECYCLE_DEADLINE_AT` DATETIME(3) NOT NULL"));
+        assertTrue(ddlBody.contains("UPPER(`STATUS`) = _UTF8MB4'RUNNING'"));
+        assertTrue(ddlBody.contains("KEY `IDX_MODEL_TRAINING_LEASE` (`STATUS`,`LEASE_EXPIRES_AT`)"));
+        assertTrue(ddlBody.contains("UNIQUE KEY `UK_MODEL_TRAINING_RUNNING_SLOT` (`RUNNING_SLOT`)"));
 
         assertLeaseField("leaseToken", "lease_token");
         assertLeaseField("heartbeatAt", "heartbeat_at");
@@ -89,16 +68,15 @@ class MysqlInitSchemaContractTest {
 
     @Test
     void paperTradingTradeShouldEscapeMysqlSignalKeywordInDdlAndEntityMapping() throws Exception {
-        String sql = Files.readString(Path.of("..", "docker", "mysql", "migrations",
-                "B20260810_99__baseline_schema.sql").normalize());
+        String sql = Files.readString(Path.of("..", "docker", "mysql", "init", "schema.sql").normalize());
         Matcher matcher = Pattern.compile(
-                        "(?s)CREATE TABLE IF NOT EXISTS paper_trading_trade \\((.*?)\\) ENGINE")
+                        "(?s)CREATE TABLE paper_trading_trade \\((.*?)\\) ENGINE")
                 .matcher(sql);
 
         assertTrue(matcher.find(), "paper_trading_trade DDL must exist");
-        String ddlBody = matcher.group(1);
-        assertTrue(ddlBody.contains("`signal` VARCHAR(128)"), "MySQL keyword column must be quoted");
-        assertFalse(Pattern.compile("(?m)^\\s+signal\\s+VARCHAR").matcher(ddlBody).find(),
+        String ddlBody = matcher.group(1).toUpperCase(java.util.Locale.ROOT);
+        assertTrue(ddlBody.contains("`SIGNAL` VARCHAR(128)"), "MySQL keyword column must be quoted");
+        assertFalse(Pattern.compile("(?im)^\\s+signal\\s+VARCHAR").matcher(ddlBody).find(),
                 "bare signal column breaks MySQL initialization");
 
         Field signalField = PaperTradingTrade.class.getDeclaredField("signal");
@@ -109,32 +87,16 @@ class MysqlInitSchemaContractTest {
 
     @Test
     void paperTradingPositionShouldNormalizeBacktestSourceOwnershipForConcurrentIdempotency() throws Exception {
-        String sql = Files.readString(Path.of("..", "docker", "mysql", "migrations",
-                "B20260810_99__baseline_schema.sql").normalize());
-        String migration = Files.readString(Path.of("..", "docker", "mysql", "migrations",
-                "V20260808__paper_trading_provenance.sql").normalize());
+        String sql = Files.readString(Path.of("..", "docker", "mysql", "init", "schema.sql").normalize());
         Matcher matcher = Pattern.compile(
-                        "(?s)CREATE TABLE IF NOT EXISTS paper_trading_position \\((.*?)\\) ENGINE")
+                        "(?s)CREATE TABLE paper_trading_position \\((.*?)\\) ENGINE")
                 .matcher(sql);
 
         assertTrue(matcher.find(), "paper_trading_position DDL must exist");
-        String ddlBody = matcher.group(1);
-        assertTrue(ddlBody.contains("source_backtest_run_id VARCHAR(64)"));
-        assertTrue(ddlBody.contains("source_owner_key VARCHAR(80)"));
-        assertTrue(ddlBody.contains("UNIQUE KEY uk_paper_source_owner_run (tenant_id, source_owner_key, source_backtest_run_id)"));
-        assertTrue(sql.contains("sp_add_column_if_missing('paper_trading_position', 'source_owner_key'"));
-        assertTrue(sql.contains("SET source_owner_key = CASE"));
-        assertTrue(sql.contains("sp_add_index_if_missing('paper_trading_position', 'uk_paper_source_owner_run'"));
-        assertFalse(migration.toUpperCase().contains("ADD COLUMN IF NOT EXISTS"));
-        assertTrue(migration.contains("CREATE PROCEDURE sp_v20260808_add_or_require_column"));
-        assertTrue(migration.contains("'source_backtest_run_id'"));
-        assertTrue(migration.contains("`source_backtest_run_id` VARCHAR(64) NULL"));
-        assertTrue(migration.contains("SET source_owner_key = CASE"));
-        assertTrue(migration.contains("information_schema.STATISTICS"));
-        assertTrue(migration.contains("INDEX_NAME = 'uk_paper_source_owner_run'"));
-        assertTrue(migration.contains(
-                "tenant_id::A,source_owner_key::A,source_backtest_run_id::A"));
-        assertTrue(migration.contains("incompatible index: uk_paper_source_owner_run"));
+        String ddlBody = matcher.group(1).toUpperCase(java.util.Locale.ROOT);
+        assertTrue(ddlBody.contains("`SOURCE_BACKTEST_RUN_ID` VARCHAR(64)"));
+        assertTrue(ddlBody.contains("`SOURCE_OWNER_KEY` VARCHAR(80)"));
+        assertTrue(ddlBody.contains("UNIQUE KEY `UK_PAPER_SOURCE_OWNER_RUN` (`TENANT_ID`,`SOURCE_OWNER_KEY`,`SOURCE_BACKTEST_RUN_ID`)"));
 
         Field ownerKeyField = PaperTradingPosition.class.getDeclaredField("sourceOwnerKey");
         TableField tableField = ownerKeyField.getAnnotation(TableField.class);
@@ -144,16 +106,15 @@ class MysqlInitSchemaContractTest {
 
     @Test
     void paperTradingPositionShouldEscapeMysqlIntervalKeywordInDdlAndEntityMapping() throws Exception {
-        String sql = Files.readString(Path.of("..", "docker", "mysql", "migrations",
-                "B20260810_99__baseline_schema.sql").normalize());
+        String sql = Files.readString(Path.of("..", "docker", "mysql", "init", "schema.sql").normalize());
         Matcher matcher = Pattern.compile(
-                        "(?s)CREATE TABLE IF NOT EXISTS paper_trading_position \\((.*?)\\) ENGINE")
+                        "(?s)CREATE TABLE paper_trading_position \\((.*?)\\) ENGINE")
                 .matcher(sql);
 
         assertTrue(matcher.find(), "paper_trading_position DDL must exist");
-        String ddlBody = matcher.group(1);
-        assertTrue(ddlBody.contains("`interval` VARCHAR(16)"), "MySQL keyword column must be quoted");
-        assertFalse(Pattern.compile("(?m)^\\s+interval\\s+VARCHAR").matcher(ddlBody).find(),
+        String ddlBody = matcher.group(1).toUpperCase(java.util.Locale.ROOT);
+        assertTrue(ddlBody.contains("`INTERVAL` VARCHAR(16)"), "MySQL keyword column must be quoted");
+        assertFalse(Pattern.compile("(?im)^\\s+interval\\s+VARCHAR").matcher(ddlBody).find(),
                 "bare interval column is ambiguous in MySQL initialization");
 
         Field intervalField = PaperTradingPosition.class.getDeclaredField("interval");

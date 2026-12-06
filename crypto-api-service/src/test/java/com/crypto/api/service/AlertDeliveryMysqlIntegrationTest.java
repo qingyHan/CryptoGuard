@@ -37,7 +37,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.sun.net.httpserver.HttpServer;
-import org.flywaydb.core.Flyway;
+import com.crypto.api.testfixture.MysqlTestDatabase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -59,7 +59,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.InetSocketAddress;
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -96,8 +95,7 @@ class AlertDeliveryMysqlIntegrationTest {
             dataSource.setPassword(System.getProperty("test.alert.mysql.password"));
             dataSource.setMaxActive(2);
             dataSource.setMaxWait(1000);
-            Flyway.configure().dataSource(dataSource).locations("filesystem:"
-                    + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+            MysqlTestDatabase.initializeSchema(dataSource);
             dataSource.setMaxActive(1);
             var config = new MybatisConfiguration();
             config.setMapUnderscoreToCamelCase(true);
@@ -529,8 +527,7 @@ class AlertDeliveryMysqlIntegrationTest {
     private DeliveryDatabase deliveryDatabase() throws Exception {
         var dataSource = new DriverManagerDataSource(System.getProperty("test.alert.mysql.url"),
                 System.getProperty("test.alert.mysql.user", "root"), System.getProperty("test.alert.mysql.password"));
-        Flyway.configure().dataSource(dataSource).locations("filesystem:"
-                + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+        MysqlTestDatabase.initializeSchema(dataSource);
         var config = new MybatisConfiguration();
         config.setMapUnderscoreToCamelCase(true);
         config.setCacheEnabled(false);
@@ -571,8 +568,7 @@ class AlertDeliveryMysqlIntegrationTest {
         DriverManagerDataSource dataSource = new DriverManagerDataSource(url,
                 System.getProperty("test.alert.mysql.user", "root"),
                 System.getProperty("test.alert.mysql.password"));
-        Flyway.configure().dataSource(dataSource).locations("filesystem:"
-                + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+        MysqlTestDatabase.initializeSchema(dataSource);
         MybatisConfiguration config = new MybatisConfiguration();
         config.setMapUnderscoreToCamelCase(true);
         config.setCacheEnabled(false);

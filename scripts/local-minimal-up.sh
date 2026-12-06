@@ -39,8 +39,6 @@ INFRA_SERVICES=(
 
 INIT_SERVICES=(
   kafka-topic-init
-  mysql-migrator
-  clickhouse-migrator
 )
 
 APP_SERVICES=(
@@ -234,7 +232,7 @@ build_jars() {
     local artifact_pattern
     for artifact_pattern in "${required_artifacts[@]}"; do
       if ! compgen -G "$artifact_pattern" >/dev/null; then
-        die "SKIP_MAVEN_BUILD=true 但缺少运行产物：${artifact_pattern}。请移除 SKIP_MAVEN_BUILD 或先执行 mvn -DskipTests package。"
+        die "SKIP_MAVEN_BUILD=true 但缺少运行产物：${artifact_pattern}。请移除 SKIP_MAVEN_BUILD 或先执行 mvn -DskipTests clean package。"
       fi
     done
     warn "SKIP_MAVEN_BUILD=true，跳过 Maven 构建。"
@@ -244,7 +242,7 @@ build_jars() {
   command -v mvn >/dev/null 2>&1 || die "找不到 mvn。请先安装 Maven，或设置 SKIP_MAVEN_BUILD=true 使用已有 target 产物。"
   log "构建 Java/Flink jar（跳过测试）..."
   python3 tools/quality/bootstrap_mybatis_backport.py
-  mvn -DskipTests package
+  mvn -DskipTests clean package
 }
 
 ensure_frontend_npm_dependencies() {
@@ -525,161 +523,19 @@ wait_container_completed() {
   return 1
 }
 
-mysql_root_login() {
-  local password
-  password="$(env_get MYSQL_ROOT_PASSWORD 2>/dev/null || true)"
-  [[ -n "${password}" ]] || return 1
-  compose exec -T mysql mysql -uroot -p"${password}" -e "SELECT 1" >/dev/null 2>&1
-}
-
-wait_mysql_root_login() {
-  local timeout="${1:-120}"
-  local deadline=$((SECONDS + timeout))
-
-  while (( SECONDS < deadline )); do
-    if mysql_root_login; then
-      log "MySQL root 登录校验通过。"
-      return 0
-    fi
-    sleep 2
-  done
-  return 1
-}
-
-mysql_migrator_auth_failed() {
-  compose logs mysql-migrator 2>/dev/null | grep -Eq "ERROR 1045|Access denied for user 'root'"
-}
-
-mysql_volume_name() {
-  local inspected
-  local project
-  local candidate
-
-  inspected="$(docker inspect crypto-mysql --format '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' 2>/dev/null || true)"
-  if [[ -n "${inspected}" ]]; then
-    printf '%s\n' "${inspected}"
-    return 0
-  fi
-
-  project="${COMPOSE_PROJECT_NAME:-$(basename "${ROOT_DIR}")}"
-  for candidate in "${project}_mysql-data" "crypto_mysql-data" "mysql-data"; do
-    if docker volume inspect "${candidate}" >/dev/null 2>&1; then
-      printf '%s\n' "${candidate}"
-      return 0
-    fi
-  done
-
-  docker volume ls --format '{{.Name}}' | awk '/(^|_)mysql-data$/ { print; exit }'
-}
-
-sync_mysql_root_password() {
-  local volume_name
-  local root_password
-  local root_sql
-  local reset_container="crypto-mysql-password-reset"
-  local rc=0
-
-  root_password="$(env_get MYSQL_ROOT_PASSWORD 2>/dev/null || true)"
-  [[ -n "${root_password}" ]] || die "MYSQL_ROOT_PASSWORD 为空，无法修复 MySQL 本地卷密码。"
-
-  volume_name="$(mysql_volume_name)"
-  [[ -n "${volume_name}" ]] || die "找不到 mysql-data 数据卷，无法修复 MySQL 本地卷密码。"
-
-  warn "检测到 MySQL 数据卷密码与 .env 不一致，正在保留数据并同步 root 密码..."
-  compose stop mysql mysql-migrator crypto-api crypto-collector crypto-frontend >/dev/null 2>&1 || true
-  docker rm -f "${reset_container}" >/dev/null 2>&1 || true
-
-  docker run -d \
-    --name "${reset_container}" \
-    -v "${volume_name}:/var/lib/mysql" \
-    mysql:8.0 \
-    --default-authentication-plugin=mysql_native_password \
-    --skip-grant-tables \
-    --skip-networking >/dev/null
-
-  local deadline=$((SECONDS + 120))
-  while (( SECONDS < deadline )); do
-    if docker exec "${reset_container}" mysqladmin ping --silent >/dev/null 2>&1; then
-      break
-    fi
-    sleep 2
-  done
-
-  if (( SECONDS >= deadline )); then
-    docker rm -f "${reset_container}" >/dev/null 2>&1 || true
-    die "MySQL 密码修复容器未能启动。"
-  fi
-
-  root_sql="$(sql_escape "${root_password}")"
-  if ! docker exec -i "${reset_container}" sh -c "mysql -uroot" <<SQL
-FLUSH PRIVILEGES;
-CREATE USER IF NOT EXISTS 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${root_sql}';
-ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${root_sql}';
-CREATE USER IF NOT EXISTS 'root'@'%' IDENTIFIED WITH mysql_native_password BY '${root_sql}';
-ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY '${root_sql}';
-GRANT ALL PRIVILEGES ON *.* TO 'root'@'%' WITH GRANT OPTION;
-FLUSH PRIVILEGES;
-SQL
-  then
-    rc=1
-  fi
-
-  docker stop "${reset_container}" >/dev/null 2>&1 || true
-  docker rm -f "${reset_container}" >/dev/null 2>&1 || true
-  compose rm -sf mysql mysql-migrator >/dev/null 2>&1 || true
-
-  if [[ "${rc}" == "0" ]]; then
-    log "MySQL root 密码已同步到 .env 当前值。"
-    return 0
-  fi
-  return 1
-}
-
 start_init_services() {
-  log "执行 Kafka topic 初始化及数据库迁移..."
+  log "执行 Kafka topic 初始化..."
   compose up -d --build "${INIT_SERVICES[@]}"
 
   wait_container_completed crypto-kafka-topic-init "Kafka topic 初始化" 180 || {
     compose logs --tail=120 kafka-topic-init || true
     die "Kafka topic 初始化失败。"
   }
-
-  wait_container_completed crypto-clickhouse-migrator "ClickHouse 模式迁移" "${READY_TIMEOUT_SECONDS}" || {
-    compose logs --tail=120 clickhouse-migrator || true
-    die "ClickHouse 模式迁移未完成。"
-  }
-
-  if wait_container_completed crypto-mysql-migrator "MySQL schema 初始化" 240; then
-    return 0
-  fi
-
-  if mysql_migrator_auth_failed || ! mysql_root_login; then
-    sync_mysql_root_password || die "MySQL root 密码自动修复失败。"
-    compose up -d --build mysql
-    wait_mysql_root_login 120 || die "MySQL root 登录仍然失败。"
-    compose rm -sf mysql-migrator >/dev/null 2>&1 || true
-    compose up -d --build mysql-migrator
-    wait_container_completed crypto-mysql-migrator "MySQL schema 初始化" 240 || {
-      compose logs --tail=160 mysql-migrator || true
-      die "MySQL schema 初始化失败。"
-    }
-    return 0
-  fi
-
-  compose logs --tail=160 mysql-migrator || true
-  die "MySQL schema 初始化失败。"
 }
 
 start_core_services() {
   log "启动基础设施服务..."
   compose up -d --build "${INFRA_SERVICES[@]}"
-
-  if ! wait_mysql_root_login 120; then
-    sync_mysql_root_password || die "MySQL root 密码自动修复失败。"
-    compose up -d --build mysql
-    wait_mysql_root_login 120 || die "MySQL root 登录仍然失败。"
-  fi
-
   start_init_services
 
   log "启动应用层服务..."
@@ -847,7 +703,6 @@ print_status() {
   - 当前前端模式：${FRONTEND_MODE}
   - npm 前端 PID：${frontend_pid:-未记录}
   - npm 前端日志：${FRONTEND_NPM_LOG_FILE}
-  - 如果本地 MySQL 数据卷的旧 root 密码与 .env 不一致，脚本会保留数据并自动同步密码后重试。
   - 如果要使用真实 Copilot/Why-Engine LLM，请编辑 .env 中的 LLM_PRIMARY_BASE_URL / LLM_PRIMARY_MODEL / LLM_PRIMARY_API_KEY 后重新运行本脚本。
 EOF
 }
@@ -879,6 +734,7 @@ run_up() {
   verify_frontend_page
   verify_login
   submit_flink_jobs
+  compose rm -f kafka-topic-init flink-volume-init
   maybe_open_frontend
   print_status
 }

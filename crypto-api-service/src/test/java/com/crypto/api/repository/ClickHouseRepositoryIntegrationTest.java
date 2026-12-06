@@ -110,23 +110,11 @@ class ClickHouseRepositoryIntegrationTest {
     @BeforeAll
     static void createProductionSchema() throws Exception {
         Class.forName("com.clickhouse.jdbc.ClickHouseDriver");
-        var resources = new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
-                .getResources("classpath*:db/clickhouse/schema-*.sql");
-        java.util.TreeMap<String, org.springframework.core.io.Resource> migrations = new java.util.TreeMap<>();
-        for (var resource : resources) {
-            String filename = java.util.Objects.requireNonNull(resource.getFilename());
-            var previous = migrations.putIfAbsent(filename, resource);
-            if (previous != null) assertEquals(previous.getContentAsString(StandardCharsets.UTF_8),
-                    resource.getContentAsString(StandardCharsets.UTF_8), "Duplicate migration resources must agree");
-        }
-        assertTrue(migrations.containsKey("schema-v202612010001-market-data-revisions.sql"));
-        assertTrue(migrations.containsKey("schema-v202612050001-model-decision-publication.sql"));
-        for (var resource : migrations.values()) {
-            var result = CLICKHOUSE.execInContainer("clickhouse-client", "--database", "read_contract",
-                    "--user", "default", "--password", "synthetic-verification-only", "--multiquery", "--query",
-                    resource.getContentAsString(StandardCharsets.UTF_8));
-            assertEquals(0, result.getExitCode(), resource.getFilename() + ": " + result.getStderr());
-        }
+        var resource = new ClassPathResource("db/clickhouse/schema-00-layered.sql");
+        var result = CLICKHOUSE.execInContainer("clickhouse-client", "--database", "read_contract",
+                "--user", "default", "--password", "synthetic-verification-only", "--multiquery", "--query",
+                resource.getContentAsString(StandardCharsets.UTF_8));
+        assertEquals(0, result.getExitCode(), result.getStderr());
     }
 
     private final LocalDateTime fixtureMidnight = DateTimeUtil.nowUtc().toLocalDate().minusDays(1).atStartOfDay();
@@ -442,7 +430,6 @@ class ClickHouseRepositoryIntegrationTest {
     @Test
     void canonicalBatchUsesLatestVersionWithoutLegacyFallback() throws Exception {
         // 使用实际建表合同；canonical 查询不得从旧表替补另一份事实。
-        createProductionTable("dws_kline_1m");
         jdbcTemplate.execute("TRUNCATE TABLE dws_kline_1m");
         jdbcTemplate.execute("""
             INSERT INTO dws_kline_1m
@@ -516,7 +503,6 @@ class ClickHouseRepositoryIntegrationTest {
 
     @Test
     void sourceTrendUsesTheWinningMinuteBeforeApplyingTheLimit() throws Exception {
-        createProductionTable("ads_source_health_1m");
         jdbcTemplate.execute("TRUNCATE TABLE ads_source_health_1m");
         jdbcTemplate.execute("SYSTEM STOP MERGES ads_source_health_1m");
         try {
@@ -540,7 +526,6 @@ class ClickHouseRepositoryIntegrationTest {
 
     @Test
     void suspectThresholdAndAggregatesUseTheWinningRevision() throws Exception {
-        createProductionTable("ads_dq_suspect_events");
         jdbcTemplate.execute("TRUNCATE TABLE ads_dq_suspect_events");
         jdbcTemplate.execute("SYSTEM STOP MERGES ads_dq_suspect_events");
         try {
@@ -578,10 +563,6 @@ class ClickHouseRepositoryIntegrationTest {
 
     @Test
     void modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating() throws Exception {
-        for (String table : List.of("ads_feature_snapshot_1m", "ads_signal_outcome_eval_1m",
-                "ads_model_signal_active_1m", "ads_onchain_exchange_flow_1h")) {
-            createProductionTable(table);
-        }
         LocalDateTime ts = LocalDateTime.now(ZoneOffset.UTC).withNano(0).minusMinutes(10);
         String time = ts.format(DATE_TIME_FORMATTER);
         var bars = featureBars("BTC-USDT", "1m", ts, 1);
@@ -661,7 +642,6 @@ class ClickHouseRepositoryIntegrationTest {
                 List.of(new FeatureModelRepository.SignalVersion("rule", "1m", "v1", "technical-1m")));
         assertTrue(selected.isEmpty(), "Historical close-based outcomes do not enter current promotion samples");
 
-        createProductionTable("ads_model_signal_1m");
         jdbcTemplate.execute("""
                 INSERT INTO ads_model_signal_1m
                 (std_symbol, ts, model_name, signal, score, model_version, feature_version)
@@ -694,14 +674,6 @@ class ClickHouseRepositoryIntegrationTest {
 
     @Test
     void revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes() throws Exception {
-        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
-                new ClassPathResource("db/clickhouse/schema-00-layered.sql"))
-                .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
-        createProductionTable("ads_signal_outcome_eval_1m");
-        createProductionTable("ads_model_signal_1m");
-        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
-                new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql"))
-                .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
         FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
         String symbol = "LINEAGE-USDT";
         LocalDateTime decidedAt = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(20).withSecond(30).withNano(100_000_000);
@@ -862,7 +834,6 @@ class ClickHouseRepositoryIntegrationTest {
 
     @Test
     void publishedFeaturesKeepMeasuredZerosAndHistoricalReadsWhileLiveConfluenceRejectsOldInputs() throws Exception {
-        createProductionTable("ads_feature_snapshot_1m");
         LocalDateTime now = com.crypto.common.utils.DateTimeUtil.nowUtc().withSecond(0).withNano(0);
         FeatureModelRepository models = new FeatureModelRepository(jdbcTemplate);
         models.insertFeatureSnapshots(List.of(
@@ -1191,7 +1162,6 @@ class ClickHouseRepositoryIntegrationTest {
 
     @Test
     void historicalStatisticsKeepTheirScopeAndMeasuredZeroAfterReplay() throws Exception {
-        createProductionTable("ads_signal_outcome_eval_1m");
         var repository = new FeatureModelRepository(jdbcTemplate);
         assertTrue(repository.queryHistoricalOutcomeStatistics("BTC-USDT", "BUY", 30).isEmpty());
         var records = List.of(
@@ -1226,34 +1196,4 @@ class ClickHouseRepositoryIntegrationTest {
                 BigDecimal.ZERO, outcome, "brief-v1", "feature-v1", "brief-" + model + "-" + horizon, at, at);
     }
 
-    private void createProductionTable(String table) throws Exception {
-        String schema = new ClassPathResource("db/clickhouse/schema-00-layered.sql")
-                .getContentAsString(StandardCharsets.UTF_8);
-        int start = schema.indexOf("CREATE TABLE IF NOT EXISTS " + table + " (");
-        assertTrue(start >= 0, table);
-        jdbcTemplate.execute(schema.substring(start, schema.indexOf(';', start) + 1));
-        boolean decisionColumnsExist = jdbcTemplate.queryForObject(
-                "SELECT count() FROM system.columns WHERE database = currentDatabase() AND table = ? AND name = 'decision_id'",
-                Long.class, table) > 0;
-        if ("ads_signal_outcome_eval_1m".equals(table) && !decisionColumnsExist) {
-            String migration = new ClassPathResource("db/clickhouse/schema-v202611110001-model-outcome-identity.sql")
-                    .getContentAsString(StandardCharsets.UTF_8);
-            int alter = migration.indexOf("ALTER TABLE");
-            jdbcTemplate.execute(migration.substring(alter, migration.indexOf(';', alter) + 1));
-        }
-        if (List.of("ads_model_signal_1m", "ads_signal_outcome_eval_1m").contains(table) && !decisionColumnsExist) {
-            String migration = new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql")
-                    .getContentAsString(StandardCharsets.UTF_8);
-            int alter = migration.indexOf("ALTER TABLE " + table + "\n");
-            jdbcTemplate.execute(migration.substring(alter, migration.indexOf(';', alter) + 1));
-        }
-        if ("ads_model_signal_active_1m".equals(table)) {
-            createProductionTable("ads_model_signal_1m");
-            String migration = new ClassPathResource("db/clickhouse/schema-v202611110002-model-decision-lineage.sql")
-                    .getContentAsString(StandardCharsets.UTF_8);
-            int view = migration.indexOf("CREATE OR REPLACE VIEW ads_model_active_decision");
-            jdbcTemplate.execute(migration.substring(view, migration.indexOf(';', view) + 1));
-        }
-
-    }
 }

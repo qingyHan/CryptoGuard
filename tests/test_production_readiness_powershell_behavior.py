@@ -21,7 +21,6 @@ DIGESTS = {
     "CRYPTO_COLLECTOR_IMAGE_DIGEST": "sha256:" + "2" * 64,
     "CRYPTO_FRONTEND_IMAGE_DIGEST": "sha256:" + "3" * 64,
     "CRYPTO_COGNITION_PY_IMAGE_DIGEST": "sha256:" + "4" * 64,
-    "CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST": "sha256:" + "5" * 64,
 }
 
 if os.environ.get("CRYPTO_REQUIRE_PWSH") == "1" and PWSH is None:
@@ -81,21 +80,6 @@ spec:
       containers:
         - name: crypto-cognition-py
           image: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py@${CRYPTO_COGNITION_PY_IMAGE_DIGEST}
----
-apiVersion: batch/v1
-kind: Job
-metadata:
-  annotations:
-    argocd.argoproj.io/hook: Sync
-  name: crypto-mysql-migrator
-spec:
-  template:
-    spec:
-      containers:
-        - args:
-            - migrate
-          image: ${CRYPTO_IMAGE_REGISTRY}/crypto-mysql-migrator@${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}
-          name: migrator
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -318,12 +302,10 @@ def _run(
                 hashlib.sha256(receipt_bytes).hexdigest() if api_oci_receipt_pin is None else api_oci_receipt_pin
             ),
             "MYSQL_JDBC_URL": mysql_jdbc_url,
-            "FLYWAY_URL": mysql_jdbc_url,
             "CORS_ALLOWED_ORIGINS": "https://crypto.prod.invalid",
             "COLLECTOR_CORS_ALLOWED_ORIGINS": "https://collector.prod.invalid",
             "MYSQL_USE_SSL": "true",
             "MYSQL_EGRESS_CIDR": mysql_egress_cidr,
-            "MYSQL_MIGRATION_USER": "migration_runner",
             "MYSQL_MIGRATION_DEFINER": "migration_runner@%",
             "CLICKHOUSE_HOST": "clickhouse.prod.invalid",
             "CLICKHOUSE_EGRESS_CIDR": "10.21.0.0/24",
@@ -659,14 +641,10 @@ def _run_materialize(tmp_path: Path, *, fail_apply_number: str = ""):
             "MYSQL_JDBC_URL": (
                 "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY"
             ),
-            "FLYWAY_URL": (
-                "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY"
-            ),
             "CORS_ALLOWED_ORIGINS": "https://crypto.prod.invalid",
             "COLLECTOR_CORS_ALLOWED_ORIGINS": "https://collector.prod.invalid",
             "MYSQL_USE_SSL": "true",
             "MYSQL_EGRESS_CIDR": "10.20.30.0/24",
-            "MYSQL_MIGRATION_USER": "migration_runner",
             "MYSQL_MIGRATION_DEFINER": "migration_runner@%",
             "CLICKHOUSE_HOST": "clickhouse.prod.invalid",
             "CLICKHOUSE_EGRESS_CIDR": "10.21.0.0/24",
