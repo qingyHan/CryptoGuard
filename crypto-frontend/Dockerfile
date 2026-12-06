@@ -1,12 +1,17 @@
-# 生产环境使用无特权 Nginx (兼容 Rootless Podman)
-FROM nginxinc/nginx-unprivileged:alpine
+FROM nginx/nginx-unprivileged:1.31.10-alpine-slim@sha256:fb5a2e7312fbeb24915eae41ed734b0ad0dcb1d58c25fd02087a09f548905c7c AS nginx-runtime
+USER root
+RUN apk add --no-cache \
+    busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32 \
+    libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 zlib=1.4-r0
 
-# 镜像自带的站点配置：预压缩下发（gzip_static）、SPA 回退、安全头与 /health。
-# Compose 挂载自己的代理配置。Kubernetes 网关只将公开 API 路径组和 /ws 转发到 API 服务。
+FROM scratch
+COPY --from=nginx-runtime / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    NGINX_VERSION=1.31.10 PKG_RELEASE=1 DYNPKG_RELEASE=1
 COPY nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY dist /usr/share/nginx/html
-
-# 暴露端口 (非特权 8080)
+USER 101
 EXPOSE 8080
-
+STOPSIGNAL SIGQUIT
+ENTRYPOINT ["/docker-entrypoint.sh"]
 CMD ["nginx", "-g", "daemon off;"]

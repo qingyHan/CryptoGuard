@@ -821,8 +821,8 @@ services:
     logging: *default-logging
 
   # ========================================
-  # 前端服务 (Nginx + 多阶段构建)
-  # 无需本地 npm，Docker 自动构建前端
+  # 前端服务：Nginx 托管预构建的 dist。
+  # 本地入口按需构建 dist，发布构建使用已通过门禁的 dist。
   # ========================================
   crypto-frontend:
     build:
