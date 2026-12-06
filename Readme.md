@@ -56,13 +56,6 @@ FRONTEND_MODE=docker bash scripts/start-local.sh
 bash scripts/start-local.sh down
 ```
 
-旧的 Podman 全量恢复脚本仍保留用于兼容已有流程，但不建议作为 Docker Desktop
-本地开发的默认入口：
-
-```bash
-bash scripts/up.sh
-```
-
 ## 生产配置红线
 
 `local-minimal-up.sh` 与默认 compose 只服务本地开发。生产启动前必须以 `.env.example` 为清单，通过密钥管理或部署环境注入真实配置，并显式设置 `COGNITION_PY_ENV=prod`。

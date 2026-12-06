@@ -90,56 +90,13 @@ validate_frontend_mode() {
   esac
 }
 
-compose_cmd() {
-  if command -v podman >/dev/null 2>&1 && podman compose version >/dev/null 2>&1; then
-    printf 'podman compose'
-    return 0
-  fi
-  if command -v podman-compose >/dev/null 2>&1; then
-    printf 'podman-compose'
-    return 0
-  fi
-  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-    printf 'docker compose'
-    return 0
-  fi
-  die "找不到 podman compose / podman-compose / docker compose。请先安装 Podman Desktop 或 Docker Desktop。"
-}
-
-container_runtime_cmd() {
-  if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
-    printf 'podman'
-    return 0
-  fi
-  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-    printf 'docker'
-    return 0
-  fi
-  die "找不到可用容器运行时。请先启动 Podman Desktop 或 Docker Desktop。"
-}
-
 compose() {
-  local cmd
-  cmd="$(compose_cmd)"
-  # shellcheck disable=SC2086
-  ${cmd} "$@"
-}
-
-runtime() {
-  local cmd
-  cmd="$(container_runtime_cmd)"
-  "${cmd}" "$@"
+  docker compose "$@"
 }
 
 ensure_container_runtime() {
-  if command -v podman >/dev/null 2>&1; then
-    if podman machine list >/dev/null 2>&1; then
-      if ! podman info >/dev/null 2>&1; then
-        log "Podman machine 未运行，尝试启动..."
-        podman machine start || die "Podman machine 启动失败。"
-      fi
-    fi
-  fi
+  docker compose version >/dev/null 2>&1 || die "找不到 Docker Compose。请先安装 Docker 和 Compose 插件。"
+  docker info >/dev/null 2>&1 || die "Docker 引擎不可用。请检查当前 Docker 上下文和引擎状态。"
 }
 
 random_secret() {
@@ -544,7 +501,7 @@ wait_container_completed() {
   local state status exit_code
 
   while (( SECONDS < deadline )); do
-    state="$(runtime inspect "${container}" --format '{{.State.Status}} {{.State.ExitCode}}' 2>/dev/null || true)"
+    state="$(docker inspect "${container}" --format '{{.State.Status}} {{.State.ExitCode}}' 2>/dev/null || true)"
     status="${state%% *}"
     exit_code="${state##* }"
 
@@ -598,7 +555,7 @@ mysql_volume_name() {
   local project
   local candidate
 
-  inspected="$(runtime inspect crypto-mysql --format '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' 2>/dev/null || true)"
+  inspected="$(docker inspect crypto-mysql --format '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' 2>/dev/null || true)"
   if [[ -n "${inspected}" ]]; then
     printf '%s\n' "${inspected}"
     return 0
@@ -606,13 +563,13 @@ mysql_volume_name() {
 
   project="${COMPOSE_PROJECT_NAME:-$(basename "${ROOT_DIR}")}"
   for candidate in "${project}_mysql-data" "crypto_mysql-data" "mysql-data"; do
-    if runtime volume inspect "${candidate}" >/dev/null 2>&1; then
+    if docker volume inspect "${candidate}" >/dev/null 2>&1; then
       printf '%s\n' "${candidate}"
       return 0
     fi
   done
 
-  runtime volume ls --format '{{.Name}}' | awk '/(^|_)mysql-data$/ { print; exit }'
+  docker volume ls --format '{{.Name}}' | awk '/(^|_)mysql-data$/ { print; exit }'
 }
 
 sync_mysql_root_password() {
@@ -630,9 +587,9 @@ sync_mysql_root_password() {
 
   warn "检测到 MySQL 数据卷密码与 .env 不一致，正在保留数据并同步 root 密码..."
   compose stop mysql mysql-migrator crypto-api crypto-collector crypto-frontend >/dev/null 2>&1 || true
-  runtime rm -f "${reset_container}" >/dev/null 2>&1 || true
+  docker rm -f "${reset_container}" >/dev/null 2>&1 || true
 
-  runtime run -d \
+  docker run -d \
     --name "${reset_container}" \
     -v "${volume_name}:/var/lib/mysql" \
     mysql:8.0 \
@@ -642,19 +599,19 @@ sync_mysql_root_password() {
 
   local deadline=$((SECONDS + 120))
   while (( SECONDS < deadline )); do
-    if runtime exec "${reset_container}" mysqladmin ping --silent >/dev/null 2>&1; then
+    if docker exec "${reset_container}" mysqladmin ping --silent >/dev/null 2>&1; then
       break
     fi
     sleep 2
   done
 
   if (( SECONDS >= deadline )); then
-    runtime rm -f "${reset_container}" >/dev/null 2>&1 || true
+    docker rm -f "${reset_container}" >/dev/null 2>&1 || true
     die "MySQL 密码修复容器未能启动。"
   fi
 
   root_sql="$(sql_escape "${root_password}")"
-  if ! runtime exec -i "${reset_container}" sh -c "mysql -uroot" <<SQL
+  if ! docker exec -i "${reset_container}" sh -c "mysql -uroot" <<SQL
 FLUSH PRIVILEGES;
 CREATE USER IF NOT EXISTS 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${root_sql}';
 ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${root_sql}';
@@ -667,8 +624,8 @@ SQL
     rc=1
   fi
 
-  runtime stop "${reset_container}" >/dev/null 2>&1 || true
-  runtime rm -f "${reset_container}" >/dev/null 2>&1 || true
+  docker stop "${reset_container}" >/dev/null 2>&1 || true
+  docker rm -f "${reset_container}" >/dev/null 2>&1 || true
   compose rm -sf mysql mysql-migrator >/dev/null 2>&1 || true
 
   if [[ "${rc}" == "0" ]]; then
