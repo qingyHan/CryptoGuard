@@ -578,7 +578,6 @@ def test_database_servers_bootstrap_before_docker_consumers_start():
         assert services["crypto-api"]["depends_on"][store]["condition"] == "service_healthy"
     assert not {"mysql-migrator", "mysql-principal-init", "clickhouse-migrator"} & services.keys()
     assert "mysql-migration" not in (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
-    assert services["crypto-frontend"]["profiles"] == ["frontend"]
 
 
 def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_bundle():
@@ -1495,9 +1494,10 @@ def test_compose_runs_java_services_with_an_explicit_profile_at_info_level():
 
 def test_only_nginx_can_publish_to_a_configurable_host_address():
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
-    assert services["crypto-frontend"]["ports"] == [
-        "${HOST_BIND_IP:-127.0.0.1}:38000:8080"
-    ]
+    frontend = services["crypto-frontend"]
+    assert not frontend.get("profiles")
+    assert frontend["restart"] == "unless-stopped"
+    assert frontend["ports"] == ["${HOST_BIND_IP:-127.0.0.1}:38000:8080"]
     for name, service in services.items():
         if name != "crypto-frontend":
             assert all(

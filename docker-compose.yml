@@ -762,7 +762,6 @@ services:
   # 本地入口按需构建 dist，发布构建使用已通过门禁的 dist。
   # ========================================
   crypto-frontend:
-    profiles: ["frontend"]
     build:
       context: ./crypto-frontend
       dockerfile: Dockerfile

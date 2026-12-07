@@ -212,14 +212,6 @@ ensure_env() {
   set_env_default DQ_DIAGNOSTIC_PARALLELISM "1"
   set_env_default TRUST_SCORE_PARALLELISM "1"
   set_env_default CROSS_SOURCE_VALIDATOR_PARALLELISM "1"
-
-  # 让系统可以先启动；如果要使用真实 Copilot/Why-Engine LLM 能力，请把这三项换成真实 OpenAI-compatible 配置。
-  set_env_default LLM_PRIMARY_BASE_URL "http://localhost:11434/v1"
-  set_env_default LLM_PRIMARY_MODEL "local-placeholder"
-  set_env_default LLM_PRIMARY_API_KEY "local-dev-placeholder"
-  set_env_default LLM_SECONDARY_BASE_URL "" true
-  set_env_default LLM_SECONDARY_MODEL "" true
-  set_env_default LLM_SECONDARY_API_KEY "" true
 }
 
 build_jars() {
@@ -703,7 +695,7 @@ print_status() {
   - 当前前端模式：${FRONTEND_MODE}
   - npm 前端 PID：${frontend_pid:-未记录}
   - npm 前端日志：${FRONTEND_NPM_LOG_FILE}
-  - 如果要使用真实 Copilot/Why-Engine LLM，请编辑 .env 中的 LLM_PRIMARY_BASE_URL / LLM_PRIMARY_MODEL / LLM_PRIMARY_API_KEY 后重新运行本脚本。
+  - Copilot/Why-Engine 使用 .env 中已配置的模型地址、模型名和 API Key。修改后需用 Compose 重新创建认知侧车。
 EOF
 }
 

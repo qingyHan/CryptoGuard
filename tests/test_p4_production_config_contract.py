@@ -127,7 +127,7 @@ def test_local_minimal_bootstrap_defaults_are_marked_local_only():
     assert 'set_env_default COGNITION_PY_ENV "dev"' in script
     assert "以下默认值只用于本地启动" in script
     assert 'set_env_default APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD "admin123456"' in script
-    assert 'set_env_default LLM_PRIMARY_MODEL "local-placeholder"' in script
+    assert "set_env_default LLM_" not in script
 
 
 def test_readme_documents_production_config_redlines():

@@ -37,14 +37,20 @@ Git Bash / WSL / macOS / Linux：
 bash scripts/start-local.sh
 ```
 
-默认使用本机 Vite（`http://127.0.0.1:5173`），前端代理连接 Windows 宿主机的 API
-（`http://127.0.0.1:18080`）。若希望前端也运行在 Docker/Nginx 中：
+开发脚本默认使用本机 Vite（`http://127.0.0.1:5173`），前端代理连接宿主机的 API
+（`http://127.0.0.1:18080`）。需要调试时可以停掉前端容器，继续使用 Vite。
+如需通过脚本准备前端镜像和容器，可使用：
 
 ```bash
 FRONTEND_MODE=docker bash scripts/start-local.sh
 ```
 
-本机运行使用 Docker Engine 和 Docker Compose。前端默认由宿主机 Vite 提供，Vite、API 直连和 Compose 运维端口仅在回环地址监听。需要从其他设备访问时，可显式启动 Compose 的 `frontend` profile 并将 `HOST_BIND_IP` 设为所需的宿主机地址，该变量控制 Nginx 的 38000 端口。
+默认 Compose 栈包含 Nginx 前端 `crypto-frontend`，入口为 `http://127.0.0.1:38000`。
+已有 Java/Flink 产物及前端 `dist` 时，首次用 `docker compose up -d` 创建整组容器。之后可在 Docker Desktop 中启停 `cryptoguard` 项目组。
+需要从其他设备访问时，可设置 `HOST_BIND_IP` 并重新创建前端容器。Vite、API 直连和 Compose 运维端口保持回环监听。
+
+认知侧车通过 Compose 读取 `.env` 中的 `LLM_PRIMARY_BASE_URL`、`LLM_PRIMARY_MODEL`、`LLM_PRIMARY_API_KEY` 及对应备用配置。
+地址、模型和密钥齐备时会尝试调用模型。修改后运行 `docker compose up -d --no-deps crypto-cognition-py` 使容器读取新配置，Docker Desktop 的启停会复用容器已有的配置。
 
 脚本会自动创建缺失的 `.env` 本地配置、构建 Java/Flink 产物、启动必要容器，
 并复用已有数据卷。已构建产物明确无需重建时可设置
